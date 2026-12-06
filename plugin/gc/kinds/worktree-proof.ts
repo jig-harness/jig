@@ -51,11 +51,29 @@ import {
   worktreeActivity,
 } from "./worktree-git.ts";
 import { currentMs } from "../../shared/time.ts";
+import type { VerifiedFiles } from "../verified-files.ts";
+import {
+  changedVerifiedFile,
+  inspectVerifiedFiles,
+  type VerifiedFileEvidence,
+  type VerificationResult,
+  verificationResults,
+} from "./worktree-verified.ts";
 
-export interface WorktreePolicy {
+export interface WorktreeContentPolicy {
+  regenerablePaths?: readonly string[] | undefined;
+  verifiedFiles?:
+    | {
+        rules: VerifiedFiles;
+        evidence?: VerifiedFileEvidence | undefined;
+        changed?: VerificationResult;
+      }
+    | undefined;
+}
+
+export interface WorktreePolicy extends WorktreeContentPolicy {
   remote: string;
   base: string;
-  regenerablePaths?: readonly string[];
   /** Where a worktree older than marking may have its unmarked ignored content archived; absent, none is. */
   legacy?: LegacyPolicy | undefined;
 }
@@ -414,7 +432,7 @@ async function attachedDrive(
 /** The worktree's ignored content, as git lists it and the rules account for it. */
 async function ignoredContentOf(
   path: string,
-  regenerablePaths: readonly string[] | undefined,
+  policy: WorktreeContentPolicy,
   processOwned: boolean,
 ): Promise<Outcome<IgnoredContent>> {
   const ignored = await git(path, [
@@ -431,13 +449,22 @@ async function ignoredContentOf(
   ]);
   if (!ignored.ok) return ignored;
   const entries = ignored.value.split("\0").filter((entry) => entry !== "");
+  const verification = policy.verifiedFiles;
+  if (verification !== undefined && verification.evidence === undefined)
+    verification.evidence = await inspectVerifiedFiles(
+      path,
+      entries,
+      verification.rules,
+    );
+  const verified = verification?.evidence?.files;
   const unlinked = classifyIgnored(
     path,
     entries,
     undefined,
-    regenerablePaths,
+    policy.regenerablePaths,
     undefined,
     processOwned,
+    verified,
   );
   // Only content the other rules leave can hold a link to tracked content,
   // so the listing of what HEAD tracks is read only then. Without it every
@@ -449,9 +476,10 @@ async function ignoredContentOf(
     path,
     entries,
     undefined,
-    regenerablePaths,
+    policy.regenerablePaths,
     tracked.value,
     processOwned,
+    verified,
   );
 }
 /**
@@ -504,16 +532,12 @@ async function localEvidence(
   path: string,
   admin: string,
   coordinated: boolean,
-  regenerablePaths: readonly string[] | undefined,
+  policy: WorktreeContentPolicy,
   processOwned: boolean,
 ): Promise<Outcome<WorktreeEvidence>> {
   const tracked = await trackedState(path, admin);
   if (!tracked.ok) return tracked;
-  const ignoredContent = await ignoredContentOf(
-    path,
-    regenerablePaths,
-    processOwned,
-  );
+  const ignoredContent = await ignoredContentOf(path, policy, processOwned);
   if (!ignoredContent.ok) return ignoredContent;
   return ok({
     ...tracked.value,
@@ -617,6 +641,7 @@ function withSetAside(
   facts: WorktreeEvidence,
   proof: Proof,
   source: string | null = null,
+  verifiedFiles?: VerificationResult[],
 ): Outcome<Proof> {
   const { rebuildable, setAside, unreadable = [] } = facts.ignoredContent;
   const archive = facts.archive ?? null;
@@ -625,6 +650,7 @@ function withSetAside(
     ...(setAside.length ? { setAside } : {}),
     ...(unreadable.length ? { unreadable } : {}),
     ...(archive ? { archive } : {}),
+    ...(verifiedFiles?.length ? { verifiedFiles } : {}),
   };
   const base =
     archive && proof.state === "dead"
@@ -684,10 +710,10 @@ export async function preserveLegacyContent(
   path: string,
   legacy: LegacyPolicy | undefined,
   deadline: number,
-  regenerablePaths?: readonly string[],
+  policy: WorktreeContentPolicy,
   processOwned = false,
 ): Promise<Outcome<Archived | null>> {
-  const content = await ignoredContentOf(path, regenerablePaths, processOwned);
+  const content = await ignoredContentOf(path, policy, processOwned);
   if (!content.ok) return content;
   const other = content.value.other;
   const unreadable = content.value.unreadable ?? [];
@@ -737,18 +763,39 @@ export async function worktreeProof(
     path,
     identity.value.admin,
     coordinated,
-    policy.regenerablePaths,
+    policy,
     processOwned,
   );
   if (!local.ok) return local;
   const facts = { ...local.value, agentTool, processOwned };
+  const verification = policy.verifiedFiles?.evidence;
+  const receipt = (proof: Proof, source?: string | null) =>
+    withSetAside(facts, proof, source, verification?.results);
+  const verify = (check: "contents" | "versions"): Outcome<Proof> | null => {
+    const changed = changedVerifiedFile(path, verification, check);
+    const rejected =
+      changed ??
+      verification?.results.find((file) => file.outcome !== "verified");
+    if (rejected === undefined) return null;
+    return withSetAside(
+      facts,
+      {
+        state: "finding",
+        reason: `ignored file ${rejected.path} failed content proof: ${rejected.outcome}`,
+      },
+      null,
+      verificationResults(verification, changed),
+    );
+  };
   // Changes, index flags and an operation in progress veto before ignored
   // content is weighed for an archive.
   const unarchivable = localWorktreeVeto({
     ...facts,
     ignoredContent: { ...facts.ignoredContent, other: [] },
   });
-  if (unarchivable) return withSetAside(facts, unarchivable);
+  if (unarchivable) return receipt(unarchivable);
+  const rejected = verify("contents");
+  if (rejected !== null) return rejected;
   const planned = legacyArchivePlan(
     path,
     identity.value.admin,
@@ -756,26 +803,21 @@ export async function worktreeProof(
     policy.legacy,
   );
   if (!planned.ok) return planned;
-  if (planned.value) return withSetAside(facts, planned.value);
+  if (planned.value) return receipt(planned.value);
   const veto = localWorktreeVeto(facts);
-  if (veto) return withSetAside(facts, veto);
+  if (veto) return receipt(veto);
   const found = await treeRequests(path, policy, identity.value);
   if (!found.ok) return found;
   const { source } = found.value;
   const proved = { ...facts, requests: found.value.found };
   if (proved.requests.some((pr) => pr.state === "OPEN"))
-    return withSetAside(
-      proved,
-      classifyWorktree(proved, idleDays * 86_400_000),
-      source,
-    );
+    return receipt(classifyWorktree(proved, idleDays * 86_400_000), source);
   const history = await historyEvidence(path, policy, identity.value, proved);
   if (!history.ok) return history;
   const unchanged = await identityUnchanged(path, identity.value);
   if (!unchanged.ok) return unchanged;
-  return withSetAside(
-    proved,
-    classifyWorktree(proved, idleDays * 86_400_000),
-    source,
+  return (
+    verify("versions") ??
+    receipt(classifyWorktree(proved, idleDays * 86_400_000), source)
   );
 }

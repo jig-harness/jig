@@ -59,9 +59,9 @@ import {
 import {
   canonicalWorktree,
   orcaLiveness,
-  preserveLegacyContent,
   worktreeIdentity,
   worktreePolicy,
+  type WorktreeContentPolicy,
   type WorktreeIdentity,
   type WorktreePolicy,
 } from "./worktree-proof.ts";
@@ -91,6 +91,11 @@ import {
   withOrcaEvidence,
 } from "./worktree-owned-proof.ts";
 import { shellQuote } from "../../shared/cli.ts";
+import type { VerifiedFiles } from "../verified-files.ts";
+import {
+  admitAfterHook,
+  withVerificationFailure,
+} from "./worktree-removal-admission.ts";
 
 /** Seconds `orca worktree rm` may take: it deletes the checkout's files. */
 const ORCA_REMOVE_TIMEOUT_SEC = 300;
@@ -105,8 +110,6 @@ const AGENT_TOOL_DIR = [".claude", "worktrees"];
 const AGENT_TOOL = "agent-tool";
 /** Seconds `git worktree remove` may take: it deletes the checkout's files, dependency directories included. */
 const GIT_REMOVE_TIMEOUT_SEC = 300;
-/** The time the one-time archive of a worktree's ignored content may take. */
-const ARCHIVE_LIMIT_MS = 5 * 60_000;
 
 function within(path: string, root: string): boolean {
   const rel = relative(root, path);
@@ -274,6 +277,25 @@ function withKept(collected: Collected, left: string | null): Collected {
     : { ...collected, reason: `${collected.reason}; ${left}` };
 }
 
+type HookSnapshot = { hook: string; dir: string } | null;
+
+/** Both removal paths need a holdable head and the base branch's hook. */
+async function prepareCollection(
+  repository: string,
+  declaration: string,
+  path: string,
+  identity: WorktreeIdentity | undefined,
+): Promise<
+  { identity: WorktreeIdentity; snapshot: HookSnapshot } | { stop: Collected }
+> {
+  const holdable = await holdableIdentity(path, identity);
+  if ("stop" in holdable) return holdable;
+  const snapshot = await snapshotBaseHooks(repository, declaration, path);
+  if (!snapshot.ok)
+    return { stop: { outcome: "failed", reason: snapshot.failure.reason } };
+  return { identity: holdable.identity, snapshot: snapshot.value };
+}
+
 /**
  * Collect a worktree Orca manages through Orca: the repository's remove hook
  * inside it, its reflection findings parked, then `orca worktree rm`, so its
@@ -288,7 +310,7 @@ async function collectThroughOrca(
   repository: string,
   declaration: string,
   legacy: LegacyPolicy | undefined,
-  regenerablePaths: readonly string[],
+  content: WorktreeContentPolicy,
   identity: WorktreeIdentity | undefined,
   retireCompletions?: () => Outcome<void>,
 ): Promise<Collected> {
@@ -307,16 +329,16 @@ async function collectThroughOrca(
       outcome: outcome.failure.code === LAUNCH_VETO ? "refused" : "failed",
       reason: outcome.failure.reason,
     });
-  let snapshot: { hook: string; dir: string } | null = null;
+  let snapshot: HookSnapshot = null;
   try {
-    const holdable = await holdableIdentity(resource.id, identity);
-    if ("stop" in holdable) return holdable.stop;
-    // The retiring branch supplies the hook, and this runs unattended, so the
-    // hook that runs is the declared base-branch commit's, never the branch's.
-    const taken = await snapshotBaseHooks(repository, declaration, resource.id);
-    if (!taken.ok) return failure(taken);
-    snapshot = taken.value;
-    const base = snapshot;
+    const prepared = await prepareCollection(
+      repository,
+      declaration,
+      resource.id,
+      identity,
+    );
+    if ("stop" in prepared) return prepared.stop;
+    snapshot = prepared.snapshot;
     const removed = await removeThroughOrca({
       worktree: resource.id,
       id,
@@ -328,7 +350,7 @@ async function collectThroughOrca(
       log,
       steps: {
         ...localSteps(currentMs() + ORCA_REMOVAL_LIMIT_MS, log),
-        hook: () => base?.hook ?? null,
+        hook: () => prepared.snapshot?.hook ?? null,
         // The hook may run for minutes: Orca can start an agent meanwhile, and
         // the hook can leave a process in the checkout that outlives it.
         admit: (worktree) =>
@@ -349,7 +371,7 @@ async function collectThroughOrca(
               // Last, as on an agent tool's tree: nothing slow follows it.
               return unchangedAndHeld(
                 worktree,
-                holdable.identity,
+                prepared.identity,
                 final,
                 holds,
               );
@@ -357,7 +379,7 @@ async function collectThroughOrca(
             (written) => {
               archived = written;
             },
-            regenerablePaths,
+            content,
           ),
         // The last step before the call: an unanswered call keeps the claim.
         submit: () => guard.submit(),
@@ -373,10 +395,14 @@ async function collectThroughOrca(
         removalUnsettled(removed) || guard.unsettled()
           ? keepHolds(holds)
           : null;
-      return withArchiveOf(withKept(failure(removed), left), archived);
+      return withVerificationFailure(
+        withArchiveOf(withKept(failure(removed), left), archived),
+        content,
+      );
     }
     return released(
-      orcaCompletionRetirementResult(
+      completionRetirementResult(
+        { phrase: "through Orca", method: "orca worktree rm" },
         resource,
         removed.value,
         archived,
@@ -421,32 +447,6 @@ function retirementFailure(
         outcome: "failed",
         reason: retired.failure.reason,
       },
-      ...(archived === null ? {} : { archive: archived }),
-    },
-  };
-}
-/** A failed evidence retirement does not erase the fact that Orca removed the checkout. */
-function orcaCompletionRetirementResult(
-  resource: Resource,
-  removed: { hook: string | null },
-  archived: Archived | null,
-  retireCompletions: (() => Outcome<void>) | undefined,
-): Collected {
-  const failure = retirementFailure(
-    resource,
-    removed,
-    retireCompletions?.(),
-    { phrase: "through Orca", method: "orca worktree rm" },
-    archived,
-  );
-  if (failure !== null) return failure;
-  return {
-    outcome: "collected",
-    reason: `removed through Orca: ${removed.hook === null ? `no ${HOOKS_DIR}/remove` : `ran ${HOOKS_DIR}/remove`}, parked reflection findings,${archiveNote(archived)} orca worktree rm`,
-    details: {
-      ...(isMapping(resource.details) ? resource.details : {}),
-      hook: removed.hook,
-      parked: true,
       ...(archived === null ? {} : { archive: archived }),
     },
   };
@@ -501,38 +501,6 @@ async function unheld(worktree: string): Promise<Outcome<undefined, string>> {
   );
 }
 /**
- * The last admission before a worktree goes, after its hook and park: what
- * removal relies on (`checks`), the one-time archive of its ignored content,
- * then `checks` again, since the archive may have run for minutes and an
- * agent or process can have started meanwhile; that second run is told it is
- * the `final` one, the last before removal. `archived` is told of an
- * archive as soon as it is written, so every failure after it names it.
- */
-async function admitAfterHook(
-  worktree: string,
-  legacy: LegacyPolicy | undefined,
-  checks: (final: boolean) => Promise<Outcome<undefined, string>>,
-  archived: (written: Archived | null) => void,
-  regenerablePaths: readonly string[],
-  processOwned = false,
-): Promise<Outcome<undefined, string>> {
-  const before = await checks(false);
-  if (!before.ok) return before;
-  // Last, so the archive holds the content as the removal finds it.
-  const preserved = await preserveLegacyContent(
-    worktree,
-    legacy,
-    currentMs() + ARCHIVE_LIMIT_MS,
-    regenerablePaths,
-    processOwned,
-  );
-  if (!preserved.ok) return preserved;
-  archived(preserved.value);
-  const after = await checks(true);
-  if (!after.ok) return after;
-  return ok(undefined);
-}
-/**
  * Collect a worktree an agent tool made: the base branch's remove hook inside
  * it, its reflection findings parked, then `git worktree remove` without
  * `--force`, so git itself refuses a checkout that gained changes. No runtime
@@ -544,7 +512,7 @@ async function collectAgentWorktree(
   declaration: string,
   legacy: LegacyPolicy | undefined,
   identity: WorktreeIdentity | undefined,
-  regenerablePaths: readonly string[],
+  content: WorktreeContentPolicy,
   checkOwner?: () => Promise<Outcome<void>>,
   retireCompletions?: () => Outcome<void>,
 ): Promise<Collected> {
@@ -558,22 +526,22 @@ async function collectAgentWorktree(
   // the release failed, since the lock then keeps git from moving the head.
   const withArchive = (collected: Collected): Collected =>
     withKept(withArchiveOf(collected, archived), releaseHolds(holds, log));
-  let snapshot: { hook: string; dir: string } | null = null;
+  let snapshot: HookSnapshot = null;
   try {
-    // The commit and branch the runner's final proof saw: every check before
-    // removal holds the tree to them.
-    const holdable = await holdableIdentity(resource.id, identity);
-    if ("stop" in holdable) return holdable.stop;
-    const taken = await snapshotBaseHooks(repository, declaration, resource.id);
-    if (!taken.ok) return { outcome: "failed", reason: taken.failure.reason };
-    snapshot = taken.value;
-    const base = snapshot;
+    const prepared = await prepareCollection(
+      repository,
+      declaration,
+      resource.id,
+      identity,
+    );
+    if ("stop" in prepared) return prepared.stop;
+    snapshot = prepared.snapshot;
     const removed = await removeWithGit({
       worktree: resource.id,
       log,
       steps: {
         ...localSteps(currentMs() + ORCA_REMOVAL_LIMIT_MS, log),
-        hook: () => base?.hook ?? null,
+        hook: () => prepared.snapshot?.hook ?? null,
         // The hook and the park may run for minutes, a subagent can commit
         // meanwhile, and the hook can leave a process that outlives it.
         admit: (worktree) =>
@@ -589,7 +557,7 @@ async function collectAgentWorktree(
               if (!held.ok) return held;
               return unchangedAndHeld(
                 worktree,
-                holdable.identity,
+                prepared.identity,
                 final,
                 holds,
               );
@@ -597,16 +565,20 @@ async function collectAgentWorktree(
             (written) => {
               archived = written;
             },
-            regenerablePaths,
+            content,
             checkOwner !== undefined,
           ),
       },
       remove: (worktree) => gitRemove(repository, worktree),
     });
     if (!removed.ok)
-      return withArchive({ outcome: "failed", reason: removed.failure.reason });
+      return withVerificationFailure(
+        withArchive({ outcome: "failed", reason: removed.failure.reason }),
+        content,
+      );
     return withArchive(
       completionRetirementResult(
+        { phrase: "with git", method: "git worktree remove" },
         resource,
         removed.value,
         archived,
@@ -643,8 +615,9 @@ function withArchiveOf(
     },
   };
 }
-/** A failed evidence retirement does not erase the fact that Git removed the checkout. */
+/** A failed evidence retirement still records that removal took place. */
 function completionRetirementResult(
+  how: { phrase: string; method: string },
   resource: Resource,
   removed: { hook: string | null },
   archived: Archived | null,
@@ -654,17 +627,18 @@ function completionRetirementResult(
     resource,
     removed,
     retireCompletions?.(),
-    { phrase: "with git", method: "git worktree remove" },
-    null,
+    how,
+    archived,
   );
   if (failure !== null) return failure;
   return {
     outcome: "collected",
-    reason: `removed with git: ${removed.hook === null ? `no ${HOOKS_DIR}/remove` : `ran ${HOOKS_DIR}/remove`}, parked reflection findings,${archiveNote(archived)} git worktree remove`,
+    reason: `removed ${how.phrase}: ${removed.hook === null ? `no ${HOOKS_DIR}/remove` : `ran ${HOOKS_DIR}/remove`}, parked reflection findings,${archiveNote(archived)} ${how.method}`,
     details: {
       ...(isMapping(resource.details) ? resource.details : {}),
       hook: removed.hook,
       parked: true,
+      ...(archived === null ? {} : { archive: archived }),
     },
   };
 }
@@ -846,10 +820,14 @@ export function worktreesKind(
   orca?: string,
   archive?: ArchivePolicy,
   regenerablePaths: readonly string[] = DEFAULT_REGENERABLE_PATHS,
+  verifiedFiles?: VerifiedFiles,
 ): CollectionKind {
   const legacy = legacyPolicy(archive);
   // What each agent tool or Orca tree's latest proof saw, for its collection.
-  const proved = new Map<string, WorktreeIdentity>();
+  const proved = new Map<
+    string,
+    { identity: WorktreeIdentity; content: WorktreeContentPolicy }
+  >();
   return {
     name: "worktrees",
     repository,
@@ -905,7 +883,14 @@ export function worktreesKind(
         policy === undefined ? await worktreePolicy(repository) : ok(policy);
       if (!resolved.ok)
         return { state: "unverified", reason: resolved.failure.reason };
-      const proving = { ...resolved.value, regenerablePaths, legacy: legacy() };
+      const previous = proved.get(resource.id)?.content.verifiedFiles?.evidence;
+      const content: WorktreeContentPolicy = {
+        regenerablePaths,
+        verifiedFiles: verifiedFiles?.size
+          ? { rules: verifiedFiles, evidence: previous }
+          : undefined,
+      };
+      const proving = { ...resolved.value, ...content, legacy: legacy() };
       const managed = orca !== undefined && orcaId(resource) !== null;
       proved.delete(resource.id);
       const result =
@@ -928,7 +913,8 @@ export function worktreesKind(
         isDualListed(resource),
         result.value,
       );
-      if (settled.identity !== null) proved.set(resource.id, settled.identity);
+      if (settled.identity !== null)
+        proved.set(resource.id, { identity: settled.identity, content });
       return withHeldBranch(resource, settled.proof);
     },
     collect: async (resource) => {
@@ -936,7 +922,9 @@ export function worktreesKind(
         orca === undefined ? null : settledClaim(resource, repository);
       if (settled !== null) return settled;
       // What the tree's latest proof saw, taken once.
-      const final = proved.get(resource.id);
+      const proof = proved.get(resource.id);
+      const final = proof?.identity;
+      const content = proof?.content ?? { regenerablePaths };
       proved.delete(resource.id);
       const processOwned =
         isMapping(resource.details) && resource.details.runtime === "process";
@@ -947,7 +935,7 @@ export function worktreesKind(
           declaration,
           legacy(),
           final,
-          regenerablePaths,
+          content,
           processOwned && final !== undefined
             ? () => checkProcessOwner(resource, repository, final, orca)
             : undefined,
@@ -970,7 +958,7 @@ export function worktreesKind(
               repository,
               declaration,
               legacy(),
-              regenerablePaths,
+              content,
               final,
               () => retireProcessWorktreeCompletions(resource.id, repository),
             ),

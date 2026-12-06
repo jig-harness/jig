@@ -1,0 +1,378 @@
+/** A verifier receives only a private copy of the ignored file's bytes. */
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdtempSync,
+  openSync,
+  readSync,
+  realpathSync,
+  rmSync,
+  writeSync,
+  type BigIntStats,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, relative, sep } from "node:path";
+import { run } from "../../shared/proc.ts";
+import { currentMs } from "../../shared/time.ts";
+import { relatedPath, type VerifiedFiles } from "../verified-files.ts";
+
+const VERIFY_LIMIT_MS = 30_000;
+const MAX_SNAPSHOT_BYTES = 256n * 1024n * 1024n;
+
+type CheckOutcome =
+  | "verified"
+  | "unavailable"
+  | "rejected"
+  | "verifier-error"
+  | "timed-out"
+  | "not-a-regular-file"
+  | "too-large"
+  | "unreadable"
+  | "changed";
+
+export interface VerificationResult {
+  path: string;
+  outcome: CheckOutcome;
+}
+interface Observation {
+  identity: string;
+  regular: boolean;
+  size?: bigint;
+}
+interface Witness {
+  observed: Observation;
+  digest?: string;
+}
+export interface VerifiedFileEvidence {
+  results: VerificationResult[];
+  files: ReadonlyMap<string, boolean>;
+  witnesses: ReadonlyMap<string, Witness>;
+}
+
+function objectId(stat: BigIntStats): string {
+  return `${stat.dev}:${stat.ino}`;
+}
+
+function version(stat: BigIntStats): string {
+  return [
+    objectId(stat),
+    stat.mode,
+    stat.size,
+    stat.mtimeNs,
+    stat.ctimeNs,
+  ].join(":");
+}
+
+/** Follow directory components only. An absent path can be checked again. */
+function observe(root: string, path: string): Observation {
+  let at = root;
+  const parents: string[] = [];
+  const parts = path.split("/");
+  for (const component of ["", ...parts.slice(0, -1)]) {
+    at = join(at, component);
+    const stat = lstatSync(at, { bigint: true, throwIfNoEntry: false });
+    if (stat === undefined) return { regular: false, identity: "absent" };
+    if (!stat.isDirectory())
+      return {
+        regular: false,
+        identity: [...parents, version(stat)].join("/"),
+      };
+    parents.push(objectId(stat));
+  }
+  const stat = lstatSync(join(root, path), {
+    bigint: true,
+    throwIfNoEntry: false,
+  });
+  if (stat === undefined) return { regular: false, identity: "absent" };
+  return {
+    regular: stat.isFile(),
+    size: stat.size,
+    identity: [...parents, version(stat)].join("/"),
+  };
+}
+
+function writeChunk(fd: number, chunk: Buffer): boolean {
+  let written = 0;
+  while (written < chunk.length) {
+    const count = writeSync(fd, chunk, written, chunk.length - written);
+    if (count === 0) return false;
+    written += count;
+  }
+  return true;
+}
+
+function hashOpenFile(
+  fd: number,
+  deadline: number,
+  copy: number | undefined,
+): string | null {
+  const hash = createHash("sha256");
+  const buffer = Buffer.alloc(64 * 1024);
+  let remaining = MAX_SNAPSHOT_BYTES;
+  while (currentMs() < deadline) {
+    const length = readSync(fd, buffer, 0, buffer.length, null);
+    if (length === 0) return hash.digest("hex");
+    remaining -= BigInt(length);
+    if (remaining < 0n) return null;
+    const chunk = buffer.subarray(0, length);
+    hash.update(chunk);
+    if (copy !== undefined && !writeChunk(copy, chunk)) return null;
+  }
+  return null;
+}
+
+/** Hash the open file and check that all reads saw the same named object. */
+function digest(
+  root: string,
+  path: string,
+  observed: Observation,
+  deadline: number,
+  copy?: number,
+): string | null {
+  const name = join(root, path);
+  const fd = openSync(
+    name,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const start = fstatSync(fd, { bigint: true });
+    if (!start.isFile() || !observed.identity.endsWith(`/${version(start)}`))
+      return null;
+    const hash = hashOpenFile(fd, deadline, copy);
+    if (hash === null) return null;
+    if (
+      version(fstatSync(fd, { bigint: true })) !== version(start) ||
+      observe(root, path).identity !== observed.identity
+    )
+      return null;
+    return hash;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function inside(root: string, path: string): boolean {
+  const delta = relative(root, path);
+  return delta !== ".." && !delta.startsWith(`..${sep}`) && !isAbsolute(delta);
+}
+
+function trustedExecutable(root: string, executable: string): boolean {
+  return (
+    realpathSync.native(executable) === executable &&
+    !inside(root, executable) &&
+    lstatSync(executable).isFile() &&
+    (process.platform !== "win32" || /\.(exe|com)$/i.test(executable))
+  );
+}
+
+function verifierEnvironment(directory: string): NodeJS.ProcessEnv {
+  const windows = process.platform === "win32";
+  const systemRoot = process.env.SystemRoot;
+  return {
+    ...(windows
+      ? {
+          SystemRoot: systemRoot,
+          PATH: systemRoot ? join(systemRoot, "System32") : "",
+        }
+      : { PATH: "/usr/bin:/bin" }),
+    TMPDIR: directory,
+    TMP: directory,
+    TEMP: directory,
+  };
+}
+
+interface Check {
+  outcome: CheckOutcome;
+  digest?: string;
+}
+
+function copyForVerifier(
+  root: string,
+  path: string,
+  observed: Observation,
+  deadline: number,
+  copy: string,
+): string | null {
+  const fd = openSync(copy, "wx", 0o600);
+  try {
+    return digest(root, path, observed, deadline, fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+async function runVerifier(
+  executable: string,
+  copy: string,
+  scratch: string,
+  deadline: number,
+): Promise<CheckOutcome> {
+  const remaining = deadline - currentMs();
+  if (remaining <= 0) return "timed-out";
+  const result = await run([executable, copy], {
+    cwd: scratch,
+    env: verifierEnvironment(scratch),
+    timeoutSec: remaining / 1000,
+    reapGroup: true,
+    stdin: "",
+    stdout: "ignore",
+  });
+  if (result.timedOut || currentMs() >= deadline) return "timed-out";
+  if (
+    result.spawnFailed ||
+    result.bufferExceeded ||
+    result.groupSurvived ||
+    result.signal !== undefined
+  )
+    return "verifier-error";
+  if (result.code === 0) return "verified";
+  return result.code === 1 ? "rejected" : "verifier-error";
+}
+
+/** Give the verifier a copy, then confirm that both objects still match it. */
+async function verifySnapshot(
+  root: string,
+  path: string,
+  executable: string,
+  observed: Observation,
+  deadline: number,
+  scratch: string,
+): Promise<Check> {
+  const copy = join(scratch, "candidate");
+  const hash = copyForVerifier(root, path, observed, deadline, copy);
+  if (currentMs() >= deadline) return { outcome: "timed-out" };
+  if (hash === null) return { outcome: "changed" };
+  chmodSync(copy, 0o400);
+  const copyState = observe(scratch, "candidate");
+  const outcome = await runVerifier(executable, copy, scratch, deadline);
+  if (outcome !== "verified") return { outcome };
+  if (digest(scratch, "candidate", copyState, deadline) !== hash)
+    return {
+      outcome: currentMs() >= deadline ? "timed-out" : "verifier-error",
+    };
+  if (digest(root, path, observed, deadline) !== hash)
+    return { outcome: currentMs() >= deadline ? "timed-out" : "changed" };
+  return { outcome: "verified", digest: hash };
+}
+
+async function verify(
+  root: string,
+  path: string,
+  executable: string | null,
+  observed: Observation,
+  deadline: number,
+): Promise<Check> {
+  if (!observed.regular) return { outcome: "not-a-regular-file" };
+  if (executable === null) return { outcome: "unavailable" };
+  if ((observed.size ?? 0n) > MAX_SNAPSHOT_BYTES)
+    return { outcome: "too-large" };
+  let scratch: string | undefined;
+  try {
+    const temporaryRoot = realpathSync.native(tmpdir());
+    if (!trustedExecutable(root, executable) || inside(root, temporaryRoot))
+      return { outcome: "unavailable" };
+    scratch = mkdtempSync(join(temporaryRoot, "jig-gc-verify-"));
+    return await verifySnapshot(
+      root,
+      path,
+      executable,
+      observed,
+      deadline,
+      scratch,
+    );
+  } catch {
+    return { outcome: "unreadable" };
+  } finally {
+    if (scratch !== undefined)
+      rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+export async function inspectVerifiedFiles(
+  root: string,
+  entries: readonly string[],
+  rules: VerifiedFiles,
+): Promise<VerifiedFileEvidence> {
+  const deadline = currentMs() + VERIFY_LIMIT_MS;
+  const results: VerificationResult[] = [];
+  const files = new Map<string, boolean>();
+  const witnesses = new Map<string, Witness>();
+  const canonical = realpathSync.native(root);
+  for (const [path, executable] of rules) {
+    try {
+      const observed = observe(root, path);
+      const ignored = entries.some((entry) =>
+        relatedPath(entry.replace(/\/$/, "").toLowerCase(), path.toLowerCase()),
+      );
+      const result =
+        ignored && observed.identity !== "absent"
+          ? await verify(canonical, path, executable, observed, deadline)
+          : undefined;
+      if (result) results.push({ path, outcome: result.outcome });
+      if (result) files.set(path, result.outcome === "verified");
+      witnesses.set(
+        path,
+        result?.digest === undefined
+          ? { observed }
+          : { observed, digest: result.digest },
+      );
+    } catch {
+      files.set(path, false);
+      results.push({ path, outcome: "unreadable" });
+    }
+  }
+  return { results, files, witnesses };
+}
+
+type VerificationCheck = "contents" | "versions";
+
+function firstChangedFile(
+  root: string,
+  evidence: VerifiedFileEvidence | undefined,
+  check: VerificationCheck,
+): VerificationResult | undefined {
+  const deadline = currentMs() + VERIFY_LIMIT_MS;
+  for (const [path, witness] of evidence?.witnesses ?? []) {
+    try {
+      const observed = observe(root, path);
+      if (
+        observed.identity === witness.observed.identity &&
+        (check === "versions" ||
+          witness.digest === undefined ||
+          digest(root, path, observed, deadline) === witness.digest)
+      )
+        continue;
+    } catch {
+      // A file that can no longer be inspected cannot support collection.
+    }
+    return { path, outcome: "changed" };
+  }
+  return undefined;
+}
+
+/** End a digest scan with a quick pass over every object, including earlier files. */
+export function changedVerifiedFile(
+  root: string,
+  evidence: VerifiedFileEvidence | undefined,
+  check: VerificationCheck,
+): VerificationResult | undefined {
+  if (check === "contents") {
+    const changed = firstChangedFile(root, evidence, check);
+    if (changed !== undefined) return changed;
+  }
+  return firstChangedFile(root, evidence, "versions");
+}
+
+/** Replace the affected outcome while keeping the other files' results. */
+export function verificationResults(
+  evidence: VerifiedFileEvidence | undefined,
+  changed?: VerificationResult,
+): VerificationResult[] {
+  const results = evidence?.results ?? [];
+  if (changed === undefined) return results;
+  return [...results.filter((file) => file.path !== changed.path), changed];
+}

@@ -1868,13 +1868,16 @@ command can be registered as a collection kind.
 | `gc.worktree_roots` | distinct path list | Empty; roots containing the tool's worktrees, relative to the repository or absolute. `drive-pr` creates the working tree for a pull request that has none under the first root. A root that does not exist on the machine that runs the audit is not reported: a repository names the roots of every machine it is worked on. The agent tool's directory in the primary checkout (`.claude/worktrees`) is inspected whatever this lists, and needs no entry. The process opener's clone-specific root under `$JIG_HOME/worktrees` is also derived and inspected whenever present, even after switching runtimes | audit, gc, drive-pr |
 | `gc.scratch_prefixes` | distinct path list | Empty; path prefixes of scratch directory names, relative to the repository or absolute; a filesystem root is refused | audit, gc |
 | `gc.regenerable_paths` | distinct literal relative path list | `[.fallow]`; ignored paths that can be rebuilt, relative to each worktree. A path covers itself and its descendants only, never a similarly named sibling or a symbolic link. Trailing `/` is optional. No absolute paths, traversal, glob characters or `.context/` content outside `.context/scratch/`; Git metadata is refused. An explicit list replaces the default; `[]` disables it. The receipt names each path with rule `regenerable-path` | audit, gc |
+| `gc.verified_files` | map from literal relative file paths to absolute executable paths | Empty. Each entry requires a content check for one ignored file before worktree collection. File paths follow the literal-path restrictions above, with no trailing `/` or overlapping entries. See the [verifier contract](gc/README.md#content-verifiers). | audit, gc |
 
 A collecting run fetches `.config/jig.yaml` from the remote URL and base branch
 recorded at install. It intersects that declaration with the confirmed kinds,
 roots, prefixes and regenerable paths. Changes in a checkout, environment overrides, a changed
 remote URL, and newly widened base declarations cannot grant deletion authority.
-A report reads the checkout and names that source. An uninstalled repository
-can be reported but cannot be collected. After adding regenerable paths, refresh
+A report reads the checkout and names that source. When an installed
+repository declares verified files, the report also fetches the installed
+base before running any verifier. An uninstalled repository can be reported
+but cannot be collected. After adding regenerable paths, refresh
 the installed collector to confirm the widened bounds. Existing installations
 must also refresh after upgrading to a version that adds the default, even when
 their declaration does not change: older installed bounds deliberately exclude
@@ -3353,6 +3356,8 @@ gc:
   worktree_roots: [../worktrees]
   scratch_prefixes: [/tmp/example-test.]
   regenerable_paths: [.fallow, dist]
+  verified_files:
+    build/generated.bin: /opt/build-tools/verify-generated
 dispatch:
   identity: example-factory
   person: example-maintainer
