@@ -404,6 +404,21 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.372.5] - 2026-12-06
+
+### Fixed
+
+- On Linux, a review drive keeps its locks when it cannot read a process environment and that process shares the pass's ancestry, even if it moved to a separate control group. The original clone applies the same process check when re-arming a stopped drive.
+- The hub's change feed no longer answers a `changes` call 503 when another
+  writer briefly holds its database: the call waits up to a second for the
+  write lock to take its hold, and a lock that outlasts that is answered 409
+  `changes-busy` with a one-second retry. A drive pass waiting on the feed
+  keeps its cursor on that answer and asks again after the retry, instead of
+  polling the forge for a minute and starting over from a fresh cursor. A
+  database lock a hub job meets outside a storage call now fails the run
+  `busy`, retried by the next run, instead of reporting a defect. See [the
+  hub's README](plugin/hub/README.md). **Consumer action:** none.
+
 ## [0.372.4] - 2026-12-06
 
 ### Added
@@ -13379,7 +13394,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.372.4...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.372.5...HEAD
+[0.372.5]: https://github.com/jig-harness/jig/compare/v0.372.4...v0.372.5
 [0.372.4]: https://github.com/jig-harness/jig/compare/v0.372.3...v0.372.4
 [0.372.3]: https://github.com/jig-harness/jig/compare/v0.372.2...v0.372.3
 [0.372.2]: https://github.com/jig-harness/jig/compare/v0.372.1...v0.372.2
