@@ -118,6 +118,17 @@ categories:
           raised upstream by a team that uses Jig: an ask from its repository,
           or a finding from a live check it ran
 
+  # The issue asking for a recurring reflection class's structural fix:
+  # `pattern:<class>`, the slug being the class's name. `/jig:reflect` and
+  # `/jig:review-reflections` find a class's issue by this label
+  # (`issue_tracker.labels.pattern_prefix`, plugin/CONFIGURATION.md).
+  - id: pattern
+    prefix: "pattern:"
+    open: "[a-z0-9]+(-[a-z0-9]+)*"
+    max: 1
+    notes: >-
+      the recurring reflection class whose structural fix the issue asks for
+
 # flags — each fires a named process.
 flags:
   - id: roadmap
