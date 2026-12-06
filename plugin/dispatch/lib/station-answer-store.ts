@@ -282,10 +282,7 @@ export function keptApartKeys(repo: string, root = stateRoot()): Set<string> {
 }
 
 /** The items named by an untaken continuation's scope: a pickup of one of them must launch apart from items outside the scope, or its session could not be handed the answer. */
-export function continuationScopeKeys(
-  repo: string,
-  root = stateRoot(),
-): Set<string> {
+function continuationScopeKeys(repo: string, root = stateRoot()): Set<string> {
   const rows = stateDb(root)
     .query(
       `SELECT carry FROM station_answers

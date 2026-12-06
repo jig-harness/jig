@@ -718,6 +718,13 @@ function stepRead(outcome: Outcome<string | BatchContinuation, StepFailure>): {
     : { detail: value.detail, continued: value };
 }
 
+/** The dispatcher's steps that leave the work to a person, so the answer reads `held`. */
+const HANDS_OFF: ReadonlySet<ReturnType<typeof stepOf>> = new Set([
+  "hold",
+  "inspect",
+  "tag",
+]);
+
 /** Run the counted answer's step once, and keep how it ended. */
 async function act(
   action: Action & { cause: NeedCause },
@@ -742,9 +749,7 @@ async function act(
   const handedOff =
     waitPr !== undefined ||
     pickupHoldOf(decision, counted) !== undefined ||
-    step === "hold" ||
-    step === "inspect" ||
-    step === "tag";
+    HANDS_OFF.has(step);
   if (!outcome.ok && outcome.failure.code === "waiting") {
     unclaimAnswer(row, root);
     return {
@@ -1034,19 +1039,20 @@ function hiddenCard(
   };
 }
 
+/** Why a pickup a person's answer held is quiet: the hold the step placed, and when it ends; `null` for any other step. */
+function pickupHeldWhy(acted: ActedAnswer | undefined): string | null {
+  const detail = acted?.detail;
+  if (acted === undefined || detail == null) return null;
+  const chose = `${acted.author} chose ${acted.option}; ${detail}`;
+  if (/^held .+ until PR #\d+ merges$/.test(detail))
+    return `${chose}, and the pickup resumes when it merges`;
+  return /^held .+; no pickup starts until/.test(detail) ? chose : null;
+}
+
 /** Why an answered need sits among the report's quiet entries. */
 function answeredHoldWhy(action: Action): string {
-  const acted = action.answered?.acted;
-  if (
-    acted?.detail != null &&
-    /^held .+ until PR #\d+ merges$/.test(acted.detail)
-  )
-    return `${acted.author} chose ${acted.option}; ${acted.detail}, and the pickup resumes when it merges`;
-  if (
-    acted?.detail != null &&
-    /^held .+; no pickup starts until/.test(acted.detail)
-  )
-    return `${acted.author} chose ${acted.option}; ${acted.detail}`;
+  const held = pickupHeldWhy(action.answered?.acted);
+  if (held !== null) return held;
   if (action.cause !== "release-owed")
     return `${action.answered?.acted?.author ?? "a person"} chose I'll handle it — hide this card for this ${action.cause ?? "need"}; nothing is done and the work stays where it is; it returns when its facts change`;
   const unread = action.answered?.unread;
