@@ -72,6 +72,29 @@ import { currentMs, isoOf, parseMs } from "../shared/time.ts";
 /** Days a receipt is kept unless the machine file's `receipts_days` says otherwise. */
 const RETENTION_DAYS = 30;
 
+/** Records and the bytes of their bodies. */
+export interface ReportVolume {
+  records: number;
+  bytes: number;
+}
+
+/**
+ * How one tick moved the host's report queue: what it wrote to the outbox,
+ * what the hub acknowledged, the receipts it dropped as older than the hub
+ * keeps, and where the queue stood after it.
+ */
+export interface HubReportCounts {
+  staged: ReportVolume;
+  acknowledged: ReportVolume;
+  /** Receipts dropped unsent because the hub would no longer keep them. */
+  expired: number;
+  /** The newest revision staged and the hub's acknowledgement, after the tick. */
+  revision: number;
+  acknowledgement: number;
+  /** Records still waiting for the hub, receipts not yet numbered included. */
+  waiting: number;
+}
+
 export interface TickReceipt {
   version: 1;
   runId: string;
@@ -109,6 +132,8 @@ export interface TickReceipt {
   busy?: { path: string; heldBy: string }[];
   /** The hub has not answered successfully since this time. The tick reads directly. */
   hub?: { since: string; code: string };
+  /** How the host's report queue to the hub moved in this tick (`hub/host/report.ts`). */
+  hubReport?: HubReportCounts;
   /** The outside systems that did not answer in this tick, so no further request went to them in it; the next tick probes each once before it reads on. */
   unanswered?: { system: string; class: string; reason: string }[];
   /** The trackers this tick had no credential for, each named once: it sent such a tracker nothing after its first call, and exits with the `unauthorized` class's status (`lib/no-credential.ts`). */

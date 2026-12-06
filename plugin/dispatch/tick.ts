@@ -691,7 +691,7 @@ async function closeTick(
   );
   if (costs.unavailable === true) receipt.outboundUnavailable = true;
   else Object.assign(receipt, ledgerFindings(costs, context.startedMs));
-  await context.hub?.report();
+  await context.hub?.report(receipt);
   const hubStatus = context.hub?.status();
   if (hubStatus !== undefined) receipt.hub = hubStatus;
   // The dashboard's copy is written here, so it carries the final hub status; the receipt file adds `close`.
