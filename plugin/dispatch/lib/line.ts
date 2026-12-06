@@ -136,6 +136,7 @@ function needStage(cause: NeedCause): LineNeed["stage"] {
   if (cause === "nudge-unanswered") return "steer";
   if (
     cause === "stalled" ||
+    cause === "red-base" ||
     cause === "double-claim" ||
     cause === "pickup-question" ||
     cause === "pickup-ended" ||

@@ -602,7 +602,8 @@ export async function resumeSteward(
 ): Promise<void> {
   const source = sourceOf(state, observation, decision);
   if (
-    serialUndecided !== null &&
+    (serialUndecided !== null ||
+      observation.opened.report.redBase !== undefined) &&
     !("refused" in source) &&
     source.record.action === "pickup"
   )

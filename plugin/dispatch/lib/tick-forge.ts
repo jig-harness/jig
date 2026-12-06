@@ -25,6 +25,7 @@ import type { PickupArms } from "./pickup-arms.ts";
  * listing fails, and the comment listings the tick's reads refuse
  * (`tick-reads.ts`) read as failed listings.
  */
+import type { TickReads } from "./tick-reads.ts";
 import type { SharedRecords } from "../../shared/records/shared.ts";
 import { adoptionNote, adoptionOf } from "./adopt.ts";
 import { readMarkers } from "./followup-marker.ts";
@@ -96,6 +97,7 @@ export interface ForgeRead {
 
 /** What the forge's part of a tick reads through beside the forge itself: the repository's query, the tick's comment listings, the login read once per tick, and the pool its listings run through. */
 export interface ForgeReads {
+  baseHead?: TickReads["baseHead"];
   repository(path: string): Promise<RepositoryOutcome>;
   pullRequestComments(
     slug: string,
@@ -224,6 +226,7 @@ export async function readForge(
     prefetch(reads.comments, repo.slug, toRead);
     const unlabeled = out.open.length - toRead.length;
     const adoption = adoptionOf(section, out.login);
+    const readHead = reads.baseHead?.(repo.slug);
     out.drives = await readDrives(
       repo.slug,
       out.login,
@@ -236,6 +239,13 @@ export async function readForge(
         admit: (read) => reads.pool.run(read),
         bound: reads.bound,
         pickupArms,
+        baseHead:
+          readHead === undefined
+            ? undefined
+            : (branch) =>
+                branch === repo.defaultBranch && repo.defaultHead !== undefined
+                  ? Promise.resolve({ oid: repo.defaultHead })
+                  : readHead(branch),
         reviewer: {
           cwd: repo.path,
           ...(section.reviewerFailures === undefined
