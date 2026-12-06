@@ -181,11 +181,19 @@ function canonicalRoot(path: string): string {
 }
 
 /**
- * Whether `path` sits inside a Git checkout: one of its ancestors carries
- * Git's checkout marker, a `.git` directory or the `.git` file a linked
+ * Whether `path` sits inside a Git checkout that carries Git's checkout
+ * marker in an ancestor: a `.git` directory or the `.git` file a linked
  * worktree or submodule has. A checkout of any repository changes
- * independently of the machine's policy, so no inventory of this
- * repository's roots needs to be complete for it to stay untrusted. An
+ * independently of the machine's policy, so a marked one is refused
+ * whichever repository owns it, without an inventory of this repository's
+ * roots.
+ *
+ * The scan cannot recognize a working tree that reaches an external Git
+ * directory through `core.worktree` or `GIT_DIR`/`GIT_WORK_TREE`: such a
+ * tree carries no marker, and nothing in it says which directory belongs
+ * to it. Trust therefore rests on the installation root being writable
+ * only by the machine, which no checkout can put content into; this scan
+ * is the additional refusal for the layouts a marker reveals. An
  * unreadable ancestor is left to the caller's error path, which refuses
  * verification.
  */
@@ -205,9 +213,11 @@ function insideCheckout(path: string): boolean {
 
 /**
  * A verifier the machine trusts: canonical, a file, beneath one of the
- * machine's installation roots, and inside no checkout, the candidate's
- * included. A checkout can change independently of the machine's policy,
- * whatever repository it belongs to, so it never widens this.
+ * machine's trusted installation roots, and inside no checkout that
+ * carries Git's marker. Trust comes from the installation root being
+ * writable only by the machine: a checkout changes independently of the
+ * machine's policy, whatever repository it belongs to, so it never
+ * widens this, and the marker scan below refuses the layouts it can see.
  */
 function trustedExecutable(
   root: string,

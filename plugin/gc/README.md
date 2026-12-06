@@ -174,14 +174,19 @@ output or local work. For example, `gc.verified_files` can map
 `build/generated.bin` to `/opt/build-tools/verify-generated`. The verifier
 must resolve beneath one of the machine's trusted installation roots
 (`verifier_roots` in [the machine's collection
-policy](../CONFIGURATION.md#the-machines-collection-policy)), and inside no
-Git checkout, the candidate worktree included. A checkout of any repository
-can change independently of the machine's policy, so no list of this
-repository's roots decides trust. Its path
+policy](../CONFIGURATION.md#the-machines-collection-policy)). Those roots
+must be writable only by the machine: a checkout of any repository can change
+independently of the machine's policy, so the root's own protection is what
+keeps checkout content from supplying or authorizing a verifier. As a second
+check, a verifier whose path has a Git checkout marker in an ancestor — a
+`.git` directory or the `.git` file a linked worktree or submodule has — is
+refused, whichever repository owns it. That check cannot recognize a working
+tree that reaches an external Git directory through `core.worktree` or
+`GIT_DIR`/`GIT_WORK_TREE`, because such a tree carries no marker; keep
+checkout content out of an installation root instead. Its path
 must be absolute and canonical, without symbolic links. On Windows use a
 native `.exe` or `.com` executable. A verifier that resolves nowhere trusted
-is unavailable, which keeps the worktree: a checkout can change independently
-of the machine's policy, so it never authorizes its own verifier.
+is unavailable, which keeps the worktree.
 
 Only an exact file-and-verifier pair in both the fetched base configuration
 and the machine's installed bounds can run. A report for the installed
