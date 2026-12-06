@@ -404,6 +404,13 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.372.1] - 2026-12-06
+
+### Fixed
+
+- A foreground-wait launch the launcher cancelled no longer reports its startup as succeeded when the runner records the command's identity after the cancellation request. `startupSucceeded` stays false for every cancelled launch, so a later reader of the completion authority cannot treat it as a successful handoff, and a launch that runs out its startup budget no longer reports success when that note-less authority says the startup failed.
+- A large repository snapshot can reach the hub across several report pages. If another record exceeds the page limit, the host names the repository, record kind, and size in its log and continues reporting.
+
 ## [0.372.0] - 2026-12-06
 
 ### Changed
@@ -13301,7 +13308,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.372.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.372.1...HEAD
+[0.372.1]: https://github.com/jig-harness/jig/compare/v0.372.0...v0.372.1
 [0.372.0]: https://github.com/jig-harness/jig/compare/v0.371.3...v0.372.0
 [0.371.3]: https://github.com/jig-harness/jig/compare/v0.371.2...v0.371.3
 [0.371.2]: https://github.com/jig-harness/jig/compare/v0.371.1...v0.371.2
