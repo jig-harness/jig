@@ -244,6 +244,64 @@ console.log(JSON.stringify({ pages, status: tick.status() }));
     }
   }, 90_000);
 
+  it("leaves local budget contention out of the hub status and counts it in the ledger", async () => {
+    const w = fixture();
+    const hub = fakeHub(w, "serve");
+    const entry = join(w.root, "local-budget.ts");
+    const ledger = resolve(import.meta.dir, "../../shared/outbound/ledger.ts");
+    const hubTick = resolve(import.meta.dir, "../lib/hub-tick.ts");
+    const machineConfig = resolve(import.meta.dir, "../lib/machine-config.ts");
+    writeFileSync(
+      entry,
+      `import { Database } from "bun:sqlite";
+import { currentLedgerPath, ledgerReport, withLedgerPath } from ${JSON.stringify(ledger)};
+const { beginHubTick } = await import(${JSON.stringify(hubTick)});
+const { readMachineConfig } = await import(${JSON.stringify(machineConfig)});
+const machine = readMachineConfig();
+if (!machine.ok) throw new Error(machine.failure.reason);
+await withLedgerPath(${JSON.stringify(join(w.root, "local-budget.sqlite"))}, async () => {
+  const tick = await beginHubTick(machine.value);
+  if (!tick) throw new Error("the enrolled tick is absent");
+  if (tick.status() !== undefined) throw new Error(JSON.stringify(tick.status()));
+  const writer = new Database(currentLedgerPath());
+  writer.run("BEGIN IMMEDIATE");
+  let read;
+  try {
+    read = await tick.read([{ kind: "repo", repository: ${JSON.stringify(SLUG)} }], 0);
+  } finally {
+    writer.close();
+  }
+  let rows;
+  const deadline = performance.now() + 2_000;
+  do {
+    rows = ledgerReport().rows.filter((row) => row.operation === "read");
+    if (rows.length > 0) break;
+    await Bun.sleep(10);
+  } while (performance.now() < deadline);
+  console.log(JSON.stringify({ read, status: tick.status(), rows }));
+});
+`,
+    );
+    try {
+      enroll(w, hub.server.url.origin, hub.fingerprint);
+      const result = await w.dispatch([], entry);
+      expectSpawnExit(result, 0);
+      const { read, status, rows } = JSON.parse(result.stdout);
+      expect(status).toBeUndefined();
+      expect(read).toBeNull();
+      expect(hub.requests).not.toContain("/v1/read");
+      expect(rows).toEqual([
+        expect.objectContaining({
+          requests: 0,
+          cost: 0,
+          failures: { "local-contention": 1 },
+        }),
+      ]);
+    } finally {
+      await hub.server.stop(true);
+    }
+  }, 90_000);
+
   it("plans through the hub what a direct tick plans, reading the repository's facts from it", async () => {
     const direct = await directPlan();
     expect(direct.map(([stage, target]) => `${stage} ${target}`)).toEqual([

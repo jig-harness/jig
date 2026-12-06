@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { Buffer } from "node:buffer";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
@@ -10,6 +10,7 @@ import {
   memoryBudgetStore,
 } from "../../../shared/outbound/budget.ts";
 import {
+  type CallRecord,
   withLedgerPath,
   withLedgerWriter,
 } from "../../../shared/outbound/ledger.ts";
@@ -148,7 +149,9 @@ test("a request carrying a credential needs a pin and a protected origin", async
   }
 });
 
-test("a dispatch read gives up promptly when its local budget is locked", async () => {
+async function withLockedBudget(
+  work: (release: () => void) => Promise<void>,
+): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), "hub-read-budget-"));
   const path = join(dir, "budget.sqlite");
   const initialized = openDatabase({ path, migrations: BUDGET_MIGRATIONS });
@@ -156,35 +159,129 @@ test("a dispatch read gives up promptly when its local budget is locked", async 
   const writer = new Database(path);
   writer.run("BEGIN IMMEDIATE");
   try {
-    let sent = false;
-    const began = performance.now();
-    const result = await withLedgerPath(path, () =>
-      callHub(
-        target,
-        "read",
-        {},
-        {
-          readRepository: "example/repo",
-          timeoutMs: 50,
-          fetchImpl: (() => {
-            sent = true;
-            throw new Error("this request should be refused before sending");
-          }) as unknown as typeof fetch,
-        },
-      ),
-    );
-    expect(performance.now() - began).toBeLessThan(500);
-    expect(sent).toBe(false);
-    expect(result).toMatchObject({
-      ok: false,
-      failure: {
-        code: "unreachable",
-        reason: expect.stringContaining("local request budget was busy"),
-      },
-    });
+    await withLedgerPath(path, () => work(() => writer.run("ROLLBACK")));
   } finally {
     writer.close();
     closeDatabase(path);
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
+}
+
+test("a dispatch read is retried after the final local budget wait", async () => {
+  await withLockedBudget(async (release) => {
+    const fetchImpl = mock(fetchAnswer("valid"));
+    let now = 0;
+    const clock = spyOn(performance, "now").mockImplementation(() => {
+      const value = now;
+      now += 5;
+      return value;
+    });
+    try {
+      const pending = callHub(
+        target,
+        "read",
+        {},
+        {
+          credential: "fixture-token",
+          readRepository: "example/repo",
+          timeoutMs: 40,
+          fetchImpl: fetchImpl as unknown as typeof fetch,
+        },
+      );
+      expect(fetchImpl).not.toHaveBeenCalled();
+      release();
+      expect(await pending).toMatchObject({ ok: true });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+});
+
+test("a dispatch read records zero requests when its local budget stays locked", async () => {
+  await withLockedBudget(async () => {
+    let sent = false;
+    const records: CallRecord[] = [];
+    const began = performance.now();
+    const result = await withLedgerWriter(
+      (row) => records.push(row),
+      () =>
+        callHub(
+          target,
+          "read",
+          {},
+          {
+            readRepository: "example/repo",
+            timeoutMs: 1_000,
+            fetchImpl: (() => {
+              sent = true;
+              throw new Error("this request should be refused before sending");
+            }) as unknown as typeof fetch,
+          },
+        ),
+    );
+    expect(performance.now() - began).toBeLessThan(1_000);
+    expect(sent).toBe(false);
+    expect(result).toMatchObject({
+      ok: false,
+      failure: {
+        code: "local-contention",
+        reason: expect.stringContaining("local request budget was busy"),
+      },
+    });
+    expect(records).toMatchObject([
+      {
+        system: "hub",
+        operation: "read",
+        failure: "local-contention",
+        requests: 0,
+        cost: 0,
+      },
+    ]);
+  });
+});
+
+test("a dispatch read aborted while the local budget is locked is stopped, not contended", async () => {
+  await withLockedBudget(async () => {
+    const controller = new AbortController();
+    let sent = false;
+    const records: CallRecord[] = [];
+    const pending = withLedgerWriter(
+      (row) => records.push(row),
+      () =>
+        callHub(
+          target,
+          "read",
+          {},
+          {
+            readRepository: "example/repo",
+            timeoutMs: 1_000,
+            signal: controller.signal,
+            fetchImpl: (() => {
+              sent = true;
+              throw new Error("this request should be stopped before sending");
+            }) as unknown as typeof fetch,
+          },
+        ),
+    );
+    controller.abort();
+    expect(await pending).toMatchObject({
+      ok: false,
+      unsent: true,
+      failure: {
+        code: "unreachable",
+        reason: "the hub was not sent: the request was stopped first",
+      },
+    });
+    expect(sent).toBe(false);
+    expect(records).toMatchObject([
+      {
+        system: "hub",
+        operation: "read",
+        failure: "unreachable",
+        requests: 0,
+        cost: 0,
+      },
+    ]);
+  });
+});

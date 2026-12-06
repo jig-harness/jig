@@ -356,7 +356,7 @@ export async function beginHubTick(
       since: isoFromMs(currentMs()),
       code: protocolCode ?? code,
     };
-    if (part === undefined) {
+    if (part === undefined && code !== "local-contention") {
       if (code === "too-costly") sizeFailure ??= status;
       else firstReadFailure ??= status;
     }
