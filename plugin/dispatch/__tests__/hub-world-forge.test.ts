@@ -330,7 +330,6 @@ describe("an enrolled tick's forge part", () => {
     ]);
     expect(making(calls, [...FORGE_PART, ...MERGE_PART])).toEqual([]);
   }, 120_000);
-
   it("serves the look-back's merges from the copy and lists on the forge a merge from before it whose follow-up the host still owes, planning what a direct tick plans", async () => {
     const stageStart = isoFromMs(currentMs() - 30 * DAY_MS);
     const owedAt = isoFromMs(currentMs() - 9 * DAY_MS);
@@ -422,7 +421,6 @@ describe("an enrolled tick's forge part", () => {
     expect(asked(hub, 3)).toBe(false);
     expect(making(calls, MERGE_PART)).toEqual([]);
   }, 120_000);
-
   it("lists the merges on the forge when the follow-up window starts before what the copy's merge listing covers", async () => {
     const direct = await directOutcome();
     const { receipt, hub, calls } = await hubTick(
@@ -442,7 +440,6 @@ describe("an enrolled tick's forge part", () => {
     expect(making(calls, FORGE_PART)).toEqual([]);
     expect(receipt.stderr).toContain("before the merges the hub lists");
   }, 120_000);
-
   it("does not use a merge listing whose start is no date, or whose facts no read confirmed", async () => {
     const direct = await directOutcome();
     for (const garble of [
@@ -490,7 +487,6 @@ describe("an enrolled tick's forge part", () => {
       await hub.server.stop(true);
     }
   }, 120_000);
-
   it("lists the merges on the forge, and warns, when the copy's merge listing does not read", async () => {
     const direct = await directOutcome();
     const { receipt, calls } = await hubTick((copy) => {
@@ -504,7 +500,6 @@ describe("an enrolled tick's forge part", () => {
     expect(making(calls, ["--state merged"])).toHaveLength(1);
     expect(receipt.stderr).toContain("the hub's merge listing does not read");
   }, 120_000);
-
   it("lists the merges on the forge when the copy holds one in part, and reads the open pull requests from the copy", async () => {
     const direct = await directOutcome();
     const { receipt, calls } = await hubTick((copy) => {
@@ -516,7 +511,6 @@ describe("an enrolled tick's forge part", () => {
     expect(making(calls, ["--state merged"])).toHaveLength(1);
     expect(making(calls, FORGE_PART)).toEqual([]);
   }, 120_000);
-
   it("plans the same when the hub refuses the merges, lists them alone on the forge, and leaves the receipt's hub status alone", async () => {
     const direct = await directOutcome();
     const { receipt, calls } = await hubTick(
