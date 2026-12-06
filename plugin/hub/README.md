@@ -473,8 +473,10 @@ re-read over an interval, divide the `hub_webhook_deliveries` count for
 The hub can ask GitHub to redeliver its App's own failed webhooks. Every
 ten minutes it refreshes the delivery log and works newest first, within
 the reconciliation sweep's interval. A slow log scan leaves half the run's
-time for the redelivery requests it already found. The hub determines the
-age from the original attempt or a time-based delivery ID. Each run can send
+time for the redelivery requests it already found, and the next run goes on
+from the older pages it did not reach. The hub determines the age from the
+original attempt or a time-based delivery ID, and remembers it, with the
+requests made, for each delivery it asks for. Each run can send
 up to 80 redelivery requests at one REST request each. On the regular schedule that is up to
 480 requests an hour, or 9.6% of a 5,000-request hourly budget. Delivery-log
 reads are charged separately through the same governed transport.
@@ -524,10 +526,11 @@ hub serves:
 
 GitHub does not resend a delivery that failed. With the App configured,
 the hub reads the App's delivery log every 10 minutes, signed in as the App
-itself, back to where its last run reached less 15 minutes (never more than
-the 3 days GitHub keeps them), and asks GitHub to deliver again each one
-that failed or timed out and that the hub has not admitted, at most 3
-times a delivery.
+itself, from the newest delivery back to where an earlier run reached less
+15 minutes, further when work is outstanding, and never past the
+reconciliation sweep's interval (an hour). It asks GitHub to deliver again
+each one that failed or timed out and that the hub has not admitted, at
+most 3 times a delivery; the sweep covers what is older.
 The hub can accept signed deliveries while the App credential is
 unavailable. GitHub reconciliation runs when the credential is available.
 

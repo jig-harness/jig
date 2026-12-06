@@ -7,4 +7,5 @@ release: patch
 - The hub checks for fresh GitHub webhook failures on every redrive run. It
   asks newest first, skips deliveries older than the reconciliation sweep
   interval, and reports skipped and still-pending counts. Each scheduled run
-  can send up to 80 redelivery requests.
+  can send up to 80 redelivery requests, and a log scan cut short goes on from
+  its older pages in the next run.

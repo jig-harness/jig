@@ -5,12 +5,16 @@
  * a margin for late log entries, or earlier when work is outstanding,
  * bounded by the sweep interval.
  *
- * A new run reads from the first page even when the previous run stopped.
- * Its checkpoint remembers settled attempt ids until they age out, so a
- * lagging delivery log does not cause duplicate requests. A refusal of a
- * single delivery is recorded and passed. A transport failure that needs
- * a later retry is surfaced. A slow or unreadable older page allows work
- * from the pages already read, with the mark left in place for the next run.
+ * A new run reads from the first page even when the previous run stopped,
+ * and once it reaches what that run read, it goes on from the older page
+ * that run did not. The checkpoint (`redrive-checkpoint.ts`) keeps the
+ * failures not yet asked for and, until the delivery ages out, what was
+ * asked of each: a lagging delivery log causes no duplicate request, and
+ * the cap and the original time hold when a scan reads only some of a
+ * delivery's attempts. A refusal of a single delivery is recorded and
+ * passed. A transport failure that needs a later retry is surfaced. A slow
+ * or unreadable older page allows work from the pages already read, with the
+ * mark left in place for the next run.
  */
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
@@ -20,6 +24,16 @@ import { runJob, type StepResult } from "./jobs.ts";
 import type { OutboundOutcome } from "./outbound.ts";
 import { DIRECTORY_PARTITION } from "./partitions.ts";
 import type { HubPorts } from "./ports.ts";
+import {
+  type Ask,
+  type Asked,
+  mergeSeen,
+  onward,
+  own,
+  type Resume,
+  type Seen,
+  unfinishedWork,
+} from "./redrive-checkpoint.ts";
 import type { JobHandler, SchedulingFailureCode } from "./scheduling.ts";
 import type { UnitContext } from "./unit.ts";
 import {
@@ -72,25 +86,18 @@ export function scheduleRedrive(
   });
 }
 
-/** What the window holds of one GUID: its newest attempt's id, whether that failed, its redeliveries and its oldest attempt's time. */
-type Seen = readonly [
-  id: string,
-  failed: boolean,
-  redeliveries: number,
-  originalAt: number | null,
-  newestAt: number,
-];
-
-/** A delivery to ask for: its newest attempt's id, its GUID and its oldest attempt's time. */
-type Ask = readonly [id: string, guid: string, oldestAt: number];
-
 type RedriveProgress = {
   readonly next: string | null;
   readonly since: number;
   readonly reached: number | null;
+  /** The oldest attempt read on the way to `next`. */
+  readonly oldest: number | null;
+  readonly resume: Resume | null;
   readonly seen: Readonly<Record<string, Seen>>;
+  /** Failures an earlier run read and did not ask for. */
+  readonly carried: Readonly<Record<string, Seen>>;
   readonly pending: readonly Ask[];
-  readonly settled: Readonly<Record<string, number>>;
+  readonly asked: Readonly<Record<string, Asked>>;
   readonly requested: number;
   readonly expired: number;
   readonly unread?: boolean;
@@ -222,21 +229,49 @@ async function fresh(
   if (!mark.ok) return mark;
   const { reachedAt } = mark.value;
   const cutoff = ports.clock.now() - SWEEP_MS;
-  // Legacy progress has no settled ids and may hold a days-old queue.
-  const previous = stored?.settled === undefined ? null : stored;
+  // Legacy progress records nothing asked and may hold a days-old queue.
+  const previous = stored?.asked === undefined ? null : stored;
   const since = reachedAt === null ? cutoff : reachedAt - MARK_MARGIN_MS;
   return ok({
     next: FIRST_PAGE,
     since: Math.min(since, previous?.since ?? cutoff),
     reached: null,
+    oldest: null,
+    resume: olderPages(previous, cutoff),
     seen: {},
+    carried:
+      previous === null
+        ? {}
+        : unfinishedWork(previous.carried, previous.seen, previous.pending),
     pending: [],
-    settled: Object.fromEntries(
-      Object.entries(previous?.settled ?? {}).filter(([, at]) => at >= cutoff),
+    asked: Object.fromEntries(
+      Object.entries(previous?.asked ?? {}).filter(
+        ([, [, at]]) => at >= cutoff,
+      ),
     ),
     requested: 0,
     expired: 0,
   });
+}
+
+/** The older pages an earlier run left unread, while they are still inside the window. */
+function olderPages(
+  previous: RedriveProgress | null,
+  cutoff: number,
+): Resume | null {
+  if (previous === null) return null;
+  const resume = previous.resume ?? stoppedAt(previous);
+  return resume !== null && resume.tail >= cutoff ? resume : null;
+}
+
+/** Where a scan stopped, when it had read a page and had another to read. */
+function stoppedAt({ next, reached, oldest }: RedriveProgress): Resume | null {
+  return next === null ||
+    next === FIRST_PAGE ||
+    reached === null ||
+    oldest === null
+    ? null
+    : { path: next, head: reached, tail: oldest };
 }
 
 /** Read the bounded window, then spend the run's request allowance. */
@@ -249,7 +284,7 @@ function redriveStep(
   const cutoff = ports.clock.now() - SWEEP_MS;
   if (progress.next !== null) {
     if (ports.clock.now() >= scan.deadlineAt)
-      return pageUnread(ports, context, progress, {
+      return pageUnread(ports, context, resumable(progress), {
         code: "scan-deadline",
         reason: "the scan reached the time reserved for redelivery requests",
       });
@@ -294,7 +329,7 @@ async function finishRun(
     at.unread === true
       ? at.since
       : [
-          ...Object.values(at.settled),
+          ...Object.values(at.asked).map(([, deliveryAt]) => deliveryAt),
           ...at.pending.map(([, , deliveryAt]) => deliveryAt),
         ].reduce(
           (oldest, deliveryAt) => Math.min(oldest, deliveryAt),
@@ -314,7 +349,7 @@ async function askNext(
   at: RedriveProgress,
 ): Promise<Step> {
   const [ask, ...rest] = at.pending as [Ask, ...Ask[]];
-  const [id, guid, oldestAt] = ask;
+  const [id, guid, originalAt, attemptAt, redeliveries] = ask;
   reportPending(ports, context, at.pending.length);
   const sent = await ports.outbound.call(context, {
     system: "github",
@@ -343,7 +378,10 @@ async function askNext(
     progress: {
       ...at,
       pending: rest,
-      settled: { ...at.settled, [id]: oldestAt },
+      asked: {
+        ...at.asked,
+        [guid]: [redeliveries + 1, originalAt, attemptAt] satisfies Asked,
+      },
       requested: at.requested + 1,
     },
     done: false,
@@ -409,9 +447,26 @@ async function readPage(
     at.reached,
   );
   const next = page.value.next ?? null;
-  if (next !== null && recent.length === read.length)
-    return ok({ progress: { ...at, next, seen, reached }, done: false });
-  return prepareAsks(ports, context, { ...at, reached, seen });
+  if (next === null || recent.length < read.length)
+    return prepareAsks(ports, context, {
+      ...at,
+      reached,
+      seen,
+      resume: null,
+    });
+  const oldest = read.reduce<number | null>(
+    (least, attempt) => Math.min(least ?? attempt.at, attempt.at),
+    at.oldest,
+  );
+  return ok({
+    progress: { ...at, reached, seen, ...onward(at.resume, next, oldest) },
+    done: false,
+  });
+}
+
+/** `at` stopped for a cause that waiting clears, so a later run reads on from here. */
+function resumable(at: RedriveProgress): RedriveProgress {
+  return { ...at, resume: at.resume ?? stoppedAt(at) };
 }
 
 function handlePageFailure(
@@ -422,12 +477,10 @@ function handlePageFailure(
   page: Extract<OutboundOutcome<never>, { ok: false }>,
 ): Promise<Step> {
   const { code } = page.failure;
-  if (
-    (code === "server-fault" || code === "unreachable") &&
-    at.next !== FIRST_PAGE
-  ) {
+  // The transport decides whether the requests may still be sent.
+  if (RETRYABLE.has(code) && at.next !== FIRST_PAGE) {
     scan.failure = page;
-    return pageUnread(ports, context, at, page.failure);
+    return pageUnread(ports, context, resumable(at), page.failure);
   }
   return RETRYABLE.has(code) || code === "unauthorized"
     ? Promise.resolve(page)
@@ -442,7 +495,13 @@ async function prepareAsks(
   const pending = await toAsk(ports, context, at);
   if (!pending.ok) return pending;
   return ok({
-    progress: { ...at, next: null, seen: {}, ...pending.value },
+    progress: {
+      ...at,
+      next: null,
+      seen: {},
+      carried: {},
+      ...pending.value,
+    },
     done: false,
   });
 }
@@ -505,8 +564,9 @@ async function toAsk(
 ): Promise<Outcome<{ pending: Ask[]; expired: number }, string>> {
   const cutoff = ports.clock.now() - SWEEP_MS;
   const since = Math.max(at.since, cutoff);
-  const candidates = Object.entries(at.seen).filter(
-    ([, [id, failedLast]]) => failedLast && !Object.hasOwn(at.settled, id),
+  const candidates = Object.entries(mergeSeen(at.carried, at.seen)).filter(
+    ([guid, [, failedLast, , , newestAt]]) =>
+      failedLast && newestAt > (own(at.asked, guid)?.[2] ?? -Infinity),
   );
   const held = await admittedGuids(
     ports,
@@ -516,14 +576,18 @@ async function toAsk(
   if (!held.ok) return held;
   const pending: Ask[] = [];
   let expired = 0;
-  for (const [guid, [id, , redeliveries, original, newestAt]] of candidates) {
+  for (const [guid, [id, , read, readAt, newestAt]] of candidates) {
+    const asked = own(at.asked, guid);
+    const original = readAt ?? asked?.[1] ?? null;
     if (held.value.has(guid) || original === null) continue;
     if (original < cutoff) {
       expired++;
       continue;
     }
     if (newestAt < since) continue;
-    if (redeliveries < MOST_REDELIVERIES) pending.push([id, guid, original]);
+    const redeliveries = Math.max(read, asked?.[0] ?? 0);
+    if (redeliveries < MOST_REDELIVERIES)
+      pending.push([id, guid, original, newestAt, redeliveries]);
     else
       ports.observability.event(context, {
         name: "hub.webhook.redrive-given-up",
