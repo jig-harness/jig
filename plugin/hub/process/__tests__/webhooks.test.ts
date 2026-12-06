@@ -37,6 +37,7 @@ import {
   webhookDoctorChecks,
   type WebhookDoctorProbes,
 } from "../doctor-webhooks.ts";
+import { readInstallationOwner } from "../../core/github-owners.ts";
 import { appJwt, githubAppOutbound } from "../github-app.ts";
 import { parseHubSettings } from "../settings.ts";
 import {
@@ -79,6 +80,25 @@ describe("the settings' webhook sources", () => {
     expect(githubAlone.ok && githubAlone.value.webhookSources.github).toEqual({
       app: null,
     });
+  });
+
+  test("GitHub owners are case-insensitive, and an empty list is explicit", () => {
+    const settings = (owners: string) =>
+      parse(
+        `webhooks:\n  github:\n    app: { id: 42, private_key: /k.pem }\n    owners: ${owners}\n`,
+      );
+    const owners = settings("[Team-One, team-one, managed_acme]");
+    const empty = settings("[]");
+    expect(owners.ok && owners.value.webhookSources.github?.owners).toEqual([
+      "team-one",
+      "managed_acme",
+    ]);
+    expect(empty.ok && empty.value.webhookSources.github?.owners).toEqual([]);
+    expect(settings("[team/repo]").ok).toBe(false);
+    expect(settings("null").ok).toBe(false);
+    expect(parse("webhooks:\n  github:\n    owners: [team-one]\n").ok).toBe(
+      false,
+    );
   });
 
   test("a malformed App, team list or unknown key is refused", () => {
@@ -363,6 +383,76 @@ describe("the GitHub App", () => {
     }
   });
 
+  test("installation owner lookups share an App JWT request and reuse its answer", async () => {
+    const paths: string[] = [];
+    const port = githubAppOutbound({
+      app: { id: 42, privateKey: "/unused.pem" },
+      identity,
+      database: scratch,
+      key: privateKey,
+      now: () => now,
+      owners: ["owner"],
+      governor: budgetGovernorWith(memoryBudgetStore()),
+      record: () => undefined,
+      fetch: async (url, init) => {
+        paths.push(new URL(url).pathname);
+        expect(new Headers(init.headers).get("authorization")).toBe(
+          `Bearer ${appJwt(42, privateKey, now)}`,
+        );
+        return Response.json({ id: 17, account: { login: "Owner" } });
+      },
+    });
+    const context = {
+      unit: "test",
+      signal: AbortSignal.timeout(10_000),
+      deadlineAt: now + 10_000,
+    };
+    const read = () => readInstallationOwner(port, context, 17);
+    expect(await Promise.all([read(), read()])).toEqual([
+      ok("Owner"),
+      ok("Owner"),
+    ]);
+    expect(await read()).toEqual(ok("Owner"));
+    expect(paths).toEqual(["/app/installations/17"]);
+  });
+
+  test("a repository installation outside the owner list never gets a token", async () => {
+    const seen: string[] = [];
+    const port = githubAppOutbound({
+      app: { id: 42, privateKey: "/unused.pem" },
+      identity,
+      database: scratch,
+      key: privateKey,
+      now: () => now,
+      owners: ["owner"],
+      governor: budgetGovernorWith(memoryBudgetStore()),
+      record: () => undefined,
+      fetch: async (url) => {
+        const path = new URL(url).pathname;
+        seen.push(path);
+        return Response.json({ id: 17, account: { login: "outside" } });
+      },
+    });
+    const answer = await port.call(
+      {
+        unit: "test",
+        signal: AbortSignal.timeout(10_000),
+        deadlineAt: now + 10_000,
+      },
+      {
+        system: "github",
+        operation: "hub.world.rest",
+        repository: "owner/project",
+        read: true,
+        method: "GET",
+        path: "/repos/owner/project/pulls",
+        conditional: true,
+      },
+    );
+    expect(answer.ok ? null : answer.failure.code).toBe("unauthorized");
+    expect(seen).toEqual(["/repos/owner/project/installation"]);
+  });
+
   test("repository reads sign as the installation and keep a revalidated page's cursor", async () => {
     const seen: Array<{
       path: string;
@@ -613,16 +703,18 @@ describe("jig doctor hub's webhook checks", () => {
     github: async (_app, path) =>
       path === "/app"
         ? ok({
-            permissions: {
-              metadata: "read",
-              pull_requests: "read",
-              issues: "read",
-              checks: "read",
-              statuses: "read",
-              actions: "read",
+            body: {
+              permissions: {
+                metadata: "read",
+                pull_requests: "read",
+                issues: "read",
+                checks: "read",
+                statuses: "read",
+                actions: "read",
+              },
             },
           })
-        : ok([]),
+        : ok({ body: [] }),
     deliver: async () =>
       ok({ status: 200, body: '{"acknowledged":true,"outcome":"ping"}' }),
     now: () => 1_800_000_000_000,
@@ -661,6 +753,7 @@ describe("jig doctor hub's webhook checks", () => {
       ["hub:webhook-secret:github", "pass"],
       ["hub:webhook-secret:linear", "pass"],
       ["hub:github-app", "pass"],
+      ["hub:github-installations", "pass"],
       ["hub:github-subscription", "pass"],
       ["hub:delivery-probe", "pass"],
       ["hub:linear-subscription", "warn"],
@@ -679,8 +772,8 @@ describe("jig doctor hub's webhook checks", () => {
       probes({
         github: async (_app, path) =>
           path === "/app"
-            ? ok({ permissions: {} })
-            : ok({ message: "not a list" }),
+            ? ok({ body: { permissions: {} } })
+            : ok({ body: { message: "not a list" } }),
       }),
     );
     expect(
@@ -690,6 +783,74 @@ describe("jig doctor hub's webhook checks", () => {
       detail: expect.stringContaining("cannot read the App's delivery log"),
     });
   });
+
+  test.each([
+    {
+      owners: ["first"],
+      status: "fail",
+      second: "outside webhooks.github.owners",
+    },
+    {
+      owners: ["first", "second"],
+      status: "pass",
+      second: "selected repositories",
+    },
+    { owners: undefined, status: "pass", second: "selected repositories" },
+  ])(
+    "lists every installation across pages and reports $status for owners $owners",
+    async ({ owners, status, second }) => {
+      const directory = fresh();
+      const settings = settingsFor(directory, join(directory, "..", "data"));
+      const paths: string[] = [];
+      const inventory = [
+        { id: 1, account: { login: "First" }, repository_selection: "all" },
+        {
+          id: 2,
+          account: { login: "Second" },
+          repository_selection: "selected",
+        },
+      ];
+      const checks = await webhookDoctorChecks(
+        {
+          ...settings,
+          webhookSources: {
+            ...settings.webhookSources,
+            github: {
+              app: settings.webhookSources.github?.app ?? null,
+              ...(owners === undefined ? {} : { owners }),
+            },
+          },
+        },
+        identity,
+        probes({
+          github: async (_app, path) => {
+            if (!path.startsWith("/app/installations?"))
+              return ok({ body: [] });
+            paths.push(path);
+            const next = "/app/installations?per_page=100&page=2";
+            return path === next
+              ? ok({ body: [inventory[1]] })
+              : ok({ body: [inventory[0]], next });
+          },
+        }),
+      );
+      expect(paths).toEqual([
+        "/app/installations?per_page=100",
+        "/app/installations?per_page=100&page=2",
+      ]);
+      const inventoryCheck = checks.find(
+        (check) => check.id === "hub:github-installations",
+      );
+      expect(inventoryCheck?.status).toBe(status);
+      expect(inventoryCheck?.detail).toContain(
+        "First (installation 1, all repositories)",
+      );
+      expect(inventoryCheck?.detail).toContain(
+        "Second (installation 2, selected repositories)",
+      );
+      expect(inventoryCheck?.detail).toContain(second);
+    },
+  );
 
   test("a missing secret, Contents and a failing subscription each fail; with no secret the probe is skipped", async () => {
     const directory = fresh();
@@ -711,12 +872,16 @@ describe("jig doctor hub's webhook checks", () => {
       probes({
         github: async (_app, path) =>
           path === "/app"
-            ? ok({ permissions: { contents: "read" } })
-            : ok([
-                { status: "OK", delivered_at: at },
-                { status: "Invalid HTTP Response: 401", delivered_at: at },
-                { status: "Invalid HTTP Response: 401", delivered_at: at },
-              ]),
+            ? ok({ body: { permissions: { contents: "read" } } })
+            : path.startsWith("/app/hook/")
+              ? ok({
+                  body: [
+                    { status: "OK", delivered_at: at },
+                    { status: "Invalid HTTP Response: 401", delivered_at: at },
+                    { status: "Invalid HTTP Response: 401", delivered_at: at },
+                  ],
+                })
+              : ok({ body: [] }),
         deliver: async () =>
           ok({ status: 401, body: '{"error":{"code":"bad-signature"}}' }),
       }),

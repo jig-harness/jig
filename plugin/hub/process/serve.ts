@@ -137,6 +137,9 @@ function intakeRoutes(
       sources: served,
       secrets: async (_context, source) => secrets(source),
       linearQueues: sources.linear?.queues ?? [],
+      ...(sources.github?.owners === undefined
+        ? {}
+        : { githubOwners: sources.github.owners }),
     }),
   };
 }
@@ -255,10 +258,11 @@ export async function startHub(
   if (!opened.ok) return opened;
   const { sqlite, hostSqlite } = opened.value;
   const jobs = options.jobs ?? { module: HUB_JOBS, names: JOB_NAMES };
-  const app = settings.webhookSources.github?.app ?? null;
+  const github = settings.webhookSources.github;
   const linear = settings.webhookSources.linear;
   const outboundSetup = {
-    app,
+    app: github?.app ?? null,
+    ...(github?.owners === undefined ? {} : { githubOwners: github.owners }),
     uid: options.identity.uid,
     ...(linear?.tokenFile === undefined
       ? {}

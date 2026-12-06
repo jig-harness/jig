@@ -41,6 +41,7 @@
  * (`webhook-secrets.ts`), so a rotation needs no restart; the App's
  * private key is a PEM file the settings name, mode 0600.
  */
+import { isGithubLogin } from "../../shared/forge-logins.ts";
 import { existsSync, lstatSync, readFileSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -88,7 +89,10 @@ export interface GithubAppSettings {
 /** The webhook sources the settings name. */
 export interface WebhookSources {
   /** GitHub deliveries; `app` is null when no App is set, which leaves the redrive off. */
-  readonly github: { readonly app: GithubAppSettings | null } | null;
+  readonly github: {
+    readonly app: GithubAppSettings | null;
+    readonly owners?: readonly string[];
+  } | null;
   /** Linear deliveries, for the served teams' issues. */
   readonly linear: {
     readonly queues: readonly string[];
@@ -314,12 +318,32 @@ function githubSource(
   file: string,
 ): Checked<WebhookSources["github"]> {
   if (!("github" in webhooks)) return ok(null);
-  const github = section(webhooks, "github", ["app"], file);
+  const github = section(webhooks, "github", ["app", "owners"], file);
   if (!github.ok) return github;
-  const { app } = github.value;
-  if (app === undefined || app === null) return ok({ app: null });
+  const { app, owners } = github.value;
+  if (
+    owners !== undefined &&
+    (!Array.isArray(owners) ||
+      !owners.every((owner) => isGithubLogin(owner, { legacy: true })))
+  )
+    return invalid(
+      file,
+      "webhooks.github.owners must list GitHub account logins",
+    );
+  if (app == null)
+    return owners === undefined
+      ? ok({ app: null })
+      : invalid(file, "webhooks.github.owners requires webhooks.github.app");
   const parsed = githubApp(app, file);
-  return parsed.ok ? ok({ app: parsed.value }) : parsed;
+  if (!parsed.ok) return parsed;
+  return ok({
+    app: parsed.value,
+    ...(owners === undefined
+      ? {}
+      : {
+          owners: [...new Set(owners.map((owner) => owner.toLowerCase()))],
+        }),
+  });
 }
 
 /** `webhooks.linear`: served when named, for the teams `queues` lists by key. */

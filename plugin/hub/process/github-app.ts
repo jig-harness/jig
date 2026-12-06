@@ -28,6 +28,10 @@ import { type CallRecord, recordCall } from "../../shared/outbound/ledger.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { linkNext } from "../../shared/outbound/paging.ts";
 import { currentMs } from "../../shared/time.ts";
+import {
+  INSTALLATION_OWNER_OPERATION,
+  installationId,
+} from "../core/github-owners.ts";
 import type {
   OutboundAnswer,
   OutboundOutcome,
@@ -73,6 +77,7 @@ export interface AppOutboundOptions {
   /** The database directory, where the budget store and ledger are kept. */
   readonly database: string;
   readonly listener?: boolean;
+  readonly owners?: readonly string[];
   /** For a test: the key, the fetch, the budget and the ledger. */
   readonly key?: KeyObject;
   readonly fetch?: (url: string, init: RequestInit) => Promise<Response>;
@@ -192,9 +197,10 @@ export function githubAppOutbound(options: AppOutboundOptions): OutboundPort {
     caller: "hub",
     now,
   });
-  const installationFor = githubInstallations({
+  const installations = githubInstallations({
     app: transport,
     appId: options.app.id,
+    ...(options.owners === undefined ? {} : { owners: options.owners }),
     governor,
     record,
     fetch: fetchApi,
@@ -215,6 +221,19 @@ export function githubAppOutbound(options: AppOutboundOptions): OutboundPort {
             `the App's transport reaches GitHub only, not ${request.system}`,
           ),
         };
+      if (request.operation === INSTALLATION_OWNER_OPERATION) {
+        const match = /^\/app\/installations\/([1-9]\d*)$/.exec(request.path);
+        const id = installationId(Number(match?.[1]));
+        if (id === undefined || request.method !== "GET")
+          return {
+            ok: false,
+            failure: outboundFailure(
+              "invalid",
+              "no installation id was given for an owner read",
+            ),
+          };
+        return installations.readOwner(context, id);
+      }
       const call = {
         signal: context.signal,
         deadlineAt: context.deadlineAt,
@@ -224,8 +243,10 @@ export function githubAppOutbound(options: AppOutboundOptions): OutboundPort {
       // App delivery redrive and inventory probes use the App's JWT.
       // Repository world reads use the installation that can see the repo.
       const credential =
-        request.conditional === true || request.path === "/graphql"
-          ? await installationFor(context, request)
+        request.conditional === true ||
+        request.path === "/graphql" ||
+        (options.owners !== undefined && request.repository !== null)
+          ? await installations.forRepository(context, request)
           : ok(transport);
       if (!credential.ok) return credential;
       if (request.path === "/graphql")

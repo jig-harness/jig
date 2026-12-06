@@ -43,6 +43,13 @@
  *
  * Nothing is kept in memory between deliveries.
  */
+import { isRecord } from "../../shared/guards.ts";
+import {
+  installationId,
+  installationOwner,
+  readInstallationOwner,
+  servesGithubOwner,
+} from "./github-owners.ts";
 import { ok, type Outcome } from "../../shared/outcome.ts";
 import type { Field } from "./observability.ts";
 import { DIRECTORY_PARTITION } from "./partitions.ts";
@@ -115,6 +122,7 @@ export interface WebhookIntake {
   ): Promise<Outcome<readonly string[], string>>;
   /** The Linear teams whose issues the hub serves, by key in upper case (`ENG`). */
   readonly linearQueues: readonly string[];
+  readonly githubOwners?: readonly string[];
   /** The bytes of bodies one partition holds at most; `BODY_BUDGET` when absent. */
   readonly bodyBudget?: number;
 }
@@ -125,6 +133,7 @@ type Outcomes =
   | "admitted-reread"
   | "ping"
   | "filtered"
+  | "owner-not-served"
   | "departure"
   | "refused"
   | "rate-limited";
@@ -375,6 +384,30 @@ async function admitGithub(
   if (event === "ping") {
     count(ports, context, "github", "ping");
     return ok(acknowledged(200, "ping", deliveryId));
+  }
+  if (intake.githubOwners !== undefined) {
+    const installation = payload.installation;
+    const id = isRecord(installation)
+      ? installationId(installation.id)
+      : undefined;
+    let owner = installationOwner(installation);
+    if (
+      owner === undefined &&
+      id !== undefined &&
+      intake.githubOwners.length > 0
+    ) {
+      const resolved = await readInstallationOwner(ports.outbound, context, id);
+      if (resolved.ok) owner = resolved.value;
+      else if (
+        resolved.failure.code !== "not-found" &&
+        resolved.failure.code !== "invalid"
+      )
+        return unavailable(ports, context, "github", resolved.failure);
+    }
+    if (id === undefined || !servesGithubOwner(intake.githubOwners, owner)) {
+      count(ports, context, "github", "owner-not-served", "owner-not-served");
+      return ok(acknowledged(200, "owner-not-served", deliveryId));
+    }
   }
   const partition = githubPartition(payload);
   const admitted = await ports.storage.run(context, partition, admitDelivery, {

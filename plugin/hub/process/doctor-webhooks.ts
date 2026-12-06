@@ -1,14 +1,21 @@
 /**
  * `jig doctor hub`'s webhook checks: each served source's secrets file,
- * the GitHub App's permissions, the health of its webhook subscription
+ * the GitHub App's permissions and installations, the health of its webhook subscription
  * from the App's delivery log, and a delivery probe that signs a `ping`
  * and sends it to the running hub's own webhook listener. GitHub and the
  * local listener are reached through injected probes, so the checks run
  * offline in tests.
  */
 import type { DoctorCheck } from "../../runtime/component.ts";
+import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentMs, parseMs } from "../../shared/time.ts";
+import {
+  installationId,
+  installationOwner,
+  servesGithubOwner,
+} from "../core/github-owners.ts";
+import type { OutboundAnswer } from "../core/outbound.ts";
 import { LIST_DELIVERIES_OPERATION } from "../core/redrive.ts";
 import type { UnitContext } from "../core/unit.ts";
 import { signBody } from "../core/webhook-signature.ts";
@@ -38,13 +45,15 @@ const APP_PERMISSIONS = [
 /** How long one probe may take. */
 const PROBE_MS = 10_000;
 const HOUR_MS = 60 * 60 * 1000;
+const INSTALLATIONS_PATH = "/app/installations";
 
 export interface WebhookDoctorProbes {
-  /** A read of GitHub's API as the App: the answer's parsed body. */
+  /** A read of GitHub's API as the App, with the next page when present. */
   github(
     app: GithubAppSettings,
     path: string,
-  ): Promise<Outcome<unknown, string>>;
+    context?: UnitContext,
+  ): Promise<Outcome<Pick<OutboundAnswer, "body" | "next">, string>>;
   /** Sends a delivery to the local webhook listener: its status and body. */
   deliver(
     url: string,
@@ -126,7 +135,7 @@ async function appCheck(
       "fail",
       `cannot read the App ${app.id}: ${answer.failure.reason}`,
     );
-  const problems = permissionProblems(answer.value);
+  const problems = permissionProblems(answer.value.body);
   return problems.length === 0
     ? check(
         id,
@@ -139,6 +148,75 @@ async function appCheck(
         `the App ${app.id}'s permissions: ${problems.join("; ")}`,
         "in the App's settings, give it read access to Metadata, Pull requests, Issues, Checks, Commit statuses and Actions, and no other permission (plugin/hub/README.md)",
       );
+}
+
+function installationLabel(
+  entry: unknown,
+): Outcome<{ owner: string; label: string }, "invalid"> {
+  const owner = installationOwner(entry);
+  if (!isRecord(entry) || owner === undefined || !/^[a-z0-9_-]+$/i.test(owner))
+    return failed("invalid", "an installation names no account login");
+  const id = installationId(entry.id);
+  if (id === undefined)
+    return failed("invalid", "an installation has no valid id");
+  const selection = entry.repository_selection;
+  if (selection !== "all" && selection !== "selected")
+    return failed(
+      "invalid",
+      `installation ${id} names no repository selection`,
+    );
+  return ok({
+    owner,
+    label: `${owner} (installation ${id}, ${selection} repositories)`,
+  });
+}
+
+/** The App's installation inventory, including accounts outside the served list. */
+async function installationsCheck(
+  app: GithubAppSettings,
+  owners: readonly string[] | undefined,
+  probes: WebhookDoctorProbes,
+): Promise<DoctorCheck> {
+  const id = "hub:github-installations";
+  const unreadable = (reason: string) =>
+    check(id, "fail", `cannot read the App's installations: ${reason}`);
+  const context = probeContext(probes.now());
+  const seen = new Set<string>();
+  const labels: string[] = [];
+  let outside = false;
+  let path: string | null = `${INSTALLATIONS_PATH}?per_page=100`;
+  while (path !== null) {
+    if (context.signal.aborted || probes.now() >= context.deadlineAt)
+      return unreadable("the inventory probe timed out");
+    if (seen.has(path) || path.split("?", 1)[0] !== INSTALLATIONS_PATH)
+      return unreadable("GitHub supplied an invalid next page");
+    seen.add(path);
+    const page = await probes.github(app, path, context);
+    if (!page.ok) return unreadable(page.failure.reason);
+    if (!Array.isArray(page.value.body))
+      return unreadable("GitHub's answer is not a list of installations");
+    for (const entry of page.value.body) {
+      const installation = installationLabel(entry);
+      if (!installation.ok) return unreadable(installation.failure.reason);
+      const { owner, label } = installation.value;
+      const unlisted = !servesGithubOwner(owners, owner);
+      labels.push(
+        unlisted ? `${label} is outside webhooks.github.owners` : label,
+      );
+      outside ||= unlisted;
+    }
+    path = page.value.next ?? null;
+  }
+  const detail =
+    labels.length === 0 ? "the App has no installations" : labels.join(", ");
+  return outside
+    ? check(
+        id,
+        "fail",
+        detail,
+        "uninstall the App from the unlisted accounts, or add their logins to webhooks.github.owners",
+      )
+    : check(id, "pass", detail);
 }
 
 /** The App's webhook subscription, from its delivery log: failing when the last hour's deliveries mostly failed. */
@@ -154,14 +232,15 @@ async function subscriptionCheck(
       "fail",
       `cannot read the App's delivery log: ${log.failure.reason}`,
     );
-  if (!Array.isArray(log.value))
+  const { body } = log.value;
+  if (!Array.isArray(body))
     return check(
       id,
       "warn",
       "cannot read the App's delivery log: its answer is not a list of deliveries",
     );
   const since = probes.now() - HOUR_MS;
-  const recent = log.value.filter(
+  const recent = body.filter(
     (entry: { delivered_at?: unknown }) =>
       typeof entry?.delivered_at === "string" &&
       parseMs(entry.delivered_at) >= since,
@@ -250,7 +329,7 @@ export async function webhookDoctorChecks(
     (source) => sources[source] !== null,
   ).map((source) => secretsCheck(settings, source, identity));
   if (sources.github !== null) {
-    const { app } = sources.github;
+    const { app, owners } = sources.github;
     if (app === null)
       checks.push(
         check(
@@ -263,6 +342,7 @@ export async function webhookDoctorChecks(
     else
       checks.push(
         await appCheck(app, probes),
+        await installationsCheck(app, owners, probes),
         await subscriptionCheck(app, probes),
       );
     checks.push(await probeCheck(settings, identity, probes));
@@ -278,34 +358,37 @@ export async function webhookDoctorChecks(
   return checks;
 }
 
+function probeContext(now: number): UnitContext {
+  return {
+    unit: "doctor:hub",
+    signal: AbortSignal.timeout(PROBE_MS),
+    deadlineAt: now + PROBE_MS,
+  };
+}
+
 /** The probes on this machine: GitHub through the App's transport, the listener through `fetch`. */
 function systemWebhookProbes(
   identity: Pick<Identity, "uid">,
   database: string,
 ): WebhookDoctorProbes {
-  const context = (): UnitContext => ({
-    unit: "doctor:hub",
-    signal: AbortSignal.timeout(PROBE_MS),
-    deadlineAt: currentMs() + PROBE_MS,
-  });
   return {
-    github: async (app, path) => {
+    github: async (app, path, context = probeContext(currentMs())) => {
       const answered = await githubAppOutbound({
         app,
         identity,
         database,
-      }).call(context(), {
+      }).call(context, {
         system: "github",
         operation: path.startsWith("/app/hook")
           ? LIST_DELIVERIES_OPERATION
-          : "GET /app",
+          : `GET ${path.split("?", 1)[0]}`,
         repository: null,
         read: true,
         method: "GET",
         path,
       });
       return answered.ok
-        ? ok(answered.value.body)
+        ? answered
         : failed(
             answered.failure.code,
             answered.failure.reason,

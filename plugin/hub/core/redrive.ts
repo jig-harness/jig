@@ -41,6 +41,11 @@
  * redelivery requests to the App's own webhook are the only writes the hub
  * sends to the forge.
  */
+import {
+  installationId,
+  readInstallationOwner,
+  servesGithubOwner,
+} from "./github-owners.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import type { FailureClass } from "../../shared/outbound/failure.ts";
@@ -105,15 +110,25 @@ export function scheduleRedrive(
 type StoredAttemptId = string | number;
 
 /** What the window holds of one GUID: its newest attempt's id, whether that failed, its redeliveries and its oldest attempt's time. */
-type Seen = readonly [
+type SeenDelivery = readonly [
   id: StoredAttemptId,
   failed: boolean,
   redeliveries: number,
   oldestAt: number,
 ];
+type Seen =
+  | SeenDelivery
+  | readonly [...SeenDelivery, installation: number | null];
 
-/** A delivery to ask for: its newest attempt's id, its GUID and its oldest attempt's time. */
-type Ask = readonly [id: StoredAttemptId, guid: string, oldestAt: number];
+/** The newest attempt's id, the delivery's GUID, its oldest attempt's time and installation. */
+type DeliveryAttempt = readonly [
+  id: StoredAttemptId,
+  guid: string,
+  oldestAt: number,
+];
+type Ask =
+  | DeliveryAttempt
+  | readonly [...DeliveryAttempt, installation: number | null];
 
 /**
  * Where a run is: the page it reads next (null once the window is read),
@@ -139,6 +154,7 @@ interface Attempt {
   readonly ok: boolean;
   readonly redelivery: boolean;
   readonly at: number;
+  readonly installation: number | null;
 }
 
 function attemptOf(entry: unknown): Outcome<Attempt, "invalid"> {
@@ -160,12 +176,20 @@ function attemptOf(entry: unknown): Outcome<Attempt, "invalid"> {
     return failed("invalid", "status must be a non-empty string");
   if (typeof redelivery !== "boolean")
     return failed("invalid", "redelivery must be a boolean");
-  return ok({ id: String(id), guid, ok: status === "OK", redelivery, at });
+  return ok({
+    id: String(id),
+    guid,
+    ok: status === "OK",
+    redelivery,
+    at,
+    installation: installationId(entry.installation_id) ?? null,
+  });
 }
 
 export interface RedriveOptions {
   /** Whether the hub has a GitHub App to read the log as; without one, a run reports that and does nothing. */
   readonly configured: boolean;
+  readonly githubOwners?: readonly string[];
   /** This run's holder id, for a test; a fresh random one when absent. */
   readonly holder?: string;
 }
@@ -206,7 +230,7 @@ export function redriveHandler(
         const progress =
           stored === null ? await fresh(ports, unit) : ok(stored);
         if (!progress.ok) return progress;
-        return redriveStep(ports, unit, progress.value);
+        return redriveStep(ports, unit, progress.value, options.githubOwners);
       },
     );
     return ran.ok ? ok(undefined) : ran;
@@ -244,6 +268,7 @@ function redriveStep(
   ports: RedrivePorts,
   context: UnitContext,
   progress: RedriveProgress,
+  owners: readonly string[] | undefined,
 ): Promise<Step> {
   const at = {
     ...progress,
@@ -252,7 +277,7 @@ function redriveStep(
       ports.clock.now() - GITHUB_KEEPS_DELIVERIES_MS,
     ),
   };
-  if (at.pending.length > 0) return askNext(ports, context, at);
+  if (at.pending.length > 0) return askNext(ports, context, at, owners);
   if (at.next !== null) return readPage(ports, context, at, at.next);
   return finishRun(ports, context, at);
 }
@@ -281,9 +306,22 @@ async function askNext(
   ports: RedrivePorts,
   context: UnitContext,
   at: RedriveProgress,
+  owners: readonly string[] | undefined,
 ): Promise<Step> {
   const [ask, ...rest] = at.pending as [Ask, ...Ask[]];
-  const [id, guid, oldestAt] = ask;
+  const [id, guid, oldestAt, installation] = ask;
+  if (owners !== undefined) {
+    const skipped = ok({ progress: { ...at, pending: rest }, done: false });
+    if (installation == null || owners.length === 0) return skipped;
+    const owner = await readInstallationOwner(
+      ports.outbound,
+      context,
+      installation,
+    );
+    if (!owner.ok)
+      return REFUSES_DELIVERY.has(owner.failure.code) ? skipped : owner;
+    if (!servesGithubOwner(owners, owner.value)) return skipped;
+  }
   const sent = await ports.outbound.call(context, {
     system: "github",
     operation: REDELIVER_OPERATION,
@@ -409,12 +447,19 @@ function gather(
     const redelivered = attempt.redelivery ? 1 : 0;
     gathered[attempt.guid] =
       known === undefined
-        ? [attempt.id, !attempt.ok, redelivered, attempt.at]
+        ? [
+            attempt.id,
+            !attempt.ok,
+            redelivered,
+            attempt.at,
+            attempt.installation,
+          ]
         : [
             known[0],
             known[1],
             known[2] + redelivered,
             Math.min(known[3], attempt.at),
+            known[4] ?? null,
           ];
   }
   return gathered;
@@ -450,9 +495,13 @@ async function toAsk(
     for (const guid of admitted.value) held.add(guid);
   }
   const asks: Ask[] = [];
-  for (const [guid, [id, , redeliveries, oldestAt]] of candidates) {
+  for (const [
+    guid,
+    [id, , redeliveries, oldestAt, installation],
+  ] of candidates) {
     if (held.has(guid)) continue;
-    if (redeliveries < MOST_REDELIVERIES) asks.push([id, guid, oldestAt]);
+    if (redeliveries < MOST_REDELIVERIES)
+      asks.push([id, guid, oldestAt, installation ?? null]);
     else
       ports.observability.event(context, {
         name: "hub.webhook.redrive-given-up",

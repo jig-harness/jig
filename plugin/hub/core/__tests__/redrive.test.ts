@@ -115,6 +115,49 @@ function fakeGithub(
   };
 }
 
+test("redrive asks only for deliveries of served installations", async () => {
+  harness = intakeHarness();
+  const at = harness.ports.clock.now();
+  const forge = fakeGithub({
+    [FIRST_PAGE]: {
+      entries: [
+        { ...entry(3, "missing", "Failed", at), installation_id: null },
+        { ...entry(2, "outside", "Failed", at), installation_id: 22 },
+        { ...entry(1, "allowed", "Failed", at), installation_id: 11 },
+      ],
+      next: null,
+    },
+  });
+  const ports = {
+    ...harness.ports,
+    outbound: {
+      call: (unit: UnitContext, request: OutboundRequest) => {
+        if (request.path.startsWith("/app/installations/"))
+          return Promise.resolve(
+            ok({
+              status: 200,
+              body: {
+                account: {
+                  login: request.path.endsWith("/11") ? "Allowed" : "outside",
+                },
+              },
+              notModified: false,
+            }),
+          );
+        return forge.call(unit, request);
+      },
+    },
+  };
+  const run = redriveHandler(ports, {
+    configured: true,
+    githubOwners: ["allowed"],
+  });
+  expect(await run(context(), { job: REDRIVE_JOB, dueAt: at })).toEqual(
+    ok(undefined),
+  );
+  expect(forge.posts()).toEqual(["/app/hook/deliveries/1/attempts"]);
+});
+
 test("the next redrive admits the deliveries refused in a same-second burst across two pages", async () => {
   harness = intakeHarness();
   const payload = (guid: string) => ({
