@@ -166,6 +166,33 @@ test("a note-less completion authority that says startup failed does not launch"
   }
 }, 60_000);
 
+test("a note-less completed identity still fails when the startup outcome is false", async () => {
+  // The authority can arrive before the public result that carries the note,
+  // and it omits the note. A cancelled launch that recorded cmd.pid therefore
+  // reads as started but failed, and must not report a successful handoff.
+  const runner = testRunner();
+  try {
+    const status = await handOffToRunner(
+      runner,
+      { registry: undefined, entry: "x" },
+      {
+        ...unanswering,
+        commandStarted: () => true,
+        result: () => ({
+          treeWitnessed: true,
+          started: true,
+          startupSucceeded: false,
+        }),
+      },
+      1000,
+      "launched",
+    );
+    expect(status).toBe(1);
+  } finally {
+    runner.kill("SIGKILL");
+  }
+}, 60_000);
+
 test("a persistently unreadable startup requests cancellation and invokes the witness fallback", async () => {
   const runner = testRunner();
   const actions: string[] = [];

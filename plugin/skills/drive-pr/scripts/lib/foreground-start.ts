@@ -114,10 +114,16 @@ export async function handOffToRunner(
   // A completion authority can arrive before its public result copy. Its
   // note is intentionally not part of that authority, so a runner refusal
   // must carry a durable startup outcome rather than fall through to success.
-  if (
-    !started &&
-    (result?.started !== true || result.startupSucceeded === false)
-  ) {
+  // That outcome is checked whether or not the command identity was recorded:
+  // a cancelled launch can write cmd.pid while it ends the command, and its
+  // note-less authority must not then read as a successful handoff.
+  if (result?.startupSucceeded === false) {
+    console.error(
+      "foreground-wait: launch failed: the runner reported a failed startup",
+    );
+    return 1;
+  }
+  if (!started && result?.started !== true) {
     console.error(
       "foreground-wait: launch failed: the runner settled without starting the command",
     );
