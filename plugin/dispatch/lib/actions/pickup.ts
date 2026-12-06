@@ -684,16 +684,17 @@ export async function applyPickups(
   ctx: PickupContext,
 ): Promise<void> {
   ctx =
-    report.redBase === undefined
-      ? {
-          ...ctx,
-          recoveredRedRuns: new Set(
-            keptRedBases(repo.slug)?.clusters.flatMap((base) =>
-              base.runs.map((run) => run.id),
-            ),
-          ),
-        }
-      : { ...ctx, redBase: report.redBase };
+    report.redBase === undefined ? ctx : { ...ctx, redBase: report.redBase };
+  ctx = {
+    ...ctx,
+    // A red-base pause can still admit expedited pickups. Their failed runs
+    // established the pause, but must not become an apply-time pickup hold.
+    recoveredRedRuns: new Set(
+      keptRedBases(repo.slug)?.clusters.flatMap((base) =>
+        base.runs.map((run) => run.id),
+      ),
+    ),
+  };
   const wanted = report.actions.filter(
     (a) => a.stage === "pickup" && a.relaunch === undefined,
   );
