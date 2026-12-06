@@ -93,48 +93,7 @@ export interface PassEvidence {
   cgroup: string | undefined;
 }
 
-/** An independent service branch must have a stable disjoint v2 cgroup. */
-function independentBranch(
-  root: string,
-  young: Link[],
-  pass: PassEvidence,
-): boolean {
-  const { pgid, cgroup, entry } = pass;
-  if (
-    pgid === undefined ||
-    cgroup === undefined ||
-    !validCgroup(cgroup) ||
-    cgroup === "/"
-  )
-    return false;
-  if (
-    young.some(
-      (link) => link.stat.pgrp === pgid || link.dir === `${root}/${pgid}`,
-    )
-  )
-    return false;
-  const serviceRoot = young[young.length - 1];
-  if (serviceRoot === undefined) return false;
-  const service = cgroupOf(serviceRoot.dir);
-  if (
-    service === undefined ||
-    service === "/" ||
-    service === cgroup ||
-    service.startsWith(`${cgroup}/`) ||
-    cgroup.startsWith(`${service}/`)
-  )
-    return false;
-  for (const [index, link] of young.entries()) {
-    if (cgroupOf(link.dir) !== service) return false;
-    const env = procFile(link.dir, "environ");
-    if (index === young.length - 1 && (env === null || env === ""))
-      return false;
-    if (env?.split("\0").includes(entry)) return false;
-  }
-  return young.every((link) => cgroupOf(link.dir) === service);
-}
-
-/** Re-read ancestry and require independent evidence for a new service branch. */
+/** Re-read ancestry and retain candidates rooted in the pass's ancestry. */
 export function rootedOutsidePass(
   root: string,
   dir: string,
@@ -159,11 +118,9 @@ export function rootedOutsidePass(
       return false;
     links.push({ dir: parentDir, stat: parent });
     if (parentStart < pass.start) {
-      if (
-        pass.ancestors.includes(child.ppid) &&
-        !independentBranch(root, links.slice(0, -1), pass)
-      )
-        return false;
+      // A cgroup can change after fork, so it cannot prove that a token-free
+      // descendant rooted at a pass ancestor belongs to another service.
+      if (pass.ancestors.includes(child.ppid)) return false;
       return links
         .slice()
         .reverse()

@@ -4,4 +4,4 @@ release: patch
 
 ### Fixed
 
-- On Linux, a review drive can continue when a desktop service restarts during the pass and starts sandboxed processes whose environments cannot be read. The original clone applies the same process check when re-arming a stopped drive.
+- On Linux, a review drive keeps its locks when it cannot read a process environment and that process shares the pass's ancestry, even if it moved to a separate control group. The original clone applies the same process check when re-arming a stopped drive.

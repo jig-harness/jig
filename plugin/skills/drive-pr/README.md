@@ -745,10 +745,10 @@ process and re-arm. The environment check needs `/proc` (Linux). The driver
 retries unreadable environments for processes that could belong to the pass.
 An ancestry chain that reaches a live process older than the pass can rule
 out a candidate when that ancestor could not have adopted a pass descendant.
-The scan can also rule out a restarted service under a shared service
-manager when its branch is in a separate Linux control group (cgroup v2),
-the branch root has a readable environment and the chain shows no sign of
-the pass.
+A separate Linux control group (cgroup v2) cannot prove that a candidate did
+not descend from the pass, because a process can move control groups after it
+forks. An unreadable candidate that shares the pass's ancestry therefore keeps
+the scan unresolved.
 If the scan still cannot answer, the driver records a stopped ledger naming
 the failed read and keeps both locks. The dispatcher classifies it as a
 read failure. The doctor report shows the stop. Re-arm from the original

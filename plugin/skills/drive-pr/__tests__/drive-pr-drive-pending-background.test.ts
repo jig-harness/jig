@@ -283,14 +283,12 @@ describe("a successful pass that left a background task running", () => {
         });
         expectSpawnExit(probe, 0);
         const result = JSON.parse(probe.stdout.toString());
-        if (scenario !== "clear")
-          expect(result.unknown).toContain(`pid ${UNREADABLE_PID}`);
-        else expect(result).toEqual({ tasks: [] });
+        expect(result.unknown).toContain(`pid ${UNREADABLE_PID}`);
       },
     );
 
   it.skipIf(process.platform !== "linux")(
-    "rechecks a retained pass while the unrelated service remains alive",
+    "retains a pass while an unreadable service shares its ancestry",
     async () => {
       const name = "retained-service-branch";
       const root = unreadableProc(
@@ -333,7 +331,8 @@ describe("a successful pass that left a background task running", () => {
         tree,
         settings,
       );
-      expectSpawnExit({ ...rearmed, stdout: null }, 6);
+      expectSpawnExit({ ...rearmed, stdout: null }, 11);
+      expect(rearmed.stderr).toContain("possible pass processes");
       expect(existsSync(join(root, String(UNREADABLE_PID), "stat"))).toBe(true);
     },
     120_000,
