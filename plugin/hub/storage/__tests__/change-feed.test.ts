@@ -44,7 +44,9 @@ import {
   hostPartition,
   repositoryPartition,
 } from "../../core/partitions.ts";
+import type { HubEvent } from "../../core/observability.ts";
 import type { HubPorts } from "../../core/ports.ts";
+import type { UnitContext } from "../../core/unit.ts";
 import { codedResponse } from "../../core/routes.ts";
 import type { HubResponse } from "../../core/serving.ts";
 import { runUnit } from "../../core/unit.ts";
@@ -223,6 +225,8 @@ function contendedStore() {
   if (!opened.ok) throw new Error(opened.failure.reason);
   const sqlite = opened.value;
   const writer = new Database(file);
+  const base = fakePorts(START);
+  const events: HubEvent[] = [];
   let locked = false;
   const unlock = () => {
     if (locked) writer.run("ROLLBACK");
@@ -235,7 +239,18 @@ function contendedStore() {
     rmSync(dir, { recursive: true, force: true });
   });
   return {
-    ports: { ...fakePorts(START), storage: createStorage(sqlite.db, sqlite) },
+    ports: {
+      ...base,
+      storage: createStorage(sqlite.db, sqlite),
+      observability: {
+        ...base.observability,
+        event: (context: UnitContext, event: HubEvent) => {
+          events.push(event);
+          return base.observability.event(context, event);
+        },
+      },
+    },
+    events,
     lock: () => {
       writer.run("BEGIN IMMEDIATE");
       locked = true;
@@ -326,6 +341,30 @@ test("a call whose wait the lock outlasts is told to try again shortly, with a c
   expect(
     await call("changes", { scope: true, cursor: held, holdMs: 0 }),
   ).toEqual({ status: 200, body: { cursor: held, changes: [] } });
+});
+
+test("a release that cannot get the lock is reported, and the call still answers", async () => {
+  const store = contendedStore();
+  const { ports, call, cursor } = await feed(store.ports);
+  const held = await cursor({ scope: true });
+  const answering = call("changes", { scope: true, cursor: held, holdMs: 300 });
+  await holding(ports, 1);
+  store.lock();
+  try {
+    expect(await within(answering, 5_000)).toEqual({
+      status: 200,
+      body: { cursor: held, changes: [] },
+    });
+    expect(
+      store.events.filter(
+        (event) => event.name === "hub.changes.release-failed",
+      ),
+    ).toMatchObject([
+      { code: "busy", fields: { partition: hostPartition("host") } },
+    ]);
+  } finally {
+    store.unlock();
+  }
 });
 
 function pullPayload(at: number, action: string, labels: string[] = []) {

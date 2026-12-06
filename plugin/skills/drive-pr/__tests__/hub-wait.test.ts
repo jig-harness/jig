@@ -10,6 +10,7 @@ import {
   withLedgerWriter,
 } from "../../../shared/outbound/ledger.ts";
 import {
+  BUSY_IN_ROW,
   HUB_HOLD_MS,
   HUB_RETRY_MS,
   HubWait,
@@ -362,6 +363,15 @@ describe("a drive's wait on the hub's change feed", () => {
     expect(probe.hub.takeMoved()).toEqual(["reviews"]);
     expect(probe.notes.join("\n")).toContain("busy");
     expect(probe.notes.join("\n")).not.toContain("polling as without a hub");
+  });
+
+  test("a hub busy for several answers in a row is rested from as from a failure", async () => {
+    const answers = Array.from({ length: BUSY_IN_ROW }, () => busy());
+    const probe = fixture([minted, ...answers]);
+    await probe.hub.mark();
+    expect(await probe.wait(1800 * second)).toBe(true);
+    expect(probe.calls).toHaveLength(1 + BUSY_IN_ROW);
+    expect(probe.notes.at(-1)).toContain("polling as without a hub");
   });
 
   test("a busy answer whose retry is not shorter than the rest rests as a failure does", async () => {

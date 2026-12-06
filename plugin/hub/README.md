@@ -227,7 +227,8 @@ where its waiting cache can reuse the report it held, and reading in full
 otherwise. When a
 call fails it polls one interval later and waits as without a hub for a
 minute; a `changes-busy` answer is no failure, and the pass asks again
-with its cursor once the answer's retry time has passed. Each host counts the polls its drive passes did not make, per
+with its cursor once the answer's retry time has passed, until 5 such
+answers in a row, which it treats as a failure. Each host counts the polls its drive passes did not make, per
 repository and the UTC day each would have happened in. The count is
 taken against the drive's base poll
 interval (`--interval`, 30 seconds for the driver): a wait the hub held

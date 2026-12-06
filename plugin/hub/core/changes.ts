@@ -22,6 +22,9 @@
  * the call's deadline; a lock that outlasts that is answered 409
  * `changes-busy` with a signed retry time of a second, so the host asks
  * again with the cursor it holds rather than resting as after a failure.
+ * The release waits out a lock more briefly; one that still fails is
+ * reported (`hub.changes.release-failed`), and the slot frees at the
+ * call's deadline.
  */
 import { ok, type Outcome } from "../../shared/outcome.ts";
 import type { ChangeKind } from "./change-kinds.ts";
@@ -76,10 +79,15 @@ const HOLD_TAKE_MS = 1_000;
 /** The first pause between tries for the hold; each next one doubles, up to `HOLD_PAUSE_MAX_MS`. */
 const HOLD_PAUSE_MS = 25;
 const HOLD_PAUSE_MAX_MS = 200;
+/** How long a call's release waits for a held lock: short, since the answer waits on it. */
+const RELEASE_WAIT_MS = 300;
 /** How soon a call refused for a held lock asks the host to try again: well inside the host's rest after a failure. */
 export const CHANGES_RETRY_MS = 1_000;
 
-type ChangesPorts = Pick<HubPorts, "storage" | "clock" | "changes">;
+type ChangesPorts = Pick<
+  HubPorts,
+  "storage" | "clock" | "changes" | "observability"
+>;
 
 export interface ChangesOptions {
   readonly ports: ChangesPorts;
@@ -514,6 +522,35 @@ export function hostChanges(options: ChangesOptions) {
     );
   }
 
+  /**
+   * Releases `holder`'s held call, even when the unit stopped: the slot is
+   * this call's alone. A lock is waited out briefly, so the answer is not
+   * held back long; a release that still fails is reported, and the slot
+   * frees at the call's deadline.
+   */
+  async function release(
+    context: UnitContext,
+    partition: string,
+    holder: string,
+  ): Promise<void> {
+    const releasing = { ...context, signal: new AbortController().signal };
+    const released = await whileBusy(
+      ports,
+      releasing,
+      RELEASE_WAIT_MS,
+      Number.POSITIVE_INFINITY,
+      () =>
+        ports.storage.run(releasing, partition, releaseChangeHold, { holder }),
+    );
+    if (!released.ok)
+      ports.observability.event(context, {
+        name: "hub.changes.release-failed",
+        at: ports.clock.now(),
+        code: released.failure.code,
+        fields: { partition, reason: released.failure.reason },
+      });
+  }
+
   return async (
     context: UnitContext,
     auth: Authorized,
@@ -581,13 +618,7 @@ export function hostChanges(options: ChangesOptions) {
         request.holdMs,
       );
     } finally {
-      // Released even when the unit stopped: the slot is this call's alone.
-      await ports.storage.run(
-        { ...context, signal: new AbortController().signal },
-        partition,
-        releaseChangeHold,
-        { holder },
-      );
+      await release(context, partition, holder);
     }
   };
 }
