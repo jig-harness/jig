@@ -197,7 +197,7 @@ human-in-the-loop registry) asks a person to decide.
 
 | Act | Meaning |
 | --- | --- |
-| `Merge` | Merge the pull request: only a person merges. |
+| `Merge` | Merge the pull request when it waits for a person. |
 | `Decide` | Choose among the options the decision frames. |
 | `Authorize` | Allow, or refuse, what only a person may allow; refusing is an option of the decision's own. |
 | `Reply` | Answer a person's review thread. |

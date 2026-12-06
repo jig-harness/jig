@@ -16,10 +16,12 @@
  *   tracker whose items are the forge's own issues.
  *
  * A tracker whose keys are the forge's issue numbers (`#123`) shares them
- * with the pull requests, so a number is taken only from a closing keyword
- * or the forge's closing references, never from a bare mention; and a
- * description's `#123` names an issue of the pull request's own repository,
- * so it is read only when the tracker's issues live there.
+ * with the pull requests, so an ordinary work link takes a number only from
+ * a closing keyword or the forge's closing references, never from a bare
+ * mention. A description's `#123` names an issue of the pull request's own
+ * repository, so it is read only when the tracker's issues live there.
+ * Delegated-merge evidence additionally reads `Refs owner/name#123` when
+ * `owner/name` is the configured issue repository.
  */
 import {
   type IssueKeys,
@@ -317,6 +319,10 @@ function sameRepository(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
 }
 
+function escapeRe(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /** The keys a description closes, in canonical form, each once, in the order written. */
 export function closingKeys(body: string, keys: IssueKeys): string[] {
   return descriptionKeys(body, keys, CLOSING);
@@ -338,8 +344,12 @@ function descriptionKeys(
   body: string,
   keys: IssueKeys,
   relation: string,
+  qualifiedRepository?: string,
 ): string[] {
-  const key = keys.source;
+  const key =
+    qualifiedRepository === undefined
+      ? keys.source
+      : `(?<![\\w/.-])${escapeRe(qualifiedRepository)}#[1-9]\\d*(?!\\w)`;
   const line = new RegExp(
     `(?<![\\w-])${relation}(?::[ \\t]*|[ \\t]+)(${key}(?:${SEP}${key})*)`,
     "gi",
@@ -347,7 +357,11 @@ function descriptionKeys(
   const found: string[] = [];
   for (const m of assertedText(body).matchAll(line))
     for (const one of (m[1] ?? "").matchAll(new RegExp(key, "gi"))) {
-      const canonical = keys.normalize(one[0]);
+      const canonical = keys.normalize(
+        qualifiedRepository === undefined
+          ? one[0]
+          : one[0].slice(one[0].lastIndexOf("#")),
+      );
       if (canonical !== null && !found.includes(canonical))
         found.push(canonical);
     }
@@ -378,6 +392,23 @@ function itemsOfPr(
     return { items: found, complete: pr.closingComplete !== false };
   }
   return { items: found, complete: true };
+}
+
+/** The tracker items whose facets a delegated merge must read, including explicit non-closing references. */
+export function mergeItemKeys(
+  pr: PrLinkText,
+  rules: LinkRules,
+): string[] | null {
+  const { items, complete } = itemsOfPr(pr, rules);
+  if (!complete) return null;
+  const { keys, issueRepository, repository } = rules;
+  const ownIssues =
+    !keys.sharesPullRequestNumbers ||
+    (issueRepository !== null && sameRepository(issueRepository, repository));
+  const refs = ownIssues ? descriptionKeys(pr.body, keys, "refs?") : [];
+  if (keys.sharesPullRequestNumbers && issueRepository !== null)
+    refs.push(...descriptionKeys(pr.body, keys, "refs?", issueRepository));
+  return [...new Set([...items, ...refs])];
 }
 
 /** The links between one repository's open pull requests (`prs`, every one the read held) and its items. */

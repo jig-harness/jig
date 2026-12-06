@@ -82,6 +82,7 @@ export const DEFAULT_LEVEL: AutonomyLevel = "attended";
  */
 export const DEFAULT_PARK_CLASSES: readonly string[] = [
   "ready",
+  // Drive passes park merges. Delegated merge is a separate dispatcher decision.
   "merge",
   "release",
   "scope",
