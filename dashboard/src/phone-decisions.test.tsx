@@ -5,10 +5,12 @@ import {
   frameStationDecision,
   stationOptionId,
 } from "../../plugin/shared/decisions/station.ts";
+import { dispatcherDecisionDigest } from "../../plugin/shared/decisions/station-digest.ts";
 import { choiceInText } from "../../plugin/shared/decision-card.ts";
 import { sendTargetOf } from "./send-target.ts";
 import { NoSendReason } from "./send.tsx";
-import { ActedAnswers, AnsweredHolds } from "./needs.tsx";
+import { ActedAnswers } from "./needs.tsx";
+import { AnsweredHolds } from "./answered-holds.tsx";
 import { confirmationSignature } from "./confirmation.ts";
 import { decisionRows, rowAnswer, withText } from "./picking.ts";
 import { needView } from "./needs-view.ts";
@@ -217,6 +219,57 @@ test("answered holds fold into one collapsed line, and none draw nothing", () =>
   expect(
     renderToStaticMarkup(<AnsweredHolds line={{ answeredHolds: [] }} />),
   ).toBe("");
+});
+
+test("a hidden follow-up offers commands to restore or answer its decision", () => {
+  const source = fixture("picks").line?.needs[0];
+  assert(source);
+  const frame = frameStationDecision({
+    kind: "followup-failed",
+    pr: 17,
+    record: null,
+    marker: null,
+    question: null,
+  });
+  const address = "followup@example-org/web#17";
+  const html = renderToStaticMarkup(
+    <AnsweredHolds
+      line={{
+        answeredHolds: [
+          {
+            repo: "example-org/web",
+            target: "PR #17",
+            why: "Hidden by an answer",
+            heldBy: { author: "maintainer-a", at: "2026-01-02T03:04:05Z" },
+            need: {
+              ...source,
+              decisions: [
+                {
+                  ...decisionOf({
+                    key: "followup",
+                    kind: "finding",
+                    lines: [],
+                    decision: frame.decision,
+                    digest: dispatcherDecisionDigest(frame),
+                  }),
+                  answer: {
+                    station: "followup",
+                    address,
+                    on: "pull-request",
+                    framedBy: "dispatcher",
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      }}
+    />,
+  );
+  expect(html).toContain("Bring this card back");
+  expect(html).toContain("Run it again");
+  expect(html).toContain("maintainer-a");
+  expect(html).toContain("2026-01-02T03:04:05Z");
 });
 
 test("confirmation changes with the note, destination, or credential", () => {

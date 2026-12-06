@@ -48,7 +48,8 @@ export function stopEvidence(
   if (
     ledger.driver.exit === undefined ||
     ledger.driver.exit === DRIVE_EXIT.WORKTREE_UNCLEAN ||
-    ledger.driver.exit === DRIVE_EXIT.NOT_SETTLED
+    ledger.driver.exit === DRIVE_EXIT.NOT_SETTLED ||
+    (ledger.driver.exit === DRIVE_EXIT.INDETERMINATE && baseRead === undefined)
   )
     return read;
   return baseRead === undefined ? {} : { ...baseRead, ...read };
@@ -57,7 +58,7 @@ export function stopEvidence(
 /**
  * Whether a mechanical stop's re-drive must run in the tree it stopped in: a
  * stall, listing or status probe read stop that left work there or never
- * measured it, and a pass deadline whose stop measured work left.
+ * measured it, and a pass deadline or permission stop that measured work left.
  */
 export function boundToTree(
   kind: NonNullable<StaleCause["mechanicalStop"]>,
@@ -67,5 +68,9 @@ export function boundToTree(
   const own = last === undefined || last.cause === String(exit);
   if (kind === "stall" || kind === "check-runs" || kind === "probe-read")
     return own && last?.leftWork !== false;
-  return kind === "deadline" && own && last?.leftWork === true;
+  return (
+    (kind === "deadline" || kind === "permission-required") &&
+    own &&
+    last?.leftWork === true
+  );
 }

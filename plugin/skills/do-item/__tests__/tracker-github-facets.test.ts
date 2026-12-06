@@ -113,6 +113,47 @@ describe("GitHub facets: a repository that names no store", () => {
     expect(issue?.labels).toEqual(["docs", "small", "area:tracker"]);
   });
 
+  it("reads merge labels including workflow and priority labels, without changing issue display", async () => {
+    const labels = ["small", "priority: low", "state:in-progress"];
+    const { t } = gitHub(
+      () =>
+        oneIssue(
+          issueNode({ number: 7, labels, extra: { subIssues: conn([]) } }),
+        ),
+      {
+        taxonomy: JIG_TAXONOMY,
+        issue_tracker: {
+          states: { in_progress: "state:in-progress" },
+          github: { states_from: "labels" },
+        },
+      },
+    );
+    expect((await t.getIssue("#7"))?.labels).toEqual(["small"]);
+    expect(await t.mergeItemEvidence?.("#7")).toEqual({
+      labels,
+      size: "small",
+      state: { id: "in_progress", name: "state:in-progress", type: "started" },
+    });
+  });
+
+  it("refuses conflicting size labels for a merge", async () => {
+    const { t } = gitHub(
+      () =>
+        oneIssue(
+          issueNode({
+            number: 7,
+            labels: ["small", "large"],
+            extra: { subIssues: conn([]) },
+          }),
+        ),
+      { taxonomy: JIG_TAXONOMY },
+    );
+    expect((await t.getIssue("#7"))?.size).toBeNull();
+    await expect(t.mergeItemEvidence?.("#7")).rejects.toThrow(
+      "conflicting sizes",
+    );
+  });
+
   it("files with the request it always sent, type and size as labels", async () => {
     const { t, calls } = gitHub(
       (c) => {
@@ -632,6 +673,50 @@ describe("GitHub facets: detection and the organization's discovery", () => {
     ]);
     expect(of("type")?.detection).toBeUndefined();
   });
+});
+
+it("requires a readable GitHub size field when a merge would fall back to diff size", async () => {
+  const { t } = gitHub(
+    (call) =>
+      call.op === "TrackerFacetStores"
+        ? { repository: { issueTypes: conn([]), issueFields: conn([]) } }
+        : oneIssue(
+            issueNode({
+              number: 9,
+              extra: { subIssues: conn([]), issueFieldValues: conn([]) },
+            }),
+          ),
+    NAMED,
+  );
+  expect((await t.getIssue("#9"))?.size).toBeNull();
+  await expect(t.mergeItemEvidence?.("#9")).rejects.toThrow("Effort");
+});
+
+it("refuses malformed GitHub field values that could hide the merge size", async () => {
+  const { t } = gitHub(
+    (call) =>
+      call.op === "TrackerFacetStores"
+        ? STORES
+        : oneIssue(
+            issueNode({
+              number: 9,
+              extra: {
+                subIssues: conn([]),
+                issueFieldValues: conn([
+                  {
+                    __typename: "IssueFieldSingleSelectValue",
+                    field: { name: "Effort" },
+                  },
+                ]),
+              },
+            }),
+          ),
+    NAMED,
+  );
+  expect((await t.getIssue("#9"))?.size).toBeNull();
+  await expect(t.mergeItemEvidence?.("#9")).rejects.toThrow(
+    "unreadable field value",
+  );
 });
 
 it("preserves unmapped nonempty GitHub stores for migration refusal", async () => {

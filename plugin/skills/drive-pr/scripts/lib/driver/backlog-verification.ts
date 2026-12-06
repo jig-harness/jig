@@ -15,6 +15,7 @@ import {
 } from "./circuit-breaker.ts";
 import { readDriveState } from "./rearm.ts";
 import { driverRuntime } from "./runtime.ts";
+import { handleRepairProviderWall } from "./review-quota.ts";
 import {
   claimBacklogVerification,
   releaseBacklogVerification,
@@ -107,6 +108,7 @@ async function afterVerification(
 ): Promise<number | "continue"> {
   if (result.postPassMailboxExit !== null) return result.postPassMailboxExit;
   if (driverRuntime.compromised !== "") return SINGLE_INSTANCE_LOCK_EXIT;
+  if (result.postPassStop !== undefined) return result.postPassStop;
   if (result.timedOut) {
     // An unwitnessed termination leaves `runRepairPass`'s locks cleared, so
     // no state write may follow: a survivor could race it.
@@ -114,6 +116,12 @@ async function afterVerification(
     return (await stopAtWallClock(context)) ?? PASS_DEADLINE_EXIT;
   }
   if (result.code === 5) return result.code;
+  if (result.providerWall != null)
+    return await handleRepairProviderWall(
+      result.providerWall,
+      context,
+      result.providerIdentity,
+    );
   if (result.code === 0) return "continue";
   return (await stopAtWallClock(context)) ?? 1;
 }

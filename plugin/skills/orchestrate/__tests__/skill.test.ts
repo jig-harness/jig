@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { readArguments } from "../../do-item/scripts/lib/start-command.ts";
 import { STATE_SECTIONS } from "../scripts/notebook.ts";
 
 const directory = resolve(import.meta.dir, "..");
@@ -79,7 +80,7 @@ describe("orchestrate's contract", () => {
       expect(step).toContain(recovery);
     expect(step).toContain("given in this conversation");
     expect(step).toContain("Record it in the journal");
-    expect(step).toContain("Append each recovery sent");
+    expect(step).toContain("append `sent` and `next` to the journal");
     expect(step).toContain("no longer transient");
     expect(step).toContain("pickup or follow-up address already recovered");
     expect(step).toContain("when the need itself recommends it");
@@ -107,6 +108,30 @@ describe("orchestrate's contract", () => {
       "ready pool",
     ])
       expect(step).toContain(cause);
+  });
+
+  test("preserves the recovery limit across an interruption after send", () => {
+    const step = (
+      /^### 11\. (.+)$([\s\S]*?)(?=^## |^### )/m.exec(skill)?.[2] ?? ""
+    ).replace(/\s+/g, " ");
+    const reserve =
+      "Before starting the operator session, append a pending recovery";
+    const launch = "Start the operator session only after that append succeeds";
+    expect(step).toContain(reserve);
+    expect(step).toContain(launch);
+    expect(step.indexOf(reserve)).toBeLessThan(step.indexOf(launch));
+    expect(step).toContain("repository-qualified station address");
+    expect(step).toContain(
+      "Before every send, including another check in the same coordinator session",
+    );
+    expect(step).toContain("use the head only for a drive");
+    expect(step).toContain("an unresolved pending entry counts as a recovery");
+    expect(step).toContain(
+      "after the send and before the result reached the journal",
+    );
+    expect(step).toContain("reconcile it using read-only evidence");
+    expect(step).toContain("Silence or a missing receipt leaves it pending");
+    expect(step).toContain("confirms that no write took place");
   });
 
   test("every sibling invocation resolves to an installed skill", () => {
@@ -185,8 +210,8 @@ describe("orchestrate's contract", () => {
 
   test("the configuration command printed by the skill parses with its real CLI", () => {
     const blocks = [...skill.matchAll(/```bash\n([\s\S]*?)```/g)];
-    expect(blocks).toHaveLength(2);
-    for (const [, block] of blocks.slice(1)) {
+    expect(blocks).toHaveLength(3);
+    for (const [, block] of blocks.slice(1, 2)) {
       const line = (block ?? "").trim();
       const match =
         /^bun "\$\{CLAUDE_SKILL_DIR\}([^"]+)" dispatch\.identity --json$/.exec(
@@ -208,5 +233,18 @@ describe("orchestrate's contract", () => {
       if (result.exitCode === 0) expectSpawnExit(result, 0);
       else expectSpawnExit(result, 2);
     }
+  });
+
+  test("the start command printed by the skill parses with its real arguments", async () => {
+    const blocks = [...skill.matchAll(/```bash\n([\s\S]*?)```/g)];
+    const line = (blocks[2]?.[1] ?? "").trim();
+    const argv = (line.match(/"[^"]*"|\S+/g) ?? []).map((word) =>
+      word.replaceAll('"', ""),
+    );
+    expect(argv.slice(0, 3).join(" "), line).toMatch(
+      /^bun \$\{CLAUDE_SKILL_DIR\}\/\.\.\/do-item\/scripts\/tracker\.ts start$/,
+    );
+    const parsed = await readArguments(argv.slice(3), async () => "");
+    expect(parsed.supplied).toEqual(["<KEY>", "<KEY>"]);
   });
 });

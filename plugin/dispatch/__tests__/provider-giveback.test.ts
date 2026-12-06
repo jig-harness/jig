@@ -147,7 +147,7 @@ it.skipIf(process.platform === "win32")(
       child.exited,
     ]);
     expectSpawnExit({ exitCode, stdout, stderr }, 2);
-    expect(stderr).toContain("unauthorized");
+    expect(stderr).toContain("credential-command");
     expect(exitWritten(w, id)).toBe(true);
     expect(launchPass(id, budget)).toBeNull();
   },

@@ -25,6 +25,7 @@ export async function finishWorldInventory(
     {
       scope: team,
       before: startedAt,
+      now: ports.clock.now(),
     },
   );
   if (!removed.ok) return removed;

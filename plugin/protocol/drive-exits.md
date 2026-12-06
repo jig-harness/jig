@@ -111,7 +111,7 @@ person re-arms the drive once the failure is addressed. A repository's `autonomy
 | `DRIVE_HELD_BY_OTHER_WORKTREE` | state | 13 | 13 | yes | Another live working tree, or a driver in another clone, is driving this pull request. Nothing was changed; that driver is the one to finish. |
 | `STALLED` | driver-only | — | 14 | yes | Rounds stopped changing anything the drive can see. Read what the passes decided, and what the tree still holds, before re-arming. |
 | `PASS_DEADLINE` | driver-only | — | 15 | yes | A pass ran past its deadline and was stopped more often than the drive restarts one. Check the tree for the stopped pass's leftovers before re-arming. |
-| `QUOTA_PARKED` | driver-only | — | 16 | yes | A pass hit an agent subscription's usage limit that does not reset soon. Re-arm after the reset, or from a session that bills another account. `drive.ts` also exits `16` when it refuses such a re-arm while the limit holds, from a session that bills the same account or one it cannot tell. |
+| `QUOTA_PARKED` | driver-only | — | 16 | yes | A pass hit an agent subscription's usage limit that does not reset soon, its account's sign-in was refused, or a provider account ran out of credit. Re-arm after the reset, once the account is signed in again, or when the provider account's park lifts, or from a session that bills another account. `drive.ts` also exits `16` when it refuses such a re-arm while the wall holds, from a session that bills the same account or one it cannot tell. |
 | `MAILBOX_STOPPED` | driver-only | — | 18 | yes | A person or a tool told the drive to stop through its mailbox, and it stopped at a round boundary. A stop that names this driver's generation ends this driver alone; one that names none stops every later driver too, so resume it before re-arming. |
 | `MAILBOX_PAUSE_TIMEOUT` | driver-only | — | 19 | yes | A pause sent through the drive's mailbox lasted longer than the drive waits. Resume it, then re-arm. |
 | `TAKEN_OVER` | driver-only | — | 20 | yes | Another clone took the drive over and drives it now. Nothing to recover here. |
@@ -120,6 +120,7 @@ person re-arms the drive once the failure is addressed. A repository's `autonomy
 | `CI_INFRA_PERSISTED` | driver-only | — | 23 | yes | The review converged, but checks kept failing on the CI service's own infrastructure after the drive re-ran them. Nothing in the code needs repair; re-arm once the service recovers. |
 | `FORGE_RATE_LIMITED` | state | 24 | 24 | yes | The forge's rate limit for the drive's credential is spent: nothing more is sent before it resets. The report names the reset (`rateLimit.until`). The driver then waits out a reset within its bound (`DRIVE_PR_RATE_LIMIT_WAIT`) and goes on, or stops on one further off. Re-arm after the reset. |
 | `CHECK_RUNS_UNREADABLE` | state | 25 | 25 | yes | The head's check-runs listing could not be read whole: a page or the whole listing ran out of time, or it has more pages than a read may take. The reason names the pages read. Nothing about the pull request was judged; run the drive again, and treat a second such stop on the same head as a systematic read failure. |
+| `PASS_PERMISSION_REQUIRED` | driver-only | — | 26 | yes | A headless pass stopped because a tool requested input it could not answer. The stop names the account and tool and records the work it left so a re-arm can continue in the same tree. |
 
 <!-- /protocol:generated -->
 
@@ -174,7 +175,7 @@ fall short of its goal.
 | `DRIVE_HELD_BY_OTHER_WORKTREE` | 13 | refused: another working tree or clone drives this pull request | `refused` | `line` | — | The driver in the other working tree or clone finishes the drive. |
 | `STALLED` | 14 | stalled: its passes changed nothing | `unknown` | `person` | `Investigate` | Read what the passes decided and what the working tree holds, then re-arm the drive. |
 | `PASS_DEADLINE` | 15 | stopped: its passes kept running out of time | `deadline` | `person` | `Investigate` | Check the working tree for the stopped pass's leftovers, then re-arm the drive. |
-| `QUOTA_PARKED` | 16 | stopped on a usage limit | `usage-limit` | `line` | — | The line re-arms the drive after the limit resets, or on an account the limit does not hold. |
+| `QUOTA_PARKED` | 16 | stopped on a usage limit, or on the account's refused sign-in | `usage-limit` | `line` | — | The line re-arms the drive after the limit resets, or on an account the limit does not hold; a refused sign-in is lifted by signing the account in again, and a parked provider account once its park lifts. |
 | `MAILBOX_STOPPED` | 18 | stopped: a person or a tool told it to stop through its mailbox | — | `none` | — | Nothing until a person re-arms the drive. |
 | `MAILBOX_PAUSE_TIMEOUT` | 19 | stopped: a pause sent through its mailbox outlasted its wait | `deadline` | `person` | `Do` | Resume the drive through its mailbox, then re-arm it. |
 | `TAKEN_OVER` | 20 | stopped: another clone took the drive over | — | `line` | — | The clone that took the drive over drives it now. |
@@ -183,5 +184,6 @@ fall short of its goal.
 | `CI_INFRA_PERSISTED` | 23 | stopped: checks kept failing on the CI service's own infrastructure | `environment` | `line` | — | The line re-arms the drive once the CI service recovers. |
 | `FORGE_RATE_LIMITED` | 24 | stopped: the forge's rate limit for its credential is spent | `environment` | `line` | — | The line drives it again once the forge's rate limit resets. |
 | `CHECK_RUNS_UNREADABLE` | 25 | stopped: its head's check-runs listing could not be read whole | `tool-failed` | `line` | — | The line re-drives it once for this head; a second such stop on the head is a systematic read failure for a person. |
+| `PASS_PERMISSION_REQUIRED` | 26 | stopped after a headless pass could not answer a tool permission | `tool-failed` | `line` | — | Re-arm the drive in its existing worktree. |
 
 <!-- /protocol:generated -->

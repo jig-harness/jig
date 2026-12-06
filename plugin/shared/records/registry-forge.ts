@@ -41,7 +41,7 @@ export const FORGE: RecordKind[] = [
     version: 1,
     key: /^rearm$/,
     meaning:
-      "Binds the rearm label to the ledger comment and generation that a person asked to restart. The newest trusted record for the label takes precedence, and a withdrawal ends the request.",
+      "Binds the rearm label to a stopped ledger's comment and generation or to the head of an initial arm. The newest trusted record for the label takes precedence, and a withdrawal ends the request.",
   },
   // The ledger mirrors optional ciActions without extending the control-event vocabulary.
   {
@@ -87,6 +87,16 @@ export const FORGE: RecordKind[] = [
     key: LAUNCH_KEY,
     meaning:
       "A dispatching host's claim of one launch of the pull request's drive (a re-arm, a re-drive, an arm or a takeover), and how that launch ended, so no other host dispatching the repository launches it twice.",
+  },
+  {
+    name: "delegated-merge",
+    medium: "forge",
+    owner: "dispatch/lib/merge-journal.ts",
+    at: "an audit comment on the merged pull request",
+    markers: ["jig-delegated-merge"],
+    version: 0,
+    meaning:
+      "Records the class, head, passing checks and convergence certificate of a delegated merge. A retry recognizes the comment by head and author.",
   },
   {
     name: "drive-merge-ready",

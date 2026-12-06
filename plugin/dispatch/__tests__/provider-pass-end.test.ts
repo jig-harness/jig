@@ -9,6 +9,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
 } from "node:fs";
@@ -20,12 +21,17 @@ import {
   ledgerReport,
   setDefaultLedgerPath,
 } from "../../shared/outbound/ledger.ts";
-import { launchPass } from "../../shared/outbound/provider-budget.ts";
+import {
+  launchPass,
+  reservePass,
+} from "../../shared/outbound/provider-budget.ts";
 import { nextDayStartMs } from "../../shared/outbound/provider-money.ts";
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
+import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { accountStartupNeeds } from "../lib/account-startup.ts";
 import { admitRearm, type LaunchKind, slotTable } from "../lib/accounts.ts";
-import type { LaunchRecord } from "../lib/launches.ts";
+import { writeRecord, type LaunchRecord } from "../lib/launches.ts";
+import { providerDriveAccountAvailable } from "../lib/drive-wall.ts";
 import type { MachineAccount, MachineConfig } from "../lib/machine-config.ts";
 import {
   providerIdentity,
@@ -42,6 +48,12 @@ const FIXTURES = resolve(
 );
 const SESSION = "0b6d8f2e-1c3a-4e5f-9a7b-2d4c6e8f0a1b";
 const ON = { on: true } as const;
+const OPEN_CODE_USAGE = {
+  inputTokens: 105,
+  outputTokens: 25,
+  model: null,
+  costUsd: 1.25,
+};
 
 let roots: string[] = [];
 let ledger = "";
@@ -323,7 +335,7 @@ describe("a provider pass's cost", () => {
     settleProviderEnd(
       record,
       {
-        code: 0,
+        code: 1,
         output: openCodeEvent("step_finish"),
         usage: null,
       },
@@ -334,7 +346,9 @@ describe("a provider pass's cost", () => {
       costMicros: null,
       inputTokens: null,
       outputTokens: null,
+      reservedMicros: 2_000_000,
     });
+    expect(spendOf(metered, currentMs())?.usedMicros).toBe(2_000_000);
   });
 
   it("keeps what a partly priced pass reported beside its reservation when no price covers the rest", () => {
@@ -372,32 +386,119 @@ describe("a provider pass's cost", () => {
       usedMicros: 12_000_000,
       unknown: 1,
     });
-    expect(ledgerReport({}).rows[0]).toMatchObject({ unknownCost: 1, cost: 0 });
+    expect(ledgerReport({}).rows[0]).toMatchObject({
+      unknownCost: 1,
+      cost: 10_000_000,
+    });
   });
 
   it("keeps an OpenCode reservation when a failed pass may have unfinished usage", () => {
     const metered = account("opencode-interrupted", "pay-per-token");
     const record = { ...launchOn(metered), vendor: "opencode" };
+    expect(
+      reservePass({
+        launch: record.id,
+        account: metered.identity,
+        provider: "openrouter",
+        stage: "Pickup",
+        item: record.item,
+        repository: record.repo.toLowerCase(),
+        reservedMicros: 3_000_000,
+        zone: "UTC",
+        at: currentMs(),
+      }),
+    ).toBe(true);
     settleProviderEnd(
       record,
       {
-        code: 1,
-        output: openCodeEvent("step_finish"),
-        usage: {
-          inputTokens: 105,
-          outputTokens: 25,
-          model: null,
-          costUsd: 1.25,
-        },
+        code: null,
+        signal: "SIGTERM",
+        timedOut: true,
+        usage: OPEN_CODE_USAGE,
       },
       { readMachine: machine(metered), root: temp("provider-end-state-") },
     );
     expect(launchPass(record.id)).toMatchObject({
       source: "unknown",
-      costMicros: null,
+      costMicros: 1_250_000,
+      reservedMicros: 3_000_000,
+      inputTokens: 105,
+      outputTokens: 25,
+    });
+    expect(spendOf(metered, currentMs())).toMatchObject({
+      usedMicros: 4_250_000,
+      unknown: 1,
+    });
+    expect(ledgerReport({}).rows[0]).toMatchObject({ unknownCost: 1 });
+  });
+
+  it("keeps an OpenCode reservation when its output drain was incomplete", () => {
+    const metered = account("opencode-undrained", "pay-per-token");
+    const record = { ...launchOn(metered, "rearm"), vendor: "opencode" };
+    settleProviderEnd(
+      record,
+      { code: 0, usage: OPEN_CODE_USAGE, outputTruncated: true },
+      {
+        readMachine: machine(metered),
+        root: temp("provider-end-state-"),
+        drivePassesCompleted: true,
+      },
+    );
+    expect(launchPass(record.id)).toMatchObject({
+      source: "unknown",
+      costMicros: 1_250_000,
       reservedMicros: 2_000_000,
     });
+    expect(spendOf(metered, currentMs())).toMatchObject({
+      usedMicros: 3_250_000,
+      unknown: 1,
+    });
   });
+
+  it("keeps the tokens and zero cost of a failed flat-rate OpenCode pass", () => {
+    const flat = account("opencode-flat", "flat-rate");
+    const record = { ...launchOn(flat), vendor: "opencode" };
+    settleProviderEnd(
+      record,
+      { code: 1, usage: OPEN_CODE_USAGE },
+      { readMachine: machine(flat), root: temp("provider-end-state-") },
+    );
+    expect(launchPass(record.id)).toMatchObject({
+      source: "flat",
+      costMicros: 0,
+      inputTokens: 105,
+      outputTokens: 25,
+    });
+    expect(ledgerReport({}).rows[0]).toMatchObject({
+      unit: "flat-rate",
+      cost: 0,
+    });
+  });
+
+  for (const drivePassesCompleted of [true, false]) {
+    it(`settles a non-zero OpenCode re-arm with model pass completion: ${drivePassesCompleted}`, () => {
+      const metered = account("opencode-structured-stop", "pay-per-token");
+      const record = { ...launchOn(metered, "rearm"), vendor: "opencode" };
+      settleProviderEnd(
+        record,
+        { code: DRIVE_EXIT.NOT_SETTLED, usage: OPEN_CODE_USAGE },
+        {
+          readMachine: machine(metered),
+          root: temp("provider-end-state-"),
+          drivePassesCompleted,
+        },
+      );
+      expect(launchPass(record.id)).toMatchObject({
+        source: drivePassesCompleted ? "reported" : "unknown",
+        costMicros: 1_250_000,
+        inputTokens: 105,
+        outputTokens: 25,
+      });
+      expect(spendOf(metered, currentMs())?.usedMicros).toBe(
+        drivePassesCompleted ? 1_250_000 : 3_250_000,
+      );
+    });
+  }
 
   it("is recorded as flat on a flat-rate plan, priced per token never", () => {
     const flat = account("plan", "flat-rate");
@@ -560,6 +661,89 @@ describe("a provider's refusal of a pass", () => {
     });
   });
 
+  it("walls a spent OpenCode account until its park lifts", () => {
+    const metered = {
+      ...account("opencode-credit", "pay-per-token"),
+      vendor: "opencode" as const,
+    };
+    const root = temp("provider-end-state-");
+    const record = launchOn(metered, "rearm");
+    const provider = record.provider;
+    if (provider === undefined) throw new Error("provider launch is required");
+    const launch = {
+      ...record,
+      vendor: metered.vendor,
+      provider: { ...provider, harness: "opencode" as const },
+      pr: 7,
+    };
+    writeRecord(launch, root);
+    const before = currentMs();
+    const settled = settleProviderEnd(
+      launch,
+      { code: 1, output: answer("opencode-200-spent-credit.txt") },
+      { readMachine: machine(metered), root },
+    );
+    expect(settled).toEqual({ refused: true, parked: true });
+    const wallDir = join(root, "walls", metered.name);
+    const files = readdirSync(wallDir);
+    expect(
+      settleProviderEnd(
+        launch,
+        {
+          code: DRIVE_EXIT.QUOTA_PARKED,
+          output: answer("opencode-200-spent-credit.txt"),
+        },
+        { readMachine: machine(metered), root, driveRefusalRecorded: true },
+      ),
+    ).toEqual({ refused: true, parked: true });
+    expect(readdirSync(wallDir)).toEqual(files);
+    const wall = accountWall(metered, before, root);
+    expect(wall).toMatchObject({ refusal: "too-costly" });
+    expect(creditNeeds([metered], before, root)).toEqual([
+      expect.objectContaining({
+        cause: "account-credit",
+        target: `credit of account ${metered.name}`,
+      }),
+    ]);
+    expect(
+      admitRearm(slotTable([metered], [], before, root), null, pass()),
+    ).toEqual({
+      waits: expect.stringContaining("walled until"),
+    });
+    expect(
+      providerDriveAccountAvailable(
+        7,
+        metered.identity,
+        before,
+        launch.id,
+        root,
+      ),
+    ).toBe(false);
+    const after = parseMs(wall?.resetAt ?? "") + 1;
+    expect(
+      providerDriveAccountAvailable(
+        7,
+        metered.identity,
+        after,
+        launch.id,
+        root,
+      ),
+    ).toBe(true);
+    expect(
+      providerDriveAccountAvailable(
+        8,
+        metered.identity,
+        after,
+        launch.id,
+        root,
+      ),
+    ).toBe(false);
+    expect(
+      "admitted" in
+        admitRearm(slotTable([metered], [], after, root), null, pass()),
+    ).toBe(true);
+  });
+
   it("401: the account fails as unauthorized, held with its one sign-in need", () => {
     const metered = account("router", "pay-per-token");
     const root = temp("provider-end-state-");
@@ -575,6 +759,30 @@ describe("a provider's refusal of a pass", () => {
       "unauthorized",
     );
     expect(creditNeeds([metered], currentMs(), root)).toEqual([]);
+  });
+
+  it("preserves a refusal when a stopped pass exits zero, then clears it on a completed pass", () => {
+    const metered = account("router", "pay-per-token");
+    const root = temp("provider-end-state-");
+    const options = { readMachine: machine(metered), root };
+    settleProviderEnd(
+      launchOn(metered),
+      { code: 1, output: answer("codex-401.txt") },
+      options,
+    );
+    const started = currentMs();
+    for (const flags of [{ interrupted: true }, { timedOut: true }] as const) {
+      settleProviderEnd(
+        launchOn(metered),
+        { code: 0, started, ...flags },
+        options,
+      );
+      expect(accountStartupNeeds([metered], root)).toMatchObject([
+        { cause: "account-sign-in" },
+      ]);
+    }
+    settleProviderEnd(launchOn(metered), { code: 0, started }, options);
+    expect(accountStartupNeeds([metered], root)).toEqual([]);
   });
 
   it("another tool's 401 in the pass's output holds nothing", () => {

@@ -76,6 +76,7 @@ export const ACTS = [
     act: "Anything that would name an organization the repository learned from, or bring its content in (the origin-reference boundary)",
     level: "person",
   },
+  // The dispatcher evaluates delegated merge before a follow-up exists.
   { id: "merge", act: "Merge a pull request", level: "never" },
 ] as const satisfies readonly Act[];
 

@@ -28,6 +28,12 @@ const writeFixture = (f: Parameters<typeof rawFixture>[0]) =>
 const readyClaim = (stateDir: string) => claimRow(stateDir, "999", "ready");
 
 describe("standalone mark-ready session leases", () => {
+  // This is the suite's most spawn-heavy single test: two full drives (each
+  // with its own gate reads) beside four standalone mark-ready runs. On a
+  // GitHub 4-core runner it measures within a second of the suite-wide 30s
+  // default, so an ordinarily slower runner crosses the line while the
+  // drives are still mid-gate. Its own bound keeps the default honest for
+  // every other test while still catching a real hang here.
   it("releases standalone success leases so another session can start immediately", async () => {
     for (const isDraft of [true, false]) {
       const { dir, stateDir } = writeFixture({
@@ -73,7 +79,7 @@ describe("standalone mark-ready session leases", () => {
       ]);
       expectSpawnExit({ ...drive, stdout: null }, 0);
     }
-  });
+  }, 60_000);
 
   it("leaves session leases intact when another Ready claimant owns the transition", async () => {
     const { dir, stateDir } = writeFixture({ threads: [], isDraft: true });

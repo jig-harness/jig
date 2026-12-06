@@ -349,6 +349,40 @@ export function releaseRerunChecksNotice(
   ]);
 }
 
+/** The dispatcher cannot finish a delegated merge without a person. `need` names the kind of attention and the head it arose on, so one delivered need never suppresses another. */
+export function mergeNeedNotice(
+  slug: string,
+  pr: number,
+  url: string,
+  reason: string,
+  need: string,
+): Notice {
+  return notice(`${slug} PR #${pr} delegated merge needs attention: ${need}`, [
+    `PR #${pr} waits for a person. ${reason}`,
+    url,
+  ]);
+}
+
+/**
+ * The host-level form: an unfinished verification pauses every
+ * repository's delegated merges, not only the one it arose in, so its need
+ * has one identity wherever the tick tells it. The key carries `host`, not
+ * the originating repository, and a delivery at any repository suppresses
+ * it at the others.
+ */
+export function hostMergeNeedNotice(
+  slug: string,
+  pr: number,
+  url: string,
+  reason: string,
+  need: string,
+): Notice {
+  return notice(
+    `host delegated merge needs attention: ${need} in ${slug} PR #${pr}`,
+    [`PR #${pr} of ${slug} waits for a person. ${reason}`, url],
+  );
+}
+
 /** A drive stopped on an exit only a person settles, or with no exit at all. */
 export function stopNotice(slug: string, pr: DrivenPr): Notice {
   if (typeof pr.evidence.rearmFailure === "string")

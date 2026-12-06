@@ -12,6 +12,7 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { lastRunCheck } from "../../runtime/last-run.ts";
 import type {
   FacetReadOptions,
   PoolIssue,
@@ -47,7 +48,7 @@ import { type ForgeReads, readForge } from "../lib/tick-forge.ts";
 import { openRepo, readSessions } from "../lib/tick-observe.ts";
 import { tickReads } from "../lib/tick-reads.ts";
 import type { DispatchSection, RepoTarget } from "../lib/types.ts";
-import type { TickReceipt } from "../receipts.ts";
+import { lastTick, type TickReceipt } from "../receipts.ts";
 import {
   assignedIssue,
   ledgerComment,
@@ -605,7 +606,7 @@ describe("the tick's bound itself", () => {
 });
 
 describe("a tick whose bound ends before it reads", () => {
-  it("refuses its repository with why, writes its receipt and lets its locks go", async () => {
+  it("reports an unhealthy run, writes its receipt and lets its locks go", async () => {
     const w = world();
     try {
       w.setConfig(
@@ -618,8 +619,6 @@ describe("a tick whose bound ends before it reads", () => {
       const bounded = await w.dispatch(["--json"], undefined, {
         JIG_LAUNCHER_DEADLINE_SEC: "1",
       });
-      // The refusal is an `unreachable` read the tick waits out; it still completes and writes its receipt.
-      expectSpawnExit(bounded, 0);
       const receipt = JSON.parse(bounded.stdout) as TickReceipt;
       expect(receipt.completed).toBe(true);
       expect(receipt.lockHeldBy).toBeUndefined();
@@ -635,10 +634,23 @@ describe("a tick whose bound ends before it reads", () => {
         `${receipt.runId}.json`,
       );
       expect(existsSync(written)).toBe(true);
+      expect(
+        lastRunCheck("dispatch", lastTick(dispatchState(w))),
+      ).toMatchObject({
+        status: "fail",
+        detail: expect.stringContaining(`${receipt.runId} exited 1`),
+      });
+      expectSpawnExit(bounded, 1);
       // The locks were let go: the next tick, its launcher's deadline as the machine file sets it, reads the repository whole.
       const next = await w.dispatch(["--json"]);
       expectSpawnExit(next, 0);
       const after = JSON.parse(next.stdout) as TickReceipt;
+      expect(
+        lastRunCheck("dispatch", lastTick(dispatchState(w))),
+      ).toMatchObject({
+        status: "pass",
+        detail: `${after.runId}, exit 0`,
+      });
       expect(after.lockHeldBy).toBeUndefined();
       expect(after.repos[0]?.refused).toBeNull();
       expect(

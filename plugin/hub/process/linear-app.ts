@@ -2,13 +2,19 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { isRecord } from "../../shared/guards.ts";
 import { attempt, Defect, ok } from "../../shared/outcome.ts";
-import { budgetGovernorWith } from "../../shared/outbound/budget-governor.ts";
+import {
+  type BudgetGovernor,
+  budgetGovernorWith,
+} from "../../shared/outbound/budget-governor.ts";
 import { sqliteBudgetStore } from "../../shared/outbound/budget.ts";
 import { failureOf, outboundFailure } from "../../shared/outbound/failure.ts";
 import { recordCall } from "../../shared/outbound/ledger.ts";
 import { httpTransport } from "../../skills/do-item/scripts/lib/tracker/linear-transport.ts";
 import type { OutboundPort } from "../core/outbound.ts";
 import { exposure } from "./settings.ts";
+import { classifyBunSqlite, sqliteUnavailable } from "./sqlite.ts";
+
+const classifySqlite = classifyBunSqlite(() => false);
 
 function applicationToken(path: string, uid: number) {
   const token = attempt(
@@ -37,10 +43,21 @@ export function linearAppOutbound(
   uid: number | undefined,
   ledger: string,
   fetchImpl: typeof fetch = fetch,
+  listener = false,
 ): OutboundPort {
-  const governor = budgetGovernorWith(sqliteBudgetStore(ledger), {
-    share: () => 0.95,
-  });
+  const budget = budgetGovernorWith(
+    sqliteBudgetStore(ledger, listener ? 0 : undefined),
+    {
+      share: () => 0.95,
+    },
+  );
+  const governor: BudgetGovernor = listener
+    ? {
+        ...budget,
+        admit: (adapter, key, options) =>
+          budget.admit(adapter, key, { ...options, nonblocking: true }),
+      }
+    : budget;
   return {
     call: async (context, request) => {
       if (path === undefined || uid === undefined)
@@ -103,7 +120,11 @@ export function linearAppOutbound(
         );
         return ok({ status: 200, body, notModified: false });
       } catch (error) {
-        if (error instanceof Defect) throw error;
+        if (
+          error instanceof Defect ||
+          (listener && sqliteUnavailable(classifySqlite(error)))
+        )
+          throw error;
         return { ok: false, failure: failureOf(error) };
       }
     },

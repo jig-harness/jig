@@ -26,14 +26,12 @@
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { run, type RunResult } from "../../shared/proc.ts";
-import type { HubSettings } from "./settings.ts";
+import { CONTAINER_SETTINGS, type HubSettings } from "./settings.ts";
 
 /** The container tools, in the order `jig install hub` prefers them. */
 const CONTAINER_RUNTIMES = ["podman", "docker"] as const;
 export type ContainerRuntime = (typeof CONTAINER_RUNTIMES)[number];
 
-/** Where the settings file is mounted inside the container. */
-const CONTAINER_SETTINGS = "/run/jig-hub/settings.yaml";
 /** The container's name, one hub per user. */
 const CONTAINER_NAME = "jig-hub";
 

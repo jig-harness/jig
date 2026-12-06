@@ -239,6 +239,9 @@ export async function actTurn(
   await timer.time("plan", () => planObserved(context, observation));
   if (releaseStationOn(opened))
     await timer.time("plan", () => {
+      // The release needs are part of the plan: until they are on the report, its needs are partial.
+      const planned = report.planned;
+      delete report.planned;
       adoptReleaseHandoffs(opened.repo.slug, observation.forge.merged);
       report.actions.push(
         ...releaseNeedActions(
@@ -247,6 +250,7 @@ export async function actTurn(
           releasePolicyOf(opened.values),
         ),
       );
+      if (planned === true) report.planned = true;
     });
   await timer.time("log", () =>
     logRepo(context, opened.repo.slug, report, observation.drives),

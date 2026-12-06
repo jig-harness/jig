@@ -252,6 +252,11 @@ export const UNSUPPORTED_CLI_EXIT = driverOnlyExitCode("UNSUPPORTED_CLI");
 /** The pass hit its deadline. */
 export const PASS_DEADLINE_EXIT = driverOnlyExitCode("PASS_DEADLINE");
 
+/** A tool requested input that the headless pass could not answer. */
+export const PASS_PERMISSION_REQUIRED_EXIT = driverOnlyExitCode(
+  "PASS_PERMISSION_REQUIRED",
+);
+
 /** The pass died on a usage wall nothing should sleep through. */
 export const QUOTA_PARKED_EXIT = driverOnlyExitCode("QUOTA_PARKED");
 
@@ -316,9 +321,11 @@ export const CHECK_RUNS_UNREADABLE_EXIT = DRIVE_EXIT.CHECK_RUNS_UNREADABLE;
  *    pre-spawn checkpoint before anything spawned; there is no code to
  *    report, and the caller re-gates from the top exactly like every other
  *    'resumed' checkpoint in this file.
- *  - `dispatched: false, resumed: false` — nothing spawned, and `code` is
- *    THIS driver's own exit code (a mailbox stop/pause-timeout/unreadable,
- *    or a lock takeover) — safe to return directly from `main()`.
+ *  - `dispatched: false, resumed: false` — nothing spawned, or the pass
+ *    spawned and was refused its account's sign-in, so it did no work and
+ *    earns no charge; `code` is THIS driver's own exit code (a mailbox
+ *    stop/pause-timeout/unreadable, a lock takeover, or `QUOTA_PARKED` for
+ *    the refused sign-in) — safe to return directly from `main()`.
  */
 export type RepairDispatch =
   | {
@@ -326,7 +333,12 @@ export type RepairDispatch =
       code: number;
       /** The pass was killed at its deadline. */
       timedOut: boolean;
+      providerWall?: import("../quota/types.ts").QuotaBlock | null;
+      /** Account identity captured immediately before this repair pass spawned. */
+      providerIdentity?: import("../identity.ts").AccountIdentity;
       postPassMailboxExit: number | null;
+      /** A driver stop classified from the pass after the mailbox checkpoint. */
+      postPassStop?: number;
     }
   | { dispatched: false; resumed: true }
   | { dispatched: false; resumed: false; code: number };

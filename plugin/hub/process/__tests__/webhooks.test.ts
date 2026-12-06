@@ -30,6 +30,7 @@ import {
   intakeHarness,
   type IntakeHarness,
 } from "../../core/__tests__/webhook-harness.ts";
+import { REDRIVE_JOB, redriveHandler } from "../../core/redrive.ts";
 import { runCommand } from "../container.ts";
 import {
   permissionProblems,
@@ -258,9 +259,14 @@ describe("the GitHub App", () => {
     ).toBe(true);
   });
 
-  test("its transport signs in with the token, reads the next page from Link, and records each call", async () => {
+  test("its transport signs in, keeps every id in a recorded App log page, and lets redrive read it", async () => {
     const asked: { url: string; init: RequestInit }[] = [];
     const records: CallRecord[] = [];
+    // Recorded from GitHub with identifying values replaced and wire types preserved.
+    const page = readFileSync(
+      new URL("fixtures/github-app-deliveries.json", import.meta.url),
+      "utf8",
+    );
     const port = githubAppOutbound({
       app: { id: 42, privateKey: "/unused.pem" },
       identity,
@@ -271,7 +277,7 @@ describe("the GitHub App", () => {
       record: (call) => records.push(call),
       fetch: async (url, init) => {
         asked.push({ url, init });
-        return new Response(JSON.stringify([{ id: 1 }]), {
+        return new Response(page, {
           status: 200,
           headers: {
             link: '<https://api.github.com/app/hook/deliveries?per_page=100&cursor=abc>; rel="next"',
@@ -294,14 +300,21 @@ describe("the GitHub App", () => {
         path: "/app/hook/deliveries?per_page=100",
       },
     );
-    expect(answered).toEqual(
-      ok({
+    expect(answered).toMatchObject({
+      ok: true,
+      value: {
         status: 200,
-        body: [{ id: 1 }],
         notModified: false,
         next: "/app/hook/deliveries?per_page=100&cursor=abc",
-      }),
-    );
+      },
+    });
+    expect(answered.ok && answered.value.body).toEqual([
+      expect.objectContaining({ id: "3800000000000000090" }),
+      expect.objectContaining({ id: "3800000000000000089" }),
+      expect.objectContaining({ id: "3800000000000000088" }),
+      expect.objectContaining({ id: "3800000000000000087" }),
+      expect.objectContaining({ id: "3800000000000000086" }),
+    ]);
     expect(asked[0]?.url).toBe(
       "https://api.github.com/app/hook/deliveries?per_page=100",
     );
@@ -311,9 +324,43 @@ describe("the GitHub App", () => {
     >;
     const authorization = sentHeaders.Authorization;
     expect(authorization).toBe(`Bearer ${appJwt(42, privateKey, now)}`);
-    expect(records.map((record) => record.operation)).toEqual([
-      "GET /app/hook/deliveries",
+    expect(records).toEqual([
+      expect.objectContaining({
+        operation: "GET /app/hook/deliveries",
+        requests: 1,
+        cost: 1,
+        unit: "requests",
+      }),
     ]);
+    const harness = intakeHarness();
+    try {
+      const run = redriveHandler(
+        {
+          ...harness.ports,
+          outbound: {
+            call: async () =>
+              answered.ok ? ok({ ...answered.value, next: null }) : answered,
+          },
+        },
+        { configured: true },
+      );
+      const clock = harness.ports.clock;
+      expect(
+        await run(
+          {
+            unit: "test",
+            signal: new AbortController().signal,
+            deadlineAt: clock.now() + 10_000,
+          },
+          { job: REDRIVE_JOB, dueAt: clock.now() },
+        ),
+      ).toEqual(ok(undefined));
+      expect(harness.rows("redrive_marks")).toMatchObject([
+        { source: "github", reached_at: now },
+      ]);
+    } finally {
+      harness.close();
+    }
   });
 
   test("repository reads sign as the installation and keep a revalidated page's cursor", async () => {

@@ -113,10 +113,16 @@ function connectionFields(
 }
 
 /** One pull request's part of the query, aliased by its number. */
-function pullFields(n: number): string {
+function pullFields(n: number, delegated: boolean): string {
   return `pr${n}: pullRequest(number: ${n}) {
       number headRefOid baseRefOid isDraft mergeable mergeStateStatus reviewDecision authorAssociation isMergeQueueEnabled
       author { __typename login } isCrossRepository
+      ${
+        delegated
+          ? `id state baseRefName headRefName changedFiles body
+        closingIssuesReferences(first: 50) { pageInfo { hasNextPage } nodes { number repository { nameWithOwner } } }`
+          : ""
+      }
       ${PULL_CONNECTIONS.map((c) => connectionFields(c, c.first)).join("\n      ")}
       commits(last: 1) { nodes { commit { oid ${checkContexts(n)} } } }
     }`;
@@ -142,13 +148,16 @@ function checkPageQuery(number: number): string {
 }
 
 /** The query over `numbers` of one repository. */
-export function factsQuery(numbers: readonly number[]): string {
+export function factsQuery(
+  numbers: readonly number[],
+  delegated = false,
+): string {
   return `query ${BOARD_QUERY_NAME}($owner: String!, $name: String!) {
   rateLimit { cost remaining limit }
   repository(owner: $owner, name: $name) {
     squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed
-    defaultBranchRef { target { ... on Commit { file(path: "${OVERLAY_RELPATH}") { object { ... on Blob { text isTruncated } } } } } }
-    ${numbers.map(pullFields).join("\n    ")}
+    defaultBranchRef { name target { ... on Commit { oid file(path: "${OVERLAY_RELPATH}") { object { ... on Blob { text isTruncated } } } } } }
+    ${numbers.map((n) => pullFields(n, delegated)).join("\n    ")}
   }
 }`;
 }
@@ -253,7 +262,9 @@ export function parsePull(
   const commit = nodes(at(node, "commits"))[0];
   const contexts = at(commit, "commit", "statusCheckRollup", "contexts");
   const threads = at(node, "reviewThreads");
+  const delegated = delegatedFacts(node);
   return {
+    ...(delegated === undefined ? {} : { delegated }),
     number: node.number,
     head,
     ...(typeof node.baseRefOid === "string" ? { base: node.baseRefOid } : {}),
@@ -276,6 +287,46 @@ export function parsePull(
       .filter((r) => r !== ""),
     methods,
     partial: partialOf(node, head, commit, contexts),
+  };
+}
+
+/** Metadata needed to bind a direct merge to an open pull request. */
+function delegatedFacts(
+  node: Record<string, unknown>,
+): ForgeFacts["delegated"] {
+  const { id, state, baseRefName, changedFiles, body, headRefName } = node;
+  if (
+    typeof id !== "string" ||
+    id === "" ||
+    typeof baseRefName !== "string" ||
+    typeof headRefName !== "string" ||
+    typeof body !== "string" ||
+    typeof node.isDraft !== "boolean" ||
+    typeof node.isMergeQueueEnabled !== "boolean" ||
+    typeof changedFiles !== "number" ||
+    !Number.isSafeInteger(changedFiles)
+  )
+    return undefined;
+  const links = at(node, "closingIssuesReferences");
+  const closing = nodes(links).flatMap((entry) => {
+    const number = at(entry, "number");
+    const repository = at(entry, "repository", "nameWithOwner");
+    return typeof number === "number" && typeof repository === "string"
+      ? [{ number, repository }]
+      : [];
+  });
+  return {
+    id,
+    branch: baseRefName,
+    open: state === "OPEN",
+    changedFiles,
+    body,
+    headBranch: headRefName,
+    closing,
+    closingComplete:
+      at(links, "pageInfo", "hasNextPage") === false &&
+      Array.isArray(at(links, "nodes")) &&
+      closing.length === nodes(links).length,
   };
 }
 
@@ -368,6 +419,7 @@ export interface FactsRead {
   limit: number | null;
   /** The repository's configuration on its default branch: its text, `null` when it holds none, `undefined` when it did not read whole. */
   config?: string | null;
+  defaultBranch?: { name: string; head: string };
 }
 
 /** The facts from a whole answer. */
@@ -395,7 +447,11 @@ export function parseAnswer(
           typeof at(blob, "text") === "string"
         ? (at(blob, "text") as string)
         : undefined;
+  const ref = at(repository, "defaultBranchRef");
+  const name = str(at(ref, "name"));
+  const head = str(at(ref, "target", "oid"));
   return {
+    ...(name === "" || head === "" ? {} : { defaultBranch: { name, head } }),
     ...(config === undefined ? {} : { config }),
     pulls,
     cost: num(at(answer, "data", "rateLimit", "cost")) ?? 0,
@@ -467,6 +523,7 @@ function addPart(read: FactsRead, part: FactsRead): void {
   read.remaining = part.remaining ?? read.remaining;
   read.limit = part.limit ?? read.limit;
   if (part.config !== undefined) read.config = part.config;
+  if (part.defaultBranch !== undefined) read.defaultBranch = part.defaultBranch;
 }
 
 /** An unreadable entry withholds the whole check connection. */
@@ -745,14 +802,24 @@ async function readFactsPage(
   slug: string | null,
   numbers: readonly number[],
   deadline: number,
+  delegated: boolean,
 ): Promise<Outcome<FactsPage, "unreadable">> {
   const leftSec = secondsLeft(deadline);
   if (leftSec <= 0)
     return failed("unreadable", "the merge facts deadline expired");
-  const answer = await queryGraphql(slug, factsQuery(numbers), leftSec);
+  const answer = await queryGraphql(
+    slug,
+    factsQuery(numbers, delegated),
+    leftSec,
+  );
   if (!answer.ok) return answer;
   if (currentMs() >= deadline)
     return failed("unreadable", "the merge facts deadline expired");
+  if (delegated && at(answer.value, "errors") !== undefined)
+    return failed(
+      "unreadable",
+      "the forge returned incomplete delegated merge facts",
+    );
   return ok({
     facts: parseAnswer(answer.value, numbers),
     answer: answer.value,
@@ -769,6 +836,7 @@ export async function readMergeFacts(
   slug: string | null,
   numbers: readonly number[],
   timeoutSec: number,
+  delegated = false,
 ): Promise<Outcome<FactsRead, "unreadable">> {
   if (numbers.some((n) => !Number.isSafeInteger(n) || n <= 0))
     throw new Defect("a pull request number is not a whole number");
@@ -782,7 +850,7 @@ export async function readMergeFacts(
   const partialPulls = new Map<number, unknown>();
   for (let i = 0; i < numbers.length; i += FACTS_PAGE) {
     const chunk = numbers.slice(i, i + FACTS_PAGE);
-    const next = await readFactsPage(slug, chunk, deadline);
+    const next = await readFactsPage(slug, chunk, deadline, delegated);
     if (!next.ok) return next;
     const part = next.value.facts;
     addPart(read, part);

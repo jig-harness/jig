@@ -1,3 +1,4 @@
+import { MAX_HOST_BODY_BYTES } from "../core/host-read-size.ts";
 /** The sole host transport for the hub. Trust an answer only after checking its key and request nonce. */
 import { Buffer } from "node:buffer";
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
@@ -11,6 +12,7 @@ import {
   sendServiceHttp,
   serviceOrigin,
 } from "../../shared/outbound/http.ts";
+import { CHANGES_DEADLINE_MS } from "../core/change-request.ts";
 import {
   KEY_HEADER,
   NONCE_HEADER,
@@ -30,14 +32,20 @@ interface HubCallOptions {
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
   governor?: BudgetGovernor;
+  /** Repository whose dispatch read can fail independently of other repositories. */
+  readRepository?: string;
 }
 
 type HubCallResult<T> =
   | { ok: true; value: { body: T; fingerprint: string } }
   | { ok: false; failure: OutboundFailure & { protocolCode?: string } };
 
-const MAX_BODY_BYTES = 1_048_576;
 const CALL_DEADLINE_MS = 2_000;
+
+/** A call that the hub may hold has a longer ceiling than the others: `changes` waits for something to move. */
+function callCeilingMs(call: string): number {
+  return call === "changes" ? CHANGES_DEADLINE_MS : CALL_DEADLINE_MS;
+}
 
 export function isHubFingerprint(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
@@ -47,7 +55,7 @@ export function hubOrigin(raw: string): Outcome<URL, "invalid"> {
   return serviceOrigin(raw);
 }
 
-async function boundedBody(response: Response): Promise<string | null> {
+async function boundedBody(response: Response): Promise<string | number> {
   const reader = response.body?.getReader();
   if (reader === undefined) return "";
   const chunks: Uint8Array[] = [];
@@ -61,9 +69,9 @@ async function boundedBody(response: Response): Promise<string | null> {
           ignoreBOM: true,
         }).decode(Buffer.concat(chunks, size));
       size += value.byteLength;
-      if (size > MAX_BODY_BYTES) {
+      if (size > MAX_HOST_BODY_BYTES) {
         void reader.cancel().catch(() => undefined);
-        return null;
+        return size;
       }
       chunks.push(value);
     }
@@ -111,6 +119,22 @@ function refusalCode(body: unknown): string | undefined {
     : undefined;
 }
 
+/**
+ * The retry time a signed refusal body names, whole milliseconds from now;
+ * `undefined` when it names none. The signature covers the body, so this is
+ * the one retry time the transport trusts — the `Retry-After` header is not
+ * signed and never reaches a failure.
+ */
+function refusalRetryMs(body: unknown): number | undefined {
+  if (!isMapping(body) || !isMapping(body.error)) return undefined;
+  const retryMs = body.error.retryMs;
+  return typeof retryMs === "number" &&
+    Number.isSafeInteger(retryMs) &&
+    retryMs >= 0
+    ? retryMs
+    : undefined;
+}
+
 function httpRequest(
   url: URL,
   nonce: string,
@@ -118,7 +142,12 @@ function httpRequest(
   body: string,
   options: HubCallOptions,
 ): HttpRequest {
-  const { credential, timeoutMs, ...transport } = options;
+  const {
+    credential,
+    timeoutMs,
+    readRepository: _readRepository,
+    ...transport
+  } = options;
   const headers: Record<string, string> = {
     "content-type": "application/json",
     [NONCE_HEADER]: nonce,
@@ -132,7 +161,10 @@ function httpRequest(
     url: url.href,
     headers,
     body,
-    timeoutMs: Math.min(timeoutMs ?? CALL_DEADLINE_MS, CALL_DEADLINE_MS),
+    timeoutMs: Math.min(
+      timeoutMs ?? CALL_DEADLINE_MS,
+      callCeilingMs(operation),
+    ),
   };
 }
 
@@ -142,7 +174,11 @@ async function verifiedBody<T>(
   pin: string | undefined,
 ): Promise<HubCallResult<T>> {
   const raw = await boundedBody(response);
-  if (raw === null) return failed("too-costly", "the hub answer exceeds 1 MiB");
+  if (typeof raw === "number")
+    return failed(
+      "too-costly",
+      `the hub answer exceeds 1 MiB (read at least ${raw} bytes)`,
+    );
   const fingerprint = signedBy(response, nonce, raw, pin);
   if (fingerprint === null)
     return failed(
@@ -177,7 +213,7 @@ export async function callHub<T>(
     return failed("invalid", "invalid hub fingerprint");
   const nonce = randomBytes(24).toString("base64url");
   const payload = JSON.stringify(body);
-  if (payload === undefined || Buffer.byteLength(payload) > MAX_BODY_BYTES)
+  if (payload === undefined || Buffer.byteLength(payload) > MAX_HOST_BODY_BYTES)
     return failed(
       "too-costly",
       "the hub request must carry JSON of at most 1 MiB",
@@ -202,8 +238,13 @@ export async function callHub<T>(
         protocolCode = refusalCode(verified.value.body);
       return verified;
     },
+    {
+      ...(call === "read" && options.readRepository !== undefined
+        ? { unansweredScope: options.readRepository }
+        : {}),
+      signedRetryMs: ({ body }) => refusalRetryMs(body),
+    },
   );
-  return answer.ok || protocolCode === undefined
-    ? answer
-    : { ok: false, failure: { ...answer.failure, protocolCode } };
+  if (answer.ok || protocolCode === undefined) return answer;
+  return { ok: false, failure: { ...answer.failure, protocolCode } };
 }

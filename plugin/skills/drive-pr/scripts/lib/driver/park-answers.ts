@@ -1,4 +1,5 @@
 /** Read every place an answer can be, then classify it through one parser. */
+import { ghObservedSlurp } from "../gh-conditional.ts";
 import { ghCall, ghRepoEnv } from "../proc.ts";
 import { ghRepoEnvFor } from "../../../../../shared/gh-repo-env.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
@@ -128,21 +129,17 @@ export async function threadComments(
 }
 
 /**
- * The pull request's conversation, read fresh (`paged-read.ts`): what it
- * says re-arms a drive on a person's answer or reverses a provisional ruling.
+ * The pull request's conversation, read as a guarding read
+ * (`paged-read.ts`): what it says re-arms a drive on a person's answer or
+ * reverses a provisional ruling.
  */
 export async function prComments(
   pr: string,
   repo = "{owner}/{repo}",
 ): Promise<CommentLike[] | null> {
-  const res = await ghCall(
-    [
-      "api",
-      "--paginate",
-      "--slurp",
-      `repos/${repo}/issues/${pr}/comments?per_page=100`,
-    ],
-    { stderr: "pipe", env: ghRepoEnv() },
+  const res = await ghObservedSlurp(
+    `repos/${repo}/issues/${pr}/comments?per_page=100`,
+    { stderr: "pipe", env: ghRepoEnv(), guarding: true },
   );
   if (res.code !== 0) return null;
   const pages = json(res.stdout);

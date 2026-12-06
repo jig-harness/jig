@@ -122,6 +122,27 @@ test("only the harness's own error forms are read: another tool's 401 is no refu
   ).toMatchObject({ class: "rate-limited" });
 });
 
+test("a known harness accepts only its own refusal format", () => {
+  const cases = [
+    { harness: "claude", file: "claude-code-402.txt" },
+    { harness: "codex", file: "codex-429-insufficient-quota.txt" },
+    { harness: "opencode", file: "opencode-200-spent-credit.txt" },
+  ];
+  for (const { harness } of cases) {
+    for (const testCase of cases) {
+      const refusal = classifyProviderRefusal(
+        answer(testCase.file),
+        AT,
+        null,
+        harness,
+      );
+      expect(refusal?.class ?? null).toBe(
+        testCase.harness === harness ? "too-costly" : null,
+      );
+    }
+  }
+});
+
 describe("OpenCode 2.x error events", () => {
   test("classify v2.4.4 flat provider.auth, provider.quota and provider.rate-limit JSONL events", () => {
     expect(
@@ -183,6 +204,63 @@ describe("OpenCode 2.x error events", () => {
       resetAtMs: AT + 45_000,
       evidence: "the provider answered 429 (rate-limited), retry after 45s",
     });
+  });
+
+  test("reads spent credit when a provider event carries HTTP 200", () => {
+    const event = (type: string, body?: string) =>
+      JSON.stringify({
+        type: "error",
+        error: {
+          type,
+          status: 200,
+          message: "Insufficient energy for request.",
+          response: { body },
+        },
+      });
+    const quota = JSON.stringify({ error: { code: "insufficient_quota" } });
+    const billing = JSON.stringify({ error: { type: "billing_error" } });
+
+    for (const line of [
+      event("provider.quota", quota),
+      event("provider.quota"),
+      event("provider.unknown", quota),
+      event("provider.unknown", billing),
+    ]) {
+      expect(classifyProviderRefusal(line, AT)).toMatchObject({
+        class: "too-costly",
+        resetAtMs: null,
+      });
+    }
+    expect(classifyProviderRefusal(event("provider.unknown"), AT)).toBeNull();
+    expect(classifyProviderRefusal(event("unknown", billing), AT)).toBeNull();
+    expect(
+      classifyProviderRefusal(
+        event(
+          "provider.unknown",
+          JSON.stringify({
+            error: {
+              code: "other",
+              message:
+                "The billing_error and insufficient_quota fields are absent.",
+            },
+          }),
+        ),
+        AT,
+      ),
+    ).toBeNull();
+    expect(
+      classifyProviderRefusal(
+        JSON.stringify({
+          type: "error",
+          error: {
+            type: "provider.quota",
+            status: 500,
+            message: "Insufficient credits",
+          },
+        }),
+        AT,
+      ),
+    ).toBeNull();
   });
 
   test("treat provider.no-route and provider.internal 500 as non-refusal failures", () => {

@@ -231,6 +231,23 @@ export function defaultedTracker(inputs: DefaultInputs): Tracker {
           },
         }),
     getIssue: (key) => on((t) => t.getIssue(key)),
+    ...(base.mergeItemEvidence === undefined
+      ? {}
+      : {
+          mergeItemEvidence: (key, signal) =>
+            on(
+              (tracker) => {
+                if (tracker.mergeItemEvidence === undefined)
+                  throw new TrackerRequestError(
+                    "invalid",
+                    "the issue service cannot verify merge evidence",
+                  );
+                return tracker.mergeItemEvidence(key, signal);
+              },
+              ["size"],
+              signal,
+            ),
+        }),
     openIssues: (query) => on((t) => t.openIssues(query)),
     openChildren: (key) => on((t) => t.openChildren(key)),
     poolIssue: (key, signal) =>
@@ -243,7 +260,7 @@ export function defaultedTracker(inputs: DefaultInputs): Tracker {
     ...(base.unassignedIssues === undefined
       ? {}
       : {
-          async unassignedIssues(states, options) {
+          async unassignedIssues(states, options, query) {
             const s = await settle(readSignal(options));
             refuseBlocked(s);
             const read = s.tracker.unassignedIssues;
@@ -252,7 +269,7 @@ export function defaultedTracker(inputs: DefaultInputs): Tracker {
                 "invalid",
                 "this issue service reads no ready pool",
               );
-            return read(states, options);
+            return read(states, options, query);
           },
         }),
     ledger: (query, onPage) => on((t) => t.ledger(query, onPage), ["priority"]),

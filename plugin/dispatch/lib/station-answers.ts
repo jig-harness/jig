@@ -42,16 +42,18 @@ import {
   type ShownAnswer,
 } from "../../shared/decision-card.ts";
 import {
+  RESTORE_CARD_OPTION,
   stationOptionId,
+  withRestoreCardOption,
   type StationOptionId,
 } from "../../shared/decisions/station.ts";
 import { optionNameMatches } from "../../shared/decisions/answer-normalize.ts";
 import { readSentAnswer } from "../../shared/decisions/answer-record.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import {
+  answerOrder,
   type CommentLike,
   disputedAnswers,
-  latestAnswers,
   parseAnswerComment,
 } from "../../skills/drive-pr/scripts/lib/answer-forms.ts";
 import type { ParkedItem } from "../../skills/drive-pr/scripts/lib/state/park-frame.ts";
@@ -95,6 +97,7 @@ interface AnswerReading {
   state?: AnswerState;
   /** The answer every person agrees on, a structured one naming the current digest; absent when none counts. */
   counted?: PendingAnswer;
+  withdrawn?: true;
 }
 
 /** The parked item the shared reader and `jig send` read a station's decision as. */
@@ -121,13 +124,28 @@ function answerOf(
   decision: LineDecision,
   c: CommentLike,
 ): PendingAnswer | null {
-  const answer = parseAnswerComment(
-    stationItem(decision),
-    c,
-    "conversation",
-    decision.answer?.framedBy === "dispatcher",
-  );
+  const item = stationItem(decision);
+  const dispatcher = decision.answer?.framedBy === "dispatcher";
+  const canRestore =
+    dispatcher &&
+    item.decision?.call.options.some((option) => option.id === "hold") === true;
+  if (canRestore && item.decision !== undefined)
+    item.decision = withRestoreCardOption(item.decision);
+  const answer = parseAnswerComment(item, c, "conversation", dispatcher);
   if (answer === null) return null;
+  // A withdrawal for older facts must not replace this author's current vote.
+  if (
+    canRestore &&
+    answer.stale === true &&
+    answer.digest !== undefined &&
+    parseAnswerComment(
+      { ...item, digest: answer.digest },
+      c,
+      "conversation",
+      dispatcher,
+    )?.choice?.option === RESTORE_CARD_OPTION
+  )
+    return null;
   // A structured answer acts only when it names the framing it answers.
   return answer.choice !== undefined && answer.digest !== decision.digest
     ? { ...answer, stale: true as const }
@@ -187,6 +205,38 @@ function currentReleaseAnswers(
   return decision.key === "release" && current.length > 0 ? current : answers;
 }
 
+/** Fold each person's latest answer, letting them withdraw their own current hold. */
+function activeStationAnswers(
+  decision: LineDecision,
+  parsed: PendingAnswer[],
+): { answers: PendingAnswer[]; withdrawn?: true } {
+  const active = new Map<string, PendingAnswer>();
+  let withdrawn: true | undefined;
+  for (const answer of parsed.sort(answerOrder)) {
+    const author = answer.author.toLowerCase();
+    if (
+      decision.answer?.framedBy === "dispatcher" &&
+      answer.choice?.option === RESTORE_CARD_OPTION
+    ) {
+      const prior = active.get(author);
+      if (
+        answer.stale !== true &&
+        prior?.stale !== true &&
+        stationOptionId(prior?.choice?.option ?? "") === "hold"
+      ) {
+        active.delete(author);
+        withdrawn = true;
+      }
+    } else active.set(author, answer);
+  }
+  return {
+    answers: [...active.values()].sort((a, b) =>
+      a.author.toLowerCase().localeCompare(b.author.toLowerCase()),
+    ),
+    ...(withdrawn ? { withdrawn } : {}),
+  };
+}
+
 /** The answers `comments` and the dispatcher's `own` give `decision`: each person's latest. */
 function readStationAnswers(
   decision: LineDecision,
@@ -199,8 +249,9 @@ function readStationAnswers(
       ? []
       : own.comments.map((c) => ownAnswerOf(decision, c, own.name))),
   ].filter((a) => a !== null);
-  const answers = currentReleaseAnswers(decision, latestAnswers(parsed));
-  if (answers.length === 0) return { answers };
+  const reading = activeStationAnswers(decision, parsed);
+  const answers = currentReleaseAnswers(decision, reading.answers);
+  if (answers.length === 0) return reading;
   if (answers.some((a) => a.stale === true)) return { answers, state: "stale" };
   if (disputedAnswers(answers)) return { answers, state: "disputed" };
   const [first] = answers;
@@ -223,11 +274,8 @@ export function countsAsSent(
   const parked = parseMs(stationItem(decision).at ?? EPOCH);
   const at = isoFromMs(Math.max(currentMs(), parked + 1000));
   const comment = { author: login, association: "MEMBER", at, url: "", body };
-  const { counted } = readStationAnswers(decision, [], {
-    name: login,
-    comments: [comment],
-  });
-  return counted?.choice?.option === option;
+  const answer = ownAnswerOf(decision, comment, login);
+  return answer?.stale !== true && answer?.choice?.option === option;
 }
 
 /**
@@ -792,7 +840,7 @@ function ownOnly(
   own: TrackerConversation["own"],
   item: string,
 ): string | null {
-  if (read.answers.length > 0) return null;
+  if (read.answers.length > 0 || read.withdrawn) return null;
   if (readStationAnswers(decision, own.comments, null).answers.length === 0)
     return null;
   return `the only answer on ${item} is by ${own.name}, the user the dispatcher's own tracker credential acts as, whose comments the tick counts only with the record jig send writes; answer with jig send, answer on the tracker as another user, or give the dispatcher a tracker user of its own`;
@@ -884,7 +932,28 @@ export async function settleStationAnswers(
       target: action.target,
       class: "answered-hold",
       why: answeredHoldWhy(action),
+      ...hiddenCard(action),
     });
+}
+
+/** Only a plain hide answer gives an actionable hidden card. */
+function hiddenCard(
+  action: Action,
+): Pick<RepoReport["quiet"][number], "hidden"> {
+  const acted = action.answered?.acted;
+  if (acted?.outcome !== "held" || stationOptionId(acted.option) !== "hold")
+    return {};
+  const answer = action.answered?.answers.find(
+    (entry) => `${entry.url} ${entry.at}` === acted.answer,
+  );
+  if (answer === undefined) return {};
+  const { author, at, note } = answer;
+  return {
+    hidden: {
+      action,
+      heldBy: { author, at, ...(note === undefined ? {} : { note }) },
+    },
+  };
 }
 
 /** Why an answered need sits among the report's quiet entries. */

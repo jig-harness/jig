@@ -89,10 +89,16 @@ export function claimsUnreadRow(
   why: string,
   cut: Pick<Unplaced, "failure"> = {},
 ): Unplaced {
+  const detail =
+    cut.failure?.noCredential === true ||
+    /\bno\s+.+\s+(?:key|credential)\s+configured\b/i.test(why)
+      ? "the tracker credential was unavailable before the assigned-item read"
+      : why;
   return {
+    servedClaimsUnread: identity,
     target: `the items ${identity} claimed`,
     record: "tracker",
-    reason: `the items ${identity} claimed could not be read, so stalls, double claims and the questions of started pickups are not checked: ${why}`,
+    reason: `the items ${identity} claimed could not be read, so stalls, double claims and the questions of started pickups are not checked: ${detail}`,
     ...cut,
   };
 }

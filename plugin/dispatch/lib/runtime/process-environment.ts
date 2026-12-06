@@ -1,5 +1,7 @@
 /**
- * Environment shared by the process runtime's identity probe and wrapper.
+ * Bootstrap environment shared by the process runtime's probes and wrapper.
+ * The wrapper gives the stage its account-scoped XDG paths after claiming
+ * the account directory.
  * A subscription account's keeps the base set and the configured names,
  * never a blocked one and nothing of the routing namespace
  * (`provider-environment.ts`), so a name `process.env_keep` keeps, such as
@@ -39,7 +41,18 @@ export interface ProcessSettings {
 
 type Environment = Record<string, string | undefined>;
 
-const BASE = ["HOME", "USER", "LANG", "TMPDIR", "JIG_HOME"];
+const BASE = [
+  "HOME",
+  "USER",
+  "LANG",
+  "TMPDIR",
+  "JIG_HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_STATE_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_RUNTIME_DIR",
+];
 /** Directory variables: a relative value would name another place once the launch changes to its workspace. */
 const PLACES = new Set(["TMPDIR", "LOCK_ROOT"]);
 const BLOCKED = new Set([
@@ -163,6 +176,7 @@ export function processEnvironment(
     harnessOrDefault(account.vendor),
     account.configDir,
     source,
+    "bootstrap",
   );
   // The harness may restore host anchors (`GH_CONFIG_DIR`…) from `source`; a name the credential command supplies never reaches the pass.
   withoutVariables(env, settings.credentialEnv ?? []);

@@ -749,26 +749,11 @@ measurement and tooling for the developer machine.
 
 ### 9. Delegated merge (`pull_requests.merge: auto-on-converged`)
 
-Lets a converged drive arm the forge's auto-merge for the exact head it
-certified. It relaxes "a human merges", so the doctrine change is approved on
-its own. It waits on item 40, because delegating the merge to a pass whose
-pushes and merges are not enforced widens the gap item 40 closes: a pass
-that pushes past a person's hold or runs a merge command itself. Before it
-ships, the design must guarantee that:
-
-- the delegation and the merge method are read only from sources the pull
-  request cannot change, fetched fresh at the moment of the decision, and the
-  integration branch is resolved independently of the pull request's own
-  `repository.base_branch`;
-- revoking the delegation, or any condition that refuses it, withdraws an
-  auto-merge an earlier run armed, whatever the policy then says;
-- `drive.ts` leaves the decision to the helper instead of gating on the pull
-  request's own copy of the policy;
-- an armed auto-merge is bound to the certified head and cannot arm before the
-  reviewers summoned by Ready have reported;
-- the doctrine (M7 invariant, the human-in-the-loop registry's Merge row, the
-  maturity criteria) changes in the same pull request, in the direction the
-  decision picks.
+Enabling delegation on Jig waits on [item 40](#40-the-pass-trust-boundary-as-mechanisms),
+because delegating the merge to a host whose passes' pushes and merges are
+not enforced widens the gap item 40 closes. Bind the delegation and the
+merge method to sources the pull request cannot change, enforce the holds
+and protection rules at the forge, and settle the role of merge labels.
 
 ### 60. A reference reviewer for pull requests
 
@@ -815,9 +800,7 @@ conditional requests, which counts drift; enrolled dispatchers read its
 world view and nothing else but a fence's read-back and the forge check,
 at use, of a fact that gates a write, and read for themselves when it does
 not answer; a change feed (a version per target and the kinds that moved)
-that dispatchers wait on instead of polling, and drive passes too if the
-measurement shows drive polling at 15% or more of the busiest shared
-credential's spend; hosts pin
+that dispatchers and drive passes wait on instead of polling; hosts pin
 the hub's identity at enrollment, keep their own credentials, and the hub
 hands out none. Then claims with leases in front of
 the forge and tracker claims, which stay the fences, so a silent host's
@@ -841,13 +824,15 @@ shows the dispatcher's reads and drive passes' polling are at least a third
 of a shared credential's spend, the first wave: the portable core and its
 gate, the process adapter and container image, webhook intake with
 signatures, the world view and the sweep, enrollment and reporting, the
-change feed with the dispatchers on it (and the drive passes, on that
-condition), observability,
+change feed for dispatchers and drive passes, observability,
 and one dashboard across hosts; then the Cloudflare adapter; then claims and owner leases with
 the silent host; the chat bridge inside the hub;
 offers; and the PostgreSQL adapter on demand. Each wave after the first is
 planned in detail, and built or not, by the person who asked for the hub
 once the wave before it is in use.
+
+The measurement tracks drive polling's share separately. Drive passes
+join the feed in the first wave whatever that share.
 
 Done when, for the first wave, on about 5 hosts dispatching the same
 repositories through one hub, the hub's GitHub spend over 7 days, per

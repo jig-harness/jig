@@ -36,6 +36,14 @@ const writeFixture = (f: Parameters<typeof rawFixture>[0]) =>
 
 useDrivePrSuite();
 
+/**
+ * One `drive.ts` run's wall-clock budget: the fixture's own startup, the
+ * spawned driver and the stub `gh` tree. The run exits within a few seconds
+ * on an idle machine; a shard runs four files at once, so the suite's 30 s
+ * default leaves too little room for a drive fixture on a loaded runner.
+ */
+const DRIVE_FIXTURE_TIMEOUT_MS = 60_000;
+
 /** Writes the held-label timeline and records this drive's hold on it. */
 const seedHeldCiHold = (dir: string, stateDir: string) => {
   writeFileSync(
@@ -149,6 +157,7 @@ describe("drive.ts loop control", () => {
       });
       expect(readProbeStop(r.stderr)).toEqual(probe);
     },
+    DRIVE_FIXTURE_TIMEOUT_MS,
   );
 
   /** What the zero-run fixtures set beside the harness's own fields. */
@@ -244,6 +253,7 @@ describe("drive.ts loop control", () => {
       expect(result.stderr).not.toContain("FINAL_CI_WITNESS_MISSING");
       expect(parked).toContainEqual(zeroRunPark);
     },
+    DRIVE_FIXTURE_TIMEOUT_MS,
   );
 
   it.skipIf(skipLongDriveFixture)(
@@ -267,6 +277,7 @@ describe("drive.ts loop control", () => {
       );
       expect(parked).toContainEqual(zeroRunPark);
     },
+    DRIVE_FIXTURE_TIMEOUT_MS,
   );
 
   it.skipIf(skipLongDriveFixture).each([
@@ -292,11 +303,15 @@ describe("drive.ts loop control", () => {
         ],
       },
     ],
-  ])("does not park a head with no runs when %s", async (_, fixture) => {
-    const { result, parked } = await driveZeroRunHead(fixture);
-    expectSpawnExit({ ...result, stdout: "" }, 4);
-    expect(parked).toEqual([]);
-  });
+  ])(
+    "does not park a head with no runs when %s",
+    async (_, fixture) => {
+      const { result, parked } = await driveZeroRunHead(fixture);
+      expectSpawnExit({ ...result, stdout: "" }, 4);
+      expect(parked).toEqual([]);
+    },
+    DRIVE_FIXTURE_TIMEOUT_MS,
+  );
 
   it.skipIf(skipLongDriveFixture)(
     "bounds a required check stuck queued/in-progress forever, not just skipped",
@@ -364,6 +379,7 @@ describe("drive.ts loop control", () => {
       expect(r.stderr).not.toContain("stopping for /fix-ci");
       expect(r.stderr).not.toContain("RAN_THE_PASS");
     },
+    DRIVE_FIXTURE_TIMEOUT_MS,
   );
 
   it.skipIf(skipLongDriveFixture)(

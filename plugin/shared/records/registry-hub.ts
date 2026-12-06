@@ -10,7 +10,7 @@ import type { RecordKind } from "./registry-kind.ts";
 const SCHEMA = "hub/storage/schema.ts";
 const AT = "the hub's storage, every partition";
 /** The hub's schema version: the number of its migrations (`hub/storage/migrations/meta/_journal.json`). */
-export const HUB_SCHEMA = 7;
+export const HUB_SCHEMA = 10;
 
 /** A table of the hub's storage. */
 function hubTable(name: string, table: string, meaning: string): RecordKind {
@@ -84,7 +84,7 @@ export const HUB: RecordKind[] = [
   hubTable(
     "hub-webhook-body",
     "webhook_bodies",
-    "An admitted delivery's body and its size in bytes, read by the unit that applies it to the world view. A partition holds at most 100 MiB of bodies; a delivery whose body would pass that keeps none and is marked for an authoritative re-read. A tracker issue with a kept body is one the hub holds. Kept until it is applied and 24 hours after; a body never applied stays. Cleared when its tracker issue leaves every served queue. A row that holds no body goes with its delivery's row, 7 days after its arrival.",
+    "An admitted delivery's body and its size in bytes, read by the unit that applies it to the world view. A partition budgets 100 MiB for bodies awaiting application; a delivery whose body would pass that pending budget keeps none and is marked for an authoritative re-read. Applying a delivery frees its pending budget immediately, and its body stays for 24 hours after application; a body never applied stays. A tracker issue with a kept body is one the hub holds. Cleared when its tracker issue leaves every served queue. A row that holds no body goes with its delivery's row, 7 days after its arrival.",
   ),
   hubTable(
     "hub-admitted-delivery",
@@ -115,5 +115,20 @@ export const HUB: RecordKind[] = [
     "hub-world-rate",
     "world_rates",
     "A count in a window taken by one conditional statement: a host's read-throughs in a minute. Kept a day.",
+  ),
+  hubTable(
+    "hub-change-head",
+    "change_heads",
+    "Where a partition's change log stands: the last sequence number a bump of a target's version took, the log's random id and when it began. Never trimmed.",
+  ),
+  hubTable(
+    "hub-change-log",
+    "change_log",
+    "One bump of a pull request's or tracker issue's version in its partition's change log: its sequence number, the target, the kinds of fact that moved and, for a tracker issue, its team. Signals only, no facts. Kept 24 hours.",
+  ),
+  hubTable(
+    "hub-change-hold",
+    "change_holds",
+    "One change-feed call a host holds open, and the credential that holds it, until it is answered or its deadline passes; a host holds at most 32 at once, at most 31 with its watch credential.",
   ),
 ];

@@ -453,15 +453,16 @@ function standingKeys(
   return live;
 }
 
-/** The send of a cause that stands: a host failure's at any repository, else this repository's. */
+/** The send of a cause that stands: one with the host identity — a host failure's, or any cause whose key carries `host` — at any repository, else this repository's. */
 function earlierSend(
   c: Cause,
   sent: ReadonlyMap<string, Suppression>,
   hostSent: ReadonlyMap<string, Suppression>,
 ): Suppression | undefined {
   return (
-    (isFailureCause(c.cause) ? hostSent.get(c.notice.key) : undefined) ??
-    sent.get(c.notice.key)
+    (isFailureCause(c.cause) || c.notice.key.startsWith(`${HOST_NOTICE} `)
+      ? hostSent.get(c.notice.key)
+      : undefined) ?? sent.get(c.notice.key)
   );
 }
 

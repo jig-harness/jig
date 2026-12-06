@@ -226,6 +226,13 @@ describe("a provider account", () => {
     );
   });
 
+  it("refuses a credential command named by a relative path, which would resolve against a working directory", () => {
+    for (const program of ["./op", "bin/op", "../vault/op"])
+      expect(
+        refusal([router()], { credential_command: [program, "read"] }),
+      ).toContain("credential_command[0] must be a bare program name");
+  });
+
   it("holds a base URL to https on the provider's own host or one provider_hosts names", () => {
     expect(
       refusal([router({ base_url: "http://openrouter.ai/api" })]),

@@ -348,7 +348,7 @@ from an earlier observation of the pull request. A
 merge with a stale-claim release still pending is read every tick, since
 only a fresh listing completes the release (see Stale follow-up claims); a
 write the tick makes on a merge drops its kept read, so the next tick reads
-it; a merge that leaves the follow-up window loses its row. Planning from
+it; a merge that leaves the follow-up window, and is not owed, loses its row. Planning from
 kept markers starts nothing by itself: a follow-up wanted, or a stale
 claim to release, reads the markers again first.
 
@@ -615,7 +615,7 @@ guards keep one stage from starting twice:
 | Record              | Read through                                                                                                                                                                                                                                                                                                                                                                                                                                                 | What the tick takes from it                                                                                                                                                                                                                                                                             |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The tracker         | the [tracker interface](../GLOSSARY.md) (`plugin/skills/do-item/scripts/lib/tracker/port.ts`), Linear, GitHub Issues and Jira today                                                                                                                                                                                                                                                                                                                          | the items assigned to the repository's [factory identity](../GLOSSARY.md): in a dispatch state (`todo` by default), the pickups wanted; in the in-progress state, the claimed pickups to watch; and from item 44, the items assigned to each [served person](../GLOSSARY.md), and their epics' children |
-| The forge           | the open pull requests and their drive ledgers; the pull requests merged since the follow-up stage was switched on, and their follow-up markers; with dispatch labels on, each one's labels; each pull request's comments read once per tick, with the open pull requests in the repository's one query, and shared by every record read from them, a merge's markers read only when its `updatedAt` moved since they were kept (see One tick, step by step) | the drives to re-arm, take over or report, and those to arm (a person's `drive` label, or the adoption rule); the follow-ups wanted, running or failed                                                                                                                                                  |
+| The forge           | the open pull requests and their drive ledgers; the pull requests merged in the follow-up window (the 7-day look-back) and those from before it whose follow-up this host still owes, and their follow-up markers; with dispatch labels on, each one's labels; each pull request's comments read once per tick, with the open pull requests in the repository's one query, and shared by every record read from them, a merge's kept markers reused only while its `updatedAt` is unmoved, they are recent and no stale claim of it awaits release, and never for a merge served from a hub's copy, which carries no `updatedAt` (see One tick, step by step) | the drives to re-arm, take over or report, and those to arm (a person's `drive` label, or the adoption rule); the follow-ups wanted, running or failed                                                                                                                                                  |
 | The session runtime | in Orca, `orca repo list --json` and `orca worktree ps --json`, each read once per tick for every repository                                                                                                                                                                                                                                                                                                                                                 | which workspace holds which item or pull request, and whether an agent in it is working or waiting                                                                                                                                                                                                      |
 | The shared records  | the `SharedRecords` interface (`plugin/shared/records/shared.ts`), on the forge through `plugin/shared/records/shared-forge.ts`; the observe phase reads them from the tick's comment listings, a launch's own reads and writes go to the forge                                                                                                                                                                                                              | for each pull request it classifies, every host's launch claims and their ends, and the follow-up markers' answers: which host holds a launch, and how it ended (see Several hosts)                                                                                                                     |
 | The drive doctor    | `drives.ts --json` from drive-pr, run read-only in the repository clone the machine file lists, only in a tick where a drive fell silent                                                                                                                                                                                                                                                                                                                     | each pull request's lock holder and the doctor's verdict on it (`DEAD`, `WEDGED`, `HEALTHY`, …): whether a silent driver no launch started is taken over                                                                                                                                                |
@@ -1095,9 +1095,35 @@ any other way or a person's rearm request starts the count again.
 | stopped `11` or `13`                                                                                                                                                                                                                                                                   | refused                                                  | nothing; another driver holds it                                                                                                                                                                                                                                                                                                                                                                                     |
 | stopped on any other exit (`1` on a pull request that does not conflict, `2`, `6`, `7`, `12`, or one this table does not know)                                                                                                                                                         | needs a person                                           | notifies per stop, with the exit, the drive's handoff and, when the pull request conflicts with its base, that it does                                                                                                                                                                                                                                                                                               |
 
-The tick reads every pull request merged after the date the follow-up
+The tick reads every pull request merged in the follow-up window, marked
+or not: the 7-day look-back, from the later of the date the follow-up
 stage was switched on for the repository (`followup_since` in the machine
-file, written when that stage is turned on), marked or not. One with no
+file, written when that stage is turned on) and 7 days before the tick,
+the period the hub keeps closed work for (`plugin/shared/closed-work.ts`,
+one constant for both), so a hub's copy of the recent merges can cover it. Beside the window's merges it reads every merge from before it whose
+follow-up this host still owes: each tick keeps the merges it planned
+other than done (wanted and not started yet, held by capacity, an account
+or a condition, running, failed, waiting, parked or held by a person, or
+whose markers did not read) as the repository's owed list, under
+`followup:owed:<repository>` in the dispatch state's kept reads, and the
+next tick lists them beside the window's merges, a listing for each day
+they merged on (so no listing holds the history between them, whether the
+window's merges come from the forge or a hub's copy), and reads their
+markers, so such a follow-up stays planned, on the
+board and behind its claim whatever its age. A merge leaves the list once
+a tick plans it done and this host owes no answer on its marker (a claim
+of this host's that carries no answer yet, which the host writes from its
+outcome record, or markers that did not read), and once a tick sees it outside the repository's label scope (under
+`only_labeled`). A merge a tick did not see stays on the list. Only a merge no tick of this host saw within its
+first 7 days gets no follow-up. The list records the earliest
+stage start a saving tick has looked from. A tick that finds no owed list
+(the first after an upgrade, or after the dispatch state was lost), cannot
+read it, or whose stage start is earlier than that (another checkout of the
+repository saved the list first) looks back to its stage's start, and keeps
+the list from what it plans. A list that cannot be read is not written over.
+A tick that reads merges only to adopt release handoffs (no follow-up
+command, the release station on) saves no list, so it looks back to its
+stage's start every time. One with no
 follow-up marker is a follow-up wanted; one with a marker is classified by
 it (see Guards against a second launch), so a marker whose launch record
 this machine no longer has is still found and reported. A merge
@@ -2322,6 +2348,13 @@ per kind of record, each row under a unique key:
   makes on it
   (see One tick, step by step). They only save reads: a row that does not
   read is a read the next tick makes.
+- **Owed follow-ups**: one kept read per repository
+  (`followup:owed:<repository>`), the merges its last tick planned other
+  than done, each with its merge time, which keep a merge from before the
+  7-day look-back in view (see The records it reads). Losing it loses
+  no follow-up: a tick that finds none looks back to the follow-up stage's
+  start. It also records the earliest stage start looked from, so a checkout
+  that starts earlier looks back to its own.
 
 The receipts stay files, one per tick, since a receipt is a run's
 narrative for a person and for the morning report. The account walls stay

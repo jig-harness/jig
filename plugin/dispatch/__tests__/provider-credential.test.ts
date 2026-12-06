@@ -138,7 +138,7 @@ describe("resolving a credential reference", () => {
     });
   });
 
-  it("is unauthorized for a non-zero exit, an empty value, a value with a line break or one over 4 KiB", async () => {
+  it("reports a command failure for a non-zero exit, an empty value, a value with a line break or one over 4 KiB", async () => {
     const cases: Array<[string, string]> = [
       [REFUSE, "the credential command exited 1"],
       ["process.stdout.write('\\n')", "printed no value"],
@@ -158,7 +158,7 @@ describe("resolving a credential reference", () => {
       );
       expect(value.ok).toBe(false);
       if (value.ok) continue;
-      expect(value.failure.code).toBe("unauthorized");
+      expect(value.failure.code).toBe("credential-command");
       expect(value.failure.reason).toContain(why);
       expect(value.failure.reason).not.toContain("half-printed-secret");
     }
@@ -168,7 +168,21 @@ describe("resolving a credential reference", () => {
         "op://a/b/c",
         process.env,
       ),
-    ).toMatchObject({ ok: false, failure: { code: "unauthorized" } });
+    ).toMatchObject({ ok: false, failure: { code: "credential-command" } });
+  });
+
+  it("does not treat a negated rate-limit diagnostic as a rate limit", async () => {
+    const value = await resolveCredential(
+      command(
+        "process.stderr.write('not rate limited: authentication failed'); process.exit(1)",
+      ),
+      "ref",
+      process.env,
+    );
+    expect(value).toMatchObject({
+      ok: false,
+      failure: { code: "credential-command" },
+    });
   });
 
   it("refuses a part of a redaction marker, including a complete marker inside a longer value", async () => {
@@ -187,7 +201,7 @@ describe("resolving a credential reference", () => {
       );
       expect(value).toMatchObject({
         ok: false,
-        failure: { code: "unauthorized" },
+        failure: { code: "credential-command" },
       });
     }
     const usable = await resolveCredential(
@@ -261,7 +275,7 @@ describe("resolving a credential reference", () => {
     expect(failed.ok).toBe(false);
     if (failed.ok) throw new Error("expected the credential command to fail");
     expect(failed.failure).toEqual({
-      code: "unauthorized",
+      code: "credential-command",
       reason:
         "the credential command exited 1; its error output is not recorded",
     });
@@ -306,7 +320,7 @@ describe("resolving a credential reference", () => {
     expect(within).toMatchObject({
       ok: false,
       failure: {
-        code: "unauthorized",
+        code: "credential-command",
         reason: expect.stringContaining("exited 1"),
       },
     });
@@ -323,7 +337,7 @@ describe("resolving a credential reference", () => {
       expect(flood).toEqual({
         ok: false,
         failure: {
-          code: "unauthorized",
+          code: "credential-command",
           reason: `the credential command printed more than ${MOST_VALUES_PER_COMMAND} distinct values, more than can be kept out of what is recorded`,
         },
       });
@@ -429,7 +443,7 @@ describe("resolving a credential reference", () => {
     expect(value).toMatchObject({
       ok: false,
       failure: {
-        code: "unauthorized",
+        code: "credential-command",
         reason: expect.stringContaining("background process"),
       },
     });
@@ -440,24 +454,15 @@ describe("resolving a credential reference", () => {
 });
 
 describe("a provider account's refused credential", () => {
-  it("holds the account with one need however often it is refused, and a resolution lifts the need", async () => {
+  it("holds the account with one need however often it is refused, and verified provider acceptance lifts the need", async () => {
     const root = mkdtempSync(join(tmpdir(), "provider-credential-"));
-    for (let i = 0; i < 2; i++) {
-      const value = await resolveCredential(
-        command(REFUSE),
-        ROUTER.provider?.credential ?? "",
-        {},
+    for (let i = 0; i < 2; i++)
+      holdForCredential(
+        ROUTER,
+        "the provider returned HTTP 401",
+        3_600_000,
+        root,
       );
-      expect(value).toMatchObject({
-        ok: false,
-        failure: {
-          code: "unauthorized",
-          reason: expect.stringMatching(/^the credential command exited 1/),
-        },
-      });
-      if (!value.ok)
-        holdForCredential(ROUTER, value.failure.reason, 3_600_000, root);
-    }
     expect(accountWall(ROUTER, Date.now(), root)?.source).toContain(
       "the credential was refused (unauthorized)",
     );
@@ -468,7 +473,7 @@ describe("a provider account's refused credential", () => {
       repo: "host",
       target: "account router",
       reason: expect.stringContaining(
-        "make its reference op://Jig/router/credential resolve",
+        "its reference op://Jig/router/credential resolves to a key the provider accepts",
       ),
     });
     credentialResolved(ROUTER, root);

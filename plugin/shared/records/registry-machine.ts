@@ -18,7 +18,7 @@ const STATE_DIR = "~/.local/state/jig/drive-pr/<clone>/";
 const DRIVE_DB_FILE = "~/.local/state/jig/drive-pr/state.sqlite";
 const DISPATCH_DIR = "~/.local/state/jig/dispatch/";
 /** The dispatcher's database schema version (`dispatch/lib/state.ts`'s `SCHEMA_VERSION`). */
-const DISPATCH_DB = 60;
+const DISPATCH_DB = 61;
 /** The drive's database schema version (`skills/drive-pr/scripts/lib/state/db.ts`'s `DRIVE_DB_VERSION`). */
 const DRIVE_DB = 11;
 const REFLECT = "skills/reflect/scripts/";
@@ -488,6 +488,16 @@ export const MACHINE: RecordKind[] = [
     version: 1,
     meaning:
       "The latest bounded observation of each forge record this dispatcher saw while enrolled. Ticks write these while offline or while another tick sends, and a sender reads only repositories a verified hello approved.",
+  },
+  {
+    name: "hub-host-drive-polls-saved",
+    medium: "machine",
+    owner: "hub/host/drive-polls.ts",
+    at: `${DISPATCH_DIR}hub-drive-polls.sqlite`,
+    table: "drive_polls_saved",
+    version: 1,
+    meaning:
+      "How many polls this host's drive passes did not make, per repository and UTC day, because the hub's change feed held their wait. Each pass adds its own in one statement; the dispatcher's report sends the counts only to a hub whose hello accepts them.",
   },
   {
     name: "test-fixture-registry-names",

@@ -23,6 +23,11 @@ const HOST = {
   HOME: "/home/me",
   LANG: "C.UTF-8",
   TMPDIR: "/tmp",
+  XDG_CONFIG_HOME: "/home/me/.config",
+  XDG_DATA_HOME: "/home/me/.local/share",
+  XDG_STATE_HOME: "/home/me/.local/state",
+  XDG_CACHE_HOME: "/home/me/.cache",
+  XDG_RUNTIME_DIR: "/run/user/1000",
   [VAULT]: "vault-session-0123456789",
   UNLISTED_FIXTURE: "not-for-the-command",
 };
@@ -182,11 +187,13 @@ describe("credential_env", () => {
     expect(kept.ok).toBe(false);
     if (!kept.ok)
       expect(kept.failure.reason).toContain("remove it from process.env_keep");
-    const base = parseMachineConfigText(
-      dump({ credential_env: ["HOME"] }),
-      "machine",
-    );
-    expect(base.ok).toBe(false);
+    for (const name of ["HOME", "XDG_CONFIG_HOME"]) {
+      const base = parseMachineConfigText(
+        dump({ credential_env: [name] }),
+        "machine",
+      );
+      expect(base.ok).toBe(false);
+    }
   });
 
   it("gives the command the same environment in the tick as in the process runtime's wrapper", () => {

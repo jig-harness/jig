@@ -44,6 +44,7 @@ import {
   type MachineConfig,
   readMachineConfig,
 } from "./machine-config.ts";
+import { credentialResolved } from "./provider-credential.ts";
 import type { ProviderAccount } from "./provider-account.ts";
 import { parkForRefusal, parkZone } from "./provider-park.ts";
 import { launchItem, spendOf } from "./provider-spend.ts";
@@ -82,6 +83,21 @@ type ProviderRecord = LaunchRecord & {
   provider: NonNullable<LaunchRecord["provider"]>;
 };
 
+type ProviderRun = Pick<
+  Ran,
+  | "code"
+  | "head"
+  | "output"
+  | "errors"
+  | "usage"
+  | "model"
+  | "refusal"
+  | "interrupted"
+  | "timedOut"
+  | "outputTruncated"
+> &
+  Partial<Pick<Ran, "signal" | "started">>;
+
 /**
  * `usage` as the account's price list reads it: where the usage names no model,
  * under the model the pass was started on, matched to a `models[].id` written
@@ -118,44 +134,75 @@ function priceList(
   return provider?.models ?? null;
 }
 
+/** Read authoritative usage, including a stream collector's explicit unknown result. */
+function usageOf(record: ProviderRecord, ran: ProviderRun, root: string) {
+  // A null collector result must never fall back to the bounded diagnostic tail.
+  if (ran.usage !== undefined) return ran.usage;
+  const usage = launchUsage(
+    record,
+    launchSessions(record, printedSession(record, ran), root),
+  );
+  if (
+    usage !== null ||
+    ran.code !== 0 ||
+    record.vendor !== "opencode" ||
+    ran.output === undefined
+  )
+    return usage;
+
+  const read = harnessNamed(record.vendor)?.usage(ran.output);
+  return read?.ok === true ? read.value : null;
+}
+
+/** Whether a launch may have left a model step unfinished. Scale each drive by its pass completion report. */
+function providerPassIncomplete(
+  record: ProviderRecord,
+  ran: ProviderRun,
+  drivePassesCompleted: boolean,
+): boolean {
+  const complete = isDrive(record) ? drivePassesCompleted : ran.code === 0;
+  return (
+    !complete ||
+    ran.interrupted === true ||
+    ran.timedOut === true ||
+    ran.outputTruncated === true ||
+    ran.signal != null ||
+    ran.refusal != null
+  );
+}
+
 /** What the launch cost, from its sessions' usage and the account's billing and models. */
 function costOf(
   record: ProviderRecord,
   account: MachineAccount | undefined,
-  ran: Pick<Ran, "code" | "head" | "output" | "usage" | "model">,
-  root: string,
+  ran: ProviderRun,
+  at: { root: string; drivePassesCompleted: boolean },
 ): { usage: PassUsage | null; cost: PassCost } {
   const provider = account?.provider;
-  // An OpenCode stream collector deliberately returns null when even one
-  // completed step lacks complete usage. That is an unknown cost, not an
-  // invitation to re-parse the bounded diagnostic tail, which may contain
-  // only a later complete step and would therefore undercount the pass.
-  let usage =
-    record.vendor === "opencode" && ran.code !== 0
-      ? null
-      : ran.usage !== undefined
-        ? ran.usage
-        : launchUsage(
-            record,
-            launchSessions(record, printedSession(record, ran), root),
-          );
-  // OpenCode does not write a transcript file. Its JSON event stream is the
-  // authoritative per-pass usage record, retained by the stage wrapper.
-  if (
-    usage === null &&
-    ran.code === 0 &&
-    ran.usage === undefined &&
-    record.vendor === "opencode" &&
-    ran.output !== undefined
-  ) {
-    const harness = harnessNamed(record.vendor);
-    const read = harness?.usage(ran.output);
-    usage = read?.ok === true ? read.value : null;
-  }
+  const usage = usageOf(record, ran, at.root);
   const billing = provider?.billing ?? "pay-per-token";
   const priced = pricedUsage(usage, ran.model, provider);
   const models = priceList(record.vendor, priced, provider);
-  return { usage, cost: passCost(priced, billing, models) };
+  const cost = passCost(priced, billing, models);
+  if (
+    record.vendor !== "opencode" ||
+    billing === "flat-rate" ||
+    !providerPassIncomplete(record, ran, at.drivePassesCompleted)
+  )
+    return { usage, cost };
+
+  // Unknown cost keeps the whole reservation beside the completed steps'
+  // known cost, covering requests without a finished event.
+  const observedMicros = cost.costMicros ?? cost.reportedMicros;
+  return {
+    usage,
+    cost: {
+      source: "unknown",
+      costMicros: null,
+      estimated: false,
+      ...(observedMicros == null ? {} : { reportedMicros: observedMicros }),
+    },
+  };
 }
 
 /** The row a launch that reserved nothing is recorded under, reserving what a launch on its account reserves now. */
@@ -195,11 +242,11 @@ function sayOverCeiling(
 function settleCost(
   record: ProviderRecord,
   account: MachineAccount | undefined,
-  ran: Pick<Ran, "code" | "head" | "output" | "usage" | "model">,
-  at: { nowMs: number; root: string },
+  ran: ProviderRun,
+  at: { nowMs: number; root: string; drivePassesCompleted: boolean },
 ): void {
   const { nowMs } = at;
-  const { usage, cost } = costOf(record, account, ran, at.root);
+  const { usage, cost } = costOf(record, account, ran, at);
   settlePass(
     {
       launch: record.id,
@@ -226,14 +273,12 @@ function settleCost(
   sayOverCeiling(record, account, cost);
 }
 
-/** The provider's refusal a failed pass printed; a drive normally reads its own transcript, while OpenCode supplies the event stream to its wrapper. */
+/** The provider's refusal a failed pass printed; a drive normally records it itself, while this fallback preserves a refusal when that state write failed. */
 function ownPassRefusal(
-  record: LaunchRecord,
   ran: Pick<Ran, "code" | "output" | "errors" | "refusal">,
   nowMs: number,
 ) {
   if (ran.code === null || ran.code === 0) return null;
-  if (isDrive(record) && record.vendor !== "opencode") return null;
   if (ran.refusal !== undefined) return ran.refusal;
   return classifyProviderRefusal(
     `${ran.output ?? ""}\n${ran.errors ?? ""}`,
@@ -255,7 +300,7 @@ function parkOnRefusal(
   ran: Pick<Ran, "code" | "output" | "errors" | "refusal">,
   at: { nowMs: number; root: string },
 ): RefusalEnd {
-  const refusal = ownPassRefusal(record, ran, at.nowMs);
+  const refusal = ownPassRefusal(ran, at.nowMs);
   if (refusal === null) return { refused: false, parked: true };
   const parked = parkForRefusal(record, refusal, {
     zone: parkZone(account),
@@ -275,24 +320,49 @@ function parkOnRefusal(
  */
 export function settleProviderEnd(
   record: LaunchRecord,
-  ran: Pick<
-    Ran,
-    "code" | "output" | "errors" | "head" | "usage" | "refusal" | "model"
-  >,
+  ran: ProviderRun,
   options: {
     readMachine?: () => ReturnType<typeof readMachineConfig>;
     root?: string;
+    drivePassesCompleted?: boolean;
+    driveRefusalRecorded?: boolean;
   } = {},
 ): RefusalEnd {
   const provider = record.provider;
   if (provider === undefined) return { refused: false, parked: true };
   try {
-    const at = { nowMs: currentMs(), root: options.root ?? stateRoot() };
+    const at = {
+      nowMs: currentMs(),
+      root: options.root ?? stateRoot(),
+      drivePassesCompleted: options.drivePassesCompleted ?? false,
+    };
     const read = (options.readMachine ?? (() => readMachineConfig()))();
     const machine = read.ok ? read.value : null;
     const account = accountOf(record, machine);
     settleCost({ ...record, provider }, account, ran, at);
-    return parkOnRefusal(record, account, machine, ran, at);
+    if (options.driveRefusalRecorded === true)
+      return { refused: true, parked: true };
+    const end = parkOnRefusal(record, account, machine, ran, at);
+    if (
+      !end.refused &&
+      ran.code === 0 &&
+      !providerPassIncomplete(
+        { ...record, provider },
+        ran,
+        at.drivePassesCompleted,
+      )
+    ) {
+      credentialResolved(
+        {
+          name: record.account,
+          vendor: record.vendor,
+          configDir: record.configDir,
+        },
+        at.root,
+        ran.started ?? parseMs(record.createdAt),
+      );
+    }
+    return end;
   } catch (error) {
     swallow(error, "the provider launch's end was not settled");
     return { refused: false, parked: true };

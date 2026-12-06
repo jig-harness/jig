@@ -10,6 +10,7 @@
  * launch another host's claim holds is reported, not started, until that
  * host writes its end.
  */
+import { currentMs, isoFromMs } from "../../shared/time.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -40,6 +41,10 @@ import {
 } from "./fixtures.ts";
 import { account, driveRuns, waitFor } from "./launch-fixtures.ts";
 import { claudeRuns, withOrigin } from "./pickup-fixtures.ts";
+
+/** The follow-up stage's start and the merge times, inside the 7-day look-back so later ticks still see the merges. */
+const STAGE_START = isoFromMs(currentMs() - 48 * 60 * 60 * 1000);
+const MERGED_AT = isoFromMs(currentMs() - 12 * 60 * 60 * 1000);
 
 const JIG = resolve(import.meta.dir, "../../jig.ts");
 const BUNFIG = resolve(import.meta.dir, "../bunfig.toml");
@@ -102,7 +107,7 @@ function host(
         {
           path: w.repo,
           stages: opts.stages,
-          followup_since: "2026-10-30T00:00:00Z",
+          followup_since: STAGE_START,
           owner: opts.owner,
         },
       ],
@@ -292,7 +297,7 @@ describe("two hosts dispatching one repository", () => {
     expect(launchClaims(w, 7)).toContain(`record: ${rearm.record}`);
 
     // PR #9 merges; host B's tick finds host A's re-arm still claimed, and follows #9 up.
-    w.setPrs("merged", [mergedPr(9, HEAD_9, "2026-10-31T12:00:00Z")]);
+    w.setPrs("merged", [mergedPr(9, HEAD_9, MERGED_AT)]);
     const second = await tick(b);
     const followup = onlyLaunch(second);
     expect(followup).toMatchObject({
@@ -397,7 +402,7 @@ describe("two hosts dispatching one repository", () => {
 
   it("reads a follow-up one host ran as done on the other as soon as its pass ended", async () => {
     const w = fixture();
-    w.setPrs("merged", [mergedPr(9, HEAD_9, "2026-10-31T12:00:00Z")]);
+    w.setPrs("merged", [mergedPr(9, HEAD_9, MERGED_AT)]);
     const a = host(w, "a", { stages: ["followup"], owner: true, prs: PRS });
     const b = host(w, "b", { stages: ["followup"], owner: false, prs: PRS });
 

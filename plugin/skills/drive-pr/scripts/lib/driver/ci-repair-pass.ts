@@ -12,6 +12,7 @@ import { ciRepairSkillSetting } from "./../overlay.ts";
 import { type RepairCi, runRepairPass } from "./repair.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { driverRuntime } from "./runtime.ts";
+import { handleRepairProviderWall } from "./review-quota.ts";
 import { stopFinalCi } from "./failure-stop.ts";
 
 /**
@@ -79,6 +80,10 @@ export async function runChargedRepair(
   // top) or ended the drive (stop, pause timeout, unreadable, a takeover):
   // nothing was dispatched, so nothing was charged.
   if (!repair.dispatched) return repair.resumed ? "continue" : repair.code;
+  // A permission stop is a recoverable interruption: the pass left its work
+  // for a re-arm, so it spends no repair charge and the next drive continues
+  // the same head instead of falling through to diagnosis.
+  if (repair.postPassStop !== undefined) return repair.postPassStop;
   context.ciRepairs += 1;
   const charges = chargeRepair(head, failing, attempts);
   const charged = `head ${head}: ${charges.map((charge) => `${charge}/${context.ciRepairBudget}`).join(", ")}`;
@@ -97,6 +102,12 @@ export async function runChargedRepair(
     );
     return 5;
   }
+  if (repair.providerWall != null)
+    return await handleRepairProviderWall(
+      repair.providerWall,
+      context,
+      repair.providerIdentity,
+    );
   if (repair.code !== 0) {
     if (
       context.held.length > 0 &&

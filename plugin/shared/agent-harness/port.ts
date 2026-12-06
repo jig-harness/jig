@@ -85,33 +85,43 @@ export interface HarnessEnvironment {
   /**
    * The variables a launch on the account's directory `configDir` sets: the
    * directory variable, and for a harness that keeps its state in the XDG
-   * base directories, those directories beneath `configDir`, with what the
-   * pass's other programs need from `host` to keep finding the host's own.
+   * base directories, those directories beneath `configDir` for the stage.
+   * Bootstrap processes keep the host's XDG directories so they can run
+   * before the account directory has been claimed. Both get host anchors.
    */
   accountVariables(
     configDir: string,
     host: HostEnvironment,
+    phase?: "bootstrap" | "stage",
   ): Record<string, string>;
+  /** Settings a driver adds to the environment immediately before a headless pass. */
+  headlessVariables?(env: HostEnvironment): Record<string, string>;
   /** Variables a launch of this harness removes, whatever the host set them to. */
   launchUnset: readonly string[];
   /**
    * The variables that hold a provider account's launch to its provider,
    * beyond the routing table's credential and base URL: for a harness that
    * reaches many providers, the inline configuration that sends `provider`
-   * to `baseUrl`. `null` for a harness the routing table's variables hold.
+   * to `baseUrl`, with headless defaults when requested. `null` for a harness
+   * the routing table's variables hold.
    */
   providerPin(
     provider: string,
     baseUrl: string | null,
+    headless?: boolean,
   ): Record<string, string> | null;
   /**
    * Configuration files under `configDir` (relative paths to file contents)
    * materialized before a provider account's launch starts, where the harness
    * evaluates global policy files ahead of a repository's configuration
-   * (OpenCode 2.x `$XDG_CONFIG_HOME/opencode/opencode.json`). `null` for a
-   * harness that needs no on-disk pin file.
+   * (OpenCode 2.x `$XDG_CONFIG_HOME/opencode/opencode.json`). `headless` adds
+   * the rules only a pass, never an interactive attach, runs under. `null`
+   * for a harness that needs no on-disk pin file.
    */
-  providerPinFiles(provider: string): Readonly<Record<string, string>> | null;
+  providerPinFiles(
+    provider: string,
+    headless?: boolean,
+  ): Readonly<Record<string, string>> | null;
   /** A provider profile's skill discovery directory, relative to configDir. */
   skillsDirectory?: string;
   /** The credential variables a launch on any account removes. */
@@ -218,7 +228,8 @@ export type StopClass =
   | "rate-limited"
   | "too-costly"
   | "timeout"
-  | "auth";
+  | "auth"
+  | "permission-required";
 
 export interface ProviderModelRoute {
   provider: string;
@@ -271,5 +282,21 @@ export interface AgentHarness {
     code: number | null,
     output: string,
   ): Outcome<StopClass, NotSupplied>;
+  /**
+   * A bounded incremental reader for the same unanswered permission request,
+   * for output the driver observes as it streams instead of retaining whole.
+   */
+  permissionRequestScan?(): PermissionRequestScanner;
   readonly capabilities: HarnessCapabilities;
+}
+
+/**
+ * Reads a pass's printed output as it arrives, without retaining a whole event
+ * line: a valid event can carry a large field, and the driver only needs the
+ * tool its permission request names. `write` takes consecutive text pieces
+ * (newline boundaries included); `request` is the tool found so far, or null.
+ */
+export interface PermissionRequestScanner {
+  write(text: string): void;
+  request(): string | null;
 }

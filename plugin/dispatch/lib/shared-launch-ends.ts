@@ -9,6 +9,7 @@ import {
   type ReadRecord,
 } from "./launches.ts";
 import { pendingRearm } from "./rearm-state.ts";
+import { initialArmRequest } from "./unarmed-facts.ts";
 import { releaseHandoffTags } from "./release-needs.ts";
 
 /** How a launch record's launch ended, as its claim says it; `null` while it holds. */
@@ -29,8 +30,12 @@ export function endOfRecord(
       reason: "its reservation was cancelled before execution",
       executed: false,
     };
-  // Refused by its wrapper because its account is parked or held: nothing ran and nothing was spent.
-  if (parkedBeforeStage(r) && r.state.kind === "ended")
+  // An account park spends an explicit initial-arm request, but no ordinary arm.
+  if (
+    parkedBeforeStage(r) &&
+    r.state.kind === "ended" &&
+    !initialArmRequest(r.record.facts)
+  )
     return {
       state: "died",
       at: r.state.exit.at,

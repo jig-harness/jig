@@ -7,7 +7,11 @@ import { describe, expect, it } from "bun:test";
 
 import { diagnosedHeadStop } from "../scripts/lib/driver/ci-diagnosis.ts";
 import { CI_REPAIR_SPENT_EXIT } from "../scripts/lib/driver/settings.ts";
-import { diagnosisPrefix, parkTag } from "../scripts/lib/state/ci-actions.ts";
+import {
+  diagnosisPrefix,
+  diagnosisSkippedPrefix,
+  parkTag,
+} from "../scripts/lib/state/ci-actions.ts";
 import { HUMAN_DECISION_CLASS } from "../scripts/lib/state/rulings.ts";
 import { type DriveState, freshState } from "../scripts/lib/state/schema.ts";
 
@@ -56,6 +60,21 @@ async function stopFor(state: DriveState) {
 }
 
 describe("diagnosedHeadStop after the diagnosis park", () => {
+  it("admits a retry after a provider wall released the reservation", async () => {
+    const state = {
+      ...freshState(999),
+      ciActions: [
+        {
+          at: "2026-11-20T10:06:00.000Z",
+          round: 1,
+          action: "repair" as const,
+          detail: `${diagnosisSkippedPrefix(HEAD)}the diagnosing pass stopped at a provider credit wall`,
+        },
+      ],
+    };
+    expect((await stopFor(state)).stop).toBeNull();
+  });
+
   it("admits a repair once an answer has removed the park", async () => {
     const { stop, recorded } = await stopFor(diagnosed([]));
     expect(stop).toBeNull();

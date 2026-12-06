@@ -74,6 +74,10 @@ export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
   "gc.regenerable_paths",
   // The Ready predicate reads the list from the default branch alone.
   "pull_requests.trusted_automation",
+  "pull_requests.merge.identity.app_id",
+  "pull_requests.merge.identity.installation_id",
+  "pull_requests.merge.protected_paths",
+  "pull_requests.merge.classes",
   // The dispatcher reads its section from the default branch alone.
   "dispatch.identity",
   "dispatch.states",
@@ -104,6 +108,10 @@ export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
   "dispatch.adopt.within",
   "dispatch.adopt.trusted_automation",
   "dispatch.pool.states",
+  "dispatch.pool.types",
+  "dispatch.pool.include_labels",
+  "dispatch.pool.exclude_labels",
+  "dispatch.pool.allow_implicit_todo",
   "dispatch.epic_width",
   "dispatch.overlap.max_per_file",
   "dispatch.overlap.patience",
