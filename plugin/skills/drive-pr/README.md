@@ -489,7 +489,9 @@ moved, and then only what moved, or once the wait reaches
 `review.reviewer_poll_max_seconds`. Both reads respect GitHub quota. If
 quota defers the next poll past the deadline, the wait ends without a poll.
 After a hub failure, the drive falls back to timed polling for at least a
-minute and honors any longer hub retry time.
+minute and honors any longer hub retry time. If the hub rate-limits the
+drive, it waits for both the transport's fallback hold and any signed retry
+delay before reading the hub or GitHub again.
 
 ### The background time limit
 

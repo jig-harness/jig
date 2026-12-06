@@ -1328,6 +1328,11 @@ async function main(): Promise<number> {
   let iterations = 0;
 
   for (;;) {
+    // The hub hold gates this iteration's forge work, so nothing leaves during it.
+    if (hubWait && !(await hubWait.beforeEvaluation(waitingCache, deadline)))
+      return stopForPollBudget(
+        "the hub retry hold extends past the poll budget",
+      );
     // The first evaluation is owed even if startup used the poll window.
     // Later iterations and their reconciliation work need time left.
     const spent = budgetLeftMs() <= 0;
@@ -1524,14 +1529,9 @@ async function main(): Promise<number> {
       }
     }
 
-    // Reconciliation can consume the rest of the poll window. Only the
-    // first evaluation can still start on its own per-call deadlines.
     if (iterations > 1 && budgetLeftMs() <= 0)
-      return stopForPollBudget(
-        "poll budget was spent before status evaluation",
-      );
+      return stopForPollBudget("poll budget spent before status evaluation");
 
-    await hubWait?.beforeEvaluation(waitingCache, deadline);
     const code = await evaluate(ctx, report);
     firstEvaluationDone = true;
     if (report.state === "POLL_BUDGET_SPENT")

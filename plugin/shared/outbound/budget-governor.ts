@@ -136,8 +136,8 @@ export interface BudgetAnswer {
   extraComplexity?: number;
   limitedUntil?: number;
   /**
-   * A refusal that named no wait: the credential is held for `floorMs`,
-   * doubled for each refusal in a row before it, up to `capMs`.
+   * A fallback hold of `floorMs`, doubled for each refusal in a row
+   * before it up to `capMs`. When both are set, hold to the later deadline.
    */
   unnamedRefusal?: { floorMs: number; capMs: number };
   why?: string;
@@ -665,19 +665,21 @@ function holdOf(
     base.limitedUntil === null ||
     sentAt >= base.limitedUntil;
   const struck = fresh ? strikes + 1 : Math.max(1, strikes);
-  if (answer.limitedUntil !== undefined)
-    return { until: answer.limitedUntil, strikes: struck };
   const unnamed = answer.unnamedRefusal;
   if (unnamed !== undefined)
     return {
-      until:
+      until: Math.max(
+        answer.limitedUntil ?? 0,
         now +
-        Math.min(
-          unnamed.capMs,
-          unnamed.floorMs * 2 ** Math.min(struck - 1, 30),
-        ),
+          Math.min(
+            unnamed.capMs,
+            unnamed.floorMs * 2 ** Math.min(struck - 1, 30),
+          ),
+      ),
       strikes: struck,
     };
+  if (answer.limitedUntil !== undefined)
+    return { until: answer.limitedUntil, strikes: struck };
   return { until: null, strikes: fresh ? 0 : strikes };
 }
 
