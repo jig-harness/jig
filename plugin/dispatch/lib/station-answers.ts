@@ -429,7 +429,14 @@ const DISPATCHER_STEPS: Readonly<
       return notHere("the release's failed gates cannot be retried here");
     return tags.length === 1 ? rerun(only) : rerunEach(tags, rerun);
   },
-  inspect: () => Promise.resolve(ok("a person took the release investigation")),
+  inspect: (_action, _ports, pr) =>
+    Promise.resolve(
+      ok(
+        pr === null
+          ? "a person took the release investigation"
+          : "a person took the drive investigation",
+      ),
+    ),
   tag: () => Promise.resolve(ok("a person took the manual tagging step")),
   rerun: (action, ports) => followupStep(action, ports, false),
   done: (action, ports) => followupStep(action, ports, true),

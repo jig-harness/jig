@@ -60,6 +60,11 @@ export interface OpenCodeDiagnosticEvents {
   error: { name: string | null; message: string | null } | null;
 }
 
+/** Whether `value` has the shape of an OpenCode session id. */
+export function isOpenCodeSession(value: string): boolean {
+  return SESSION.test(value);
+}
+
 function mapping(value: unknown): Event | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Event)

@@ -742,11 +742,17 @@ spent counts as a finished pass. If the process cannot be stopped, the drive kee
 its locks and stops with
 [`INDETERMINATE`](../../protocol/drive-exits.md), for a person to stop the
 process and re-arm. The environment check needs `/proc` (Linux). The driver
-retries unreadable environments for processes that could have started with
-or after the pass. If it still cannot inspect a possible descendant, it
-reports the program name and read error and keeps its locks. On other
-POSIX hosts the driver sees only the pass's process group, and on Windows
-it sees nothing. A successful pass that leaves
+retries unreadable environments for processes that could belong to the pass.
+An ancestry chain that reaches a live process older than the pass can rule
+out a candidate when that ancestor could not have adopted a pass descendant.
+If the scan still cannot answer, the driver records a stopped ledger naming
+the failed read and keeps both locks. The dispatcher classifies it as a
+read failure. The doctor report shows the stop. Re-arm from the original
+clone after its process check clears. If the forge could not record the
+stop, run the driver directly from that clone after the same recheck.
+Use a Jig version that understands the retained-pass check in each clone
+that can drive the pull request. On other POSIX hosts the driver sees only
+the pass's process group. A successful pass that leaves
 uncommitted edits and this tree's unverified holds from the current round
 stops immediately with [`WORKTREE_UNCLEAN`](../../protocol/drive-exits.md), naming the unfinished
 held fixes. Validate, commit and push them, then re-arm in that tree. Other

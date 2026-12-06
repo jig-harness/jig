@@ -53,8 +53,7 @@ refusing a route whose model the account's `models` lacks is not enforced.
 OpenCode keeps its sessions in a database. Jig reads usage and refusals
 from the events an OpenCode launch prints. A refusal read from a drive's
 events parks the account when the drive exits with a failure. Jig does not
-read the usage windows of a flat-rate plan other than OpenCode Go, and the
-session's content stays in the account's database until the idle sweep.
+read the usage windows of a flat-rate plan other than OpenCode Go.
 For metered OpenCode passes, Jig settles costs reported by completed steps
 and estimates unpriced usage when configured model rates cover it. When
 usage may be incomplete or some usage cannot be priced, the ledger marks
@@ -265,9 +264,14 @@ only as a legacy pre-migration fallback. The pass's other programs read
 their XDG directories there too, so the launch points `gh` (`GH_CONFIG_DIR`),
 `mise` (`MISE_CONFIG_DIR`, `MISE_DATA_DIR`, `MISE_STATE_DIR`,
 `MISE_CACHE_DIR`) and, where the host keeps its global Git configuration
-only in its XDG file, `git` (`GIT_CONFIG_GLOBAL`) back at the host's; Git's
-default ignore and attributes files under the host's XDG directory are not
-read in the pass. `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` is set so the
+only in its XDG file, `git` (`GIT_CONFIG_GLOBAL`) back at the host's.
+Before each launch the wrapper copies Git's default ignore and attributes
+files (`git/ignore`, `git/attributes`) from the host's XDG configuration
+directory into the account's, and removes a copy the host no longer has, so
+the pass's Git honours them while the rest of the host's XDG configuration
+stays out of the pass; a host that names its own files in
+`core.excludesFile` or `core.attributesFile` keeps them, since Git then
+reads those. `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` is set so the
 host's `~/.claude/CLAUDE.md` (still read via `global.home`) never leaks to
 the provider; in OpenCode 2.x this skips all `CLAUDE.md` files (including
 repository `CLAUDE.md` files where no `AGENTS.md` sits beside them), while
@@ -381,7 +385,12 @@ The contract of the command:
   whatever the pass printed. Once the launch's exit is recorded, with its
   cost read and its redacted copy kept, the wrapper removes every entry of
   those stores that carries one of the launch's session ids, leaving other
-  sessions on the account alone. A wrapper that dies before that step
+  sessions on the account alone. A harness that keeps every session in one
+  database (OpenCode's `opencode.db`) names the command that deletes one
+  session's rows (`opencode session delete --standalone <id>`, which also
+  deletes its child sessions); the wrapper runs it for each of the launch's
+  sessions in the account's environment, with no credential, under a
+  deadline of 15 seconds a session and 60 seconds in all. A wrapper that dies before that step
   leaves its sessions behind, unredacted, since no other process holds the
   credential to mask them; each tick removes the whole of the session stores
   of every provider account no launch record holds a stage on

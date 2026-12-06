@@ -404,6 +404,38 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.372.0] - 2026-12-06
+
+### Changed
+
+- A launch on an OpenCode provider account now deletes its own sessions
+  from the account's OpenCode database when it ends, with OpenCode's own
+  `opencode session delete`, run in the account's directories with no
+  credential and under a deadline. Before, a session's rows stayed until
+  the account was idle and swept. The idle sweep still removes whatever a
+  crashed launch left.
+
+### Fixed
+
+- An OpenCode pass's Git now honours the host's default ignore and
+  attributes files (`$XDG_CONFIG_HOME/git/ignore` and `git/attributes`):
+  the wrapper copies those two files into the account's directory before
+  each launch, and removes a copy the host no longer has, while the rest of
+  the host's XDG configuration stays out of the pass.
+
+## [0.371.3] - 2026-12-06
+
+### Fixed
+
+- A drive skips unreadable Linux processes when their ancestry rules out the
+  review pass. If the process scan still cannot answer, Jig records the stop
+  and retains both locks until a recheck clears the old pass. Dispatch
+  reports an unanswered process scan or takeover doctor read as a read
+  failure and shows how to retry.
+- If a lock-detail update cannot record that retained pass, the drive keeps a
+  token-bound local witness so a later driver still rechecks the pass before
+  recovering the stale lock.
+
 ## [0.371.2] - 2026-12-06
 
 ### Fixed
@@ -13269,7 +13301,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.371.2...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.372.0...HEAD
+[0.372.0]: https://github.com/jig-harness/jig/compare/v0.371.3...v0.372.0
+[0.371.3]: https://github.com/jig-harness/jig/compare/v0.371.2...v0.371.3
 [0.371.2]: https://github.com/jig-harness/jig/compare/v0.371.1...v0.371.2
 [0.371.1]: https://github.com/jig-harness/jig/compare/v0.371.0...v0.371.1
 [0.371.0]: https://github.com/jig-harness/jig/compare/v0.370.1...v0.371.0

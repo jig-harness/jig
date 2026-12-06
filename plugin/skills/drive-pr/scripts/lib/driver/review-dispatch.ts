@@ -1,3 +1,4 @@
+import { passAncestors } from "./pass-ancestry.ts";
 /** Prepare quota attribution, charge the attempt at dispatch and join all post-pass acquisition work. */
 import type { DriveRoundContext } from "./round-context.ts";
 
@@ -25,7 +26,7 @@ import {
   newPassToken,
   PASS_TOKEN_VARIABLE,
   pendingPassStart,
-} from "./pending-background.ts";
+} from "./pass-processes.ts";
 
 import {
   type RoundPassResult,
@@ -231,6 +232,7 @@ export async function dispatchReviewPass(
       passRes: RoundPassResult;
       passHandle: RunHandle | null;
       passStartTicks: number | undefined;
+      ancestors: number[] | undefined;
     }
 > {
   // Populated by `onSpawn` below with the fire-and-forget `pass-spawned`
@@ -307,6 +309,7 @@ export async function dispatchReviewPass(
     context.circuit,
     passTimeoutSeconds(),
   );
+  const ancestors = passAncestors();
   const passRes = await span("pass", { round }, () =>
     runRoundPass(
       prepared?.argv ?? context.agent,
@@ -404,5 +407,5 @@ export async function dispatchReviewPass(
     return SINGLE_INSTANCE_LOCK_EXIT;
   }
 
-  return { passRes, passHandle, passStartTicks };
+  return { passRes, passHandle, passStartTicks, ancestors };
 }
