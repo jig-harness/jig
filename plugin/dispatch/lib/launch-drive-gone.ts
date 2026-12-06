@@ -15,8 +15,11 @@
  *   works.
  *
  * A read that fails or cannot answer completely keeps the record holding, as
- * does a record with no workspace to scan. Both reads are made only when a
- * candidate record exists, and once for all of them.
+ * does a record with no workspace to scan, and its reason then says what was
+ * found or why the check could not decide. Any process working in the
+ * workspace holds it, an interactive shell or a terminal left open there
+ * included: a false hold a person clears, never a false release. Both reads
+ * are made only when a candidate record exists, and once for all of them.
  */
 import { liveHostDrivers } from "../../skills/drive-pr/scripts/lib/driver/host-drivers.ts";
 import type { HostDriver } from "../../skills/drive-pr/scripts/lib/driver/host-drivers.ts";
@@ -79,38 +82,59 @@ function within(path: string, top: string): boolean {
   return path === top || path.startsWith(top.endsWith("/") ? top : `${top}/`);
 }
 
-/** Whether nothing of the record's drive is left: no live driver holds its pull request or works its workspace, and no process works there. */
-function nothingLeft(
+/** What this host shows is left of a record's drive: nothing, what may still run, or why that could not be read. */
+type Left = { nothing: true } | { running: string } | { unread: string };
+
+/** What is left of the record's drive: a live driver of its pull request or in its workspace, a process working there, or nothing. */
+function leftOf(
   record: LaunchRecord,
-  drivers: readonly HostDriver[],
+  drivers: Outcome<readonly HostDriver[], "unreadable">,
   scan: CwdScan,
-): boolean {
+): Left {
   const path = record.workspace?.path;
-  if (path === undefined) return false;
-  const driven = drivers.some(
+  if (path === undefined) return { unread: "it names no workspace" };
+  if (!drivers.ok) return { unread: drivers.failure.reason };
+  const live = drivers.value.find(
     (d) =>
       d.pr === record.pr || (d.worktree !== null && within(d.worktree, path)),
   );
-  if (driven) return false;
+  if (live !== undefined)
+    return {
+      running: `driver pid ${live.pid} of pull request ${live.pr} works ${live.worktree ?? "an unrecorded tree"}`,
+    };
   const working = holdersIn(scan, path);
-  return "pids" in working && working.pids.length === 0;
+  if ("unknown" in working) return { unread: working.unknown };
+  return working.pids.length === 0
+    ? { nothing: true }
+    : {
+        running: `process ${working.pids.join(", ")} works in its workspace`,
+      };
 }
 
-/** The records, with each drive launch the host shows ended read as died; the host is read only when a candidate exists. */
+/** A candidate's state once its drive was looked for: died where nothing is left, else still unknown, with what was found. */
+function judged(state: Unknown, left: Left): LaunchState {
+  if ("nothing" in left)
+    return { kind: "died", reason: DRIVE_GONE, process: state.process };
+  const why =
+    "running" in left
+      ? `its drive may still run: ${left.running}`
+      : `whether its drive ended could not be read: ${left.unread}`;
+  return { ...state, reason: `${state.reason}; ${why}` };
+}
+
+/** The records, with each drive launch the host shows ended read as died; the host is read only when a candidate exists, and a candidate that still holds says why. */
 export async function witnessDriveDeaths(
   records: ReadRecord[],
   witness: HostWitness = hostWitness,
 ): Promise<ReadRecord[]> {
   if (!records.some((r) => candidate(r.state, r.record))) return records;
   const drivers = witness.drivers();
-  if (!drivers.ok) return records;
-  const scan = await witness.scan();
+  const scan: CwdScan = drivers.ok
+    ? await witness.scan()
+    : { unknown: drivers.failure.reason };
   return records.map((r) =>
-    candidate(r.state, r.record) && nothingLeft(r.record, drivers.value, scan)
-      ? {
-          ...r,
-          state: { kind: "died", reason: DRIVE_GONE, process: r.state.process },
-        }
+    candidate(r.state, r.record)
+      ? { ...r, state: judged(r.state, leftOf(r.record, drivers, scan)) }
       : r,
   );
 }

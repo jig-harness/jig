@@ -4,7 +4,7 @@
  * accepts.
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { driverPresence, recordedRun } from "../scripts/lib/driver-presence.ts";
@@ -168,6 +168,36 @@ describe("driverPresence", () => {
     expect(await driverPresence(RUN, dir, unreadListing)).toMatchObject({
       verdict: "unknown",
       why: expect.stringContaining("the process listing failed"),
+    });
+  });
+
+  it("keeps a dead holder's run unknown while its lock retains a pass not witnessed gone", async () => {
+    const dir = stateDir();
+    const pid = await deadPid();
+    writeDriverRecord(dir, "7", {
+      worktree: dir,
+      started: STARTED,
+      pid,
+      host: hostname(),
+    });
+    const diag = { pr: "7", worktree: dir, log: "", started: STARTED };
+    putLock(dir, "pr-drive-7", {
+      pid,
+      diag: {
+        ...diag,
+        pendingPass: { reason: "a pass whose start was not seen" },
+      },
+    });
+    expect(await driverPresence(RUN, dir, listing("/"))).toMatchObject({
+      verdict: "unknown",
+      why: expect.stringContaining("retains a pass not witnessed gone"),
+    });
+    const token = "bbbbbbbbbbbbbbbbbbbbbbbb";
+    putLock(dir, "pr-drive-7", { pid, token, diag });
+    writeFileSync(join(dir, `pending-pass-${token}.json`), "{");
+    expect(await driverPresence(RUN, dir, listing("/"))).toMatchObject({
+      verdict: "unknown",
+      why: expect.stringContaining("the retained pass identity is unreadable"),
     });
   });
 

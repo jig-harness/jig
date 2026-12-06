@@ -244,7 +244,8 @@ safe. These recoveries are mechanical:
 - re-arming a drive that stopped for a transient cause (a deadline, a usage
   limit, a tool or environment failure) and that the line itself lists as
   re-armable, with `/jig:operator`'s `rearm`, which refuses a running drive
-  and a stop a person recorded;
+  (except one whose driver this host shows gone and no launch holds) and a
+  stop a person recorded;
 - releasing a stale claim by choosing its need's **Release the claim**
   option, when the need itself recommends it: the dispatcher recommends and
   carries it out only when no session holds the item and no pull request

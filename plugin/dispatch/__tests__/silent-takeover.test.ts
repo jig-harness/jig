@@ -323,9 +323,8 @@ describe("jig dispatch and a running ledger inside the lease window whose driver
     expect(takeover?.evidence).toMatchObject({ driverGone: true });
   }, 90_000);
 
-  it("binds a person's rearm request to it and plans the re-arm", async () => {
-    const clone = `${CLONE}@${hostLabel()}`;
-    const w = fixture(clone, await deadPid(), fresh);
+  /** PR #7's fresh running ledger in `clone`, with a person's rearm request bound to it and its label on. */
+  function requested(w: World, clone: string): void {
     w.setConfig(
       `dispatch:\n  labels: {enabled: true}\nissue_tracker:\n  adapter: github\n  github:\n    repository: ${SLUG}\n`,
     );
@@ -349,10 +348,41 @@ describe("jig dispatch and a running ledger inside the lease window whose driver
         "MEMBER",
       ),
     ]);
+  }
+
+  it("binds a person's rearm request to it and plans the re-arm", async () => {
+    const clone = `${CLONE}@${hostLabel()}`;
+    const w = fixture(clone, await deadPid(), fresh);
+    requested(w, clone);
     const [rearm] = (await plan(w))?.actions ?? [];
     expect(rearm).toMatchObject({ stage: "rearm", target: "PR #7" });
     expect(rearm?.takeoverGone).toBeUndefined();
     expect(rearm?.evidence).toMatchObject({ rearm: true });
+  }, 90_000);
+
+  it("keeps a rearm request bound to it waiting, its label on, while this host cannot show its driver gone", async () => {
+    const clone = `${CLONE}@${hostLabel()}`;
+    const w = fixture(clone, await deadPid(), fresh);
+    // Not released, and no observation or lock shows the run ended: unknown.
+    writeDriverRecord(join(w.env.DRIVE_PR_STATE_DIR as string, CLONE), "7", {
+      worktree: join(w.root, "hand-armed"),
+      started: STARTED,
+      pid: await deadPid(),
+      host: hostname(),
+    });
+    requested(w, clone);
+    const receipt = await tick(w);
+    expect(launches(receipt)).toEqual([]);
+    const drive = receipt.repos[0];
+    expect(JSON.stringify(drive?.records ?? [])).not.toContain(
+      "removed jig:rearm",
+    );
+    expect(drive?.labels?.commands).toContainEqual(
+      expect.objectContaining({
+        command: "rearm",
+        note: expect.stringContaining("left no complete observation"),
+      }),
+    );
   }, 90_000);
 
   it("keeps it driven, and plans nothing, while its driver's pid still runs", async () => {

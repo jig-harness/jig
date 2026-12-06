@@ -1011,10 +1011,15 @@ the evidence its own recovery accepts, a released witness whose driver pid no
 longer runs, or persisted observations showing the driver and every observed
 or registered pass gone, or on a pull-request lock the run still holds whose
 holder is proved dead on this host (same host and boot, judged by its
-recorded identity) while a complete listing of this user's processes shows
-none working in the run's tree. A running ledger whose heartbeat is still
+recorded identity), retaining no pending pass that `drive.ts`'s own
+admission would refuse, while a complete listing of this user's processes
+shows none working in the run's tree (any process there, an open shell
+included, keeps the run unknown). A running ledger whose heartbeat is still
 inside the lease window is read the same way, and one whose driver this host
-shows ended is silent at once. `drive.ts --take-over` still decides whether the
+shows ended is silent at once. A person's rearm request bound to a running
+ledger binds while this host shows its driver gone, and otherwise waits,
+with why, as a blocked stop does, a person being told if it outlasts the
+wait. `drive.ts --take-over` still decides whether the
 takeover is admitted. Only this takeover draws on the recovery budget: one of
 a driver a launch started is planned from that launch's record or claim,
 outside the budget, whatever this host shows of it. One takeover is made per ledger facts: once it ends
@@ -1468,7 +1473,11 @@ no live driver holds its pull request or works its workspace (the drive
 database's pull-request locks) and one complete scan of this user's
 processes shows none working in its workspace, where every pass of the
 drive works. Either read failing, or a launch with no workspace, keeps it
-holding. A pickup that records of unknown state alone have
+holding, and its reason then says what was found or why the check could not
+decide. Any process still working in the workspace, an interactive shell or
+a terminal left open in the tree included, keeps the launch holding and its
+driver `unknown` to the drive's presence read: a deliberate false hold a
+person clears, never a false release. A pickup that records of unknown state alone have
 held for longer than the stranded-hold bound (30 minutes) is notified to a
 person as needing them, once per record (once for a batch), naming the
 record, what to settle first where a process may still run, and
@@ -2057,9 +2066,11 @@ passes from triggered ones.
 - **Stop a driver that is making progress.** It takes over only a driver
   whose ledger heartbeat is past the lease window: one this machine's launch
   record or another host's launch claim started, or one no launch started
-  whose holder the repository clone's drive doctor reads `DEAD` or
-  `WEDGED`; and only through `drive.ts --take-over`, which admits it against
-  a wedged or dead driver alone. A driver whose holder is alive and making
+  whose run this host shows ended or whose holder the repository clone's
+  drive doctor reads `DEAD` or `WEDGED`; or a driver whose heartbeat is
+  still inside the window but whose run this host shows ended, which is no
+  longer running at all. It does so only through `drive.ts --take-over`,
+  which admits it against a wedged or dead driver alone. A driver whose holder is alive and making
   progress, or runs in a clone this machine's doctor cannot read, is
   reported, never taken over.
 - **Re-arm a drive a person may have stopped** (an explicit mailbox stop or

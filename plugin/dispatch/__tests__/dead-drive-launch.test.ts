@@ -178,7 +178,12 @@ describe("a drive launch whose recorded processes are all gone on this host", ()
         undefined,
         witness({ drivers: [live] }),
       );
-      expect(records[0]?.state.kind).toBe("unknown");
+      expect(records[0]?.state).toMatchObject({
+        kind: "unknown",
+        reason: expect.stringContaining(
+          `its drive may still run: driver pid 4242 of pull request ${live.pr} works ${live.worktree}`,
+        ),
+      });
       expect(holdingRecords(records).size).toBe(1);
     }
   });
@@ -202,27 +207,43 @@ describe("a drive launch whose recorded processes are all gone on this host", ()
       undefined,
       witness({ scan: busy }),
     );
-    expect(records[0]?.state.kind).toBe("unknown");
+    expect(records[0]?.state).toMatchObject({
+      kind: "unknown",
+      reason: expect.stringContaining(
+        "its drive may still run: process 99 works in its workspace",
+      ),
+    });
     expect(holdingRecords(records).size).toBe(1);
   });
 
-  it("keeps holding, as now, when the live drivers or the working directories cannot be read", async () => {
+  it("keeps holding when the live drivers or the working directories cannot be read, and says why", async () => {
     const { root } = launchRoot(supervised(await deadIdentity()));
     uncertainStage(ID, root);
-    for (const unread of [
-      witness({ drivers: null }),
-      witness({ scan: { unknown: "the process listing failed" } }),
-      witness({
-        scan: { entries: [], blocked: "process 12's directory is hidden" },
-      }),
-    ]) {
+    for (const [unread, why] of [
+      [witness({ drivers: null }), "the drive's database could not be read"],
+      [
+        witness({ scan: { unknown: "the process listing failed" } }),
+        "the process listing failed",
+      ],
+      [
+        witness({
+          scan: { entries: [], blocked: "process 12's directory is hidden" },
+        }),
+        "process 12's directory is hidden",
+      ],
+    ] as const) {
       const { records } = await readLaunches(
         root,
         thisHost(),
         undefined,
         unread,
       );
-      expect(records[0]?.state.kind).toBe("unknown");
+      expect(records[0]?.state).toMatchObject({
+        kind: "unknown",
+        reason: expect.stringContaining(
+          `the stage cleanup could not be confirmed; whether its drive ended could not be read: ${why}`,
+        ),
+      });
       expect(holdingRecords(records).size).toBe(1);
     }
   });

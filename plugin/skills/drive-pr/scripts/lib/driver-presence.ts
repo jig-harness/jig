@@ -10,9 +10,13 @@
  * registered pass gone (`driver-observation.ts`). A driver whose lock claim
  * still reads alive is `present`. A run whose pull-request lock its driver
  * still holds is also `gone` once that holder is proved dead on this host
- * (`holderGone`: same host and boot, judged by its recorded identity) and a
- * complete listing of this user's processes shows none working in the run's
- * tree, where every pass of the drive works. Anything else is `unknown`.
+ * (`holderGone`: same host and boot, judged by its recorded identity), the
+ * lock retains no pass `drive.ts`'s own admission would refuse
+ * (`pendingPassFault`), and a complete listing of this user's processes
+ * shows none working in the run's tree, where every pass of the drive works.
+ * Any process working there, a shell or a terminal left open in the tree
+ * included, keeps it `unknown`: a false hold, never a false release.
+ * Anything else is `unknown`.
  *
  * The caller opens the database read-only (`READ_ONLY_ENV`), so a read never
  * migrates another clone's rows or reads its state directory in.
@@ -27,9 +31,15 @@ import {
   inspectLock,
   prLockName,
 } from "./driver/locks.ts";
+import {
+  fallbackPendingPass,
+  pendingPassFault,
+  pendingPassOf,
+} from "./driver/pending-pass-record.ts";
 import { type DriverRecord, readDriverRecord } from "./ledger-stop.ts";
+import { readLockRow } from "./state/lock.ts";
 import { pidAlive } from "./proc.ts";
-import { driveDbReadiness } from "./state/db.ts";
+import { driveDb, driveDbReadiness } from "./state/db.ts";
 import { stateDirOfClone } from "./state/store.ts";
 
 export interface Presence {
@@ -84,7 +94,7 @@ export async function driverPresence(
       verdict: "gone",
       why: `its driver (pid ${record.pid}) and every pass it observed or registered are gone`,
     };
-  return heldPresence(stateDir, run, record, listing);
+  return await heldPresence(stateDir, run, record, listing);
 }
 
 /** Why this host's drive database cannot be read without writing; `null` when it can. */
@@ -110,12 +120,12 @@ function releasedPresence(record: DriverRecord): Presence {
 }
 
 /** A driver whose run no observation shows ended: present while its lock claim reads alive, gone once its holder is proved dead with no process in its tree, else unknown. */
-function heldPresence(
+async function heldPresence(
   stateDir: string,
   run: RecordedRun,
   record: DriverRecord,
   listing: ProbeRun,
-): Presence {
+): Promise<Presence> {
   const claim = inspectLock(stateDir, prLockName(run.pr));
   const held = claim !== null && claim.diag?.started === run.started;
   if (held && claimAlive(claim))
@@ -126,7 +136,30 @@ function heldPresence(
   const unobserved = `its driver (pid ${record.pid}) left no complete observation of its passes that shows them gone`;
   if (!held || !holderGone(claim))
     return { verdict: "unknown", why: unobserved };
+  const retained = await retainedPass(stateDir, run.pr);
+  if (retained !== null)
+    return {
+      verdict: "unknown",
+      why: `its driver's lock (holder pid ${claim.pid}) retains a pass not witnessed gone: ${retained}`,
+    };
   return deadHolderPresence(claim, record, listing);
+}
+
+/**
+ * Why the pull request's lock still protects a pass its driver recorded as
+ * pending (on the lock row, or in the fallback witness of that acquisition),
+ * as `drive.ts`'s own admission reads it (`pendingPassFault`); `null` when it
+ * records none, or the original host and namespace show that pass gone.
+ */
+async function retainedPass(
+  stateDir: string,
+  pr: string,
+): Promise<string | null> {
+  const row = readLockRow(driveDb(stateDir), prLockName(pr));
+  if (row === null) return null;
+  const fallback = fallbackPendingPass({ stateDir, nonce: row.token });
+  if (pendingPassOf(row) === null && fallback === null) return null;
+  return pendingPassFault(row, fallback);
 }
 
 /** A lock holder proved dead on this host: gone once no process works in the run's tree, else unknown with why. */
