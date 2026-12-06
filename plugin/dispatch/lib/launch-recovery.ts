@@ -8,6 +8,7 @@ import {
 } from "./session-startup.ts";
 import { unwrittenExitWitness } from "./unwritten-result.ts";
 import { idsOf, latestBy } from "./launch-keep.ts";
+import { type HostWitness, witnessDriveDeaths } from "./launch-drive-gone.ts";
 
 /**
  * The latest follow-up of each pull request, kept while it is a first death
@@ -80,4 +81,16 @@ export function witnessedState(
       process: state.process,
     };
   return state;
+}
+
+/** One record's state as `readLaunches` reads it: the witnesses of `witnessedState`, then this host's evidence that a drive launch ended (`launch-drive-gone.ts`). */
+export async function witnessed(
+  state: LaunchState,
+  record: LaunchRecord,
+  root: string,
+  witness: HostWitness,
+): Promise<LaunchState> {
+  const read = { record, state: witnessedState(state, record, root) };
+  const [seen] = await witnessDriveDeaths([{ ...read, result: null }], witness);
+  return seen?.state ?? read.state;
 }

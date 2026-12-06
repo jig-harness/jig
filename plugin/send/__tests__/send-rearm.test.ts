@@ -1,6 +1,21 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
+import { worktreePathKey } from "../../skills/drive-pr/scripts/lib/state/actor.ts";
+import {
+  CLONE_ID_FILE,
+  peekCloneKey,
+} from "../../skills/drive-pr/scripts/lib/state/clone-key.ts";
+import { writeDriverRecord } from "../../skills/drive-pr/scripts/lib/ledger-stop.ts";
+import { hostLabel } from "../../skills/drive-pr/scripts/lib/state/ledger-mirror.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { stoppedLedger } from "../../dispatch/__tests__/fixtures.ts";
 import {
@@ -97,6 +112,60 @@ function refusedInitialArm(w: SendWorld, head: string): void {
     },
     w.state,
   );
+}
+
+/** A clone key of another host's, and when a died driver's run began. */
+const DIED_CLONE = "0123456789abcdef";
+const DIED_STARTED = "2026-12-05T08:00:00.000Z";
+
+/** A died driver's ledger identity: its clone and its tree's actor. */
+interface DiedDriver {
+  clone: string;
+  actor: string;
+}
+
+/**
+ * Make the world's tree a clone of its own and record a driver run of PR #12
+ * in it on this host, which released its locks and whose pid no longer runs.
+ */
+async function diedDriver(w: SendWorld): Promise<DiedDriver> {
+  const child = Bun.spawn([process.execPath, "-e", ""], {
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  await child.exited;
+  expectSpawnExit(
+    Bun.spawnSync(["git", "init", "-q", w.tree], {
+      stdout: "pipe",
+      stderr: "pipe",
+    }),
+    0,
+  );
+  const common = join(w.tree, ".git");
+  writeFileSync(join(common, CLONE_ID_FILE), `${randomUUID()}\n`);
+  const key = peekCloneKey(common) ?? "";
+  const drives = join(w.root, "drive-state");
+  w.env.DRIVE_PR_STATE_DIR = drives;
+  const stateDir = join(drives, key);
+  mkdirSync(stateDir, { recursive: true });
+  writeDriverRecord(stateDir, "12", {
+    worktree: w.tree,
+    started: DIED_STARTED,
+    pid: child.pid,
+    host: hostname(),
+    released: true,
+  });
+  return {
+    clone: `${key}@${hostLabel()}`,
+    actor: `wt-${worktreePathKey(realpathSync(w.tree))}`,
+  };
+}
+
+/** PR #12's ledger, running in `died`'s clone and tree, its heartbeat fresh. */
+function diedLedger(died: DiedDriver) {
+  const ledger = runningLedger(12);
+  ledger.driver = { ...ledger.driver, ...died, started: DIED_STARTED };
+  return ledger;
 }
 
 describe("jig send rearm", () => {
@@ -456,6 +525,44 @@ describe("jig send rearm", () => {
     const person = await w.send([ADDRESS, "rearm"]);
     expectSpawnExit(person, 1);
     expect(person.stderr).toContain("person");
+    expect(w.writes()).toEqual([]);
+  });
+
+  it("rearms a running ledger whose driver this host shows gone once no launch holds it", async () => {
+    const w = world();
+    const ledger = diedLedger(await diedDriver(w));
+    pullRequest(w, 12, [], [ledgerOn(701, ledger)]);
+    const real = await w.send([ADDRESS, "rearm"]);
+    expectSpawnExit(real, 0);
+    expect(w.writes()).toContainEqual([
+      "pr",
+      "edit",
+      "12",
+      "--repo",
+      REPO,
+      "--add-label",
+      "jig:rearm",
+    ]);
+    const { body } = JSON.parse(
+      readFileSync(join(w.dir, "gh-posted-comment.json"), "utf8"),
+    );
+    expect(readClaim(REARM_REQUEST, body)).toMatchObject({
+      ok: true,
+      value: { generation: ledger.generation, payload: { stopComment: 701 } },
+    });
+  });
+  it("refuses a running ledger whose driver this host cannot show gone, saying it may be dead", async () => {
+    const w = world();
+    const died = await diedDriver(w);
+    const elsewhere = diedLedger({
+      ...died,
+      clone: `${DIED_CLONE}@ffffffffffffffff`,
+    });
+    pullRequest(w, 12, [], [ledgerOn(701, elsewhere)]);
+    const refused = await w.send([ADDRESS, "rearm"]);
+    expectSpawnExit(refused, 1);
+    expect(refused.stderr).toContain("may be dead");
+    expect(refused.stderr).toContain("is not on this host");
     expect(w.writes()).toEqual([]);
   });
 

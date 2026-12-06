@@ -58,10 +58,13 @@ import type {
   Classified,
   PrFacts,
 } from "../../dispatch/lib/sources/ledgers.ts";
+import type { DriverPresence } from "../../dispatch/lib/sources/silent-driver.ts";
 import {
-  type DriverPresence,
-  driverPresence,
-} from "../../dispatch/lib/sources/silent-driver.ts";
+  diedDetail,
+  diedOf,
+  goneDriverWait,
+  runningPresence,
+} from "./drive-gone.ts";
 import { statePath } from "../../dispatch/lib/state.ts";
 import {
   type Holder,
@@ -412,6 +415,16 @@ function driverHolder(
   };
 }
 
+/** Whether only the ledger says the drive runs: no launch of this machine, no open launch claim and no live lock here holds it. */
+function ledgerOnly(r: DriveReads): boolean {
+  const claim = current(r.claims);
+  return (
+    holdingRecord(r.records) === null &&
+    (claim === null || !open(claim)) &&
+    r.row?.lock !== "live"
+  );
+}
+
 /** The holder: this machine's launch, else an open launch claim, else a live driver nobody dispatched. */
 function holderOf(
   r: DriveReads,
@@ -676,6 +689,8 @@ export interface DriveReading {
   row: DriveRow | null;
   /** This machine's launch records of the drive. */
   records: ReadRecord[];
+  /** What this host shows of the driver of a running ledger only that ledger says runs; `null` otherwise. */
+  presence: DriverPresence | null;
 }
 
 /** The operator action for a spent initial arm. */
@@ -705,6 +720,7 @@ export async function readDrive(
       armHold: null,
       row: null,
       records: [],
+      presence: null,
     };
   const { doc } = pull;
   const pr = doc.number;
@@ -744,13 +760,14 @@ export async function readDrive(
         detail:
           "the pull request did not read, so whether it is open, merged or closed is not known",
       };
-  const holder = holderOf(reads, read, ctx);
+  const presence = await runningPresence(read, doc, ledgerOnly(reads));
+  const died = diedOf(presence);
+  const holder = died === null ? holderOf(reads, read, ctx) : "none";
   const armHold =
     pull.read && doc.state === "OPEN" && ledger === null && holder === "none"
       ? unarmedHold(pr, doc.head, reads.records, reads.claims, ctx.host ?? "")
       : null;
   const base = await baseHeadOf(ctx, read, doc);
-  const presence = await silentPresence(read, doc, holder);
   const entries = recordEntries(reads, read, ctx);
   if (ctx.thread) entries.push(...(await threadReads(reads, ctx)));
   const answer: StationAnswer = {
@@ -758,18 +775,11 @@ export async function readDrive(
     title: doc.title === "" ? null : doc.title,
     url: doc.url,
     holder,
-    state:
-      pull.read &&
-      doc.state === "OPEN" &&
-      locallyStopped(reads.row, read, holder)
-        ? "stopped"
-        : state,
-    stateDetail: [
+    ...shownState(reads, read, holder, died, {
+      open: pull.read && doc.state === "OPEN",
+      state,
       detail,
-      ...diagnosticDetail(reads.row, read, holder),
-      ...readyFailureCiHoldDetail(read),
-      ...parkAnswerSummary(reads.parks),
-    ].join("; "),
+    }),
     waitsOn: driveWait(reads, read, ctx, holder, {
       read: pull.read,
       base,
@@ -791,6 +801,31 @@ export async function readDrive(
     armHold,
     row: reads.row,
     records: reads.records,
+    presence,
+  };
+}
+
+/** The drive's state and its words: stopped where its driver died or the local diagnosis shows it stopped, else as its ledger says (`stateOf`). */
+function shownState(
+  reads: DriveReads,
+  ledger: Ledger | null,
+  holder: Holder | "none",
+  died: DriverPresence | null,
+  read: { open: boolean; state: string; detail: string },
+): { state: string; stateDetail: string } {
+  const stopped =
+    died !== null || (read.open && locallyStopped(reads.row, ledger, holder));
+  const said =
+    died === null
+      ? [read.detail, ...diagnosticDetail(reads.row, ledger, holder)]
+      : [diedDetail(died), read.detail];
+  return {
+    state: stopped ? "stopped" : read.state,
+    stateDetail: [
+      ...said,
+      ...readyFailureCiHoldDetail(ledger),
+      ...parkAnswerSummary(reads.parks),
+    ].join("; "),
   };
 }
 
@@ -817,34 +852,16 @@ async function baseHeadOf(
   return head.ok ? { oid: head.value } : { unreadable: head.failure.reason };
 }
 
-/** What this host shows of a silent ledger's driver that no launch holds, as the dispatcher reads it; `null` for any other ledger. */
-async function silentPresence(
-  ledger: Ledger | null,
-  doc: PullDoc,
-  holder: Holder | "none",
-): Promise<DriverPresence | null> {
-  if (
-    ledger === null ||
-    doc.state !== "OPEN" ||
-    holder !== "none" ||
-    ledger.driver.state !== "running" ||
-    ledger.driver.personStop !== undefined
-  )
-    return null;
-  const beat = parseMs(ledger.driver.heartbeat);
-  if (!Number.isFinite(beat) || currentMs() - beat <= stallThresholdMs())
-    return null;
-  return driverPresence(doc.number, ledger);
-}
-
-/** A drive whose driver this host shows ended: what its ledger waits on, as the dispatcher's takeover leaves it. */
-function goneDriverWait(
+/** What a drive whose driver this host shows ended waits on, beside why no dispatcher takes it over (`takeoverSettled`), if none does; `null` for any other drive. */
+function diedWait(
   reads: DriveReads,
-  ledger: Ledger,
+  ledger: Ledger | null,
   ctx: AskContext,
-  facts: { base: PrFacts["base"] },
-  presence: DriverPresence,
-): WaitsOn {
+  facts: { base: PrFacts["base"]; presence: DriverPresence | null },
+  holdFacts: HoldFacts,
+): WaitsOn | null {
+  const died = diedOf(facts.presence);
+  if (died === null || ledger === null) return null;
   const spent = takeoverSettled(
     reads.pull,
     reads.records,
@@ -854,11 +871,7 @@ function goneDriverWait(
     parkReading(reads.parks),
     facts.base,
   );
-  return spent === null
-    ? {
-        waiting: `its heartbeat is past the lease window and this host shows its driver's run ended (${presence.why}): a dispatcher may take it over, once per ledger state and within the pull request's recovery budget, and drive.ts --take-over decides`,
-      }
-    : personWait("re-arm", spent);
+  return goneDriverWait(died, spent, holdFacts.dispatched, ctx.name);
 }
 
 /** What a launch nobody can show running holds, by the ledger's own state. */
@@ -915,8 +928,8 @@ function driveWait(
     reads,
   );
   if (reads.pull.state !== "OPEN") return closedWait(reads, holder, holdFacts);
-  if (facts.presence?.gone === true && ledger !== null)
-    return goneDriverWait(reads, ledger, ctx, facts, facts.presence);
+  const died = diedWait(reads, ledger, ctx, facts, holdFacts);
+  if (died !== null) return died;
   const running = ledgerHoldWait(reads, ledger, holder, facts, holdFacts);
   const diagnosis = driveHoldDiagnosis(
     reads,

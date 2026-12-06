@@ -201,7 +201,7 @@ export async function readOpenPull(
         bound,
       ),
     bound,
-    "the oversized pull request was asked",
+    "the pull request read on its own was asked",
   )();
   if (!answer.ok) {
     const carried = outboundOf(answer.failure);

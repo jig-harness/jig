@@ -335,6 +335,11 @@ run by hand, answer the park and re-arm. A round whose own commits change
 `.github/workflows/` pushes without the hold, so a repair it carries can
 start the check.
 
+After a hold release, a failed required check can let a repair push proceed
+without the hold, even when later label events reported skips for that
+check. A newer queued or running check still waits. The repair's new head
+runs full CI and needs successful required checks for verification.
+
 With ledger mirroring enabled, stopping requires a readable running ledger owned
 by the exact target acquisition and a writer that supports verified stop
 publication. The command publishes the person's stop and verifies it on the pull
@@ -709,7 +714,13 @@ recorded: the refusal that stops the round now. When every stalled pass's
 `finish-round.ts` ended on the same state (`CI_HOLD_WAIT`, say), the stop and
 its closing report name that state and its reason, and the report's cause
 follows from it (`environment` for `CI_HOLD_WAIT`) instead of `unknown`; the
-drive's ledger names them too. When they did not all end on one state, the stop
+drive's ledger names them too. If every pass waited for the hold, the
+local branch has commits ahead of the pull request head, and a required
+check has already failed on that head, the stop names the
+CI hold deadlock. The dispatcher directs you to re-arm on a build with the
+fix or push the local commits. A wait on checks that are merely queued or
+running stays an ordinary stall, so a re-drive finishes it once they
+complete. When they did not all end on one state, the stop
 names the last reasons they recorded instead and counts each pass that recorded none, and the
 ledger, the closing report and the dispatcher's account of the stall (which the
 steward reads) carry that tally. A failed push's reason says why it failed (a

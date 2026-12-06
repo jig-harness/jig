@@ -8,7 +8,7 @@
  *
  * | Ledger says | Class |
  * | --- | --- |
- * | running, heartbeat inside the lease window | driven |
+ * | running, heartbeat inside the lease window | driven, or silent once this host shows its driver gone |
  * | running, heartbeat past the lease window | silent, read beside whether this host shows its driver gone |
  * | stopped `CONVERGED` (`0`), the pull request conflicting with its base | stale, once per head and base head |
  * | stopped `CONVERGED`, mergeable with a head past the verified head | stale unless the dispatcher proves a clean base merge |
@@ -88,10 +88,12 @@
  * `unplaced`. Both re-drives draw on the pull request's recovery budget
  * (`recovery`, `no-cause-stops.ts`).
  *
- * A silent ledger is read beside what this host shows of the driver it names
- * (`silent-driver.ts`): `driverGone` where the driver ran on this host and
- * this host shows its run ended, which the plan takes over (a re-drive the
- * recovery budget counts), and the reason it cannot where it does not.
+ * A running ledger is read beside what this host shows of the driver it names
+ * (`silent-driver.ts`): a silent one carries `driverGone` where the driver
+ * ran on this host and this host shows its run ended, which the plan takes
+ * over (a re-drive the recovery budget counts), and the reason it cannot
+ * where it does not; a driven one whose driver this host shows gone is
+ * silent at once, and a person's rearm request binds its running ledger.
  *
  * A ledger that cannot be read (its comments, a version this reader does
  * not know, a damaged body, an unreadable heartbeat or park answer) is
@@ -134,13 +136,17 @@ import {
   type ReviewerFailurePolicy,
 } from "../reviewer-failure.ts";
 import { forgeLimitStopClass } from "../forge-limit-redrive.ts";
-import { type DriverPresence, driverPresence } from "./silent-driver.ts";
+import {
+  type DriverPresence,
+  driverPresence,
+  withPresence,
+} from "./silent-driver.ts";
 import { type Adoption, type Author, idleForAdoption } from "../adopt.ts";
 import type { PickupArms } from "../pickup-arms.ts";
 import { noLedger, rearmRequest } from "./ledger-arming.ts";
 import { type Admit, type BaseHead, baseHeads, classed } from "./base-heads.ts";
 export type { Admit } from "./base-heads.ts";
-import { ended, passedBefore, type TickBound } from "./bounded.ts";
+import { ended, passedBefore, secondsLeft, type TickBound } from "./bounded.ts";
 import type { LabelConfig } from "../labels.ts";
 import { classifyRearm } from "../rearm-binding.ts";
 import type { Listing } from "../tick-comments.ts";
@@ -178,7 +184,7 @@ import {
 } from "./ledger-stop-evidence.ts";
 import { readFacts } from "./ledger-facts.ts";
 import { undecided } from "./ledger-undecided.ts";
-import { pushFailedStallClass } from "./push-failed-stall.ts";
+import { blockedPushStallClass } from "./blocked-push-stall.ts";
 import {
   conflictNote,
   probeEvidence,
@@ -426,8 +432,8 @@ function mechanicalStopClass(
       }
     : MECHANICAL_STOPS.get(exit);
   if (stop === undefined) return null;
-  const pushFailed = pushFailedStallClass(ledger, exit, forge);
-  if (pushFailed !== null) return pushFailed;
+  const blockedPush = blockedPushStallClass(ledger, exit, forge);
+  if (blockedPush !== null) return blockedPush;
   const head = forge.head;
   if (head === null || head === "")
     return {
@@ -736,7 +742,7 @@ interface Reading {
   baseHead: (branch: string | undefined) => Promise<BaseHead>;
   /** A pull request's comments as the tick listed them, shared with the other records read from them, or as the forge lists them now. */
   comments: (pr: number) => Promise<Listing>;
-  /** What this host shows of a silent ledger's driver. */
+  /** What this host shows of a running ledger's driver. */
   presence: (pr: number, ledger: Ledger) => Promise<DriverPresence>;
   /** The tick's bound, where it has one: no park thread is read once it has ended. */
   bound?: TickBound;
@@ -760,15 +766,24 @@ async function factsOf(
     : facts;
 }
 
-/** What a silent ledger's evidence adds: whether this host shows its driver gone, and what it showed. */
-async function presenceEvidence(
+/** What this host shows of a running ledger's driver that no person stopped; `null` for any other ledger. */
+async function runningPresence(
   pr: number,
   ledger: Ledger,
-  classified: Classified,
   r: Reading,
-): Promise<Evidence> {
-  if (classified.class !== "silent") return {};
-  const seen = await r.presence(pr, ledger);
+): Promise<DriverPresence | null> {
+  const d = ledger.driver;
+  return d.state === "running" && d.personStop === undefined
+    ? r.presence(pr, ledger)
+    : null;
+}
+
+/** What a silent ledger's evidence adds: whether this host shows its driver gone, and what it showed. */
+function presenceEvidence(
+  classified: Classified,
+  seen: DriverPresence | null,
+): Evidence {
+  if (classified.class !== "silent" || seen === null) return {};
   return { driverGone: seen.gone, driverCheck: seen.why };
 }
 
@@ -819,7 +834,8 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
       readFailed: true,
     };
   const ledger = snapshot.canonical.parsed.ledger;
-  const stop = rearmStopOf(ledger, snapshot.canonical.comment.id);
+  const presence = await r.admit(() => runningPresence(pr.number, ledger, r));
+  const stop = rearmStopOf(ledger, snapshot.canonical.comment.id, presence);
   const request = rearmRequest(pr, r, listing.value, stop);
   const park = await readPark(
     pr.number,
@@ -846,7 +862,10 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
   );
   const classified = classifyRearm(
     reviewer?.classified ??
-      classifyLedger(ledger, nowMs, windowMs, park, forge),
+      withPresence(
+        classifyLedger(ledger, nowMs, windowMs, park, forge),
+        presence,
+      ),
     request,
   );
   return {
@@ -865,7 +884,7 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
       ),
       ...reviewer?.evidence,
       ...request,
-      ...(await presenceEvidence(pr.number, ledger, classified, r)),
+      ...presenceEvidence(classified, presence),
       ...idleForAdoption(pr, r.adoption, r.login),
     },
     ...waitingOf(classified, park, pr.author?.login),
@@ -942,7 +961,7 @@ export async function readDrives(
             gone: false,
             why: passedBefore("this host looked for its driver's run"),
           })
-        : driverPresence(pr, ledger),
+        : driverPresence(pr, ledger, undefined, secondsLeft(bound)),
     comments: comments ?? ((pr) => listComments({ repo: slug, number: pr })),
     reviewerFailures: reviewer?.policy ?? reviewerFailurePolicy({}),
     ...(reviewer === undefined ? {} : { cwd: reviewer.cwd }),

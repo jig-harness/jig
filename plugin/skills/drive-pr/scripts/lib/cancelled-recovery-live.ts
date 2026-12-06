@@ -302,6 +302,7 @@ export async function recoverCancelledOnHead(
   required?: readonly string[],
   alreadyFenced = false,
   mayMutate?: () => Promise<boolean>,
+  onChecksRead?: (runs: readonly CheckRunLite[]) => void,
 ): Promise<LiveRecovery> {
   const listing: { cutShort: ListingCutShort | null } = { cutShort: null };
   const checks = await recoveryRead(
@@ -320,6 +321,7 @@ export async function recoverCancelledOnHead(
     return "listing-cut-short";
   }
   const jobs = checks.value;
+  onChecksRead?.(jobs);
   if (
     !jobs.some(
       (job) =>
