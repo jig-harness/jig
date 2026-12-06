@@ -224,14 +224,8 @@ export class HubWait {
         break;
       }
       this.lastCallAt = now;
-      const answer = await this.deps.watch(this.cursor, holdMs, timeoutMs);
+      const answer = await this.held(this.cursor, holdMs, timeoutMs, lastAt);
       if (!answer.ok) {
-        const retryAt = this.busyRetryAt(answer.failure);
-        if (retryAt !== null) {
-          // The cursor stands: ask again with it once the retry time passed.
-          await this.sleepUntil(Math.min(retryAt, lastAt));
-          continue;
-        }
         this.rest(answer.failure);
         return this.pollAfterRefusal(started, now, deadline);
       }
@@ -244,6 +238,25 @@ export class HubWait {
       }
     }
     return this.finish(started, deadline);
+  }
+
+  /**
+   * One held call. A busy hub's answer stands for a hold with nothing
+   * moved, taken once its retry time has passed (no later than `lastAt`),
+   * so the wait goes on with the cursor it holds.
+   */
+  private async held(
+    cursor: string | null,
+    holdMs: number,
+    timeoutMs: number,
+    lastAt: number,
+  ): Promise<Outcome<WatchAnswer>> {
+    const answer = await this.deps.watch(cursor, holdMs, timeoutMs);
+    if (answer.ok) return answer;
+    const retryAt = this.busyRetryAt(answer.failure);
+    if (retryAt === null || cursor === null) return answer;
+    await this.sleepUntil(Math.min(retryAt, lastAt));
+    return { ok: true, value: { cursor, moved: [] } };
   }
 
   /** Allow one interval after an ordinary failure, or wait out a rate limit. */

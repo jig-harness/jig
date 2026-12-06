@@ -457,6 +457,63 @@ export function hostChanges(options: ChangesOptions) {
     }
   }
 
+  /**
+   * Takes one of the host's held calls for `holder`, waiting out another
+   * writer's lock for at most `holdTakeMs`: null when taken, else the
+   * refusal to answer (the host's calls all held, or a lock that outlasted
+   * the wait).
+   */
+  async function takeHold(
+    context: UnitContext,
+    auth: Authorized,
+    partition: string,
+    holder: string,
+  ): Promise<Outcome<HubResponse | null>> {
+    // One slot is the host credential's alone: its scope call always fits.
+    const kind = auth.kind === "watch" ? "watch" : "host";
+    const taken = await whileBusy(
+      ports,
+      context,
+      holdTakeMs,
+      context.deadlineAt - ANSWER_MARGIN_MS,
+      () =>
+        ports.storage.run(context, partition, takeChangeHold, {
+          holder,
+          kind,
+          now: ports.clock.now(),
+          until: context.deadlineAt,
+          cap,
+          watchCap: cap - 1,
+        }),
+    );
+    if (!taken.ok)
+      return taken.failure.code === "busy"
+        ? ok(
+            codedResponse(
+              409,
+              CHANGES_BUSY_CODE,
+              "the hub could not take this call's hold: another writer held the database's write lock",
+              CHANGES_RETRY_MS,
+            ),
+          )
+        : taken;
+    if (taken.value.taken) return ok(null);
+    // The signed refusal names when the hub's next slot for this call
+    // frees, so the caller rests at least that long rather than to the
+    // transport's own fallback.
+    const freeAt = taken.value.freeAt;
+    return ok(
+      codedResponse(
+        429,
+        "too-many-held-calls",
+        kind === "watch"
+          ? `this host already holds ${cap} changes calls, or ${cap - 1} with its watch credential`
+          : `this host already holds ${cap} changes calls`,
+        freeAt === null ? undefined : Math.max(0, freeAt - ports.clock.now()),
+      ),
+    );
+  }
+
   return async (
     context: UnitContext,
     auth: Authorized,
@@ -504,50 +561,9 @@ export function hostChanges(options: ChangesOptions) {
       );
     const holder = crypto.randomUUID();
     const partition = hostPartition(auth.host);
-    // One slot is the host credential's alone: its scope call always fits.
-    const kind = auth.kind === "watch" ? "watch" : "host";
-    const taken = await whileBusy(
-      ports,
-      context,
-      holdTakeMs,
-      context.deadlineAt - ANSWER_MARGIN_MS,
-      () =>
-        ports.storage.run(context, partition, takeChangeHold, {
-          holder,
-          kind,
-          now: ports.clock.now(),
-          until: context.deadlineAt,
-          cap,
-          watchCap: cap - 1,
-        }),
-    );
-    if (!taken.ok)
-      return taken.failure.code === "busy"
-        ? ok(
-            codedResponse(
-              409,
-              CHANGES_BUSY_CODE,
-              "the hub could not take this call's hold: another writer held the database's write lock",
-              CHANGES_RETRY_MS,
-            ),
-          )
-        : taken;
-    if (!taken.value.taken) {
-      // The signed refusal names when the hub's next slot for this call
-      // frees, so the caller rests at least that long rather than to the
-      // transport's own fallback.
-      const freeAt = taken.value.freeAt;
-      return ok(
-        codedResponse(
-          429,
-          "too-many-held-calls",
-          kind === "watch"
-            ? `this host already holds ${cap} changes calls, or ${cap - 1} with its watch credential`
-            : `this host already holds ${cap} changes calls`,
-          freeAt === null ? undefined : Math.max(0, freeAt - ports.clock.now()),
-        ),
-      );
-    }
+    const refused = await takeHold(context, auth, partition, holder);
+    if (!refused.ok) return refused;
+    if (refused.value !== null) return ok(refused.value);
     try {
       if (opened.kind !== "open")
         return await fresh(
