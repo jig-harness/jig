@@ -1,9 +1,15 @@
 import { describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { closingReportOf } from "../../shared/closing-report.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
-import type { ReadRecord } from "../lib/launches.ts";
+import type { ApplyState } from "../lib/actions/launch.ts";
+import { releaseRedBaseReservations } from "../lib/actions/red-base-pending.ts";
+import { claimRecord, type ReadRecord, writeRecord } from "../lib/launches.ts";
 import { planTick } from "../lib/plan.ts";
 import { activeRedBase, settleRedBases } from "../lib/red-base.ts";
+import { emptyReport } from "../lib/tick-context.ts";
 import type { WantedItem } from "../lib/types.ts";
 import { SLUG } from "./fixtures.ts";
 import { planInput } from "./plan-input-fixtures.ts";
@@ -19,7 +25,7 @@ function failedPickup(n: number, base = BASE, check = CHECK, minutesAgo = n) {
   const item = `#${n}`;
   return {
     record: {
-      id: `run-${n}`,
+      id: minutesAgo === n ? `run-${n}` : `run-${n}-${minutesAgo}`,
       action: "pickup",
       repo: SLUG,
       item,
@@ -28,7 +34,10 @@ function failedPickup(n: number, base = BASE, check = CHECK, minutesAgo = n) {
       workspace: { id: item, path: `/work/${n}` },
       claimedItems: [item],
       ...(n === 1 ? { relaunchFailedPickup: true } : {}),
-    } as ReadRecord["record"],
+    } as ReadRecord["record"] & {
+      item: string;
+      workspace: { id: string; path: string };
+    },
     state: {
       kind: "ended",
       exit: { at: isoFromMs(NOW - minutesAgo * MINUTE), code: 0, signal: null },
@@ -62,13 +71,13 @@ function wanted(n: number, priority: number): WantedItem {
   };
 }
 
-function input(launches: ReadRecord[], baseHead = BASE) {
+function input(launches: ReturnType<typeof failedPickup>[], baseHead = BASE) {
   const original = planInput(NOW, {});
   return planInput(NOW, {
     baseHead,
     launches,
     claimed: launches.map(({ record }) => ({
-      key: record.item!,
+      key: record.item,
       title: "Task",
       state: "In progress",
     })),
@@ -78,10 +87,10 @@ function input(launches: ReadRecord[], baseHead = BASE) {
       ok: true,
       source: "fake",
       workspaces: launches.map(({ record }) => ({
-        ...record.workspace!,
+        ...record.workspace,
         branch: `task-${record.id}`,
         name: "task",
-        items: [record.item!],
+        items: [record.item],
         prs: [],
         agents: [],
         unread: null,
@@ -205,6 +214,14 @@ it("checks gate-failure reports before keeping their evidence", () => {
     value: { gate_failure: { base: BASE, check: CHECK } },
   });
   expect(
+    closingReportOf(
+      JSON.stringify({
+        ...report,
+        gate_failure: { ...report.gate_failure, output: "raw output" },
+      }),
+    ).ok,
+  ).toBe(false);
+  expect(
     closingReportOf(JSON.stringify({ ...report, cause: "tool-failed" })).ok,
   ).toBe(false);
   expect(
@@ -220,7 +237,7 @@ it("checks gate-failure reports before keeping their evidence", () => {
 it("keeps a pause after launch collection and clears it on a confirmed new head", () => {
   const entries = new Map<string, unknown>();
   const store = {
-    get: <T>(key: string) => (entries.get(key) ?? null) as T | null,
+    read: <T>(key: string) => (entries.get(key) ?? null) as T | null,
     set: (key: string, value: unknown) => void entries.set(key, value),
   };
   const section = input([]).section;
@@ -243,3 +260,61 @@ it("keeps a pause after launch collection and clears it on a confirmed new head"
     activeRedBase(unread.clusters, unread.head, undefined),
   ).toBeUndefined();
 });
+
+it.each([false, true])(
+  "releases paused pickup capacity unless its wrapper claimed the reservation (%s)",
+  (claimed) => {
+    const root = mkdtempSync(join(tmpdir(), "jig-red-base-"));
+    try {
+      const record = {
+        ...failedPickup(4).record,
+        id: "20261118T075900Z-dadadada",
+        version: 1,
+        vendor: "claude",
+        account: "test",
+        configDir: "/example/config",
+        replaces: null,
+        attempts: [],
+      } as const;
+      writeRecord({ ...record, attempts: [] }, root);
+      const process = {
+        pid: 123,
+        start: "fixture",
+        hostId: "fixture",
+        host: "fixture",
+        bootId: "fixture",
+        claimedAt: isoFromMs(NOW),
+      };
+      if (claimed) expect(claimRecord(record.id, process, root)).toBe(true);
+      const state = {
+        root,
+        records: [{ record, state: { kind: "pending" }, result: null }],
+        table: [
+          {
+            held: 1,
+            account: {
+              name: record.account,
+              vendor: record.vendor,
+              configDir: record.configDir,
+              maxPerAccount: 1,
+            },
+          },
+        ],
+      } as unknown as ApplyState;
+      const report = {
+        ...emptyReport("/example/repo", ""),
+        redBase: "the repository base is red",
+      };
+      releaseRedBaseReservations(state, SLUG, report, input([]).section, [
+        wanted(4, 2),
+        wanted(8, 1),
+      ]);
+      expect(state.table[0]?.held).toBe(claimed ? 1 : 0);
+      expect(state.records).toHaveLength(claimed ? 1 : 0);
+      expect(report.launches).toHaveLength(claimed ? 0 : 1);
+      expect(claimRecord(record.id, process, root)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

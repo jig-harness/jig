@@ -431,6 +431,7 @@ async function retryPending(
       workspace: record.workspace,
     });
     let blocked =
+      report.redBase ??
       ctx.serialUndecided ??
       (await changed(state, repo, ctx, item, relaunch, record.id)) ??
       (await accountBlock(state, record));

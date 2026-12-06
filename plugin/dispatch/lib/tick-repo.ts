@@ -170,31 +170,37 @@ async function observePickupBase(
   bound: ReturnType<typeof tickBound>,
 ): Promise<void> {
   const { opened } = observation;
+  const { repo, section, values } = opened;
+  if (!opened.stages.has("pickup")) return;
   if (
-    opened.stages.has("pickup") &&
-    (redBases(opened.repo.slug, allRecords(context), opened.section).length >
-      0 ||
-      (keptRedBases(opened.repo.slug)?.clusters.length ?? 0) > 0)
-  ) {
-    const { repo, values } = opened;
-    const configured = (
-      values.repository as { base_branch?: unknown } | undefined
-    )?.base_branch;
-    const branch =
-      typeof configured === "string" ? configured : repo.defaultBranch;
-    if (branch === repo.defaultBranch && repo.defaultHead !== undefined)
-      observation.pickupBaseHead = repo.defaultHead;
-    else {
-      const head = await timer.time("forge", () =>
-        baseHeads(
-          repo.slug,
-          (read) => context.reads.pool.run(read),
-          bound,
-        )(branch),
-      );
-      if ("oid" in head) observation.pickupBaseHead = head.oid;
-    }
+    redBases(repo.slug, allRecords(context), section).length === 0 &&
+    (keptRedBases(repo.slug)?.clusters.length ?? 0) === 0
+  )
+    return;
+  const configured = (
+    values.repository as { base_branch?: unknown } | undefined
+  )?.base_branch;
+  const branch =
+    typeof configured === "string" ? configured : repo.defaultBranch;
+  if (branch === repo.defaultBranch && repo.defaultHead !== undefined) {
+    observation.pickupBaseHead = repo.defaultHead;
+    return;
   }
+  const readHead =
+    context.reads.baseHead?.(repo.slug) ??
+    baseHeads(repo.slug, (read) => context.reads.pool.run(read), bound);
+  const head = await timer.time("forge", () => readHead(branch));
+  if ("oid" in head) {
+    observation.pickupBaseHead = head.oid;
+    return;
+  }
+  opened.report.unplaced.push({
+    target: "base branch",
+    record: "forge",
+    reason: `the head of ${branch} could not be checked for red-base recovery: ${head.unreadable}`,
+    readFailed: true,
+    ...(head.failure === undefined ? {} : { failure: head.failure }),
+  });
 }
 
 /** Derive one repository's work after the tick has gathered its tracker scopes. */

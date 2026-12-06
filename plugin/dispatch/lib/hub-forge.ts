@@ -637,6 +637,7 @@ export async function hubForgeReads(
     comments: reads.comments,
     login: reads.login,
     pool: reads.pool,
+    baseHead: reads.baseHead,
     ...(reads.bound === undefined ? {} : { bound: reads.bound }),
     ...(merges?.ok === true ? mergeReads(merges.value, slug, reads) : {}),
   });

@@ -276,6 +276,7 @@ export function checkClosingReport(value: unknown): string[] {
     oneOf(c, value.cause, "$.cause", REPORT_CAUSES);
   checkRetrySafe(c, value);
   if (Object.hasOwn(value, "gate_failure")) {
+    c.object(value.gate_failure, "$.gate_failure", ["base", "check"], []);
     if (!isGateFailure(value.gate_failure)) {
       c.fail(
         "$.gate_failure",

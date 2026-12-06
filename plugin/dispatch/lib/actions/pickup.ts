@@ -547,7 +547,7 @@ async function freshBlock(
 ): Promise<string | ReplayBlock | null> {
   if (typeof fresh === "string") return fresh;
   return (
-    heldForPriority(ctx, fresh, record.item as string, record.blockingFor) ??
+    pickupAdmission(ctx, fresh, record.item as string, record.blockingFor) ??
     (await competing(state, repo, ctx, record)) ??
     (await accountBlock(state, record))
   );
@@ -583,13 +583,6 @@ async function retryPending(
             ctx.servedPolicy,
             record.blockingFor,
           );
-    if (
-      report.redBase !== undefined &&
-      (record.batchItems !== undefined ||
-        typeof fresh === "string" ||
-        !expeditedPickup(ctx.section, fresh.priority))
-    )
-      continue;
     const batchBlock = await pendingBatchBlock(state, repo, ctx, record);
     const blocked =
       ctx.serialUndecided ??
@@ -759,7 +752,7 @@ export async function pendingBatchBlock(
     const unranked =
       typeof check === "string"
         ? null
-        : heldForPriority(ctx, check, member.key, undefined);
+        : pickupAdmission(ctx, check, member.key, undefined);
     batchBlock =
       typeof check === "string"
         ? `${member.key}: ${check}`

@@ -14,6 +14,8 @@ import type { FailureClass, QuotaHold } from "../../shared/outbound/failure.ts";
 import type { BoardRead } from "./board.ts";
 import type { SerialReport } from "./contention.ts";
 import type { LabelConfig } from "./labels.ts";
+import type { PickupClass } from "./pickup-types.ts";
+export type { PickupClass } from "./pickup-types.ts";
 import type { StandingAnswer } from "./routine-questions.ts";
 
 /** The records a tick reads, by who owns them. */
@@ -189,23 +191,6 @@ export interface WantedItem {
 /** How a drive ledger reads, per the design's ledger-to-class table; the state label projection reads it too. */
 export type { LedgerClass } from "../../shared/pr-labels/projection.ts";
 import type { LedgerClass } from "../../shared/pr-labels/projection.ts";
-
-/** How a pickup that needs nothing reads: the repository's start rules refused its claim, its claimed item is idle but not yet stalled, or a served person started the item themselves. */
-export type PickupClass =
-  | "pickup-ended"
-  | "pickup-refused"
-  | "claimed-idle"
-  | "claimed-unread"
-  | "claimed"
-  | "claimed-by-person"
-  | "claimed-pr-open"
-  /** A claimed item with no running session that an open pull request's drive carries, in whatever state it is (`carried-pr.ts`). */
-  | "claimed-carried"
-  /** A claimed item with no running session that a merged pull request links: its follow-up settles it (`carried-pr.ts`). */
-  | "claimed-merged"
-  /** Under the host's `priorities.enforce`: a pickup whose priority lane is out of rotation (`priorities-order.ts`). */
-  | "lane-paused"
-  | "red-base";
 
 /** How a merged pull request whose follow-up needs nothing reads: done, or held by a run a person started. */
 export type FollowupClass = "followup-done" | "followup-held";

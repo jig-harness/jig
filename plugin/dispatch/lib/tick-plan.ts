@@ -380,6 +380,9 @@ function planRepo(
     ...input,
     ...(redBase.head === undefined ? {} : { baseHead: redBase.head }),
     redBaseClusters: redBase.clusters,
+    ...(redBase.problem === undefined
+      ? {}
+      : { redBaseProblem: redBase.problem }),
     outcomes: readOutcomes(repo),
     releases: reconcileReleases(
       readReleases(

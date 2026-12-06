@@ -524,7 +524,7 @@ function redBaseSettings(
     60 * 60_000,
   );
   if (!redBaseWindow.ok) return redBaseWindow;
-  const resumeAt = section.red_base_resume_at;
+  const resumeAt = section.red_base_resume_at ?? undefined;
   if (
     resumeAt !== undefined &&
     (typeof resumeAt !== "string" || !/^[0-9a-f]{40}$/.test(resumeAt))

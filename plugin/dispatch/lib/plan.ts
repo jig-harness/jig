@@ -103,6 +103,7 @@ export interface PlanInput {
   slug: string;
   baseHead?: string;
   redBaseClusters?: import("./red-base.ts").RedBase[];
+  redBaseProblem?: string;
   /** The board read: the converged pull requests it placed, notified as they enter Ready to merge. */
   board?: BoardRead;
   section: DispatchSection;

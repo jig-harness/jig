@@ -3,6 +3,7 @@ import {
   isGateFailure,
   type GateFailure,
 } from "../../shared/closing-report.ts";
+import { attempt } from "../../shared/outcome.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { parseMs } from "../../shared/time.ts";
 import type { ReadRecord } from "./launches.ts";
@@ -20,6 +21,7 @@ interface FailureRun {
 interface RedBaseReading {
   head?: string;
   clusters: RedBase[];
+  problem?: string;
 }
 
 export interface RedBase extends GateFailure {
@@ -61,9 +63,13 @@ function clusteredRuns(
   let start = 0;
   for (const run of runs) {
     counts.set(run.item, (counts.get(run.item) ?? 0) + 1);
-    while (run.at - runs[start]!.at > window) {
-      const { item } = runs[start++]!;
-      const count = counts.get(item)! - 1;
+    for (
+      let oldest = runs[start];
+      oldest !== undefined && run.at - oldest.at > window;
+      oldest = runs[++start]
+    ) {
+      const { item } = oldest;
+      const count = (counts.get(item) ?? 0) - 1;
       if (count === 0) counts.delete(item);
       else counts.set(item, count);
     }
@@ -124,16 +130,36 @@ export function activeRedBase(
         group.base !== acknowledged &&
         (head === undefined || group.base === head),
     )
-    .sort((a, b) => b.runs[0]!.at - a.runs[0]!.at)[0];
+    .sort((a, b) => (b.runs[0]?.at ?? 0) - (a.runs[0]?.at ?? 0))[0];
 }
 
-export function redBaseNeed(slug: string, group: RedBase): Action {
+export function redBaseNeed(
+  slug: string,
+  group: RedBase | undefined,
+  problem?: string,
+): Action {
+  if (group === undefined) {
+    const reason = `pickups paused while red-base state cannot be verified: ${problem}`;
+    return {
+      stage: "notify",
+      target: "base branch",
+      record: "runtime",
+      cause: "red-base",
+      reason,
+      evidence: { stage: "pickup" },
+      notice: pickupNotice(slug, "red base unreadable", reason),
+    };
+  }
   const { base, check } = group;
   const runs = group.runs
     .slice(0, 10)
     .map((run) => run.id)
     .join(", ");
-  const reason = `pickups paused on red base ${base}: ${check} failed in pickup runs ${runs}`;
+  const failure =
+    problem === undefined
+      ? ""
+      : `. The last saved reading is unavailable: ${problem}`;
+  const reason = `pickups paused on red base ${base}: ${check} failed in pickup runs ${runs}${failure}`;
   return {
     stage: "notify",
     target: "base branch",
@@ -171,24 +197,40 @@ function isRun(value: unknown): value is FailureRun {
   );
 }
 
-type RedBaseStore = Pick<typeof pickupReads, "get" | "set">;
+type RedBaseStore = Pick<typeof pickupReads, "read" | "set">;
+
+function isCluster(value: unknown): value is RedBase {
+  return (
+    isRecord(value) &&
+    isGateFailure(value) &&
+    Array.isArray(value.runs) &&
+    value.runs.length > 0 &&
+    value.runs.every(isRun)
+  );
+}
 
 export function keptRedBases(
   slug: string,
   store: RedBaseStore = pickupReads,
 ): RedBaseReading | null {
-  const value = store.get<RedBaseReading>(readingKey(slug));
-  if (!isRecord(value) || !Array.isArray(value.clusters)) return null;
-  const clusters = value.clusters.filter(
-    (group: RedBase) =>
-      isGateFailure(group) &&
-      Array.isArray(group.runs) &&
-      group.runs.length > 0 &&
-      group.runs.every(isRun),
+  const read = attempt("unreadable", "the red-base reading", () =>
+    store.read<unknown>(readingKey(slug)),
   );
+  if (!read.ok) return { clusters: [], problem: read.failure.reason };
+  const value = read.value;
+  if (value === null) return null;
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.clusters) ||
+    !value.clusters.every(isCluster)
+  )
+    return {
+      clusters: [],
+      problem: "the stored red-base reading is malformed",
+    };
   return typeof value.head === "string"
-    ? { head: value.head, clusters }
-    : { clusters };
+    ? { head: value.head, clusters: value.clusters }
+    : { clusters: value.clusters };
 }
 
 /** Keep an established pause through launch-record collection and failed head reads. */
@@ -202,7 +244,9 @@ export function settleRedBases(
 ): RedBaseReading {
   const kept = keptRedBases(slug, store);
   const groups = redBases(slug, launches, section, kept?.clusters);
-  if (groups.length === 0 && kept === null) return { clusters: [] };
+  if (kept?.problem !== undefined)
+    return { clusters: groups, problem: kept.problem };
+  if (groups.length === 0) return kept ?? { clusters: [] };
   const known = new Set(kept?.clusters.map((group) => group.base));
   const newlySuspect = groups.some((group) => !known.has(group.base));
   const head = observedHead ?? (newlySuspect ? undefined : kept?.head);

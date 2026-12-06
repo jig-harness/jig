@@ -911,6 +911,7 @@ export async function readDrives(
     admit?: Admit;
     bound?: TickBound | undefined;
     pickupArms?: PickupArms | undefined;
+    baseHead?: Reading["baseHead"] | undefined;
     reviewer?: { policy?: ReviewerFailurePolicy; cwd: string } | undefined;
   } = {},
 ): Promise<DrivenPr[]> {
@@ -929,7 +930,7 @@ export async function readDrives(
     labels,
     adoption,
     ...(pickupArms === undefined ? {} : { pickupArms }),
-    baseHead: baseHeads(slug, admit, bound),
+    baseHead: options.baseHead ?? baseHeads(slug, admit, bound),
     presence: (pr, ledger) =>
       ended(bound)
         ? Promise.resolve({
