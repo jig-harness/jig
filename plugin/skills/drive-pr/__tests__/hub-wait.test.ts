@@ -365,6 +365,15 @@ describe("a drive's wait on the hub's change feed", () => {
     expect(probe.notes.join("\n")).not.toContain("polling as without a hub");
   });
 
+  test("a busy first cursor request is retried by its retry time, not a full interval later", async () => {
+    const probe = fixture([busy(), minted]);
+    await probe.hub.mark();
+    const busyAt = probe.calls[0]?.at ?? Number.NaN;
+    expect(await probe.wait(1800 * second)).toBe(true);
+    // The cursor is asked again at the retry time, not an interval later.
+    expect(probe.calls[1]?.at).toBe(busyAt + 5 + second);
+  });
+
   test("a hub busy for several answers in a row is rested from as from a failure", async () => {
     const answers = Array.from({ length: BUSY_IN_ROW }, () => busy());
     const probe = fixture([minted, ...answers]);

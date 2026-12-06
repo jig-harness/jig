@@ -96,6 +96,7 @@ export interface HubWaitDependencies extends Clock {
 export class HubWait {
   private cursor: string | null = null;
   private restUntil = 0;
+  private busyRetry = false;
   private retryUntil = 0;
   private moved: readonly ChangeKind[] | null = null;
   private lastCallAt = Number.NEGATIVE_INFINITY;
@@ -146,6 +147,7 @@ export class HubWait {
     }
     const retryAt = this.busyRetryAt(answer.failure);
     // A busy hub takes the cursor at the next evaluation, after its retry time.
+    this.busyRetry = retryAt !== null;
     if (retryAt === null) this.rest(answer.failure);
     else this.restUntil = retryAt;
   }
@@ -181,6 +183,21 @@ export class HubWait {
     return true;
   }
 
+  /**
+   * A busy hub's retry is a short rest: take the cursor at its time, and wait
+   * on the feed with it, rather than polling a full interval later.
+   */
+  private async takeCursorAfterBusy(
+    started: number,
+    margin: number,
+    deadline: number,
+  ): Promise<void> {
+    if (this.cursor !== null || !this.busyRetry) return;
+    if (started >= this.restUntil || this.restUntil >= margin) return;
+    await this.sleepUntil(this.restUntil);
+    await this.mark(deadline);
+  }
+
   /** Wait as `StatusPollPacing.wait` does, on the feed where it can; true when the caller polls now. */
   async wait(
     signal: string,
@@ -195,7 +212,9 @@ export class HubWait {
       if (started < deadline) await this.deps.sleep(deadline - started);
       return false;
     }
-    if (this.cursor === null || started < this.restUntil)
+    await this.takeCursorAfterBusy(started, margin, deadline);
+    const waitStart = this.deps.now();
+    if (this.cursor === null || waitStart < this.restUntil)
       return this.pacing.wait(signal, deadline, undefined, maximumMs);
     const ceiling = Math.max(this.baseMs, maximumMs ?? this.ceilingMs);
     const ceilingAt = started + ceiling;
@@ -339,6 +358,7 @@ export class HubWait {
     const now = this.deps.now();
     const outbound = outboundOf(failure);
     this.cursor = null;
+    this.busyRetry = false;
     const retryAt = outbound?.until ?? now + (outbound?.retryAfterMs ?? 0);
     this.retryUntil = outbound?.code === "rate-limited" ? retryAt : 0;
     this.restUntil = Math.max(now + HUB_RETRY_MS, retryAt);

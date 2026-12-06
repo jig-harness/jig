@@ -160,6 +160,17 @@ function explainOf(statement: PreparedStatement) {
 }
 
 /** The storage port over `db`, and the inspection the contract suite reads. */
+/** Whether an error in the cause chain is the database's own: a SQLite error, or one whose message names the database. */
+function namesDatabase(thrown: unknown): boolean {
+  let link: unknown = thrown;
+  for (let depth = 0; depth <= 4 && link instanceof Error; depth++) {
+    if (link.name === "SQLiteError" || /database|sqlite/i.test(link.message))
+      return true;
+    link = link.cause;
+  }
+  return false;
+}
+
 export function createStorage(
   db: HubDatabase,
   { classify }: StorageOptions,
@@ -245,7 +256,13 @@ export function createStorage(
     },
   };
 
+  /**
+   * Classifies a throw from a job step. Unlike the operations above, a
+   * step's code is not all database use, so a throw counts only when it is
+   * attributable to the database: a SQLite error, or an error naming it.
+   */
   const thrownClass = (thrown: unknown) => {
+    if (!namesDatabase(thrown)) return null;
     const kind = classify(thrown);
     return kind === "busy" || kind === "unavailable" ? kind : null;
   };

@@ -122,8 +122,17 @@ async function whileBusy<T>(
     if (waited + pause > budgetMs || at > latestAt || context.signal.aborted)
       return written;
     // No partition: the wait is only a pause, which ends at `at`.
-    await ports.changes.wait(context, [], at);
-    waited += pause;
+    // A wake may come early, so the pause is kept until `at` has passed.
+    const began = ports.clock.now();
+    let end: WaitEnd;
+    do {
+      end = await ports.changes.wait(context, [], at);
+    } while (
+      end === "moved" &&
+      ports.clock.now() < at &&
+      !context.signal.aborted
+    );
+    waited += Math.max(pause, ports.clock.now() - began);
     pause = Math.min(pause * 2, HOLD_PAUSE_MAX_MS);
   }
 }
