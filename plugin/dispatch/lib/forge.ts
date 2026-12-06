@@ -56,7 +56,8 @@ import {
 } from "../../shared/outbound/failure.ts";
 import { ghRunFailure } from "../../shared/outbound/github.ts";
 import type { MergedPr, RepoTarget } from "./types.ts";
-import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
+import { mergedRange, mergedWithin } from "./merged-range.ts";
+import { currentMs, parseMs } from "../../shared/time.ts";
 import {
   ended,
   passedRead,
@@ -652,16 +653,9 @@ export async function mergedSince(
   read = NO_LABELS,
   until?: string,
 ): Promise<Outcome<MergedPr[], "unreadable">> {
-  // The UTC day (`YYYY-MM-DD`) `days` days from the moment `at`.
-  const dayOf = (at: string, days: number): string =>
-    isoFromMs(parseMs(at) + days * 86_400_000).slice(0, 10);
-  const range =
-    until === undefined
-      ? `>=${since.slice(0, 10)}`
-      : `${dayOf(since, -1)}..${dayOf(until, 1)}`;
   const listing = await listPrs(
     slug,
-    ["merged", "--search", `merged:${range}`],
+    ["merged", "--search", `merged:${mergedRange(since, until)}`],
     read,
   );
   if (!listing.ok) return listing;
@@ -671,10 +665,8 @@ export async function mergedSince(
       return unreadable(
         `merged pull request #${p.number} has no valid merge time`,
       );
-  const end = until === undefined ? Number.POSITIVE_INFINITY : parseMs(until);
   const merged = listed
-    .filter((p) => parseMs(p.mergedAt as string) >= parseMs(since))
-    .filter((p) => parseMs(p.mergedAt as string) < end)
+    .filter((p) => mergedWithin(p.mergedAt as string, since, until))
     .map((p) => ({
       number: p.number,
       url: p.url,
