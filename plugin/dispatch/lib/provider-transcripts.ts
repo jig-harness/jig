@@ -305,6 +305,20 @@ export type SessionRemovalRun = (
   timeoutMs: number,
 ) => boolean;
 
+/** The marker file that keeps the idle sweep off an account while its launch's removal commands run. */
+const REMOVING_MARKER = ".jig-removing-sessions";
+
+/** Whether `configDir` holds a removal marker younger than the longest removal can take. */
+function removing(configDir: string): boolean {
+  try {
+    const age =
+      currentMs() - statSync(join(configDir, REMOVING_MARKER)).mtimeMs;
+    return age < 2 * REMOVALS_TIMEOUT_MS;
+  } catch {
+    return false;
+  }
+}
+
 /** The longest one session's removal command may take. */
 const REMOVAL_TIMEOUT_MS = 15_000;
 /** The longest a launch's removal commands may take together. */
@@ -341,8 +355,21 @@ function spawnRemoval(
   cwd: string,
   timeoutMs: number,
 ): boolean {
-  const [program, ...args] = argv;
-  if (program === undefined) return false;
+  const [name, ...rest] = argv;
+  if (name === undefined) return false;
+  // A bare program name is resolved on the removal environment's own PATH: on Windows
+  // `spawnSync` cannot run npm's `.cmd` shim directly, so that shim runs through `cmd`
+  // with arguments limited to plain words, never a shell-interpreted string.
+  const found = Bun.which(name, { PATH: env.PATH ?? env.Path ?? "" }) ?? name;
+  const shim = process.platform === "win32" && /\.(cmd|bat)$/i.test(found);
+  if (shim && !rest.every((arg) => /^[\w.:@-]+$/.test(arg))) {
+    console.error(
+      `jig dispatch run: ${name} did not remove the session: an argument is not a plain word`,
+    );
+    return false;
+  }
+  const program = shim ? (process.env.ComSpec ?? "cmd.exe") : found;
+  const args = shim ? ["/d", "/s", "/c", found, ...rest] : rest;
   const ran = spawnSync(program, args, {
     cwd,
     env,
@@ -373,7 +400,7 @@ function removeStoredSessions(
     const value = process.env[name];
     if (value !== undefined) host[name] = value;
   }
-  const env = withAccountDirectory(host, harness, configDir, process.env);
+  const env = withAccountDirectory(host, harness, configDir, { ...host });
   const deadline = currentMs() + REMOVALS_TIMEOUT_MS;
   let removed = 0;
   const pending = [...new Set(ids)].filter((id) => removal(id) !== null);
@@ -422,10 +449,15 @@ export function removeLaunchTranscripts(
   } catch (error) {
     swallow(error, "a provider launch's transcripts were not all removed");
   }
+  const marker = join(record.configDir, REMOVING_MARKER);
   try {
+    mkdirSync(record.configDir, { recursive: true });
+    writeFileSync(marker, String(currentMs()));
     removed += removeStoredSessions(record.configDir, harness, ids, run);
   } catch (error) {
     swallow(error, "a provider launch's stored sessions were not all removed");
+  } finally {
+    rmSync(marker, { force: true });
   }
   return removed;
 }
@@ -455,6 +487,7 @@ export async function sweepProviderTranscripts(
       if (
         harness === null ||
         busy.has(account.configDir) ||
+        removing(account.configDir) ||
         !owned(account.configDir)
       )
         continue;
