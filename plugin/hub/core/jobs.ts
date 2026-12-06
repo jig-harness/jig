@@ -30,6 +30,7 @@ import { Defect, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import {
   finishJob,
   type JsonValue,
+  readJob,
   saveJobProgress,
   takeJobLease,
 } from "./operations.ts";
@@ -55,6 +56,19 @@ export interface JobSpec {
   readonly holder?: string;
   /** The caller's signal, when it can stop the run early. */
   readonly stop?: AbortSignal;
+}
+
+/** Reads the stored checkpoint before deciding whether a recurring job is due. */
+export async function readJobProgress<Progress extends JsonValue>(
+  ports: Pick<HubPorts, "storage">,
+  context: UnitContext,
+  partition: string,
+  job: string,
+): Promise<Outcome<Progress | null, StorageFailureCode>> {
+  const held = await ports.storage.run(context, partition, readJob, { job });
+  return held.ok
+    ? ok((held.value?.progress as Progress | null | undefined) ?? null)
+    : held;
 }
 
 /** What one step answers: the progress to store, and whether the job is done. */
