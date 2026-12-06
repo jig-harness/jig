@@ -124,6 +124,8 @@ export interface EndedRow extends ReportFields {
   url?: string;
   /** For a run that left no report: the path of its transcript's copy on the host, until the copy is removed (`transcript-copy.ts`). */
   transcript?: string;
+  /** The OpenCode diagnostic's path on the host while it is retained. */
+  diagnostic?: string;
 }
 
 /** One cause the tick observed. */

@@ -292,6 +292,13 @@
       "The end of a run's vendor transcript, at most 2 MiB with credentials redacted, kept for a pickup's or a follow-up's run that left no closing report, and what was copied or why nothing was. The steward reads its excerpt to record the run's cause, and a person reads it from the path the run's outcome row names. It is removed seven days after the steward's cause is applied, and at the latest after the machine file's receipts_days."
     ],
     [
+      "dispatch-opencode-diagnostic",
+      "dispatch/lib/opencode-diagnostic.ts",
+      "~/.local/state/jig/dispatch/runs/<record>/opencode-diagnostic.json",
+      1,
+      "A bounded, redacted OpenCode launch summary, written before the account's raw session stores can be swept. It names the first session the launch printed and sums usage over the launch's finished steps. The operator reads its path in the dispatch log, and the steward can use it when the run left no report. It expires with the run's retained evidence."
+    ],
+    [
       "dispatch-conflict-rates",
       "dispatch/lib/conflict-rates.ts",
       "~/.local/state/jig/dispatch/conflict-rates/<owner>%2F<name>.json, .cohort.json, .refresh.json, <16 hex>.lock",

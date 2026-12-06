@@ -14,6 +14,7 @@
  * | Class | What it means | Retried inside the call | A person is told |
  * | --- | --- | --- | --- |
  * | `rate-limited` | the system refused the credential, or the budget record says the caller's share is spent; `until` says when it clears | no | never for the wait itself |
+ * | `local-contention` | the local budget lock prevented admission and the request never left | admission only, within a short deadline | no |
  * | `unreachable` | no answer: the name did not resolve, the connection failed, or the deadline passed with nothing received | a read, once | after the failure ledger's count in a row |
  * | `too-costly` | the system ran out of time on the request, or priced it above what one request may cost | a paged read, at half the page | when the smallest request fails |
  * | `server-fault` | the system answered at once with a 5xx status | a read, once | after the failure ledger's count in a row |
@@ -29,6 +30,7 @@ import { currentMs, parseHttpDateMs } from "../time.ts";
 
 export const FAILURE_CLASSES = [
   "rate-limited",
+  "local-contention",
   "unreachable",
   "too-costly",
   "server-fault",
@@ -75,6 +77,11 @@ export interface FailurePolicy {
 /** Each class's one policy. */
 export const POLICIES: Readonly<Record<FailureClass, FailurePolicy>> = {
   "rate-limited": { retried: "never", clearsByWaiting: true, told: "never" },
+  "local-contention": {
+    retried: "never",
+    clearsByWaiting: true,
+    told: "never",
+  },
   unreachable: {
     retried: "read-once",
     clearsByWaiting: true,
@@ -108,6 +115,7 @@ export const EXIT_OF_CLASS: Readonly<Record<FailureClass, number>> = {
   unauthorized: 9,
   "not-found": 10,
   invalid: 11,
+  "local-contention": 12,
 };
 
 /** Whether `code` names a failure class. */

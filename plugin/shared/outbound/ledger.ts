@@ -4,7 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import { launchOf } from "../launched-session.ts";
-import { swallow } from "../errors.ts";
+import { errnoCode, swallow } from "../errors.ts";
 import { inTransaction, openDatabase, openReadOnly } from "../records/db.ts";
 import { currentMs } from "../time.ts";
 import { budgetPath, parseRecord, type BudgetRecord } from "./budget.ts";
@@ -20,6 +20,8 @@ const LEDGER_RETENTION_MS = 7 * 24 * 3_600_000;
  */
 export const UNATTRIBUTED = "(unattributed)";
 const HOUR = 3_600_000;
+const CONTENTION_RECORD_WAIT_MS = 1_000;
+const CONTENTION_RECORD_RETRY_MS = 50;
 export interface CallRecord {
   system: string;
   credential: string;
@@ -212,8 +214,34 @@ function writeRepository(
 }
 /** Record one actual attempt (or a local refusal with zero requests), retaining no payload or secret. */
 export function recordCall(input: CallRecord): void {
+  const until =
+    input.failure === "local-contention"
+      ? performance.now() + CONTENTION_RECORD_WAIT_MS
+      : 0;
+  writeCall(input, until);
+}
+
+/** The records database's default wait for another writer. */
+const SHARED_BUSY_MS = 10_000;
+
+function writeCall(input: CallRecord, retryUntil: number): void {
   const operation = context.getStore()?.operation;
   if (operation !== undefined) input = { ...input, operation };
+  const at = input.at ?? currentMs();
+  // Local admission and accounting share the same lock. Retry accounting off
+  // the request path while keeping the original attempt's timestamp.
+  const retryBusy = (error: unknown): boolean => {
+    if (
+      performance.now() + CONTENTION_RECORD_RETRY_MS >= retryUntil ||
+      !/^SQLITE_(BUSY|LOCKED)(_|$)/.test(errnoCode(error) ?? "")
+    )
+      return false;
+    setTimeout(
+      () => writeCall({ ...input, at }, retryUntil),
+      CONTENTION_RECORD_RETRY_MS,
+    );
+    return true;
+  };
   try {
     const caller = input.caller ?? currentCaller();
     const writer = context.getStore()?.writer;
@@ -228,81 +256,89 @@ export function recordCall(input: CallRecord): void {
       busyMs: 0,
     });
     if (!opened.ok) {
-      swallow(opened.failure, "the outbound cost ledger");
+      if (!retryBusy(opened.failure.cause))
+        swallow(opened.failure, "the outbound cost ledger");
       return;
     }
-    const db = opened.value;
-    const at = input.at ?? currentMs();
-    const hour = Math.floor(at / HOUR) * HOUR;
-    const unit = input.unit ?? "requests";
-    const requests = positive(input.requests, 1);
-    const cost = input.cost == null ? 0 : positive(input.cost);
-    const unknown =
-      (input.unknownCost === true || input.cost == null) && requests > 0
-        ? 1
-        : 0;
-    const estimated = input.estimated ? 1 : 0;
-    const duration = positive(input.durationMs);
-    const keys = [
-      hour,
-      input.system,
-      input.credential,
-      input.operation,
-      caller,
-      unit,
-    ];
-    // Accounting is best effort: a busy ledger must never extend an outbound
-    // call beyond its own deadline. Restore the connection's normal policy
-    // after this one nonblocking write for its other users.
-    db.run("PRAGMA busy_timeout = 0");
+    // The connection is shared with the budget's own store: opening with no
+    // wait must not leave that store's writes without their usual timeout.
     try {
-      inTransaction(db, () => {
-        db.query("DELETE FROM outbound_cost WHERE hour < ?").run(
-          Math.ceil((at - LEDGER_RETENTION_MS) / HOUR) * HOUR,
-        );
-        const prior = db
-          .query(
-            "SELECT * FROM outbound_cost WHERE hour=? AND system=? AND credential=? AND operation=? AND caller=? AND unit=?",
-          )
-          .get(...keys) as RawRow | null;
-        const failures: Partial<Record<FailureClass, number>> = prior
-          ? JSON.parse(prior.failures)
-          : {};
-        if (input.failure)
-          failures[input.failure] = (failures[input.failure] ?? 0) + 1;
-        db.query(
-          "INSERT OR REPLACE INTO outbound_cost VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-        ).run(
-          ...keys,
-          (prior?.requests ?? 0) + requests,
-          (prior?.cost ?? 0) + cost,
-          (prior?.unknown_cost ?? 0) + unknown,
-          (prior?.estimated ?? 0) + estimated,
-          (prior?.duration_ms ?? 0) + duration,
-          JSON.stringify(failures),
-        );
-        const cutoff = Math.ceil((at - LEDGER_RETENTION_MS) / HOUR) * HOUR;
-        writeQuota(db, keys, input, cutoff);
-        writeNotModified(db, keys, input, cutoff);
-        writeRepository(
-          db,
-          keys,
-          input,
-          {
-            requests,
-            cost,
-            unknownCost: unknown,
-            notModified: positive(input.notModified),
-          },
-          cutoff,
-        );
-      });
+      storeCall(opened.value, input, caller, at);
     } finally {
-      db.run("PRAGMA busy_timeout = 10000");
+      opened.value.run(`PRAGMA busy_timeout = ${SHARED_BUSY_MS}`);
     }
   } catch (error) {
-    swallow(error, "write the outbound cost ledger");
+    if (!retryBusy(error)) swallow(error, "write the outbound cost ledger");
   }
+}
+/** Accounting is best effort. A busy ledger cannot extend the call's deadline. */
+function storeCall(
+  db: Database,
+  input: CallRecord,
+  caller: string,
+  at: number,
+): void {
+  const hour = Math.floor(at / HOUR) * HOUR;
+  const unit = input.unit ?? "requests";
+  const requests = positive(input.requests, 1);
+  const cost = input.cost == null ? 0 : positive(input.cost);
+  const unknown =
+    (input.unknownCost === true || input.cost == null) && requests > 0 ? 1 : 0;
+  const estimated = input.estimated ? 1 : 0;
+  const duration = positive(input.durationMs);
+  const keys = [
+    hour,
+    input.system,
+    input.credential,
+    input.operation,
+    caller,
+    unit,
+  ];
+  inTransaction(
+    db,
+    () => {
+      db.query("DELETE FROM outbound_cost WHERE hour < ?").run(
+        Math.ceil((at - LEDGER_RETENTION_MS) / HOUR) * HOUR,
+      );
+      const prior = db
+        .query(
+          "SELECT * FROM outbound_cost WHERE hour=? AND system=? AND credential=? AND operation=? AND caller=? AND unit=?",
+        )
+        .get(...keys) as RawRow | null;
+      const failures: Partial<Record<FailureClass, number>> = prior
+        ? JSON.parse(prior.failures)
+        : {};
+      if (input.failure)
+        failures[input.failure] = (failures[input.failure] ?? 0) + 1;
+      db.query(
+        "INSERT OR REPLACE INTO outbound_cost VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+      ).run(
+        ...keys,
+        (prior?.requests ?? 0) + requests,
+        (prior?.cost ?? 0) + cost,
+        (prior?.unknown_cost ?? 0) + unknown,
+        (prior?.estimated ?? 0) + estimated,
+        (prior?.duration_ms ?? 0) + duration,
+        JSON.stringify(failures),
+      );
+      const cutoff = Math.ceil((at - LEDGER_RETENTION_MS) / HOUR) * HOUR;
+      writeQuota(db, keys, input, cutoff);
+      writeNotModified(db, keys, input, cutoff);
+      writeRepository(
+        db,
+        keys,
+        input,
+        {
+          requests,
+          cost,
+          unknownCost: unknown,
+          notModified: positive(input.notModified),
+        },
+        cutoff,
+      );
+    },
+    0,
+  );
 }
 interface RawRow {
   hour: number;
