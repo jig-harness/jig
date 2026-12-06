@@ -109,12 +109,22 @@ export async function holdPickupForPerson(
     run.ports.continueBatch !== undefined
   ) {
     const continued = await run.ports.continueBatch(action.target, record);
-    return continued.ok
-      ? ok({
-          ...continued.value,
-          detail: `${what}; ${until}; ${continued.value.detail}`,
-        })
-      : continued;
+    if (!continued.ok) return continued;
+    // The released members carry no answer: each is held as the anchor is, so none starts a pickup before a person releases it.
+    for (const member of continued.value.scope) {
+      const memberHold = setPersonPickupHold(
+        row.repo,
+        member,
+        { by: answer.author, title: member, url: null },
+        run.root,
+      );
+      if (!memberHold.ok) return memberHold;
+    }
+    const members = continued.value.scope.join(", ");
+    return ok({
+      ...continued.value,
+      detail: `${what}; ${until}; released ${members} from launch record ${record} and held ${continued.value.scope.length === 1 ? "it" : "each"} the same way`,
+    });
   }
   return refused(
     `${what}; ${until}; its claim was not released: ${released.failure.reason}; answer again to try the release afresh`,

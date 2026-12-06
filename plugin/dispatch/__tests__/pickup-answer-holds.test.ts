@@ -91,3 +91,30 @@ it("refuses the answer, keeping the hold, when the release fails", async () => {
     value: [{ item: "ENG-12" }],
   });
 });
+
+it("holds each released member of a carried batch as the anchor is held", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pickup-holds-"));
+  dirs.push(dir);
+  const row = { repo: SLUG } as never;
+  const ports = {
+    releasePickup: async () => failed("carried", "batch anchor"),
+    continueBatch: async () =>
+      ok({
+        detail: "released ENG-13, ENG-14",
+        scope: ["ENG-13", "ENG-14"],
+        anchor: "ENG-12",
+        carriedBy: "dana",
+      }),
+  } as unknown as StationPorts;
+  const outcome = await holdPickupForPerson(row, action, answerOf(), "hold", {
+    ports,
+    root: dir,
+  });
+  expect(outcome.ok).toBe(true);
+  const held = personPickupHolds(SLUG, dir);
+  expect(held.ok && held.value.map((h) => h.item).sort()).toEqual([
+    "ENG-12",
+    "ENG-13",
+    "ENG-14",
+  ]);
+});
