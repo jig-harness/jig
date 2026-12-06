@@ -18,6 +18,7 @@ import {
   stationContextOf,
   stationDecision,
 } from "../../dispatch/lib/line-station.ts";
+import { stationChoice } from "../lib/answer-station.ts";
 import {
   settleStationAnswers,
   type StationPorts,
@@ -443,6 +444,58 @@ describe("a hidden follow-up decision", () => {
     comments.push(comment(posted(w)[1]?.body ?? "", 2));
     await tick();
     expect(releases).toEqual([[12, 41]]);
+  });
+
+  it("lets the tracker user who hid it restore a same-name disambiguated card", () => {
+    const decision = FAILED.decisions[0];
+    if (decision === undefined) throw new TypeError("no decision");
+    const held = {
+      ...decision,
+      answers: [
+        {
+          author: "Maintainer (u-maintainer)",
+          at: "2026-11-12T11:00:01.000Z",
+          url: "https://example.test/comment/1",
+          choice: {
+            option: "I'll handle it — hide this card",
+            recommended: true,
+            form: "approve" as const,
+          },
+        },
+      ],
+    };
+    if (held.digest === undefined) throw new TypeError("no decision digest");
+    const request = {
+      verb: "answer" as const,
+      all: false as const,
+      key: "followup",
+      form: { kind: "choose" as const, option: "Bring this card back" },
+      decision: held.digest,
+    };
+    const sender = {
+      login: "Maintainer",
+      id: "u-maintainer",
+      writesAs: "Maintainer",
+      dryRun: true,
+    };
+    expect(
+      stationChoice(
+        { name: `followup@${REPO}#12` } as never,
+        request,
+        sender,
+        held,
+        { author: "Maintainer (u-maintainer)", at: "2026-11-12T11:00:01.000Z" },
+      ).ok,
+    ).toBe(true);
+    expect(
+      stationChoice(
+        { name: `followup@${REPO}#12` } as never,
+        request,
+        { ...sender, id: "u-other" },
+        held,
+        { author: "Maintainer (u-maintainer)", at: "2026-11-12T11:00:01.000Z" },
+      ).ok,
+    ).toBe(false);
   });
 
   it("previews the hold and brings the original decision back without releasing the claim", async () => {

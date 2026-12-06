@@ -178,6 +178,15 @@ function restoresCard(request: OneAnswer): boolean {
   );
 }
 
+/** Whether a displayed answer belongs to this sender, including tracker name collisions. */
+function sentBy(answer: string, sender: Sender): boolean {
+  const author = answer.toLowerCase();
+  if (author === sender.login.toLowerCase()) return true;
+  return (
+    sender.id !== undefined && author.endsWith(` (${sender.id.toLowerCase()})`)
+  );
+}
+
 /** Why the answer cannot be sent to `decision` as it stands; `null` when it can. */
 function answerFault(
   request: OneAnswer,
@@ -245,7 +254,7 @@ export function stationChoice(
     restoring &&
     !decision.answers?.some(
       (answer) =>
-        answer.author.toLowerCase() === sender.login.toLowerCase() &&
+        sentBy(answer.author, sender) &&
         stationOptionId(answer.choice?.option ?? "") === "hold" &&
         answer.stale === undefined,
     )

@@ -267,13 +267,21 @@ function hiddenDetails(ctx: AskContext): string {
           { form: "choose", option: RESTORE_CARD_OPTION },
           decision.digest,
         );
+        const original = decision.decision?.call.options ?? [];
+        const actionable = original.find((option) => option.id !== "hold");
         const answer = stationSendCommand(
           { address: ctx.name },
           decision.key,
-          { form: "approve" },
+          actionable === undefined
+            ? { form: "approve" }
+            : { form: "choose", option: actionable.name },
           decision.digest,
         );
-        return `${describeHold(heldBy)}. To bring it back, run ${restore} --dry-run. To answer it, run ${answer} --dry-run or use --choose with another option.`;
+        const options = original
+          .filter((option) => option.id !== "hold")
+          .map((option) => option.name)
+          .join("; ");
+        return `${describeHold(heldBy)}. To bring it back, run ${restore} --dry-run. The original actionable options are: ${options || "shown by the dry run"}. To answer it, run ${answer} --dry-run.`;
       }),
     )
     .join(" ");

@@ -236,6 +236,7 @@ async function trackerSender(
   return ok({
     sender: {
       login,
+      id: viewer.id,
       writesAs: `${login}, the user the tracker's credential acts as here`,
       dryRun: options.dryRun,
       as: options.as,
