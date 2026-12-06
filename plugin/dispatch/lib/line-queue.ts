@@ -199,5 +199,16 @@ export function queueOf(view: RepoView): LineQueued[] {
   const refused = unplaced
     .filter((u) => u.record === "tracker" && u.cause !== "epic-plan")
     .map((u) => queued(view, unplacedQueueFields(u)));
-  return [planned, replayed, serial, undecided, labelled, refused].flat();
+  const redBase = view.report.quiet
+    .filter((row) => row.class === "red-base")
+    .map((row) => entry("held", "held", row.target, row.why));
+  return [
+    planned,
+    replayed,
+    serial,
+    undecided,
+    labelled,
+    refused,
+    redBase,
+  ].flat();
 }

@@ -15,6 +15,7 @@
 import { isMapping } from "../../shared/config-layers.ts";
 import {
   type ClosingReport,
+  type GateFailure,
   isClosingReport,
   REPORT_WRITERS,
   type ReportCause,
@@ -52,6 +53,7 @@ export interface ReportFields {
   decision?: ParkedDecision;
   suggested_next?: SuggestedNext;
   cause?: ReportCause;
+  gate_failure?: GateFailure;
 }
 
 /** The fields of `ReportFields`, which a refreshed row replaces. */
@@ -62,6 +64,7 @@ const FIELDS = [
   "decision",
   "suggested_next",
   "cause",
+  "gate_failure",
 ] as const;
 
 /** A kept report as a reader takes it; `null` for none, or one that does not read. */
@@ -99,6 +102,9 @@ export function reportFields(
       : { decision: report.decision }),
     suggested_next: report.suggested_next,
     ...(report.cause === undefined ? {} : { cause: report.cause }),
+    ...(report.gate_failure === undefined
+      ? {}
+      : { gate_failure: report.gate_failure }),
   };
 }
 

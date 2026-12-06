@@ -92,7 +92,7 @@ function resultCommand(
 }
 
 /** The shape of a closing report, as a pass's prompt gives it in one line. */
-const REPORT_SHAPE = `{"schema":"${CLOSING_REPORT_SCHEMA}","concluded":"<what this run concluded, in your words: at most ${CONCLUDED_MAX} characters>","question":"<only when a person must decide: one line ending with ?>","decision":<only with question, when you framed it: the decision record itself, whose call.question is the question>,"suggested_next":{"step":"<the next step: at most ${STEP_MAX} characters>","owner":"<${NEXT_OWNERS.join("|")}>","act":"<only when the owner is person: ${NEED_ACTS.join(", ")}>"},"cause":"<only when the run fell short of its goal: ${REPORT_CAUSES.join(", ")}>","evidence":["<at most ${EVIDENCE_MAX} references, never contents: ${EVIDENCE_FORM_NAMES.join(", ")}>"]}`;
+const REPORT_SHAPE = `{"schema":"${CLOSING_REPORT_SCHEMA}","concluded":"<what this run concluded, in your words: at most ${CONCLUDED_MAX} characters>","question":"<only when a person must decide: one line ending with ?>","decision":<only with question, when you framed it: the decision record itself, whose call.question is the question>,"suggested_next":{"step":"<the next step: at most ${STEP_MAX} characters>","owner":"<${NEXT_OWNERS.join("|")}>","act":"<only when the owner is person: ${NEED_ACTS.join(", ")}>"},"cause":"<only when the run fell short of its goal: ${REPORT_CAUSES.join(", ")}>","gate_failure":<only with gates-failed when both facts are known: {"base":"full starting base commit","check":"stable failing check identifier"}>,"evidence":["<at most ${EVIDENCE_MAX} references, never contents: ${EVIDENCE_FORM_NAMES.join(", ")}>"]}`;
 
 /**
  * How a pass writes its closing report (`jig dispatch report`), as its last
@@ -104,7 +104,7 @@ function reportLines(
   runtime?: string,
 ): string[] {
   return [
-    `As your last act, after ${after}, write your closing report: what this run concluded, for the person and the stations that read it after you. Write it as JSON of this shape to a file, leaving out each field marked "only" that does not apply: ${REPORT_SHAPE}. Use the cause gates-failed when failed repository gates stopped the pass. Owner line means a stage of the line takes the next step (a drive, a follow-up). Name no secret and no personal data. Record it: ${jigCommand(["report", record.id, record.token], runtime)} <that file>. When the command refuses the report it names what is wrong: fix it and run the command again; the last report it takes stands, and it never changes a result.`,
+    `As your last act, after ${after}, write your closing report: what this run concluded, for the person and the stations that read it after you. Write it as JSON of this shape to a file, leaving out each field marked "only" that does not apply: ${REPORT_SHAPE}. Use the cause gates-failed when failed repository gates stopped the pass. For a pickup, record the full base commit the work branches from before editing. If validation stops the pickup, include that commit and the most specific failing check you can identify consistently across runs, such as a test file or a named gate. Use the specific failed check when the command or hook runs several checks. Use up to 200 letters, digits, underscores, dots, slashes, colons or hyphens, beginning with a letter, digit or underscore. Omit gate_failure if either fact is unknown. Owner line means a stage of the line takes the next step (a drive, a follow-up). Name no secret and no personal data. Record it: ${jigCommand(["report", record.id, record.token], runtime)} <that file>. When the command refuses the report it names what is wrong: fix it and run the command again; the last report it takes stands, and it never changes a result.`,
   ];
 }
 
@@ -173,7 +173,7 @@ function relaunchLines(
   if (record.relaunchOf === undefined) return [];
   if (record.relaunchDependency !== undefined)
     return [
-      `This pass resumes the pickup ${record.relaunchOf} of ${record.item ?? ""} after its recorded dependency cleared. Its work so far is in this workspace's tree. The item is already claimed: make no second claim. Finish its work and record the result as do-item says.`,
+      `This pass resumes the pickup ${record.relaunchOf} of ${record.item ?? ""} after its recorded dependency cleared (${record.relaunchDependency.startsWith("red base ") ? "red-base recovery" : "item or pull request"}). Its work so far is in this workspace's tree. The item is already claimed: make no second claim. For a red-base recovery, fetch and integrate the current integration branch before validating, and record its full commit as the validation base. Finish its work and record the result as do-item says.`,
     ];
   if (record.relaunchLockWait === true)
     return [

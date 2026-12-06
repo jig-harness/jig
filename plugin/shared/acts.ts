@@ -181,6 +181,7 @@ const CAUSE_ACTS: Readonly<Record<string, NeedAct>> = {
   "followup-stale": "Investigate",
   "double-claim": "Investigate",
   stalled: "Investigate",
+  "red-base": "Investigate",
   "nudge-unanswered": "Reply",
   "assigner-cannot-write": "Do",
   "epic-plan": "Do",
