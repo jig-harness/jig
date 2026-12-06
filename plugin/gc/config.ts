@@ -12,6 +12,7 @@ import {
   regenerablePaths,
 } from "./regenerable-paths.ts";
 import type { KindName } from "./types.ts";
+import { parseVerifiedFiles } from "./verified-files.ts";
 import { DEFAULT_ARCHIVE_MAX_BYTES } from "./legacy-archive.ts";
 
 const REPOSITORY_KINDS = ["worktrees", "tool-state", "scratch"] as const;
@@ -23,6 +24,7 @@ export interface Declaration {
   scratch_prefixes: string[];
   /** Literal paths relative to a worktree; absent on older machine records. */
   regenerable_paths?: string[];
+  verified_files?: Readonly<Record<string, string>>;
 }
 export interface RepositoryEntry {
   path: string;
@@ -119,7 +121,13 @@ export function parseDeclaration(
   if (!gc.ok) return gc;
   const known = keys(
     gc.value,
-    ["kinds", "worktree_roots", "scratch_prefixes", "regenerable_paths"],
+    [
+      "kinds",
+      "worktree_roots",
+      "scratch_prefixes",
+      "regenerable_paths",
+      "verified_files",
+    ],
     "gc",
   );
   if (!known.ok) return known;
@@ -141,7 +149,10 @@ export function parseDeclaration(
   if (!scratch_prefixes.ok) return scratch_prefixes;
   const regenerable = regenerablePaths(gc.value.regenerable_paths);
   if (!regenerable.ok) return regenerable;
+  const verified = parseVerifiedFiles(gc.value.verified_files);
+  if (!verified.ok) return verified;
   return ok({
+    ...(verified.value === undefined ? {} : { verified_files: verified.value }),
     regenerable_paths: regenerable.value,
     kinds: kinds.value as Declaration["kinds"],
     worktree_roots: worktree_roots.value,

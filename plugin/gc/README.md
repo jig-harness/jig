@@ -113,6 +113,9 @@ writer left, or a repository declaration:
   installed collector after widening this list. Existing installations must
   also refresh after upgrading to a version that adds the default. Absolute paths, traversal,
   globs, Git metadata and `.context/` outside `.context/scratch/` are refused.
+- **`verified-file`**: one ignored regular file whose bytes passed a
+  check under [`gc.verified_files`](#content-verifiers). The receipt lists
+  each attempted check under `details.verifiedFiles`.
 - **`cache-tag`**: a directory holding a `CACHEDIR.TAG` file that starts with
   the [cache directory tag](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
   signature. Other tools tag their caches this way, and so do Jig's scripts
@@ -163,6 +166,38 @@ reason; the receipt of a collected worktree names the archive's path. Archives e
 the receipts: the `receipts` kind removes one once `gc.receipts_days` have
 passed since it was written (by its manifest, or by its day directory when
 the copy was cut short before the manifest).
+
+### Content verifiers
+
+Use `gc.verified_files` for ignored files that can hold either generated
+output or local work. For example, `gc.verified_files` can map
+`build/generated.bin` to `/opt/build-tools/verify-generated`. Install the
+verifier outside linked worktrees under a directory you trust, then refresh
+the collector installation to confirm the new entry. The verifier path must
+be absolute and canonical, without symbolic links. On Windows use a native
+`.exe` or `.com` executable.
+
+Only an exact file-and-verifier pair in both the fetched base configuration
+and the machine's installed bounds can run. A report for the installed
+repository fetches the same base when verifying files. Checkout configuration
+can identify a file that needs protection but cannot authorize a verifier.
+
+Jig runs the executable in a private temporary directory with one argument,
+the absolute path to a read-only copy of the ignored file's bytes. Standard
+input is empty. The environment includes temporary-directory variables and a
+system-only `PATH`. Windows also passes `SystemRoot`. Verifiers can name
+other trusted tools by absolute path. Treat the copy as untrusted data and
+compare it against independently trusted inputs. Exit zero only when the file
+can be reproduced, exit one when it cannot, and use any other exit code for
+an error. Output is excluded from receipts.
+
+A file larger than 256 MiB or a check that exceeds the shared 30-second
+verification window per worktree keeps the worktree. Missing authorization,
+errors, inconclusive checks, directories, and symbolic links at the file or
+one of its parents also keep it, even when a broader disposal rule or archive
+would otherwise allow collection. A successful check is tied to the file's
+identity and bytes. Collection compares them again after the remove hook and
+before deletion.
 
 ### Test scratch
 

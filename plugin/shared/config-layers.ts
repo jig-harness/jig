@@ -72,6 +72,7 @@ export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
   "gc.worktree_roots",
   "gc.scratch_prefixes",
   "gc.regenerable_paths",
+  "gc.verified_files",
   // The Ready predicate reads the list from the default branch alone.
   "pull_requests.trusted_automation",
   "pull_requests.merge.identity.app_id",
