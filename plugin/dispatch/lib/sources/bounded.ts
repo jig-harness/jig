@@ -26,6 +26,7 @@ import {
   outboundFailure,
 } from "../../../shared/outbound/failure.ts";
 import { currentMs } from "../../../shared/time.ts";
+import type { RunHandle } from "../../../skills/drive-pr/scripts/lib/proc.ts";
 import type { ReadFailure } from "../types.ts";
 
 /** The tick's own bound: its deadline (epoch milliseconds) and the signal that fires there. */
@@ -117,6 +118,33 @@ export function heldTo<T>(
   bound: FacetBound | undefined,
 ): Promise<T> {
   return bound === undefined ? read() : within(read(bound.signal), bound);
+}
+
+/**
+ * `start`, run under the tick's bound as well as the child's own deadline:
+ * the child `start` spawns is stopped once the bound's signal ends it, so a
+ * call the tick gave up on stops spending the forge's quota, while
+ * `within` alone would only stop the waiting. `start` receives the
+ * `onSpawn` that wires the stop and passes the child whatever deadline it
+ * needs beside it (`secondsLeft`, a tightening the child's transport keeps
+ * the smaller of); without a bound the child starts and runs plainly.
+ */
+export async function heldChild<T>(
+  start: (onSpawn: (handle: RunHandle) => void) => Promise<T>,
+  bound: TickBound | undefined,
+): Promise<T> {
+  let stop: (() => void) | undefined;
+  const onSpawn = (handle: RunHandle) => {
+    if (bound === undefined) return;
+    stop = () => void handle.stop();
+    bound.signal.addEventListener("abort", stop, { once: true });
+    if (bound.signal.aborted) stop();
+  };
+  try {
+    return await start(onSpawn);
+  } finally {
+    if (stop !== undefined) bound?.signal.removeEventListener("abort", stop);
+  }
 }
 
 /** `read`, not started once `bound` has ended: a failed read then, saying what was not done before the deadline. */

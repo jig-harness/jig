@@ -15,7 +15,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { currentIso, currentMs } from "../../shared/time.ts";
+import { currentIso } from "../../shared/time.ts";
 import {
   KEY_HEADER,
   NONCE_HEADER,
@@ -40,6 +40,7 @@ import {
   type World,
   world,
 } from "./fixtures.ts";
+import { holdHubCredentials } from "./hub-copy-fixture.ts";
 import {
   account,
   claimed,
@@ -488,21 +489,7 @@ describe("an enrolled tick's direct fallback", () => {
           { hub: { url, fingerprint } },
           ["pickup"],
         );
-        const hub = join(dispatchState(w), "hub");
-        mkdirSync(hub, { recursive: true, mode: 0o700 });
-        writeFileSync(
-          join(hub, "credentials.json"),
-          JSON.stringify({
-            schema: "hub-credentials/v1",
-            host: "fictional-test-host",
-            credential: "h".repeat(43),
-            watchCredential: "w".repeat(43),
-            expiresAt: currentMs() + 60_000,
-            fingerprint,
-            url,
-          }),
-          { mode: 0o600 },
-        );
+        holdHubCredentials(w, url, fingerprint);
         const r = await w.dispatch(["--json"]);
         expectSpawnExit(r, 0);
         const receipt = JSON.parse(r.stdout) as TickReceipt;

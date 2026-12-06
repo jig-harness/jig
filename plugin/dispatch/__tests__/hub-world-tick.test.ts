@@ -10,7 +10,7 @@
  */
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { reportHostTick } from "../../hub/host/report.ts";
@@ -24,30 +24,23 @@ import {
   ledgerComment,
   mergedPr,
   openPr,
+  runningLedger,
   SLUG,
   stoppedLedger,
+  TICK_CONFIG,
+  TICK_STAGES,
   type World,
   world,
 } from "./fixtures.ts";
 import {
   fromCopy,
   heldCopy,
+  holdHubCredentials,
   publishConfig,
   signedHub,
 } from "./hub-copy-fixture.ts";
 import { account, dispatchState, machineFile } from "./launch-fixtures.ts";
 import { withOrigin } from "./pickup-fixtures.ts";
-
-const CONFIG = `issue_tracker:
-  adapter: github
-  github:
-    repository: ${SLUG}
-dispatch:
-  identity: factory-bot
-  followup_command: /followup
-`;
-
-const STAGES = ["rearm", "pickup", "followup"];
 
 let current: World | null = null;
 const recentMergeAt = currentIso();
@@ -60,13 +53,8 @@ afterEach(() => {
 function fixture(): World {
   const w = world();
   current = w;
-  w.setConfig(CONFIG);
-  const running = stoppedLedger(7, undefined);
-  running.driver = {
-    ...running.driver,
-    state: "running",
-    heartbeat: currentIso(),
-  };
+  w.setConfig(TICK_CONFIG);
+  const running = runningLedger(7);
   w.setPrs("open", [openPr(7, "feature/7"), openPr(8, "feature/8")]);
   w.setComments(7, [ledgerComment(701, running)]);
   w.setComments(8, [ledgerComment(801, stoppedLedger(8, undefined))]);
@@ -75,7 +63,7 @@ function fixture(): World {
   w.setIssues([assignedIssue(12, "factory-bot", [])]);
   w.setAssigner(12, "maintainer", "WRITE");
   withOrigin(w);
-  publishConfig(w, CONFIG);
+  publishConfig(w, TICK_CONFIG);
   return w;
 }
 
@@ -101,23 +89,9 @@ function enroll(w: World, url: string, fingerprint: string): void {
     w,
     [account(w, "a", "a@example.com")],
     { hub: { url, fingerprint } },
-    STAGES,
+    TICK_STAGES,
   );
-  const hub = join(dispatchState(w), "hub");
-  mkdirSync(hub, { recursive: true, mode: 0o700 });
-  writeFileSync(
-    join(hub, "credentials.json"),
-    JSON.stringify({
-      schema: "hub-credentials/v1",
-      host: "fictional-test-host",
-      credential: "h".repeat(43),
-      watchCredential: "w".repeat(43),
-      expiresAt: currentMs() + 60_000,
-      fingerprint,
-      url,
-    }),
-    { mode: 0o600 },
-  );
+  holdHubCredentials(w, url, fingerprint);
 }
 
 /** Stage `count` unacknowledged records, 500 to a report page. */
@@ -172,7 +146,7 @@ async function tick(w: World): Promise<TickReceipt> {
 /** The plan a tick over the fixture makes with no hub. */
 async function directPlan() {
   const w = fixture();
-  machineFile(w, [account(w, "a", "a@example.com")], {}, STAGES);
+  machineFile(w, [account(w, "a", "a@example.com")], {}, TICK_STAGES);
   const receipt = await tick(w);
   w.close();
   current = null;
