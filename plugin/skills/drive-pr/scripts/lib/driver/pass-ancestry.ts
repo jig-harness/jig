@@ -42,7 +42,11 @@ function readStat(dir: string): ProcStat | null {
 
 function sameLink(before: ProcStat, after: ProcStat | null): boolean {
   return (
-    after !== null && before.start === after.start && before.ppid === after.ppid
+    after !== null &&
+    before.start === after.start &&
+    before.ppid === after.ppid &&
+    before.pgrp === after.pgrp &&
+    after.state !== "Z"
   );
 }
 
@@ -61,21 +65,42 @@ export function passAncestors(): number[] | undefined {
   return pid === 0 ? pids : undefined;
 }
 
-/**
- * A pass descendant can be reparented to a subreaper. For descendants of
- * this pass, a pre-existing adopter must have been on the driver's parent
- * chain. An older ancestor outside that chain proves different ancestry.
- * Re-read the links so a recycled PID or a reparent during the walk cannot
- * supply the proof.
- */
+function validCgroup(path: string): boolean {
+  return (
+    path.startsWith("/") &&
+    !path.includes("\n") &&
+    !path.includes("//") &&
+    !path.split("/").some((part) => part === "." || part === "..") &&
+    (path.length === 1 || !path.endsWith("/"))
+  );
+}
+
+/** Parse only a canonical unified cgroup v2 membership. */
+export function cgroupOf(dir: string): string | undefined {
+  const text = procFile(dir, "cgroup");
+  const match = text === null ? null : /^0::(\/[^\n]*)\n?$/.exec(text);
+  const path = match?.[1];
+  if (path === undefined || !validCgroup(path)) return undefined;
+  return path;
+}
+
+type Link = { dir: string; stat: ProcStat };
+export interface PassEvidence {
+  start: number;
+  ancestors: readonly number[];
+  entry: string;
+  pgid: number | undefined;
+  cgroup: string | undefined;
+}
+
+/** Re-read ancestry and retain candidates rooted in the pass's ancestry. */
 export function rootedOutsidePass(
   root: string,
   dir: string,
   candidate: ProcStat,
-  passStart: number,
-  adopters: readonly number[],
+  pass: PassEvidence,
 ): boolean {
-  const links = [{ dir, stat: candidate }];
+  const links: Link[] = [{ dir, stat: candidate }];
   let child = candidate;
   while (child.ppid > 1 && links.length < MAX_ANCESTORS) {
     const parentDir = `${root}/${child.ppid}`;
@@ -92,11 +117,15 @@ export function rootedOutsidePass(
     )
       return false;
     links.push({ dir: parentDir, stat: parent });
-    if (parentStart < passStart)
-      return (
-        !adopters.includes(child.ppid) &&
-        links.reverse().every((link) => sameLink(link.stat, readStat(link.dir)))
-      );
+    if (parentStart < pass.start) {
+      // A cgroup can change after fork, so it cannot prove that a token-free
+      // descendant rooted at a pass ancestor belongs to another service.
+      if (pass.ancestors.includes(child.ppid)) return false;
+      return links
+        .slice()
+        .reverse()
+        .every((link) => sameLink(link.stat, readStat(link.dir)));
+    }
     child = parent;
   }
   return false;
