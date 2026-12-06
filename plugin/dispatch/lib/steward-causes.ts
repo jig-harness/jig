@@ -27,6 +27,11 @@ import { causeAsked } from "./end-report.ts";
 import { type ReadRecord, targetOf } from "./launches.ts";
 import type { SessionResult } from "./session-result-types.ts";
 import { hasEnded } from "./log.ts";
+import {
+  type OpenCodeDiagnostic,
+  openCodeDiagnosticPath,
+  readOpenCodeDiagnostic,
+} from "./opencode-diagnostic.ts";
 import { durableSummary } from "./pass-output.ts";
 import {
   type BacklogMember,
@@ -65,8 +70,11 @@ export interface UnreportedRun {
   result: SessionResult | null;
   /** The path of its transcript's copy on the host; `null` when there is none. */
   transcript: string | null;
-  /** The excerpt of that copy, or why there is none. */
-  excerpt: TranscriptExcerpt | { untrusted: true; unavailable: string };
+  /** Evidence kept for the cause, or why there is none. */
+  excerpt:
+    | TranscriptExcerpt
+    | { untrusted: true; diagnostic: OpenCodeDiagnostic }
+    | { untrusted: true; unavailable: string };
   /** The end of its output the wrapper kept, redacted; `null` when it kept none. */
   output: { untrusted: true; tail: string } | null;
 }
@@ -79,7 +87,8 @@ function unreported(r: ReadRecord, slug: string, root?: string): boolean {
     hasEnded(r) &&
     r.record.endedAt !== undefined &&
     (r.report ?? null) === null &&
-    readTranscriptCopy(r.record.id, root) !== null
+    (readTranscriptCopy(r.record.id, root) !== null ||
+      openCodeDiagnosticPath(r.record.id, root) !== null)
   );
 }
 
@@ -127,6 +136,7 @@ function withCopyCut<T extends { cut: boolean }>(excerpt: T, cut: boolean): T {
 function entryOf(r: ReadRecord, root?: string): UnreportedRun {
   const copy = readTranscriptCopy(r.record.id, root);
   const text = copy === null ? null : copiedTranscript(copy);
+  const diagnostic = readOpenCodeDiagnostic(r.record.id, root);
   return {
     record: r.record.id,
     action: r.record.action as UnreportedRun["action"],
@@ -136,13 +146,15 @@ function entryOf(r: ReadRecord, root?: string): UnreportedRun {
     result: r.result,
     transcript: copy?.transcript ?? null,
     excerpt:
-      text === null
-        ? {
-            untrusted: true,
-            unavailable:
-              copy?.missing ?? "the transcript's copy could not be read",
-          }
-        : withCopyCut(transcriptExcerpt(text), copy?.cut === true),
+      diagnostic !== null
+        ? { untrusted: true, diagnostic }
+        : text === null
+          ? {
+              untrusted: true,
+              unavailable:
+                copy?.missing ?? "the transcript's copy could not be read",
+            }
+          : withCopyCut(transcriptExcerpt(text), copy?.cut === true),
     output: outputOf(r),
   };
 }

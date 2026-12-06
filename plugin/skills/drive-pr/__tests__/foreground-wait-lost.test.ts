@@ -413,19 +413,23 @@ test(
     const shim = join(cwd, "shim");
     mkdirSync(shim);
     const runnerPid = join(generation(), "runner.pid");
-    writeFileSync(join(cwd, "bunfig.toml"), 'preload = ["./runner.ts"]\n');
-    writeFileSync(
-      join(cwd, "runner.ts"),
-      'if (process.argv[2] === "_run") process.env.FGWAIT_FIXTURE_RUNNER = "1";\n',
-    );
     const cancel = join(generation(), "cancel");
     writeFakeProgram(
       join(shim, native),
       `#!/usr/bin/env bun
     const fs = require("node:fs");
-    if (process.env.FGWAIT_FIXTURE_RUNNER === "1" &&
-        fs.existsSync(${JSON.stringify(runnerPid)}) &&
-        !fs.existsSync(${JSON.stringify(cancel)})) process.exit(1);
+    if (fs.existsSync(${JSON.stringify(runnerPid)}) &&
+        process.ppid === Number.parseInt(fs.readFileSync(${JSON.stringify(runnerPid)}, "utf8"), 10)) {
+      // A probe that is in flight when the launcher cancels can still complete
+      // after it, as a slow native enumeration can in the real runner. Bound
+      // the wait so a run that dies before cancelling leaves no orphan.
+      const until = Date.now() + 20000;
+      while (
+        !fs.existsSync(${JSON.stringify(cancel)}) &&
+        Date.now() < until
+      ) Bun.sleepSync(5);
+      if (!fs.existsSync(${JSON.stringify(cancel)})) process.exit(1);
+    }
     const result = Bun.spawnSync([${JSON.stringify(actual)}, ...process.argv.slice(2)], {stdio:["ignore","inherit","inherit"]});
     process.exit(result.exitCode);`,
     );

@@ -62,7 +62,10 @@
  * …`), which the next tick reads as a re-armable ledger: nothing comes back
  * through the notification.
  */
-import { probeStopOf } from "../../../skills/drive-pr/scripts/lib/status/probe-stop.ts";
+import {
+  probeStopOf,
+  TAKEOVER_DOCTOR_READ_FAILED,
+} from "../../../skills/drive-pr/scripts/lib/status/probe-stop.ts";
 import type { Delivery, NotificationChannel } from "../../../chat/channel.ts";
 import { stateRoot } from "../../receipts.ts";
 import {
@@ -282,13 +285,17 @@ export function classOf(cause: Cause): OutcomeClass | null {
     case "needs-person": {
       // A held drive's need is about its hold, not the exit the drive stopped on.
       if (cause.evidence.heldSince !== undefined) return null;
-      const exit = cause.evidence.rearmExit ?? cause.evidence.exit;
-      if (typeof exit !== "number") return "unknown";
       const {
         probeState: state,
         probeReason: reason,
         probeFailure: failure,
       } = cause.evidence;
+      const exit =
+        cause.evidence.rearmExit ??
+        (state === TAKEOVER_DOCTOR_READ_FAILED
+          ? cause.evidence.takeoverExit
+          : cause.evidence.exit);
+      if (typeof exit !== "number") return "unknown";
       const probe = probeStopOf({ code: exit, state, reason, failure });
       return driveClass(exit, null, probe).class;
     }

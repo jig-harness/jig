@@ -510,12 +510,17 @@ to tell them apart.
 | Class | What it means | Retried inside the call | A person is told |
 | --- | --- | --- | --- |
 | `rate-limited` | The system refused the credential, or the budget record says the caller's share is spent; it carries the time it clears | No: nothing is sent before that time | Never for the wait itself; the low-quota need says why |
+| `local-contention` | A scoped service read could not acquire the host’s request budget lock, so it sent nothing | Admission waits up to 100 ms or a quarter of the remaining read deadline, whichever is shorter | No. The read can fall back directly and the hub receipt skips this failure |
 | `unreachable` | No answer: the name did not resolve, the connection failed, or the deadline passed with nothing received | Reads, once, after a jittered backoff; writes never | After the failure ledger's count in a row |
 | `too-costly` | The system ran out of time on the request, or priced it above what one request may cost | A paged read asks again at half the page | When the smallest request fails: the query is the defect |
 | `server-fault` | The system answered at once with a 5xx status | As `unreachable` | After the failure ledger's count in a row |
 | `unauthorized` | The credential is missing, expired or refused | No | At once, once per credential |
 | `not-found` | What was asked for does not exist or is not visible | No | No: an absence is an answer |
 | `invalid` | The system refused the request as malformed | No | Yes: a defect in the request |
+
+A `local-contention` refusal counts as zero requests and zero cost under its
+own class. The ledger retries that write for up to one second if the same
+lock also prevented recording it.
 
 For a model provider, `too-costly` also means the account's credit is
 spent, and its policy differs: see [§ Model providers](#model-providers).

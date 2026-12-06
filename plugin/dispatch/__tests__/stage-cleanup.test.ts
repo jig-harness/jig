@@ -26,8 +26,9 @@ import { readRecord, claimRecord } from ${modulePath("dispatch/lib/launches.ts")
 import { stateDb } from ${modulePath("dispatch/lib/state.ts")};
 import { captureIdentity } from ${modulePath("shared/liveness.ts")};
 import { currentIso } from ${modulePath("shared/time.ts")};
-import { resolveStateDir } from ${modulePath("skills/drive-pr/scripts/lib/state/store.ts")};
+import { resolveStateDir, worktreeLockName } from ${modulePath("skills/drive-pr/scripts/lib/state/store.ts")};
 import { acquire, release, prLockName } from ${modulePath("skills/drive-pr/scripts/lib/driver/locks.ts")};
+import { rememberPendingPass } from ${modulePath("skills/drive-pr/scripts/lib/driver/pending-pass-record.ts")};
 import { writeDriverRecord } from ${modulePath("skills/drive-pr/scripts/lib/ledger-stop.ts")};
 import { driveDb } from ${modulePath("skills/drive-pr/scripts/lib/state/db.ts")};
 import { DRIVE_EXIT } from ${modulePath("skills/drive-pr/scripts/lib/status/terminal-states.ts")};
@@ -61,6 +62,25 @@ resetChild(null);
 answers.rapidExitRetainedLock = await read();
 resetChild(identity);
 release(lock);
+const tree = { stateDir, name: await worktreeLockName(), what: "test tree cleanup" };
+acquire(tree, pr);
+acquire(lock, pr);
+const reason = "pid 123 (fixture-worker): environ read failed (EACCES)";
+const livenessStop = {
+  ...ran,
+  code: DRIVE_EXIT.INDETERMINATE,
+  output: "drive.ts: status probe stopped: " + JSON.stringify({
+    code: DRIVE_EXIT.INDETERMINATE, state: "LIVENESS_READ_FAILED", reason, failure: "read",
+  }),
+};
+answers.probeWithoutRetainedPass = await driverCleanupUncertain(record, livenessStop);
+if (!rememberPendingPass([tree, lock], { token: "fixture-pass", pgid: undefined, start: undefined }, reason))
+  process.exit(4);
+answers.retainedPassWithoutProbe = await driverCleanupUncertain(record, { ...ran, code: DRIVE_EXIT.INDETERMINATE });
+answers.retainedPassWithProbe = await driverCleanupUncertain(record, livenessStop);
+answers.retainedPassInterrupted = await driverCleanupUncertain(record, { ...livenessStop, interrupted: true });
+release(lock);
+release(tree);
 const witness = { worktree: process.cwd(), started: currentIso(), pid: identity.pid, host: identity.host };
 writeDriverRecord(stateDir, pr, witness);
 answers.unreleasedRecord = await read();
@@ -107,6 +127,10 @@ console.log(JSON.stringify(answers));
       unrelatedLock: false,
       lockWithoutCreationTime: true,
       rapidExitRetainedLock: true,
+      probeWithoutRetainedPass: true,
+      retainedPassWithoutProbe: true,
+      retainedPassWithProbe: false,
+      retainedPassInterrupted: true,
       unreleasedRecord: true,
       releasedRecord: false,
       releasedAfterCrash: false,

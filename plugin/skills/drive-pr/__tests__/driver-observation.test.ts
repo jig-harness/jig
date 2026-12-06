@@ -166,6 +166,38 @@ describe("durable driver observations", () => {
     expect(lockRow(f.state, "pr-drive-999")).toEqual(successor);
   });
 
+  it("does not reserve an observed lock that retains a fallback pass witness", async () => {
+    const f = fixture();
+    const record = {
+      worktree: f.root,
+      started: f.started,
+      pid: f.driver.pid,
+      host: f.driver.host,
+    };
+    writeDriverRecord(f.state, "999", record);
+    writeFileSync(
+      join(f.state, `pending-pass-${f.value.nonce}.json`),
+      JSON.stringify({
+        token: "pass",
+        reason: "the pass could not be scanned",
+      }),
+    );
+    let called = false;
+    expect(
+      await reserveDeadDriver(
+        f.state,
+        "999",
+        record,
+        async () => {
+          called = true;
+        },
+        true,
+      ),
+    ).toBe(false);
+    expect(called).toBe(false);
+    expect(lockRow(f.state, "pr-drive-999")?.token).toBe(f.value.nonce);
+  });
+
   it("does not release a successor installed while reconciliation holds the PR slot", async () => {
     const f = fixture();
     const child = Bun.spawn([process.execPath, "-e", ""], {

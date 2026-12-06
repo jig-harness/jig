@@ -110,7 +110,13 @@ export const readCheckpoint = operation<{ incarnation: string }, number | null>(
   "readCheckpoint",
   "read",
 );
+/** A repository's newest complete line for the given host incarnation. */
+export const readLineReport = operation<
+  { incarnation: string; repository: string },
+  Record<string, unknown> | null
+>("readLineReport", "read");
 export const writeReport = operation<
   ReportRequest & { now: number },
-  { stale: true } | { stale: false; acknowledgement: number }
+  | { stale: true; reason?: "incomplete-line" }
+  | { stale: false; acknowledgement: number }
 >("writeReport", "change");

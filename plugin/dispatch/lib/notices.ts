@@ -23,6 +23,10 @@
 import { uniqueLogins } from "../../shared/forge-logins.ts";
 import { createHash } from "node:crypto";
 import type { NoticeDecision, NoticeFields } from "../../chat/channel.ts";
+import {
+  LIVENESS_READ_FAILED,
+  TAKEOVER_DOCTOR_READ_FAILED,
+} from "../../skills/drive-pr/scripts/lib/status/probe-stop.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { formatAddress } from "../../shared/address.ts";
 import { shellQuote } from "../../shared/cli.ts";
@@ -385,6 +389,12 @@ export function hostMergeNeedNotice(
 
 /** A drive stopped on an exit only a person settles, or with no exit at all. */
 export function stopNotice(slug: string, pr: DrivenPr): Notice {
+  if (
+    typeof pr.evidence.probeReason === "string" &&
+    (pr.evidence.probeState === LIVENESS_READ_FAILED ||
+      pr.evidence.probeState === TAKEOVER_DOCTOR_READ_FAILED)
+  )
+    return driveReadStopNotice(slug, pr, pr.evidence.probeReason);
   if (typeof pr.evidence.rearmFailure === "string")
     return rearmFailureNotice(slug, pr, pr.evidence.rearmFailure);
   if (typeof pr.evidence.usageRefusal === "string")
@@ -551,6 +561,30 @@ function silentText(slug: string, pr: DrivenPr): Notice {
       pr.url,
     ],
   );
+}
+
+/** A read failure whose remedy starts on the host that can repeat the read. */
+function driveReadStopNotice(
+  slug: string,
+  pr: DrivenPr,
+  reason: string,
+): Notice {
+  const pass = pr.evidence.probeState === LIVENESS_READ_FAILED;
+  const doctor = `drives.ts --doctor --pr ${pr.number}`;
+  const rearm = `jig send ${driveAddress(slug, pr)} rearm`;
+  return {
+    ...notice(
+      `${slug} PR #${pr.number} drive read failed, ledger generation ${generation(pr)}, heartbeat ${String(pr.evidence.heartbeat ?? "unknown")}`,
+      [
+        `PR #${pr.number} (${pr.title}): ${reason}`,
+        pass
+          ? `Run \`${doctor}\` on the original host and recheck the processes it names. When the scan is clear, re-arm there${pr.labels === undefined ? "" : ` with \`${rearm}\``}.`
+          : `Run \`${doctor}\` on the original host. Retry the takeover once the doctor can read the holder and admits recovery.`,
+        pr.url,
+      ],
+    ),
+    ...driveFields(slug, pr, [doctor]),
+  };
 }
 
 /** A stopped drive's key and text. */

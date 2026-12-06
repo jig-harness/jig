@@ -20,6 +20,7 @@ import {
   DRIVE_EXIT,
   driveExitName,
 } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
+import { LIVENESS_READ_FAILED } from "../../skills/drive-pr/scripts/lib/status/probe-stop.ts";
 import { stallThresholdMs } from "../../skills/drive-pr/scripts/lib/doctor.ts";
 import {
   type Ledger,
@@ -211,6 +212,11 @@ function stoppedState(
     return {
       state: "stopped with no recorded cause",
       detail: `stopped with no recorded cause; ${at}`,
+    };
+  if (d.probe?.state === LIVENESS_READ_FAILED)
+    return {
+      state: "stopped on an unanswered liveness read",
+      detail: `${d.probe.reason}; ${at}`,
     };
   const name = driveExitName(d.exit);
   return {

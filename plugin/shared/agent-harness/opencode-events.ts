@@ -19,8 +19,8 @@
  *   them; `shared/outbound/provider-refusal.ts` reads that event's class.
  * - The `sessionID` any event carries names the session.
  *
- * Nothing here keeps an event's free text: a pass's events can carry what
- * it read, the credential included. The streaming collector holds at most
+ * Only the last error's name and message are held for launch diagnostics.
+ * The owner must redact them before keeping a diagnostic. The collector holds at most
  * `LINE_CHARS` of an unfinished line: a longer line is skipped to its end,
  * and when its opening names it a finished step or an error, or names no
  * type, the pass's usage is unknown rather than read without it. A refusal
@@ -44,6 +44,26 @@ type Event = Record<string, unknown>;
 
 /** An OpenCode session id. */
 const SESSION = /^ses_[A-Za-z0-9]{8,64}$/;
+
+interface OpenCodeTokens {
+  input: number;
+  cache: { read: number; write: number };
+  output: number;
+  reasoning: number;
+}
+
+export interface OpenCodeDiagnosticEvents {
+  sessionID: string | null;
+  steps: number;
+  tokens: OpenCodeTokens | null;
+  costUsd: number | null;
+  error: { name: string | null; message: string | null } | null;
+}
+
+/** Whether `value` has the shape of an OpenCode session id. */
+export function isOpenCodeSession(value: string): boolean {
+  return SESSION.test(value);
+}
 
 function mapping(value: unknown): Event | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -85,40 +105,24 @@ function count(value: unknown): number | null {
     : null;
 }
 
-/** Summed input and output tokens for one step, or `null` when any token field is missing or invalid. */
-function stepTokens(part: Event): { input: number; output: number } | null {
-  const tokens = mapping(part.tokens);
+/** Token counts for one step, or `null` when any token field is missing or invalid. */
+function stepTokens(part: Event | null): OpenCodeTokens | null {
+  const tokens = mapping(part?.tokens);
   const cache = mapping(tokens?.cache);
-  const values = [
-    count(tokens?.input),
-    count(tokens?.output),
-    count(tokens?.reasoning),
-    count(cache?.read),
-    count(cache?.write),
-  ];
-  if (values.some((value) => value === null)) return null;
-  const [input, output, reasoning, read, write] = values as [
-    number,
-    number,
-    number,
-    number,
-    number,
-  ];
-  return { input: input + read + write, output: output + reasoning };
-}
-
-/** Complete token data for one finished step, or `null` when it cannot be read safely; `cost` is `null` when tokens were used with `cost === 0` (an unpriced model). */
-function stepUsage(
-  part: Event | null,
-): { input: number; output: number; cost: number | null } | null {
-  if (part === null) return null;
-  const cost = count(part.cost);
-  const tokens = cost === null ? null : stepTokens(part);
-  if (tokens === null || cost === null) return null;
-  return {
-    ...tokens,
-    cost: cost === 0 && tokens.input + tokens.output > 0 ? null : cost,
-  };
+  const input = count(tokens?.input);
+  const output = count(tokens?.output);
+  const reasoning = count(tokens?.reasoning);
+  const read = count(cache?.read);
+  const write = count(cache?.write);
+  if (
+    input === null ||
+    output === null ||
+    reasoning === null ||
+    read === null ||
+    write === null
+  )
+    return null;
+  return { input, output, reasoning, cache: { read, write } };
 }
 
 /** The most of one unfinished line the collector holds; a finished step or an error event is far shorter. */
@@ -163,37 +167,50 @@ function overlongMatters(head: string): boolean {
 
 /** The sum of finished steps' usage. */
 function stepSum() {
-  let input = 0;
-  let output = 0;
+  const tokens = {
+    input: 0,
+    output: 0,
+    reasoning: 0,
+    cache: { read: 0, write: 0 },
+  };
   let cost = 0;
   let unpricedInput = 0;
   let unpricedOutput = 0;
-  let complete = true;
+  let tokensComplete = true;
+  let costComplete = true;
   let steps = 0;
   let pricedSteps = 0;
 
   return {
     add(part: Event | null) {
       steps++;
-      const usage = stepUsage(part);
-      // A step whose usage does not read leaves the pass usage unknown, never partial.
-      if (usage === null) {
-        complete = false;
+      const step = stepTokens(part);
+      const reported = count(part?.cost);
+      if (reported === null) costComplete = false;
+      else cost += reported;
+      if (step === null) {
+        tokensComplete = false;
         return;
       }
-      input += usage.input;
-      output += usage.output;
-      if (usage.cost === null) {
-        unpricedInput += usage.input;
-        unpricedOutput += usage.output;
+      tokens.input += step.input;
+      tokens.output += step.output;
+      tokens.reasoning += step.reasoning;
+      tokens.cache.read += step.cache.read;
+      tokens.cache.write += step.cache.write;
+      const input = step.input + step.cache.read + step.cache.write;
+      const output = step.output + step.reasoning;
+      if (reported === 0 && input + output > 0) {
+        unpricedInput += input;
+        unpricedOutput += output;
         return;
       }
       pricedSteps++;
-      cost += usage.cost;
     },
     /** `null` when no step finished or any step's usage did not read. */
     total(): HarnessUsage | null {
-      if (steps === 0 || !complete) return null;
+      if (steps === 0 || !tokensComplete || !costComplete) return null;
+      const input = tokens.input + tokens.cache.read + tokens.cache.write;
+      const output = tokens.output + tokens.reasoning;
       const whole = { inputTokens: input, outputTokens: output, model: null };
       if (pricedSteps === steps) return { ...whole, costUsd: cost };
       if (pricedSteps === 0) return { ...whole, costUsd: null };
@@ -207,6 +224,37 @@ function stepSum() {
         },
       };
     },
+    diagnostic(readable: boolean) {
+      const finiteTokens = [
+        tokens.input,
+        tokens.output,
+        tokens.reasoning,
+        tokens.cache.read,
+        tokens.cache.write,
+      ].every(Number.isFinite);
+      return {
+        steps,
+        tokens:
+          readable && steps > 0 && tokensComplete && finiteTokens
+            ? tokens
+            : null,
+        costUsd:
+          readable && steps > 0 && costComplete && pricedSteps === steps
+            ? count(cost)
+            : null,
+      };
+    },
+  };
+}
+
+function errorText(event: Event): OpenCodeDiagnosticEvents["error"] {
+  const error = mapping(event.error);
+  const data = mapping(error?.data);
+  const message = data?.message ?? error?.message;
+  const name = error?.type ?? error?.name;
+  return {
+    name: typeof name === "string" ? name : null,
+    message: typeof message === "string" ? message : null,
   };
 }
 
@@ -219,6 +267,8 @@ export function openCodeUsageCollector() {
   let skipping: string | null = null;
   let skippedTypes: ReturnType<typeof topLevelTypes> | null = null;
   let refusal: ProviderRefusal | null = null;
+  let sessionID: string | null = null;
+  let error: OpenCodeDiagnosticEvents["error"] = null;
 
   const overlong = (head: string) => {
     if (overlongMatters(head)) readable = false;
@@ -230,8 +280,15 @@ export function openCodeUsageCollector() {
       return;
     }
     const event = events(line)[0];
+    if (
+      sessionID === null &&
+      typeof event?.sessionID === "string" &&
+      SESSION.test(event.sessionID)
+    )
+      sessionID = event.sessionID;
     if (event?.type === "error") {
       refusal = classifyProviderRefusal(line, currentMs()) ?? refusal;
+      error = errorText(event);
       return;
     }
     if (event?.type === "step_finish") sum.add(mapping(event.part));
@@ -267,10 +324,14 @@ export function openCodeUsageCollector() {
       } else if (remainder !== "") read(remainder);
       skipping = null;
       skippedTypes = null;
+      remainder = "";
       return readable ? sum.total() : null;
     },
     refusal() {
       return refusal;
+    },
+    diagnostic(): OpenCodeDiagnosticEvents {
+      return { sessionID, ...sum.diagnostic(readable), error };
     },
   };
 }
@@ -623,13 +684,23 @@ export function openCodeStop(
   code: number | null,
   output: string,
 ): Outcome<StopClass, NotSupplied> {
-  if (code === 0) return ok("ok");
-  if (code === null) return ok("timeout");
-  const refusal = classifyProviderRefusal(output, 0);
-  if (refusal !== null) return ok(CLASS_OF_REFUSAL[refusal.class]);
+  const refusal =
+    code === 0 || code === null ? null : classifyProviderRefusal(output, 0);
+  if (refusal !== null || code === 0 || code === null)
+    return ok(openCodeStopClass(code, refusal));
   return ok(
     openCodePermissionRequestIn(output) === null
       ? "failure"
       : "permission-required",
   );
+}
+
+/** Classify a stage using the refusal already read by the streaming collector. */
+export function openCodeStopClass(
+  code: number | null,
+  refusal: ProviderRefusal | null,
+): Exclude<StopClass, "permission-required"> {
+  if (code === 0) return "ok";
+  if (code === null) return "timeout";
+  return refusal === null ? "failure" : CLASS_OF_REFUSAL[refusal.class];
 }

@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from "bun:test";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
+import { stoppingLaunch } from "../lib/drive-report-need.ts";
 import { driveHold, factsOf } from "../lib/actions/drive-hold.ts";
 import { latestRepeatedEnds } from "../lib/launch-keep.ts";
 import {
@@ -414,6 +415,35 @@ describe("takeovers of this host's silent driver that keep failing on one set of
     expect(pr?.class).toBe("silent");
     expect(pr?.evidence.failedTakeovers).toBe(1);
     expect(pr?.retryAfter).toBeDefined();
+  });
+
+  it("raises one need when a takeover's doctor read fails, with or without a launch owning the driver", () => {
+    const [takeover] = takeovers(1);
+    if (takeover?.state.kind !== "ended")
+      throw new Error("expected an ended takeover");
+    takeover.state.exit.context = `drive.ts: status probe stopped: ${JSON.stringify(
+      {
+        code: DRIVE_EXIT.INDETERMINATE,
+        state: "TAKEOVER_DOCTOR_READ_FAILED",
+        reason: "could not read drives.ts --doctor for PR #7",
+        failure: "read",
+      },
+    )}\n`;
+    for (const records of [[owner(), takeover], [takeover]]) {
+      const [pr] = settleOwnDrives([silent()], records, new Map(), "h");
+      expect(pr).toMatchObject({
+        class: "needs-person",
+        evidence: {
+          takeoverExit: DRIVE_EXIT.INDETERMINATE,
+          probeState: "TAKEOVER_DOCTOR_READ_FAILED",
+          probeFailure: "read",
+        },
+      });
+      expect(stoppingLaunch(pr as DrivenPr, records)).toBe(takeover);
+      expect(pr?.why).toContain("could not read drives.ts --doctor");
+      expect(pr?.retryAfter).toBeUndefined();
+      expect(driveHold(pr as DrivenPr, records).kind).toBe("none");
+    }
   });
 
   it("are a person's at the cap, notified once for the ledger facts, with no further takeover", () => {

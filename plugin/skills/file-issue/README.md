@@ -300,7 +300,9 @@ check at once. `--settle <seconds>` (at most 600) reads an incomplete issue
 again every 15 seconds for that long before judging it, since a filing may
 set a field just after creating the issue. With `--yes` an issue still
 incomplete and not started gets a comment naming what it lacks and moves to
-triage; with `file_issue.sweep.move: false` it gets the comment and stays. A
+triage; with `file_issue.sweep.move: false` it gets the comment and stays. If a
+read before either write finds different gaps, the check retries with those
+gaps while the issue is still incomplete and eligible. A
 started issue, one already in triage and a closed one are reported and left
 alone. It prints the key and what is missing, never a title or a body. Exit
 `0` means it ran; `1` a store problem, a failed read or a refused write; `2`
