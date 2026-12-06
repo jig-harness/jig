@@ -30,6 +30,7 @@ const startSection =
 
 /** What each placeholder the skill writes stands for, in a form the commands accept. */
 const PLACEHOLDERS: Record<string, string> = {
+  "<address>": "drive@jig-harness/jig 456",
   "<owner>/<name>": "jig-harness/jig",
   "<PR>": "456",
   "<item key>": "12",
