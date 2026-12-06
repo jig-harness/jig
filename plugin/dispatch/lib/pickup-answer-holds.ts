@@ -28,20 +28,25 @@ function evidenceText(action: Action, field: string): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
-export function pickupWaitPr(
-  decision: LineDecision,
-  answer: PendingAnswer,
-): string | undefined {
+/** The option a person chose in a pickup pass's own decision; `undefined` for any other decision or an option it does not list. */
+function chosenSessionOption(decision: LineDecision, answer: PendingAnswer) {
   if (
     decision.answer?.station !== "pickup" ||
     decision.answer.framedBy !== "session"
   )
     return undefined;
   const name = answer.choice?.option;
+  return decision.decision?.call.options.find((o) => o.name === name);
+}
+
+export function pickupWaitPr(
+  decision: LineDecision,
+  answer: PendingAnswer,
+): string | undefined {
+  const option = chosenSessionOption(decision, answer);
   // An option that names its step is carried out as that step says; the name rule is for legacy options without one.
-  const option = decision.decision?.call.options.find((o) => o.name === name);
-  if (option?.next !== undefined) return undefined;
-  return /^wait for (?:pr )?(#[1-9]\d*) to merge$/i.exec(name ?? "")?.[1];
+  if (option === undefined || option.next !== undefined) return undefined;
+  return /^wait for (?:pr )?(#[1-9]\d*) to merge$/i.exec(option.name)?.[1];
 }
 
 /**
@@ -55,13 +60,7 @@ export function pickupHoldOf(
   decision: LineDecision,
   answer: PendingAnswer,
 ): "hold" | "person" | undefined {
-  if (
-    decision.answer?.station !== "pickup" ||
-    decision.answer.framedBy !== "session"
-  )
-    return undefined;
-  const name = answer.choice?.option;
-  const option = decision.decision?.call.options.find((o) => o.name === name);
+  const option = chosenSessionOption(decision, answer);
   const next: string | undefined = option?.next;
   if (next === undefined || next === "pass") return undefined;
   return next === "person" ? "person" : "hold";
@@ -80,6 +79,52 @@ function releasedSiblings(
   if (ended.record.item !== item) return [];
   const members = ended.record.batchItems?.map((i) => i.key) ?? [];
   return members.filter((m) => m !== item && !pickupClaimed(ended.record, m));
+}
+
+/** Hold each member for a person as the anchor is held; the first refusal. */
+function holdMembers(
+  repo: string,
+  members: string[],
+  by: string,
+  root: string | undefined,
+): Outcome<void, StepFailure> {
+  for (const member of members) {
+    const held = setPersonPickupHold(
+      repo,
+      member,
+      { by, title: member, url: null },
+      root,
+    );
+    if (!held.ok) return held;
+  }
+  return ok(undefined);
+}
+
+/** Release the members behind a carried anchor, holding each as the anchor is held. */
+async function continueHeld(
+  row: AnswerRow,
+  action: Action,
+  answer: PendingAnswer,
+  record: string,
+  lead: string,
+  run: { ports: StationPorts; root: string | undefined },
+): Promise<Outcome<string | BatchContinuation, StepFailure>> {
+  if (run.ports.continueBatch === undefined) return refused(lead);
+  const continued = await run.ports.continueBatch(action.target, record);
+  if (!continued.ok) return continued;
+  // The released members carry no answer: each is held as the anchor is, so none starts a pickup before a person releases it.
+  const memberHold = holdMembers(
+    row.repo,
+    continued.value.scope,
+    answer.author,
+    run.root,
+  );
+  if (!memberHold.ok) return memberHold;
+  const members = continued.value.scope.join(", ");
+  return ok({
+    ...continued.value,
+    detail: `${lead}; released ${members} from launch record ${record} and held ${continued.value.scope.length === 1 ? "it" : "each"} the same way`,
+  });
 }
 
 /**
@@ -133,15 +178,8 @@ export async function holdPickupForPerson(
   const released = await run.ports.releasePickup(action.target, record);
   if (released.ok) {
     // Releasing a whole-batch anchor frees the siblings its pass never claimed; each is held as the anchor is.
-    for (const member of siblings) {
-      const memberHold = setPersonPickupHold(
-        row.repo,
-        member,
-        { by: answer.author, title: member, url: null },
-        run.root,
-      );
-      if (!memberHold.ok) return memberHold;
-    }
+    const memberHold = holdMembers(row.repo, siblings, answer.author, run.root);
+    if (!memberHold.ok) return memberHold;
     const also =
       siblings.length === 0 ? "" : `; held ${siblings.join(", ")} the same way`;
     return ok(`${what}; ${until}; ${released.value}${also}`);
@@ -151,23 +189,7 @@ export async function holdPickupForPerson(
     record !== null &&
     run.ports.continueBatch !== undefined
   ) {
-    const continued = await run.ports.continueBatch(action.target, record);
-    if (!continued.ok) return continued;
-    // The released members carry no answer: each is held as the anchor is, so none starts a pickup before a person releases it.
-    for (const member of continued.value.scope) {
-      const memberHold = setPersonPickupHold(
-        row.repo,
-        member,
-        { by: answer.author, title: member, url: null },
-        run.root,
-      );
-      if (!memberHold.ok) return memberHold;
-    }
-    const members = continued.value.scope.join(", ");
-    return ok({
-      ...continued.value,
-      detail: `${what}; ${until}; released ${members} from launch record ${record} and held ${continued.value.scope.length === 1 ? "it" : "each"} the same way`,
-    });
+    return continueHeld(row, action, answer, record, `${what}; ${until}`, run);
   }
   return refused(
     `${what}; ${until}; its claim was not released: ${released.failure.reason}; answer again to try the release afresh`,
