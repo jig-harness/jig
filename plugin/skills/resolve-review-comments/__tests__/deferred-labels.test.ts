@@ -429,6 +429,74 @@ describe("a required category", () => {
     });
   });
 
+  const withFlag: Taxonomy = {
+    ...areas,
+    categories: areas.categories.map((c) => ({ ...c, requires: ["frontend"] })),
+    flags: [
+      { id: "pr-followup", requires: [], requiresCategory: [] },
+      { id: "frontend", requires: [], requiresCategory: [] },
+    ],
+  };
+  const flaggedCatalog: CatalogSource = {
+    catalog: parseCatalog({
+      areas: {
+        web: {
+          paths: ["web/**"],
+          tracker: { labels: ["Area:UI"], flags: ["Frontend"] },
+        },
+      },
+    }),
+  };
+  const flaggedLabels = (tax: Taxonomy) =>
+    entryLabels("pr-followup", { path: "web/a.ts" }, tax, () => flaggedCatalog);
+
+  test("satisfies a category prerequisite from the area's tracker flags", () => {
+    expect(flaggedLabels(withFlag)).toEqual({
+      labels: ["pr-followup", "area:ui", "frontend"],
+    });
+  });
+
+  test("reconsiders a required group after adding a flag that exempts it", () => {
+    const exempted: Taxonomy = {
+      ...withFlag,
+      groups: withFlag.groups.map((g) =>
+        g.id === "repo"
+          ? { ...g, required: true, notRequiredOn: ["frontend"] }
+          : g,
+      ),
+    };
+    expect(flaggedLabels(exempted)).toEqual({
+      labels: ["pr-followup", "area:ui", "frontend"],
+    });
+  });
+
+  test("explains an added flag's unmet category prerequisite", () => {
+    const constrained: Taxonomy = {
+      ...withFlag,
+      categories: [
+        ...withFlag.categories,
+        {
+          id: "team",
+          prefix: "team:",
+          labels: ["team:ui"],
+          open: null,
+          max: null,
+          recommended: false,
+          required: false,
+          notRequiredOn: [],
+          fieldOnly: false,
+          requires: [],
+        },
+      ],
+      flags: withFlag.flags.map((f) =>
+        f.id === "frontend" ? { ...f, requiresCategory: ["team"] } : f,
+      ),
+    };
+    expect(flaggedLabels(constrained)).toEqual({
+      why: "'frontend' requires at least one label of category 'team' (team:…) beside it",
+    });
+  });
+
   test("leaves the entry to a person where no area carries one, naming it", () => {
     expect(labelsFor("docs/a.md")).toEqual({
       why: "it lacks an area label: no area covering docs/a.md (docs) carries one",

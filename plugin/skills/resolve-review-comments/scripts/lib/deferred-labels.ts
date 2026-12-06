@@ -33,6 +33,7 @@ import {
   inCategory,
   missingRequired,
   SIZE_GROUP,
+  labelPrerequisiteErrors,
 } from "../../../file-issue/scripts/lib/validate.ts";
 
 /** What a group's label is derived from: the catalog, or why there is none. */
@@ -84,51 +85,83 @@ export function entryLabels(
     return {
       why: `${lacks}: no area of the change-area catalog covers ${path}`,
     };
-  const projected = new Set(
-    areas.flatMap((a) =>
-      (source.catalog.get(a)?.trackerLabels ?? []).map((l) => l.toLowerCase()),
-    ),
-  );
+  const areaLabels = areas.flatMap((id) => {
+    const area = source.catalog.get(id);
+    return area === undefined ? [] : [...area.trackerLabels, ...area.flags];
+  });
+  const projection = {
+    areaLabels,
+    folded: new Set(areaLabels.map((l) => l.toLowerCase())),
+    path,
+    location: `${path} (${listed(areas)})`,
+  };
   const labels = initial;
-  for (const id of missing) {
-    // A group takes exactly one label; a category takes each one the areas carry.
-    const group = taxonomy.groups.find((g) => g.id === id);
-    const category = taxonomy.categories.find((c) => c.id === id);
-    const found = carried(group, category, areas, source.catalog, projected);
-    const lacking = `it lacks ${article(id)} ${id} label`;
-    if (found.length === 0)
+  for (;;) {
+    const remaining = lackedBy(labels, taxonomy, type);
+    if (remaining.length === 0) break;
+    const present = new Set(type === undefined ? labels : [...labels, type]);
+    const plans = remaining.map((id) =>
+      deriveFamily(id, taxonomy, present, projection),
+    );
+    const candidates = plans.flatMap((plan) =>
+      "labels" in plan ? [plan.labels] : [],
+    );
+    const fillable =
+      candidates.find(
+        (candidate) =>
+          labelPrerequisiteErrors([...labels, ...candidate], taxonomy, type)
+            .length === 0,
+      ) ?? candidates[0];
+    // Filling another family may supply a prerequisite or lift a requirement.
+    if (fillable === undefined)
       return {
-        why: `${lacking}: no area covering ${path} (${listed(areas)}) carries one`,
+        why: plans.flatMap((p) => ("why" in p ? [p.why] : [])).join("; "),
       };
-    if (group && found.length > 1)
-      return {
-        why: `${lacking}: the areas covering ${path} carry more than one (${listed(found)})`,
-      };
-    labels.push(...found);
-    const unmet = addRequired(labels, category, projected);
-    if (unmet !== undefined)
-      return {
-        why: `${lacking}: it requires '${unmet}' beside it, which no area covering ${path} (${listed(areas)}) carries`,
-      };
+    labels.push(...fillable);
   }
-  return { labels };
+  const errors = labelPrerequisiteErrors(labels, taxonomy, type);
+  return errors.length === 0 ? { labels } : { why: errors.join("; ") };
 }
 
-/**
- * Add to `labels` what `category`'s labels require beside them, where the
- * areas carry it (`projected`); the first they do not carry, if any.
- */
-function addRequired(
-  labels: string[],
-  category: LabelCategory | undefined,
-  projected: ReadonlySet<string>,
-): string | undefined {
-  for (const needed of category?.requires ?? []) {
-    if (labels.includes(needed)) continue;
-    if (!projected.has(needed.toLowerCase())) return needed;
-    labels.push(needed);
-  }
-  return undefined;
+interface AreaProjection {
+  areaLabels: string[];
+  folded: ReadonlySet<string>;
+  path: string;
+  location: string;
+}
+
+function deriveFamily(
+  id: string,
+  taxonomy: Taxonomy,
+  present: ReadonlySet<string>,
+  projection: AreaProjection,
+): { labels: string[] } | { why: string } {
+  const group = taxonomy.groups.find((g) => g.id === id);
+  const category = taxonomy.categories.find((c) => c.id === id);
+  const found = carried(
+    group,
+    category,
+    projection.areaLabels,
+    projection.folded,
+  );
+  const lacking = `it lacks ${article(id)} ${id} label`;
+  if (found.length === 0)
+    return {
+      why: `${lacking}: no area covering ${projection.location} carries one`,
+    };
+  if (group && found.length > 1)
+    return {
+      why: `${lacking}: the areas covering ${projection.path} carry more than one (${listed(found)})`,
+    };
+  const required = (category?.requires ?? []).filter(
+    (l) => !present.has(l) && !found.includes(l),
+  );
+  const unmet = required.find((l) => !projection.folded.has(l.toLowerCase()));
+  if (unmet !== undefined)
+    return {
+      why: `${lacking}: it requires '${unmet}' beside it, which no area covering ${projection.location} carries`,
+    };
+  return { labels: [...found, ...required] };
 }
 
 /**
@@ -156,13 +189,12 @@ const article = (id: string | undefined): string =>
 function carried(
   group: LabelGroup | undefined,
   category: LabelCategory | undefined,
-  areas: string[],
-  catalog: ChangeAreaCatalog,
+  areaLabels: string[],
   projected: ReadonlySet<string>,
 ): string[] {
   return group
     ? group.labels.filter((l) => projected.has(l.toLowerCase()))
-    : projectedOf(category, areas, catalog);
+    : projectedOf(category, areaLabels);
 }
 
 /**
@@ -171,12 +203,10 @@ function carried(
  */
 function projectedOf(
   category: LabelCategory | undefined,
-  areas: string[],
-  catalog: ChangeAreaCatalog,
+  areaLabels: string[],
 ): string[] {
   if (category === undefined) return [];
-  const spelt = areas
-    .flatMap((a) => catalog.get(a)?.trackerLabels ?? [])
+  const spelt = areaLabels
     .map(
       (l) =>
         category.labels.find((c) => c.toLowerCase() === l.toLowerCase()) ??
