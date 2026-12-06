@@ -93,7 +93,39 @@ export interface PassEvidence {
   cgroup: string | undefined;
 }
 
-/** Re-read ancestry and retain candidates rooted in the pass's ancestry. */
+/**
+ * What a link's own environment says: it carries the pass token, it
+ * provably does not, or it cannot tell. Only a non-empty environment counts
+ * as proof, since an exiting process reads as empty.
+ */
+function linkEnvironment(dir: string, entry: string): "pass" | "free" | null {
+  const environ = procFile(dir, "environ");
+  if (environ === null || environ === "") return null;
+  return environ.split("\0").includes(entry) ? "pass" : "free";
+}
+
+/** The chain still holds the same processes, linked the same way. */
+function stable(links: readonly Link[]): boolean {
+  return links
+    .slice()
+    .reverse()
+    .every((link) => sameLink(link.stat, readStat(link.dir)));
+}
+
+/**
+ * Whether the candidate's ancestry proves it is not a pass process. Linux
+ * reparents an orphan only to a living ancestor it was born under, so every
+ * current ancestor of a pass descendant is a pass process, the driver or
+ * one of the driver's recorded ancestors. A link that is none of these
+ * proves the candidate outside the pass: a live ancestor older than the
+ * pass, or a readable one outside the pass's process group whose
+ * environment lacks the pass token. The latter is the test the scan already
+ * applies to every readable process, and what it starts inherits that
+ * environment. A recorded ancestor of the driver could have adopted a pass
+ * descendant, so reaching one first proves nothing. The links are re-read
+ * at the end so a recycled PID or a reparent during the walk cannot supply
+ * the proof.
+ */
 export function rootedOutsidePass(
   root: string,
   dir: string,
@@ -113,19 +145,16 @@ export function rootedOutsidePass(
       parentStart === undefined ||
       childStart === undefined ||
       parentStart > childStart ||
-      links.some((link) => link.dir === parentDir)
+      links.some((link) => link.dir === parentDir) ||
+      (pass.pgid !== undefined && parent.pgrp === pass.pgid) ||
+      pass.ancestors.includes(child.ppid)
     )
       return false;
     links.push({ dir: parentDir, stat: parent });
-    if (parentStart < pass.start) {
-      // A cgroup can change after fork, so it cannot prove that a token-free
-      // descendant rooted at a pass ancestor belongs to another service.
-      if (pass.ancestors.includes(child.ppid)) return false;
-      return links
-        .slice()
-        .reverse()
-        .every((link) => sameLink(link.stat, readStat(link.dir)));
-    }
+    if (parentStart < pass.start) return stable(links);
+    const environment = linkEnvironment(parentDir, pass.entry);
+    if (environment === "pass") return false;
+    if (environment === "free") return stable(links);
     child = parent;
   }
   return false;
