@@ -114,6 +114,18 @@ function linkEnvironment(dir: string, entry: string): "pass" | "free" | null {
     : null;
 }
 
+/**
+ * A token-free environment alone does not exclude a pass descendant that
+ * stripped the token (`env -u`): that one stays in the pass's process group
+ * and cgroup. The proof therefore needs both of the pass's identities known
+ * and the parent in neither.
+ */
+function outsideGroupAndCgroup(dir: string, pass: PassEvidence): boolean {
+  if (pass.pgid === undefined || pass.cgroup === undefined) return false;
+  const cgroup = cgroupOf(dir);
+  return cgroup !== undefined && cgroup !== pass.cgroup;
+}
+
 /** The chain still holds the same processes, linked the same way. */
 function stable(links: readonly Link[]): boolean {
   return links
@@ -164,7 +176,8 @@ export function rootedOutsidePass(
     if (parentStart < pass.start) return stable(links);
     const environment = linkEnvironment(parentDir, pass.entry);
     if (environment === "pass") return false;
-    if (environment === "free") return stable(links);
+    if (environment === "free")
+      return outsideGroupAndCgroup(parentDir, pass) && stable(links);
     child = parent;
   }
   return false;

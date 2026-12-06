@@ -758,7 +758,7 @@ An ancestry chain that reaches a live process older than the pass can rule
 out a candidate when that ancestor could not have adopted a pass descendant.
 So can a live ancestor started after the pass whose own environment is
 readable and well formed (`NAME=value` entries), lacks the pass token and is
-outside the pass's process group, such as a desktop app's service restarted
+outside the pass's process group and cgroup (both known), such as a desktop app's service restarted
 during the pass whose sandboxed helpers cannot be read. A pass descendant's
 only adopters are the driver and the driver's own ancestors, so such an
 ancestor is not one, and what it starts inherits its environment.

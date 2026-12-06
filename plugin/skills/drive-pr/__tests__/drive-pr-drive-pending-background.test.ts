@@ -9,6 +9,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -160,6 +161,7 @@ function serviceBranch(root: string, token: string): void {
     SERVICE_GROUP,
   );
   writeFileSync(join(root, String(service), "environ"), token);
+  writeFileSync(join(root, String(service), "cgroup"), "0::/service\n");
   writeProcStat(
     join(root, String(helper)),
     String(helper),
@@ -245,7 +247,14 @@ describe("a successful pass that left a background task running", () => {
   // Each scenario: the service root's environment, the pass's process
   // group and the driver's recorded ancestors, and whether the scan clears
   // the unreadable helpers below it.
-  for (const [scenario, environ, pgid, adopters, clears] of [
+  for (const [
+    scenario,
+    environ,
+    pgid,
+    adopters,
+    clears,
+    passCgroup = "/pass",
+  ] of [
     ["token-free root", "OTHER=value\0", 42, [], true],
     ["root carries the token", "JIG_DRIVE_PASS_TOKEN=fixture\0", 42, [], false],
     ["empty root environment", "", 42, [], false],
@@ -259,7 +268,16 @@ describe("a successful pass that left a background task running", () => {
     ],
     ["root in the pass's group", "OTHER=value\0", SERVICE_GROUP, [], false],
     ["root a recorded ancestor", "OTHER=value\0", 42, [SERVICE_PID], false],
-  ] as const)
+    ["pass group unknown", "OTHER=value\0", undefined, [], false],
+    ["root in the pass's cgroup", "OTHER=value\0", 42, [], false, "/service"],
+  ] as readonly (readonly [
+    string,
+    string,
+    number | undefined,
+    number[],
+    boolean,
+    string?,
+  ])[])
     it.skipIf(process.platform !== "linux")(
       `checks a young service branch: ${scenario}`,
       async () => {
@@ -275,6 +293,8 @@ describe("a successful pass that left a background task running", () => {
           pgid,
           start: 2,
           ancestors: [process.pid, ...adopters],
+          cgroup: passCgroup,
+          cgroupNamespace: readlinkSync("/proc/self/ns/cgroup"),
         };
         writeFileSync(
           script,
@@ -322,6 +342,7 @@ describe("a successful pass that left a background task running", () => {
       expect(stopped.stderr).toContain("confined-helper");
       const locks = lockDirs(dir, stateDir, await worktreeLockNameFor(tree));
       expect(lockHeld(locks.pr)).toBe(true);
+      expect(lockHeld(locks.worktree)).toBe(true);
       serviceBranch(root, "OTHER=value\0");
       const rearmed = await runDriveIn(
         dir,
@@ -332,6 +353,7 @@ describe("a successful pass that left a background task running", () => {
       );
       expectSpawnExit({ ...rearmed, stdout: null }, 6);
       expect(rearmed.stderr).toContain("recovered a stale PR #999 lock");
+      expect(rearmed.stderr).toContain("recovered a stale worktree lock");
       expect(rearmed.stderr).not.toContain("possible pass processes");
       expect(existsSync(join(root, String(UNREADABLE_PID), "stat"))).toBe(true);
     },
