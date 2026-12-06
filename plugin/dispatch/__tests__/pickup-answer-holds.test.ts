@@ -118,3 +118,38 @@ it("holds each released member of a carried batch as the anchor is held", async 
     "ENG-14",
   ]);
 });
+
+it("holds the siblings a released whole-batch anchor frees, not the ones its pass claimed", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pickup-holds-"));
+  dirs.push(dir);
+  const row = { repo: SLUG } as never;
+  const read = (() => ({
+    record: {
+      item: "ENG-12",
+      batchItems: [{ key: "ENG-12" }, { key: "ENG-13" }, { key: "ENG-14" }],
+      claimedItems: ["ENG-14"],
+    },
+    state: {
+      kind: "ended",
+      exit: {
+        at: "2026-11-12T17:22:00Z",
+        code: 0,
+        signal: null,
+        said: "Question: Should the batch follow the shared approach?\n",
+      },
+      process: null,
+    },
+    result: "failed",
+  })) as unknown as typeof import("../lib/launches.ts").readEnded;
+  const outcome = await holdPickupForPerson(row, action, answerOf(), "hold", {
+    ports: portsWith(async () => ok("released")),
+    root: dir,
+    read,
+  });
+  expect(outcome.ok).toBe(true);
+  const held = personPickupHolds(SLUG, dir);
+  expect(held.ok && held.value.map((h) => h.item).sort()).toEqual([
+    "ENG-12",
+    "ENG-13",
+  ]);
+});

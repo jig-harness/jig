@@ -8,6 +8,9 @@
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import type { PendingAnswer } from "../../skills/drive-pr/scripts/lib/state/pass-handoff.ts";
 import type { LineDecision } from "./dashboard-contract.ts";
+import { pickupClaimed } from "./actions/pickup-hold.ts";
+import { wholeBatchQuestion } from "./batch-question.ts";
+import { readEnded } from "./launches.ts";
 import { setPersonPickupHold } from "./person-pickup-holds.ts";
 import { parsePickupPr } from "./pickup-condition.ts";
 import type { ActedAnswer, AnswerRow } from "./station-answer-store.ts";
@@ -64,6 +67,21 @@ export function pickupHoldOf(
   return next === "person" ? "person" : "hold";
 }
 
+/** The members of launch record `record` that releasing its whole-batch anchor `item` frees besides it: those its pass never claimed. */
+function releasedSiblings(
+  item: string,
+  record: string | null,
+  root: string | undefined,
+  read: typeof readEnded,
+): string[] {
+  if (record === null) return [];
+  const ended = root === undefined ? read(record) : read(record, root);
+  if (ended === null || !wholeBatchQuestion(ended)) return [];
+  if (ended.record.item !== item) return [];
+  const members = ended.record.batchItems?.map((i) => i.key) ?? [];
+  return members.filter((m) => m !== item && !pickupClaimed(ended.record, m));
+}
+
 /**
  * Hold the item for a person, as the chosen option says, then release the
  * ended pickup's record and claim, so the pickup that starts once a person
@@ -80,7 +98,12 @@ export async function holdPickupForPerson(
   action: Action,
   answer: PendingAnswer,
   kind: "hold" | "person",
-  run: { ports: StationPorts; root: string | undefined },
+  run: {
+    ports: StationPorts;
+    root: string | undefined;
+    /** How an ended launch record is read; the tick's own reader unless a test supplies one. */
+    read?: typeof readEnded;
+  },
 ): Promise<Outcome<string | BatchContinuation, StepFailure>> {
   if (answer.choice?.note !== undefined)
     return refused("answer without a note to place this hold");
@@ -101,8 +124,28 @@ export async function holdPickupForPerson(
       : `held ${action.target}`;
   const until = "no pickup starts until a person releases the hold";
   const record = evidenceText(action, "record");
+  const siblings = releasedSiblings(
+    action.target,
+    record,
+    run.root,
+    run.read ?? readEnded,
+  );
   const released = await run.ports.releasePickup(action.target, record);
-  if (released.ok) return ok(`${what}; ${until}; ${released.value}`);
+  if (released.ok) {
+    // Releasing a whole-batch anchor frees the siblings its pass never claimed; each is held as the anchor is.
+    for (const member of siblings) {
+      const memberHold = setPersonPickupHold(
+        row.repo,
+        member,
+        { by: answer.author, title: member, url: null },
+        run.root,
+      );
+      if (!memberHold.ok) return memberHold;
+    }
+    const also =
+      siblings.length === 0 ? "" : `; held ${siblings.join(", ")} the same way`;
+    return ok(`${what}; ${until}; ${released.value}${also}`);
+  }
   if (
     released.failure.code === "carried" &&
     record !== null &&
