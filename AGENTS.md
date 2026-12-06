@@ -128,7 +128,9 @@ How to apply each is in [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Parallel worktrees**: reuse a branch before creating one, never move work
   with `git stash`, install only with `bun install`.
 - **Pull requests** open as drafts and are driven until every thread is
-  resolved; a person merges, an agent never does. After the merge,
+  resolved. A person merges unless the dispatcher admits the exact head
+  under the default branch’s [delegated merge policy](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
+  Agent sessions always leave the merge to a person or the dispatcher. After the merge,
   [`/jig:followup`](plugin/skills/followup/SKILL.md) settles what the merge
   still owes, with Jig's own arms from `.config/jig.yaml` (`followup.arms`).
 - **File issues through `/jig:file-issue`** (or the tracker scripts it

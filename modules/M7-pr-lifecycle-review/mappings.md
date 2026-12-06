@@ -2,9 +2,11 @@
 
 The module [invariant](README.md) — draft PRs, change-area-selected reviews,
 layered comment-only-until-proven reviewers, a resolve-every-thread loop, a
-Ready by a human or an adopted review driver, a human merge, reviewer code and policy independent of the reviewed
-change, and fork-safe wiring — is tool-independent. This file maps its
-mechanisms onto concrete forges, [review bots](../../GLOSSARY.md), agent
+Ready by a human or an adopted review driver, a human merge by default with a
+narrow policy-admitted delegation exception, reviewer code and policy
+independent of the reviewed change, and fork-safe wiring — is tool-independent.
+This file maps its mechanisms onto concrete forges,
+[review bots](../../GLOSSARY.md), agent
 runtimes, [CI](../../GLOSSARY.md) providers, and
 [issue trackers](../../GLOSSARY.md). Replace `<placeholders>` with your values.
 
@@ -142,9 +144,9 @@ pr_hygiene:
 
 ## Forges — lifecycle primitives + thread-state export
 
-| Forge | Draft PR | Human-only merge | Thread state → gate input |
-|-------|----------|------------------|---------------------------|
-| GitHub | native draft PRs | branch protection: required reviews + required checks, no self-merge of bot PRs | GraphQL `pullRequest.reviewThreads` → rows of (`id`, `isResolved`, reply body), one per reply, newest first |
+| Forge | Draft PR | Merge control | Thread state → gate input |
+|-------|----------|---------------|---------------------------|
+| GitHub | native draft PRs | a person by default; branch protection applies to every merge, with [opt-in delegated merge](#delegated-merge-on-github) for an eligible certified head | GraphQL `pullRequest.reviewThreads` → rows of (`id`, `isResolved`, reply body), one per reply, newest first |
 | GitLab | `Draft:` title prefix | protected branch + "all threads resolved" + approval rules | `merge_requests/:iid/discussions` (`id`, `resolved`, `resolvable`, every note) → same rows |
 | Gitea / Forgejo | native draft PRs | branch protection + required approvals | conversations API → same rows |
 
@@ -171,6 +173,23 @@ moving is not the same claim as "this finding no longer applies", and the author
 is the one who knows which. Treat an outdated thread as a **prompt** to consider
 `moot` — worth surfacing in a review UI or a resolve-comments skill — never as
 the verdict itself.
+
+### Delegated merge on GitHub
+
+Jig's GitHub adapter supports the dispatcher merging an eligible certified head
+under a policy read fresh from the forge's current default branch. A dedicated,
+repository-scoped GitHub App makes the merge request with Contents and Pull
+requests write and Checks read, plus Workflows write for a workflow change.
+Its installation selects exactly the target
+repository, and it has no protection bypass.
+
+The dispatcher rechecks the policy, tracker, review and hold facts. Its writes
+are closed: GitHub's merge request pins the expected head but neither the
+destination branch nor those facts, so the dispatcher sends no merge and a
+person merges. See the
+[configuration](../../plugin/CONFIGURATION.md#delegated-merge) for the policy
+and stops, and [ADR-0030](../../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
+for the decision.
 
 ### Encoding the declared verdict
 
@@ -510,12 +529,13 @@ GitHub Actions and GitLab CI.
 | GitHub / GitLab issues | a `hitl` label revokes autonomous merge for the linked PR; a PR-template checkbox "threads resolved / follow-ups filed" |
 | Linear / Jira | a `hitl` label (see [M0](../M0-instruction-architecture/) / [M9](../M9-tasks-memory/)) marks a deliverable whose merge stays human; deferred threads become linked follow-up issues, whose ids are the `deferred` gate's trail |
 
-The human checkpoints (**merge**, **promote a reviewer to blocking**) are
-enforced by forge settings + the [HITL registry](templates/HITL-REGISTRY.md),
-not by a script — a bot must not hold those. **Mark Ready** is the one
-checkpoint a repository may delegate: an unattended review driver such as
-Jig's `drive-pr` marks a draft Ready at the point
+The human checkpoints are enforced by forge settings plus the
+[HITL registry](templates/HITL-REGISTRY.md); an ordinary agent or review bot
+does not hold them. **Merge** has the narrow, separately provisioned exception
+described above, and a `hitl` label keeps a particular PR with a person.
+**Mark Ready** is another checkpoint a repository may delegate: an unattended
+review driver such as Jig's `drive-pr` marks a draft Ready at the point
 `pull_requests.mark_ready` declares (after its first review round by default,
 after a later round, or only at convergence), so reviewers that skip drafts
-spend their pass on a head the draft-reviewing reviewer has already cleaned. The driver's opt-out
-(`--keep-draft`) keeps the step human.
+spend their pass on a head the draft-reviewing reviewer has already cleaned.
+The driver's opt-out (`--keep-draft`) keeps the step human.

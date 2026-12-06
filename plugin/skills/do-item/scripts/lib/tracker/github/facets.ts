@@ -2,6 +2,7 @@ import {
   unmappedStores,
   unmappedNativeType,
   nativeTypeName,
+  parsedFieldValues,
 } from "./unmapped.ts";
 /**
  * The GitHub adapter's own facet stores: an issue's type kept in GitHub's
@@ -164,6 +165,7 @@ export interface GitHubFacets {
     raw: Record<string, unknown>,
     labels: ReadonlyArray<string>,
     signal?: AbortSignal,
+    verifySize?: true,
   ): Promise<FacetRead>;
   /** What `createIssue`'s input adds for the facets kept in GitHub's own fields. */
   createInput(issue: NewIssue): Promise<Record<string, unknown>>;
@@ -288,26 +290,6 @@ function typeNodes(
 }
 
 /** A field value's field name and its value as text. */
-function fieldValueOf(
-  n: Record<string, unknown>,
-): { field: string; value: string; numeric?: true } | null {
-  const field = n.field;
-  if (field === null || typeof field !== "object" || !("name" in field))
-    return null;
-  const name = (field as { name: unknown }).name;
-  if (typeof name !== "string") return null;
-  if (
-    n.__typename === "IssueFieldSingleSelectValue" &&
-    typeof n.name === "string"
-  )
-    return { field: name, value: n.name };
-  if (n.__typename === "IssueFieldNumberValue" && typeof n.value === "number")
-    return { field: name, value: String(n.value), numeric: true };
-  if (n.__typename === "IssueFieldTextValue" && typeof n.value === "string")
-    return { field: name, value: n.value };
-  return null;
-}
-
 /**
  * Refuse a GitHub facet configuration that keeps two facets in one issue
  * field. Pure, so the audit refuses what the adapter refuses offline.
@@ -522,19 +504,20 @@ export function gitHubFacets(opts: GitHubFacetOptions): GitHubFacets {
     raw: Record<string, unknown>,
     labels: ReadonlyArray<string>,
     signal?: AbortSignal,
+    verifySize?: true,
   ) {
+    const size = kept("size");
+    const strictSize =
+      verifySize === true && size !== null
+        ? (await fieldOf(size, signal)).name
+        : undefined;
     const values =
       fieldStores.length > 0 || nativePriority !== null
-        ? (await fieldValues(issue, raw, signal))
-            .map((n, i) =>
-              fieldValueOf(
-                record(n, `issue ${issue.key}.issueFieldValues[${i}]`),
-              ),
-            )
-            .filter(
-              (v): v is { field: string; value: string; numeric?: true } =>
-                v !== null,
-            )
+        ? parsedFieldValues(
+            await fieldValues(issue, raw, signal),
+            issue.key,
+            strictSize,
+          )
         : [];
     const out: FacetRead & { unmappedFacets?: Facet[] } = {
       priority:
@@ -551,7 +534,6 @@ export function gitHubFacets(opts: GitHubFacetOptions): GitHubFacets {
       out.type =
         name === null ? null : (typeKept.map?.fromTracker(name) ?? null);
     } else if (typeKept !== null) out.type = fromField(typeKept, values);
-    const size = kept("size");
     if (size !== null) out.size = fromField(size, values);
     const unmapped = unmappedStores(
       [...fieldStores, ...(nativePriority === null ? [] : [nativePriority])],

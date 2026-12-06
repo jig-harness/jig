@@ -349,6 +349,19 @@ export function releaseRerunChecksNotice(
   ]);
 }
 
+/** The dispatcher could not use the repository's configured merge App. */
+export function mergeRefusalNotice(
+  slug: string,
+  pr: number,
+  url: string,
+  reason: string,
+): Notice {
+  return notice(`${slug} PR #${pr} merge App refused`, [
+    `PR #${pr} waits for a person. ${reason}`,
+    url,
+  ]);
+}
+
 /** A drive stopped on an exit only a person settles, or with no exit at all. */
 export function stopNotice(slug: string, pr: DrivenPr): Notice {
   if (typeof pr.evidence.rearmFailure === "string")

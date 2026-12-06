@@ -656,17 +656,12 @@ export interface TrackerLabel {
   group: string | null;
 }
 
-/**
- * One tracker as the skills use it. "This team" below is where the
- * configured issues live: a Linear team, or one GitHub repository. Its
- * attachment operations are in `attachment.ts`, its blocked fields' in
- * `blocked-port.ts`.
- */
 /** Verified assignment, or why the queue must refresh after it failed. */
 export type AssignmentResult =
   | { assigned: true }
   | { assigned: false; reason: "race" | "unverified" | "race-unverified" };
 
+/** One tracker scoped to a Linear team, a GitHub repository or a Jira project. */
 export interface Tracker
   extends TrackerAttachments,
     TrackerAssignmentWindow,
@@ -721,6 +716,11 @@ export interface Tracker
   // ── Issue pickup ──
   /** One issue with its labels and children; `null` when it does not exist. */
   getIssue(key: string): Promise<Issue | null>;
+  /** Complete labels and verified size for an item linked to a delegated merge. */
+  mergeItemEvidence?(
+    key: string,
+    signal?: AbortSignal,
+  ): Promise<{ labels: string[]; size: string | null } | null>;
   /** Every comment on an issue, oldest first. */
   listComments(key: string, signal?: AbortSignal): Promise<IssueComment[]>;
   /** Every child of an issue. */

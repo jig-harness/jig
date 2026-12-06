@@ -148,6 +148,19 @@
     },
     {
       "kind": "active",
+      "name": "delegated-merge",
+      "part": "marker",
+      "marker": "jig-delegated-merge",
+      "fieldType": null,
+      "fieldRequired": null,
+      "medium": "forge",
+      "version": 0,
+      "key": null,
+      "writtenBy": "Jig",
+      "meaning": "Records the class, head, passing checks and convergence certificate of a delegated merge. A retry recognizes the comment by head and author."
+    },
+    {
+      "kind": "active",
       "name": "summary-answer",
       "part": "marker",
       "marker": "drive-pr-addressed",

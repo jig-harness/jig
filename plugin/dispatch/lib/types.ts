@@ -777,6 +777,7 @@ export type RepoPhase =
  * projects its labels and reports its shared records.
  */
 export type ApplyStage =
+  | "merge"
   | "steward"
   | "rearm"
   | "pickup"
