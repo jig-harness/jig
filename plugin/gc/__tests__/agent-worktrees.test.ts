@@ -29,6 +29,7 @@ import {
   cleanupFixtures,
   declareVerifier,
   expectVerifiedFile,
+  type Fixture,
   gc,
   idle,
   line,
@@ -201,6 +202,43 @@ describe.skipIf(
     });
     chmodSync(subdirectory, 0o755);
     chmodSync(install, 0o700);
+    expectVerifiedFile(f, "verified");
+    expect(existsSync(ran)).toBe(true);
+  }, 60_000);
+
+  /**
+   * A protected trusted root at `shared/trusted-install`, whose parent
+   * `shared` carries `parentMode`, holding a recording verifier.
+   */
+  function verifierBelowParent(f: Fixture, parentMode: number, ran: string) {
+    const shared = join(f.root, "shared");
+    const install = join(shared, "trusted-install");
+    const elsewhere = join(install, "verify-output");
+    mkdirSync(install, { recursive: true });
+    recordingVerifier(elsewhere, ran);
+    // The fetched base declaration names the verifier too, and the root and
+    // everything below it keep their protection, so only the directories
+    // above the root can refuse it.
+    declareVerifier(f, elsewhere, {
+      roots: [install],
+      message: "declare a verifier below a protected root in a shared parent",
+    });
+    chmodSync(install, 0o700);
+    chmodSync(shared, parentMode);
+  }
+
+  test("a verifier below a protected trusted root whose parent others can write is refused, since the root can be swapped", () => {
+    const f = setup(undefined, true);
+    const ran = join(f.root, "parent-writable-verifier-ran");
+    verifierBelowParent(f, 0o777, ran);
+    expectVerifiedFile(f, "unavailable");
+    expect(existsSync(ran)).toBe(false);
+  }, 60_000);
+
+  test("a verifier below a protected trusted root whose writable parent is sticky still runs", () => {
+    const f = setup(undefined, true);
+    const ran = join(f.root, "parent-sticky-verifier-ran");
+    verifierBelowParent(f, 0o1777, ran);
     expectVerifiedFile(f, "verified");
     expect(existsSync(ran)).toBe(true);
   }, 60_000);

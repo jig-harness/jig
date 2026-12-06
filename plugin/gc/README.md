@@ -189,8 +189,12 @@ root, writable by neither group nor others, and carrying no other hard link.
 A checkout can hard-link a file it may write and change the executable
 through the alias, so the root's protection has to reach the file's contents
 and aliases, not only its path; every directory from the trusted root down to
-the file must also be the machine's own and writable by no group or other. A
-file that fails these checks is refused.
+the file must also be the machine's own and writable by no group or other,
+and every directory above the trusted root, up to the filesystem root, must
+be the machine's own and either writable by no group or other or sticky (as
+`/tmp` is), so no other account can rename the root, or a directory leading
+to it, and put another path in its place. A file that fails these checks is
+refused.
 Its path must be absolute and canonical, without symbolic links. Jig then
 opens the file once, checks those protections on that open object, copies its
 bytes into the private temporary directory, and checks that the copy left the

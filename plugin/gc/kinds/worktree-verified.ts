@@ -273,22 +273,62 @@ function protectedChain(root: string, executable: string): string[] {
 }
 
 /**
- * Whether every directory on the protected chain is the machine's own and
- * writable by no group or other. A writable directory anywhere on it — the
- * trusted root included — lets another account replace the verifier below it,
- * or the subdirectory that leads to it, after the checks below but before it
- * is opened.
+ * Whether a directory above the trusted root lets no other account rename an
+ * entry in it: the machine's own, and either writable by no group or other or
+ * sticky, like `/tmp`. A sticky directory lets only an entry's owner, the
+ * directory's owner or root rename the entry, and the entry below it on the
+ * path is checked to be the machine's own too.
+ */
+function verifierAncestorProtected(stat: BigIntStats): boolean {
+  const uid = process.getuid?.();
+  return (
+    stat.isDirectory() &&
+    ((stat.mode & 0o022n) === 0n || (stat.mode & 0o1000n) !== 0n) &&
+    (stat.uid === 0n || (uid !== undefined && stat.uid === BigInt(uid)))
+  );
+}
+
+/** Every directory above the canonical trusted root, up to the filesystem root. */
+function rootAncestors(root: string): string[] {
+  const ancestors: string[] = [];
+  for (let at = dirname(root); ; at = dirname(at)) {
+    ancestors.push(at);
+    if (dirname(at) === at) return ancestors;
+  }
+}
+
+function directoryIs(
+  directory: string,
+  check: (stat: BigIntStats) => boolean,
+): boolean {
+  const stat = lstatSync(directory, { bigint: true, throwIfNoEntry: false });
+  return stat !== undefined && check(stat);
+}
+
+/**
+ * Whether every directory on the verifier's canonical path, from the
+ * filesystem root down to its parent, is beyond another account's reach. The
+ * protected chain — the trusted root and everything below it — must be the
+ * machine's own and writable by no group or other. Each directory above the
+ * root must keep another account from renaming the entry that leads to the
+ * root. A gap anywhere on the path lets another account swap in a different
+ * directory, or a symbolic link to one, after these checks but before the
+ * verifier is opened; checking the whole path leaves no such gap.
  */
 function chainProtected(root: string, executable: string): boolean {
-  return protectedChain(root, executable).every((directory) => {
-    const stat = lstatSync(directory, { bigint: true, throwIfNoEntry: false });
-    return stat !== undefined && verifierDirectoryProtected(stat);
-  });
+  return (
+    protectedChain(root, executable).every((directory) =>
+      directoryIs(directory, verifierDirectoryProtected),
+    ) &&
+    rootAncestors(root).every((directory) =>
+      directoryIs(directory, verifierAncestorProtected),
+    )
+  );
 }
 
 /**
  * Whether `executable` is a path the machine may authorize: canonical, beneath
- * a trusted installation root whose whole chain down to it is protected,
+ * a trusted installation root, with every directory on its path protected,
  * inside no checkout that carries Git's marker, and beneath no excluded root.
  * Trust comes from the installation root being writable only by the machine: a
  * checkout changes independently of the machine's policy, whatever repository
