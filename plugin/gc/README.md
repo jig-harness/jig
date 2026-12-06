@@ -204,9 +204,11 @@ would otherwise allow collection.
 **Verified content is preserved.** No mechanism excludes writers from a
 worktree through its removal, so a write landing after the last content check
 would be deleted even though the proof promises to keep a changed file, and
-further stat passes only move that window. A worktree holding a file the
-declaration covers is therefore kept, and its receipt names each file with
-the check's outcome. Every refreshed ignored listing is reconciled with the
+further stat passes only move that window. A covered file can equally appear
+after it, at a path absent when every check ran, so no inspection can clear a
+worktree the declaration covers. Every such worktree is therefore kept, and
+its receipt names each file with the check's outcome, or the declared paths
+when none was present. Every refreshed ignored listing is reconciled with the
 evidence the checks produced: a covered file a later listing names, which no
 check judged because it appeared after the first listing, keeps the worktree
 instead of being accounted for by a broader rule. Collection authority for

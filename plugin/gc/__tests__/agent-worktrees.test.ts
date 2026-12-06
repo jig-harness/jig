@@ -149,10 +149,7 @@ console.log(JSON.stringify(rest ? ${JSON.stringify(rest)} : ${JSON.stringify(lis
    * first staging a file when `stage` is set, and writes the attempt's exit
    * code and error output to `window-commit`.
    */
-  const gitAt = (
-    point: "scan" | "verified-listing" | "window",
-    stage = false,
-  ): void => {
+  const gitAt = (point: "scan" | "window", stage = false): void => {
     const real = Bun.which("git");
     if (real === null) throw new Error("git is not on PATH");
     writeFakeProgram(
@@ -176,12 +173,6 @@ if (point === "scan" && hookRan && at.endsWith("agent-a1") && args.includes("ls-
   const seen = (existsSync(counter) ? Number(readFileSync(counter, "utf8")) : 0) + 1;
   writeFileSync(counter, String(seen));
   if (seen === 2) run(["commit", "-q", "--allow-empty", "-m", "late"]);
-}
-if (point === "verified-listing" && at.endsWith("agent-a1") && args.includes("ls-files") && args.includes("--others") && args.includes("--ignored")) {
-  const counter = root + "/verified-listings";
-  const seen = (existsSync(counter) ? Number(readFileSync(counter, "utf8")) : 0) + 1;
-  writeFileSync(counter, String(seen));
-  if (seen === 2) writeFileSync(tree + "/output/generated", "appeared after the proof");
 }
 if (point === "window" && args.includes("worktree") && args.includes("remove")) {
   if (${JSON.stringify(stage)}) {
@@ -413,6 +404,9 @@ describe.skipIf(
       "declare the verifier under a worktree root",
     ]);
     f.command(["git", "push", "origin", "main"]);
+    const installed = f.machine.repositories[0];
+    if (installed === undefined)
+      throw new Error("the fixture names no installed repository");
     writeFileSync(
       join(f.user, ".jig", "jig.yaml"),
       dump({
@@ -421,9 +415,9 @@ describe.skipIf(
           verifier_roots: [trees],
           repositories: [
             {
-              ...f.machine.repositories[0],
+              ...installed,
               bounds: {
-                ...f.machine.repositories[0]!.bounds,
+                ...installed.bounds,
                 worktree_roots: [trees],
                 verified_files: { "output/generated": elsewhere },
               },
@@ -602,20 +596,79 @@ process.exit(content === "generated" ? 0 : 1);
     );
   }, 60_000);
 
-  test("a file a refreshed listing names that no content check judged keeps the worktree", () => {
+  test("a covered file absent at every check keeps the worktree, since it can appear before the removal", () => {
     const f = setup(["output"], true);
     writeFakeProgram(f.verifier, "#!/bin/sh\nexit 0\n");
     mkdirSync(join(f.tree, "output"));
     idle(f);
-    // The proof's listing does not name the file; the listing taken before
-    // removal does, so the broader regenerable rule cannot account for it.
-    f.gitAt("verified-listing");
     const kept = line(gc(f, ["--collect"]));
     expect(kept.outcome).toBe("finding");
-    expect(kept.reason).toContain("output/generated failed content proof");
-    expect(readFileSync(join(f.tree, "output/generated"), "utf8")).toBe(
-      "appeared after the proof",
+    expect(kept.reason).toContain("the declaration covers output/generated");
+    expect(kept.reason).toContain("cannot exclude writers");
+    expect(existsSync(f.tree)).toBe(true);
+  }, 60_000);
+
+  test("a trusted root that holds the primary checkout never authorizes a verifier there", () => {
+    const f = setup(undefined, true);
+    const elsewhere = join(f.repo, "output", "verify-output");
+    const ran = join(f.root, "checkout-verifier-ran");
+    mkdirSync(dirname(elsewhere), { recursive: true });
+    writeFakeProgram(
+      elsewhere,
+      `#!/bin/sh\ntouch ${JSON.stringify(ran)}\nexit 0\n`,
     );
+    writeFileSync(
+      join(f.repo, ".config/jig.yaml"),
+      dump({
+        gc: {
+          kinds: ["worktrees"],
+          worktree_roots: [join(f.root, "worktrees")],
+          scratch_prefixes: [],
+          verified_files: { "output/generated": elsewhere },
+        },
+      }),
+    );
+    // The fetched base declaration names the same verifier, so the pair is
+    // confirmed; only the trusted root decides whether it may run.
+    f.command(["git", "add", ".config/jig.yaml"]);
+    f.command([
+      "git",
+      "commit",
+      "-m",
+      "declare a verifier in the primary checkout",
+    ]);
+    f.command(["git", "push", "origin", "main"]);
+    const installed = f.machine.repositories[0];
+    if (installed === undefined)
+      throw new Error("the fixture names no installed repository");
+    writeFileSync(
+      join(f.user, ".jig", "jig.yaml"),
+      dump({
+        gc: {
+          ...f.machine,
+          verifier_roots: [f.repo],
+          repositories: [
+            {
+              ...installed,
+              bounds: {
+                ...installed.bounds,
+                verified_files: { "output/generated": elsewhere },
+              },
+            },
+          ],
+        },
+      }),
+    );
+    mkdirSync(join(f.tree, "output"));
+    writeFileSync(join(f.tree, "output", "generated"), "generated");
+    idle(f);
+    expect(line(gc(f, []))).toMatchObject({
+      outcome: "finding",
+      details: {
+        verifiedFiles: [{ path: "output/generated", outcome: "unavailable" }],
+      },
+    });
+    expect(existsSync(ran)).toBe(false);
   }, 60_000);
 
   test("a report never runs a verifier chosen only by the checkout", () => {

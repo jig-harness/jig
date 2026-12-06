@@ -75,10 +75,7 @@ import {
 import type { CollectionKind, Proof, Resource } from "../types.ts";
 import { DEFAULT_REGENERABLE_PATHS } from "../regenerable-paths.ts";
 import { currentMs } from "../../shared/time.ts";
-import {
-  processWorktreeRoot,
-  readWorktreeOwner,
-} from "../../shared/process-worktree-owner.ts";
+import { readWorktreeOwner } from "../../shared/process-worktree-owner.ts";
 import { exclusiveGcLock } from "../../shared/gc-lock.ts";
 import {
   processWorktreeIdle,
@@ -96,6 +93,11 @@ import {
   admitAfterHook,
   withVerificationFailure,
 } from "./worktree-removal-admission.ts";
+import {
+  checkoutExclusions,
+  checkoutRoots,
+  type CheckoutRoots,
+} from "./worktree-roots.ts";
 
 /** Seconds `orca worktree rm` may take: it deletes the checkout's files. */
 const ORCA_REMOVE_TIMEOUT_SEC = 300;
@@ -106,7 +108,6 @@ const ORCA_REMOVAL_LIMIT_MS = 30 * 60_000;
  * under the clone's primary checkout, and the `runtime` the inventory marks
  * its worktrees with.
  */
-const AGENT_TOOL_DIR = [".claude", "worktrees"];
 const AGENT_TOOL = "agent-tool";
 /** Seconds `git worktree remove` may take: it deletes the checkout's files, dependency directories included. */
 const GIT_REMOVE_TIMEOUT_SEC = 300;
@@ -723,40 +724,23 @@ function legacyPolicy(
 }
 /** A worktree as the inventory lists it, before any proof. */
 type Listed = { id: string; details: Record<string, unknown> };
-/** A root as git spells a worktree: links resolved and, on Windows, 8.3 short names expanded. */
-function canonicalRoot(root: string): string {
-  try {
-    return realpathSync.native(root);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return root;
-    throw error;
-  }
-}
 /**
  * The linked worktrees in a declared root, and those in the agent tool's
- * directory, marked `runtime: agent-tool`. That directory is derived, not
- * declared: it sits in the primary checkout git lists first, whatever roots
- * the clone declares.
+ * directory or the process opener's, marked with their `runtime`. Both are
+ * derived, not declared: they sit in the primary checkout git lists first
+ * (or beside this clone), whatever roots the clone declares.
  */
-function selectWorktrees(
-  entries: Listed[],
-  roots: string[],
-  repository: string,
-): Listed[] {
-  const canonical = roots.map(canonicalRoot);
-  const processRoot = canonicalRoot(processWorktreeRoot(repository));
-  const primary = entries[0]?.id ?? repository;
-  const agentRoot = canonicalRoot(join(primary, ...AGENT_TOOL_DIR));
+function selectWorktrees(entries: Listed[], roots: CheckoutRoots): Listed[] {
   return entries.slice(1).filter((entry) => {
-    if (within(canonicalWorktree(entry.id), processRoot)) {
+    if (within(canonicalWorktree(entry.id), roots.process)) {
       entry.details.runtime = "process";
       return true;
     }
-    if (within(entry.id, agentRoot)) {
+    if (within(entry.id, roots.agent)) {
       entry.details.runtime = AGENT_TOOL;
       return true;
     }
-    return canonical.some((root) => within(entry.id, root));
+    return roots.declared.some((root) => within(entry.id, root));
   });
 }
 /** Mark each worktree Orca manages `runtime: orca`, with its id and path; the rest `none`, an agent tool's left as it is. */
@@ -829,6 +813,8 @@ export function worktreesKind(
     string,
     { identity: WorktreeIdentity; content: WorktreeContentPolicy }
   >();
+  // Every path this inventory found a checkout in, for verifier exclusion.
+  let excludedRoots: string[] = [];
   return {
     name: "worktrees",
     repository,
@@ -863,7 +849,19 @@ export function worktreesKind(
           "malformed",
           "Git worktree inventory was empty or malformed",
         );
-      const selected = selectWorktrees(entries, roots, repository);
+      const checkout = checkoutRoots(
+        entries[0]?.id ?? repository,
+        roots,
+        repository,
+      );
+      const selected = selectWorktrees(entries, checkout);
+      // The declared roots, the primary checkout and both derived roots, and
+      // every worktree the inventory found: a verifier inside any of them is
+      // checkout content, not machine policy.
+      excludedRoots = checkoutExclusions(
+        checkout,
+        selected.map((entry) => entry.id),
+      );
       for (const entry of selected) {
         const identity = await worktreeIdentity(entry.id);
         if (!identity.ok) continue;
@@ -873,8 +871,8 @@ export function worktreesKind(
       }
       if (orca === undefined) return ok(selected);
       return orcaInventory(orca, repository, selected, [
-        ...roots.map(canonicalRoot),
-        canonicalRoot(join(entries[0]?.id ?? repository, ...AGENT_TOOL_DIR)),
+        ...checkout.declared,
+        checkout.agent,
       ]);
     },
     prove: async (resource) => {
@@ -890,9 +888,9 @@ export function worktreesKind(
         verifiedFiles: verifiedFiles?.size
           ? {
               rules: verifiedFiles,
-              // The machine names the installation roots; a declared worktree
-              // root never holds a trusted verifier.
-              roots: { trusted: verifierRoots, excluded: roots },
+              // The machine names the installation roots; a checkout root,
+              // declared or discovered, never holds a trusted verifier.
+              roots: { trusted: verifierRoots, excluded: excludedRoots },
               evidence: previous,
             }
           : undefined,

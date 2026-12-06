@@ -791,7 +791,7 @@ export async function worktreeProof(
     ignoredContent: { ...facts.ignoredContent, other: [] },
   });
   if (unarchivable) return receipt(unarchivable);
-  const verified = verifiedContentProof(facts, verification);
+  const verified = verifiedContentProof(facts, policy.verifiedFiles);
   if (verified !== null) return verified;
   const planned = legacyArchivePlan(
     path,
@@ -821,18 +821,30 @@ export async function worktreeProof(
  * strength of one. No mechanism excludes writers from a worktree through its
  * removal, so a write landing after the last check would be deleted even
  * though the proof promised to keep a changed file; a further stat pass only
- * moves that window. Verified content is therefore preserved, and the proof
- * says so, until removal can exclude writers. A failed or inconclusive check
- * keeps the worktree too, naming the outcome.
+ * moves that window. A covered file can also appear at any point before the
+ * removal, including one absent at every check, and nothing observes it in
+ * that window. Every worktree the declaration covers is therefore preserved,
+ * and the proof says so, until removal can exclude writers. A failed or
+ * inconclusive check keeps the worktree too, naming the outcome.
  */
 function verifiedContentProof(
   facts: WorktreeEvidence,
-  verification: VerifiedFileEvidence | undefined,
+  declaration: WorktreeContentPolicy["verifiedFiles"],
 ): Outcome<Proof> | null {
-  const results = verification?.results ?? [];
+  if (declaration === undefined) return null;
+  const results = declaration.evidence?.results ?? [];
   const failed = results.find((file) => file.outcome !== "verified");
   const named = failed ?? results[0];
-  if (named === undefined) return null;
+  if (named === undefined)
+    return withSetAside(
+      facts,
+      {
+        state: "finding",
+        reason: `kept: the declaration covers ${namedPaths([...declaration.rules.keys()])}, and a removal cannot exclude writers, so a covered file appearing before it is preserved`,
+      },
+      null,
+      results,
+    );
   const reason =
     failed === undefined
       ? `verified file ${named.path} is preserved: a removal cannot exclude writers, so its content is kept`
