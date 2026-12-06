@@ -307,15 +307,48 @@ export type SessionRemovalRun = (
 
 /** The marker file that keeps the idle sweep off an account while its launch's removal commands run. */
 const REMOVING_MARKER = ".jig-removing-sessions";
+let markerCount = 0;
+
+/**
+ * Mark `record`'s account directory as being cleaned, so the idle sweep
+ * leaves its database alone. Each claim is its own file, so concurrent
+ * launches on one account never release each other's. Take it before the
+ * launch's exit is recorded (which frees the account's slot); the returned
+ * function releases it.
+ */
+export function claimSessionRemoval(
+  record: Pick<LaunchRecord, "provider" | "configDir">,
+): () => void {
+  if (record.provider === undefined || !owned(record.configDir))
+    return () => undefined;
+  const marker = join(
+    record.configDir,
+    `${REMOVING_MARKER}.${process.pid}.${++markerCount}`,
+  );
+  try {
+    mkdirSync(record.configDir, { recursive: true });
+    writeFileSync(marker, String(currentMs()));
+  } catch (error) {
+    swallow(error, "a removal marker was not written");
+  }
+  return () => rmSync(marker, { force: true });
+}
 
 /** Whether `configDir` holds a removal marker younger than the longest removal can take. */
 function removing(configDir: string): boolean {
   try {
-    const age =
-      currentMs() - statSync(join(configDir, REMOVING_MARKER)).mtimeMs;
-    return age < 2 * REMOVALS_TIMEOUT_MS;
+    return readdirSync(configDir).some((name) => {
+      if (!name.startsWith(REMOVING_MARKER)) return false;
+      try {
+        const age = currentMs() - statSync(join(configDir, name)).mtimeMs;
+        return age < 2 * REMOVALS_TIMEOUT_MS;
+      } catch (error) {
+        swallow(error, "no removal marker was read");
+        return false;
+      }
+    });
   } catch (error) {
-    swallow(error, "no removal marker was read");
+    swallow(error, "no removal marker was listed");
     return false;
   }
 }
@@ -435,10 +468,18 @@ export function removeLaunchTranscripts(
   record: Pick<LaunchRecord, "provider" | "vendor" | "configDir">,
   sessions: readonly string[],
   run: SessionRemovalRun = spawnRemoval,
+  release?: () => void,
 ): number {
-  if (record.provider === undefined || !owned(record.configDir)) return 0;
+  if (record.provider === undefined || !owned(record.configDir)) {
+    release?.();
+    return 0;
+  }
   const harness = harnessNamed(record.vendor);
-  if (harness === null) return 0;
+  if (harness === null) {
+    release?.();
+    return 0;
+  }
+  const done = release ?? claimSessionRemoval(record);
   const ids = sessions.filter((session) => session !== "");
   let removed = 0;
   try {
@@ -450,15 +491,12 @@ export function removeLaunchTranscripts(
   } catch (error) {
     swallow(error, "a provider launch's transcripts were not all removed");
   }
-  const marker = join(record.configDir, REMOVING_MARKER);
   try {
-    mkdirSync(record.configDir, { recursive: true });
-    writeFileSync(marker, String(currentMs()));
     removed += removeStoredSessions(record.configDir, harness, ids, run);
   } catch (error) {
     swallow(error, "a provider launch's stored sessions were not all removed");
   } finally {
-    rmSync(marker, { force: true });
+    done();
   }
   return removed;
 }
