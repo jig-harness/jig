@@ -1,3 +1,5 @@
+import type { OptionNext } from "./decision-values.ts";
+
 /** The option and call shared by decision sheets and parked decisions. */
 export interface Option {
   /** One to eight letters or digits within its call. */
@@ -9,6 +11,8 @@ export interface Option {
   keep?: string[];
   rightWhen?: string;
   obligation?: string;
+  /** What the dispatcher does when a person chooses it, for a decision a dispatched pass framed; absent is `pass`. */
+  next?: OptionNext;
 }
 
 export interface Call<O extends Option = Option> {

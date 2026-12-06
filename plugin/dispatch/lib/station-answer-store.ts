@@ -260,6 +260,27 @@ function continuesFor(
 /** What narrows the read to a target's own carries and the continuations, which `continuesFor` then checks exactly. */
 const CONTINUATION_LIKE = `%"step":"${CONTINUATION_STEP}"%`;
 
+/**
+ * The items a pickup must launch alone, outside any batch, or its session
+ * could not be handed the answer meant for it: each item named by an
+ * untaken continuation's scope, and each item with an untaken answer of its
+ * own, which only a launch of that item takes (`takeCarried`).
+ */
+export function keptApartKeys(repo: string, root = stateRoot()): Set<string> {
+  const keys = continuationScopeKeys(repo, root);
+  const rows = stateDb(root)
+    .query(
+      `SELECT target, carry FROM station_answers
+       WHERE repo = ? AND carry IS NOT NULL AND consumed_by IS NULL`,
+    )
+    .all(repo) as { target: string; carry: string }[];
+  for (const row of rows) {
+    const carry = carriedOf(row.carry);
+    if (carry !== null && ownTask(carry)) keys.add(row.target);
+  }
+  return keys;
+}
+
 /** The items named by an untaken continuation's scope: a pickup of one of them must launch apart from items outside the scope, or its session could not be handed the answer. */
 export function continuationScopeKeys(
   repo: string,

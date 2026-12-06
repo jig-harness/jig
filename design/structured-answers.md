@@ -90,6 +90,16 @@ A pickup or follow-up pass can record its question, options and
 recommendation in its result. The next pass receives the chosen option
 and any note. See [what a dispatched session leaves](dispatched-sessions.md).
 
+A pickup pass marks what each option leaves to the dispatcher
+(`call.options[].next`). An option that holds the item (`hold`), or whose
+next step is a person's (`person`), is carried out by the dispatcher
+itself: it holds the item, the answer reads `held`, and no pass starts
+until a person releases the hold. Only an option that asks for another
+pass (`pass`, or none named) releases the item and hands its next launch
+the chosen option. An item with an answer no launch has taken yet
+launches alone, never as another item's batch member, so its own launch
+is the one that takes it.
+
 ### The tick frames what it detects
 
 The dispatcher frames options for situations it can act on. It derives

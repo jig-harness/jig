@@ -53,6 +53,22 @@ test("strict JSON paths name misspelt fields without interpreting text as labels
   const rendered = renderParkedDecision(decision);
   expect(rendered).toContain("Reversible: No");
 });
+test("an option's next step is one the dispatcher knows", () => {
+  const withNext = (next: unknown) => ({
+    ...decision,
+    call: {
+      ...decision.call,
+      options: decision.call.options.map((o, i) =>
+        i === 0 ? { ...o, next } : o,
+      ),
+    },
+  });
+  for (const next of ["pass", "hold", "person"])
+    expect(checkParkedDecision(withNext(next), "escalated")).toEqual([]);
+  expect(checkParkedDecision(withNext("later"), "escalated")).toContain(
+    "$.call.options[0].next: must be one of pass, hold, person",
+  );
+});
 test("all option and recommendation invariants survive JSON", () => {
   const call = {
     ...decision.call,

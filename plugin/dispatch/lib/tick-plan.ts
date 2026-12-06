@@ -29,7 +29,7 @@ import { planFailureNotices } from "./failure-notices.ts";
 import { readOutcomes, settleFollowups } from "./followup-outcomes.ts";
 import { readReleases, reconcileReleases } from "./followup-releases.ts";
 import { observePrRead, readIdle, updateIdle } from "./idle.ts";
-import { continuationScopeKeys } from "./station-answer-store.ts";
+import { keptApartKeys } from "./station-answer-store.ts";
 import { type ReadRecord, settledEnds } from "./launches.ts";
 import { keepOwedFollowups } from "./followup-window.ts";
 import { holdBack, type PlanInput, planTick } from "./plan.ts";
@@ -379,7 +379,7 @@ function planRepo(
     retried: settledEnds(),
     rerunsHeld: context.rerunsHeld ?? null,
     idleSince: readIdle(repo),
-    scopedItems: continuationScopeKeys(repo),
+    scopedItems: keptApartKeys(repo),
     nowMs,
   });
   report.actions.push(...plan.actions);

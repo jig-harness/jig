@@ -518,6 +518,70 @@ function pickupWaitPr(
   )?.[1];
 }
 
+/**
+ * For an answer to a pickup pass's own decision, the hold its chosen option
+ * names (`next`: `hold`, or `person` for a person's next step), or
+ * `undefined` for an option that starts another pass. An option that names
+ * no step, or `pass`, starts one; any other value holds, so a step this
+ * version does not know never starts a pass the option did not ask for.
+ */
+function pickupHoldOf(
+  decision: LineDecision,
+  answer: PendingAnswer,
+): "hold" | "person" | undefined {
+  if (
+    decision.answer?.station !== "pickup" ||
+    decision.answer.framedBy !== "session"
+  )
+    return undefined;
+  const name = answer.choice?.option;
+  const option = decision.decision?.call.options.find((o) => o.name === name);
+  const next: string | undefined = option?.next;
+  if (next === undefined || next === "pass") return undefined;
+  return next === "person" ? "person" : "hold";
+}
+
+/**
+ * Hold the item for a person, as the chosen option says, then release the
+ * ended pickup's record and claim, so the pickup that starts once a person
+ * releases the hold is a fresh one. The hold is written first: no tick in
+ * between can start a pass. A release that fails leaves the hold standing,
+ * and the detail says so.
+ */
+async function holdPickupForPerson(
+  row: AnswerRow,
+  action: Action,
+  answer: PendingAnswer,
+  kind: "hold" | "person",
+  run: { ports: StationPorts; root: string | undefined },
+): Promise<Outcome<string, "refused">> {
+  const held = setPersonPickupHold(
+    row.repo,
+    action.target,
+    {
+      by: answer.author,
+      title: evidenceText(action, "title") ?? action.target,
+      url: evidenceText(action, "url"),
+    },
+    run.root,
+  );
+  if (!held.ok) return held;
+  const what =
+    kind === "person"
+      ? `held ${action.target} for a person to take the next step`
+      : `held ${action.target}`;
+  const until = "no pickup starts until a person releases the hold";
+  const released = await run.ports.releasePickup(
+    action.target,
+    evidenceText(action, "record"),
+  );
+  return ok(
+    released.ok
+      ? `${what}; ${until}; ${released.value}`
+      : `${what}; ${until}; its claim was not released: ${released.failure.reason}`,
+  );
+}
+
 function holdPickupFromAnswer(
   row: AnswerRow,
   action: Action,
@@ -601,7 +665,8 @@ function carryOf(
   if (
     step === undefined ||
     !STARTS_SESSION.has(step) ||
-    pickupWaitPr(decision, counted) !== undefined
+    pickupWaitPr(decision, counted) !== undefined ||
+    pickupHoldOf(decision, counted) !== undefined
   )
     return null;
   const carried = carriedOf(decision, counted);
@@ -620,6 +685,7 @@ function carryOf(
 /** The step the counted answer takes, run. */
 async function stepOutcome(
   action: Action & { cause: NeedCause },
+  decision: LineDecision,
   step: ReturnType<typeof stepOf>,
   waitPr: string | undefined,
   run: { counted: PendingAnswer; row: AnswerRow; ports: StationPorts },
@@ -628,6 +694,9 @@ async function stepOutcome(
   const { counted, row, ports } = run;
   if (waitPr !== undefined)
     return holdPickupFromAnswer(row, action, counted, waitPr, root);
+  const hold = pickupHoldOf(decision, counted);
+  if (hold !== undefined)
+    return holdPickupForPerson(row, action, counted, hold, { ports, root });
   if (step === undefined)
     return refused(
       `${counted.choice?.option ?? ""} is not an option the dispatcher carries out`,
@@ -663,6 +732,7 @@ async function act(
   const waitPr = pickupWaitPr(decision, counted);
   const outcome = await stepOutcome(
     action,
+    decision,
     step,
     waitPr,
     { counted, row, ports },
@@ -671,6 +741,7 @@ async function act(
   const { detail, continued } = stepRead(outcome);
   const handedOff =
     waitPr !== undefined ||
+    pickupHoldOf(decision, counted) !== undefined ||
     step === "hold" ||
     step === "inspect" ||
     step === "tag";
@@ -971,6 +1042,11 @@ function answeredHoldWhy(action: Action): string {
     /^held .+ until PR #\d+ merges$/.test(acted.detail)
   )
     return `${acted.author} chose ${acted.option}; ${acted.detail}, and the pickup resumes when it merges`;
+  if (
+    acted?.detail != null &&
+    /^held .+; no pickup starts until/.test(acted.detail)
+  )
+    return `${acted.author} chose ${acted.option}; ${acted.detail}`;
   if (action.cause !== "release-owed")
     return `${action.answered?.acted?.author ?? "a person"} chose I'll handle it — hide this card for this ${action.cause ?? "need"}; nothing is done and the work stays where it is; it returns when its facts change`;
   const unread = action.answered?.unread;

@@ -53,6 +53,9 @@
               "obligation": {
                 "type": "string"
               },
+              "next": {
+                "type": "string"
+              },
               "reversible": {
                 "type": "boolean"
               }
