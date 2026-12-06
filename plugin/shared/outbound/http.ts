@@ -301,7 +301,6 @@ async function retryAdmission(
   governor: BudgetGovernor,
   key: string,
   request: HttpRequest,
-  held: OutboundFailure,
   signal: AbortSignal,
   deadlineAt: number,
 ): Promise<ReturnType<typeof admitted>> {
@@ -309,18 +308,21 @@ async function retryAdmission(
   const until = began + Math.min(ADMISSION_WAIT_MS, (deadlineAt - began) / 4);
   while (!signal.aborted) {
     const remaining = until - performance.now();
-    if (remaining <= 0) break;
-    try {
-      await waitForRetry(Math.min(ADMISSION_POLL_MS, remaining), signal);
-    } catch {
-      break;
+    if (remaining > 0) {
+      try {
+        await waitForRetry(Math.min(ADMISSION_POLL_MS, remaining), signal);
+      } catch {
+        return { held: stoppedFirst(request) };
+      }
     }
-    if (signal.aborted || performance.now() >= until) break;
+    if (signal.aborted || performance.now() >= deadlineAt)
+      return { held: stoppedFirst(request) };
     const admission = admitted(governor, key, request, true);
     if (!("held" in admission) || admission.held.code !== "local-contention")
       return admission;
+    if (remaining <= 0 || performance.now() >= until) return admission;
   }
-  return { held };
+  return { held: stoppedFirst(request) };
 }
 
 /** Record what the destination's answer says of its hold: a 429 holds it, any other answer, a failure included, ends the refusals in a row. */
@@ -394,7 +396,6 @@ async function sendOnce<T>(
       governor,
       key,
       request,
-      admission.held,
       signal,
       deadlineAt,
     );

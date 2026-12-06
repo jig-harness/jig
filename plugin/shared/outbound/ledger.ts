@@ -221,6 +221,9 @@ export function recordCall(input: CallRecord): void {
   writeCall(input, until);
 }
 
+/** The records database's default wait for another writer. */
+const SHARED_BUSY_MS = 10_000;
+
 function writeCall(input: CallRecord, retryUntil: number): void {
   const operation = context.getStore()?.operation;
   if (operation !== undefined) input = { ...input, operation };
@@ -257,7 +260,13 @@ function writeCall(input: CallRecord, retryUntil: number): void {
         swallow(opened.failure, "the outbound cost ledger");
       return;
     }
-    storeCall(opened.value, input, caller, at);
+    // The connection is shared with the budget's own store: opening with no
+    // wait must not leave that store's writes without their usual timeout.
+    try {
+      storeCall(opened.value, input, caller, at);
+    } finally {
+      opened.value.run(`PRAGMA busy_timeout = ${SHARED_BUSY_MS}`);
+    }
   } catch (error) {
     if (!retryBusy(error)) swallow(error, "write the outbound cost ledger");
   }

@@ -1,4 +1,4 @@
-import { expect, mock, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { Buffer } from "node:buffer";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
@@ -167,24 +167,34 @@ async function withLockedBudget(
   }
 }
 
-test("a dispatch read is sent after the local budget write lock clears", async () => {
+test("a dispatch read is retried after the final local budget wait", async () => {
   await withLockedBudget(async (release) => {
     const fetchImpl = mock(fetchAnswer("valid"));
-    const pending = callHub(
-      target,
-      "read",
-      {},
-      {
-        credential: "fixture-token",
-        readRepository: "example/repo",
-        timeoutMs: 1_000,
-        fetchImpl: fetchImpl as unknown as typeof fetch,
-      },
-    );
-    expect(fetchImpl).not.toHaveBeenCalled();
-    release();
-    expect(await pending).toMatchObject({ ok: true });
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    let now = 0;
+    const clock = spyOn(performance, "now").mockImplementation(() => {
+      const value = now;
+      now += 5;
+      return value;
+    });
+    try {
+      const pending = callHub(
+        target,
+        "read",
+        {},
+        {
+          credential: "fixture-token",
+          readRepository: "example/repo",
+          timeoutMs: 40,
+          fetchImpl: fetchImpl as unknown as typeof fetch,
+        },
+      );
+      expect(fetchImpl).not.toHaveBeenCalled();
+      release();
+      expect(await pending).toMatchObject({ ok: true });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
 
@@ -224,6 +234,51 @@ test("a dispatch read records zero requests when its local budget stays locked",
         system: "hub",
         operation: "read",
         failure: "local-contention",
+        requests: 0,
+        cost: 0,
+      },
+    ]);
+  });
+});
+
+test("a dispatch read aborted while the local budget is locked is stopped, not contended", async () => {
+  await withLockedBudget(async () => {
+    const controller = new AbortController();
+    let sent = false;
+    const records: CallRecord[] = [];
+    const pending = withLedgerWriter(
+      (row) => records.push(row),
+      () =>
+        callHub(
+          target,
+          "read",
+          {},
+          {
+            readRepository: "example/repo",
+            timeoutMs: 1_000,
+            signal: controller.signal,
+            fetchImpl: (() => {
+              sent = true;
+              throw new Error("this request should be stopped before sending");
+            }) as unknown as typeof fetch,
+          },
+        ),
+    );
+    controller.abort();
+    expect(await pending).toMatchObject({
+      ok: false,
+      unsent: true,
+      failure: {
+        code: "unreachable",
+        reason: "the hub was not sent: the request was stopped first",
+      },
+    });
+    expect(sent).toBe(false);
+    expect(records).toMatchObject([
+      {
+        system: "hub",
+        operation: "read",
+        failure: "unreachable",
         requests: 0,
         cost: 0,
       },
