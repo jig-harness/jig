@@ -8,7 +8,7 @@ import {
   recordMergeMismatch,
   releaseMergeVerification,
 } from "./merge-journal.ts";
-import { mergeNeedNotice } from "./notices.ts";
+import { mergeNeedNotice, hostMergeNeedNotice } from "./notices.ts";
 import type { Action } from "./types.ts";
 
 function pausePath(): string {
@@ -67,7 +67,49 @@ export function mergeVerificationNeed(
   };
 }
 
-/** Replay a mismatch until the operator removes the stop, even if its first notice was interrupted. */
+/**
+ * The need a pending verification raises when the tick that finds it belongs
+ * to another repository: the stop and the mismatch evidence are host-wide,
+ * so the notice carries the host identity — one delivery at any repository
+ * suppresses it at the others — and its target names the pending pull
+ * request without reading as the visited repository's own.
+ */
+function hostMergeVerificationNeed(
+  slug: string,
+  pr: number,
+  url: string,
+  head: string,
+  failure: string,
+): { action: Action; stopped: boolean } {
+  const { reason, stopped } = writeMergePause(failure);
+  return {
+    stopped,
+    action: {
+      stage: "notify",
+      target: `delegated merge of ${slug} PR #${pr}`,
+      record: "forge",
+      cause: "needs-person",
+      reason,
+      evidence: { head },
+      notice: hostMergeNeedNotice(
+        slug,
+        pr,
+        url,
+        reason,
+        `unverified at head ${head}`,
+      ),
+    },
+  };
+}
+
+/**
+ * Replay a mismatch until the operator removes the stop, even if its first
+ * notice was interrupted. Any repository's tick applies the stop and raises
+ * the need: the originating repository's own names its pull request, and
+ * any other's raises the host-level need, so a repository removed from the
+ * machine or no longer owned by this host never leaves every merge waiting
+ * with no stop and no notice.
+ */
 export function recoverMergeVerification(
   repository: string,
 ): { detail: string; action?: Action } | null {
@@ -80,18 +122,18 @@ export function recoverMergeVerification(
   const { slug, attempt, reason } = pending;
   const { pr: number, head, base } = attempt;
   const url = `https://github.com/${slug}/pull/${number}`;
-  if (slug.toLowerCase() !== repository.toLowerCase())
-    return { detail: `Delegated merges wait for verification of ${url}` };
+  const own = slug.toLowerCase() === repository.toLowerCase();
   const mismatch =
     reason ??
     `PR #${number} admitted into ${JSON.stringify(base?.name)} at head ${head}. The dispatcher stopped before recording a verified merge answer.`;
-  const { action, stopped } = mergeVerificationNeed(
-    slug,
-    number,
-    url,
-    head,
-    mismatch,
-  );
+  const { action, stopped } = own
+    ? mergeVerificationNeed(slug, number, url, head, mismatch)
+    : hostMergeVerificationNeed(slug, number, url, head, mismatch);
   if (!pending.stopped) recordMergeMismatch(slug, attempt, mismatch, stopped);
-  return { detail: action.reason, action };
+  return {
+    detail: own
+      ? action.reason
+      : `Delegated merges wait for verification of ${url}`,
+    action,
+  };
 }

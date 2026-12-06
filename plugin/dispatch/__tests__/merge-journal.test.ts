@@ -293,6 +293,118 @@ if (process.argv[2] === "seed") {
   }
 }, 30_000);
 
+test("a pending verification outside its own repository stops the host, raises one host need, and is released from any repository", async () => {
+  const w = world();
+  try {
+    const script = entry(
+      w,
+      `
+import { applyNotices } from ${JSON.stringify(resolve(import.meta.dir, "../lib/actions/notify.ts"))};
+import { noticeComment } from ${JSON.stringify(resolve(import.meta.dir, "../lib/runtime/notice-comment.ts"))};
+import { NOTICES_BRANCH, NOTICES_NAME } from ${JSON.stringify(resolve(import.meta.dir, "../lib/runtime/port.ts"))};
+import { stateRoot } from ${JSON.stringify(resolve(import.meta.dir, "../receipts.ts"))};
+import { pauseReason } from ${JSON.stringify(pause)};
+import { readFileSync, writeFileSync } from "node:fs";
+const arm = (slug, pr) => armMergeVerification(slug, pr, "review-merger[bot]", admitted, base, null);
+switch (process.argv[2]) {
+  case "seed":
+    if (arm(repo, 7) === null) process.exit(1);
+    break;
+  case "other": {
+    mkdirSync(process.env.JIG_HOME, { recursive: true });
+    const recovered = recoverMergeVerification("example/other");
+    if (recovered === null || recovered.action === undefined) process.exit(2);
+    if (recovered.detail !== "Delegated merges wait for verification of https://github.com/" + repo + "/pull/7")
+      process.exit(3);
+    const need = recovered.action;
+    if (need.cause !== "needs-person" ||
+        need.target !== "delegated merge of " + repo + " PR #7" ||
+        need.notice.key !== "host delegated merge needs attention: unverified at head " + head + " in " + repo + " PR #7" ||
+        !need.reason.includes("paused by merge.pause"))
+      process.exit(4);
+    if (pauseReason() === null) process.exit(5);
+    const pending = pendingMergeVerification();
+    if (pending === null || pending.stopped !== true || pending.reason === null)
+      process.exit(6);
+    if (arm("example/other", 8) !== null) process.exit(7);
+    const rows = rowsFor(repo, "PR #7");
+    if (!rows.ok || !rows.value.some((row) => row.event === "delegated merge mismatch"))
+      process.exit(8);
+    console.log(JSON.stringify(need));
+    break;
+  }
+  case "suppress": {
+    const need = JSON.parse(readFileSync(process.env.ACTION, "utf8"));
+    const card = { comment: NOTICES_NAME, unread: false };
+    const sent = [];
+    const runtime = {
+      async notify(_target, message) {
+        sent.push(message);
+        card.comment = noticeComment(card, message, false, new Set()) ?? card.comment;
+        card.unread = true;
+        return { ok: true, detail: "written", comment: card.comment, unread: true };
+      },
+    };
+    const state = {
+      root: stateRoot(),
+      runtime,
+      machine: { runtimeTimeoutMs: 1000, workspaceTimeoutMs: 1000 },
+    };
+    const workspace = {
+      id: "notices",
+      path: join(stateRoot(), "notices"),
+      branch: NOTICES_BRANCH,
+      prs: [],
+      items: [],
+      agents: [],
+      unverifiableTerminals: 0,
+      comment: card.comment,
+      unread: card.unread,
+      name: NOTICES_NAME,
+    };
+    const outcomes = [];
+    for (const slug of [repo, "example/other"]) {
+      const report = { path: "/repo", slug, records: [], unplaced: [], notifications: [], quiet: [], actions: [need] };
+      await applyNotices(
+        state,
+        { path: "/repo", slug, defaultBranch: "main" },
+        report,
+        { ok: true, source: "test", workspaces: [workspace] },
+        { branch: null, lingerMs: 0, renotifyAfterMs: 0 },
+      );
+      outcomes.push(...report.notifications.map((n) => n.outcome));
+    }
+    console.log(JSON.stringify({ outcomes, sent: sent.length }));
+    break;
+  }
+  case "release": {
+    rmSync(join(process.env.JIG_HOME, "merge.pause"));
+    if (recoverMergeVerification("example/other") !== null) process.exit(5);
+    if (arm("example/other", 8) === null) process.exit(6);
+    break;
+  }
+}
+`,
+    );
+    expectSpawnExit(await w.dispatch(["seed"], script), 0);
+    const other = await w.dispatch(["other"], script);
+    expectSpawnExit(other, 0);
+    const actionPath = join(w.dir, "host-need.json");
+    writeFileSync(actionPath, other.stdout);
+    const suppressed = await w.dispatch(["suppress"], script, {
+      ACTION: actionPath,
+    });
+    expectSpawnExit(suppressed, 0);
+    expect(JSON.parse(suppressed.stdout)).toEqual({
+      outcomes: ["sent", "suppressed"],
+      sent: 1,
+    });
+    expectSpawnExit(await w.dispatch(["release"], script), 0);
+  } finally {
+    w.close();
+  }
+}, 30_000);
+
 test("an interrupted verification survives restart and holds every repository until the host stop is written", async () => {
   const w = world();
   try {
