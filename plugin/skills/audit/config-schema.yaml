@@ -189,6 +189,13 @@ fields:
     repository_only: true
     since: 0.247.2
 
+  gc.verified_files:
+    type: map
+    values_type: string
+    read_by: [audit, gc]
+    repository_only: true
+    since: 0.375.0
+
   dispatch.identity:
     type: string
     read_by: [dispatch, do-item]

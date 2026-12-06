@@ -42,6 +42,7 @@ import { currentMs } from "../../shared/time.ts";
  * - `empty`: a directory with nothing in it.
  */
 export type SetAsideRule =
+  | "verified-file"
   | "regenerable-path"
   | "cache-tag"
   | "jig-scratch"
@@ -204,6 +205,7 @@ interface Scan {
   marks: Map<string, SetAsideRule | null>;
   regenerable: readonly string[];
   tracked: ReadonlySet<string>;
+  verified: ReadonlyMap<string, boolean>;
   processOwned: boolean;
   /** The worktree's real path, read on the first link. */
   realRoot?: string;
@@ -471,6 +473,13 @@ function classifyEntry(
   // disposable rule would otherwise account for their containing directory.
   const context = processContext(scan, entry);
   if (context) return context;
+  const verified = scan.verified.get(entry.replace(/\/$/, ""));
+  if (verified !== undefined)
+    return ok(
+      verified
+        ? { ...empty(), setAside: [{ path: entry, rule: "verified-file" }] }
+        : { ...empty(), other: [entry] },
+    );
   if (declaredEntry(scan, entry))
     return ok({
       ...empty(),
@@ -516,6 +525,7 @@ export function classifyIgnored(
   regenerable: readonly string[] = DEFAULT_REGENERABLE_PATHS,
   tracked: ReadonlySet<string> = new Set(),
   processOwned = false,
+  verified: ReadonlyMap<string, boolean> = new Map(),
 ): Outcome<IgnoredContent, "timed-out"> {
   const scan: Scan = {
     root,
@@ -524,6 +534,7 @@ export function classifyIgnored(
     marks: new Map(),
     regenerable,
     tracked,
+    verified,
     processOwned,
   };
   const content = empty();
