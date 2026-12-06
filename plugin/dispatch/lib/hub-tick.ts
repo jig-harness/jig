@@ -122,7 +122,7 @@ export interface HubTick {
   /**
    * Send the host's report queue, and put how it moved on `receipt`. A drain
    * the tick's send window cuts short is deferred, and a failed report is
-   * recorded on `receipt.hubReport`: neither sets the tick's hub status or
+   * recorded as `receipt.hubReportFailure`: neither sets the tick's hub status or
    * holds the hub off the next ticks' reads, which only a failed `hello` or
    * read does.
    */
@@ -692,8 +692,7 @@ export async function beginHubTick(
         };
       if (reportFailure === undefined) return;
       console.error(`jig dispatch: hub report failed: ${reportFailure.reason}`);
-      if (receipt?.hubReport !== undefined)
-        receipt.hubReport.failure = reportFailure;
+      if (receipt !== undefined) receipt.hubReportFailure = reportFailure;
     },
   };
 }

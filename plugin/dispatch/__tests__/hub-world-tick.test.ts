@@ -139,6 +139,7 @@ interface ReportTick {
   pages: number[];
   status: TickReceipt["hub"];
   hubReport?: TickReceipt["hubReport"];
+  hubReportFailure?: TickReceipt["hubReportFailure"];
   retryRecord: boolean;
   hellos: number;
 }
@@ -212,6 +213,7 @@ for (let index = 0; index < ${ticks}; index++) {
     pages,
     status: tick.status(),
     hubReport: receipt.hubReport,
+    hubReportFailure: receipt.hubReportFailure,
     retryRecord: existsSync(join(stateRoot(), "hub-retry-" + fingerprint + ".json")),
     hellos,
   });
@@ -309,7 +311,7 @@ describe("an enrolled tick's world view", () => {
     expect(result?.hubReport?.deferred).toBe(true);
     expect(result?.hubReport?.acknowledged.records).toBe(1_500);
     expect(result?.hubReport?.waiting).toBeGreaterThanOrEqual(3_500);
-    expect(result?.hubReport?.failure).toBeUndefined();
+    expect(result?.hubReportFailure).toBeUndefined();
   }, 90_000);
 
   it("records a report page that times out inside its full deadline on the report alone, leaving the next tick's hub reads enabled", async () => {
@@ -323,7 +325,7 @@ describe("an enrolled tick's world view", () => {
     expect(first?.pages).toEqual([2_000]);
     expect(first?.status).toBeUndefined();
     expect(first?.retryRecord).toBe(false);
-    expect(first?.hubReport?.failure).toEqual({
+    expect(first?.hubReportFailure).toEqual({
       code: "unreachable",
       reason: "the hub did not answer in time",
     });

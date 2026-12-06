@@ -354,17 +354,17 @@ test("a receipt oversized for a page is reported once even when the hub defers",
   expect(second.ok).toBe(true);
 });
 
-test("the outbox is kept under its byte bound, dropping the oldest receipts before current-state records and counting the drop", async () => {
+test("the outbox is kept under its byte bound by dropping the oldest receipts, keeping current-state records and counting the drop", async () => {
   const path = root();
   const now = currentMs();
   outcome(path, "old-outcome", now - 2 * DAY_MS);
   outcome(path, "new-outcome", now - 60_000);
-  const padding = "x".repeat(64 * 1024);
+  const padding = "x".repeat(256 * 1024);
   const runs: string[] = [];
   for (let index = 0; index < 8; index++)
     runs.push(receipt(path, now - (index + 1) * 60 * 60_000, padding));
   // Room for the outcomes and about three receipts.
-  const limit = 3 * padding.length + 32 * 1024;
+  const limit = Math.round(3.5 * padding.length);
   let counts: HubReportCounts | undefined;
   await reportHostTick(
     path,
@@ -377,7 +377,8 @@ test("the outbox is kept under its byte bound, dropping the oldest receipts befo
   );
   const db = outbox(path);
   try {
-    expect(outboxBytes(db)).toBeLessThanOrEqual(limit);
+    // Live pages, which a dropped body frees to within a page or so.
+    expect(outboxBytes(db)).toBeLessThanOrEqual(limit + 16 * 1024);
   } finally {
     db.close();
   }
@@ -417,7 +418,7 @@ test("the outbox is kept under its byte bound, dropping the oldest receipts befo
 test("acknowledged receipts are dropped for the byte bound before any waiting record, and not counted as a loss", async () => {
   const path = root();
   const now = currentMs();
-  const padding = "x".repeat(64 * 1024);
+  const padding = "x".repeat(256 * 1024);
   const sent = receipt(path, now - 2 * 60 * 60_000, padding);
   const pages: ReportPage[] = [];
   await reportHostTick(path, hello, acknowledgeAll(pages));
@@ -431,7 +432,7 @@ test("acknowledged receipts are dropped for the byte bound before any waiting re
     (c) => {
       counts = c;
     },
-    { outboxBytes: padding.length + 16 * 1024 },
+    { outboxBytes: Math.round(1.5 * padding.length) },
   );
   const kept = keys(
     path,
