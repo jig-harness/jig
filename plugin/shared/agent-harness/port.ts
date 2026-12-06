@@ -124,6 +124,23 @@ export interface HarnessEnvironment {
   ): Readonly<Record<string, string>> | null;
   /** A provider profile's skill discovery directory, relative to configDir. */
   skillsDirectory?: string;
+  /**
+   * Files of the host a provider account's launch copies beneath
+   * `configDir` before it starts: each path relative to `configDir`, to the
+   * host's file it copies, for a harness whose directories hide a file the
+   * pass's other programs read (Git's default ignore and attributes files,
+   * beneath the XDG configuration directory). A copy whose host file is
+   * absent is removed. Absent for a harness that hides none.
+   */
+  hostFiles?(host: HostEnvironment): Readonly<Record<string, string>>;
+  /**
+   * The command that removes one session from a store the harness keeps
+   * every session in (OpenCode's database), run in the account's
+   * environment once the launch ends; `null` for a value that is not one of
+   * the harness's session ids. Absent where `sessionStores` name each
+   * session's entries.
+   */
+  sessionRemoval?(session: string): readonly string[] | null;
   /** The credential variables a launch on any account removes. */
   credentialVariables: readonly string[];
   /** Whether `name` is a variable the harness sets in its own sessions, removed so a launched session detects its own agent. */
