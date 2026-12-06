@@ -114,10 +114,16 @@ export async function handOffToRunner(
   // A completion authority can arrive before its public result copy. Its
   // note is intentionally not part of that authority, so a runner refusal
   // must carry a durable startup outcome rather than fall through to success.
-  if (
-    !started &&
-    (result?.started !== true || result.startupSucceeded === false)
-  ) {
+  // That outcome is checked whether or not the command identity was recorded:
+  // a cancelled launch can write cmd.pid while it ends the command, and its
+  // note-less authority must not then read as a successful handoff.
+  if (result?.startupSucceeded === false) {
+    console.error(
+      "foreground-wait: launch failed: the runner reported a failed startup",
+    );
+    return 1;
+  }
+  if (!started && result?.started !== true) {
     console.error(
       "foreground-wait: launch failed: the runner settled without starting the command",
     );
@@ -176,12 +182,23 @@ async function abandonLaunch(
   } catch (error) {
     swallow(error, "launch cancellation request could not be recorded");
   }
-  let reply: StartupResult | null = null;
+  const answered: { reply: StartupResult | null } = { reply: null };
   await waitFor(() => {
-    reply = readableResult(progress);
-    return reply !== null || exited();
+    answered.reply = readableResult(progress);
+    return answered.reply !== null || exited();
   }, CLEANUP_MS);
-  const outcome = outcomeOf(reply);
+  const outcome = outcomeOf(answered.reply);
+  // The completion authority omits the cancellation note but keeps the
+  // runner's explicit startup outcome, and a cancelled launch can record the
+  // command's identity while it ends it. A recorded identity therefore never
+  // turns an explicit failed startup into a successful handoff here either.
+  if (answered.reply?.startupSucceeded === false) {
+    await waitFor(exited, CLEANUP_MS);
+    console.error(
+      "foreground-wait: launch failed: the runner reported a failed startup",
+    );
+    return 1;
+  }
   if (outcome !== null && !outcome.cancelled && progress.commandStarted()) {
     console.log(launchedLine);
     return 0;

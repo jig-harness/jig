@@ -561,6 +561,7 @@ test("a host holds its scope call and 31 watch calls, and its 33rd held call is 
     capabilities: [
       "report-v1",
       "report-drive-polls-v1",
+      "report-line-parts-v1",
       "read-v1",
       "changes-v1",
     ],

@@ -701,8 +701,15 @@ hub's identity key ([Reaching the hub](#reaching-the-hub-only-the-webhook-path-i
   hub acknowledges each page as it commits it, so a backlog drains a page
   at a time and a failed page costs only itself; a tick sends at most 10
   pages and leaves the rest for the next tick. A host reports only records
-  whose revision advanced, tens a tick in steady use. The hub never asks a
-  host for anything, since hosts accept no connection
+  whose revision advanced, tens a tick in steady use. When a repository's
+  line exceeds the page limit on its own, a hub that advertises support for
+  split lines receives bounded parts and a final record describing them.
+  The host keeps sending those parts across ticks until the hub acknowledges
+  that record. The hub's storage reader returns the last complete line
+  while the parts arrive, then returns the new line with all its needs. A host logs an
+  unsendable record's repository, kind and encoded size and sends the other
+  records. Older hubs still receive lines that fit in a single report.
+  The hub never asks a host for anything, since hosts accept no connection
   ([ADR-0011](../docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md)),
   so what the source feed needs on demand is replicated here ahead of the
   asking.

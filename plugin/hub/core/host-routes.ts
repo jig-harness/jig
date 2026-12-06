@@ -19,6 +19,7 @@ import {
   asObject,
   CREDENTIAL_MS,
   DRIVE_POLLS_CAPABILITY,
+  LINE_PART_CAPABILITY,
   readHello,
   readReport,
   REPORT_BUSY_CODE,
@@ -113,6 +114,7 @@ async function hello({
     capabilities: [
       "report-v1",
       DRIVE_POLLS_CAPABILITY,
+      LINE_PART_CAPABILITY,
       ...(readWorld ? ["read-v1"] : []),
       ...(changes ? ["changes-v1"] : []),
     ],
@@ -177,6 +179,14 @@ async function report({
     },
   );
   if (!saved.ok) return saved;
+  if (saved.value.stale && saved.value.reason === "incomplete-line")
+    return ok(
+      codedResponse(
+        400,
+        "incomplete-line",
+        "the line manifest does not match a complete JSON line",
+      ),
+    );
   return saved.value.stale
     ? ok(
         codedResponse(
