@@ -136,6 +136,9 @@ export function processFacts(
   };
 }
 
+/** Why a launch whose stage's cleanup its supervisor recorded unconfirmed holds. */
+export const UNCERTAIN_CLEANUP = "the stage cleanup could not be confirmed";
+
 /** A cleanup uncertainty survives process death, but not a proved restart of its host. */
 export function uncertainCleanupState(
   claim: LaunchClaim | null | undefined,
@@ -149,7 +152,7 @@ export function uncertainCleanupState(
   const facts = processFacts(claim, rows, here);
   return {
     kind: "unknown",
-    reason: "the stage cleanup could not be confirmed",
+    reason: UNCERTAIN_CLEANUP,
     process: claim,
     ...facts,
     ...(facts.liveProcess === undefined && facts.unjudged === undefined

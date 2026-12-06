@@ -1,7 +1,8 @@
 /**
- * Whether a dispatcher still takes over a silent drive whose driver this host
- * shows gone, as the tick reads it beside this machine's launch records,
- * other hosts' launch claims and the pull request's recovery budget.
+ * Whether a dispatcher still takes over a running drive whose driver this
+ * host shows gone, as the tick reads it beside this machine's launch
+ * records, other hosts' launch claims and the pull request's recovery
+ * budget: silent, inside the lease window as past it (`withPresence`).
  */
 import { driveHold } from "../../dispatch/lib/actions/drive-hold.ts";
 import type { ReadRecord } from "../../dispatch/lib/launches.ts";
@@ -16,6 +17,7 @@ import {
   type ParkReading,
   type PrFacts,
 } from "../../dispatch/lib/sources/ledgers.ts";
+import { withPresence } from "../../dispatch/lib/sources/silent-driver.ts";
 import { stallThresholdMs } from "../../skills/drive-pr/scripts/lib/doctor.ts";
 import type { Ledger } from "../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import type { SharedClaim } from "../../shared/records/shared.ts";
@@ -35,17 +37,12 @@ export function takeoverSettled(
   park: ParkReading,
   base: PrFacts["base"],
 ): string | null {
-  const classified = classifyLedger(
-    ledger,
-    currentMs(),
-    stallThresholdMs(),
-    park,
-    {
-      head: pull.head,
-      mergeable: pull.mergeable,
-      ...(base === undefined ? {} : { base }),
-    },
-  );
+  const read = classifyLedger(ledger, currentMs(), stallThresholdMs(), park, {
+    head: pull.head,
+    mergeable: pull.mergeable,
+    ...(base === undefined ? {} : { base }),
+  });
+  const classified = withPresence(read, { gone: true, why: "" });
   if (classified.class !== "silent") return null;
   const silent = {
     number: pull.number,
