@@ -470,9 +470,21 @@ re-read over an interval, divide the `hub_webhook_deliveries` count for
 `admitted-reread` by the sum of the counts for `admitted` and
 `admitted-reread` over that same interval, with `source=github`.
 
-The hub writes nothing on GitHub or Linear. The one request it sends that
-is not a read is asking GitHub to deliver one of the App's own webhooks
-again.
+The hub can ask GitHub to redeliver its App's own failed webhooks. Every
+ten minutes it refreshes the delivery log and works newest first, within
+the reconciliation sweep's interval. A slow log scan leaves half the run's
+time for the redelivery requests it already found. The hub determines the
+age from the original attempt or a time-based delivery ID. Each run can send
+up to 80 redelivery requests at one REST request each. On the regular schedule that is up to
+480 requests an hour, or 9.6% of a 5,000-request hourly budget. Delivery-log
+reads are charged separately through the same governed transport.
+
+The `hub_webhook_redrive_pending` sample reports the number of eligible
+deliveries waiting in the scan, including any left for the next run.
+The `hub.webhook.redrive-expired` event counts failed, unadmitted deliveries
+observed in the scan that were older than the sweep interval. The hub
+stops reading at the window boundary, so that count covers the failures it
+saw, including those on the boundary page.
 
 ### The secrets
 
