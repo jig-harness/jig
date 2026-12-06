@@ -309,7 +309,7 @@ describe("jig dispatch reports what it would start", () => {
       .split("\n")
       .find((c) => c.includes("query DispatchRepository"));
     expect(query).toContain(
-      'defaultBranchRef { name target { ... on Commit { file(path: ".config/jig.yaml")',
+      'defaultBranchRef { name target { ... on Commit { oid file(path: ".config/jig.yaml")',
     );
   });
 

@@ -30,6 +30,7 @@ import type { CloseTabs } from "./followup-run-tabs.ts";
 import { applyNotices } from "./actions/notify.ts";
 import { noticeOutlets } from "./notify-config.ts";
 import { retireRearmRequests } from "./actions/retire-rearm.ts";
+import { releaseRedBaseReservations } from "./actions/red-base-pending.ts";
 import { applyPickups, type PickupContext } from "./actions/pickup.ts";
 import { planOverlap } from "./overlap-plan.ts";
 import { newPreflight, trackerTargetOf } from "./preflight.ts";
@@ -196,6 +197,16 @@ export async function actObserved(
   // it meets the same unreadable-serialization boundary; its other records
   // (follow-ups, needs, facets, causes, re-arms) do not launch pickups.
   const undecided = serialUndecided(observation);
+  if (report.redBase !== undefined)
+    await hooks.guard("pickup", async () =>
+      releaseRedBaseReservations(
+        apply,
+        repo.slug,
+        report,
+        section,
+        observation.tracked.pickups,
+      ),
+    );
   await hooks.guard("steward", () =>
     applyStewardRecords(apply, observation, undecided),
   );

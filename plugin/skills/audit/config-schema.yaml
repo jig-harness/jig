@@ -230,6 +230,24 @@ fields:
     read_by: [dispatch]
     repository_only: true
     since: 0.280.0
+  dispatch.red_base_failures:
+    type: integer
+    min: 2
+    read_by: [dispatch]
+    repository_only: true
+    since: next
+  dispatch.red_base_window:
+    type: string
+    pattern: "^\\d+\\s*[smh]$"
+    read_by: [dispatch]
+    repository_only: true
+    since: next
+  dispatch.red_base_resume_at:
+    type: string
+    pattern: "^[0-9a-f]{40}$"
+    read_by: [dispatch]
+    repository_only: true
+    since: next
   dispatch.missing_priority:
     type: enum
     values: [hold, start]

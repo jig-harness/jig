@@ -2795,6 +2795,13 @@ make, use the entry's term instead.
   starting it again; a pending *follow-up arm* and a parked decision do
   not count as a failure on this release, and a rate-limit wait is logged
   as a quota wall.
+- **Red base** — a repository pause the *dispatcher* infers when pickups of
+  distinct items report the same failing check at the same starting base
+  commit. While it holds, ordinary pickups and relaunches wait; expedited
+  pickups, pull-request drives and follow-ups keep their normal admission.
+  The pause clears when the integration branch's head is observed to have
+  advanced, or a maintainer acknowledges the commit
+  (`dispatch.red_base_resume_at`).
 - **Stuck launch record** — a *launch record* still pending that no tick
   launches again: every launch it is allowed (two) ended as not started or
   unanswered with at least one unanswered, a follow-up's replay can never be

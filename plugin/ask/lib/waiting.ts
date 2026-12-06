@@ -45,6 +45,7 @@ const ACTS: Record<NeedCause, PersonAct> = {
   "release-owed": "answer",
   "double-claim": "choose the session that keeps the item",
   stalled: "look at the stalled pickup",
+  "red-base": "fix the base branch, or acknowledge its commit",
   "nudge-unanswered": "answer the waiting session",
   "pickup-question":
     "settle the pickup's question, then return the item to the dispatch states",
@@ -69,7 +70,7 @@ export function personAct(cause: NeedCause): PersonAct {
 /** One address that waits on a person. */
 export interface WaitingEntry {
   people: string[];
-  /** A station address, or a host-wide target that has no station address. */
+  /** A station address, or a target that has no station address: a host-wide need, or a repository's red-base pause. */
   address: string | null;
   target: string;
   act: PersonAct;
@@ -144,7 +145,10 @@ function entryOf(need: LineNeed): WaitingEntry | null {
         : d.lines.join("\n"),
     ),
   ].filter((q) => q.length > 0);
-  if (host) return { address: null, ...shared(need), questions };
+  // A red-base pause is a repository-level need: no pickup item carries it,
+  // and the act that clears it names the base branch, not a station.
+  if (host || need.cause === "red-base")
+    return { address: null, ...shared(need), questions };
   const station = stationOf(need);
   const key =
     station === "pickup"
