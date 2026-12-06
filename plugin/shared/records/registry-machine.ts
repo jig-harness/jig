@@ -465,7 +465,7 @@ export const MACHINE: RecordKind[] = [
     owner: "hub/host/report.ts",
     at: `${DISPATCH_DIR}hub-report.sqlite`,
     table: "report_state",
-    version: 1,
+    version: 2,
     meaning:
       "The dispatcher's active incarnation, its last replication revision, the hub's last acknowledged revision and the approved scope used to prepare the report queue.",
   },
@@ -475,9 +475,29 @@ export const MACHINE: RecordKind[] = [
     owner: "hub/host/report.ts",
     at: `${DISPATCH_DIR}hub-report.sqlite`,
     table: "report_records",
-    version: 1,
+    version: 2,
     meaning:
-      "The latest scoped body and replication revision for each local record the host reports to the hub. An unacknowledged revision stays available to resend, and the retained records support backfill.",
+      "The latest scoped body and replication revision for each local record the host reports to the hub. An unacknowledged revision stays available to resend, except a receipt's, which goes back to waiting; the retained records support backfill.",
+  },
+  {
+    name: "hub-host-report-receipt",
+    medium: "machine",
+    owner: "hub/host/report-receipts.ts",
+    at: `${DISPATCH_DIR}hub-report.sqlite`,
+    table: "report_receipts",
+    version: 2,
+    meaning:
+      "A tick receipt's scoped body waiting for a replication revision. The newest waiting receipts are numbered once every numbered record is acknowledged, and a receipt older than the hub's receipt retention is dropped unsent.",
+  },
+  {
+    name: "hub-host-report-rejected-receipt",
+    medium: "machine",
+    owner: "hub/host/report-receipts.ts",
+    at: `${DISPATCH_DIR}hub-report.sqlite`,
+    table: "report_rejected_receipts",
+    version: 3,
+    meaning:
+      "The run id of a tick receipt file too large for any report page, so the same unchanged file is not read and rejected again; dropped with the receipt retention.",
   },
   {
     name: "hub-host-report-observation",

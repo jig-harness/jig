@@ -25,7 +25,11 @@ import { errnoCode, swallow } from "../../shared/errors.ts";
 import type { OutboundFailure } from "../../shared/outbound/failure.ts";
 import { log } from "../../shared/log.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
-import { stateRoot, type TickReceipt } from "../receipts.ts";
+import {
+  type HubReportCounts,
+  stateRoot,
+  type TickReceipt,
+} from "../receipts.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import type { TickBound } from "./sources/bounded.ts";
 
@@ -116,7 +120,8 @@ export interface HubTick {
    * (`unheldReasons`). Undefined for a target answered fresh or never asked.
    */
   unheld?(repository: string, target: string): string | undefined;
-  report(): Promise<void>;
+  /** Send the host's report queue, and put how it moved on `receipt`. */
+  report(receipt?: TickReceipt): Promise<void>;
 }
 
 function heldTarget(value: unknown, notOlderThan: number): HubHeld | null {
@@ -629,20 +634,28 @@ export async function beginHubTick(
     read,
     unheld: (repository, target) =>
       unheld.get(`${repository.toLowerCase()} ${target}`),
-    async report() {
-      const reported = await reportHostTick(root, hello, async (page) => {
-        const body = await send("report", page);
-        if (body === REPORT_DEFERRED) {
-          console.warn(
-            "jig dispatch: the hub report is still busy and will be retried on a later tick",
-          );
+    async report(receipt) {
+      const measured = (counts: HubReportCounts) => {
+        if (receipt !== undefined) receipt.hubReport = counts;
+      };
+      const reported = await reportHostTick(
+        root,
+        hello,
+        async (page) => {
+          const body = await send("report", page);
+          if (body === REPORT_DEFERRED) {
+            console.warn(
+              "jig dispatch: the hub report is still busy and will be retried on a later tick",
+            );
+            return null;
+          }
+          if (isMapping(body) && validRevision(body.acknowledgement))
+            return { acknowledgement: body.acknowledgement };
+          if (failure === undefined) stop("invalid-acknowledgement");
           return null;
-        }
-        if (isMapping(body) && validRevision(body.acknowledgement))
-          return { acknowledgement: body.acknowledgement };
-        if (failure === undefined) stop("invalid-acknowledgement");
-        return null;
-      });
+        },
+        measured,
+      );
       if (!reported.ok) {
         console.error(
           `jig dispatch: hub report failed: ${reported.failure.reason}`,

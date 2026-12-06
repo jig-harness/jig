@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -12,7 +12,11 @@ import {
 import { writeLine } from "../../../dispatch/lib/line-store.ts";
 import type { LineSnapshot } from "../../../dispatch/lib/dashboard-contract.ts";
 import { emptyReport } from "../../../dispatch/lib/tick-context.ts";
-import { newRunId, writeReceipt } from "../../../dispatch/receipts.ts";
+import {
+  amendReceipt,
+  newRunId,
+  writeReceipt,
+} from "../../../dispatch/receipts.ts";
 import { closeDatabase } from "../../../shared/records/db.ts";
 import { isoFromMs, currentMs } from "../../../shared/time.ts";
 import { readLineReport, writeReport } from "../../core/host-operations.ts";
@@ -457,9 +461,8 @@ test("skips an unsplittable record while reporting the other records", async () 
   const warn = spyOn(console, "warn").mockImplementation(() => undefined);
   try {
     const pages: ReportPage[] = [];
-    expect((await reportHostTick(path, lineHello, collect(pages))).ok).toBe(
-      true,
-    );
+    const tick = await reportHostTick(path, lineHello, collect(pages));
+    expect(tick.ok ? null : tick.failure.code).toBe("oversized-report-record");
     expect(pages.flatMap((page) => page.records).map(({ key }) => key)).toEqual(
       ["small"],
     );
@@ -663,6 +666,33 @@ test("receipts keep per-repository detail and omit host-wide channel starts", as
   expect(pages[0]?.records[0]?.kind).toBe("receipt");
   expect(JSON.stringify(pages)).not.toContain("private");
   expect(JSON.stringify(pages)).not.toContain("channelStarts");
+});
+
+test("a receipt amended with its original modification time is read again", async () => {
+  const path = root();
+  const now = Temporal.Now.instant();
+  const report = (reason: string) => ({
+    ...emptyReport(REPO, reason),
+    slug: REPO,
+  });
+  const receipt = {
+    version: 1 as const,
+    runId: newRunId(now),
+    startedAt: now.toString(),
+    finishedAt: now.toString(),
+    completed: true,
+    apply: true,
+    exitStatus: 0,
+    repos: [report("first reading")],
+  };
+  const file = writeReceipt(receipt, path);
+  const old = (currentMs() - 3_600_000) / 1000;
+  utimesSync(file, old, old);
+  await reportHostTick(path, hello, async () => null);
+  amendReceipt({ ...receipt, repos: [report("amended reading")] }, path);
+  const pages: ReportPage[] = [];
+  await reportHostTick(path, hello, collect(pages));
+  expect(JSON.stringify(pages)).toContain("amended reading");
 });
 
 test("an enrolled tick trims expired observations even when it sees nothing new", () => {
