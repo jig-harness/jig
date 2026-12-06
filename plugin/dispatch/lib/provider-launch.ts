@@ -32,7 +32,12 @@ import { Defect, swallow } from "../../shared/errors.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentIso } from "../../shared/time.ts";
 import { passEnvironment, providerPassEnvironment } from "./accounts.ts";
-import { type LaunchRecord, recordExit } from "./launches.ts";
+import {
+  isDrive,
+  isInteractive,
+  type LaunchRecord,
+  recordExit,
+} from "./launches.ts";
 import type { WrapperRefusal } from "./cancellation.ts";
 import type { StartupFailure } from "./session-startup.ts";
 import {
@@ -200,10 +205,15 @@ async function resolveLaunchCredential(
       `${record.account}'s provider directory cannot be claimed as Jig-owned`,
     );
   // Materialize global provider-pin files (e.g. OpenCode 2.x XDG_CONFIG_HOME policies)
-  // before the stage starts; fail closed if any cannot be written.
+  // before the stage starts; fail closed if any cannot be written. A headless
+  // pass adds the rules that keep a tool from asking for input; an interactive
+  // attach keeps OpenCode's own tool settings.
   const environment = harnessNamed(account.vendor)?.environment;
   const pinFiles =
-    environment?.providerPinFiles(account.provider.provider) ?? null;
+    environment?.providerPinFiles(
+      account.provider.provider,
+      !isInteractive(record),
+    ) ?? null;
   if (
     pinFiles !== null &&
     !materializeProviderPinFiles(account.configDir, pinFiles)
@@ -399,7 +409,14 @@ export function stageEnvironment(
     throw new Defect(
       `${record.id} is a provider account's launch and reached its stage with no resolved credential`,
     );
-  return providerPassEnvironment(base, record, record.provider, held, withheld);
+  return providerPassEnvironment(
+    base,
+    record,
+    record.provider,
+    held,
+    withheld,
+    !isDrive(record) && !isInteractive(record),
+  );
 }
 
 /** The exact secrets the stage of `record` must never print through: its resolved credential, where this process holds one. */

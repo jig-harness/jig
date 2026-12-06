@@ -89,6 +89,8 @@ export interface DoctorCheck {
 export interface DoctorContext {
   /** The component's installed job, read back from the scheduler; null when there is none. */
   job: InstalledJob | null;
+  /** Why the component's installation checks were skipped, for an external deployment. */
+  installationSkip?: string;
 }
 
 /**
@@ -135,6 +137,8 @@ export interface Component<A = unknown> extends CommandComponent<A> {
   install(request: InstallRequest): Promise<number>;
   uninstall(request: UninstallRequest): Promise<number>;
   status(): Promise<ComponentStatus>;
+  /** Why the component's installation checks do not apply, if deployed externally. */
+  doctorInstallationSkip?(): string | undefined;
   /**
    * Its own checks for `jig doctor` (its machine file, the programs its work
    * needs), beside the ones every component gets: its launcher copy, the

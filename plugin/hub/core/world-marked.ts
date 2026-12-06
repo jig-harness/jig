@@ -7,32 +7,37 @@ import { runJob } from "./jobs.ts";
 import { DIRECTORY_PARTITION, repositoryPartition } from "./partitions.ts";
 import type { JobHandler } from "./scheduling.ts";
 import type { UnitContext } from "./unit.ts";
-import { completeDueRead, takeDueRead } from "./world-operations.ts";
+import {
+  completeDueRead,
+  takeDueRead,
+  type TargetKind,
+} from "./world-operations.ts";
 import type { WorldReader } from "./world-reader.ts";
 import { refreshWorld, type WorldJobPorts } from "./world-refresh.ts";
 
 export const MARKED_JOB = "world:marked";
 const TIMEOUT_MS = 30_000;
 const READ_TIMEOUT_MS = 25_000;
+// Leave time to record a retry and save the job's cursor after a slow read.
+const SETTLE_MS = 3_000;
+const READS_PER_PARTITION = 8;
 
 type Progress = {
   readonly partitions: readonly string[];
   readonly index: number;
+  readonly reads?: number;
 };
 
 /** The bounded context and cleanup for one upstream marked read. */
 function readBudget(
   ports: WorldJobPorts,
   context: UnitContext,
+  deadlineAt: number,
 ): {
   readonly context: UnitContext;
   readonly expired: () => boolean;
   readonly close: () => void;
 } {
-  const deadlineAt = Math.min(
-    context.deadlineAt,
-    ports.clock.now() + READ_TIMEOUT_MS,
-  );
   const stop = new AbortController();
   const timer = setTimeout(
     () => stop.abort(),
@@ -56,15 +61,16 @@ async function retryMarkedRead(
   target: string,
   recoverAt: number,
   failure: Failure,
+  retryBudgetExpired: boolean,
 ): Promise<Outcome<void>> {
   const at = ports.clock.now();
   ports.observability.event(unit, {
     name: "hub.world.marked-read-failed",
     at,
     code: failure.code,
-    fields: { partition, target },
+    fields: { partition, target, retryBudgetExpired },
   });
-  if (failure.code === "too-costly") {
+  if (retryBudgetExpired || failure.code === "too-costly") {
     const deferred = await ports.storage.run(unit, partition, completeDueRead, {
       target,
       recoverAt,
@@ -76,6 +82,58 @@ async function retryMarkedRead(
   return code !== undefined && clearsByWaiting(code)
     ? ok(undefined)
     : { ok: false, failure };
+}
+
+/** Refresh a claimed target and settle its mark while the job still has time to write. */
+async function readMarked(
+  ports: WorldJobPorts,
+  reader: WorldReader,
+  unit: UnitContext,
+  partition: string,
+  {
+    target,
+    kind,
+    recoverAt,
+    deadlineAt,
+  }: {
+    readonly target: string;
+    readonly kind: TargetKind;
+    readonly recoverAt: number;
+    readonly deadlineAt: number;
+  },
+): Promise<Outcome<void>> {
+  const budget = readBudget(ports, unit, deadlineAt);
+  const read = await refreshWorld(
+    ports,
+    reader,
+    budget.context,
+    partition,
+    target,
+    kind,
+    false,
+  ).finally(budget.close);
+  if (!read.ok) {
+    const code = read.failure.code;
+    const retryBudgetExpired =
+      (code === "aborted" || code === "unreachable") &&
+      budget.expired() &&
+      !unit.signal.aborted;
+    return retryMarkedRead(
+      ports,
+      unit,
+      partition,
+      target,
+      recoverAt,
+      read.failure,
+      retryBudgetExpired,
+    );
+  }
+  if (!read.value) return ok(undefined);
+  const completed = await ports.storage.run(unit, partition, completeDueRead, {
+    target,
+    recoverAt,
+  });
+  return completed.ok ? ok(undefined) : completed;
 }
 
 /** Read a due mark once. A crash or failed resource read leaves its recovery mark due. */
@@ -112,7 +170,16 @@ export function markedHandler(
         }
         const partition = progress.partitions[progress.index];
         if (partition === undefined) return ok({ progress, done: true });
+        const reads = progress.reads ?? 0;
+        const advance = { ...progress, index: progress.index + 1, reads: 0 };
         const now = ports.clock.now();
+        const deadlineAt = now + READ_TIMEOUT_MS;
+        // Yield without claiming the target if the next read cannot get a full budget.
+        if (deadlineAt + SETTLE_MS > unit.deadlineAt)
+          return ok({ progress, done: false, yield: true });
+        if (reads >= READS_PER_PARTITION)
+          return ok({ progress: advance, done: false });
+
         // Keep the obligation until the read succeeds. A newer mark refreshes
         // the due time independently of this attempt's completion.
         const recoverAt = now + TIMEOUT_MS;
@@ -121,50 +188,15 @@ export function markedHandler(
           recoverAt,
         });
         if (!due.ok) return due;
-        if (due.value === null)
-          return ok({
-            progress: { ...progress, index: progress.index + 1 },
-            done: false,
-          });
-        const { target, kind } = due.value;
-        const budget = readBudget(ports, unit);
-        const read = await refreshWorld(
-          ports,
-          reader,
-          budget.context,
-          partition,
-          target,
-          kind,
-          false,
-        );
-        budget.close();
-        if (!read.ok) {
-          const failure =
-            budget.expired() && !unit.signal.aborted
-              ? {
-                  ...read.failure,
-                  code: "too-costly" as const,
-                  reason: "the upstream marked read exhausted its retry budget",
-                }
-              : read.failure;
-          const handled = await retryMarkedRead(
-            ports,
-            unit,
-            partition,
-            target,
-            recoverAt,
-            failure,
-          );
-          return handled.ok ? ok({ progress, done: false }) : handled;
-        }
-        if (!read.value) return ok({ progress, done: false });
-        const completed = await ports.storage.run(
-          unit,
-          partition,
-          completeDueRead,
-          { target, recoverAt },
-        );
-        return completed.ok ? ok({ progress, done: false }) : completed;
+        if (due.value === null) return ok({ progress: advance, done: false });
+        const read = await readMarked(ports, reader, unit, partition, {
+          ...due.value,
+          recoverAt,
+          deadlineAt,
+        });
+        return read.ok
+          ? ok({ progress: { ...progress, reads: reads + 1 }, done: false })
+          : read;
       },
     );
     return ran.ok ? ok(undefined) : ran;

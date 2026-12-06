@@ -47,7 +47,15 @@ pull requests the hub sees as active. The dispatcher checks the timestamps
 against its own view of which drives may run or be armed.
 
 The answer gives `targets` in the same order, with `null` for an
-unavailable copy. Each copy carries its last authoritative confirmation
+unavailable copy. The signed JSON body fits within 1 MiB of UTF-8. A
+`"deferred"` slot asks the dispatcher to request that target in another
+page. An `"oversized"` slot means the copy cannot fit on its own. For open
+pull requests, the dispatcher reads those slots individually on the forge.
+Each continuation costs one hub request and zero host GraphQL points. Each
+individual pull request fallback uses one GraphQL request and reports the
+forge's point cost. Its comments use the tick's existing comment reader.
+
+Each copy carries its last authoritative confirmation
 time. A failed refresh includes a `failures` entry with its target index
 and failure code. A target with a refresh already in flight, or whose
 refresh runs out of time, returns its retained copy with an `unreachable`
@@ -94,7 +102,10 @@ checkout is and the forge's part of its observe phase for the open pull
 requests: their drive ledgers, and what the pickup arms, adoption and work
 links read of them. Each repository uses one read for its facts and one
 per page of up to 50 open pull requests. The tick allows up to two seconds
-per call and four seconds for these reads together. It asks for both pull
+per call and four seconds for the facts and first pages together, and a
+separate four-second window for the continuation pages a deferred answer
+asks for, so the sequential rounds can take up to about eight seconds. It
+asks for both pull
 request freshness bounds in each page (10 minutes for one whose drive may
 run or be armed, 75 for the rest). The dispatcher reads the forge itself
 for a repository's pull requests when the hub cannot supply each in full
@@ -387,13 +398,21 @@ acknowledged at once; a delivery whose id, or whose exact body, the hub
 already holds is acknowledged and changes nothing. GitHub's `ping` is
 acknowledged and not kept.
 
-The hub keeps a delivery's body until it is applied and 24 hours after,
-and its id 7 days and as long as it keeps the body. Each repository, and
-the directory that takes Linear's deliveries, holds at most 100 MiB of
-bodies: a delivery whose body would
-pass that is admitted by its id alone and counted as `admitted-reread`:
-it is marked for the hub to read what it is about from the forge or the
-tracker when deliveries are applied.
+The hub keeps a delivery's body until 24 hours after it is applied, and
+its id for 7 days and as long as it keeps the body. Each repository and
+the directory that takes Linear's deliveries each have a 100 MiB budget for
+bodies awaiting application. A delivery whose body would exceed that
+budget is admitted by id and counted as `admitted-reread`. Applying it
+marks its target for a read from the forge or tracker. The marked job
+takes up to eight reads per partition on each pass through the partitions.
+It saves its place when the remaining job time cannot cover another
+read's full budget.
+
+For GitHub, `hub_webhook_held_body_bytes` logs the partition's pending bytes
+after each admission and application. To measure the share of admissions that require a
+re-read over an interval, divide the `hub_webhook_deliveries` count for
+`admitted-reread` by the sum of the counts for `admitted` and
+`admitted-reread` over that same interval, with `source=github`.
 
 The hub writes nothing on GitHub or Linear. The one request it sends that
 is not a read is asking GitHub to deliver one of the App's own webhooks

@@ -25,7 +25,12 @@ import { shellQuote } from "../shared/cli.ts";
 import { swallow } from "../shared/errors.ts";
 import { decodeJson, isRecord } from "../shared/guards.ts";
 import { run } from "../shared/proc.ts";
-import type { Component, ComponentStatus, DoctorCheck } from "./component.ts";
+import type {
+  Component,
+  ComponentStatus,
+  DoctorCheck,
+  DoctorContext,
+} from "./component.ts";
 import {
   available,
   describeSource,
@@ -448,10 +453,10 @@ async function installedJob(
 /** A component's own checks (`Component.doctor`); one that throws is a failure. */
 async function ownChecks(
   component: Component,
-  job: InstalledJob | null,
+  context: DoctorContext,
 ): Promise<DoctorCheck[]> {
   try {
-    return (await component.doctor?.({ job })) ?? [];
+    return (await component.doctor?.(context)) ?? [];
   } catch (error) {
     return [
       fail(
@@ -511,11 +516,17 @@ async function jobChecks(
 async function componentChecks(
   component: Component,
   runtime: Runtime,
+  installationSkip?: string,
 ): Promise<DoctorCheck[]> {
+  if (installationSkip !== undefined)
+    return [
+      ...(await ownChecks(component, { job: null, installationSkip })),
+      skip(`${component.name}:launcher`, installationSkip),
+    ];
   const { job, present } = await installedJob(component);
   const status = await component.status();
   return [
-    ...(await ownChecks(component, job)),
+    ...(await ownChecks(component, { job })),
     ...(await jobChecks(component, status, job, present, runtime)),
     lastRunCheck(component.name, status.lastRun),
   ];
@@ -641,6 +652,30 @@ async function configFitCheck(pluginRoot: string): Promise<DoctorCheck> {
 }
 
 /**
+ * Installation checks for the agent tools and shared command launcher.
+ */
+async function hostChecks(
+  runtime: Runtime,
+  script: string,
+  installationSkip: string | undefined,
+): Promise<DoctorCheck[]> {
+  if (installationSkip !== undefined)
+    return [
+      ...HARNESSES.map((harness) =>
+        skip(`plugin:${harness}`, installationSkip),
+      ),
+      skip("plugin:claude:scopes", installationSkip),
+      skip("command:launcher", installationSkip),
+    ];
+  return [
+    ...HARNESSES.map(pathCheck),
+    ...pluginChecks(),
+    scopedCheck(),
+    await commandCheck(runtime, script),
+  ];
+}
+
+/**
  * Every check, in order: the machine's, then each component `names` selects
  * (all of them when none is named), then the repository's configuration fit.
  */
@@ -649,21 +684,46 @@ async function doctorChecks(options: {
   names: readonly string[];
   script: string;
 }): Promise<DoctorCheck[]> {
-  const runtime = installedRuntime({
-    ...(await recordedPrograms(options.components)),
-    ...pluginPrograms(),
-  });
+  const installationSkips = new Map(
+    options.components.map((component) => [
+      component,
+      component.doctorInstallationSkip?.(),
+    ]),
+  );
+  const selected = options.components.filter(
+    (component) =>
+      options.names.length === 0 || options.names.includes(component.name),
+  );
+  const [soleComponent] = selected;
+  const installationSkip =
+    selected.length === 1 && soleComponent !== undefined
+      ? installationSkips.get(soleComponent)
+      : undefined;
+  const runtime = installedRuntime(
+    installationSkip === undefined
+      ? {
+          ...(await recordedPrograms(
+            options.components.filter(
+              (component) => installationSkips.get(component) === undefined,
+            ),
+          )),
+          ...pluginPrograms(),
+        }
+      : {},
+  );
   const checks = [
     bunCheck(),
-    ...HARNESSES.map(pathCheck),
-    ...pluginChecks(),
-    scopedCheck(),
-    await commandCheck(runtime, options.script),
+    ...(await hostChecks(runtime, options.script, installationSkip)),
     upgradeCheck(),
   ];
-  for (const component of options.components)
-    if (options.names.length === 0 || options.names.includes(component.name))
-      checks.push(...(await componentChecks(component, runtime)));
+  for (const component of selected)
+    checks.push(
+      ...(await componentChecks(
+        component,
+        runtime,
+        installationSkips.get(component),
+      )),
+    );
   checks.push(await configFitCheck(dirname(options.script)));
   return checks;
 }

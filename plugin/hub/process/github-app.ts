@@ -101,11 +101,29 @@ function nextPath(headers: Headers): Outcome<string | null, "invalid"> {
       );
 }
 
+/** GitHub's App delivery log uses numeric ids that can exceed JavaScript's safe integer range. */
+function parseDeliveryLog(text: string): unknown {
+  return JSON.parse(
+    text,
+    (key, value: unknown, context?: { source: string }) =>
+      key === "id" &&
+      typeof value === "number" &&
+      !Number.isSafeInteger(value) &&
+      context !== undefined &&
+      /^[1-9]\d*$/.test(context.source)
+        ? context.source
+        : value,
+  );
+}
+
 /** The answer's body as JSON; an empty body is null. */
-function parsed(text: string): Outcome<unknown, "invalid"> {
+function parsed(
+  text: string,
+  deliveryLog: boolean,
+): Outcome<unknown, "invalid"> {
   if (text.trim() === "") return ok(null);
   return attempt("invalid", "GitHub's answer is not JSON", (): unknown =>
-    JSON.parse(text),
+    deliveryLog ? parseDeliveryLog(text) : JSON.parse(text),
   );
 }
 
@@ -222,7 +240,11 @@ export function githubAppOutbound(options: AppOutboundOptions): OutboundPort {
           : { conditional: request.conditional }),
       });
       if (!answered.ok) return answered;
-      const body = parsed(answered.value.body);
+      const body = parsed(
+        answered.value.body,
+        request.method === "GET" &&
+          request.path.split("?", 1)[0] === "/app/hook/deliveries",
+      );
       if (!body.ok)
         return {
           ok: false,
