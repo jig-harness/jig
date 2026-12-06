@@ -32,6 +32,7 @@ type CheckOutcome =
   | "not-a-regular-file"
   | "too-large"
   | "unreadable"
+  | "unverified"
   | "changed";
 
 export interface VerificationResult {
@@ -49,9 +50,20 @@ interface Witness {
 }
 export interface VerifiedFileEvidence {
   results: VerificationResult[];
-  files: ReadonlyMap<string, boolean>;
-  witnesses: ReadonlyMap<string, Witness>;
+  files: Map<string, boolean>;
+  witnesses: Map<string, Witness>;
 }
+/**
+ * Where a verifier may live. `trusted` holds the machine's installation
+ * roots: an executable must resolve beneath one, so a checkout cannot supply
+ * its own. `excluded` holds the roots worktrees appear in, so a trusted root
+ * that happens to contain one cannot authorize an executable inside it.
+ */
+export interface VerifierRoots {
+  readonly trusted: readonly string[];
+  readonly excluded: readonly string[];
+}
+const NO_ROOTS: VerifierRoots = { trusted: [], excluded: [] };
 
 function objectId(stat: BigIntStats): string {
   return `${stat.dev}:${stat.ino}`;
@@ -160,10 +172,31 @@ function inside(root: string, path: string): boolean {
   return delta !== ".." && !delta.startsWith(`..${sep}`) && !isAbsolute(delta);
 }
 
-function trustedExecutable(root: string, executable: string): boolean {
+function canonicalRoot(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
+
+/**
+ * A verifier the machine trusts: canonical, a file, beneath one of the
+ * machine's installation roots, and beneath none of the roots worktrees
+ * appear in, the candidate included. A checkout can change independently of
+ * the machine's policy, so it never widens this.
+ */
+function trustedExecutable(
+  root: string,
+  executable: string,
+  roots: VerifierRoots,
+): boolean {
+  const trusted = roots.trusted.map(canonicalRoot);
+  const excluded = [root, ...roots.excluded].map(canonicalRoot);
   return (
     realpathSync.native(executable) === executable &&
-    !inside(root, executable) &&
+    trusted.some((candidate) => inside(candidate, executable)) &&
+    !excluded.some((candidate) => inside(candidate, executable)) &&
     lstatSync(executable).isFile() &&
     (process.platform !== "win32" || /\.(exe|com)$/i.test(executable))
   );
@@ -265,6 +298,7 @@ async function verify(
   executable: string | null,
   observed: Observation,
   deadline: number,
+  roots: VerifierRoots,
 ): Promise<Check> {
   if (!observed.regular) return { outcome: "not-a-regular-file" };
   if (executable === null) return { outcome: "unavailable" };
@@ -273,7 +307,10 @@ async function verify(
   let scratch: string | undefined;
   try {
     const temporaryRoot = realpathSync.native(tmpdir());
-    if (!trustedExecutable(root, executable) || inside(root, temporaryRoot))
+    if (
+      !trustedExecutable(root, executable, roots) ||
+      inside(root, temporaryRoot)
+    )
       return { outcome: "unavailable" };
     scratch = mkdtempSync(join(temporaryRoot, "jig-gc-verify-"));
     return await verifySnapshot(
@@ -296,6 +333,7 @@ export async function inspectVerifiedFiles(
   root: string,
   entries: readonly string[],
   rules: VerifiedFiles,
+  roots: VerifierRoots = NO_ROOTS,
 ): Promise<VerifiedFileEvidence> {
   const deadline = currentMs() + VERIFY_LIMIT_MS;
   const results: VerificationResult[] = [];
@@ -305,12 +343,12 @@ export async function inspectVerifiedFiles(
   for (const [path, executable] of rules) {
     try {
       const observed = observe(root, path);
-      const ignored = entries.some((entry) =>
+      const listed = entries.some((entry) =>
         relatedPath(entry.replace(/\/$/, "").toLowerCase(), path.toLowerCase()),
       );
       const result =
-        ignored && observed.identity !== "absent"
-          ? await verify(canonical, path, executable, observed, deadline)
+        listed && observed.identity !== "absent"
+          ? await verify(canonical, path, executable, observed, deadline, roots)
           : undefined;
       if (result) results.push({ path, outcome: result.outcome });
       if (result) files.set(path, result.outcome === "verified");
@@ -326,6 +364,33 @@ export async function inspectVerifiedFiles(
     }
   }
   return { results, files, witnesses };
+}
+
+/**
+ * Reconcile evidence taken from an earlier listing with the one just taken:
+ * a rule whose file this listing names but the evidence never judged has no
+ * verdict, and reusing the earlier evidence would let a broader rule account
+ * for it. It is recorded unverified, which keeps the file, and returned so a
+ * caller can name it.
+ */
+export function reconcileVerifiedFiles(
+  entries: readonly string[],
+  rules: VerifiedFiles,
+  evidence: VerifiedFileEvidence,
+): VerificationResult | undefined {
+  let unjudged: VerificationResult | undefined;
+  for (const path of rules.keys()) {
+    if (evidence.results.some((result) => result.path === path)) continue;
+    const listed = entries.some((entry) =>
+      relatedPath(entry.replace(/\/$/, "").toLowerCase(), path.toLowerCase()),
+    );
+    if (!listed) continue;
+    const result: VerificationResult = { path, outcome: "unverified" };
+    evidence.results.push(result);
+    evidence.files.set(path, false);
+    unjudged ??= result;
+  }
+  return unjudged;
 }
 
 type VerificationCheck = "contents" | "versions";

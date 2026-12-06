@@ -44,6 +44,8 @@ export interface MachineConfig {
   min_free_bytes: number;
   /** The most the one-time archive of one worktree's ignored content may hold; 0 archives nothing. */
   archive_max_bytes: number;
+  /** The machine's trusted installation roots; a verifier must resolve beneath one. */
+  verifier_roots: string[];
   /**
    * Orca's command, for a run no Orca terminal started (the scheduler's),
    * and the hours a run tab must be idle before the `orca-terminals` kind
@@ -268,6 +270,41 @@ function schedule(
     archive_max_bytes: archive_max_bytes.value,
   });
 }
+/** Trusted installation roots: absolute, normalized, and never the filesystem root. */
+function verifierRoots(value: unknown): Configured<string[]> {
+  const roots = list(value ?? [], "gc.verifier_roots");
+  if (!roots.ok) return roots;
+  const root = resolve("/", "..");
+  if (
+    roots.value.some(
+      (path) => !isAbsolute(path) || resolve(path) !== path || path === root,
+    )
+  )
+    return refused(
+      "gc.verifier_roots must be normalized absolute directories below the filesystem root",
+    );
+  return roots;
+}
+/** The machine's schedule, limits and trusted roots, with their defaults. */
+function collectionPolicy(
+  gc: Record<string, unknown>,
+): Configured<
+  Pick<
+    MachineConfig,
+    | "receipts_days"
+    | "hour"
+    | "collect_day"
+    | "min_free_bytes"
+    | "archive_max_bytes"
+    | "verifier_roots"
+  >
+> {
+  const times = schedule(gc);
+  if (!times.ok) return times;
+  const roots = verifierRoots(gc.verifier_roots);
+  if (!roots.ok) return roots;
+  return ok({ ...times.value, verifier_roots: roots.value });
+}
 export function parseMachine(value: unknown): Configured<MachineConfig> {
   const read = value === undefined ? ok(empty()) : mapping(value, "machine gc");
   if (!read.ok) return read;
@@ -284,6 +321,7 @@ export function parseMachine(value: unknown): Configured<MachineConfig> {
       "collect_day",
       "min_free_bytes",
       "archive_max_bytes",
+      "verifier_roots",
       "orca",
     ],
     "machine gc",
@@ -299,18 +337,14 @@ export function parseMachine(value: unknown): Configured<MachineConfig> {
   if (!orca.ok) return orca;
   const disabled = kindList(gc.disabled ?? [], true);
   if (!disabled.ok) return disabled;
-  const times = schedule(gc);
-  if (!times.ok) return times;
+  const policy = collectionPolicy(gc);
+  if (!policy.ok) return policy;
   return ok({
     repositories: repositories.value,
     disabled: disabled.value,
     idle_days: idle_days.value,
-    receipts_days: times.value.receipts_days,
     receipts: gc.receipts === true,
-    hour: times.value.hour,
-    collect_day: times.value.collect_day,
-    min_free_bytes: times.value.min_free_bytes,
-    archive_max_bytes: times.value.archive_max_bytes,
+    ...policy.value,
     ...(orca.value === undefined ? {} : { orca: orca.value }),
   });
 }

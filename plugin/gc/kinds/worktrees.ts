@@ -821,6 +821,7 @@ export function worktreesKind(
   archive?: ArchivePolicy,
   regenerablePaths: readonly string[] = DEFAULT_REGENERABLE_PATHS,
   verifiedFiles?: VerifiedFiles,
+  verifierRoots: readonly string[] = [],
 ): CollectionKind {
   const legacy = legacyPolicy(archive);
   // What each agent tool or Orca tree's latest proof saw, for its collection.
@@ -887,7 +888,13 @@ export function worktreesKind(
       const content: WorktreeContentPolicy = {
         regenerablePaths,
         verifiedFiles: verifiedFiles?.size
-          ? { rules: verifiedFiles, evidence: previous }
+          ? {
+              rules: verifiedFiles,
+              // The machine names the installation roots; a declared worktree
+              // root never holds a trusted verifier.
+              roots: { trusted: verifierRoots, excluded: roots },
+              evidence: previous,
+            }
           : undefined,
       };
       const proving = { ...resolved.value, ...content, legacy: legacy() };

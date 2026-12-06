@@ -150,7 +150,7 @@ console.log(JSON.stringify(rest ? ${JSON.stringify(rest)} : ${JSON.stringify(lis
    * code and error output to `window-commit`.
    */
   const gitAt = (
-    point: "scan" | "verified-scan" | "window",
+    point: "scan" | "verified-listing" | "window",
     stage = false,
   ): void => {
     const real = Bun.which("git");
@@ -171,13 +171,17 @@ const run = (more, pipe = false) =>
   });
 const hookRan = existsSync(root + "/hook-ran");
 const point = ${JSON.stringify(point)};
-if ((point === "scan" || point === "verified-scan") && hookRan && at.endsWith("agent-a1") && args.includes("ls-files") && args.includes("-v")) {
+if (point === "scan" && hookRan && at.endsWith("agent-a1") && args.includes("ls-files") && args.includes("-v")) {
   const counter = root + "/scans";
   const seen = (existsSync(counter) ? Number(readFileSync(counter, "utf8")) : 0) + 1;
   writeFileSync(counter, String(seen));
-  if (seen === 2 && point === "scan") run(["commit", "-q", "--allow-empty", "-m", "late"]);
-  if (seen === 2 && point === "verified-scan")
-    writeFileSync(tree + "/output/generated", "changed during final scan");
+  if (seen === 2) run(["commit", "-q", "--allow-empty", "-m", "late"]);
+}
+if (point === "verified-listing" && at.endsWith("agent-a1") && args.includes("ls-files") && args.includes("--others") && args.includes("--ignored")) {
+  const counter = root + "/verified-listings";
+  const seen = (existsSync(counter) ? Number(readFileSync(counter, "utf8")) : 0) + 1;
+  writeFileSync(counter, String(seen));
+  if (seen === 2) writeFileSync(tree + "/output/generated", "appeared after the proof");
 }
 if (point === "window" && args.includes("worktree") && args.includes("remove")) {
   if (${JSON.stringify(stage)}) {
@@ -193,6 +197,7 @@ process.exit(result.exitCode ?? 1);
     );
   };
   const machine = {
+    ...(verify ? { verifier_roots: [root] } : {}),
     repositories: [
       {
         path: repo,
@@ -214,7 +219,19 @@ process.exit(result.exitCode ?? 1);
     join(state, "marking-since"),
     `${new Date(Date.now() - 30 * DAY_MS).toISOString()}\n`,
   );
-  return { root, repo, tree, env, command, forge, lsof, gitAt, verifier };
+  return {
+    root,
+    repo,
+    tree,
+    env,
+    command,
+    forge,
+    lsof,
+    gitAt,
+    verifier,
+    user,
+    machine,
+  };
 }
 
 /** Every entry of the worktree and its git directory, eight days old. */
@@ -309,7 +326,7 @@ describe.skipIf(
     expect(existsSync(f.tree)).toBe(false);
   }, 60_000);
 
-  test("a verified file in an ignored directory is eligible and other files stay protected", () => {
+  test("a verified file is preserved, since a removal cannot exclude writers, and other files stay protected", () => {
     const f = setup(undefined, true);
     writeFakeProgram(
       f.verifier,
@@ -318,28 +335,113 @@ describe.skipIf(
     mkdirSync(join(f.tree, "output"));
     writeFileSync(join(f.tree, "output/generated"), "generated");
     idle(f);
-    expect(line(gc(f, []))).toMatchObject({
-      outcome: "would-collect",
-      details: {
-        setAside: [{ path: "output/generated", rule: "verified-file" }],
-        verifiedFiles: [{ path: "output/generated", outcome: "verified" }],
-      },
+    const preserved = line(gc(f, []));
+    expect(preserved.outcome).toBe("finding");
+    expect(preserved.reason).toContain(
+      "verified file output/generated is preserved",
+    );
+    expect(preserved.reason).toContain("cannot exclude writers");
+    expect(preserved.details).toMatchObject({
+      setAside: [{ path: "output/generated", rule: "verified-file" }],
+      verifiedFiles: [{ path: "output/generated", outcome: "verified" }],
     });
     writeFileSync(join(f.tree, "output/note"), "local data");
     idle(f);
+    expect(line(gc(f, ["--collect"])).outcome).toBe("finding");
+    expect(existsSync(join(f.tree, "output/generated"))).toBe(true);
+    expect(readFileSync(join(f.tree, "output/generated"), "utf8")).toBe(
+      "generated",
+    );
+  }, 60_000);
+
+  test("a verifier outside the machine's trusted installation roots never runs", () => {
+    const f = setup(undefined, true);
+    const ran = join(f.root, "untrusted-verifier-ran");
+    writeFakeProgram(
+      f.verifier,
+      `#!/bin/sh\ntouch ${JSON.stringify(ran)}\nexit 0\n`,
+    );
+    writeFileSync(
+      join(f.user, ".jig", "jig.yaml"),
+      dump({
+        gc: {
+          ...f.machine,
+          verifier_roots: [join(f.root, "trusted-elsewhere")],
+        },
+      }),
+    );
+    mkdirSync(join(f.tree, "output"));
+    writeFileSync(join(f.tree, "output/generated"), "generated");
+    idle(f);
     expect(line(gc(f, []))).toMatchObject({
       outcome: "finding",
-      reason: expect.stringContaining("output/note"),
-    });
-    rmSync(join(f.tree, "output/note"));
-    idle(f);
-    expect(line(gc(f, ["--collect"]))).toMatchObject({
-      outcome: "collected",
       details: {
-        verifiedFiles: [{ path: "output/generated", outcome: "verified" }],
+        verifiedFiles: [{ path: "output/generated", outcome: "unavailable" }],
       },
     });
-    expect(existsSync(f.tree)).toBe(false);
+    expect(existsSync(ran)).toBe(false);
+  }, 60_000);
+
+  test("a trusted root that holds the declared worktree roots never authorizes a verifier there", () => {
+    const f = setup(undefined, true);
+    const trees = join(f.root, "worktrees");
+    const elsewhere = join(trees, "other", "verify-output");
+    const ran = join(f.root, "worktree-verifier-ran");
+    mkdirSync(dirname(elsewhere), { recursive: true });
+    writeFakeProgram(
+      elsewhere,
+      `#!/bin/sh\ntouch ${JSON.stringify(ran)}\nexit 0\n`,
+    );
+    writeFileSync(
+      join(f.repo, ".config/jig.yaml"),
+      dump({
+        gc: {
+          kinds: ["worktrees"],
+          worktree_roots: [trees],
+          scratch_prefixes: [],
+          verified_files: { "output/generated": elsewhere },
+        },
+      }),
+    );
+    // The fetched base declaration names the same verifier, so the pair is
+    // confirmed; only the trusted root decides whether it may run.
+    f.command(["git", "add", ".config/jig.yaml"]);
+    f.command([
+      "git",
+      "commit",
+      "-m",
+      "declare the verifier under a worktree root",
+    ]);
+    f.command(["git", "push", "origin", "main"]);
+    writeFileSync(
+      join(f.user, ".jig", "jig.yaml"),
+      dump({
+        gc: {
+          ...f.machine,
+          verifier_roots: [trees],
+          repositories: [
+            {
+              ...f.machine.repositories[0],
+              bounds: {
+                ...f.machine.repositories[0]!.bounds,
+                worktree_roots: [trees],
+                verified_files: { "output/generated": elsewhere },
+              },
+            },
+          ],
+        },
+      }),
+    );
+    mkdirSync(join(f.tree, "output"));
+    writeFileSync(join(f.tree, "output/generated"), "generated");
+    idle(f);
+    expect(line(gc(f, []))).toMatchObject({
+      outcome: "finding",
+      details: {
+        verifiedFiles: [{ path: "output/generated", outcome: "unavailable" }],
+      },
+    });
+    expect(existsSync(ran)).toBe(false);
   }, 60_000);
 
   test("report keeps a rejected file, verifier error, or non-regular replacement", () => {
@@ -500,50 +602,20 @@ process.exit(content === "generated" ? 0 : 1);
     );
   }, 60_000);
 
-  test("a verified file replaced by the remove hook keeps the worktree even when the new content also passes", () => {
-    const f = setup(undefined, true);
-    writeFakeProgram(
-      f.verifier,
-      `#!${process.execPath}\nconst content = await Bun.file(process.argv.at(-1)).text();\nprocess.exit(["generated", "regenerated"].includes(content) ? 0 : 1);\n`,
-    );
-    writeFileSync(
-      join(f.repo, ".config/worktree-hooks/remove"),
-      "#!/bin/sh\nprintf regenerated > output/generated\n",
-    );
-    f.command(["git", "add", ".config/worktree-hooks/remove"]);
-    f.command(["git", "commit", "-m", "replace generated file in remove hook"]);
-    f.command(["git", "push", "origin", "main"]);
-    mkdirSync(join(f.tree, "output"));
-    const candidate = join(f.tree, "output/generated");
-    writeFileSync(candidate, "generated");
-    idle(f);
-    expect(line(gc(f, [])).outcome).toBe("would-collect");
-    expect(line(gc(f, ["--collect"]), 1)).toMatchObject({
-      resource: f.tree,
-      outcome: "failed",
-      reason: expect.stringContaining("output/generated"),
-      details: {
-        verifiedFiles: [{ path: "output/generated", outcome: "changed" }],
-      },
-    });
-    expect(readFileSync(candidate, "utf8")).toBe("regenerated");
-  }, 60_000);
-
-  test("collection checks the verified file again after the final tracked-state scan", () => {
-    const f = setup(undefined, true);
+  test("a file a refreshed listing names that no content check judged keeps the worktree", () => {
+    const f = setup(["output"], true);
     writeFakeProgram(f.verifier, "#!/bin/sh\nexit 0\n");
     mkdirSync(join(f.tree, "output"));
-    const candidate = join(f.tree, "output/generated");
-    writeFileSync(candidate, "generated");
     idle(f);
-    f.gitAt("verified-scan");
-    expect(line(gc(f, ["--collect"]), 1)).toMatchObject({
-      outcome: "failed",
-      details: {
-        verifiedFiles: [{ path: "output/generated", outcome: "changed" }],
-      },
-    });
-    expect(readFileSync(candidate, "utf8")).toBe("changed during final scan");
+    // The proof's listing does not name the file; the listing taken before
+    // removal does, so the broader regenerable rule cannot account for it.
+    f.gitAt("verified-listing");
+    const kept = line(gc(f, ["--collect"]));
+    expect(kept.outcome).toBe("finding");
+    expect(kept.reason).toContain("output/generated failed content proof");
+    expect(readFileSync(join(f.tree, "output/generated"), "utf8")).toBe(
+      "appeared after the proof",
+    );
   }, 60_000);
 
   test("a report never runs a verifier chosen only by the checkout", () => {

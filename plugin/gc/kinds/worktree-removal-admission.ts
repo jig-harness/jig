@@ -4,6 +4,8 @@ import { currentMs } from "../../shared/time.ts";
 import type { Archived, LegacyPolicy } from "../legacy-archive.ts";
 import {
   preserveLegacyContent,
+  preservedVerifiedContent,
+  reconcileVerifiedContent,
   type WorktreeContentPolicy,
 } from "./worktree-proof.ts";
 import {
@@ -53,6 +55,12 @@ export function withVerificationFailure(
  * Check the runtime and worktree before and after the archive, since it can
  * take minutes. Rehash verified files before the final runtime check, then
  * compare their object versions after taking the head hold.
+ *
+ * Verified content is preserved rather than removed: no mechanism excludes
+ * writers from the worktree through the removal, so a write landing after the
+ * last check would be lost. An ignored listing taken now may also name a
+ * verified file no check judged, which the earlier evidence cannot authorize
+ * disposing of.
  */
 export async function admitAfterHook(
   worktree: string,
@@ -62,6 +70,14 @@ export async function admitAfterHook(
   content: WorktreeContentPolicy,
   processOwned = false,
 ): Promise<Outcome<undefined, string>> {
+  const retained = preservedVerifiedContent(content);
+  if (retained !== undefined)
+    return failed(
+      "changed",
+      `kept: verified file ${retained.path} is preserved because a removal cannot exclude writers`,
+    );
+  const reconciled = await reconcileVerifiedContent(worktree, content);
+  if (!reconciled.ok) return reconciled;
   const before = await checks(false);
   if (!before.ok) return before;
   const unchanged = confirmFiles(worktree, content, "versions");

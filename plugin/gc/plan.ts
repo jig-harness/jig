@@ -82,6 +82,7 @@ function repositoryKinds(
         { root: stateRoot(), maxBytes: machine.archive_max_bytes },
         declaration.regenerable_paths,
         verifiedFiles,
+        machine.verifier_roots,
       );
     });
 }

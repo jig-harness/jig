@@ -53,11 +53,11 @@ import {
 import { currentMs } from "../../shared/time.ts";
 import type { VerifiedFiles } from "../verified-files.ts";
 import {
-  changedVerifiedFile,
   inspectVerifiedFiles,
-  type VerifiedFileEvidence,
+  reconcileVerifiedFiles,
   type VerificationResult,
-  verificationResults,
+  type VerifiedFileEvidence,
+  type VerifierRoots,
 } from "./worktree-verified.ts";
 
 export interface WorktreeContentPolicy {
@@ -65,6 +65,7 @@ export interface WorktreeContentPolicy {
   verifiedFiles?:
     | {
         rules: VerifiedFiles;
+        roots: VerifierRoots;
         evidence?: VerifiedFileEvidence | undefined;
         changed?: VerificationResult;
       }
@@ -429,33 +430,45 @@ async function attachedDrive(
   if (descends === null) return untold();
   return ok(descends ? record : null);
 }
+/** The ignored content a worktree holds, as git lists it, with the verifier evidence kept for it. */
+const IGNORED_LIST_ARGS = [
+  "ls-files",
+  "--others",
+  "--ignored",
+  "--exclude-standard",
+  // A wholly ignored directory (node_modules, in the common case) is
+  // one entry, not every file inside it: a dependency tree can hold
+  // tens of thousands, which would otherwise bloat every veto reason
+  // and receipt line that names it.
+  "--directory",
+  "-z",
+] as const;
 /** The worktree's ignored content, as git lists it and the rules account for it. */
 async function ignoredContentOf(
   path: string,
   policy: WorktreeContentPolicy,
   processOwned: boolean,
 ): Promise<Outcome<IgnoredContent>> {
-  const ignored = await git(path, [
-    "ls-files",
-    "--others",
-    "--ignored",
-    "--exclude-standard",
-    // A wholly ignored directory (node_modules, in the common case) is
-    // one entry, not every file inside it: a dependency tree can hold
-    // tens of thousands, which would otherwise bloat every veto reason
-    // and receipt line that names it.
-    "--directory",
-    "-z",
-  ]);
+  const ignored = await git(path, [...IGNORED_LIST_ARGS]);
   if (!ignored.ok) return ignored;
   const entries = ignored.value.split("\0").filter((entry) => entry !== "");
   const verification = policy.verifiedFiles;
-  if (verification !== undefined && verification.evidence === undefined)
-    verification.evidence = await inspectVerifiedFiles(
-      path,
-      entries,
-      verification.rules,
-    );
+  if (verification !== undefined) {
+    if (verification.evidence === undefined)
+      verification.evidence = await inspectVerifiedFiles(
+        path,
+        entries,
+        verification.rules,
+        verification.roots,
+      );
+    // The listing can name a rule's file the earlier evidence never judged.
+    else
+      reconcileVerifiedFiles(
+        entries,
+        verification.rules,
+        verification.evidence,
+      );
+  }
   const verified = verification?.evidence?.files;
   const unlinked = classifyIgnored(
     path,
@@ -771,22 +784,6 @@ export async function worktreeProof(
   const verification = policy.verifiedFiles?.evidence;
   const receipt = (proof: Proof, source?: string | null) =>
     withSetAside(facts, proof, source, verification?.results);
-  const verify = (check: "contents" | "versions"): Outcome<Proof> | null => {
-    const changed = changedVerifiedFile(path, verification, check);
-    const rejected =
-      changed ??
-      verification?.results.find((file) => file.outcome !== "verified");
-    if (rejected === undefined) return null;
-    return withSetAside(
-      facts,
-      {
-        state: "finding",
-        reason: `ignored file ${rejected.path} failed content proof: ${rejected.outcome}`,
-      },
-      null,
-      verificationResults(verification, changed),
-    );
-  };
   // Changes, index flags and an operation in progress veto before ignored
   // content is weighed for an archive.
   const unarchivable = localWorktreeVeto({
@@ -794,8 +791,8 @@ export async function worktreeProof(
     ignoredContent: { ...facts.ignoredContent, other: [] },
   });
   if (unarchivable) return receipt(unarchivable);
-  const rejected = verify("contents");
-  if (rejected !== null) return rejected;
+  const verified = verifiedContentProof(facts, verification);
+  if (verified !== null) return verified;
   const planned = legacyArchivePlan(
     path,
     identity.value.admin,
@@ -816,8 +813,65 @@ export async function worktreeProof(
   if (!history.ok) return history;
   const unchanged = await identityUnchanged(path, identity.value);
   if (!unchanged.ok) return unchanged;
-  return (
-    verify("versions") ??
-    receipt(classifyWorktree(proved, idleDays * 86_400_000), source)
+  return receipt(classifyWorktree(proved, idleDays * 86_400_000), source);
+}
+
+/**
+ * What a content check does to a collection: nothing is removed on the
+ * strength of one. No mechanism excludes writers from a worktree through its
+ * removal, so a write landing after the last check would be deleted even
+ * though the proof promised to keep a changed file; a further stat pass only
+ * moves that window. Verified content is therefore preserved, and the proof
+ * says so, until removal can exclude writers. A failed or inconclusive check
+ * keeps the worktree too, naming the outcome.
+ */
+function verifiedContentProof(
+  facts: WorktreeEvidence,
+  verification: VerifiedFileEvidence | undefined,
+): Outcome<Proof> | null {
+  const results = verification?.results ?? [];
+  const failed = results.find((file) => file.outcome !== "verified");
+  const named = failed ?? results[0];
+  if (named === undefined) return null;
+  const reason =
+    failed === undefined
+      ? `verified file ${named.path} is preserved: a removal cannot exclude writers, so its content is kept`
+      : `ignored file ${failed.path} failed content proof: ${failed.outcome}`;
+  return withSetAside(facts, { state: "finding", reason }, null, results);
+}
+
+/** The verified result that keeps a worktree: content checked before the removal is preserved. */
+export function preservedVerifiedContent(
+  content: WorktreeContentPolicy,
+): VerificationResult | undefined {
+  return content.verifiedFiles?.evidence?.results.find(
+    (file) => file.outcome === "verified",
   );
+}
+
+/**
+ * Reconcile the evidence with an ignored listing taken now, right before a
+ * removal, and keep the worktree when it names a verified file no check
+ * judged: the earlier listing cannot authorize disposing of it.
+ */
+export async function reconcileVerifiedContent(
+  path: string,
+  policy: WorktreeContentPolicy,
+): Promise<Outcome<undefined, string>> {
+  const verification = policy.verifiedFiles;
+  if (verification?.evidence === undefined) return ok(undefined);
+  const listed = await git(path, [...IGNORED_LIST_ARGS]);
+  if (!listed.ok) return listed;
+  const entries = listed.value.split("\0").filter((entry) => entry !== "");
+  const unjudged = reconcileVerifiedFiles(
+    entries,
+    verification.rules,
+    verification.evidence,
+  );
+  return unjudged === undefined
+    ? ok(undefined)
+    : failed(
+        "changed",
+        `kept: verified file ${unjudged.path} appeared after its content proof`,
+      );
 }

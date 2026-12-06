@@ -171,11 +171,15 @@ the copy was cut short before the manifest).
 
 Use `gc.verified_files` for ignored files that can hold either generated
 output or local work. For example, `gc.verified_files` can map
-`build/generated.bin` to `/opt/build-tools/verify-generated`. Install the
-verifier outside linked worktrees under a directory you trust, then refresh
-the collector installation to confirm the new entry. The verifier path must
-be absolute and canonical, without symbolic links. On Windows use a native
-`.exe` or `.com` executable.
+`build/generated.bin` to `/opt/build-tools/verify-generated`. The verifier
+must resolve beneath one of the machine's trusted installation roots
+(`verifier_roots` in [the machine's collection
+policy](../CONFIGURATION.md#the-machines-collection-policy)), and beneath none
+of the roots worktrees appear in, the candidate worktree included. Its path
+must be absolute and canonical, without symbolic links. On Windows use a
+native `.exe` or `.com` executable. A verifier that resolves nowhere trusted
+is unavailable, which keeps the worktree: a checkout can change independently
+of the machine's policy, so it never authorizes its own verifier.
 
 Only an exact file-and-verifier pair in both the fetched base configuration
 and the machine's installed bounds can run. A report for the installed
@@ -195,9 +199,20 @@ A file larger than 256 MiB or a check that exceeds the shared 30-second
 verification window per worktree keeps the worktree. Missing authorization,
 errors, inconclusive checks, directories, and symbolic links at the file or
 one of its parents also keep it, even when a broader disposal rule or archive
-would otherwise allow collection. A successful check is tied to the file's
-identity and bytes. Collection compares them again after the remove hook and
-before deletion.
+would otherwise allow collection.
+
+**Verified content is preserved.** No mechanism excludes writers from a
+worktree through its removal, so a write landing after the last content check
+would be deleted even though the proof promises to keep a changed file, and
+further stat passes only move that window. A worktree holding a file the
+declaration covers is therefore kept, and its receipt names each file with
+the check's outcome. Every refreshed ignored listing is reconciled with the
+evidence the checks produced: a covered file a later listing names, which no
+check judged because it appeared after the first listing, keeps the worktree
+instead of being accounted for by a broader rule. Collection authority for
+verified content arrives with a mechanism that excludes writers through
+removal; until then the declaration protects those paths, and collection
+revalidation remains the enforcement point.
 
 ### Test scratch
 
