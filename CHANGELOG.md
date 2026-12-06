@@ -404,6 +404,35 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.372.3] - 2026-12-06
+
+### Fixed
+
+- An enrolled host now reads a busy repository's merges and follow-up
+  markers from the hub's copy. The hub lists up to 1,000 closed pull
+  requests updated within its 7-day retention, where it stopped at 300
+  and then held no merge listing at all. Past 1,000 it keeps a partial
+  listing (`mergesCapped`) that covers the merges from just after the last
+  one it read, and a follow-up window that starts earlier lists the merges
+  on the forge, saying why.
+- A host's `read` of a pull request, GitHub issue or repository whose
+  refresh cannot finish inside the call, or whose host has spent its
+  read-through allowance for the minute, now marks it to be read in the
+  background, so the next tick finds it confirmed. The answer's `failures`
+  entry carries a `cause` (`refresh-late`, `refresh-in-flight` or
+  `read-through-budget`), and the hub logs a `hub.world.read-through-late`
+  event.
+- An open pull request the hub's copy holds outside its bound no longer
+  sends the whole repository to the forge: up to 5 such pull requests are
+  each read on their own on the forge and the rest come from the copy.
+- A repository's tick receipt names each part of the forge's read the hub
+  did not serve under `hubNotServed`: the whole forge part, the merges, or
+  each open pull request read on its own, with the failure's code and why,
+  the hub's cause included, also when the hub holds the repository itself
+  outside its bound. The log says so at information level instead of debug.
+- A drive can push a repair without the CI hold when completed skips hide a failed required check after the hold was released. The new head runs full CI. If a drive stalls waiting for the hold with commits ready to push while a required check has already failed on the head, the stop and dispatcher explain how to recover; a wait on checks still queued or running stays an ordinary re-drivable stall.
+- A drive whose pass process died no longer holds its account's slot or reads as waiting. A drive's launch record whose wrapper, supervisor and stage process this host judges all gone now reads as died at the next tick, and gives its slot back, once this host also shows no live driver of its pull request and no process working in its workspace; a launch whose processes cannot be read keeps holding, as before. When this host shows the driver of a stale running ledger has ended (its released witness, its persisted observations, or its pull-request lock held by a holder proved dead, retaining no pass not witnessed gone, with no process left in its tree), the ledger is silent and the tick takes it over or raises its need. A fresh heartbeat remains driven until its lease expires, preserving the drive's takeover admission rule. `jig ask` reports a silent drive as stopped, its driver died, with a re-arm as the person's act instead of a wait, and `jig send … rearm` accepts it once no launch holds it; where this host cannot show the driver gone, the refusal says the drive may be dead and why, and a request already bound to such a drive waits rather than expiring. Any process still working in the workspace, an interactive shell or a terminal left open in the tree included, keeps the launch holding and the driver unknown: a deliberate false hold a person clears, never a false release; the held record's reason says what was found or why the check could not decide. **Consumer action:** none.
+
 ## [0.372.2] - 2026-12-06
 
 ### Added
@@ -13325,7 +13354,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.372.2...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.372.3...HEAD
+[0.372.3]: https://github.com/jig-harness/jig/compare/v0.372.2...v0.372.3
 [0.372.2]: https://github.com/jig-harness/jig/compare/v0.372.1...v0.372.2
 [0.372.1]: https://github.com/jig-harness/jig/compare/v0.372.0...v0.372.1
 [0.372.0]: https://github.com/jig-harness/jig/compare/v0.371.3...v0.372.0
