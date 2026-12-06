@@ -472,6 +472,9 @@ export async function beginHubTick(
       elapsedMs: Math.ceil(performance.now() - began),
       reason,
     });
+    if (part === undefined)
+      for (const target of targetNames(targets))
+        unheld.set(`${repository.toLowerCase()} ${target}`, reason);
     return null;
   }
 

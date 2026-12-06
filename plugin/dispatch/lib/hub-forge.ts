@@ -342,7 +342,7 @@ function heldPulls(
       confirmedAt < now - FRESHNESS_BOUND_MS.background
         ? "outside the bound"
         : confirmedAt < activeSince && mayBeActive(listing, login)
-          ? "outside the bound of a pull request whose drive may run or be armed"
+          ? "outside the active bound of a pull request whose drive may run or be armed"
           : null;
     if (outside !== null)
       stale.set(
@@ -721,7 +721,7 @@ export async function hubForgeReads(
   const open = [...copy.pulls.keys()];
   const nodes = openNodes(copy, open, slug);
   if (!nodes.ok) return nodes;
-  notedOnTheirOwn(slug, copy.stale, request.report);
+  notedOnTheirOwn(slug, pulls.value.oversized, copy.stale, request.report);
   const single = await readOnTheirOwn(slug, own.value, reads);
   if (!single.ok) return single;
   nodes.value.push(...single.value.nodes);
@@ -753,11 +753,19 @@ export async function hubForgeReads(
  */
 function notedOnTheirOwn(
   slug: string,
+  oversized: readonly number[],
   stale: ReadonlyMap<number, string>,
   report: ForgeRequest["report"],
 ): void {
-  if (stale.size === 0) return;
+  if (oversized.length === 0 && stale.size === 0) return;
   report.hubNotServed ??= [];
+  for (const pull of oversized)
+    report.hubNotServed.push({
+      part: "pull",
+      code: "not-held",
+      reason: "the hub's copy is too large for an answer",
+      pull,
+    });
   for (const [pull, reason] of stale)
     report.hubNotServed.push({ part: "pull", code: "not-held", reason, pull });
   log.info(

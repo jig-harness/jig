@@ -25,6 +25,7 @@ import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtu
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { manualMarker } from "../lib/followup-marker.ts";
 import { STALE_ON_FORGE } from "../lib/hub-forge.ts";
+import { FRESHNESS_BOUND_MS } from "../lib/world-view.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
   assignedIssue,
@@ -597,6 +598,14 @@ describe("an enrolled tick's forge part", () => {
     expect(calls.some((call) => call.includes("issues/7/comments"))).toBe(
       false,
     );
+    expect(receipt.repos[0]?.hubNotServed).toEqual([
+      {
+        part: "pull",
+        code: "not-held",
+        pull: 8,
+        reason: "the hub's copy is too large for an answer",
+      },
+    ]);
   }, 120_000);
 
   it("names on the receipt why the forge part is read on the forge when the hub holds the repository outside its bound", async () => {
@@ -625,6 +634,20 @@ describe("an enrolled tick's forge part", () => {
         reason: expect.stringMatching(
           /^the hub holds no copy of the repository inside its bound: its copy was confirmed at \S+, outside the bound; its refresh did not finish inside the call, so the hub reads it in the background$/,
         ),
+      },
+    ]);
+  }, 120_000);
+
+  it("names the repository read failure when the hub cannot answer it", async () => {
+    const { receipt } = await hubTick(
+      (copy) => (targets) =>
+        targets[0]?.kind === "repo" ? null : fromCopy(copy)(targets),
+    );
+    expect(receipt.repos[0]?.hubNotServed).toEqual([
+      {
+        part: "forge",
+        code: "not-held",
+        reason: expect.any(String),
       },
     ]);
   }, 120_000);
@@ -658,6 +681,28 @@ describe("an enrolled tick's forge part", () => {
     expect(forge?.detail).toContain(
       "1 pull request(s) the copy holds too large or out of date read on their own on the forge",
     );
+  }, 120_000);
+
+  it("names the active bound when an active pull's confirmation only meets the background bound", async () => {
+    const { receipt, calls } = await hubTick((copy) => {
+      const active = copy.get("pull:7");
+      if (active === undefined) throw new Error("fixture has no PR #7");
+      active.confirmedAt = currentMs() - 2 * FRESHNESS_BOUND_MS.active;
+      return fromCopy(copy);
+    });
+    expect(calls.filter((call) => call.includes("DispatchOpenPull"))).toEqual([
+      expect.stringContaining("number=7"),
+    ]);
+    expect(receipt.repos[0]?.hubNotServed).toEqual([
+      {
+        part: "pull",
+        code: "not-held",
+        pull: 7,
+        reason: expect.stringMatching(
+          /^its copy was confirmed at \S+, outside the active bound of a pull request whose drive may run or be armed$/,
+        ),
+      },
+    ]);
   }, 120_000);
 
   it("reads the whole forge part on the forge when more open pull requests than it reads on their own are outside their bound, and names why on the receipt", async () => {
@@ -723,6 +768,13 @@ describe("an enrolled tick's forge part", () => {
     expect(calls.some((call) => call.includes("DispatchRepository"))).toBe(
       true,
     );
+    expect(receipt.repos[0]?.hubNotServed).toEqual([
+      {
+        part: "forge",
+        code: "not-held",
+        reason: "the hub answered no read of the pull requests",
+      },
+    ]);
   }, 120_000);
 
   it("asks the window's merges in the open pulls' round at no bound, and a merges read that never answers sends only the merges to the forge", async () => {
