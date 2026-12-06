@@ -17,10 +17,8 @@ const ROUND = [
   0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
-/** SHA-256 in portable, synchronous JavaScript for storage adapters. */
-// fallow-ignore-next-line complexity -- SHA-256's rounds are fixed by the algorithm.
-export function sha256(value: string): string {
-  const input = new TextEncoder().encode(value);
+/** The message, then the `0x80` bit, then zeros, then its length in bits. */
+function padded(input: Uint8Array): Uint8Array {
   const length = Math.ceil((input.length + 9) / 64) * 64;
   const bytes = new Uint8Array(length);
   bytes.set(input);
@@ -29,55 +27,71 @@ export function sha256(value: string): string {
   const bits = input.length * 8;
   view.setUint32(length - 8, Math.floor(bits / 2 ** 32));
   view.setUint32(length - 4, bits >>> 0);
-  const hash = [...INITIAL];
+  return bytes;
+}
+
+/** The 64 words of one block, the first 16 read and the rest derived. */
+function schedule(block: DataView, offset: number): Uint32Array {
   const words = new Uint32Array(64);
-  for (let offset = 0; offset < length; offset += 64) {
-    for (let index = 0; index < 16; index++)
-      words[index] = view.getUint32(offset + index * 4);
-    for (let index = 16; index < 64; index++) {
-      const a = words[index - 15] ?? 0;
-      const b = words[index - 2] ?? 0;
-      words[index] =
-        (((a >>> 7) | (a << 25)) ^ ((a >>> 18) | (a << 14)) ^ (a >>> 3)) +
-        (words[index - 16] ?? 0) +
-        (((b >>> 17) | (b << 15)) ^ ((b >>> 19) | (b << 13)) ^ (b >>> 10)) +
-        (words[index - 7] ?? 0);
-    }
-    let a = hash[0]!;
-    let b = hash[1]!;
-    let c = hash[2]!;
-    let d = hash[3]!;
-    let e = hash[4]!;
-    let f = hash[5]!;
-    let g = hash[6]!;
-    let h = hash[7]!;
-    for (let index = 0; index < 64; index++) {
-      const high =
-        ((e >>> 6) | (e << 26)) ^
-        ((e >>> 11) | (e << 21)) ^
-        ((e >>> 25) | (e << 7));
-      const choice = (e & f) ^ (~e & g);
-      const next =
-        (h + high + choice + (ROUND[index] ?? 0) + (words[index] ?? 0)) >>> 0;
-      const low =
-        ((a >>> 2) | (a << 30)) ^
-        ((a >>> 13) | (a << 19)) ^
-        ((a >>> 22) | (a << 10));
-      const majority = (a & b) ^ (a & c) ^ (b & c);
-      [h, g, f, e, d, c, b, a] = [
-        g,
-        f,
-        e,
-        (d + next) >>> 0,
-        c,
-        b,
-        a,
-        (next + low + majority) >>> 0,
-      ];
-    }
-    for (let index = 0; index < hash.length; index++)
-      hash[index] =
-        ((hash[index] ?? 0) + [a, b, c, d, e, f, g, h][index]!) >>> 0;
+  for (let index = 0; index < 16; index++)
+    words[index] = block.getUint32(offset + index * 4);
+  for (let index = 16; index < 64; index++) {
+    const a = words[index - 15] ?? 0;
+    const b = words[index - 2] ?? 0;
+    words[index] =
+      (((a >>> 7) | (a << 25)) ^ ((a >>> 18) | (a << 14)) ^ (a >>> 3)) +
+      (words[index - 16] ?? 0) +
+      (((b >>> 17) | (b << 15)) ^ ((b >>> 19) | (b << 13)) ^ (b >>> 10)) +
+      (words[index - 7] ?? 0);
   }
-  return hash.map((word) => word.toString(16).padStart(8, "0")).join("");
+  return words;
+}
+
+/** Folds one block's 64 rounds into the eight state words. */
+function compress(state: number[], words: Uint32Array): void {
+  let a = state[0] ?? 0;
+  let b = state[1] ?? 0;
+  let c = state[2] ?? 0;
+  let d = state[3] ?? 0;
+  let e = state[4] ?? 0;
+  let f = state[5] ?? 0;
+  let g = state[6] ?? 0;
+  let h = state[7] ?? 0;
+  for (let index = 0; index < 64; index++) {
+    const high =
+      ((e >>> 6) | (e << 26)) ^
+      ((e >>> 11) | (e << 21)) ^
+      ((e >>> 25) | (e << 7));
+    const choice = (e & f) ^ (~e & g);
+    const next =
+      (h + high + choice + (ROUND[index] ?? 0) + (words[index] ?? 0)) >>> 0;
+    const low =
+      ((a >>> 2) | (a << 30)) ^
+      ((a >>> 13) | (a << 19)) ^
+      ((a >>> 22) | (a << 10));
+    const majority = (a & b) ^ (a & c) ^ (b & c);
+    [h, g, f, e, d, c, b, a] = [
+      g,
+      f,
+      e,
+      (d + next) >>> 0,
+      c,
+      b,
+      a,
+      (next + low + majority) >>> 0,
+    ];
+  }
+  const folded = [a, b, c, d, e, f, g, h];
+  for (let index = 0; index < state.length; index++)
+    state[index] = ((state[index] ?? 0) + (folded[index] ?? 0)) >>> 0;
+}
+
+/** SHA-256 in portable, synchronous JavaScript for storage adapters. */
+export function sha256(value: string): string {
+  const bytes = padded(new TextEncoder().encode(value));
+  const block = new DataView(bytes.buffer);
+  const state = [...INITIAL];
+  for (let offset = 0; offset < bytes.length; offset += 64)
+    compress(state, schedule(block, offset));
+  return state.map((word) => word.toString(16).padStart(8, "0")).join("");
 }
