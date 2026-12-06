@@ -398,7 +398,7 @@ It saves its place when the remaining job time cannot cover another
 read's full budget.
 
 For GitHub, `hub_webhook_held_body_bytes` logs the partition's pending bytes
-after each admission. To measure the share of admissions that require a
+after each admission and application. To measure the share of admissions that require a
 re-read over an interval, divide the `hub_webhook_deliveries` count for
 `admitted-reread` by the sum of the counts for `admitted` and
 `admitted-reread` over that same interval, with `source=github`.

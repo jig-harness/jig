@@ -852,6 +852,21 @@ export const writeWorldImpl = implement(
         )
         .prepare(),
     );
+    const heldTotal =
+      applies.length === 0
+        ? null
+        : db
+            .select({
+              bytes: sql<number>`coalesce(sum(${webhookBodies.size}), 0)`,
+            })
+            .from(webhookBodies)
+            .where(
+              and(
+                eq(webhookBodies.partition, partition),
+                isNull(webhookBodies.appliedAt),
+              ),
+            )
+            .prepare();
     const bumps = bumpStatements(db, partition, now);
     return ok({
       statements: [
@@ -874,6 +889,7 @@ export const writeWorldImpl = implement(
           ].filter((statement) => statement !== null),
         ),
         ...applies,
+        ...(heldTotal === null ? [] : [heldTotal]),
         ...bumps.statements,
       ],
       run: () => {
@@ -904,7 +920,14 @@ export const writeWorldImpl = implement(
             bumped++;
         });
         for (const apply of applies) apply.run();
-        return { changed, conflicts, bumped };
+        return {
+          changed,
+          conflicts,
+          bumped,
+          ...(heldTotal === null
+            ? {}
+            : { heldBodyBytes: Number(heldTotal.all()[0]?.bytes ?? 0) }),
+        };
       },
     });
   },

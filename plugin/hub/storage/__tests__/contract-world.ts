@@ -79,6 +79,7 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
       FACTS_KEY,
       "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=?)",
       "webhook_bodies USING INDEX sqlite_autoindex_webhook_bodies_1 (partition=? AND source=? AND delivery_id=?)",
+      "webhook_bodies USING INDEX webhook_bodies_pending_size (partition=? AND applied_at=?)",
       ...BUMP_SEARCHES,
     ],
   ),
