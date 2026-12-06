@@ -23,9 +23,11 @@ import { resolveAccountIdentity } from "./../identity.ts";
 
 import { passEnv } from "./repair.ts";
 import {
+  currentCgroupNamespace,
   newPassToken,
   PASS_TOKEN_VARIABLE,
   pendingPassStart,
+  pendingPassCgroup,
 } from "./pass-processes.ts";
 
 import {
@@ -233,6 +235,8 @@ export async function dispatchReviewPass(
       passHandle: RunHandle | null;
       passStartTicks: number | undefined;
       ancestors: number[] | undefined;
+      passCgroup: string | undefined;
+      passCgroupNamespace: string | undefined;
     }
 > {
   // Populated by `onSpawn` below with the fire-and-forget `pass-spawned`
@@ -310,6 +314,8 @@ export async function dispatchReviewPass(
     passTimeoutSeconds(),
   );
   const ancestors = passAncestors();
+  const passCgroup = pendingPassCgroup();
+  const passCgroupNamespace = currentCgroupNamespace();
   const passRes = await span("pass", { round }, () =>
     runRoundPass(
       prepared?.argv ?? context.agent,
@@ -407,5 +413,12 @@ export async function dispatchReviewPass(
     return SINGLE_INSTANCE_LOCK_EXIT;
   }
 
-  return { passRes, passHandle, passStartTicks, ancestors };
+  return {
+    passRes,
+    passHandle,
+    passStartTicks,
+    ancestors,
+    passCgroup,
+    passCgroupNamespace,
+  };
 }
