@@ -20,7 +20,8 @@
  */
 import { join } from "node:path";
 import { fail, runMain } from "./lib/cli.ts";
-import { readLock } from "./lib/lock-listing.ts";
+import { readLock, recheckPendingPass } from "./lib/lock-listing.ts";
+import { cloneId } from "./lib/state/ledger-mirror.ts";
 import { driveDbReadiness, READ_ONLY_ENV } from "./lib/state/db.ts";
 import { peekResolvedStateDir } from "./lib/state/store.ts";
 
@@ -63,10 +64,16 @@ function listingArgs(argv: string[]): { args: string[]; lockPr?: string } {
 }
 
 /** This command opens the database read-only, including after the readiness check. */
-function printLock(stateDir: string, pr: string): number {
+async function printLock(stateDir: string, pr: string): Promise<number> {
   process.env[READ_ONLY_ENV] = "1";
+  const row = readLock(stateDir, "pr", pr);
+  const pendingPass = await recheckPendingPass(row);
   console.log(
-    JSON.stringify({ stateDir, rows: [readLock(stateDir, "pr", pr)] }),
+    JSON.stringify({
+      stateDir,
+      clone: cloneId(stateDir),
+      rows: [{ ...row, pendingPass }],
+    }),
   );
   return 0;
 }

@@ -895,6 +895,8 @@ export interface RepoReport {
     /** `answered-hold`: a need a person answered with the hold option, kept off Needs you for its facts (`station-answers.ts`). */
     class: LedgerClass | PickupClass | FollowupClass | "answered-hold";
     why: string;
+    /** The need and its counted answer when a person chose to hide the card. */
+    hidden?: import("./answered-holds.ts").HiddenAction;
     /** A notice whose cause this tick could not settle. Keep its delivery records. */
     standingNoticeKey?: string;
     /** For `claimed-carried`: the pull request that carries the item, and its drive's state. */

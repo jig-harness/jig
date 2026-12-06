@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { settleIdleStop } from "./lib/idle-stop.ts";
-import { cancelledRecoveryRecord } from "./lib/state/park-frame.ts";
+import { gatherDoctorInput } from "./lib/doctor-input.ts";
 import {
   prepareOperatorStop,
   takeExpectStarted,
@@ -125,18 +125,11 @@ import { diagLines, samePidNamespace } from "./lib/claim.ts";
 import { fail, isDigits, runMain, sleep, testPacing } from "./lib/cli.ts";
 import {
   classifyDrive,
-  type DoctorInput,
+  type DoctorRow,
   formatStopCommand,
-  noLiveDriver,
-  stallThresholdMs,
 } from "./lib/doctor.ts";
 import { attachCiHold, unreleasedHold } from "./lib/ci-hold-doctor.ts";
-import {
-  findPassChild,
-  type PassChildAnswer,
-  type ProcRow,
-  snapshotProcesses,
-} from "./lib/pass-child.ts";
+import { snapshotProcesses } from "./lib/pass-child.ts";
 import { git, gitCallTimeoutSeconds, pidAlive } from "./lib/proc.ts";
 import { liveDrives, reportMain } from "./lib/morning-report.ts";
 import { readStateSnapshot } from "./lib/state/snapshot.ts";
@@ -144,6 +137,7 @@ import {
   type LockRow,
   lockName,
   readLock,
+  recheckPendingPass,
   rowName,
 } from "./lib/lock-listing.ts";
 
@@ -260,101 +254,9 @@ export function listStateOnlyRows(
 const SELF = fileURLToPath(import.meta.url);
 const stopHint = (pr: string): string => formatStopCommand(SELF, pr);
 
-// ── Gathering DoctorInput ────────────────────────────────────────────────────
-//
-// This is the I/O half of `--doctor` — `lib/doctor.ts`'s `classifyDrive` is
-// pure and does none of it. Every read below degrades to the `null`/`false`
-// that drives `classifyDrive` toward `UNKNOWN` rather than throwing or silently
-// treating a failed read as "nothing to report".
-
 export { gatherWorktreeLeftovers } from "./lib/worktree-leftovers.ts";
-import { gatherWorktreeLeftovers } from "./lib/worktree-leftovers.ts";
 import { holdStderr } from "./lib/held-stderr.ts";
 import { currentMs, parseMs } from "../../../shared/time.ts";
-
-/**
- * Assemble one row's `DoctorInput` — the I/O `classifyDrive` never does.
- *
- * `procs` is the ONE process-table snapshot the whole sweep shares
- * (`snapshotProcesses`), or `null` when that probe could not run — which is
- * `passChild`'s own fail-closed answer, so no separate signalling is needed.
- */
-async function gatherDoctorInput(
-  stateDir: string,
-  row: LockRow,
-  selfPath: string,
-  procs: readonly ProcRow[] | null,
-): Promise<DoctorInput> {
-  const snapshot = readStateSnapshot(stateDir, row.key);
-  const rawProgressAgeMs =
-    snapshot.ok && snapshot.state.lastProgressAt !== ""
-      ? currentMs() - parseMs(snapshot.state.lastProgressAt)
-      : null;
-  // A FUTURE `lastProgressAt` (clock skew between the machine that stamped it
-  // and this one, or a corrupted/hand-edited stored state) makes the subtraction
-  // go negative, which reads as "definitely not stale" and — combined with a
-  // `passChild` this machine has no way to confirm — reaches `HEALTHY`. `null`
-  // is the honest answer: this classifier has no basis for believing progress
-  // is fresher than "now" permits, so it is treated exactly like "never
-  // recorded" rather than like the freshest possible stamp.
-  const progressAgeMs =
-    rawProgressAgeMs !== null && rawProgressAgeMs < 0 ? null : rawProgressAgeMs;
-  // `''` is a LEGAL `ClaimDiag.worktree` (`claim.ts` only checks `typeof ===
-  // 'string'`) — `drive.ts` writes it when `git rev-parse --show-toplevel`
-  // itself failed at acquisition time. Read as `null`, not as a worktree path:
-  // `''` handed to `git -C '' …` resolves to THIS process's own cwd, not "no
-  // worktree", which turned an unrelated dirty operator cwd into a stranger's
-  // reported leftovers.
-  const worktreePath =
-    row.diag?.worktree === undefined || row.diag.worktree === ""
-      ? null
-      : row.diag.worktree;
-  const isLocal = samePidNamespace(row);
-  // `passChild` is a pure walk over the shared snapshot — no subprocess of its
-  // own, so it costs nothing to compute for every row. Gated on `isLocal`: a
-  // foreign-host claim's `pid` is a number in a DIFFERENT machine's process
-  // table, and walking it against THIS machine's `procs` snapshot would either
-  // find nothing (a false `false`, manufacturing a WEDGED alarm `--stop` cannot
-  // act on) or — worse — find a LOCAL process that happens to share the same
-  // pid number and has children of its own (a false `true`, reporting a drive
-  // that isn't even on this machine as `HEALTHY`).
-  const passChild: PassChildAnswer =
-    isLocal && procs !== null && row.pid !== null
-      ? findPassChild(row.pid, procs)
-      : null;
-  // The leftovers probe is FOUR `git` subprocesses, and `classifyDrive` reads
-  // it on exactly one branch — the one `noLiveDriver` guards. Skipping it
-  // elsewhere keeps the cost of the plain listing (which a status board polls)
-  // proportional to the drives whose verdict can actually turn on it, rather
-  // than to the whole fleet. The predicate is IMPORTED from the classifier
-  // rather than restated here, so there is no second copy to drift out of step
-  // with its precedence order.
-  const leftovers =
-    worktreePath !== null && isLocal && noLiveDriver(row.state)
-      ? await gatherWorktreeLeftovers(worktreePath, process.cwd())
-      : null;
-  return {
-    lockState: row.state,
-    processConfirmedGone: row.holderGone === true,
-    progressAgeMs,
-    stateReadable: snapshot.ok,
-    passChild,
-    quotaPark: snapshot.ok ? snapshot.state.quotaPark : null,
-    parkedCount: snapshot.ok ? snapshot.state.parked.length : 0,
-    parkedQuestions: snapshot.ok
-      ? snapshot.state.parked.map((p) => p.reason)
-      : [],
-    cancelledCiRecovery: snapshot.ok
-      ? cancelledRecoveryRecord(snapshot.state.parked)
-      : undefined,
-    leftovers,
-    stallThresholdMs: stallThresholdMs(),
-    pr: row.key,
-    worktreePath,
-    selfPath,
-    hostIsLocal: isLocal,
-  };
-}
 
 /**
  * Populate `.doctor` on every PR-kind row, in place on a COPY of the array
@@ -383,15 +285,42 @@ async function attachDoctorVerdicts(
     diagnosed.push(
       await (async () => {
         if (row.kind !== "pr") return row;
+        const pendingPass = await recheckPendingPass(row);
         const input = await gatherDoctorInput(stateDir, row, selfPath, procs);
-        const doctor = classifyDrive(input, Temporal.Now.instant());
+        const classified = classifyDrive(input, Temporal.Now.instant());
+        const doctor =
+          pendingPass === undefined
+            ? classified
+            : pendingPassDoctor(row.key, pendingPass, classified);
         if (doctorMode)
           await attachCiHold(stateDir, row.key, row.state, doctor, ask);
-        return { ...row, doctor };
+        return {
+          ...row,
+          doctor,
+          ...(pendingPass === undefined ? {} : { pendingPass }),
+        };
       })(),
     );
   }
   return diagnosed;
+}
+
+function pendingPassDoctor(
+  pr: string,
+  pending: NonNullable<LockRow["pendingPass"]>,
+  classified: DoctorRow,
+): DoctorRow {
+  const reason = `stopped on an unanswered liveness read: ${pending.reason}`;
+  if (pending.fault === null)
+    return {
+      ...classified,
+      reason: `${reason}. The retained pass now reads clear. ${classified.reason}`,
+    };
+  return {
+    verdict: "UNKNOWN",
+    reason: `${reason}. Recheck: ${pending.fault ?? "unreadable"}`,
+    recovery: `Recheck the processes on the original host. Once clear, re-arm PR #${pr}.`,
+  };
 }
 
 function printHuman(
@@ -687,6 +616,15 @@ async function here(stateDir: string): Promise<number> {
   return 0;
 }
 
+/** A stopped scan is rechecked by the next drive, rather than signalled. */
+async function retainedStopMessage(row: LockRow): Promise<string | null> {
+  if (row.state !== "stale" || row.pendingPass === undefined) return null;
+  const pending = await recheckPendingPass(row);
+  return pending?.fault === null
+    ? `PR #${row.key}'s driver already stopped and the retained pass now reads clear. Re-arm it to recover the locks.`
+    : `PR #${row.key}'s driver already stopped on a liveness read: ${pending?.fault ?? row.pendingPass.reason}. Recheck the processes on the original host and re-arm once the scan is clear.`;
+}
+
 async function stop(
   stateDir: string,
   pr: string,
@@ -694,6 +632,11 @@ async function stop(
   reason: string,
 ): Promise<number> {
   const row = readLock(stateDir, "pr", pr);
+  const retained = await retainedStopMessage(row);
+  if (retained !== null) {
+    console.log(retained);
+    return 1;
+  }
   if (row.state === "empty" || row.state === "stale") {
     console.log(
       row.state === "empty"

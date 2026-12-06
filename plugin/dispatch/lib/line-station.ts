@@ -20,6 +20,10 @@ import {
   type StationFacts,
   type StationKey,
 } from "../../shared/decisions/station.ts";
+import {
+  LIVENESS_READ_FAILED,
+  TAKEOVER_DOCTOR_READ_FAILED,
+} from "../../skills/drive-pr/scripts/lib/status/probe-stop.ts";
 import type { Action, Evidence } from "./types.ts";
 
 /** What the line knows of a need's repository and target beside its action. */
@@ -238,9 +242,19 @@ function needsPersonFacts(
   )
     return null;
   const exit = evidence.exit;
+  const readReason = text(evidence, "probeReason");
+  const readFailure =
+    readReason === null
+      ? undefined
+      : evidence.probeState === LIVENESS_READ_FAILED
+        ? { kind: "pending-pass" as const, reason: readReason }
+        : evidence.probeState === TAKEOVER_DOCTOR_READ_FAILED
+          ? { kind: "takeover-doctor" as const, reason: readReason }
+          : undefined;
   return {
     kind: "drive",
     pr,
+    ...(readFailure === undefined ? {} : { readFailure }),
     exit:
       typeof exit === "number" || (typeof exit === "string" && exit !== "")
         ? String(exit)

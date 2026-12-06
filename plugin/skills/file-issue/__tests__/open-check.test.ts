@@ -72,6 +72,41 @@ describe("the check at opening", () => {
     );
   });
 
+  it.each([2, 3])(
+    "acts on the remaining gaps when priority is set before guarded read %i",
+    async (changeAt) => {
+      const { repo, tracker, check } = setup(["bug", "small"]);
+      const read = tracker.poolIssue.bind(tracker);
+      let reads = 0;
+      tracker.poolIssue = async (key) => {
+        if (++reads === changeAt) repo.get(key).labels = noArea;
+        return read(key);
+      };
+      expect(await check()).toMatchObject({
+        outcome: "moved",
+        missing: ["area"],
+      });
+      expect(repo.get("#1").comments.at(-1)).toBe(openComment(["area"], true));
+      expect(repo.writes.map((w) => w.kind)).toEqual(
+        changeAt === 2
+          ? ["comment", "transition"]
+          : ["comment", "comment", "transition"],
+      );
+    },
+  );
+
+  it("skips the move when the issue has all required fields after the notice", async () => {
+    const { repo, tracker, check } = setup(noArea);
+    const post = tracker.postComment.bind(tracker);
+    tracker.postComment = async (key, body, signal) => {
+      const result = await post(key, body, signal);
+      repo.get(key).labels = complete;
+      return result;
+    };
+    expect(await check()).toMatchObject({ outcome: "changed", missing: [] });
+    expect(repo.writes.map((w) => w.kind)).toEqual(["comment"]);
+  });
+
   it("names the facets an issue lacks before its labels, never its content", async () => {
     const { check } = setup([]);
     const report = await check({ apply: false });

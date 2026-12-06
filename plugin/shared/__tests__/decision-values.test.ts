@@ -158,7 +158,7 @@ describe("the dispatcher's framings", () => {
     for (const { key, decision } of framed) {
       expect(decision.class).toBe(STATION_KEYS[key].class);
       expect(decision.call.options.map((o) => o.id)).toEqual([
-        ...STATION_KEYS[key].options,
+        ...(key === "drive" ? ["rearm", "hold"] : STATION_KEYS[key].options),
       ]);
     }
   });

@@ -362,7 +362,7 @@ export const TERMINAL_STATES: Readonly<
     terminal: true,
     emittedBy: EVALUATE_EMITTER,
     meaning:
-      "The state could not be read, or a step failed: `drive.ts` also ends with it when a pass fails. A probe stop marked as a read failure keeps the read diagnostic, and the dispatcher re-drives it once per pull-request head. A second such stop on the same head needs a person. A final CI read or tool failure names the failed step in the drive log and the stop record. Dispatch reports it as `read failed` or `tool failed`. An actual failed gate or CI check remains `gates failed`.",
+      "The state could not be read, or a step failed: `drive.ts` also ends with it when a pass fails. A probe stop marked as a read failure keeps the read diagnostic, and the dispatcher re-drives it once per pull-request head. A second such stop on the same head needs a person. A final CI read or tool failure names the failed step in the drive log and the stop record. Dispatch reports it as `read failed` or `tool failed`. An unanswered pass process scan or takeover doctor read also reports `read failed` and waits for a person to re-check it. A failed gate or CI check remains `gates failed`.",
     report: {
       stop: "stopped on a failure; the drive's log says what failed",
       cause: "tool-failed",

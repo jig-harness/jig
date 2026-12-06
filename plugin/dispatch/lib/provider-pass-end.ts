@@ -378,13 +378,17 @@ export function removeProviderSessions(
   record: LaunchRecord,
   ran: Pick<Ran, "head">,
   root = stateRoot(),
+  release?: () => void,
 ): void {
-  if (record.provider === undefined) return;
+  if (record.provider === undefined) {
+    release?.();
+    return;
+  }
   const printed = printedSession(record, ran);
-  // A truncated round list still names the launch's own sessions.
-  const sessions = launchSessions(record, printed, root) ?? [
+  // A full round list keeps its retained sessions; the older ones it dropped stay for the idle sweep.
+  const sessions = launchSessions(record, printed, root, true) ?? [
     ...(typeof record.sessionId === "string" ? [record.sessionId] : []),
     ...(printed === null ? [] : [printed]),
   ];
-  removeLaunchTranscripts(record, sessions);
+  removeLaunchTranscripts(record, sessions, undefined, release);
 }

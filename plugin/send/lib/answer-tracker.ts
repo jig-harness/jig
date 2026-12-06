@@ -49,7 +49,7 @@ import type { AnswerRequest } from "./answer-request.ts";
 import { type Sender, TICK } from "./answer-parks.ts";
 import {
   keyedDecision,
-  lineNeeds,
+  lineCards,
   requestFault,
   STATION_READER,
   STATION_UNDO,
@@ -236,6 +236,7 @@ async function trackerSender(
   return ok({
     sender: {
       login,
+      id: viewer.id,
       writesAs: `${login}, the user the tracker's credential acts as here`,
       dryRun: options.dryRun,
       as: options.as,
@@ -304,13 +305,14 @@ export async function planTrackerAnswer(
       | Promise<Outcome<TrackerHere, "refused">>;
   },
 ): Promise<Planned | null> {
-  const needs = lineNeeds(ctx);
+  const needs = lineCards(ctx);
   if (typeof needs === "string") return null;
-  const found = keyedDecision(needs, request.key);
+  const found = keyedDecision(needs, request);
+  if (typeof found === "string") return refused(`${ctx.name} ${found}`);
   if (found === undefined || found.decision.answer?.on !== "tracker")
     return null;
-  const { need, decision } = found;
-  const fault = requestFault(request, options, decision);
+  const { need, decision, heldBy } = found;
+  const fault = requestFault(request, options, decision, heldBy);
   if (fault !== null) return refused(fault);
   const opened = await options.open();
   if (!opened.ok) return opened;
@@ -327,7 +329,7 @@ export async function planTrackerAnswer(
   const sent = await trackerSender(ctx, opened.value, options);
   if (!sent.ok) return sent;
   const { sender, reading } = sent.value;
-  const chosen = stationChoice(ctx, request, sender, decision);
+  const chosen = stationChoice(ctx, request, sender, decision, heldBy);
   if (!chosen.ok) return chosen;
   const { lines, detail } = chosen.value;
   const body = commentBody(request, decision, sender, chosen.value);

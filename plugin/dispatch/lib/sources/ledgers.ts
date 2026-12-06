@@ -184,6 +184,7 @@ import {
   probeEvidence,
   rearmTree,
   stoppedOnProbeRead,
+  stoppedOnLivenessRead,
   withProbeReason,
 } from "./ledger-probe.ts";
 
@@ -655,6 +656,11 @@ function exitClass(
   if (exit === DRIVE_EXIT.HITL_PARKED) return parkClass(park, forge);
   if (exit === DRIVE_EXIT.CONVERGED) return convergedClass(ledger, forge);
   if (exit === DRIVE_EXIT.PR_CONFLICTING) return conflictStopClass(forge);
+  if (stoppedOnLivenessRead(ledger))
+    return {
+      class: "needs-person",
+      why: "its pass's processes could not be checked",
+    };
   return (
     mechanicalStopClass(ledger, exit, forge) ??
     (exit === FAILED ? failedConflictClass(forge) : null) ?? {

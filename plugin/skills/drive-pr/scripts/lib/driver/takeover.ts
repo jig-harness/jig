@@ -61,6 +61,13 @@ import { swallow } from "../../../../../shared/errors.ts";
 
 import { isRecord } from "../../../../../shared/guards.ts";
 
+import {
+  recordProbeStop,
+  TAKEOVER_DOCTOR_READ_FAILED,
+} from "../status/probe-stop.ts";
+import { DRIVE_EXIT } from "../status/terminal-states.ts";
+import { driverRuntime } from "./runtime.ts";
+
 import { SINGLE_INSTANCE_LOCK_EXIT } from "./settings.ts";
 
 /** `drives.ts --stop --expect-started`: the lock is held by another acquisition. */
@@ -83,6 +90,7 @@ interface DoctorRowJson {
   diag: ClaimDiag | null;
   /** The holder's process is confirmed gone by its recorded identity. */
   holderGone?: boolean;
+  pendingPass?: { reason: string; fault: string | null };
   doctor: { verdict: string; reason: string; recovery: string | null } | null;
 }
 
@@ -127,6 +135,11 @@ function isDoctorRow(v: unknown): v is DoctorRowJson {
     (v.host === null || typeof v.host === "string") &&
     (v.diag === null || isRecord(v.diag)) &&
     (v.holderGone === undefined || typeof v.holderGone === "boolean") &&
+    (v.pendingPass === undefined ||
+      (isRecord(v.pendingPass) &&
+        typeof v.pendingPass.reason === "string" &&
+        (v.pendingPass.fault === null ||
+          typeof v.pendingPass.fault === "string"))) &&
     (v.doctor === null ||
       (isRecord(v.doctor) && typeof v.doctor.verdict === "string"))
   );
@@ -197,11 +210,7 @@ export async function decideTakeover(
   ledger: LedgerIdentity | null,
 ): Promise<TakeoverPlan> {
   const row = await doctorRowFor(pr);
-  if (row === "unreadable")
-    fail(
-      1,
-      `drive.ts --take-over: could not read drives.ts --doctor for PR #${pr}; refusing to take over blind.`,
-    );
+  if (row === "unreadable") return refuseUnreadableDoctor(pr);
   // No driver of this clone holds it: the pull request's drive ledger decides.
   if (row === null || row.state === "empty") return decideByLedger(pr, ledger);
   const verdict = row.doctor?.verdict ?? "UNKNOWN";
@@ -226,6 +235,18 @@ export async function decideTakeover(
     held: await heldSnapshot(pr),
     ...(vanished === null ? {} : { vanishedTree: vanished }),
   };
+}
+
+/** Preserve which read made takeover unsafe, without altering the holder. */
+function refuseUnreadableDoctor(pr: string): never {
+  const code = DRIVE_EXIT.INDETERMINATE;
+  const reason = `could not read drives.ts --doctor for PR #${pr}; check its doctor verdict and retry takeover when it admits one`;
+  driverRuntime.stopProbe = recordProbeStop(code, {
+    state: TAKEOVER_DOCTOR_READ_FAILED,
+    reason,
+    failure: "read",
+  });
+  return fail(code, `drive.ts --take-over: ${reason}.`);
 }
 
 /**
@@ -353,6 +374,13 @@ async function admitDeadHolder(
   pr: string,
   row: DoctorRowJson,
 ): Promise<string | null> {
+  if (row.pendingPass && row.pendingPass.fault !== null)
+    refuse(
+      pr,
+      row,
+      `The retained pass has not been witnessed gone: ${row.pendingPass.fault}.`,
+      "Recheck the processes on the original host and re-arm once the scan is clear.",
+    );
   requireProcessGone(pr, row);
   const vanished = await requireNoLeftovers(pr, row);
   const gone = `drive.ts --take-over: PR #${pr}'s previous driver (pid ${row.pid ?? "?"}) is gone`;
@@ -464,10 +492,11 @@ async function stopWedgedHolder(
   // Read again right before the stop: a holder that spawned a pass since the
   // decision is no longer wedged, and is not stopped mid-pass.
   const row = await doctorRowFor(pr);
-  if (row === "unreadable" || row === null)
+  if (row === "unreadable") return refuseUnreadableDoctor(pr);
+  if (row === null)
     fail(
       SINGLE_INSTANCE_LOCK_EXIT,
-      `drive.ts --take-over: PR #${pr}'s doctor row could not be read again before the stop; not stopping its driver.`,
+      `drive.ts --take-over: PR #${pr}'s doctor row disappeared before the stop; not stopping its driver. Read the doctor again, then re-arm if no holder remains.`,
     );
   const started = row.diag?.started ?? null;
   if (
@@ -609,10 +638,10 @@ export async function explainingRefusal<T>(
   driveTs: string,
   botsOnly: boolean,
   own: OwnPass,
-  fn: () => T,
+  fn: () => T | Promise<T>,
 ): Promise<T> {
   try {
-    return fn();
+    return await fn();
   } catch (e) {
     if (e instanceof ExitError && e.code === SINGLE_INSTANCE_LOCK_EXIT)
       await explainHolder(lock, driveTs, botsOnly, own).catch(() => undefined);

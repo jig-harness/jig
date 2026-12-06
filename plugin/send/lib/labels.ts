@@ -33,6 +33,7 @@ import {
   type DriveReading,
   readDrive,
 } from "../../ask/lib/drive.ts";
+import { LIVENESS_READ_FAILED } from "../../skills/drive-pr/scripts/lib/status/probe-stop.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import {
   readComments,
@@ -194,6 +195,13 @@ function rearmFault(
     return `pull request ${pr} still has a delivered rearm awaiting acknowledgment; let the tick finish removing its request label before sending another`;
   if (d.answer.holder !== "none")
     return `pull request ${pr}'s drive is still held on ${d.answer.holder.host}: rearm requires a stopped drive with no active launch`;
+  if (ledger.driver.probe?.state === LIVENESS_READ_FAILED) {
+    if (d.row?.clone !== ledger.driver.clone)
+      return "rearm needs the retained pass to be rechecked in the original clone; send rearm there once the scan is clear";
+    const pending = d.row.pendingPass;
+    if (pending !== undefined && pending.fault !== null)
+      return `the old pass has not been witnessed gone: ${pending.fault}; recheck the processes on the original host and rearm once the scan is clear`;
+  }
   return lockFault(d, ctx, ledger, dryRun);
 }
 
