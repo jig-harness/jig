@@ -49,6 +49,10 @@
 #                      types, an issue of a type
 #                      `issue_tracker.labels.epic_types` lists counts as
 #                      carrying the epic label
+#   requires_one_of    optional; at least one of these label names must be
+#                      present whenever this flag is. All labels in
+#                      `requires` are still needed. Older plugin versions
+#                      refuse this key, so upgrade every filing host first.
 #   requires_category  optional; category ids of which at least one label each
 #                      must be present whenever this flag is (a flag whose
 #                      facets say who must act)
@@ -80,13 +84,17 @@
 #                issues need none
 #   requires     optional; label names that must all be present whenever a
 #                label of this category is (a facet and its umbrella)
+#   requires_one_of  optional; at least one of these label names must be
+#                present whenever a label of this category is. Upgrade every
+#                filing host before adding this key, as for flags.
 #   field_only   optional, default false; true: the category's values live in
 #                a tracker field the adapter reads as labels but never writes.
 #                The label validator knows its labels, warns that each is set
 #                on the field after filing, and leaves them out of the labels
 #                an issue is filed with. A field-only category is never
 #                `recommended` or `required`, and no `requires` or
-#                `requires_category` may name it or its labels. See the
+#                `requires_one_of` may name its labels, and no
+#                `requires_category` may name the category. See the
 #                module's mappings.md for tracker-specific examples.
 #
 # Labels carry durable classification only, never mutable operational state.

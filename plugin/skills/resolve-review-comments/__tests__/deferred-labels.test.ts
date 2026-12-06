@@ -348,6 +348,7 @@ describe("a required category", () => {
         required: true,
         notRequiredOn: ["epic"],
         requires: [],
+        requiresOneOf: [],
         fieldOnly: false,
       },
     ],
@@ -433,8 +434,13 @@ describe("a required category", () => {
     ...areas,
     categories: areas.categories.map((c) => ({ ...c, requires: ["frontend"] })),
     flags: [
-      { id: "pr-followup", requires: [], requiresCategory: [] },
-      { id: "frontend", requires: [], requiresCategory: [] },
+      {
+        id: "pr-followup",
+        requires: [],
+        requiresOneOf: [],
+        requiresCategory: [],
+      },
+      { id: "frontend", requires: [], requiresOneOf: [], requiresCategory: [] },
     ],
   };
   const flaggedCatalog: CatalogSource = {
@@ -486,6 +492,7 @@ describe("a required category", () => {
           notRequiredOn: [],
           fieldOnly: false,
           requires: [],
+          requiresOneOf: [],
         },
       ],
       flags: withFlag.flags.map((f) =>
@@ -518,6 +525,7 @@ describe("a projected flag that lifts or requires", () => {
     required: true,
     notRequiredOn: [],
     requires: [],
+    requiresOneOf: [],
     fieldOnly: false,
   };
 
@@ -529,7 +537,14 @@ describe("a projected flag that lifts or requires", () => {
           ? { ...g, required: true, notRequiredOn: ["frontend"] }
           : g,
       ),
-      flags: [{ id: "frontend", requires: [], requiresCategory: [] }],
+      flags: [
+        {
+          id: "frontend",
+          requires: [],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+      ],
     };
     const catalog: CatalogSource = {
       catalog: parseCatalog({
@@ -548,9 +563,19 @@ describe("a projected flag that lifts or requires", () => {
       ...taxonomy(false),
       categories: [{ ...areaCategory, requires: ["frontend"] }],
       flags: [
-        { id: "pr-followup", requires: [], requiresCategory: [] },
-        { id: "frontend", requires: ["design"], requiresCategory: [] },
-        { id: "design", requires: [], requiresCategory: [] },
+        {
+          id: "pr-followup",
+          requires: [],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+        {
+          id: "frontend",
+          requires: ["design"],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+        { id: "design", requires: [], requiresOneOf: [], requiresCategory: [] },
       ],
     };
     const catalog: CatalogSource = {
@@ -583,12 +608,23 @@ describe("a projected flag that lifts or requires", () => {
           required: false,
           notRequiredOn: [],
           requires: [],
+          requiresOneOf: [],
           fieldOnly: false,
         },
       ],
       flags: [
-        { id: "pr-followup", requires: [], requiresCategory: [] },
-        { id: "frontend", requires: [], requiresCategory: ["team"] },
+        {
+          id: "pr-followup",
+          requires: [],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+        {
+          id: "frontend",
+          requires: [],
+          requiresOneOf: [],
+          requiresCategory: ["team"],
+        },
       ],
     };
     const catalog: CatalogSource = {
@@ -610,8 +646,18 @@ describe("a projected flag that lifts or requires", () => {
     const constraining: Taxonomy = {
       ...taxonomy(false),
       flags: [
-        { id: "pr-followup", requires: ["frontend"], requiresCategory: [] },
-        { id: "frontend", requires: [], requiresCategory: [] },
+        {
+          id: "pr-followup",
+          requires: ["frontend"],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+        {
+          id: "frontend",
+          requires: [],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
       ],
     };
     expect(
@@ -625,8 +671,18 @@ describe("a projected flag that lifts or requires", () => {
     const constraining: Taxonomy = {
       ...taxonomy(false),
       flags: [
-        { id: "pr-followup", requires: ["frontend"], requiresCategory: [] },
-        { id: "frontend", requires: [], requiresCategory: [] },
+        {
+          id: "pr-followup",
+          requires: ["frontend"],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+        {
+          id: "frontend",
+          requires: [],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
       ],
     };
     expect(
@@ -640,5 +696,75 @@ describe("a projected flag that lifts or requires", () => {
         ["frontend"],
       ),
     ).toEqual({ labels: ["pr-followup", "frontend"] });
+  });
+  test("derives projected alternatives and reuses a type facet or labels already present", () => {
+    const base = taxonomy(false);
+    const constrained: Taxonomy = {
+      ...base,
+      types: ["bug", "chore"],
+      categories: [
+        {
+          ...areaCategory,
+          requiresOneOf: ["bug", "repo:web", "frontend", "fallback"],
+        },
+      ],
+      flags: [
+        {
+          id: "fallback",
+          requires: [],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+        {
+          id: "frontend",
+          requires: [],
+          requiresOneOf: ["chore", "design"],
+          requiresCategory: [],
+        },
+        { id: "design", requires: [], requiresOneOf: [], requiresCategory: [] },
+      ],
+    };
+    const lookup = (flags: string[], type: string, present: string[] = []) =>
+      entryLabels(
+        "pr-followup",
+        { path: "web/a.ts" },
+        constrained,
+        () => ({
+          catalog: parseCatalog({
+            areas: {
+              web: {
+                paths: ["web/**"],
+                tracker: { labels: ["Area:UI"], flags },
+              },
+            },
+          }),
+        }),
+        present,
+        type,
+      );
+
+    expect(lookup([], "bug")).toEqual({ labels: ["pr-followup", "area:ui"] });
+    expect(lookup(["Frontend"], "chore")).toEqual({
+      labels: ["pr-followup", "area:ui", "frontend"],
+    });
+    expect(lookup(["Frontend", "Design"], "feature")).toEqual({
+      labels: ["pr-followup", "area:ui", "frontend", "design"],
+    });
+    expect(lookup(["Frontend"], "feature", ["design"])).toEqual({
+      labels: ["pr-followup", "design", "area:ui", "frontend"],
+    });
+    expect(lookup(["Frontend", "Fallback"], "feature")).toEqual({
+      labels: ["pr-followup", "area:ui", "fallback"],
+    });
+    expect(lookup(["repo:web", "Fallback"], "feature", ["repo:api"])).toEqual({
+      labels: ["pr-followup", "repo:api", "area:ui", "fallback"],
+    });
+    expect(lookup([], "chore")).toHaveProperty(
+      "why",
+      expect.stringContaining("requires one of"),
+    );
+    expect(lookup(["Frontend"], "feature")).toEqual({
+      why: "'frontend' requires one of 'chore', 'design' beside it",
+    });
   });
 });

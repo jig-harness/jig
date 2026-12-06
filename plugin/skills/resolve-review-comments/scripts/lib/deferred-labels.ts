@@ -20,7 +20,7 @@
  * A required family those areas carry no label of is still filed when they
  * carry a flag its `not_required_on` lists: the flag is filed with the entry,
  * and the filing carries no label of the family. A label derived beside a
- * family's own — a category's `requires`, that flag's prerequisites — brings
+ * family's own — a category's or a flag's prerequisites — brings
  * the labels it requires that the areas carry, while one the areas do not
  * carry is reported, never guessed. The labels an entry already has are
  * checked for the same prerequisites before they are filed alone.
@@ -230,14 +230,7 @@ function deriveFamily(
     return {
       why: `${lacking}: it requires '${unmet}' beside it, which no area covering ${projection.location} carries`,
     };
-  return {
-    labels: [
-      ...new Set([
-        ...found,
-        ...carriedPrerequisites(required, taxonomy, present, projection),
-      ]),
-    ],
-  };
+  return { labels: carriedPrerequisites(found, taxonomy, present, projection) };
 }
 
 /**
@@ -263,9 +256,8 @@ function exemptingFlag(
  * The labels to file beside what the filing already carries: `seeds`, then
  * what each of them requires that the areas carry — a flag's `requires` and
  * the labels of each of its `requires_category`, a category label's
- * `requires` — until a pass adds none. A prerequisite the areas do not carry
- * is left out: the filing check reports it rather than the label set
- * guessing one.
+ * `requires`, and an available alternative from `requires_one_of` — until a
+ * pass adds none. The filing check reports any unmet prerequisites.
  */
 function carriedPrerequisites(
   seeds: string[],
@@ -273,30 +265,77 @@ function carriedPrerequisites(
   present: ReadonlySet<string>,
   projection: AreaProjection,
 ): string[] {
-  const filed: string[] = [];
-  const queue = [...seeds];
-  while (queue.length > 0) {
-    const label = queue.shift();
-    if (label === undefined) break;
-    if (present.has(label) || filed.includes(label)) continue;
-    if (!projection.folded.has(label.toLowerCase())) continue;
-    filed.push(label);
-    const flag = taxonomy.flags.find((f) => f.id === label);
-    const requires = flag
-      ? [
-          ...flag.requires,
-          ...flag.requiresCategory.flatMap((id) =>
-            projectedOf(
-              taxonomy.categories.find((c) => c.id === id),
-              projection.areaLabels,
-            ),
-          ),
-        ]
-      : (taxonomy.categories.find((c) => label.startsWith(c.prefix))
-          ?.requires ?? []);
-    queue.push(...requires);
+  const compatible = (labels: ReadonlySet<string>) =>
+    taxonomy.groups.every(
+      (group) => group.labels.filter((l) => labels.has(l)).length < 2,
+    );
+  const collect = (queue: string[], filed: string[]): string[] => {
+    while (queue.length > 0) {
+      const label = queue.shift();
+      if (label === undefined) break;
+      if (present.has(label) || filed.includes(label)) continue;
+      if (!projection.folded.has(label.toLowerCase())) continue;
+      filed.push(label);
+      const { required, choices } = projectedPrerequisites(
+        label,
+        taxonomy,
+        projection,
+      );
+      queue.push(...required);
+      const available = new Set([...present, ...filed, ...queue]);
+      if (choices.some((choice) => available.has(choice))) continue;
+      const projected = choices.filter(
+        (choice) =>
+          !taxonomy.types.includes(choice) &&
+          projection.folded.has(choice.toLowerCase()) &&
+          compatible(new Set([...available, choice])),
+      );
+      if (projected.length < 2) {
+        queue.push(...projected);
+        continue;
+      }
+      return choosePrerequisites(projected, queue, filed);
+    }
+    return filed;
+  };
+  // Try a choice's full closure, retaining a diagnostic if none works.
+  const choosePrerequisites = (
+    choices: string[],
+    queue: string[],
+    filed: string[],
+  ) => {
+    let first: string[] | undefined;
+    for (const choice of choices) {
+      const candidate = collect([...queue, choice], [...filed]);
+      first ??= candidate;
+      const proposed = new Set([...present, ...candidate]);
+      if (
+        compatible(proposed) &&
+        !labelPrerequisiteErrors([...proposed], taxonomy).length
+      )
+        return candidate;
+    }
+    return first ?? filed;
+  };
+  return collect([...seeds], []);
+}
+
+/** The applicable prerequisites and the required labels the areas supply. */
+function projectedPrerequisites(
+  label: string,
+  taxonomy: Taxonomy,
+  projection: AreaProjection,
+): { required: string[]; choices: string[] } {
+  const flag = taxonomy.flags.find((f) => f.id === label);
+  const family = flag ?? taxonomy.categories.find((c) => inCategory(label, c));
+  const required = (family?.requires ?? []).filter((l) =>
+    projection.folded.has(l.toLowerCase()),
+  );
+  for (const id of flag?.requiresCategory ?? []) {
+    const category = taxonomy.categories.find((c) => c.id === id);
+    required.push(...projectedOf(category, projection.areaLabels));
   }
-  return filed;
+  return { required, choices: family?.requiresOneOf ?? [] };
 }
 
 /**

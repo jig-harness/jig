@@ -324,6 +324,24 @@ function fieldOnlyLabels(parsed: ParsedLabels, categories: LabelCategory[]) {
   };
 }
 
+/** An unmet choice is reported independently of any all-of prerequisites. */
+function oneOfError(
+  found: string[],
+  choices: string[],
+  present: ReadonlySet<string>,
+): string[] {
+  if (
+    !found.length ||
+    !choices.length ||
+    choices.some((label) => present.has(label))
+  )
+    return [];
+  const many = found.length > 1;
+  return [
+    `${quoted(found)} require${many ? "" : "s"} one of ${quoted(choices)} beside ${many ? "them" : "it"}`,
+  ];
+}
+
 /** A category's `requires` and `required` (errors), `max` and `recommended` (warnings). */
 function categoryChecks(
   category: LabelCategory,
@@ -339,6 +357,11 @@ function categoryChecks(
       `${found.join(", ")} require${many ? "" : "s"} ${quoted(missing)} beside ${many ? "them" : "it"} (category '${category.id}')`,
     );
   }
+  errors.push(
+    ...oneOfError(found, category.requiresOneOf, present).map(
+      (error) => `${error} (category '${category.id}')`,
+    ),
+  );
   if (category.max !== null && found.length > category.max)
     warnings.push(
       `${found.length} labels of category '${category.id}', more than its recommended ${category.max}`,
@@ -383,6 +406,7 @@ function flagErrors(
       const errors = missing.length
         ? [`'${flag.id}' requires ${quoted(missing)} beside it`]
         : [];
+      errors.push(...oneOfError([flag.id], flag.requiresOneOf, present));
       for (const id of flag.requiresCategory)
         if (!of(parsed.categories, id).length) {
           const prefix = taxonomy.categories.find((c) => c.id === id)?.prefix;

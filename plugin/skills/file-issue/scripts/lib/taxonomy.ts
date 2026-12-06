@@ -73,6 +73,7 @@ const ENTRY_KEYS: Record<string, string[]> = {
     "apply_when",
     "do_not_apply_when",
     "requires",
+    "requires_one_of",
     "requires_category",
   ],
   groups: ["id", "notes", "color", "required", "not_required_on", "labels"],
@@ -88,6 +89,7 @@ const ENTRY_KEYS: Record<string, string[]> = {
     "required",
     "not_required_on",
     "requires",
+    "requires_one_of",
     "field_only",
   ],
   label: ["id", "notes", "color"],
@@ -120,6 +122,7 @@ export interface LabelCategory {
   /** Flags and types whose issues need no label of a required category. */
   notRequiredOn: string[];
   requires: string[];
+  requiresOneOf: string[];
   /**
    * Its values live in a tracker field the adapter reads as labels and
    * never writes: set on the field after filing, never filed as labels.
@@ -130,6 +133,7 @@ export interface LabelCategory {
 export interface LabelFlag {
   id: string;
   requires: string[];
+  requiresOneOf: string[];
   requiresCategory: string[];
 }
 
@@ -316,6 +320,7 @@ function readFlag({ id, entry }: Entry, problems: string[]): LabelFlag {
   return {
     id,
     requires: values("requires") ?? [],
+    requiresOneOf: values("requires_one_of") ?? [],
     requiresCategory: values("requires_category") ?? [],
   };
 }
@@ -457,6 +462,7 @@ function readCategory(read: Entry, problems: string[]): LabelCategory {
     recommended,
     ...requirement,
     requires: texts(problems, what, entry, "requires"),
+    requiresOneOf: texts(problems, what, entry, "requires_one_of"),
     fieldOnly,
   };
 }
@@ -509,13 +515,15 @@ function prefixedNameProblems(
 const NOT_DEFINED =
   "which is not a type, group label, flag or category label in this file";
 
-/** A flag's `requires` and `requires_category` must name what the file defines. */
+/** A flag's prerequisites must name what the file defines. */
 function flagReferenceProblems(
   flag: LabelFlag,
   categoryIds: Set<string>,
   labels: Set<string>,
 ): string[] {
-  const problems = flag.requires.flatMap((required) => {
+  const problems = [
+    ...new Set([...flag.requires, ...flag.requiresOneOf]),
+  ].flatMap((required) => {
     if (required === flag.id) return [`flag '${flag.id}' requires itself`];
     return labels.has(required)
       ? []
@@ -529,12 +537,14 @@ function flagReferenceProblems(
   return problems;
 }
 
-/** A category's `requires` must name labels the file defines, not its own. */
+/** A category's prerequisites must name labels outside its own family. */
 function categoryReferenceProblems(
   category: LabelCategory,
   labels: Set<string>,
 ): string[] {
-  return category.requires.flatMap((required) => {
+  return [
+    ...new Set([...category.requires, ...category.requiresOneOf]),
+  ].flatMap((required) => {
     if (category.labels.includes(required))
       return [
         `category '${category.id}' requires '${required}', one of its own labels`,
@@ -549,7 +559,7 @@ const FIELD_ONLY_REQUIRED =
   "whose values are set on the tracker field after filing, so a filing never carries one";
 
 /**
- * No `requires` may name a field-only category's label, and no
+ * Neither `requires` nor `requires_one_of` may name a field-only category's label, and no
  * `requires_category` a field-only category: the label set a filing writes
  * never holds one, so the rule could never be met.
  */
@@ -562,11 +572,18 @@ function fieldOnlyReferenceProblems(
     fieldOnly.find((c) => c.labels.includes(label));
   const problems: string[] = [];
   const required = [
-    ...flags.map((f) => ({ what: `flag '${f.id}'`, requires: f.requires })),
+    ...flags.map((f) => ({
+      what: `flag '${f.id}'`,
+      requires: new Set([...f.requires, ...f.requiresOneOf]),
+    })),
     // A category requiring its own label is reported as that already.
     ...categories.map((c) => ({
       what: `category '${c.id}'`,
-      requires: c.requires.filter((l) => !c.labels.includes(l)),
+      requires: new Set(
+        [...c.requires, ...c.requiresOneOf].filter(
+          (l) => !c.labels.includes(l),
+        ),
+      ),
     })),
   ];
   for (const { what, requires } of required)
@@ -586,7 +603,7 @@ function fieldOnlyReferenceProblems(
   return problems;
 }
 
-/** Every `requires` and `requires_category` must name what the file defines. */
+/** Every prerequisite must name what the file defines. */
 function referenceProblems(
   flags: LabelFlag[],
   categories: LabelCategory[],
