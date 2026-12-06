@@ -46,7 +46,9 @@ to merge first. It runs every few minutes, reports what it
 would start and why before it is allowed to start anything, caps the
 sessions per subscription account (Claude Code's or Codex's, the account
 choosing the agent a session runs in), and reaches a person on their phone for
-the decisions that are theirs. It never merges. Every finished session
+the decisions that are theirs. It never merges unless the repository opted
+into [delegated merge](#9-delegated-merge-pull_requestsmerge-auto-on-converged).
+Every finished session
 leaves a row in an [outcome log](GLOSSARY.md) that one dashboard filters
 by time, repository, stage, account and outcome; a session that falls
 behind what its stage should achieve is reported as
@@ -113,7 +115,9 @@ the history shows how long ready work waited and how much was lost to
 waiting. Then the page places every piece of work the dispatcher knows,
 whoever drives it: coming, picking up, driven, needs you, ready to merge,
 or merged. Work moves in any direction, and a pull request
-that was ready and moved back says why. Merging stays a person's.
+that was ready and moved back says why. Merging stays a person's unless
+the repository opted into
+[delegated merge](#9-delegated-merge-pull_requestsmerge-auto-on-converged).
 
 ### 58. Declared priorities and a progress review
 
@@ -219,10 +223,8 @@ skills lack, measurement and tooling for the developer machine.
 ### 9. Delegated merge (`pull_requests.merge: auto-on-converged`)
 
 An opt-in setting that lets the dispatcher merge the exact commit a drive
-certified, for a repository that chooses to delegate the merge. The dispatcher
-already reads the delegation policy and checks its evidence, and it sends no
-merge: a person merges every pull request. It waits until the forge can hold a
-merge to what was checked. It also waits until
+certified, for a repository that chooses to delegate the merge. Wider
+adoption waits until
 [the pass trust boundary](#40-the-pass-trust-boundary-as-mechanisms) holds, so
 an agent has no other way to push or merge.
 
@@ -268,7 +270,8 @@ into any machine. On the [hub](GLOSSARY.md) it posts under an identity of
 its own that names the person who clicked. Where the hub runs on a machine
 that runs no pass, an answer from the chat is never mistaken for an
 agent's. On a machine that does run passes, the two look alike. Merging stays a person's act on the
-forge.
+forge unless the repository opted into
+[delegated merge](#9-delegated-merge-pull_requestsmerge-auto-on-converged).
 
 ### 26. `init`: setting a repository up for Jig
 

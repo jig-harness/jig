@@ -198,6 +198,7 @@ describe("Linear: size in the estimate", () => {
     expect(await none.mergeItemEvidence?.("ENG-1")).toEqual({
       labels: ["bug"],
       size: null,
+      state: { id: "s", name: "Todo", type: "unstarted" },
     });
     await expect(unread.mergeItemEvidence?.("ENG-1")).rejects.toThrow(
       "without its estimate",

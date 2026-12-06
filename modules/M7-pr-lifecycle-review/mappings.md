@@ -183,10 +183,10 @@ requests write and Checks read, plus Workflows write for a workflow change.
 Its installation selects exactly the target
 repository, and it has no protection bypass.
 
-The dispatcher rechecks the policy, tracker, review and hold facts. Its writes
-are closed: GitHub's merge request pins the expected head but neither the
-destination branch nor those facts, so the dispatcher sends no merge and a
-person merges. See the
+The dispatcher rechecks the policy, tracker, review and hold facts within
+60 seconds of sending the merge. GitHub enforces the pinned head. The
+dispatcher reads the merged pull request to verify its destination and head,
+and pauses host-wide delegation if it cannot verify the result. See the
 [configuration](../../plugin/CONFIGURATION.md#delegated-merge) for the policy
 and stops, and [ADR-0030](../../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
 for the decision.

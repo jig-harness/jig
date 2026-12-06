@@ -3,6 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { ok } from "../../shared/outcome.ts";
 import { outboundFailure } from "../../shared/outbound/failure.ts";
 import type { BudgetGovernor } from "../../shared/outbound/budget-governor.ts";
+import type { CallRecord } from "../../shared/outbound/ledger.ts";
 import { currentMs } from "../../shared/time.ts";
 import type { HeadCheck } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import {
@@ -21,6 +22,8 @@ const repo = {
   defaultBranch: "main",
 };
 const identity = { appId: 25, installationId: 32 };
+const now = Date.parse("2030-01-01T00:00:00Z");
+const mergeCommit = "8".repeat(40);
 const head = "4".repeat(40);
 const base = { name: "main", head: "6".repeat(40) };
 const request = {
@@ -82,6 +85,10 @@ function fixture(
     changedClosing?: boolean;
     checks?: readonly HeadCheck[];
     noKey?: boolean;
+    mutation?: unknown;
+    observed?: unknown;
+    missingAnswer?: "mutation" | "reread";
+    delayBeforeSend?: number;
   } = {},
 ) {
   const events: Array<{
@@ -89,6 +96,7 @@ function fixture(
     auth: string | null;
     body: Record<string, unknown>;
   }> = [];
+  let elapsed = 0;
   const deps: MergeTransportDependencies = {
     readKey: () =>
       options.noKey
@@ -113,6 +121,7 @@ function fixture(
     },
     readCurrent: async () => {
       events.push({ path: "host-current", auth: null, body: {} });
+      elapsed += options.delayBeforeSend ?? 0;
       const checks = options.checks ?? request.checks;
       return ok({
         repository: {
@@ -233,35 +242,55 @@ function fixture(
           ],
         });
       }
-      if (typeof body.query === "string" && body.query.startsWith("query"))
-        return Response.json(
-          { errors: [{ message: "The App cannot read a status context" }] },
-          { status: 403 },
-        );
+      if (typeof body.query !== "string")
+        throw new Error(`unrecognized fixture route: ${path}`);
+      return graphqlResponse(body.query);
+    },
+    governor: noLimit,
+    record: () => undefined,
+    now: () => now + elapsed,
+  };
+  function graphqlResponse(query: string): Response {
+    if (query.startsWith("query")) {
+      if (options.missingAnswer === "reread") throw new Error("no answer");
       return Response.json({
         data: {
-          mergePullRequest: {
-            pullRequest: {
+          rateLimit: { cost: 1, limit: 5000, remaining: 4999 },
+          repository: {
+            pullRequest: options.observed ?? {
               id: request.nodeId,
-              merged: true,
-              mergedAt: "2030-01-01T00:00:33Z",
-              mergedBy: { __typename: "Bot", login: "review-merger" },
+              state: "MERGED",
               headRefOid: head,
               baseRefName: "main",
+              mergeCommit: { oid: mergeCommit },
             },
           },
         },
       });
+    }
+    if (options.missingAnswer === "mutation") throw new Error("no answer");
+    return Response.json({
+      data: {
+        mergePullRequest: {
+          pullRequest: options.mutation ?? {
+            baseRefName: "main",
+            mergeCommit: { oid: mergeCommit },
+          },
+        },
+      },
+    });
+  }
+  return {
+    events,
+    deps,
+    advance: (ms: number) => {
+      elapsed += ms;
     },
-    governor: noLimit,
-    record: () => undefined,
-    now: () => Date.parse("2030-01-01T00:00:00Z"),
   };
-  return { events, deps };
 }
 
 describe("delegated merge transport", () => {
-  test("admits 100 checks through preflight but keeps the unfenced write closed", async () => {
+  test("admits 100 checks and pins the write to the certified head", async () => {
     const checks = checkList(100);
     const { events, deps } = fixture({ checks });
     const res = await mergeAtCertifiedHead(
@@ -270,17 +299,16 @@ describe("delegated merge transport", () => {
       { ...request, checks },
       undefined,
       {
-        recordIntent() {
-          throw new Error("an unfenced write reached the merge journal");
+        admissionReadStartedAt: now,
+        recordIntent(app) {
+          expect(app).toBe("review-merger[bot]");
+          expect(events.at(-1)?.path).toBe("host-current");
+          return true;
         },
       },
       deps,
     );
-    expect(res).toMatchObject({
-      ok: false,
-      stage: "preflight",
-      failure: { code: "invalid", reason: expect.stringMatching(/atomically/) },
-    });
+    expect(res).toMatchObject({ ok: true });
     expect(events[1]?.body).toEqual({ permissions: { metadata: "read" } });
     expect(events[2]).toMatchObject({
       path: "/installation/repositories",
@@ -297,8 +325,23 @@ describe("delegated merge transport", () => {
     const mutation = events.filter((event) =>
       String(event.body.query).startsWith("mutation"),
     );
-    expect(mutation).toHaveLength(0);
-    expect(events.at(-1)?.path).toBe("host-current");
+    expect(mutation).toHaveLength(1);
+    expect(mutation[0]).toMatchObject({
+      path: "/graphql",
+      auth: "Bearer ghs_fixture",
+      body: {
+        variables: {
+          input: {
+            pullRequestId: request.nodeId,
+            expectedHeadOid: head,
+            mergeMethod: "SQUASH",
+          },
+        },
+      },
+    });
+    expect(
+      events.filter((event) => String(event.body.query).startsWith("query")),
+    ).toHaveLength(1);
   });
 
   test("an ordinary merge neither requires nor requests Workflows write", async () => {
@@ -308,14 +351,10 @@ describe("delegated merge transport", () => {
       identity,
       request,
       undefined,
-      { recordIntent: () => true },
+      { admissionReadStartedAt: now, recordIntent: () => true },
       deps,
     );
-    expect(result).toMatchObject({
-      ok: false,
-      stage: "preflight",
-      failure: { code: "invalid", reason: expect.stringMatching(/atomically/) },
-    });
+    expect(result).toMatchObject({ ok: true });
     expect(events[3]?.body).toEqual({
       repository_ids: [41],
       permissions: {
@@ -326,24 +365,20 @@ describe("delegated merge transport", () => {
     });
     expect(
       events.some((event) => String(event.body.query).startsWith("mutation")),
-    ).toBe(false);
+    ).toBe(true);
   });
 
-  test("an admitted workflow change requests Workflows write but keeps the write fence closed", async () => {
+  test("an admitted workflow change requests Workflows write", async () => {
     const { events, deps } = fixture();
     const result = await mergeAtCertifiedHead(
       repo,
       identity,
       { ...request, workflowChanges: true },
       undefined,
-      { recordIntent: () => true },
+      { admissionReadStartedAt: now, recordIntent: () => true },
       deps,
     );
-    expect(result).toMatchObject({
-      ok: false,
-      stage: "preflight",
-      failure: { code: "invalid", reason: expect.stringMatching(/atomically/) },
-    });
+    expect(result).toMatchObject({ ok: true });
     expect(events[3]?.body).toEqual({
       repository_ids: [41],
       permissions: {
@@ -355,7 +390,7 @@ describe("delegated merge transport", () => {
     });
     expect(
       events.some((event) => String(event.body.query).startsWith("mutation")),
-    ).toBe(false);
+    ).toBe(true);
   });
 
   test("an ordinary merge refuses a token response that adds Workflows write", async () => {
@@ -365,7 +400,7 @@ describe("delegated merge transport", () => {
       identity,
       request,
       undefined,
-      { recordIntent: () => true },
+      { admissionReadStartedAt: now, recordIntent: () => true },
       deps,
     );
     expect(result).toMatchObject({
@@ -390,7 +425,7 @@ describe("delegated merge transport", () => {
         identity,
         { ...request, workflowChanges: true },
         undefined,
-        { recordIntent: () => true },
+        { admissionReadStartedAt: now, recordIntent: () => true },
         deps,
       );
       expect(result).toMatchObject({
@@ -441,6 +476,7 @@ describe("delegated merge transport", () => {
         request,
         undefined,
         {
+          admissionReadStartedAt: now,
           recordIntent() {
             throw new Error(
               "transport tried to record a merge with ineligible evidence",
@@ -465,7 +501,7 @@ describe("delegated merge transport", () => {
         identity,
         request,
         undefined,
-        { recordIntent: () => true },
+        { admissionReadStartedAt: now, recordIntent: () => true },
         deps,
       );
       expect(result).toMatchObject({
@@ -488,6 +524,7 @@ describe("delegated merge transport", () => {
       request,
       undefined,
       {
+        admissionReadStartedAt: now,
         async verifyEvidence(signal) {
           expect(signal.aborted).toBe(false);
           expect(events.at(-1)?.path).toEndWith("/access_tokens");
@@ -509,31 +546,143 @@ describe("delegated merge transport", () => {
     ).toBe(false);
   });
 
-  test("keeps delegation closed without an atomic destination and admission fence", async () => {
-    const { events, deps } = fixture();
-    let intents = 0;
-    const res = await mergeAtCertifiedHead(
+  test.each([
+    { mutation: { baseRefName: "other", mergeCommit: { oid: mergeCommit } } },
+    { mutation: { baseRefName: "main", mergeCommit: null } },
+    { missingAnswer: "mutation" as const },
+    {
+      observed: {
+        id: request.nodeId,
+        state: "MERGED",
+        headRefOid: "9".repeat(40),
+        baseRefName: "main",
+        mergeCommit: { oid: mergeCommit },
+      },
+    },
+    {
+      observed: {
+        id: request.nodeId,
+        state: "MERGED",
+        headRefOid: head,
+        baseRefName: "other",
+        mergeCommit: { oid: mergeCommit },
+      },
+    },
+    { observed: { state: "MERGED" } },
+    { missingAnswer: "reread" as const },
+  ])(
+    "reports an unconfirmed merge as a verification failure (%j)",
+    async (options) => {
+      const { events, deps } = fixture(options);
+      const result = await mergeAtCertifiedHead(
+        repo,
+        identity,
+        request,
+        undefined,
+        { admissionReadStartedAt: now, recordIntent: () => true },
+        deps,
+      );
+      expect(result).toMatchObject({
+        ok: false,
+        stage: "verify",
+        failure: { sent: true, reason: expect.stringContaining(head) },
+      });
+      expect(
+        events.filter((event) =>
+          String(event.body.query).startsWith("mutation"),
+        ),
+      ).toHaveLength(1);
+      expect(
+        events.filter((event) => String(event.body.query).startsWith("query")),
+      ).toHaveLength(
+        "mutation" in options ||
+          ("missingAnswer" in options && options.missingAnswer === "mutation")
+          ? 0
+          : 1,
+      );
+    },
+  );
+
+  test("identifies evidence that expires during preflight without sending", async () => {
+    const { events, deps } = fixture({ delayBeforeSend: 2_000 });
+    const result = await mergeAtCertifiedHead(
       repo,
       identity,
       request,
       undefined,
       {
+        admissionReadStartedAt: now - 59_000,
         recordIntent() {
-          intents += 1;
-          return true;
+          throw new Error("stale admission reached merge intent");
         },
       },
       deps,
     );
-    expect(res).toMatchObject({
-      ok: false,
-      stage: "preflight",
-      failure: { code: "invalid", reason: expect.stringMatching(/atomically/) },
+    expect(result).toMatchObject({ ok: false, stage: "stale" });
+    expect(events.some((event) => event.path === "/graphql")).toBe(false);
+  });
+
+  test("releases the merge reservation if evidence expires during budget admission", async () => {
+    const { events, deps, advance } = fixture();
+    const released: string[] = [];
+    deps.governor = {
+      ...noLimit,
+      admit(_system, _key, options) {
+        if (options?.reserve === "complexity") {
+          options.onReserved?.("complexity");
+          advance(2_000);
+        }
+        return now;
+      },
+      release(_key, window) {
+        released.push(window);
+      },
+    };
+    const result = await mergeAtCertifiedHead(
+      repo,
+      identity,
+      request,
+      undefined,
+      {
+        admissionReadStartedAt: now - 59_000,
+        recordIntent() {
+          throw new Error("expired evidence reached merge intent");
+        },
+      },
+      deps,
+    );
+    expect(result).toMatchObject({ ok: false, stage: "stale" });
+    expect(events.some((event) => event.path === "/graphql")).toBe(false);
+    expect(released).toEqual(["complexity"]);
+  });
+
+  test("checks the merge after the admission window and accounts for the read", async () => {
+    const { deps, advance } = fixture();
+    const records: CallRecord[] = [];
+    const fetch = deps.fetch;
+    deps.fetch = async (url, init) => {
+      const answer = await fetch(url, init);
+      if (String(init.body).includes("mutation JigMergePull")) advance(2_000);
+      return answer;
+    };
+    deps.record = (record) => records.push(record);
+    const result = await mergeAtCertifiedHead(
+      repo,
+      identity,
+      request,
+      undefined,
+      { admissionReadStartedAt: now - 59_000, recordIntent: () => true },
+      deps,
+    );
+    expect(result).toMatchObject({ ok: true, value: { mergeCommit } });
+    expect(records.at(-1)).toMatchObject({
+      operation: "dispatch.merge-app.verify-merge",
+      repository: repo.slug,
+      cost: 1,
+      estimated: false,
+      requests: 1,
+      failure: null,
     });
-    expect(intents).toBe(0);
-    expect(
-      events.some((event) => String(event.body.query).startsWith("mutation")),
-    ).toBe(false);
   });
 
   test("refuses more than 100 admitted checks before App preflight", async () => {
@@ -544,7 +693,7 @@ describe("delegated merge transport", () => {
       identity,
       { ...request, checks },
       undefined,
-      { recordIntent: () => true },
+      { admissionReadStartedAt: now, recordIntent: () => true },
       deps,
     );
     expect(res).toMatchObject({

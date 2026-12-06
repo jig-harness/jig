@@ -1,4 +1,4 @@
-/** Validate a certified merge; writes stay closed without an atomic base and admission fence. */
+/** Recheck admission before the App writes at the certified head. */
 import { isRecord } from "../../shared/guards.ts";
 import { ok } from "../../shared/outcome.ts";
 import {
@@ -6,7 +6,11 @@ import {
   outboundOf,
 } from "../../shared/outbound/failure.ts";
 import { githubHost } from "../../shared/outbound/github-credential.ts";
-import type { Called } from "../../shared/outbound/github-fetch.ts";
+import type {
+  Called,
+  GitHubCall,
+  githubFetchTransport,
+} from "../../shared/outbound/github-fetch.ts";
 import { parsePull } from "../../skills/drive-pr/scripts/lib/merge-facts.ts";
 import type { HeadCheck } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import {
@@ -25,11 +29,13 @@ import {
   protectionReader,
   verifyProtection,
 } from "./merge-transport-protection.ts";
+import { writeMerge } from "./merge-transport-write.ts";
 import { ended, secondsLeft, type TickBound } from "./sources/bounded.ts";
 import type { RepoTarget } from "./types.ts";
 
 const TIMEOUT_MS = 30_000;
 const CHECK_PAGE_SIZE = 100;
+const MERGE_EVIDENCE_MAX_AGE_MS = 60_000;
 
 const CURRENT_PULL = `query JigMergeTarget($owner: String!, $repo: String!, $pr: Int!) {
   rateLimit { cost limit remaining resetAt }
@@ -77,13 +83,16 @@ export interface CertifiedMergeRequest {
 }
 
 interface Merged {
-  mergedAt: string;
-  appLogin: string;
+  mergeCommit: string;
 }
 
 export type CertifiedMergeOutcome =
   | { ok: true; value: Merged }
-  | { ok: false; failure: OutboundFailure; stage: "preflight" | "merge" };
+  | {
+      ok: false;
+      failure: OutboundFailure;
+      stage: "preflight" | "stale" | "merge" | "verify";
+    };
 
 export interface MergeTransportDependencies extends AppDependencies {
   readProtection: (path: string) => Promise<Called<unknown>>;
@@ -303,9 +312,11 @@ function latestTarget(
 }
 
 interface MergeHooks {
+  /** The start of the earliest read the admission used. */
+  admissionReadStartedAt: number;
   /** Recheck mutable tracker and drive evidence after the App and protection reads. */
   verifyEvidence?: (signal: AbortSignal) => Promise<string | null>;
-  /** Persist the attempt immediately before any atomically fenced forge write. */
+  /** Persist the attempt immediately before the forge write. */
   recordIntent: (appLogin: string) => boolean;
 }
 
@@ -355,7 +366,7 @@ function preflight(failure: OutboundFailure): CertifiedMergeOutcome {
   return { ok: false, stage: "preflight", failure };
 }
 
-/** Fresh evidence and a durable intent are necessary, but the forge must also fence the write atomically. */
+/** GitHub pins the head. All other reads must fit in the admission window. */
 export async function mergeAtCertifiedHead(
   repo: RepoTarget,
   identity: MergeIdentity,
@@ -382,15 +393,23 @@ export async function mergeAtCertifiedHead(
     );
 
   const deps = dependencies ?? productionAppDependencies();
-  const deadlineAt = Math.min(
-    deps.now() + TIMEOUT_MS,
-    bound?.deadline ?? Infinity,
+  const { admissionReadStartedAt } = hooks;
+  if (
+    !Number.isFinite(admissionReadStartedAt) ||
+    admissionReadStartedAt > deps.now()
+  )
+    return preflight(
+      refused("invalid", "the admission read start time does not read").failure,
+    );
+  const stale = refused(
+    "unreachable",
+    "delegated merge evidence exceeded the 60-second admission window",
   );
-  const timeout = AbortSignal.timeout(Math.max(0, deadlineAt - deps.now()));
-  const signal =
-    bound === undefined ? timeout : AbortSignal.any([bound.signal, timeout]);
-  const finalBound = { deadline: deadlineAt, signal };
-  const call = { signal, deadlineAt, repository: repo.slug };
+  const expired = () =>
+    deps.now() - admissionReadStartedAt >= MERGE_EVIDENCE_MAX_AGE_MS;
+  if (expired()) return { ...stale, stage: "stale" };
+  const call = mergeCall(repo.slug, deps.now, bound);
+  const finalBound = { deadline: call.deadlineAt, signal: call.signal };
   const app = await mergeApp(
     repo.slug,
     identity,
@@ -415,19 +434,73 @@ export async function mergeAtCertifiedHead(
     dependencies?.readCurrent ?? readCurrent,
   );
   if (!current.ok) return preflight(current.failure);
-  if (signal.aborted || deps.now() >= deadlineAt)
-    return preflight(
-      refused(
-        "unreachable",
-        "the deadline passed before the merge could be sent",
-      ).failure,
-    );
-  // MergePullRequestInput pins only expectedHeadOid. It cannot atomically pin
-  // the base, labels, or external admission evidence, so no write is safe yet.
-  return preflight(
-    refused(
-      "invalid",
-      "GitHub cannot atomically pin the certified base and admission facts for a delegated merge",
-    ).failure,
+  return sendAdmittedMerge(
+    app.value,
+    target,
+    call,
+    () => mergeCall(repo.slug, deps.now, bound),
+    hooks.recordIntent,
+    deps.now,
+    expired,
+    stale.failure,
   );
+}
+
+function mergeCall(
+  repository: string,
+  now: () => number,
+  bound: TickBound | undefined,
+): GitHubCall & { repository: string } {
+  const started = now();
+  const deadlineAt = Math.min(
+    started + TIMEOUT_MS,
+    bound?.deadline ?? Infinity,
+  );
+  const timeout = AbortSignal.timeout(Math.max(0, deadlineAt - started));
+  return {
+    deadlineAt,
+    signal:
+      bound === undefined ? timeout : AbortSignal.any([bound.signal, timeout]),
+    repository,
+  };
+}
+
+async function sendAdmittedMerge(
+  app: { login: string; transport: ReturnType<typeof githubFetchTransport> },
+  target: CertifiedMergeRequest,
+  call: GitHubCall & { repository: string },
+  observe: () => GitHubCall,
+  recordIntent: MergeHooks["recordIntent"],
+  now: () => number,
+  expired: () => boolean,
+  stale: OutboundFailure,
+): Promise<CertifiedMergeOutcome> {
+  const deadlinePassed = () => call.signal.aborted || now() >= call.deadlineAt;
+  const tooLate = refused(
+    "unreachable",
+    "the deadline passed before the merge could be sent",
+  ).failure;
+  if (deadlinePassed()) return preflight(tooLate);
+  let intentRefused = false;
+  let evidenceExpired = false;
+  const merged = await writeMerge(
+    app.transport,
+    target,
+    call.repository,
+    call,
+    observe,
+    () => {
+      evidenceExpired = expired();
+      if (evidenceExpired) return stale;
+      intentRefused = !recordIntent(app.login);
+      if (intentRefused)
+        return refused("invalid", "delegated merge intent was refused").failure;
+      evidenceExpired = expired();
+      if (evidenceExpired) return stale;
+      return deadlinePassed() ? tooLate : null;
+    },
+  );
+  if (evidenceExpired) return { ok: false, failure: stale, stage: "stale" };
+  if (!merged.ok && intentRefused) return preflight(merged.failure);
+  return merged;
 }
