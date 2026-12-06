@@ -18,6 +18,7 @@ import {
   LATEST_LINE_KEY,
   LINE_PART_KIND,
 } from "../core/host-wire.ts";
+import { sha256 } from "../core/sha256.ts";
 import { type HubDatabase, implement } from "./prepared.ts";
 import { hubReportCheckpoints, hubReports } from "./schema.ts";
 
@@ -56,10 +57,30 @@ function lineBody(text: string | null | undefined) {
   return parsed.ok ? asObject(parsed.value) : null;
 }
 
+function lineSnapshot(text: string) {
+  const line = lineBody(text);
+  if (
+    line === null ||
+    typeof line.runId !== "string" ||
+    !Array.isArray(line.needs) ||
+    asObject(line.repo) === null
+  )
+    return null;
+  return line;
+}
+
 function assembleParts(manifest: LineRow, rows: readonly LineRow[]) {
-  const count = lineBody(manifest.body)?.count;
+  const body = lineBody(manifest.body);
+  const count = body?.count;
+  const digest = body?.digest;
   const { generation, revision } = manifest;
-  if (generation < 1 || count !== revision - generation || count < 1)
+  if (
+    generation < 1 ||
+    count !== revision - generation ||
+    count < 1 ||
+    typeof digest !== "string" ||
+    !/^[a-f0-9]{64}$/.test(digest)
+  )
     return null;
   const chunks = new Map(
     rows
@@ -76,7 +97,9 @@ function assembleParts(manifest: LineRow, rows: readonly LineRow[]) {
       return null;
     parts.push(piece);
   }
-  return lineBody(parts.join(""));
+  const joined = parts.join("");
+  if (sha256(joined) !== digest) return null;
+  return lineSnapshot(joined);
 }
 
 function assembleLine(rows: readonly LineRow[]) {
@@ -86,8 +109,10 @@ function assembleLine(rows: readonly LineRow[]) {
   const manifest = rows.find(
     ({ kind, key }) => kind === LINE_PART_KIND && key === LATEST_LINE_KEY,
   );
-  if (!manifest || (ordinary && ordinary.revision >= manifest.revision))
-    return lineBody(ordinary?.body);
+  if (!manifest || (ordinary && ordinary.revision >= manifest.revision)) {
+    if (ordinary?.body == null) return null;
+    return lineSnapshot(ordinary.body);
+  }
   return assembleParts(manifest, rows);
 }
 

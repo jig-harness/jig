@@ -1,5 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -349,6 +350,68 @@ test("reports a line whose needs exceed one page and switches the hub copy on it
       value: { stale: true, reason: "incomplete-line" },
     });
     expect(copy.partCount()).toBe(partCount);
+    expect(await copy.read()).toMatchObject({
+      ok: true,
+      value: { runId: "large", needs },
+    });
+
+    const corrupt = await copy.store({
+      incarnation: hostIncarnation(path),
+      records: [
+        {
+          repository: REPO,
+          kind: LINE_PART_KIND,
+          key: `${acknowledgement + 1}:0`,
+          generation: acknowledgement + 1,
+          revision: acknowledgement + 1,
+          body: { chunk: "{}" },
+        },
+        {
+          repository: REPO,
+          kind: LINE_PART_KIND,
+          key: LATEST_LINE_KEY,
+          generation: acknowledgement + 1,
+          revision: acknowledgement + 2,
+          body: {
+            count: 1,
+            digest: createHash("sha256").update("changed").digest("hex"),
+          },
+        },
+      ],
+    });
+    expect(corrupt).toEqual({
+      ok: true,
+      value: { stale: true, reason: "incomplete-line" },
+    });
+
+    const malformed = await copy.store({
+      incarnation: hostIncarnation(path),
+      records: [
+        {
+          repository: REPO,
+          kind: LINE_PART_KIND,
+          key: `${acknowledgement + 1}:0`,
+          generation: acknowledgement + 1,
+          revision: acknowledgement + 1,
+          body: { chunk: "{}" },
+        },
+        {
+          repository: REPO,
+          kind: LINE_PART_KIND,
+          key: LATEST_LINE_KEY,
+          generation: acknowledgement + 1,
+          revision: acknowledgement + 2,
+          body: {
+            count: 1,
+            digest: createHash("sha256").update("{}").digest("hex"),
+          },
+        },
+      ],
+    });
+    expect(malformed).toEqual({
+      ok: true,
+      value: { stale: true, reason: "incomplete-line" },
+    });
     expect(await copy.read()).toMatchObject({
       ok: true,
       value: { runId: "large", needs },
