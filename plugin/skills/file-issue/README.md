@@ -78,7 +78,10 @@ the repository configured.
    that name: compare the taxonomy with what the `available-labels` operation of `tracker.ts`
    (in the `do-item` skill) lists. the `--check-tracker` mode of `validate-labels.ts`
    checks only the labels of the set it is given, so it finds a missing
-   label when an issue first uses it, not before.
+   label when an issue first uses it, not before. A value of an open
+   category cannot be listed in advance: each is created in the tracker at
+   its first use, by a person, when the check first names it, and filing
+   waits for that label to exist.
 3. Optionally set `issue_tracker.file_command: /jig:file-issue`, so the
    other skills that file issues (`do-item`, `decide`, `reflect`, …) tell
    the agent to file through this one.
