@@ -124,11 +124,11 @@ import {
   activeRedBase,
   type RedBase,
   expeditedPickup,
-  gateFailure,
   redBaseNeed,
   redBases,
 } from "./red-base.ts";
 import { carriageOf, planIdle, stalledPickup } from "./plan-pickup-idle.ts";
+import { redBaseStopped } from "./red-base-stopped.ts";
 
 export interface PickupInput extends ConditionalPickups {
   /** The repository's `owner/name`, which every notification names. */
@@ -451,42 +451,6 @@ function planFresh(
   const unranked = unrankedHold(item, input.section);
   if (unranked === null) plan.actions.push(pickupAction(item, evidence));
   else plan.unplaced.push(unranked);
-}
-
-/**
- * Whether the item already ended more than one launch that failed this base:
- * after a pause lifted on the base, its first fresh pickup that failed the
- * same base again earns no second one — the ordinary stopped path decides.
- */
-function failedAtBase(input: PickupInput, key: string, base: string): boolean {
-  return (
-    input.launches.filter(
-      (row) =>
-        row.record.item === key &&
-        row.state.kind === "ended" &&
-        gateFailure(row)?.base === base,
-    ).length > 1
-  );
-}
-
-/**
- * What a red-base cluster does with an item whose stopped unclaimed pickup
- * contributed to it: the hold's reason while the pause covers it, `"fresh"`
- * when it resumes — the pause is lifted or the item is expedited — or `null`
- * when the ordinary stopped path decides, because its resume at this base
- * already failed: the failure is the item's own, and a person decides.
- */
-function redBaseStopped(
-  plan: PickupPlan,
-  input: PickupInput,
-  item: WantedItem,
-  base: string,
-): string | "fresh" | null {
-  if (plan.redBase !== undefined)
-    return expeditedPickup(input.section, item.queueIssue?.priority)
-      ? "fresh"
-      : plan.redBase;
-  return failedAtBase(input, item.key, base) ? null : "fresh";
 }
 
 /**
