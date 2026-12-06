@@ -438,6 +438,71 @@ describe.skipIf(
     expect(existsSync(ran)).toBe(false);
   }, 60_000);
 
+  test("a trusted root that holds a linked checkout outside every declared or derived root never authorizes a verifier there", () => {
+    const f = setup(undefined, true);
+    const outside = join(f.root, "linked-outside");
+    const elsewhere = join(outside, "verify-output");
+    const ran = join(f.root, "outside-verifier-ran");
+    f.command(["git", "worktree", "add", "-b", "outside", outside]);
+    writeFakeProgram(
+      elsewhere,
+      `#!/bin/sh\ntouch ${JSON.stringify(ran)}\nexit 0\n`,
+    );
+    writeFileSync(
+      join(f.repo, ".config/jig.yaml"),
+      dump({
+        gc: {
+          kinds: ["worktrees"],
+          worktree_roots: [join(f.root, "worktrees")],
+          scratch_prefixes: [],
+          verified_files: { "output/generated": elsewhere },
+        },
+      }),
+    );
+    // The fetched base declaration names the same verifier, so the pair is
+    // confirmed; the linked checkout lies outside every declared or derived
+    // root, so only the inventory can name it for exclusion.
+    f.command(["git", "add", ".config/jig.yaml"]);
+    f.command([
+      "git",
+      "commit",
+      "-m",
+      "declare the verifier in a linked checkout outside the roots",
+    ]);
+    f.command(["git", "push", "origin", "main"]);
+    const installed = f.machine.repositories[0];
+    if (installed === undefined)
+      throw new Error("the fixture names no installed repository");
+    writeFileSync(
+      join(f.user, ".jig", "jig.yaml"),
+      dump({
+        gc: {
+          ...f.machine,
+          verifier_roots: [f.root],
+          repositories: [
+            {
+              ...installed,
+              bounds: {
+                ...installed.bounds,
+                verified_files: { "output/generated": elsewhere },
+              },
+            },
+          ],
+        },
+      }),
+    );
+    mkdirSync(join(f.tree, "output"));
+    writeFileSync(join(f.tree, "output/generated"), "generated");
+    idle(f);
+    expect(line(gc(f, []))).toMatchObject({
+      outcome: "finding",
+      details: {
+        verifiedFiles: [{ path: "output/generated", outcome: "unavailable" }],
+      },
+    });
+    expect(existsSync(ran)).toBe(false);
+  }, 60_000);
+
   test("report keeps a rejected file, verifier error, or non-regular replacement", () => {
     const f = setup(undefined, true);
     mkdirSync(join(f.tree, "output"));

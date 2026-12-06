@@ -856,11 +856,12 @@ export function worktreesKind(
       );
       const selected = selectWorktrees(entries, checkout);
       // The declared roots, the primary checkout and both derived roots, and
-      // every worktree the inventory found: a verifier inside any of them is
-      // checkout content, not machine policy.
+      // every worktree Git returned, selected or not: a verifier inside any
+      // checkout is checkout content, not machine policy, and a linked
+      // checkout outside the declared roots still changes independently.
       excludedRoots = checkoutExclusions(
         checkout,
-        selected.map((entry) => entry.id),
+        entries.map((entry) => entry.id),
       );
       for (const entry of selected) {
         const identity = await worktreeIdentity(entry.id);
