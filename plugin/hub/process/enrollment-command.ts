@@ -1,4 +1,3 @@
-import { userInfo } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { systemClock } from "../../shared/clock.ts";
@@ -18,6 +17,7 @@ import {
 import { HOST_ID, JOIN_CODE } from "../core/host-wire.ts";
 import { runUnit, type UnitContext } from "../core/unit.ts";
 import { createStorage } from "../storage/storage.ts";
+import { configuredHubUid, runningUid } from "./account.ts";
 import { type BACKUP_JOB, backupEnrollment, DATABASE_FILE } from "./backup.ts";
 import { processObservability } from "./observability.ts";
 import {
@@ -133,32 +133,39 @@ async function approve(
   return ok(undefined);
 }
 
-function openAdmin(action: EnrollmentAction): Outcome<HubSqlite> {
+function openAdmin(
+  action: EnrollmentAction,
+): Outcome<{ sqlite: HubSqlite; actor: string }> {
   const settings = readHubSettings(action.settings ?? defaultSettingsPath());
   if (!settings.ok) return settings;
-  const account = userInfo();
-  if (account.username !== settings.value.user)
+  const account = configuredHubUid(settings.value);
+  if (!account.ok) return account;
+  const uid = runningUid();
+  if (uid !== account.value)
     return failed(
       "wrong-user",
       `this command runs as the configured hub user (${settings.value.user})`,
     );
-  const kept = checkPrivate(settings.value, account);
-  return kept.ok
-    ? openHubSqlite(join(settings.value.database, DATABASE_FILE))
-    : kept;
+  const kept = checkPrivate(settings.value, { uid });
+  if (!kept.ok) return kept;
+  const opened = openHubSqlite(join(settings.value.database, DATABASE_FILE));
+  return opened.ok
+    ? ok({ sqlite: opened.value, actor: settings.value.user })
+    : opened;
 }
 
 async function revoke(
   input: Extract<EnrollmentAction, { action: "revoke" }>,
   storage: ReturnType<typeof createStorage>,
   context: UnitContext,
+  actor: string,
 ): Promise<Outcome<void>> {
   if (!HOST_ID.test(input.host))
     return failed("invalid-host", "use the host id from jig hub status");
   const revoked = await directory(storage, context)(revokeHost, {
     host: input.host,
     now: currentMs(),
-    actor: userInfo().username,
+    actor,
   });
   if (!revoked.ok) return revoked;
   if (!revoked.value)
@@ -221,7 +228,7 @@ export async function enrollmentCommand(
     console.error(`${prefix}: ${opened.failure.reason}`);
     return 1;
   }
-  const sqlite = opened.value;
+  const { sqlite, actor } = opened.value;
   const storage = createStorage(sqlite.db, sqlite);
   try {
     // Approval may wait for a person but the stored code expires on its own.
@@ -231,9 +238,9 @@ export async function enrollmentCommand(
       async (context): Promise<Outcome<void>> => {
         switch (input.action) {
           case "approve":
-            return approve(input, storage, context, userInfo().username);
+            return approve(input, storage, context, actor);
           case "revoke":
-            return revoke(input, storage, context);
+            return revoke(input, storage, context, actor);
           case "status":
             return showStatus(input, storage, context);
           case "backup":
