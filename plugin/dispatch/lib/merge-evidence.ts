@@ -330,7 +330,9 @@ async function readLinkedItems(
     sizes.add(issue.value.size);
     items[key] = {
       ...issue.value,
-      labels: [...issue.value.labels].sort(),
+      labels: [...issue.value.labels].sort((left, right) =>
+        left.localeCompare(right),
+      ),
     };
     for (const label of issue.value.labels) labels.add(label);
   }

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { Cause } from "../lib/actions/notify.ts";
 import { fitting } from "../lib/runtime/orca-card.ts";
 import type { Workspace } from "../lib/runtime/port.ts";
-import { parkNotice } from "../lib/notices.ts";
+import { mergeNeedNotice, parkNotice } from "../lib/notices.ts";
 import type { DrivenPr } from "../lib/types.ts";
 
 test("a parked notice names each question's person", () => {
@@ -205,4 +205,34 @@ test("long decision details keep later recipients visible", () => {
   expect(text.length).toBeLessThanOrEqual(4000);
   expect(text).toContain("@web-owner");
   expect(text).toContain("answer <key>");
+});
+
+test("a delegated merge need names its kind and head, so one delivered need never suppresses another", () => {
+  const head = "a".repeat(40);
+  const unauthorized = mergeNeedNotice(
+    "example/project",
+    7,
+    "https://example.test/pull/7",
+    "the merge App refused the request",
+    `unauthorized at head ${head}`,
+  );
+  const unverified = mergeNeedNotice(
+    "example/project",
+    7,
+    "https://example.test/pull/7",
+    "the re-read did not answer",
+    `unverified at head ${head}`,
+  );
+  expect(unauthorized.key).not.toBe(unverified.key);
+  expect(unauthorized.key).toContain(`unauthorized at head ${head}`);
+  expect(unverified.key).toContain(`unverified at head ${head}`);
+  expect(
+    mergeNeedNotice(
+      "example/project",
+      7,
+      "https://example.test/pull/7",
+      "the re-read did not answer, replayed",
+      `unverified at head ${head}`,
+    ).key,
+  ).toBe(unverified.key);
 });

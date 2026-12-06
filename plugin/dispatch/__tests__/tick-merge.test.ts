@@ -286,7 +286,8 @@ test("an unverified delegated merge records a need and stops subsequent ticks", 
       import { mergeVerificationNeed } from "./plugin/dispatch/lib/merge-pause.ts";
       const reason = "PR #7 expected main at ${HEAD}. The post-merge read did not answer.";
       const { action: need, stopped } = mergeVerificationNeed("sample/project", 7, "https://example.test/pull/7", "${HEAD}", reason);
-      if (!stopped || need.cause !== "needs-person" || need.target !== "PR #7" || !need.reason.includes(reason))
+      if (!stopped || need.cause !== "needs-person" || need.target !== "PR #7" || !need.reason.includes(reason) ||
+          need.notice.key !== "sample/project PR #7 delegated merge needs attention: unverified at head ${HEAD}")
         throw new Error("the notification lost evidence");
     `);
     check(`

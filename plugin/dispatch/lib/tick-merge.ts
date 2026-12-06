@@ -1,5 +1,6 @@
 /** The owner tick's delegated merge, under the same act lock as its launches. */
 import { isDeepStrictEqual } from "node:util";
+import type { OutboundFailure } from "../../shared/outbound/failure.ts";
 import { currentMs, parseMs } from "../../shared/time.ts";
 import { readLedgerSnapshot } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
 import { readMergeFacts } from "../../skills/drive-pr/scripts/lib/merge-facts.ts";
@@ -113,6 +114,7 @@ function needsPerson(
   obs: RepoObservation,
   drive: DrivenPr,
   reason: string,
+  head: string,
 ): void {
   const slug = obs.opened.repo.slug;
   obs.opened.report.actions.push({
@@ -122,7 +124,13 @@ function needsPerson(
     cause: "needs-person",
     reason,
     evidence: { head: String(drive.evidence.verifiedSha ?? "") },
-    notice: mergeNeedNotice(slug, drive.number, drive.url, reason),
+    notice: mergeNeedNotice(
+      slug,
+      drive.number,
+      drive.url,
+      reason,
+      `unauthorized at head ${head}`,
+    ),
   });
 }
 
@@ -647,7 +655,7 @@ function reportFailedMerge(
     pauseUnverifiedMerge(
       obs,
       { number: drive.number, url: drive.url, head: grant.head },
-      merged.failure.reason,
+      merged.failure,
       intent,
     );
     return "settled";
@@ -675,14 +683,14 @@ function reportFailedMerge(
     `PR #${drive.number} merge refused. ${merged.failure.reason}`,
   );
   if (merged.failure.code === "unauthorized")
-    needsPerson(obs, drive, merged.failure.reason);
+    needsPerson(obs, drive, merged.failure.reason, grant.head);
   return "settled";
 }
 
 function pauseUnverifiedMerge(
   obs: RepoObservation,
   target: { number: number; url: string; head: string },
-  reason: string,
+  failure: OutboundFailure,
   intent: ReturnType<typeof armMergeVerification>,
 ): void {
   const { repo } = obs.opened;
@@ -691,10 +699,17 @@ function pauseUnverifiedMerge(
     target.number,
     target.url,
     target.head,
-    reason,
+    failure.reason,
   );
   obs.opened.report.actions.push(action);
-  if (intent !== null) recordMergeMismatch(repo.slug, intent, reason, stopped);
+  if (intent !== null)
+    recordMergeMismatch(
+      repo.slug,
+      intent,
+      failure.reason,
+      stopped,
+      failure.cause,
+    );
   reportMerge(
     obs,
     `PR #${target.number} merge verification failed. ${action.reason}`,

@@ -349,14 +349,15 @@ export function releaseRerunChecksNotice(
   ]);
 }
 
-/** The dispatcher could not use the repository's configured merge App. */
+/** The dispatcher cannot finish a delegated merge without a person. `need` names the kind of attention and the head it arose on, so one delivered need never suppresses another. */
 export function mergeNeedNotice(
   slug: string,
   pr: number,
   url: string,
   reason: string,
+  need: string,
 ): Notice {
-  return notice(`${slug} PR #${pr} delegated merge needs attention`, [
+  return notice(`${slug} PR #${pr} delegated merge needs attention: ${need}`, [
     `PR #${pr} waits for a person. ${reason}`,
     url,
   ]);

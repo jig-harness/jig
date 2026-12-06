@@ -338,15 +338,26 @@ export function recordMergeRefusal(
   })();
 }
 
-/** Preserve the observed mismatch and keep it out of ordinary success reconciliation. */
+/** A person-readable line about the failure a wrapper reason discarded: its class and a bounded reason, never a raw dump. */
+function underlyingFailure(cause: unknown): string {
+  if (!isRecord(cause) || typeof cause.code !== "string") return "";
+  const reason =
+    typeof cause.reason === "string"
+      ? `: ${cause.reason.slice(0, 255).replace(/\.$/, "")}`
+      : "";
+  return ` Underlying failure (${cause.code})${reason}.`;
+}
+
+/** Preserve the observed mismatch and keep it out of ordinary success reconciliation. The journal's event carries a bounded line about `cause`, the failure the wrapper reason hid; the pending record keeps the concise reason a replay re-raises. */
 export function recordMergeMismatch(
   slug: string,
   attempt: Attempt,
   reason: string,
   stopped: boolean,
+  cause?: unknown,
 ): void {
   stateDb().transaction(() => {
-    save(slug, attempt, "mismatch", reason);
+    save(slug, attempt, "mismatch", `${reason}${underlyingFailure(cause)}`);
     stateDb()
       .query(
         "UPDATE pickup_reads SET value = json_set(value, '$.reason', ?, '$.stopped', json(?)) WHERE key = ? AND json_extract(value, '$.key') = ?",

@@ -56,7 +56,13 @@ export function mergeVerificationNeed(
       cause: "needs-person",
       reason,
       evidence: { head },
-      notice: mergeNeedNotice(slug, pr, url, reason),
+      notice: mergeNeedNotice(
+        slug,
+        pr,
+        url,
+        reason,
+        `unverified at head ${head}`,
+      ),
     },
   };
 }

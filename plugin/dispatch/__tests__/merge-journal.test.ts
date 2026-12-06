@@ -315,7 +315,13 @@ switch (process.argv[2]) {
     if (pending?.attempt.pr !== 7 || arm("example/other", 8) !== null)
       process.exit(2);
     console.log(JSON.stringify(await events(7)));
-    recordMergeMismatch(repo, pending.attempt, "no verified answer", false);
+    recordMergeMismatch(repo, pending.attempt, "no verified answer", false,
+      { code: "unreachable", reason: "the connection was reset while the answer was read" });
+    const rows = rowsFor(repo, "PR #7");
+    if (!rows.ok) process.exit(7);
+    const mismatch = rows.value.find((row) => row.event === "delegated merge mismatch");
+    if (mismatch?.reason !== "no verified answer Underlying failure (unreachable): the connection was reset while the answer was read.")
+      process.exit(8);
     break;
   }
   case "persist": {
