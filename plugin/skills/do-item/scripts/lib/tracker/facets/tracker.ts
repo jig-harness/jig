@@ -246,6 +246,7 @@ export function withFacets(
     if (issue === null) return null;
     refuseTruncatedLabels([issue]);
     const labels = [...issue.labels, ...(issue.hiddenLabels ?? [])];
+    const { state } = issue;
     const slot = facets.size;
     if (slot.store === null) {
       if (slot.problem !== null)
@@ -253,7 +254,7 @@ export function withFacets(
           "unresolved",
           `issue ${key}: size could not be read (${slot.problem})`,
         );
-      return { labels, size: null };
+      return { labels, size: null, state };
     }
     const codec = codecs.get("size");
     if (codec !== undefined) {
@@ -263,7 +264,7 @@ export function withFacets(
           "invalid",
           `issue ${key} carries conflicting sizes`,
         );
-      return { labels, size };
+      return { labels, size, state };
     }
     if (
       !coreFacets.has("size") ||
@@ -274,7 +275,7 @@ export function withFacets(
         "unresolved",
         `issue ${key} has an unread or unmapped size`,
       );
-    return { labels, size: issue.size };
+    return { labels, size: issue.size, state };
   }
 
   function withValues<T extends CoreIssue | CorePoolIssue>(

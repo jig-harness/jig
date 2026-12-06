@@ -219,10 +219,8 @@ skills lack, measurement and tooling for the developer machine.
 ### 9. Delegated merge (`pull_requests.merge: auto-on-converged`)
 
 An opt-in setting that lets the dispatcher merge the exact commit a drive
-certified, for a repository that chooses to delegate the merge. The dispatcher
-already reads the delegation policy and checks its evidence, and it sends no
-merge: a person merges every pull request. It waits until the forge can hold a
-merge to what was checked. It also waits until
+certified, for a repository that chooses to delegate the merge. Wider
+adoption waits until
 [the pass trust boundary](#40-the-pass-trust-boundary-as-mechanisms) holds, so
 an agent has no other way to push or merge.
 

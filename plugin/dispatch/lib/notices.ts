@@ -350,13 +350,13 @@ export function releaseRerunChecksNotice(
 }
 
 /** The dispatcher could not use the repository's configured merge App. */
-export function mergeRefusalNotice(
+export function mergeNeedNotice(
   slug: string,
   pr: number,
   url: string,
   reason: string,
 ): Notice {
-  return notice(`${slug} PR #${pr} merge App refused`, [
+  return notice(`${slug} PR #${pr} delegated merge needs attention`, [
     `PR #${pr} waits for a person. ${reason}`,
     url,
   ]);

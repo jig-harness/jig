@@ -6,6 +6,8 @@ import { BASE_SHA, HEAD_SHA, SLUG, world } from "./fixtures.ts";
 
 const journal = resolve(import.meta.dir, "../lib/merge-journal.ts");
 const log = resolve(import.meta.dir, "../lib/log.ts");
+const state = resolve(import.meta.dir, "../lib/state.ts");
+const pause = resolve(import.meta.dir, "../lib/merge-pause.ts");
 const comments = resolve(import.meta.dir, "../lib/tick-comments.ts");
 const BASE = { name: "main", head: BASE_SHA };
 const ADMITTED = {
@@ -21,8 +23,17 @@ function entry(w: ReturnType<typeof world>, body: string): string {
   writeFileSync(
     path,
     `
-import { previouslyAttempted, recordMergeIntent, recordMergeRefusal, settleMergeJournal } from ${JSON.stringify(journal)};
+import { armMergeVerification, pendingMergeVerification, previouslyAttempted, recordMergeMismatch, recordMergeRefusal, settleMergeJournal } from ${JSON.stringify(journal)};
 import { rowsFor } from ${JSON.stringify(log)};
+import { recoverMergeVerification } from ${JSON.stringify(pause)};
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { stateDb } from ${JSON.stringify(state)};
+const recordLegacyIntent = (...args) => {
+  const intent = armMergeVerification(...args);
+  stateDb().query("DELETE FROM pickup_reads WHERE key = 'delegated-merge-verification'").run();
+  return intent;
+};
 import { tickComments } from ${JSON.stringify(comments)};
 const repo = ${JSON.stringify(SLUG)};
 const head = ${JSON.stringify(HEAD_SHA)};
@@ -69,7 +80,7 @@ test("an older unanswered merge does not starve a later lost success response", 
       `
 if (process.argv[2] === "seed") {
   for (let pr = 100; pr <= 110; pr++)
-    if (recordMergeIntent(repo, pr, "review-merger[bot]", admitted, base, null) === null)
+    if (recordLegacyIntent(repo, pr, "review-merger[bot]", admitted, base, null) === null)
       process.exit(1);
 } else {
   await settleMergeJournal(repo, io(), 0, 0);
@@ -105,22 +116,22 @@ test("only provably unsent attempts earn a bounded retry", async () => {
       w,
       `
 const states = [];
-const first = recordMergeIntent(repo, 7, "review-merger[bot]", admitted, base, null);
+const first = armMergeVerification(repo, 7, "review-merger[bot]", admitted, base, null);
 states.push(previouslyAttempted(repo, 7, head));
 recordMergeRefusal(repo, first, "local quota denied before fetch");
 states.push(previouslyAttempted(repo, 7, head));
-const second = recordMergeIntent(repo, 7, "review-merger[bot]", admitted, base, null);
+const second = armMergeVerification(repo, 7, "review-merger[bot]", admitted, base, null);
 states.push(second?.retry ?? null);
 recordMergeRefusal(repo, second, "cancelled before fetch");
 states.push(previouslyAttempted(repo, 7, head));
-const third = recordMergeIntent(repo, 7, "review-merger[bot]", admitted, base, null);
+const third = armMergeVerification(repo, 7, "review-merger[bot]", admitted, base, null);
 states.push(third?.retry ?? null);
 recordMergeRefusal(repo, third, "cancelled before fetch");
 states.push(previouslyAttempted(repo, 7, head));
-states.push(recordMergeIntent(repo, 7, "review-merger[bot]", admitted, base, null));
-recordMergeIntent(repo, 8, "review-merger[bot]", admitted, base, null);
+states.push(armMergeVerification(repo, 7, "review-merger[bot]", admitted, base, null));
+armMergeVerification(repo, 8, "review-merger[bot]", admitted, base, null);
 states.push(previouslyAttempted(repo, 8, head));
-states.push(recordMergeIntent(repo, 8, "review-merger[bot]", admitted, base, null));
+states.push(armMergeVerification(repo, 8, "review-merger[bot]", admitted, base, null));
 console.log(JSON.stringify(states));
 `,
     );
@@ -152,7 +163,7 @@ test("a merged response on a retargeted base is closed, never stamped as this me
     const script = entry(
       w,
       `
-recordMergeIntent(repo, 7, "review-merger[bot]", admitted, base, null);
+recordLegacyIntent(repo, 7, "review-merger[bot]", admitted, base, null);
 await settleMergeJournal(repo, io(), 0, 0);
 console.log(JSON.stringify(await events(7)));
 `,
@@ -186,7 +197,7 @@ test("an indeterminate reconciliation backs off and escalates as exhausted, not 
       w,
       `
 if (process.argv[2] === "seed") {
-  recordMergeIntent(repo, 7, "review-merger[bot]", admitted, base, null);
+  recordLegacyIntent(repo, 7, "review-merger[bot]", admitted, base, null);
 } else {
   await settleMergeJournal(repo, io(), 0, Number(process.argv[3]));
   console.log(JSON.stringify(await events(7)));
@@ -243,7 +254,7 @@ const countingComments = {
   forget() {},
 };
 if (process.argv[2] === "seed") {
-  recordMergeIntent(repo, 7, "review-merger[bot]", admitted, base, null);
+  recordLegacyIntent(repo, 7, "review-merger[bot]", admitted, base, null);
 } else {
   await settleMergeJournal(repo, { ...io(), comments: countingComments }, 0, Number(process.argv[3]));
   console.log(JSON.stringify(await events(7)));
@@ -277,6 +288,71 @@ if (process.argv[2] === "seed") {
     expect(readFileSync(join(w.dir, "audit-reads.log"), "utf8")).toBe(
       "read\nread\n",
     );
+  } finally {
+    w.close();
+  }
+}, 30_000);
+
+test("an interrupted verification survives restart and holds every repository until the host stop is written", async () => {
+  const w = world();
+  try {
+    writeFileSync(
+      join(w.dir, "delegated-merge-outcomes.json"),
+      JSON.stringify(outcome(7, merged())),
+    );
+    const script = entry(
+      w,
+      `
+const app = "review-merger[bot]";
+const arm = (slug, pr) => armMergeVerification(slug, pr, app, admitted, base, null);
+switch (process.argv[2]) {
+  case "seed":
+    if (arm(repo, 7) === null) process.exit(1);
+    break;
+  case "recover": {
+    await settleMergeJournal(repo, io());
+    const pending = pendingMergeVerification();
+    if (pending?.attempt.pr !== 7 || arm("example/other", 8) !== null)
+      process.exit(2);
+    console.log(JSON.stringify(await events(7)));
+    recordMergeMismatch(repo, pending.attempt, "no verified answer", false);
+    break;
+  }
+  case "persist": {
+    const pending = pendingMergeVerification();
+    if (pending?.reason !== "no verified answer" || arm("example/other", 8) !== null)
+      process.exit(3);
+    mkdirSync(process.env.JIG_HOME, { recursive: true });
+    const pause = recoverMergeVerification(repo);
+    if (pause?.action?.cause !== "needs-person") process.exit(4);
+    console.log(JSON.stringify(await events(7)));
+    break;
+  }
+  case "deliver": {
+    const recovered = recoverMergeVerification(repo);
+    if (recovered?.action?.cause !== "needs-person" ||
+        !recovered.action.reason.includes("no verified answer") ||
+        arm("example/other", 8) !== null)
+      process.exit(5);
+    rmSync(join(process.env.JIG_HOME, "merge.pause"));
+    if (recoverMergeVerification(repo) !== null || arm("example/other", 8) === null)
+      process.exit(6);
+    break;
+  }
+}
+`,
+    );
+    expectSpawnExit(await w.dispatch(["seed"], script), 0);
+    const recovered = await w.dispatch(["recover"], script);
+    expectSpawnExit(recovered, 0);
+    expect(JSON.parse(recovered.stdout)).toEqual(["delegated merge intent"]);
+    const paused = await w.dispatch(["persist"], script);
+    expectSpawnExit(paused, 0);
+    expect(JSON.parse(paused.stdout)).toEqual([
+      "delegated merge intent",
+      "delegated merge mismatch",
+    ]);
+    expectSpawnExit(await w.dispatch(["deliver"], script), 0);
   } finally {
     w.close();
   }

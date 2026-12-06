@@ -749,14 +749,7 @@ measurement and tooling for the developer machine.
 
 ### 9. Delegated merge (`pull_requests.merge: auto-on-converged`)
 
-The dispatcher reads a delegated merge policy and verifies its evidence
-([ADR-0030](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)),
-and sends no merge: delegated merge writes are closed. Before they open,
-decide the transport, or the race boundary, that lets the dispatcher merge
-only into the admitted destination with the admitted facts, and amend
-ADR-0030.
-
-It also waits on [item 40](#40-the-pass-trust-boundary-as-mechanisms),
+Enabling delegation on Jig waits on [item 40](#40-the-pass-trust-boundary-as-mechanisms),
 because delegating the merge to a host whose passes' pushes and merges are
 not enforced widens the gap item 40 closes. Bind the delegation and the
 merge method to sources the pull request cannot change, enforce the holds

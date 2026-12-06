@@ -1,8 +1,5 @@
 /** The owner tick's delegated merge, under the same act lock as its launches. */
 import { isDeepStrictEqual } from "node:util";
-import { join } from "node:path";
-import { jigHome } from "../../shared/config-layers.ts";
-import { readHostLocalFile } from "../../shared/host-local-file.ts";
 import { currentMs, parseMs } from "../../shared/time.ts";
 import { readLedgerSnapshot } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
 import { readMergeFacts } from "../../skills/drive-pr/scripts/lib/merge-facts.ts";
@@ -20,10 +17,16 @@ import { trustedEntryFor } from "../../skills/drive-pr/scripts/lib/trusted-autom
 import { rulesOf } from "./board.ts";
 import { ghJson } from "./forge.ts";
 import { isNeed } from "./line.ts";
-import { mergeComparison, mergeItemFacts } from "./merge-evidence.ts";
+import { carriesSet, type LabelConfig } from "./labels.ts";
 import {
+  mergeComparison,
+  mergeItemFacts,
+  type MergeTrackerFacts,
+} from "./merge-evidence.ts";
+import {
+  armMergeVerification,
   previouslyAttempted,
-  recordMergeIntent,
+  recordMergeMismatch,
   recordMergeSuccess,
   recordMergeRefusal,
   settleMergeJournal,
@@ -37,8 +40,16 @@ import {
   type MergePolicy,
 } from "./merge-policy.ts";
 import { filePaths, workflowPath } from "./merge-policy-paths.ts";
-import { mergeAtCertifiedHead } from "./merge-transport.ts";
-import { mergeRefusalNotice } from "./notices.ts";
+import {
+  mergeVerificationNeed,
+  pauseReason,
+  recoverMergeVerification,
+} from "./merge-pause.ts";
+import {
+  mergeAtCertifiedHead,
+  type CertifiedMergeOutcome,
+} from "./merge-transport.ts";
+import { mergeNeedNotice } from "./notices.ts";
 import { readSection } from "./section.ts";
 import {
   ended,
@@ -49,12 +60,6 @@ import {
 import { tickBound, type TickContext } from "./tick-context.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import type { DrivenPr } from "./types.ts";
-
-function pauseReason(): string | null {
-  const local = readHostLocalFile(join(jigHome(), "merge.pause"));
-  if (!local.ok) return local.failure.reason;
-  return local.value === null ? null : "host-local merge.pause is present";
-}
 
 function reportMerge(obs: RepoObservation, detail: string, ok = false): void {
   obs.opened.report.records.push({
@@ -91,6 +96,7 @@ function certificateOf(drive: DrivenPr): DriveCertificate | null {
 function candidate(obs: RepoObservation, drive: DrivenPr): boolean {
   return (
     certificateOf(drive) !== null &&
+    (!obs.forge.scoped || obs.forge.inScope.has(drive.number)) &&
     !obs.held.has(drive.number) &&
     !obs.forge.disputed.has(drive.number) &&
     !obs.serialized.held.has(drive.number) &&
@@ -116,7 +122,7 @@ function needsPerson(
     cause: "needs-person",
     reason,
     evidence: { head: String(drive.evidence.verifiedSha ?? "") },
-    notice: mergeRefusalNotice(slug, drive.number, drive.url, reason),
+    notice: mergeNeedNotice(slug, drive.number, drive.url, reason),
   });
 }
 
@@ -125,10 +131,12 @@ function timeout(bound: TickBound | undefined): number {
 }
 
 interface MergeSnapshot {
+  readStartedAt: number;
   base: { name: string; head: string };
   config: string;
   pulls: ReadonlyMap<number, ForgeFacts>;
   holdLabels: string[];
+  labelScope: LabelConfig;
   outcomeLabel: string | null;
 }
 
@@ -139,8 +147,6 @@ type CandidateFacts = {
   pull: NonNullable<ForgeFacts["delegated"]>;
 };
 
-type TrackerFacts = { labels: string[]; size: string | null } | null;
-
 export interface ReviewEvidence {
   check: HeadCheck;
   summary: SummaryReport;
@@ -149,7 +155,7 @@ export interface ReviewEvidence {
 
 interface Admitted {
   grant: MergeAdmission;
-  tracker: TrackerFacts;
+  tracker: MergeTrackerFacts | null;
   review: ReviewEvidence;
   workflowChanges: boolean;
 }
@@ -280,6 +286,7 @@ async function freshSnapshot(
   bound: TickBound | undefined,
 ): Promise<MergeSnapshot | null> {
   const { repo, values, where } = obs.opened;
+  const readStartedAt = currentMs();
   const snapshot = await readMergeFacts(
     repo.slug,
     picked.map((drive) => drive.number),
@@ -308,10 +315,12 @@ async function freshSnapshot(
   const { ciHoldLabel } = rulesOf(values);
   if (ciHoldLabel !== null) holdLabels.push(ciHoldLabel);
   return {
+    readStartedAt,
     base,
     config,
     pulls,
     holdLabels,
+    labelScope: fresh.value.section.labels,
     outcomeLabel: enabled ? `${prefix}auto-merged` : null,
   };
 }
@@ -341,7 +350,21 @@ function candidateFacts(
     );
     return null;
   }
+  if (!mergeWithinLabelScope(snapshot.labelScope, facts.labels)) {
+    reportMerge(
+      obs,
+      `PR #${drive.number} no longer carries a dispatcher label`,
+    );
+    return null;
+  }
   return { drive, certificate, facts, pull };
+}
+
+export function mergeWithinLabelScope(
+  scope: LabelConfig,
+  labels: readonly string[],
+): boolean {
+  return !scope.onlyLabeled || carriesSet(scope, labels);
 }
 
 async function admit(
@@ -493,7 +516,7 @@ async function verifyMutableEvidence(
     );
     if (!current.ok) return current.failure.reason;
     if (!isDeepStrictEqual(current.value, tracker))
-      return "the linked tracker labels or size changed";
+      return "the linked tracker labels, size or workflow state changed";
     if (!summary.ok) return summary.reason;
     if (!timeline.ok) return timeline.reason;
     if (!reviewDispositionsMatch(review, summary.value, timeline.value))
@@ -541,16 +564,16 @@ function auditIo(context: TickContext, obs: RepoObservation, bound: TickBound) {
 async function sendMerge(
   context: TickContext,
   obs: RepoObservation,
-  snapshot: MergeSnapshot,
+  snapshot: Pick<MergeSnapshot, "base" | "outcomeLabel" | "readStartedAt">,
   policy: MergePolicy,
   candidate: CandidateFacts,
   admitted: Admitted,
   bound: TickBound,
-): Promise<void> {
+): Promise<"stale" | "settled"> {
   const { repo } = obs.opened;
   const { drive, facts, pull } = candidate;
   const { grant, workflowChanges } = admitted;
-  const intent: { value: ReturnType<typeof recordMergeIntent> } = {
+  const intent: { value: ReturnType<typeof armMergeVerification> } = {
     value: null,
   };
   const target = {
@@ -571,6 +594,7 @@ async function sendMerge(
     target,
     bound,
     {
+      admissionReadStartedAt: snapshot.readStartedAt,
       verifyEvidence: (signal) =>
         verifyMutableEvidence(obs, candidate, admitted, policy, {
           ...bound,
@@ -583,7 +607,7 @@ async function sendMerge(
           reportMerge(obs, stop, true);
           return false;
         }
-        intent.value = recordMergeIntent(
+        intent.value = armMergeVerification(
           repo.slug,
           drive.number,
           app,
@@ -595,29 +619,9 @@ async function sendMerge(
       },
     },
   );
-  if (!merged.ok) {
-    if (
-      intent.value !== null &&
-      merged.stage === "merge" &&
-      merged.failure.sent !== true &&
-      [
-        "unauthorized",
-        "not-found",
-        "rate-limited",
-        "too-costly",
-        "unreachable",
-      ].includes(merged.failure.code)
-    )
-      recordMergeRefusal(repo.slug, intent.value, merged.failure.reason);
-    reportMerge(
-      obs,
-      `PR #${drive.number} merge refused. ${merged.failure.reason}`,
-    );
-    if (merged.failure.code === "unauthorized")
-      needsPerson(obs, drive, merged.failure.reason);
-    return;
-  }
-  if (intent.value === null) return;
+  if (!merged.ok)
+    return reportFailedMerge(obs, drive, grant, intent.value, merged);
+  if (intent.value === null) return "settled";
   await recordMergeSuccess(
     repo.slug,
     intent.value,
@@ -627,6 +631,73 @@ async function sendMerge(
     obs,
     `PR #${drive.number} merged at certified head ${grant.head} under class ${grant.className}`,
     true,
+  );
+  return "settled";
+}
+
+function reportFailedMerge(
+  obs: RepoObservation,
+  drive: DrivenPr,
+  grant: MergeAdmission,
+  intent: ReturnType<typeof armMergeVerification>,
+  merged: Extract<CertifiedMergeOutcome, { ok: false }>,
+): SendResult {
+  const { repo } = obs.opened;
+  if (merged.stage === "verify") {
+    pauseUnverifiedMerge(
+      obs,
+      { number: drive.number, url: drive.url, head: grant.head },
+      merged.failure.reason,
+      intent,
+    );
+    return "settled";
+  }
+  if (merged.stage === "stale") {
+    if (intent !== null)
+      recordMergeRefusal(repo.slug, intent, merged.failure.reason);
+    return "stale";
+  }
+  if (
+    intent !== null &&
+    merged.stage === "merge" &&
+    merged.failure.sent !== true &&
+    [
+      "unauthorized",
+      "not-found",
+      "rate-limited",
+      "too-costly",
+      "unreachable",
+    ].includes(merged.failure.code)
+  )
+    recordMergeRefusal(repo.slug, intent, merged.failure.reason);
+  reportMerge(
+    obs,
+    `PR #${drive.number} merge refused. ${merged.failure.reason}`,
+  );
+  if (merged.failure.code === "unauthorized")
+    needsPerson(obs, drive, merged.failure.reason);
+  return "settled";
+}
+
+function pauseUnverifiedMerge(
+  obs: RepoObservation,
+  target: { number: number; url: string; head: string },
+  reason: string,
+  intent: ReturnType<typeof armMergeVerification>,
+): void {
+  const { repo } = obs.opened;
+  const { action, stopped } = mergeVerificationNeed(
+    repo.slug,
+    target.number,
+    target.url,
+    target.head,
+    reason,
+  );
+  obs.opened.report.actions.push(action);
+  if (intent !== null) recordMergeMismatch(repo.slug, intent, reason, stopped);
+  reportMerge(
+    obs,
+    `PR #${target.number} merge verification failed. ${action.reason}`,
   );
 }
 
@@ -651,7 +722,8 @@ function pickedDrives(obs: RepoObservation, tick: number): DrivenPr[] {
 
 function mergeBound(context: TickContext): TickBound {
   const tick = tickBound(context);
-  const deadline = Math.min(tick?.deadline ?? Infinity, currentMs() + 60_000);
+  // Leave room for a fresh admission when the first becomes stale.
+  const deadline = Math.min(tick?.deadline ?? Infinity, currentMs() + 120_000);
   const local = AbortSignal.timeout(Math.max(0, deadline - currentMs()));
   return {
     deadline,
@@ -668,14 +740,23 @@ export function mergeStageSelection(stages: ReadonlySet<string>): {
   return { merge, reconcile: merge || stages.has("followup") };
 }
 
+function reportRecoveredVerification(obs: RepoObservation): boolean {
+  const recovery = recoverMergeVerification(obs.opened.repo.slug);
+  if (recovery === null) return false;
+  if (recovery.action !== undefined)
+    obs.opened.report.actions.push(recovery.action);
+  reportMerge(obs, recovery.detail);
+  return true;
+}
+
 /** Apply at most one merge per repository per tick. The ordinary follow-up observes it on the next tick. */
 export async function applyDelegatedMerge(
   context: TickContext,
   obs: RepoObservation,
 ): Promise<void> {
   const { opened, forge } = obs;
-  if (context.apply === null || !opened.owner || !opened.listed || !forge.ok)
-    return;
+  if (context.apply === null || !opened.owner) return;
+  if (reportRecoveredVerification(obs) || !opened.listed || !forge.ok) return;
   const selected = mergeStageSelection(opened.stages);
   if (!selected.reconcile) return;
   const tick = context.apply.tick ?? 0;
@@ -718,7 +799,69 @@ async function tryCandidates(
     if (candidate === null) continue;
     const admitted = await admit(obs, snapshot, policy, candidate, bound);
     if (admitted === null || ended(bound)) continue;
-    await sendMerge(context, obs, snapshot, policy, candidate, admitted, bound);
+    const sent = await sendWithFreshAdmission(
+      timedAdmission(snapshot, candidate, admitted),
+      (attempt) =>
+        sendMerge(
+          context,
+          obs,
+          { ...attempt.evidence, readStartedAt: attempt.readStartedAt },
+          policy,
+          attempt.evidence.candidate,
+          attempt.evidence.admitted,
+          bound,
+        ),
+      async () => {
+        if (ended(bound)) return null;
+        const fresh = await freshSnapshot(obs, [drive], bound);
+        if (fresh === null || ended(bound)) return null;
+        const refreshed = candidateFacts(obs, fresh, drive);
+        if (refreshed === null) return null;
+        const decision = await admit(obs, fresh, policy, refreshed, bound);
+        return decision === null || ended(bound)
+          ? null
+          : timedAdmission(fresh, refreshed, decision);
+      },
+    );
+    if (sent !== "settled") {
+      const detail = {
+        changed: "admission evidence changed on refresh",
+        unavailable: "expired admission could not be refreshed",
+        stale: "merge admission expired again",
+      }[sent];
+      reportMerge(obs, `PR #${drive.number} ${detail}`);
+    }
     return;
   }
+}
+
+function timedAdmission(
+  { readStartedAt, config, base, outcomeLabel }: MergeSnapshot,
+  candidate: CandidateFacts,
+  admitted: Admitted,
+) {
+  return {
+    readStartedAt,
+    evidence: { config, base, outcomeLabel, candidate, admitted },
+  };
+}
+
+interface TimedAdmission<Evidence> {
+  readStartedAt: number;
+  evidence: Evidence;
+}
+
+type SendResult = "settled" | "stale";
+
+/** Repeat an expired admission once, and only send when the re-read agrees. */
+export async function sendWithFreshAdmission<Evidence>(
+  first: TimedAdmission<Evidence>,
+  send: (admission: TimedAdmission<Evidence>) => Promise<SendResult>,
+  refresh: () => Promise<TimedAdmission<Evidence> | null>,
+): Promise<SendResult | "changed" | "unavailable"> {
+  if ((await send(first)) !== "stale") return "settled";
+  const fresh = await refresh();
+  if (fresh === null) return "unavailable";
+  if (!isDeepStrictEqual(first.evidence, fresh.evidence)) return "changed";
+  return send(fresh);
 }

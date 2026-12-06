@@ -317,11 +317,20 @@ produce no warning. A failed history or configured catalog read stops planning.
 
 ### Delegated merge
 
-Delegated merge writes are closed: the dispatcher sends no merge, and a
-person merges every pull request. The forge's merge request pins only the
-head commit, not the destination branch or Jig's admission facts. The
-dispatcher still reads the policy and verifies the evidence described
-below, then refuses before it records an attempt.
+The dispatcher can merge an eligible pull request through its configured
+GitHub App. The request pins the certified head. Every other admission fact
+must come from a read started within 60 seconds of sending the request.
+The dispatcher refreshes expired evidence and refuses the attempt if the
+facts changed. The destination, labels, tracker state and policy can change
+within that window.
+
+The dispatcher checks the mutation's destination and merge commit, then reads
+the pull request once to verify its merged state, destination and head. A
+mismatch or missing answer writes `$JIG_HOME/merge.pause`, records the
+mismatch and raises a need for a person. An unfinished verification after a
+restart also stops the host. If the file cannot be written, the unfinished
+verification record keeps delegated merges paused until it can. A person
+decides whether to revert.
 
 `pull_requests.merge` is absent by default. The dispatcher reads it from
 the forge's current default branch. The policy admits only pull requests

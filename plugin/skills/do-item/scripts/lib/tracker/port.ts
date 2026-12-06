@@ -716,11 +716,15 @@ export interface Tracker
   // ── Issue pickup ──
   /** One issue with its labels and children; `null` when it does not exist. */
   getIssue(key: string): Promise<Issue | null>;
-  /** Complete labels and verified size for an item linked to a delegated merge. */
+  /** Complete labels, workflow state and verified size for an item linked to a delegated merge. */
   mergeItemEvidence?(
     key: string,
     signal?: AbortSignal,
-  ): Promise<{ labels: string[]; size: string | null } | null>;
+  ): Promise<{
+    labels: string[];
+    size: string | null;
+    state: PoolIssue["state"];
+  } | null>;
   /** Every comment on an issue, oldest first. */
   listComments(key: string, signal?: AbortSignal): Promise<IssueComment[]>;
   /** Every child of an issue. */

@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HeadCheck } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import type { SummaryReport } from "../../skills/drive-pr/scripts/summary-findings.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { labeled, openPr, world } from "./fixtures.ts";
+import { DEFAULT_LABELS } from "../lib/labels.ts";
 import { machineFile } from "./launch-fixtures.ts";
 import {
   type MergeAdmission,
@@ -14,8 +15,10 @@ import {
 import {
   changesWorkflowFiles,
   mergeStageSelection,
+  mergeWithinLabelScope,
   reviewDispositionsMatch,
   reviewerCheckAtCertificate,
+  sendWithFreshAdmission,
   settledReviewSummary,
 } from "../lib/tick-merge.ts";
 
@@ -199,6 +202,13 @@ test("workflow permission is requested for either side of a workflow rename, nev
   ).toBe(true);
 });
 
+test("fresh merge evidence must still carry a dispatcher label in scoped repositories", () => {
+  const scope = { ...DEFAULT_LABELS, enabled: true, onlyLabeled: true };
+  expect(mergeWithinLabelScope(scope, ["jig:converged"])).toBe(true);
+  expect(mergeWithinLabelScope(scope, ["routine"])).toBe(false);
+  expect(mergeWithinLabelScope(DEFAULT_LABELS, [])).toBe(true);
+});
+
 test("a policy-disabled new host preserves another writer's outcome label", async () => {
   const w = world();
   try {
@@ -216,3 +226,77 @@ test("a policy-disabled new host preserves another writer's outcome label", asyn
     w.close();
   }
 }, 30_000);
+
+test("stale admission is read again and changed workflow evidence refuses the write", async () => {
+  const initial = {
+    readStartedAt: 0,
+    evidence: { tracker: { state: "started" } },
+  };
+  const reread = {
+    readStartedAt: 61_000,
+    evidence: { tracker: { state: "closed" } },
+  };
+  const sent: number[] = [];
+  let reads = 0;
+  const outcome = await sendWithFreshAdmission(
+    initial,
+    async (attempt) => {
+      sent.push(attempt.readStartedAt);
+      return "stale";
+    },
+    async () => {
+      reads++;
+      return reread;
+    },
+  );
+  expect(outcome).toBe("changed");
+  expect(reads).toBe(1);
+  expect(sent).toEqual([0]);
+});
+
+test("stale admission with unchanged evidence sends using the refreshed read", async () => {
+  const initial = { readStartedAt: 0, evidence: { branch: "main" } };
+  const reread = { ...initial, readStartedAt: 61_000 };
+  const sent: number[] = [];
+  const outcome = await sendWithFreshAdmission(
+    initial,
+    async (attempt) => {
+      sent.push(attempt.readStartedAt);
+      return attempt === initial ? "stale" : "settled";
+    },
+    async () => reread,
+  );
+  expect(outcome).toBe("settled");
+  expect(sent).toEqual([0, 61_000]);
+});
+
+test("an unverified delegated merge records a need and stops subsequent ticks", () => {
+  const w = world();
+  try {
+    mkdirSync(join(w.home, ".jig"), { recursive: true });
+    const check = (program: string) => {
+      const run = Bun.spawnSync([process.execPath, "-e", program], {
+        env: w.env,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(run, 0);
+    };
+    check(`
+      import { mergeVerificationNeed } from "./plugin/dispatch/lib/merge-pause.ts";
+      const reason = "PR #7 expected main at ${HEAD}. The post-merge read did not answer.";
+      const { action: need, stopped } = mergeVerificationNeed("sample/project", 7, "https://example.test/pull/7", "${HEAD}", reason);
+      if (!stopped || need.cause !== "needs-person" || need.target !== "PR #7" || !need.reason.includes(reason))
+        throw new Error("the notification lost evidence");
+    `);
+    check(`
+      import { pauseReason } from "./plugin/dispatch/lib/merge-pause.ts";
+      if (pauseReason() === null) throw new Error("the next tick would allow a merge");
+    `);
+    expect(readFileSync(join(w.home, ".jig", "merge.pause"), "utf8")).toContain(
+      "PR #7",
+    );
+  } finally {
+    w.close();
+  }
+});

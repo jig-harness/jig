@@ -132,6 +132,7 @@ describe("GitHub facets: a repository that names no store", () => {
     expect(await t.mergeItemEvidence?.("#7")).toEqual({
       labels,
       size: "small",
+      state: { id: "in_progress", name: "state:in-progress", type: "started" },
     });
   });
 
