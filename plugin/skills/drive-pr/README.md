@@ -757,11 +757,11 @@ retries unreadable environments for processes that could belong to the pass.
 An ancestry chain that reaches a live process older than the pass can rule
 out a candidate when that ancestor could not have adopted a pass descendant.
 So can a live ancestor started after the pass whose own environment is
-readable, lacks the pass token and is outside the pass's process group, such
-as a desktop app's service restarted during the pass whose sandboxed helpers
-cannot be read. A pass descendant's only adopters are the driver and its own
-ancestors, so such an ancestor is not one, and what it starts inherits its
-environment.
+readable and well formed (`NAME=value` entries), lacks the pass token and is
+outside the pass's process group, such as a desktop app's service restarted
+during the pass whose sandboxed helpers cannot be read. A pass descendant's
+only adopters are the driver and the driver's own ancestors, so such an
+ancestor is not one, and what it starts inherits its environment.
 If the scan still cannot answer, the driver records a stopped ledger naming
 the failed read and keeps both locks. The dispatcher classifies it as a
 read failure. The doctor report shows the stop. Re-arm from the original

@@ -249,6 +249,14 @@ describe("a successful pass that left a background task running", () => {
     ["token-free root", "OTHER=value\0", 42, [], true],
     ["root carries the token", "JIG_DRIVE_PASS_TOKEN=fixture\0", 42, [], false],
     ["empty root environment", "", 42, [], false],
+    ["zeroed root environment", "\0\0\0", 42, [], false],
+    [
+      "root environment overwritten",
+      "ash-count=0 --disable-dev-shm-usage\0",
+      42,
+      [],
+      false,
+    ],
     ["root in the pass's group", "OTHER=value\0", SERVICE_GROUP, [], false],
     ["root a recorded ancestor", "OTHER=value\0", 42, [SERVICE_PID], false],
   ] as const)

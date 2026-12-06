@@ -93,15 +93,25 @@ export interface PassEvidence {
   cgroup: string | undefined;
 }
 
+/** One `NAME=value` entry of a process environment. */
+const ENVIRONMENT_ENTRY = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
 /**
  * What a link's own environment says: it carries the pass token, it
- * provably does not, or it cannot tell. Only a non-empty environment counts
- * as proof, since an exiting process reads as empty.
+ * provably does not, or it cannot tell. Only a well-formed environment
+ * counts as proof: an exiting process reads as empty, and a process that
+ * renames itself (Chromium and Electron do) can zero its environment area
+ * or overwrite it with arguments.
  */
 function linkEnvironment(dir: string, entry: string): "pass" | "free" | null {
-  const environ = procFile(dir, "environ");
-  if (environ === null || environ === "") return null;
-  return environ.split("\0").includes(entry) ? "pass" : "free";
+  const entries = (procFile(dir, "environ") ?? "")
+    .split("\0")
+    .filter((part) => part !== "");
+  if (entries.includes(entry)) return "pass";
+  return entries.length > 0 &&
+    entries.every((part) => ENVIRONMENT_ENTRY.test(part))
+    ? "free"
+    : null;
 }
 
 /** The chain still holds the same processes, linked the same way. */
