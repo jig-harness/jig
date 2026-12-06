@@ -25,6 +25,11 @@
  * stored: the next run after the lease lapsed resumes from that progress,
  * and redoes at most the step that was running, which is why each step is
  * idempotent.
+ *
+ * A step that throws what the storage port says is its database's lock, or
+ * its database failing to answer (`thrownClass`), fails the run `busy` or
+ * `unavailable`, as the same answer from a storage call does, and the next
+ * run retries it; any other throw is a defect.
  */
 import { Defect, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import {
@@ -98,6 +103,31 @@ export type JobRunAnswer =
 
 /** How a run fails beyond its steps' own codes: the store, or a lease another run took. */
 export type JobFailureCode = StorageFailureCode | "lease-lost";
+
+/**
+ * Runs one step, turning a throw the storage port recognizes as its
+ * database's lock or outage into that failure; a `Defect`, or anything the
+ * port does not recognize, is thrown on to the unit's defect boundary.
+ */
+async function guarded<T, Code extends string>(
+  storage: Pick<HubPorts["storage"], "thrownClass">,
+  job: string,
+  run: () => Promise<Outcome<T, Code>>,
+): Promise<Outcome<T, Code | StorageFailureCode>> {
+  try {
+    return await run();
+  } catch (thrown) {
+    const kind =
+      thrown instanceof Defect ? null : (storage.thrownClass?.(thrown) ?? null);
+    if (kind === null) throw thrown;
+    const message = thrown instanceof Error ? thrown.message : String(thrown);
+    return failed(
+      kind,
+      `a step of ${job} met a store that could not answer: ${message}`,
+      thrown,
+    );
+  }
+}
 
 /**
  * Runs one run of `spec.job` as one unit, under its lease, from its stored
@@ -184,7 +214,9 @@ export function runJob<Progress extends JsonValue, Code extends string>(
         await new Promise<void>((resume) => setTimeout(resume, 0));
         const early = halted(context);
         if (early !== null) return early;
-        const stepped = await step(context, progress);
+        const stepped = await guarded(ports.storage, job, () =>
+          step(context, progress),
+        );
         // A step can work synchronously past the deadline and settle at
         // once, before the timer runs: what it did is not stored, and a
         // failed result is no different from a successful one.

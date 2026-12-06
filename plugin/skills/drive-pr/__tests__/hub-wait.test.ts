@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { BudgetWindow } from "../../../shared/outbound/budget.ts";
-import { outboundFailure } from "../../../shared/outbound/failure.ts";
+import { failedBy, outboundFailure } from "../../../shared/outbound/failure.ts";
+import { CHANGES_BUSY_CODE } from "../../../hub/core/host-wire.ts";
 import type { ChangeKind } from "../../../hub/core/change-kinds.ts";
 import type { WatchAnswer } from "../../../hub/host/watch.ts";
 import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
@@ -8,7 +9,12 @@ import {
   type CallRecord,
   withLedgerWriter,
 } from "../../../shared/outbound/ledger.ts";
-import { HUB_HOLD_MS, HubWait } from "../scripts/lib/status/hub-wait.ts";
+import {
+  BUSY_IN_ROW,
+  HUB_HOLD_MS,
+  HUB_RETRY_MS,
+  HubWait,
+} from "../scripts/lib/status/hub-wait.ts";
 import {
   pollDependencies,
   readStatusPolling,
@@ -56,6 +62,19 @@ const stops =
   () => ({
     tookMs: after,
     answer: failed("unreachable", "the hub gave no answer"),
+  });
+
+/** A hub that could not take the call's hold for another writer's lock: a 409 naming a short retry. */
+const busy =
+  (retryAfterMs = second): Step =>
+  () => ({
+    tookMs: 5,
+    answer: failedBy(
+      CHANGES_BUSY_CODE,
+      outboundFailure("invalid", "the hub answered HTTP 409", {
+        retryAfterMs,
+      }),
+    ),
   });
 
 /** A hub that never answers within the call's deadline. */
@@ -320,6 +339,67 @@ describe("a drive's wait on the hub's change feed", () => {
     // Nor does the next evaluation take a cursor until the rest ends.
     await probe.hub.mark();
     expect(probe.calls).toHaveLength(calls);
+  });
+
+  test("a hub busy taking a call's hold is asked again soon with the same cursor, not rested", async () => {
+    const probe = fixture([
+      minted,
+      quiet,
+      busy(),
+      moves(3 * second, ["reviews"]),
+    ]);
+    await probe.hub.mark();
+    const started = probe.now();
+    expect(await probe.wait(1800 * second)).toBe(true);
+    // The busy answer cost its retry time, not the minute's rest.
+    const busyAt = probe.calls[2]?.at ?? Number.NaN;
+    expect(probe.calls[3]?.at).toBe(busyAt + 5 + second);
+    expect(probe.calls[3]?.at).toBeLessThan(started + HUB_RETRY_MS);
+    expect(probe.calls.slice(1).map((call) => call.cursor)).toEqual([
+      "c1",
+      "c1",
+      "c1",
+    ]);
+    expect(probe.hub.takeMoved()).toEqual(["reviews"]);
+    expect(probe.notes.join("\n")).toContain("busy");
+    expect(probe.notes.join("\n")).not.toContain("polling as without a hub");
+  });
+
+  test("a busy first cursor request is retried by its retry time, not a full interval later", async () => {
+    const probe = fixture([busy(), minted]);
+    await probe.hub.mark();
+    const busyAt = probe.calls[0]?.at ?? Number.NaN;
+    expect(await probe.wait(1800 * second)).toBe(true);
+    // The cursor is asked again at the retry time, not an interval later.
+    expect(probe.calls[1]?.at).toBe(busyAt + 5 + second);
+  });
+
+  test("a hub busy for several answers in a row is rested from as from a failure", async () => {
+    const answers = Array.from({ length: BUSY_IN_ROW }, () => busy());
+    const probe = fixture([minted, ...answers]);
+    await probe.hub.mark();
+    expect(await probe.wait(1800 * second)).toBe(true);
+    expect(probe.calls).toHaveLength(1 + BUSY_IN_ROW);
+    expect(probe.notes.at(-1)).toContain("polling as without a hub");
+  });
+
+  test("a busy answer whose retry is not shorter than the rest rests as a failure does", async () => {
+    const probe = fixture([minted, busy(HUB_RETRY_MS)]);
+    await probe.hub.mark();
+    const started = probe.now();
+    expect(await probe.wait(1800 * second)).toBe(true);
+    expect(probe.now() - started).toBe(base);
+    expect(probe.notes.join("\n")).toContain("polling as without a hub");
+  });
+
+  test("taking a cursor from a busy hub waits only its retry time before asking again", async () => {
+    const probe = fixture([busy(), minted]);
+    await probe.hub.mark();
+    expect(probe.calls).toHaveLength(1);
+    probe.advance(second);
+    await probe.hub.mark();
+    expect(probe.calls).toHaveLength(2);
+    expect(probe.calls[1]?.cursor).toBeNull();
   });
 
   test("a call refused at once still waits one interval before the poll", async () => {

@@ -231,6 +231,11 @@ enrollment may also call `changes`, within the host's scope, but holds at
 most 31 of the 32: one is kept for the [host credential](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#host-credential), so its scope
 call always fits beside 31 drive passes. Every other call refuses the watch
 credential. A call whose client disconnects frees its place at once.
+A call takes its place with a write to the hub's database. When another
+writer (webhook intake, a scheduled job, a host's report) holds the
+database's write lock, the call waits up to a second for it; a lock that
+outlasts that is answered 409 `changes-busy` with `retryMs` (1,000):
+call again then, with the same cursor.
 Answers are signed like every other host-protocol answer.
 
 A drive pass on an enrolled host uses that watch credential while it
@@ -241,7 +246,9 @@ answer says the pull request moved — re-reading only the kinds that moved
 where its waiting cache can reuse the report it held, and reading in full
 otherwise. When a
 call fails it polls one interval later and waits as without a hub for a
-minute. Each host counts the polls its drive passes did not make, per
+minute; a `changes-busy` answer is no failure, and the pass asks again
+with its cursor once the answer's retry time has passed, until 5 such
+answers in a row, which it treats as a failure. Each host counts the polls its drive passes did not make, per
 repository and the UTC day each would have happened in. The count is
 taken against the drive's base poll
 interval (`--interval`, 30 seconds for the driver): a wait the hub held

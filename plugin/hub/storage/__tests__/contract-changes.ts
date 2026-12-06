@@ -12,6 +12,7 @@ import {
   takeChangeHold,
   releaseChangeHold,
 } from "../../core/change-operations.ts";
+import { fakePorts } from "../../core/__tests__/fake-ports.ts";
 import { CHANGE_LOG_MS } from "../../core/change-cursor.ts";
 import { hostChanges } from "../../core/changes.ts";
 import { generateIdentity, openIdentity } from "../../core/host-crypto.ts";
@@ -242,6 +243,7 @@ export async function changeStore(
         storage,
         clock: { now: () => now },
         changes: { moved: () => undefined, wait: async () => "elapsed" },
+        observability: fakePorts().observability,
       },
       identity: seal,
     });

@@ -93,4 +93,13 @@ export interface StoragePort {
     partition: string,
     steps: Steps,
   ): Promise<Outcome<BatchResults<Steps>, StorageFailureCode>>;
+  /**
+   * What a throw from outside a storage call is, when the platform's
+   * database (or a store beside it) threw it: `busy` for a lock it could
+   * not take, `unavailable` when it could not otherwise answer, `null` for
+   * anything else, which stays a defect. A job's run reads it, so a lock
+   * met in a step's own work is retried as a storage call's would be.
+   * Absent where the platform cannot tell.
+   */
+  readonly thrownClass?: (thrown: unknown) => "busy" | "unavailable" | null;
 }
