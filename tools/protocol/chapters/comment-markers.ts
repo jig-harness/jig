@@ -113,6 +113,8 @@ export const MARKER_SCHEMAS = {
 
 /** These markers carry text or delimit prose, never a parsed JSON document. */
 export const NON_JSON_MARKERS: Readonly<Record<string, string>> = {
+  "delegated-merge":
+    "A certified head on a marker line before the merge audit.",
   "summary-answer": "A fingerprint in a marker line.",
   "thread-reply": "A marker at the end of a prose reply.",
   "deferred-section": "A prose section with space-separated entry attributes.",

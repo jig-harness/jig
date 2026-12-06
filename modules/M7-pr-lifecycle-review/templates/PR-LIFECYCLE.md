@@ -16,13 +16,14 @@
 > Invariant it encodes:
 > **PRs open as drafts (or Ready, where the repository declares so because
 > none of its reviewers reviews drafts); a human, or an adopted review driver at the round the
-> repository declares, marks Ready; a human merges; every review
-> thread ends resolved with an audit trail, in a terminal state the author
-> declares rather than one anybody infers later; review is a loop over
-> rounds whose stop condition is a round that finds nothing left; and the
-> lifecycle does not stop at the merge: after it, each class of residual
-> obligation is settled as owed (filed or done) or not owed (with the
-> evidence).**
+> repository declares, marks Ready; a person merges by default, with a narrow
+> exception for a policy-admitted delegated merge bound to the exact reviewed
+> and checked head; every review thread ends resolved with an audit trail, in
+> a terminal state the author declares rather than one anybody infers later;
+> review is a loop over rounds whose stop condition is a round that finds
+> nothing left; and the lifecycle does not stop at the merge: after it, each
+> class of residual obligation is settled as owed (filed or done) or not owed
+> (with the evidence).**
 
 ## The loop
 
@@ -33,7 +34,7 @@ branch → open DRAFT PR → self-review → CI + automated review + human revie
             once the draft reviewers settle: mark READY (human, or a review driver)
             until a round after READY is settled with nothing left
             (not merely "nothing open")
-      → gates green → merge (human)
+      → gates green → merge (human by default, or policy-admitted delegation)
       → settle what the merge still owes: each class owed (filed or done)
         or not owed (with evidence)
 ```
@@ -169,13 +170,18 @@ this loop and `/jig:drive-pr` runs its rounds unattended
 ### 5. Gates green, then merge
 
 With the PR Ready, all threads resolved and all required checks green, a
-**human merges**. The merge is always a deliberate human act — the automated
-pipeline never merges on its own. Resolve conflicts against the base branch before merge; re-run gates
-if the merge changed the diff.
+**person merges by default**. A repository may approve a narrow class for a
+dedicated merge identity under a policy the PR cannot change. That delegated
+merge must bind the exact reviewed and checked head. Missing evidence or an
+ineligible PR leaves the merge to a person. Resolve conflicts against the base
+branch before merge; re-run gates if the merge changed the diff.
 
-**Exit:** required checks green, zero open threads, human merge.
-**Executable:** the merge is a human-only forge action, enforced by branch
-protection requiring a human actor — see the [HITL registry](https://github.com/jig-harness/jig/blob/main/modules/M7-pr-lifecycle-review/templates/HITL-REGISTRY.md).
+**Exit:** required checks green, zero open threads, and either a human merge or
+a policy-admitted delegated merge at the certified head.
+**Executable:** a person uses the forge's merge action by default. Delegation
+requires a separately provisioned identity and branch protection that applies
+to both paths; see the [GitHub mapping](https://github.com/jig-harness/jig/blob/main/modules/M7-pr-lifecycle-review/mappings.md#delegated-merge-on-github)
+and record the choice in the [HITL registry](https://github.com/jig-harness/jig/blob/main/modules/M7-pr-lifecycle-review/templates/HITL-REGISTRY.md).
 
 ### 6. After the merge: what does the merge still owe?
 
@@ -238,14 +244,15 @@ to the learning loop rather than letting it evaporate with the session — see
 
 ## Human-in-the-loop boundaries
 
-These decisions are **human-only** on every PR — never taken autonomously by an
-agent. See the [HITL registry](https://github.com/jig-harness/jig/blob/main/modules/M7-pr-lifecycle-review/templates/HITL-REGISTRY.md) for the full list and the
-rationale:
+These decisions stay with a person unless a row names a narrow delegation the
+repository has approved. See the [HITL registry](https://github.com/jig-harness/jig/blob/main/modules/M7-pr-lifecycle-review/templates/HITL-REGISTRY.md)
+for the full list and the rationale:
 
 - Marking a PR **Ready** for review — unless the repository delegates it to an
   adopted review driver (step 4), which is then the only automation that may
   take it.
-- **Merging.**
+- **Merging** — unless the protected delegation policy admits the PR at its
+  exact reviewed and checked head (step 5).
 - **Expanding scope** beyond what the PR set out to do.
 - **Overruling a human** reviewer's thread.
 - **Promoting an automated reviewer** (or a lens) from comment-only to blocking.
@@ -254,8 +261,8 @@ rationale:
   review.** The approver is someone other than whoever runs the post-merge
   pass or the epic-closing step that found the gap.
 
-An item carrying the `hitl` label revokes autonomous merge for that PR
-entirely. Enforcement is the forge's branch-protection rule that requires a
-human actor to merge (no bot/self-merge) — the same rule the [HITL
-registry](https://github.com/jig-harness/jig/blob/main/modules/M7-pr-lifecycle-review/templates/HITL-REGISTRY.md) names — so the label's effect is mechanical, not
-just convention.
+A `hitl` label on the PR or its linked work item revokes delegated merge
+entirely, so a person merges. The delegation mechanism must enforce that veto
+on both sources; branch protection applies independently to either path. The
+[HITL registry](https://github.com/jig-harness/jig/blob/main/modules/M7-pr-lifecycle-review/templates/HITL-REGISTRY.md)
+records the human default and any delegation the repository approves.
