@@ -17,7 +17,10 @@ automation, and the human checkpoints kept explicit.
 > PRs open as **drafts**, unless the repository declares that they open
 > Ready because none of its reviewers reviews drafts; Ready is marked by a human, or by an unattended
 > review driver the repository adopts, at the review round (or the
-> convergence) the repository declares; a human merges ([HITL](../../GLOSSARY.md)). **How a PR is shaped is declared
+> convergence) the repository declares. A person merges by default. A
+> repository can delegate merging to a dedicated identity through a policy
+> the pull request cannot grant itself. The merge must be bound to the exact
+> reviewed and checked head. **How a PR is shaped is declared
 > policy, not an agent's improvisation**: its base, whether it may
 > [stack](../../GLOSSARY.md) on another PR, its branch name and its size; and
 > every PR's final integration target is resolvable by tooling, from its base
@@ -48,9 +51,11 @@ per-forge, per-bot wiring lives in [mappings.md](mappings.md).
 1. **Draft-first lifecycle** — a PR opens as a [draft PR](../../GLOSSARY.md) so
    CI and bots run while the author still owns it; marking it **Ready** is a
    deliberate human act unless the repository delegates it to an adopted
-   review driver, and the **merge** is always a human act. A repository whose
-   reviewers all skip drafts may declare that PRs open Ready instead, since
-   there a draft only delays the first review. The narrative contract —
+   review driver, and a **person merges by default**. The narrow delegation
+   exception binds an eligible merge to the exact reviewed and checked head
+   under a policy the PR cannot change. A repository whose reviewers all skip
+   drafts may declare that PRs open Ready instead, since there a draft only
+   delays the first review. The narrative contract —
    open draft → self-review → automated + human review → resolve loops (Ready
    once the draft reviewers settle, then the rest review) → gates green →
    merge → tracker update — is the copyable
@@ -154,16 +159,17 @@ per-forge, per-bot wiring lives in [mappings.md](mappings.md).
    treating fork code as *data*, never executing it in the privileged context.
    The [PR-target safety lint](reference/pr-target-safety/) fails a workflow
    that checks out and runs untrusted PR head code in a secret-bearing job.
-10. **Explicit HITL boundaries** — the human-only decision classes (merge,
-   promote a reviewer to blocking, expand scope, override a human thread,
+10. **Explicit HITL boundaries** — the human-only decision classes (promote a
+   reviewer to blocking, expand scope, override a human thread,
    pick the next item from the computed ranking, reopen on a rejecting
    verdict or waive a missing acceptance review, with an approver other than
    whoever runs the post-merge pass or the epic-closing step that found the
    gap, and mark Ready unless the repository delegates it to a review driver)
-   are
-   listed once in [`HITL-REGISTRY.md`](templates/HITL-REGISTRY.md)
-   rather than scattered across skills and habits, so autonomous runs know
-   exactly where to stop. The registry reserves parking to its classes: an
+   are listed once in [`HITL-REGISTRY.md`](templates/HITL-REGISTRY.md) rather
+   than scattered across skills and habits, so autonomous runs know exactly
+   where to stop. The registry also records merge's human default and any
+   narrow delegation policy. A `hitl` label on the PR or its linked work item
+   always revokes delegation. The registry reserves parking to its classes: an
    autonomous run stops for a person only on a decision one of its rows
    names, with the decision framed (the question, the options with what each
    changes and costs, the recommendation, what the person must do), and
@@ -270,8 +276,9 @@ per-forge, per-bot wiring lives in [mappings.md](mappings.md).
 ## Adoption steps
 
 1. Copy [`PR-LIFECYCLE.md`](templates/PR-LIFECYCLE.md) into your docs tree and
-   adjust the checkpoints to your forge; turn on required-draft / required-human
-   settings where the forge supports them.
+   adjust the checkpoints to your forge. Turn on its draft and merge controls,
+   keeping human merge as the default and protecting any delegation policy and
+   identity you approve.
 2. Point the mandatory-review selection at your [M3](../M3-change-area-catalog/)
    review-gate projection instead of a hand-kept list.
 3. If you run an automated reviewer, express it as
@@ -333,7 +340,7 @@ values and gate commands from its configuration at run time
 | Piece | What it is |
 |-------|------------|
 | [`templates/PR-LIFECYCLE.md`](templates/PR-LIFECYCLE.md) | The copyable lifecycle contract, draft to the post-merge stage, with its human-in-the-loop boundaries |
-| [`templates/HITL-REGISTRY.md`](templates/HITL-REGISTRY.md) | The human-only decision classes, each with its trigger (shared with [M0](../M0-instruction-architecture/)) |
+| [`templates/HITL-REGISTRY.md`](templates/HITL-REGISTRY.md) | The human decision defaults, any approved delegation and each decision's trigger (shared with [M0](../M0-instruction-architecture/)) |
 | [`templates/review-config.yaml`](templates/review-config.yaml) | The config half of the review-harness core/config split: tool registry, postures, reviewer source, verify tool, containment guards, precision bar, numbered lenses |
 | [`reference/comment-resolution/`](reference/comment-resolution/) | The unresolved-threads merge gate, and the verdict export adapter that decodes a declared reply into the gate's states |
 | [`reference/review-convergence/`](reference/review-convergence/) | The round stop condition: waits for reviewers to settle, aborts on a PR that stopped being open |
@@ -418,8 +425,13 @@ on its own cadence. The plugin holds no reviewer runtime.
   [CI hold](../../GLOSSARY.md) between review rounds are
   [M13 pipeline economy](../M13-pipeline-economy/README.md).
 
-### Future
+### Delegated merge
 
-- **Delegated merge.** Letting a converged drive arm the forge's auto-merge
-  for the exact head it certified relaxes "a human merges", so it waits on
-  its own decision; it is open work in the [roadmap](../../ROADMAP.md).
+The runnable form supports an opt-in delegated merge at the certified head
+under the repository's default-branch policy. A person merges when the policy
+does not admit the PR or its evidence is incomplete. The GitHub form currently
+sends no merge, because the forge cannot enforce the admitted facts in the
+merge request. The concrete GitHub wiring
+is in [mappings.md](mappings.md#delegated-merge-on-github), beside the other
+forge implementations. See also the [configuration](../../plugin/CONFIGURATION.md#delegated-merge)
+and [decision](../../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).

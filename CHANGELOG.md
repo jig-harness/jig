@@ -404,6 +404,13 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.370.0] - 2026-12-05
+
+### Added
+
+- A repository can declare a delegated merge policy on its default branch. The dispatcher checks it and a dedicated GitHub App without protection bypass. Merge writes are closed, so a person still merges every pull request.
+- The pull request lifecycle audit criteria accept a declared delegated merge policy, with a person as the default merger.
+
 ## [0.369.2] - 2026-12-05
 
 ### Fixed
@@ -13164,7 +13171,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.369.2...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.370.0...HEAD
+[0.370.0]: https://github.com/jig-harness/jig/compare/v0.369.2...v0.370.0
 [0.369.2]: https://github.com/jig-harness/jig/compare/v0.369.1...v0.369.2
 [0.369.1]: https://github.com/jig-harness/jig/compare/v0.369.0...v0.369.1
 [0.369.0]: https://github.com/jig-harness/jig/compare/v0.368.4...v0.369.0

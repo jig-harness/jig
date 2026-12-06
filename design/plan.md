@@ -749,26 +749,18 @@ measurement and tooling for the developer machine.
 
 ### 9. Delegated merge (`pull_requests.merge: auto-on-converged`)
 
-Lets a converged drive arm the forge's auto-merge for the exact head it
-certified. It relaxes "a human merges", so the doctrine change is approved on
-its own. It waits on item 40, because delegating the merge to a pass whose
-pushes and merges are not enforced widens the gap item 40 closes: a pass
-that pushes past a person's hold or runs a merge command itself. Before it
-ships, the design must guarantee that:
+The dispatcher reads a delegated merge policy and verifies its evidence
+([ADR-0030](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)),
+and sends no merge: delegated merge writes are closed. Before they open,
+decide the transport, or the race boundary, that lets the dispatcher merge
+only into the admitted destination with the admitted facts, and amend
+ADR-0030.
 
-- the delegation and the merge method are read only from sources the pull
-  request cannot change, fetched fresh at the moment of the decision, and the
-  integration branch is resolved independently of the pull request's own
-  `repository.base_branch`;
-- revoking the delegation, or any condition that refuses it, withdraws an
-  auto-merge an earlier run armed, whatever the policy then says;
-- `drive.ts` leaves the decision to the helper instead of gating on the pull
-  request's own copy of the policy;
-- an armed auto-merge is bound to the certified head and cannot arm before the
-  reviewers summoned by Ready have reported;
-- the doctrine (M7 invariant, the human-in-the-loop registry's Merge row, the
-  maturity criteria) changes in the same pull request, in the direction the
-  decision picks.
+It also waits on [item 40](#40-the-pass-trust-boundary-as-mechanisms),
+because delegating the merge to a host whose passes' pushes and merges are
+not enforced widens the gap item 40 closes. Bind the delegation and the
+merge method to sources the pull request cannot change, enforce the holds
+and protection rules at the forge, and settle the role of merge labels.
 
 ### 60. A reference reviewer for pull requests
 

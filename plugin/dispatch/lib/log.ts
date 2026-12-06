@@ -128,6 +128,14 @@ export interface EndedRow extends ReportFields {
 
 /** One cause the tick observed. */
 export interface EventRow {
+  /** Durable record of a delegated merge and its outstanding audit work. */
+  mergeAttempt?: {
+    pr: number;
+    head: string;
+    app: string;
+    audit: string;
+    label: string | null;
+  };
   kind: "event";
   key: string;
   at: string;

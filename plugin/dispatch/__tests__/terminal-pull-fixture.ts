@@ -8,6 +8,11 @@ if (args[0] === "api" && args.includes("X-Drive-Pr-Caller: dispatch-pickup-condi
   if (state === undefined) { process.stderr.write("gh: HTTP 404"); process.exit(1); }
   out("HTTP/2.0 200 OK" + String.fromCharCode(13, 10, 13, 10) + JSON.stringify({ state: state === "OPEN" ? "open" : "closed", merged: state === "MERGED" }));
 }
+const delegatedOutcome = args.find((arg) => /^repos\\/[^/]+\\/[^/]+\\/pulls\\/\\d+$/.test(arg));
+if (args[0] === "api" && delegatedOutcome && fs.existsSync(F + "/delegated-merge-outcomes.json")) {
+  const outcomes = JSON.parse(fs.readFileSync(F + "/delegated-merge-outcomes.json", "utf8"));
+  out(outcomes[delegatedOutcome.split("/").at(-1)] ?? { state: "open", merged: false });
+}
 if (args[0] === "pr" && args[1] === "list" && args.includes("is:closed")) {
   const label = args[args.indexOf("--label") + 1];
   out(["merged", "closed"].flatMap(pullList).filter((p) => p.labels?.some((l) => l.name === label)));
