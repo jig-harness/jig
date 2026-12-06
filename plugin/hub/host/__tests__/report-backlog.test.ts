@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +18,7 @@ import {
   REPORT_BYTES,
 } from "../../core/host-wire.ts";
 import { type ReportPage, reportHostTick } from "../report.ts";
+import { outboxBytes } from "../report-bound.ts";
 import { BACKLOG_AGE_MS, hubReportCheck } from "../report-health.ts";
 
 const roots: string[] = [];
@@ -86,6 +87,23 @@ function keys(path: string, sql: string): string[] {
   const db = outbox(path);
   try {
     return (db.query(sql).all() as { key: string }[]).map(({ key }) => key);
+  } finally {
+    db.close();
+  }
+}
+
+/** The repositories the SQL names, in its order, bound to `params`. */
+function repositories(
+  path: string,
+  sql: string,
+  ...params: string[]
+): string[] {
+  const db = outbox(path);
+  try {
+    return db
+      .query<{ repository: string }, string[]>(sql)
+      .all(...params)
+      .map(({ repository }) => repository);
   } finally {
     db.close();
   }
@@ -348,7 +366,396 @@ test("a receipt oversized for a page is reported once even when the hub defers",
   receipt(path, currentMs() - 60_000, "x".repeat(REPORT_BYTES + 1000));
   const first = await reportHostTick(path, hello, async () => null);
   expect(first.ok ? null : first.failure.code).toBe("oversized-report-record");
-  // The rejected file is not read and rejected again on later ticks.
-  const second = await reportHostTick(path, hello, async () => null);
+  // The rejected file is not read and rejected again on later ticks of a hub
+  // that still knows this incarnation; one that lost its state reads it
+  // again and rejects it once more.
+  const second = await reportHostTick(
+    path,
+    { ...hello, knownIncarnation: true },
+    async () => null,
+  );
   expect(second.ok).toBe(true);
+});
+
+test("the outbox is kept under its byte bound by dropping the oldest receipts, keeping current-state records and counting the drop", async () => {
+  const path = root();
+  const now = currentMs();
+  outcome(path, "old-outcome", now - 2 * DAY_MS);
+  outcome(path, "new-outcome", now - 60_000);
+  const padding = "x".repeat(256 * 1024);
+  const runs: string[] = [];
+  for (let index = 0; index < 8; index++)
+    runs.push(receipt(path, now - (index + 1) * 60 * 60_000, padding));
+  // Room for the outcomes and about three receipts.
+  const limit = Math.round(3.5 * padding.length);
+  let counts: HubReportCounts | undefined;
+  await reportHostTick(
+    path,
+    hello,
+    async () => null,
+    (c) => {
+      counts = c;
+    },
+    { outboxBytes: limit, reportedBy: runs[0] },
+  );
+  const db = outbox(path);
+  try {
+    // Live pages, which a dropped body frees to within a page or so.
+    expect(outboxBytes(db)).toBeLessThanOrEqual(limit + 16 * 1024);
+  } finally {
+    db.close();
+  }
+  const outcomes = keys(
+    path,
+    "SELECT key FROM report_records WHERE kind = 'outcome' ORDER BY key",
+  );
+  expect(outcomes).toEqual(["new-outcome", "old-outcome"]);
+  const receipts = keys(
+    path,
+    "SELECT key FROM report_receipts UNION ALL SELECT key FROM report_records WHERE kind = 'receipt'",
+  );
+  // The newest receipts are kept, the oldest dropped.
+  expect(receipts.length).toBeGreaterThan(0);
+  expect(receipts.length).toBeLessThan(runs.length);
+  expect(new Set(receipts)).toEqual(new Set(runs.slice(0, receipts.length)));
+  const dropped = runs.length - receipts.length;
+  expect(counts?.dropped?.records).toBe(dropped);
+  expect(counts?.dropped?.bytes).toBeGreaterThan(dropped * padding.length);
+  expect(counts?.waiting).toBe(2 + receipts.length);
+
+  // A dropped receipt's file is not staged again on the next tick of a hub
+  // that still knows this incarnation; one that lost its state reads it
+  // again.
+  let later: HubReportCounts | undefined;
+  await reportHostTick(
+    path,
+    { ...hello, knownIncarnation: true },
+    async () => null,
+    (c) => {
+      later = c;
+    },
+    { outboxBytes: limit },
+  );
+  expect(later?.staged.records).toBe(0);
+  expect(later?.dropped).toEqual({ records: 0, bytes: 0 });
+});
+
+test("acknowledged receipts are dropped for the byte bound before any waiting record, and not counted as a loss", async () => {
+  const path = root();
+  const now = currentMs();
+  const padding = "x".repeat(256 * 1024);
+  const sent = receipt(path, now - 2 * 60 * 60_000, padding);
+  const pages: ReportPage[] = [];
+  await reportHostTick(path, hello, acknowledgeAll(pages));
+  const acknowledgement = pages.at(-1)?.records.at(-1)?.revision ?? 0;
+  const waiting = receipt(path, now - 60 * 60_000, padding);
+  let counts: HubReportCounts | undefined;
+  await reportHostTick(
+    path,
+    { ...hello, knownIncarnation: true, acknowledgement },
+    async () => null,
+    (c) => {
+      counts = c;
+    },
+    { outboxBytes: Math.round(1.5 * padding.length) },
+  );
+  const kept = keys(
+    path,
+    "SELECT key FROM report_receipts UNION ALL SELECT key FROM report_records WHERE kind = 'receipt'",
+  );
+  expect(kept).toEqual([waiting]);
+  expect(kept).not.toContain(sent);
+  expect(counts?.dropped).toEqual({ records: 0, bytes: 0 });
+});
+
+test("a hub that lost its state replays receipts dropped for the byte bound", async () => {
+  const path = root();
+  const now = currentMs();
+  const padding = "x".repeat(256 * 1024);
+  const runs: string[] = [];
+  for (let index = 0; index < 4; index++)
+    runs.push(receipt(path, now - (index + 1) * 60_000, padding));
+  // Room for about one receipt: the bound drops the oldest three.
+  const tight = Math.round(1.5 * padding.length);
+  const pages: ReportPage[] = [];
+  await reportHostTick(path, hello, acknowledgeAll(pages), undefined, {
+    outboxBytes: tight,
+  });
+  const kept = keys(
+    path,
+    "SELECT key FROM report_receipts UNION ALL SELECT key FROM report_records WHERE kind = 'receipt'",
+  );
+  expect(kept.length).toBeGreaterThan(0);
+  expect(kept.length).toBeLessThan(runs.length);
+  const dropped = runs.filter((run) => !kept.includes(run));
+  expect(dropped.length).toBeGreaterThan(0);
+
+  // The hub loses its state: the receipts dropped for the bound are read
+  // from their files again, and with room for them they stay.
+  let counts: HubReportCounts | undefined;
+  const replay: ReportPage[] = [];
+  await reportHostTick(path, hello, acknowledgeAll(replay), (c) => {
+    counts = c;
+  });
+  expect(counts?.staged.records).toBe(dropped.length);
+  expect(replay.flatMap((page) => page.records.map((r) => r.key))).toEqual(
+    expect.arrayContaining(dropped),
+  );
+  const after = keys(
+    path,
+    "SELECT key FROM report_receipts UNION ALL SELECT key FROM report_records WHERE kind = 'receipt'",
+  );
+  expect(new Set(after)).toEqual(new Set(runs));
+  expect(
+    keys(path, "SELECT repository AS key FROM report_rejected_receipt_repos"),
+  ).toEqual([]);
+});
+
+test("a receipt whose one repository's row the bound dropped keeps the other's amendment and replays the dropped row on reset", async () => {
+  const path = root();
+  const now = currentMs();
+  const SECOND = "example/second";
+  const both = { ...hello, repositories: [REPO, SECOND] };
+  const known = { ...both, knownIncarnation: true };
+  const at = now - 60_000;
+  const runId = newRunId(Temporal.Instant.fromEpochMilliseconds(at));
+  const big = "x".repeat(512 * 1024);
+  const write = (second: string) =>
+    writeReceipt(
+      {
+        version: 1,
+        runId,
+        startedAt: isoFromMs(at),
+        finishedAt: isoFromMs(at),
+        completed: true,
+        apply: true,
+        exitStatus: 0,
+        repos: [
+          { ...emptyReport(REPO, big), slug: REPO },
+          { ...emptyReport(SECOND, second), slug: SECOND },
+        ],
+      },
+      path,
+    );
+  // A numbered outcome keeps the drain from numbering the waiting receipt,
+  // so the bound meets both of its rows waiting.
+  outcome(path, "kept");
+  write("second");
+  await reportHostTick(path, both, async () => null);
+  const live = outbox(path);
+  let bytes: number;
+  try {
+    bytes = outboxBytes(live);
+  } finally {
+    live.close();
+  }
+  // The bound drops the first repository's row alone.
+  let counts: HubReportCounts | undefined;
+  await reportHostTick(
+    path,
+    known,
+    async () => null,
+    (c) => {
+      counts = c;
+    },
+    { outboxBytes: bytes - 256 * 1024 },
+  );
+  expect(counts?.dropped?.records).toBe(1);
+  expect(
+    repositories(
+      path,
+      "SELECT repository FROM report_rejected_receipt_repos WHERE key = ? ORDER BY repository",
+      runId,
+    ),
+  ).toEqual([REPO]);
+  expect(
+    repositories(
+      path,
+      "SELECT repository FROM report_receipts WHERE key = ? ORDER BY repository",
+      runId,
+    ),
+  ).toEqual([SECOND]);
+  // An amendment reaches the surviving row alone: the rejection is per
+  // repository, so the file is read and only the second repository's row is
+  // staged again with its changed body.
+  write("amended");
+  await reportHostTick(
+    path,
+    known,
+    async () => null,
+    (c) => {
+      counts = c;
+    },
+  );
+  expect(counts?.staged.records).toBe(1);
+  expect(
+    repositories(
+      path,
+      "SELECT repository FROM report_rejected_receipt_repos WHERE key = ? ORDER BY repository",
+      runId,
+    ),
+  ).toEqual([REPO]);
+  const amended = outbox(path);
+  try {
+    expect(
+      amended
+        .query<{ body: string }, [string, string]>(
+          "SELECT body FROM report_receipts WHERE repository = ? AND key = ?",
+        )
+        .get(SECOND, runId)?.body,
+    ).toContain("amended");
+  } finally {
+    amended.close();
+  }
+  // The hub loses its state: the marked run's staged rows go with its
+  // markers, so the file reads as new and every repository's row is
+  // replayed, the dropped one from its file.
+  const replay: ReportPage[] = [];
+  await reportHostTick(path, both, acknowledgeAll(replay));
+  expect(
+    replay
+      .flatMap((page) => page.records)
+      .filter((record) => record.kind === "receipt" && record.key === runId)
+      .map((record) => record.repository),
+  ).toEqual([REPO, SECOND]);
+  expect(
+    repositories(
+      path,
+      "SELECT repository FROM report_rejected_receipt_repos WHERE key = ?",
+      runId,
+    ),
+  ).toEqual([]);
+  expect(
+    repositories(
+      path,
+      "SELECT repository FROM report_records WHERE kind = 'receipt' AND key = ? ORDER BY repository",
+      runId,
+    ),
+  ).toEqual([REPO, SECOND]);
+});
+
+test("a loss no receipt recorded reaches a later receipt, and clears only against a written one", async () => {
+  const path = root();
+  const now = currentMs();
+  const padding = "x".repeat(256 * 1024);
+  receipt(path, now - 120_000, padding);
+  receipt(path, now - 60_000, padding);
+  // The drain fails after the bound already dropped a receipt, so no receipt
+  // records the loss this tick.
+  const failed = await reportHostTick(
+    path,
+    hello,
+    async () => {
+      throw new Error("the hub call failed");
+    },
+    undefined,
+    { outboxBytes: Math.round(1.5 * padding.length) },
+  );
+  expect(failed.ok).toBe(false);
+  const known = { ...hello, knownIncarnation: true };
+  // The next tick hands the loss to its receipt and names its run, but the
+  // tick stops before that receipt file is written: the loss stays pending
+  // and the tick after reports it again.
+  const unwritten = newRunId(Temporal.Now.instant());
+  let counts: HubReportCounts | undefined;
+  await reportHostTick(
+    path,
+    known,
+    async () => null,
+    (c) => {
+      counts = c;
+    },
+    { reportedBy: unwritten },
+  );
+  expect(counts?.dropped?.records).toBe(1);
+  expect(counts?.dropped?.bytes).toBeGreaterThan(0);
+  await reportHostTick(
+    path,
+    known,
+    async () => null,
+    (c) => {
+      counts = c;
+    },
+  );
+  expect(counts?.dropped?.records).toBe(1);
+  // A tick whose receipt file is written clears the accounting: the next
+  // report settles against that file and reports no loss again.
+  const written = receipt(path, now - 30_000);
+  await reportHostTick(
+    path,
+    known,
+    async () => null,
+    (c) => {
+      counts = c;
+    },
+    { reportedBy: written },
+  );
+  expect(counts?.dropped?.records).toBe(1);
+  let later: HubReportCounts | undefined;
+  await reportHostTick(
+    path,
+    known,
+    async () => null,
+    (c) => {
+      later = c;
+    },
+  );
+  expect(later?.dropped).toEqual({ records: 0, bytes: 0 });
+});
+
+test("a bound the receipts cannot reach is carried on the receipt", async () => {
+  const path = root();
+  outcome(path, "kept");
+  const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    let counts: HubReportCounts | undefined;
+    await reportHostTick(
+      path,
+      hello,
+      async () => null,
+      (c) => {
+        counts = c;
+      },
+      { outboxBytes: 4 * 1024 },
+    );
+    expect(counts?.overbound).toBeGreaterThan(0);
+    expect(counts?.dropped).toEqual({ records: 0, bytes: 0 });
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /above its byte bound with no receipts left to drop/,
+      ),
+    );
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("a drain the caller defers is marked deferred while records wait; a failed one is not", async () => {
+  const path = root();
+  outcome(path, "one");
+  let counts: HubReportCounts | undefined;
+  await reportHostTick(
+    path,
+    hello,
+    async () => "deferred",
+    (c) => {
+      counts = c;
+    },
+  );
+  expect(counts?.deferred).toBe(true);
+  expect(counts?.waiting).toBe(1);
+  await reportHostTick(
+    path,
+    hello,
+    async () => null,
+    (c) => {
+      counts = c;
+    },
+  );
+  expect(counts?.deferred).toBeUndefined();
+  await reportHostTick(path, hello, acknowledgeAll([]), (c) => {
+    counts = c;
+  });
+  expect(counts?.deferred).toBeUndefined();
+  expect(counts?.waiting).toBe(0);
 });

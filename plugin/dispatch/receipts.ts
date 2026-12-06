@@ -88,11 +88,21 @@ export interface HubReportCounts {
   acknowledged: ReportVolume;
   /** Receipts dropped unsent because the hub would no longer keep them. */
   expired: number;
+  /** Receipts dropped unsent to keep the outbox under its byte bound (`hub/host/report-bound.ts`); absent from a receipt written before the bound. */
+  dropped?: ReportVolume;
+  /**
+   * Live bytes still above the outbox's byte bound after every eligible
+   * receipt was dropped: current-state records and database overhead alone
+   * exceed it. Absent when the bound was met.
+   */
+  overbound?: number;
   /** The newest revision staged and the hub's acknowledgement, after the tick. */
   revision: number;
   acknowledgement: number;
   /** Records still waiting for the hub, receipts not yet numbered included. */
   waiting: number;
+  /** The drain stopped with records waiting because the tick's send window, the hub's busy answers or the tick's page cap ran out; the next tick sends on. */
+  deferred?: true;
 }
 
 export interface TickReceipt {
@@ -134,6 +144,8 @@ export interface TickReceipt {
   hub?: { since: string; code: string };
   /** How the host's report queue to the hub moved in this tick (`hub/host/report.ts`). */
   hubReport?: HubReportCounts;
+  /** Why the tick's hub report failed, in staging or in sending; it leaves `hub` and the next ticks' hub reads alone, which only a failed hello or read sets. */
+  hubReportFailure?: { code: string; reason: string };
   /** The outside systems that did not answer in this tick, so no further request went to them in it; the next tick probes each once before it reads on. */
   unanswered?: { system: string; class: string; reason: string }[];
   /** The trackers this tick had no credential for, each named once: it sent such a tracker nothing after its first call, and exits with the `unauthorized` class's status (`lib/no-credential.ts`). */
@@ -267,6 +279,17 @@ export function receiptPaths(root = stateRoot()): string[] {
         .sort()
         .map((name) => join(receiptsRoot(root), day, name)),
     );
+}
+
+/**
+ * The path the receipt of `runId` is written to, or `null` when the run id
+ * names no receipt file: a receipt is written under its run's date with the
+ * run id as its name (`writeReceipt`).
+ */
+export function receiptPathOf(root: string, runId: string): string | null {
+  return RUN_ID.test(runId)
+    ? join(receiptsRoot(root), runId.slice(0, 10), `${runId}.json`)
+    : null;
 }
 
 /** Whether a repository entry's `followupSince` is absent or a parseable time. */
