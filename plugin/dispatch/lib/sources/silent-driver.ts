@@ -1,14 +1,26 @@
 /**
- * What this host shows of a silent ledger's driver: whether its run ended,
+ * What this host shows of a running ledger's driver: whether its run ended,
  * so the plan may take the drive over although no launch record of this
  * machine and no launch claim of another host's started it. Only the host
  * the driver ran on can tell, so a ledger whose clone names another host,
  * or names no run, stays a person's. On this host the answer is drive-pr's
  * own (`driver-presence.ts`), read-only, from the clone the ledger names:
- * the run is gone only on the evidence that drive-pr's recovery accepts, and
- * a run it cannot show ended is never taken for one.
+ * the run is gone only on the evidence drive-pr accepts, and a run it
+ * cannot show ended is never taken for one. A live driver holding the
+ * pull request's lock for the run the ledger names, read from the drive
+ * database without a subprocess, is present without asking.
+ *
+ * A ledger whose heartbeat is still inside the lease window is read too: a
+ * driver that died moments after it wrote its ledger is silent all the same
+ * once this host shows its run ended (`withPresence`).
  */
 import { resolve } from "node:path";
+import {
+  type HostDriver,
+  liveHostDrivers,
+} from "../../../skills/drive-pr/scripts/lib/driver/host-drivers.ts";
+import type { Outcome } from "../../../shared/outcome.ts";
+import type { Classified } from "./ledgers.ts";
 import {
   helperTimeoutSeconds,
   run,
@@ -30,10 +42,14 @@ const PRESENCE = resolve(
   "../../../skills/drive-pr/scripts/driver-presence.ts",
 );
 
-/** What this host shows of the driver PR `pr`'s silent ledger names. */
+/** The host's live drivers, or why they could not be read. */
+type LiveDrivers = () => Outcome<readonly HostDriver[], "unreadable">;
+
+/** What this host shows of the driver PR `pr`'s running ledger names; `drivers` reads the host's live drivers. */
 export async function driverPresence(
   pr: number,
   ledger: Ledger,
+  drivers: LiveDrivers = liveHostDrivers,
 ): Promise<DriverPresence> {
   const { clone, started } = ledger.driver;
   const at = clone.lastIndexOf("@");
@@ -48,6 +64,17 @@ export async function driverPresence(
       gone: false,
       why: "its ledger names no run of its driver for this host to look for",
     };
+  const live = drivers();
+  const holder = live.ok
+    ? live.value.find(
+        (d) => d.clone === key && d.pr === pr && d.since === started,
+      )
+    : undefined;
+  if (holder !== undefined)
+    return {
+      gone: false,
+      why: `its driver (pid ${holder.pid}) still holds the pull request's lock`,
+    };
   const result = await run(tsArgv(PRESENCE, [String(pr), key, started]), {
     stderr: "pipe",
     timeoutSec: helperTimeoutSeconds(),
@@ -59,6 +86,19 @@ export async function driverPresence(
       why: `this host could not show whether its driver's run ended (driver-presence.ts ${said.unread})`,
     };
   return { gone: said.verdict === "gone", why: said.why };
+}
+
+/** A running ledger's class beside what this host shows of its driver: a `driven` one whose driver this host shows gone is `silent` all the same. */
+export function withPresence(
+  classified: Classified,
+  presence: DriverPresence | null,
+): Classified {
+  if (classified.class !== "driven" || presence?.gone !== true)
+    return classified;
+  return {
+    class: "silent",
+    why: `${classified.why}, but this host shows its driver's run ended`,
+  };
 }
 
 /** The helper's verdict, or what it did instead of printing one. */

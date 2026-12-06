@@ -8,13 +8,25 @@
  * released witness whose driver pid no longer runs, or the acquisition's
  * persisted observations showing the driver and every observed or
  * registered pass gone (`driver-observation.ts`). A driver whose lock claim
- * still reads alive is `present`; anything else is `unknown`.
+ * still reads alive is `present`. A run whose pull-request lock its driver
+ * still holds is also `gone` once that holder is proved dead on this host
+ * (`holderGone`: same host and boot, judged by its recorded identity) and a
+ * complete listing of this user's processes shows none working in the run's
+ * tree, where every pass of the drive works. Anything else is `unknown`.
  *
  * The caller opens the database read-only (`READ_ONLY_ENV`), so a read never
  * migrates another clone's rows or reads its state directory in.
  */
+import { cwdHolders, type ProbeRun } from "../../../../shared/process-cwd.ts";
+import { localRunner } from "../../../../shared/orca-workspace/runner.ts";
 import { observedDriverGone } from "./driver-observation.ts";
-import { claimAlive, inspectLock, prLockName } from "./driver/locks.ts";
+import {
+  type Claim,
+  claimAlive,
+  holderGone,
+  inspectLock,
+  prLockName,
+} from "./driver/locks.ts";
 import { type DriverRecord, readDriverRecord } from "./ledger-stop.ts";
 import { pidAlive } from "./proc.ts";
 import { driveDbReadiness } from "./state/db.ts";
@@ -42,10 +54,21 @@ export function recordedRun(argv: readonly string[]): RecordedRun | null {
     : null;
 }
 
-/** What this host shows of the driver run `run` names, from the state directory of its clone under this machine's root unless `stateDir` names another. */
+/** How long the listing of this user's processes' working directories may take. */
+const LISTING_TIMEOUT_MS = 30_000;
+
+/** The listing of this user's processes' working directories, run on this host. */
+const localListing: ProbeRun = (argv, cwd) =>
+  localRunner(argv, {
+    timeoutMs: LISTING_TIMEOUT_MS,
+    ...(cwd === undefined ? {} : { cwd }),
+  });
+
+/** What this host shows of the driver run `run` names, from the state directory of its clone under this machine's root unless `stateDir` names another; `listing` reads which processes work in its tree. */
 export async function driverPresence(
   run: RecordedRun,
   stateDir = stateDirOfClone(run.clone),
+  listing: ProbeRun = localListing,
 ): Promise<Presence> {
   const unread = unreadDatabase(stateDir);
   if (unread !== null) return { verdict: "unknown", why: unread };
@@ -61,7 +84,7 @@ export async function driverPresence(
       verdict: "gone",
       why: `its driver (pid ${record.pid}) and every pass it observed or registered are gone`,
     };
-  return heldPresence(stateDir, run, record);
+  return heldPresence(stateDir, run, record, listing);
 }
 
 /** Why this host's drive database cannot be read without writing; `null` when it can. */
@@ -86,22 +109,46 @@ function releasedPresence(record: DriverRecord): Presence {
       };
 }
 
-/** A driver whose run no observation shows ended: present while its lock claim reads alive, else unknown. */
+/** A driver whose run no observation shows ended: present while its lock claim reads alive, gone once its holder is proved dead with no process in its tree, else unknown. */
 function heldPresence(
   stateDir: string,
   run: RecordedRun,
   record: DriverRecord,
+  listing: ProbeRun,
 ): Presence {
   const claim = inspectLock(stateDir, prLockName(run.pr));
-  const alive =
-    claim !== null && claim.diag?.started === run.started && claimAlive(claim);
-  return alive
-    ? {
-        verdict: "present",
-        why: `its driver (pid ${claim.pid}) still holds the pull request's lock`,
-      }
-    : {
-        verdict: "unknown",
-        why: `its driver (pid ${record.pid}) left no complete observation of its passes that shows them gone`,
-      };
+  const held = claim !== null && claim.diag?.started === run.started;
+  if (held && claimAlive(claim))
+    return {
+      verdict: "present",
+      why: `its driver (pid ${claim.pid}) still holds the pull request's lock`,
+    };
+  const unobserved = `its driver (pid ${record.pid}) left no complete observation of its passes that shows them gone`;
+  if (!held || !holderGone(claim))
+    return { verdict: "unknown", why: unobserved };
+  return deadHolderPresence(claim, record, listing);
+}
+
+/** A lock holder proved dead on this host: gone once no process works in the run's tree, else unknown with why. */
+function deadHolderPresence(
+  claim: Claim,
+  record: DriverRecord,
+  listing: ProbeRun,
+): Presence {
+  const dead = `its driver's lock holder (pid ${claim.pid}) is gone on this host, judged by its recorded identity`;
+  const answer = cwdHolders(listing, record.worktree);
+  if ("unknown" in answer)
+    return {
+      verdict: "unknown",
+      why: `${dead}, but whether a pass still works in its tree ${record.worktree} cannot be told: ${answer.unknown}`,
+    };
+  if (answer.pids.length > 0)
+    return {
+      verdict: "unknown",
+      why: `${dead}, but process ${answer.pids.join(", ")} works in its tree ${record.worktree}`,
+    };
+  return {
+    verdict: "gone",
+    why: `${dead}, and no process works in its tree ${record.worktree}`,
+  };
 }

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { driverPresence, recordedRun } from "../scripts/lib/driver-presence.ts";
 import { writeDriverRecord } from "../scripts/lib/ledger-stop.ts";
 import { putLock } from "./state-rows.ts";
+import type { ProbeRun } from "../../../shared/process-cwd.ts";
 
 const STARTED = "2026-11-07T12:00:00.000Z";
 const CLONE = "0123456789abcdef";
@@ -29,6 +30,18 @@ function stateDir(): string {
   mkdirSync(dir, { recursive: true });
   return dir;
 }
+
+/** A process listing whose only process works in `cwd`, as the cwd probe prints it. */
+const listing =
+  (cwd: string): ProbeRun =>
+  () => ({ status: 0, stdout: `/proc/4242\t${cwd}\n`, stderr: "" });
+
+/** A process listing that failed. */
+const unreadListing: ProbeRun = () => ({
+  status: -1,
+  stdout: "",
+  stderr: "killed",
+});
 
 /** A pid no process holds any more. */
 async function deadPid(): Promise<number> {
@@ -110,5 +123,82 @@ describe("driverPresence", () => {
       verdict: "present",
       why: expect.stringContaining("still holds the pull request's lock"),
     });
+  });
+
+  it("reads a driver whose held lock this host proves dead, with no process in its tree, as gone", async () => {
+    const dir = stateDir();
+    const pid = await deadPid();
+    writeDriverRecord(dir, "7", {
+      worktree: dir,
+      started: STARTED,
+      pid,
+      host: hostname(),
+    });
+    putLock(dir, "pr-drive-7", {
+      pid,
+      diag: { pr: "7", worktree: dir, log: "", started: STARTED },
+    });
+    expect(await driverPresence(RUN, dir, listing("/"))).toMatchObject({
+      verdict: "gone",
+      why: expect.stringContaining(
+        `lock holder (pid ${pid}) is gone on this host`,
+      ),
+    });
+  });
+
+  it("keeps a dead holder's run unknown while a process works in its tree or the listing does not read", async () => {
+    const dir = stateDir();
+    const pid = await deadPid();
+    writeDriverRecord(dir, "7", {
+      worktree: dir,
+      started: STARTED,
+      pid,
+      host: hostname(),
+    });
+    putLock(dir, "pr-drive-7", {
+      pid,
+      diag: { pr: "7", worktree: dir, log: "", started: STARTED },
+    });
+    expect(await driverPresence(RUN, dir, listing(`${dir}/sub`))).toMatchObject(
+      {
+        verdict: "unknown",
+        why: expect.stringContaining("process 4242 works in its tree"),
+      },
+    );
+    expect(await driverPresence(RUN, dir, unreadListing)).toMatchObject({
+      verdict: "unknown",
+      why: expect.stringContaining("the process listing failed"),
+    });
+  });
+
+  it("never reads a lock of another run, or one held on another host, as its driver gone", async () => {
+    const dir = stateDir();
+    const pid = await deadPid();
+    writeDriverRecord(dir, "7", {
+      worktree: dir,
+      started: STARTED,
+      pid,
+      host: hostname(),
+    });
+    putLock(dir, "pr-drive-7", {
+      pid,
+      diag: {
+        pr: "7",
+        worktree: dir,
+        log: "",
+        started: "2026-11-07T13:00:00.000Z",
+      },
+    });
+    expect((await driverPresence(RUN, dir, listing("/"))).verdict).toBe(
+      "unknown",
+    );
+    putLock(dir, "pr-drive-7", {
+      pid,
+      host: "elsewhere",
+      diag: { pr: "7", worktree: dir, log: "", started: STARTED },
+    });
+    expect((await driverPresence(RUN, dir, listing("/"))).verdict).not.toBe(
+      "gone",
+    );
   });
 });
