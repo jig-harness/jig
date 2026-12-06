@@ -1,6 +1,5 @@
 /** The probe a working-directory scan runs on this host (`shared/process-cwd.ts`). */
 import type { AsyncProbeRun } from "../../../shared/process-cwd.ts";
-import { run } from "../../../shared/proc.ts";
 
 /**
  * The probe the cwd scan runs on this host, without blocking the event loop
@@ -9,6 +8,10 @@ import { run } from "../../../shared/proc.ts";
  */
 export function localProbe(timeoutSec: number): AsyncProbeRun {
   return async (argv, cwd, limitSec) => {
+    // Loading the process runner installs its process-wide cleanup handlers.
+    // The dashboard imports the outcome log merely to read it, so defer that
+    // runner until this host actually starts a probe.
+    const { run } = await import("../../../shared/proc.ts");
     const result = await run(argv, {
       timeoutSec: Math.min(timeoutSec, limitSec ?? timeoutSec),
       env: { ...process.env, LC_ALL: "C", LANGUAGE: "" },

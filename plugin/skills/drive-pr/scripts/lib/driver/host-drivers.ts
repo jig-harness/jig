@@ -18,7 +18,8 @@
  * (as a driver's own environment does) is read as the root above it.
  */
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { homedir } from "node:os";
 import {
   attempt,
   failed,
@@ -31,8 +32,8 @@ import { heartbeatStaleMs, samePidNamespace } from "../claim.ts";
 import type { HarnessName } from "../../../../../shared/agent-harness/index.ts";
 import { DB_FILE, dbPathFor, MIGRATIONS } from "../state/db.ts";
 import type { LockRow } from "../state/lock.ts";
-import { stateRoot } from "../state/store.ts";
-import { type Claim, claimAlive, claimOf, holderGone } from "./locks.ts";
+import { type ClaimDiag, claimLive, parseDiagText } from "./../claim.ts";
+import { isAliveSync } from "../../../../../shared/liveness.ts";
 
 /** A live driver of one pull request, as its lock records it. */
 export interface HostDriver {
@@ -53,6 +54,14 @@ export interface HostDriver {
 
 /** A pull request's lock name: `pr-drive-` and the number's digits. */
 const PR_LOCK = /^pr-drive-([0-9]+)$/;
+
+/** Read-only listing root, kept free of the state writer's cleanup hooks. */
+function stateRoot(): string {
+  const override = process.env.DRIVE_PR_STATE_DIR;
+  if (override !== undefined && override !== "" && isAbsolute(override))
+    return resolve(override);
+  return join(homedir(), ".local", "state", "jig", "drive-pr");
+}
 
 /** The directory holding the database: an inherited clone's directory stands for the root above it. */
 function databaseRoot(root: string): string {
@@ -146,6 +155,44 @@ function driverOf(
       vendor: diag?.account.vendor ?? null,
     },
   ];
+}
+
+type Claim = {
+  pid: number;
+  host: string;
+  hostId: string;
+  bootId: string;
+  start: string;
+  platform: string;
+  diag: ClaimDiag | null;
+  renewedAt: string;
+};
+
+/** Read-only lock projection: this module must not load lock cleanup hooks. */
+function claimOf(row: LockRow): Claim {
+  return {
+    pid: row.pid,
+    host: row.host,
+    hostId: row.host_id,
+    bootId: row.boot_id,
+    start: row.start,
+    platform: row.platform,
+    diag: row.detail === null ? null : parseDiagText(row.detail),
+    renewedAt: row.renewed_at,
+  };
+}
+
+function claimAlive(claim: Claim): boolean {
+  const verdict = isAliveSync(claim);
+  if (verdict.ok && verdict.value.state === "dead") return false;
+  const age = currentMs() - parseMs(claim.renewedAt);
+  return claimLive({ ...claim, ageMs: Number.isFinite(age) ? age : null });
+}
+
+function holderGone(claim: Claim): boolean {
+  if (!samePidNamespace(claim)) return false;
+  const verdict = isAliveSync(claim);
+  return verdict.ok && verdict.value.state === "dead";
 }
 
 /** Whether this listing mode retains a lock holder. */
