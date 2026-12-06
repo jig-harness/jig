@@ -118,7 +118,11 @@ function linkEnvironment(dir: string, entry: string): "pass" | "free" | null {
  * A token-free environment alone does not exclude a pass descendant that
  * stripped the token (`env -u`): that one stays in the pass's process group
  * and cgroup. The proof therefore needs both of the pass's identities known
- * and the parent in neither.
+ * and the parent in neither. A descendant that also leaves the pass's
+ * session and cgroup after stripping the token is not excluded; it is as
+ * invisible to the scan's token test when readable, so that case needs a
+ * different identification of the pass (a cgroup of its own), not another
+ * condition here.
  */
 function outsideGroupAndCgroup(dir: string, pass: PassEvidence): boolean {
   if (pass.pgid === undefined || pass.cgroup === undefined) return false;
