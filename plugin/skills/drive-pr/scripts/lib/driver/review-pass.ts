@@ -117,7 +117,8 @@ export async function runReviewPassPhase(
   );
   if (typeof dispatchReviewPassResult !== "object")
     return dispatchReviewPassResult;
-  const { passRes, passHandle, passStartTicks } = dispatchReviewPassResult;
+  const { passRes, passHandle, passStartTicks, ancestors } =
+    dispatchReviewPassResult;
   const stateDir = await resolveStateDir();
   const finish = readPassFinish(
     stateDir,
@@ -136,6 +137,7 @@ export async function runReviewPassPhase(
           baseEnv,
           passHandle?.pid,
           passStartTicks,
+          ancestors,
         )
       : null;
   if (typeof pending === "number") return pending;

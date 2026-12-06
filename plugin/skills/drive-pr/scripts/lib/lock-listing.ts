@@ -2,6 +2,9 @@
 import { currentMs, parseMs } from "../../../../shared/time.ts";
 import { type ClaimDiag, ownParentDriver } from "./claim.ts";
 import type { DoctorRow } from "./doctor.ts";
+import { pendingPassFault } from "./driver/pending-pass-record.ts";
+import { driveDb } from "./state/db.ts";
+import { readLockRow } from "./state/lock.ts";
 import {
   claimAlive,
   holderGone,
@@ -38,6 +41,8 @@ export interface LockRow {
   diag: ClaimDiag | null;
   /** The holder's process is confirmed gone by its recorded identity (`holderGone`); absent with no claim. */
   holderGone?: boolean;
+  /** A stopped driver's retained pass. Its local process token is never listed. */
+  pendingPass?: { reason: string; fault?: string | null };
   /**
    * This claim's owner is the reader's OWN parent driver — see
    * `ownParentDriver`. Carried on the row rather than derived at each print
@@ -111,5 +116,23 @@ export function readLock(
     : null;
   row.state = claimAlive(claim) ? "live" : "stale";
   row.holderGone = holderGone(claim);
+  if (claim.pendingPassReason !== null)
+    row.pendingPass = { reason: claim.pendingPassReason };
   return row;
+}
+
+/** Recheck the same acquisition without changing the locks. */
+export async function recheckPendingPass(
+  row: LockRow,
+): Promise<LockRow["pendingPass"]> {
+  const pending = row.pendingPass;
+  if (pending === undefined) return undefined;
+  const seen = readLockRow(driveDb(row.stateDir), row.name);
+  if (seen === null || seen.token !== row.nonce)
+    return { ...pending, fault: "the driver lock changed; read it again" };
+  const fault =
+    row.holderGone === true
+      ? await pendingPassFault(seen)
+      : "the driver has not been witnessed gone on this host";
+  return { ...pending, fault };
 }

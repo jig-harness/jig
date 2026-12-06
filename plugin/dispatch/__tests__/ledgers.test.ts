@@ -1,6 +1,7 @@
 /** dispatch: each row of the ledger-to-class table, first match wins. */
 import { describe, expect, it } from "bun:test";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
+import { readsBaseHead } from "../lib/sources/ledger-stop-evidence.ts";
 import { classifyLedger } from "../lib/sources/ledgers.ts";
 import { stoppedLedger } from "./fixtures.ts";
 
@@ -94,6 +95,24 @@ describe("classifyLedger", () => {
         mergeable: "MERGEABLE",
       }).why,
     ).not.toContain("conflicts");
+  });
+
+  it("keeps an unanswered liveness scan with a person even when the PR conflicts", () => {
+    const ledger = stoppedLedger(7, DRIVE_EXIT.INDETERMINATE);
+    ledger.driver.probe = {
+      code: DRIVE_EXIT.INDETERMINATE,
+      state: "LIVENESS_READ_FAILED",
+      reason: "pid 123 (fixture-worker): environ read failed (EACCES)",
+      failure: "read",
+    };
+    const forge = { head: "a".repeat(40), mergeable: "CONFLICTING" };
+    expect(classifyLedger(ledger, NOW, WINDOW, undefined, forge)).toMatchObject(
+      {
+        class: "needs-person",
+        why: expect.stringContaining(ledger.driver.probe.reason),
+      },
+    );
+    expect(readsBaseHead(ledger, forge.mergeable)).toBe(false);
   });
 
   it("hands off a diagnosed CI failure and only re-drives a different head", () => {

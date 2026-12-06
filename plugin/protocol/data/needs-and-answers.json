@@ -1287,10 +1287,10 @@
       "unit": null,
       "act": null,
       "class": "drive-recovery",
-      "options": "rearm, hold",
+      "options": "rearm, inspect, hold",
       "option": null,
       "reversible": null,
-      "meaning": "A drive that stopped and handed its pull request to a person."
+      "meaning": "A drive that stopped or a takeover that could not read its holder. An unanswered liveness read offers investigation and hold, with a recovery command for once the read succeeds. Other stops offer rearm and hold."
     },
     {
       "kind": "station-key",
