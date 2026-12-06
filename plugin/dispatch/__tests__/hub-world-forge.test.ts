@@ -24,6 +24,7 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { manualMarker } from "../lib/followup-marker.ts";
+import { STALE_ON_FORGE } from "../lib/hub-forge.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
   assignedIssue,
@@ -39,6 +40,7 @@ import {
 } from "./fixtures.ts";
 import {
   type Copy,
+  type CopyTarget,
   fromCopy,
   heldCopy,
   holdHubCredentials,
@@ -280,6 +282,29 @@ function expectPagedFromHub(
     ),
   ).toEqual([]);
 }
+
+/**
+ * A read answered from `copy`, each of `pulls` confirmed two hours ago and
+ * answered with a `failures` entry saying its refresh did not finish inside
+ * the call, as a hub answers a copy it marked for a background read.
+ */
+const lateRefresh =
+  (pulls: readonly number[]) =>
+  (copy: Copy): ReadAnswer => {
+    for (const pull of pulls) {
+      const stale = copy.get(`pull:${pull}`) as CopyTarget;
+      stale.confirmedAt = currentMs() - 2 * HOUR_MS;
+    }
+    return (targets) => {
+      const answered = fromCopy(copy)(targets) ?? [];
+      const failures = targets.flatMap((target, index) =>
+        pulls.includes(target.pull ?? 0)
+          ? [{ index, code: "unreachable", cause: "refresh-late" }]
+          : [],
+      );
+      return failures.length === 0 ? answered : { targets: answered, failures };
+    };
+  };
 
 /** The reads of open pull requests, the merges' copy-only ones apart. */
 const openPullPages = (hub: ReturnType<typeof signedHub>) =>
@@ -572,6 +597,79 @@ describe("an enrolled tick's forge part", () => {
     expect(calls.some((call) => call.includes("issues/7/comments"))).toBe(
       false,
     );
+  }, 120_000);
+
+  it("reads on its own on the forge an open pull request whose copy is outside its bound, and the others from the copy", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick(lateRefresh([8]));
+    expect(receipt.hub).toBeUndefined();
+    expect(outcome(receipt)).toEqual(direct);
+    expect(calls.filter((call) => call.includes("DispatchOpenPull"))).toEqual([
+      expect.stringContaining("number=8"),
+    ]);
+    expect(making(calls, ["DispatchRepository", "issues/7/comments"])).toEqual(
+      [],
+    );
+    expect(receipt.repos[0]?.hubNotServed).toBeUndefined();
+    const forge = receipt.repos[0]?.records.find(
+      (record) => record.record === "forge" && record.ok,
+    );
+    expect(forge?.detail).toContain("from the hub's copy");
+    expect(forge?.detail).toContain(
+      "1 pull request(s) the copy holds too large or out of date read on their own on the forge",
+    );
+  }, 120_000);
+
+  it("reads the whole forge part on the forge when more open pull requests than it reads on their own are outside their bound, and names why on the receipt", async () => {
+    const { receipt, calls } = await hubTick(
+      lateRefresh(
+        Array.from({ length: STALE_ON_FORGE + 1 }, (_, at) => at + 7),
+      ),
+      fiftyOpen,
+    );
+    expect(receipt.hub).toBeUndefined();
+    expect(making(calls, ["DispatchRepository"])).not.toEqual([]);
+    expect(making(calls, ["DispatchOpenPull"])).toEqual([]);
+    expect(receipt.repos[0]?.hubNotServed).toEqual([
+      {
+        part: "forge",
+        code: "not-held",
+        reason: expect.stringMatching(
+          new RegExp(
+            `^${STALE_ON_FORGE + 1} open pull requests the hub holds no copy of inside their bound, more than ${STALE_ON_FORGE} read on their own; PR #7: its copy was confirmed at \\S+, outside the bound; its refresh did not finish inside the call, so the hub reads it in the background$`,
+          ),
+        ),
+      },
+    ]);
+  }, 120_000);
+
+  it("lists the merges on the forge, and names why on the receipt, when the copy's merge listing is partial and the window starts before it", async () => {
+    const direct = await directOutcome();
+    const { receipt, calls } = await hubTick((copy) => {
+      const facts = copy.get("repo")?.facts as Record<
+        string,
+        { value: unknown; confirmedAt: number }
+      >;
+      const covered = facts.mergesSince as {
+        value: unknown;
+        confirmedAt: number;
+      };
+      covered.value = currentMs() - HOUR_MS;
+      facts.mergesCapped = { ...covered, value: true };
+      return fromCopy(copy);
+    });
+    expect(outcome(receipt)).toEqual(direct);
+    expect(making(calls, ["--state merged"])).toHaveLength(1);
+    expect(making(calls, FORGE_PART)).toEqual([]);
+    expect(receipt.repos[0]?.hubNotServed).toEqual([
+      {
+        part: "merges",
+        code: "not-held",
+        reason: expect.stringMatching(
+          /^the hub's merge listing is partial \(more closed pull requests were updated in its retention than its read holds\) and covers the merges from \S+, after the follow-up window's start \S+$/,
+        ),
+      },
+    ]);
   }, 120_000);
 
   it("plans the same when the hub stops answering after the repository's read, and notes it", async () => {

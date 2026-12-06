@@ -37,9 +37,15 @@
  *
  * Any read the hub does not answer, or answers without a copy inside the
  * bound, or holds only in part or out of date, is made by the direct view
- * instead, for the whole of that part; an answer that does not read is
- * logged as a warning, an expected gap at debug level. A failed read leaves
- * the other repositories' reads in flight and the receipt notes the failure.
+ * instead, for the whole of that part, with one exception: a few open pull
+ * requests the copy holds no copy of inside their bound (at most
+ * `STALE_ON_FORGE`) are read on their own on the forge and the rest from
+ * the copy (`hub-forge.ts`). The repository's report names each part the
+ * hub did not serve and why (`hubNotServed`), the hub's own cause included
+ * where its answer gives one (`HubTick.unheld`); an answer that does not
+ * read is logged as a warning, an expected gap as information. A failed
+ * read leaves the other repositories' reads in flight and the receipt notes
+ * the failure.
  */
 import type { Held } from "./hub-forge-facts.ts";
 import { forgeBranchFile } from "../../shared/clone-file.ts";
@@ -65,6 +71,7 @@ import type { TickReads } from "./tick-reads.ts";
 import {
   FRESHNESS_BOUND_MS,
   type Fact,
+  type ForgeRequest,
   forgeFacts,
   type WorldView,
 } from "./world-view.ts";
@@ -95,6 +102,9 @@ const background = <T>(value: T): Fact<T> => ({
   value,
   freshness: "background",
 });
+
+/** The hub session's reads the view asks: `read`, and `unheld` where the session says why. */
+type HubSession = Pick<HubTick, "read"> & Partial<Pick<HubTick, "unheld">>;
 
 /** One hub request and zero GraphQL points on the host for the repository's facts. */
 async function readRepository(
@@ -146,19 +156,22 @@ async function loginOf(reads: TickReads): Promise<string | null | undefined> {
 }
 
 /**
- * Note why the hub did not serve a repository's forge part: a copy it may
- * lack or hold out of date quietly, an answer that does not read where the
- * host's operator reads.
+ * Note on `report` and in the log why the hub did not serve a repository's
+ * forge part: an answer that does not read as a warning, a copy the hub may
+ * lack or hold out of date as information.
  */
 function notServed(
   repository: string,
   failure: { code: "not-held" | "malformed"; reason: string },
+  report: ForgeRequest["report"],
 ): void {
   const message =
     "the hub's copy did not serve the forge part, so it is read on the forge";
-  if (failure.code === "malformed")
-    log.warn(message, { repository, reason: failure.reason });
-  else log.debug(message, { repository, reason: failure.reason });
+  const { code, reason } = failure;
+  report.hubNotServed ??= [];
+  report.hubNotServed.push({ part: "forge", code, reason });
+  if (code === "malformed") log.warn(message, { repository, reason });
+  else log.info(message, { repository, reason });
 }
 
 /** Where `opened`'s follow-up window starts, when its forge part reads merges (`tick-observe.ts` asks for them under the same condition); null when it reads none. */
@@ -184,7 +197,7 @@ export interface HubViewReads {
  */
 export function hubWorldView(
   direct: WorldView,
-  hub: Pick<HubTick, "read">,
+  hub: HubSession,
   paths: readonly string[],
   slugOf: (path: string) => string | null = (path) =>
     repoOfName(process.env.GH_REPO) ?? originRepo(path),
@@ -342,7 +355,8 @@ export function hubWorldView(
           ? null
           : await hubForgeReads(copies, request, own.reads, login, currentMs());
       if (served === null || !served.ok) {
-        if (served !== null) notServed(request.repo.slug, served.failure);
+        if (served !== null)
+          notServed(request.repo.slug, served.failure, request.report);
         return direct.forge(request);
       }
       return forgeFacts(
@@ -367,7 +381,7 @@ export function hubWorldView(
  * none without one.
  */
 export function hubServed(
-  hub: Pick<HubTick, "read"> | undefined,
+  hub: HubSession | undefined,
   paths: readonly string[] = [],
 ): ((direct: WorldView, own: HubViewReads) => WorldView) | undefined {
   return hub === undefined

@@ -59,7 +59,14 @@ Each copy carries its last authoritative confirmation
 time. A failed refresh includes a `failures` entry with its target index
 and failure code. A target with a refresh already in flight, or whose
 refresh runs out of time, returns its retained copy with an `unreachable`
-entry. A contended store returns a retryable `unavailable` response if
+entry; a host whose read-through allowance for the minute is spent gets a
+`rate-limited` one. Such an entry's `cause` says why the copy is stale:
+`refresh-late` (no time was left to start the refresh, or it ran out of
+time), `refresh-in-flight` (another read of the target holds it) or
+`read-through-budget` (the allowance is spent). A late or unbudgeted pull
+request, GitHub issue or repository is marked to be read in the
+background, without the call's deadline, so the host's next read finds it
+confirmed; the dispatcher names the cause on its receipt. A contended store returns a retryable `unavailable` response if
 the request cannot complete. When a credential's upstream budget stops a refresh,
 that entry carries its `resetAt` in epoch milliseconds, and the answer
 includes the latest reset time across the requested targets.
@@ -74,7 +81,7 @@ answer of `304 Not Modified` costs no request of the primary rate limit):
 
 | Target | Facts | Requests | GraphQL points |
 | --- | --- | --- | --- |
-| Repository | `slug` and `defaultBranch`; `openPulls`; `openIssues`, its open GitHub issues, pull requests left out (null when its open issues and open pull requests together pass 300, since GitHub's issue listing counts both); `recentMerges`, every one merged in the closed-work retention (7 days), from the closed pull requests updated last (null past 300 of those), with `mergesSince`, the retention's start the listing covers, and `recentMergeTimes`, each listed merge's time (both null with it); either listing is null when its listing fails for a reason other than a rate limit or a refused credential, and the rest of the read stands | 1 for the repository, 1 per 100 open pull requests, 1 per 100 open issues and pull requests together (at most 3), 1 per 100 closed pull requests updated within the retention (at most 3) | 0 |
+| Repository | `slug` and `defaultBranch`; `openPulls`; `openIssues`, its open GitHub issues, pull requests left out (null when its open issues and open pull requests together pass 300, since GitHub's issue listing counts both); `recentMerges`, every one merged in the closed-work retention (7 days), from the closed pull requests updated last, with `mergesSince`, the earliest merge time the listing covers (the retention's start), `recentMergeTimes`, each listed merge's time, and `mergesCapped` (all null with it); past 1,000 closed pull requests updated within the retention the listing keeps the first 1,000, `mergesCapped` is true and `mergesSince` is just after the last one's update time, since every pull request merged later was updated later too; either listing is null when its listing fails for a reason other than a rate limit or a refused credential, and the rest of the read stands | 1 for the repository, 1 per 100 open pull requests, 1 per 100 open issues and pull requests together (at most 3), 1 per 100 closed pull requests updated within the retention (at most 10) | 0 |
 | Pull request | Its header (title, state, head, draft, mergeability, null while GitHub computes it, with the head it was computed for, merge and its time, creation and update time, link, author, body, base branch and head, head branch and repository), `labels`, each check run (with its link and suite), status (with its link) and review, each conversation comment (`comment:<id>`: author, the author's association, body, times, link), which carry the drive ledgers and follow-up markers, and its details: each review thread with whether it is resolved, its thread inventory, and the issues it closes (`closing`); `commentsHeld` is false for one with more comments than its 500 facts hold, and then none are kept, not even from a comment's webhook | 1 for the header, 1 per 100 of each of check runs, labels, statuses, reviews and conversation comments; for an active one also 1 per 100 review comments | 1 per 50 review threads for its details, read on every read of an active one, and of another one when the copy holds no thread inventory yet or a REST resource moved; 0 otherwise |
 | GitHub issue | Title, state, body, creation time, `labels` and `assignees`; a transferred one is closed | 1 | 0 |
 
@@ -116,11 +123,16 @@ deadline. A separate four-second window serves the continuation pages a
 deferred answer asks for, so the sequential rounds can take up to about
 eight seconds. It asks for both pull
 request freshness bounds in each page (10 minutes for one whose drive may
-run or be armed, 75 for the rest). The dispatcher reads the forge itself
-for a repository's pull requests when the hub cannot supply each in full
-and current: a pull request the copy has closed, or whose
+run or be armed, 75 for the rest). An open pull request the hub holds no
+copy of inside its bound, such as one whose read-through did not finish
+inside the call, is read on its own on the forge, one GraphQL request, and
+the others come from the copy, as long as there are at most 5 such pull
+requests: past that, one repository query costs less than reading each on
+its own, so the dispatcher reads the repository's whole forge part on the
+forge. It does the same when the hub cannot supply a pull request in full
+and current: a pull request the copy holds in part, has closed, or whose
 mergeability was read for another head than the one it holds, is read on
-the forge too. A pull request's comments are listed on the forge when one
+the forge with the rest. A pull request's comments are listed on the forge when one
 is by a person whose association in the copy is not trusted: the App may
 be told another association than the host is (a member whose membership is
 private reads as a contributor outside the organization), so the copy's
@@ -143,10 +155,16 @@ since the trimming job may have removed it. A merge from before the window
 whose follow-up the host has seen and still owes it lists on the forge.
 A window that starts earlier (the host's first tick after an upgrade
 looks back to the stage's start), a listing the copy does not hold, a
+partial listing (`mergesCapped`) that starts after the window, a
 merge it holds in part, outside its bound or whose read it held at its
 limits, or a merges page that fails or runs out of time sends the merges
 alone to the forge, leaving the open pull requests' copies, their later
-reads and the receipt's hub status alone.
+reads and the receipt's hub status alone. The merges go to the forge all
+together: the forge lists them in one listing whatever it names, so reading
+a few on their own saves little. Each part the hub does not serve is named
+on the repository's tick receipt under `hubNotServed`: the part (`forge`
+or `merges`), the failure's code and why, the `cause` of the hub's
+`failures` entry included.
 Its configuration file it reads in its clone, after
 checking that the clone's remote is the forge's repository and that the
 repository's own `HEAD` still names the default branch, and fetching it.
