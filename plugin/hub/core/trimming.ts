@@ -18,6 +18,7 @@
  */
 import { CLOSED_WORK_MS } from "../../shared/closed-work.ts";
 import { Defect, ok, type Outcome } from "../../shared/outcome.ts";
+import { RECEIPT_RETENTION_MS } from "./host-wire.ts";
 import { type JobFailureCode, runJob } from "./jobs.ts";
 import { trimExpired } from "./operations.ts";
 import { DIRECTORY_PARTITION, parsePartition } from "./partitions.ts";
@@ -43,7 +44,7 @@ export const RETENTION = {
   /** Copies of host records, after their work closed. */
   hostRecordCopies: 30 * DAY_MS,
   /** Tick receipts, since the hub accepted them. */
-  hostTickReceipts: 7 * DAY_MS,
+  hostTickReceipts: RECEIPT_RETENTION_MS,
   /** The cost ledger's hourly totals. */
   costLedger: 35 * DAY_MS,
   /** Structured logs. */

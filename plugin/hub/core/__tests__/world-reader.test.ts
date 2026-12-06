@@ -10,6 +10,7 @@ import type {
 import type { UnitContext } from "../unit.ts";
 import type { HeldTarget } from "../world-operations.ts";
 import { worldReader } from "../world-reader.ts";
+import { MERGE_PAGES } from "../world-repository.ts";
 import { repositoryAnswer } from "./fake-ports.ts";
 
 const linearId = "01234567-89ab-cdef-0123-456789abcdef";
@@ -743,6 +744,7 @@ test("a repository read whose closed or issue listing fails keeps its open pull 
     recentMerges: null,
     mergesSince: null,
     recentMergeTimes: null,
+    mergesCapped: null,
   });
   failing = { path: "/issues?state=open", code: "server-fault" };
   expect(await facts()).toMatchObject({
@@ -755,5 +757,98 @@ test("a repository read whose closed or issue listing fails keeps its open pull 
   expect(await reader.read(context, input)).toMatchObject({
     ok: false,
     failure: { code: "rate-limited" },
+  });
+});
+
+/**
+ * A reader over a repository whose closed pull requests, all merged inside
+ * the retention and updated one a minute apart, fill `pages` pages of 100.
+ * `asked` counts the closed listing's pages it was asked for.
+ */
+function busyRepository(pages: number) {
+  const asked = { pages: 0 };
+  const updatedAt = (index: number) => now - (index + 1) * 60_000;
+  const closed = (page: number) =>
+    Array.from({ length: 100 }, (_, at) => {
+      const index = page * 100 + at;
+      const time = isoFromMs(updatedAt(index));
+      return {
+        ...pull,
+        number: 10_000 - index,
+        state: "closed",
+        merged_at: time,
+        updated_at: time,
+        created_at: time,
+        base: { ref: "main", sha: "b".repeat(40) },
+      };
+    });
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          if (!request.path.includes("/pulls?state=closed"))
+            return (
+              repositoryAnswer(request.path, { open: [pull], issues: [] }) ??
+              ok({ body: [], status: 200, notModified: false })
+            );
+          const page = Number(/[?&]page=(\d+)/u.exec(request.path)?.[1] ?? 0);
+          asked.pages++;
+          return ok({
+            body: closed(page),
+            status: 200,
+            notModified: false,
+            ...(page + 1 < pages
+              ? {
+                  next: `/repos/owner/project/pulls?state=closed&page=${page + 1}`,
+                }
+              : {}),
+          });
+        },
+      },
+    },
+    [],
+  );
+  const read = async () => {
+    const answer = await reader.read(context, {
+      kind: "repo",
+      target: "repo",
+      active: false,
+      partition,
+    });
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return {};
+    return Object.fromEntries(
+      (answer.value.writes[0]?.facts ?? []).map((fact) => [
+        fact.fact,
+        fact.value,
+      ]),
+    );
+  };
+  return { read, asked, updatedAt };
+}
+
+test("a repository read lists the merges of more than 300 closed pull requests updated inside the retention", async () => {
+  const { read, asked } = busyRepository(4);
+  const facts = await read();
+  expect(asked.pages).toBe(4);
+  expect((facts.recentMerges as number[] | null)?.length).toBe(400);
+  expect(Object.keys(facts.recentMergeTimes ?? {})).toHaveLength(400);
+  expect(facts).toMatchObject({
+    mergesSince: now - 7 * 24 * 60 * 60 * 1000,
+    mergesCapped: false,
+  });
+});
+
+test("a repository read past the merge listing's page cap holds the merges it read, covered from just after the last one", async () => {
+  const { read, asked, updatedAt } = busyRepository(MERGE_PAGES + 2);
+  const facts = await read();
+  const listed = MERGE_PAGES * 100;
+  expect(asked.pages).toBe(MERGE_PAGES);
+  expect((facts.recentMerges as number[] | null)?.length).toBe(listed);
+  expect(Object.keys(facts.recentMergeTimes ?? {})).toHaveLength(listed);
+  expect(facts).toMatchObject({
+    mergesSince: updatedAt(listed - 1) + 1,
+    mergesCapped: true,
   });
 });

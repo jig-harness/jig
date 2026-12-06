@@ -21,6 +21,7 @@ import {
 } from "../lib/provider-skills.ts";
 import {
   claimAccountDirectory,
+  claimSessionRemoval,
   materializeProviderPinFiles,
   OWNED_MARKER,
   removeLaunchTranscripts,
@@ -179,6 +180,22 @@ describe("at a tick", () => {
       provider: PROVIDER,
     };
   }
+
+  it("keeps the idle sweep off an account while any launch's removal claim stands, and releases each claim alone", async () => {
+    const root = temp();
+    const dir = join(temp(), "claimed");
+    place(dir, OWN);
+    const record = { provider: PROVIDER, configDir: dir };
+    const first = claimSessionRemoval(record);
+    const second = claimSessionRemoval(record);
+    expect(await sweepProviderTranscripts([account(dir)], root)).toEqual([]);
+    first();
+    expect(await sweepProviderTranscripts([account(dir)], root)).toEqual([]);
+    second();
+    expect(await sweepProviderTranscripts([account(dir)], root)).toEqual([
+      "router",
+    ]);
+  });
 
   it("removes what a crashed launch left on an idle provider account, and nothing while a launch holds it", async () => {
     const root = temp();

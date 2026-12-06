@@ -476,6 +476,7 @@ the file modes are not.
 | Bodies and validators of conditional reads | 24 hours since last use, as the drive's read cache keeps them | A validator older than that rarely matches |
 | World-view facts of closed work | 7 days after the work closed | The dashboard's recent-closed view, and the 7 days every host looks back for merges that want a follow-up, so the copy's listing can cover that look-back |
 | Host tick receipts | 7 days after the hub accepted them | The dashboard's recent receipts and a full week of acceptance measurements |
+| A host's outbox of records waiting for the hub (`hub-report.sqlite` on the host) | Tick receipts 7 days after the tick, the hub's receipt retention; other records 30 days after they were observed | The host's own cutoff is a separate policy from the hub's: the hub keeps a receipt 7 days after it accepts it, so a late receipt would stay longer, but the host does not send a receipt observed more than 7 days ago, and the outbox's size stays bounded by the enrolled repositories times these periods |
 | Copies of host records, correspondence and comment text included | 30 days after their work closed; a retired incarnation's rows 7 days after its host's next incarnation first reports | As long as a dashboard shows closed work |
 | The cost ledger (hourly totals) | 35 days | Five weekly comparisons of the hub's spend ([What it spends](#what-it-spends-and-how-that-is-checked)) |
 | Structured logs | 14 days | Long enough to read back a week's incident |
@@ -487,6 +488,12 @@ acknowledgement so an old receipt replay leaves the row expired. Other
 report bodies expire after 30 days. All report rows from a superseded
 incarnation expire after 7 days if that comes sooner. The world view
 supplies the verified closing time for close-based retention.
+
+On the host, a receipt waits for its replication revision until every
+record numbered before it is acknowledged; the newest receipts are then
+numbered one page at a time, so the line, launches and outcomes reach the
+hub ahead of a receipt backlog. The host gives the space its trimming frees
+back to the disk after each report, in bounded steps.
 
 SQLite reuses pages freed by trimming for later writes. The process
 adapter leaves those pages in the database file so the hourly job can
@@ -701,8 +708,15 @@ hub's identity key ([Reaching the hub](#reaching-the-hub-only-the-webhook-path-i
   hub acknowledges each page as it commits it, so a backlog drains a page
   at a time and a failed page costs only itself; a tick sends at most 10
   pages and leaves the rest for the next tick. A host reports only records
-  whose revision advanced, tens a tick in steady use. The hub never asks a
-  host for anything, since hosts accept no connection
+  whose revision advanced, tens a tick in steady use. When a repository's
+  line exceeds the page limit on its own, a hub that advertises support for
+  split lines receives bounded parts and a final record describing them.
+  The host keeps sending those parts across ticks until the hub acknowledges
+  that record. The hub's storage reader returns the last complete line
+  while the parts arrive, then returns the new line with all its needs. A host logs an
+  unsendable record's repository, kind and encoded size and sends the other
+  records. Older hubs still receive lines that fit in a single report.
+  The hub never asks a host for anything, since hosts accept no connection
   ([ADR-0011](../docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md)),
   so what the source feed needs on demand is replicated here ahead of the
   asking.
@@ -811,11 +825,14 @@ hub serves the copies the hosts reported.
   points for the thread state of the active targets alone, a few points
   each; and a tracker inventory of a few paged requests per served queue,
   which spends the tracker application's own budget every hour whether or
-  not anything changed. The sweep runs in resumable chunks of 50 targets,
-  each a unit with a 30-second deadline, so a chunk fits a serverless
-  platform's per-run limits and a stopped sweep resumes at its next chunk;
-  a sweep must finish within 15 minutes, or its job reads stale. Each
-  change, thread-state transition or deletion the sweep finds that no
+  not anything changed. The sweep rotates between repositories and tracker
+  queues, reading a bounded batch of pull requests or a page of issues on
+  each turn. A rate-limited read can wait for the reset while the sweep
+  continues with other work. Each chunk stops admitting reads before its
+  30-second deadline so it can save progress and release the job lease.
+  A sweep that cannot confirm every target within 15 minutes reports
+  which repositories and queues it left unconfirmed. Each change,
+  thread-state transition or deletion the sweep finds that no
   delivery brought is counted as drift
   ([Observability](#observability)). A tracker whose deliveries the hub
   cannot verify (Jira, until it can) is read by the change probe's small
@@ -1545,7 +1562,15 @@ external monitor for the stopped-host notice.
    status alone. A merge from
    before the window whose follow-up the host has seen and still owes stays
    in view from the host's own list of owed merges, and is read on the
-   forge, since the copy no longer holds it.
+   forge, since the copy no longer holds it. A busy repository's merge
+   listing reads up to 1,000 closed pull requests updated in the
+   retention and past that is kept partial (`mergesCapped`), covering the
+   merges after the last one it read. Up to 5 open pull requests the copy
+   holds no copy of inside their bound (a read-through the hub could not
+   finish inside the call marks its target for a background read) are read
+   on their own on the forge and the rest from the copy; past that the
+   repository's query reads the whole forge part. The receipt names each
+   part the hub did not serve and why (`hubNotServed`).
    Still its own: the tracker's queues, which the copy does not hold as the
    tracker adapters read them (a GitHub Issues queue's fields, types and
    board status, a Linear queue's relations, parents and labels, any Jira

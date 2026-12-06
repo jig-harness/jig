@@ -13,6 +13,11 @@ export const REPORT_BYTES = 1_048_576;
 export const REPORT_BUSY_CODE = "report-busy";
 /** A `changes` call that could not take its hold while another writer held the database; its answer names a short retry. */
 export const CHANGES_BUSY_CODE = "changes-busy";
+/**
+ * How long the hub keeps a stored tick receipt. A host sends no receipt
+ * observed longer ago than this, and drops it from its outbox.
+ */
+export const RECEIPT_RETENTION_MS = 7 * DAY_MS;
 export const JOIN_CODE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/;
 export const HOST_ID = /^[a-f0-9]{32}$/;
 
@@ -154,8 +159,14 @@ export const DRIVE_POLLS_KIND = "drive-polls-saved";
 /** The capability a hub's `hello` answer names when it accepts that kind. */
 export const DRIVE_POLLS_CAPABILITY = "report-drive-polls-v1";
 
+/** A large line travels as numbered parts followed by its manifest. */
+export const LINE_PART_KIND = "line-part";
+export const LINE_PART_CAPABILITY = "report-line-parts-v1";
+export const LATEST_LINE_KEY = "latest";
+
 const REPORT_KINDS = new Set([
   "line",
+  LINE_PART_KIND,
   "receipt",
   "launch",
   "outcome",
@@ -165,10 +176,23 @@ const REPORT_KINDS = new Set([
   DRIVE_POLLS_KIND,
 ]);
 
+function validLinePart(
+  key: string,
+  generation: number,
+  revision: number,
+  body: Record<string, unknown>,
+): boolean {
+  const index = revision - generation;
+  if (generation < 1 || index < 0) return false;
+  if (key === LATEST_LINE_KEY) return index > 0 && body.count === index;
+  return key === `${generation}:${index}` && typeof body.chunk === "string";
+}
+
 function readRecord(value: unknown): ReportRecord | null {
   const row = asObject(value);
   if (!row) return null;
-  const { repository: repo, kind, key, generation, revision, body } = row;
+  const { repository: repo, kind, key, generation, revision } = row;
+  const body = asObject(row.body);
   if (
     !repository(repo) ||
     typeof kind !== "string" ||
@@ -180,7 +204,12 @@ function readRecord(value: unknown): ReportRecord | null {
     typeof revision !== "number" ||
     !Number.isSafeInteger(revision) ||
     revision < 1 ||
-    asObject(body) === null
+    body === null
+  )
+    return null;
+  if (
+    kind === LINE_PART_KIND &&
+    !validLinePart(key, generation, revision, body)
   )
     return null;
   return {

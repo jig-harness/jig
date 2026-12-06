@@ -75,6 +75,7 @@ import { giveBackLaunch } from "./provider-spend.ts";
 import {
   claimAccountDirectory,
   materializeProviderPinFiles,
+  mirrorHostFiles,
 } from "./provider-transcripts.ts";
 import { materializeProviderSkills } from "./provider-skills.ts";
 import { forgetEscapedForms } from "./transcript-copy.ts";
@@ -168,6 +169,42 @@ function unresolved(
 }
 
 /**
+ * Before the stage starts, write what the account's harness reads from its
+ * profile: the provider-pin files (OpenCode 2.x's global policies), the
+ * host's files it copies (Git's default ignore and attributes files) and
+ * Jig's skill definitions. Why it could not, or `null`; the launch fails
+ * closed on any of them.
+ */
+function writeProfile(
+  name: string,
+  account: Pick<MachineAccount, "vendor" | "configDir">,
+  provider: string,
+  headless: boolean,
+): string | null {
+  const environment = harnessNamed(account.vendor)?.environment;
+  if (environment === undefined) return null;
+  const pinFiles = environment.providerPinFiles(provider, headless);
+  if (
+    pinFiles !== null &&
+    !materializeProviderPinFiles(account.configDir, pinFiles)
+  )
+    return `${name}'s provider pin files could not be written`;
+  const hostFiles = environment.hostFiles?.(process.env);
+  const mirrored =
+    hostFiles === undefined
+      ? null
+      : mirrorHostFiles(account.configDir, hostFiles);
+  if (mirrored !== null)
+    return `${name}'s copies of the host files its harness reads could not be written: ${mirrored}`;
+  if (environment.skillsDirectory === undefined) return null;
+  const skills = materializeProviderSkills(
+    account.configDir,
+    environment.skillsDirectory,
+  );
+  return skills.ok ? null : `${name}: ${skills.failure.reason}`;
+}
+
+/**
  * Resolve a provider launch's credential from the machine file `machine`
  * the wrapper read, before its stage starts. A failed command holds the
  * account. Every failure prevents the stage from starting.
@@ -204,32 +241,13 @@ async function resolveLaunchCredential(
       "changed",
       `${record.account}'s provider directory cannot be claimed as Jig-owned`,
     );
-  // Materialize global provider-pin files (e.g. OpenCode 2.x XDG_CONFIG_HOME policies)
-  // before the stage starts; fail closed if any cannot be written. A headless
-  // pass adds the rules that keep a tool from asking for input; an interactive
-  // attach keeps OpenCode's own tool settings.
-  const environment = harnessNamed(account.vendor)?.environment;
-  const pinFiles =
-    environment?.providerPinFiles(
-      account.provider.provider,
-      !isInteractive(record),
-    ) ?? null;
-  if (
-    pinFiles !== null &&
-    !materializeProviderPinFiles(account.configDir, pinFiles)
-  )
-    return failed(
-      "changed",
-      `${record.account}'s provider pin files could not be written`,
-    );
-  if (environment?.skillsDirectory !== undefined) {
-    const skills = materializeProviderSkills(
-      account.configDir,
-      environment.skillsDirectory,
-    );
-    if (!skills.ok)
-      return failed("changed", `${record.account}: ${skills.failure.reason}`);
-  }
+  const profile = writeProfile(
+    record.account,
+    account,
+    account.provider.provider,
+    !isInteractive(record),
+  );
+  if (profile !== null) return failed("changed", profile);
   // A plan whose usage windows are read is parked here when one is spent.
   return usageGate(account, value.value, {
     ...usage,

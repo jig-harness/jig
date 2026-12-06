@@ -21,6 +21,7 @@ import {
   pastReleasedSkips,
   requiredCiStartedAt,
 } from "../scripts/lib/ci-hold.ts";
+import { RELEASED_TIMELINE } from "./ci-hold-fixtures.ts";
 import { useDrivePrSuite } from "./drive-pr-harness.ts";
 import { createFindingsFinishRoundFixtures } from "./drive-pr-findings-finish-round-fixtures.ts";
 import { readState } from "./state-rows.ts";
@@ -336,6 +337,60 @@ describe("finish-round on a head whose newest required run is a label event's sk
     writeFileSync(path, JSON.stringify(runs));
     writeFileSync(join(fixtureDir, "timeline.json"), "[]");
   };
+
+  it.each(["completed", "queued", "in_progress"])(
+    "after a release, handles a failed check followed by skips and a %s run",
+    async (status) => {
+      const r = await finishRound({
+        fixture: { threads: [] },
+        seedState: async ({ fixtureDir }) => {
+          withNewerRun(fixtureDir, "skipped");
+          const path = join(fixtureDir, "check-runs.json");
+          const runs = JSON.parse(readFileSync(path, "utf8")) as {
+            check_runs: Array<Record<string, unknown>>;
+          };
+          const failed = runs.check_runs.find(
+            (run) => run.name === "tests" && run.conclusion === "success",
+          );
+          if (failed === undefined) throw new Error("fixture has no tests run");
+          failed.conclusion = "failure";
+          runs.check_runs.unshift({
+            ...failed,
+            id: 40_000,
+            status,
+            conclusion: status === "completed" ? "skipped" : null,
+            started_at: status === "queued" ? null : LATER,
+          });
+          writeFileSync(path, JSON.stringify(runs));
+          writeFileSync(
+            join(fixtureDir, "timeline.json"),
+            JSON.stringify(JSON.parse(RELEASED_TIMELINE)[0]),
+          );
+        },
+      });
+      if (status === "completed") {
+        expectSpawnExit(r, 0);
+        expect(r.report).toMatchObject({
+          pushed: true,
+          ciHoldOutcome: "required-check-failed",
+        });
+        expect(r.pushed).not.toBe("");
+        expect(readState(r.stateDir, "999")).toMatchObject({
+          ciHold: { phase: "released" },
+          ciActions: [
+            {
+              action: "repair",
+              detail: `required-check-failed: pushed ${r.repo.head} without the CI hold`,
+            },
+          ],
+        });
+      } else {
+        expectSpawnExit(r, 4);
+        expect(r.report.state).toBe("CI_HOLD_WAIT");
+        expect(r.pushed).toBe("");
+      }
+    },
+  );
 
   it("adds the hold and pushes instead of waiting on CI_HOLD_WAIT", async () => {
     const r = await finishRound({

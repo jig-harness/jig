@@ -101,6 +101,17 @@ const tooMany = (reason: string) => ({
   failure: outboundFailure("too-costly", reason, { cause: FIXED_CAP }),
 });
 
+/** A REST read that reached its page cap: the items read so far where it may be `partial`, else too costly. */
+function pageCap(
+  partial: boolean | undefined,
+  items: unknown[],
+  notModified: boolean,
+) {
+  return partial === true
+    ? ok({ items, notModified, capped: true })
+    : tooMany("the hub's REST read exceeded its page cap");
+}
+
 function connection(
   value: unknown,
 ): OutboundOutcome<{ nodes: unknown[]; next: string | null }> {
@@ -387,14 +398,16 @@ export function worldReader(
     wrapper?: string,
     most = MAX_PAGES,
     stopAfter?: (item: unknown) => boolean,
-  ): Promise<OutboundOutcome<{ items: unknown[]; notModified: boolean }>> {
+    partial?: boolean,
+  ): Promise<
+    OutboundOutcome<{ items: unknown[]; notModified: boolean; capped: boolean }>
+  > {
     const items: unknown[] = [];
     let path: string | null = first;
     let notModified = true;
     const visited = new Set<string>();
     for (let page = 0; path !== null; page++) {
-      if (page >= most)
-        return tooMany("the hub's REST read exceeded its page cap");
+      if (page >= most) return pageCap(partial, items, notModified);
       if (visited.has(path))
         return invalid("the hub's REST pagination repeated a page");
       visited.add(path);
@@ -415,7 +428,7 @@ export function worldReader(
       if (stopAfter !== undefined && body.some(stopAfter)) break;
       path = answer.value.next ?? null;
     }
-    return ok({ items, notModified });
+    return ok({ items, notModified, capped: false });
   }
 
   /**

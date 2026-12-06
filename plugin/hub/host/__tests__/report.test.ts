@@ -1,6 +1,7 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8,16 +9,29 @@ import {
   stateDb,
   statePath,
 } from "../../../dispatch/lib/state.ts";
+import { writeLine } from "../../../dispatch/lib/line-store.ts";
+import type { LineSnapshot } from "../../../dispatch/lib/dashboard-contract.ts";
 import { emptyReport } from "../../../dispatch/lib/tick-context.ts";
-import { newRunId, writeReceipt } from "../../../dispatch/receipts.ts";
+import {
+  amendReceipt,
+  newRunId,
+  writeReceipt,
+} from "../../../dispatch/receipts.ts";
 import { closeDatabase } from "../../../shared/records/db.ts";
 import { isoFromMs, currentMs } from "../../../shared/time.ts";
+import { readLineReport, writeReport } from "../../core/host-operations.ts";
 import {
   DRIVE_POLLS_CAPABILITY,
+  LATEST_LINE_KEY,
+  LINE_PART_CAPABILITY,
+  LINE_PART_KIND,
   readReport,
   REPORT_BYTES,
   REPORT_LIMIT,
 } from "../../core/host-wire.ts";
+import { hostPartition } from "../../core/partitions.ts";
+import { openHubSqlite } from "../../process/sqlite.ts";
+import { createStorage } from "../../storage/storage.ts";
 import { countDrivePollsSaved } from "../drive-polls.ts";
 import {
   hostIncarnation,
@@ -157,6 +171,307 @@ test("respects repository scope and revisions order changed bodies at the same g
       body: { generation: 4, title: "after" },
     },
   ]);
+});
+
+const lineHello = { ...hello, capabilities: [LINE_PART_CAPABILITY] };
+
+function line(path: string, runId: string, reason: string, count: number) {
+  const at = isoFromMs(currentMs());
+  const needs: LineSnapshot["needs"] = Array.from(
+    { length: count },
+    (_, index) => ({
+      cause: "epic-plan",
+      stage: "pickup",
+      repo: REPO,
+      target: `#${index + 1}`,
+      since: at,
+      reason,
+      pr: null,
+      item: null,
+      url: null,
+      title: null,
+      decisions: [],
+      notified: null,
+      workspaces: [],
+    }),
+  );
+  writeLine(
+    {
+      version: 1,
+      runId,
+      startedAt: at,
+      finishedAt: at,
+      exitStatus: 0,
+      apply: true,
+      applyWithheld: null,
+      intervalMs: 300_000,
+      longestTickMs: 60_000,
+      plugin: null,
+      accounts: [],
+      lastAccount: null,
+      sessions: [],
+      needs,
+      queue: [],
+      repos: [
+        {
+          slug: REPO,
+          path: "",
+          refused: null,
+          stages: [],
+          failedReads: [],
+          notes: [],
+        },
+      ],
+    },
+    "{}",
+    path,
+  );
+  return needs;
+}
+
+function hubCopy(path: string) {
+  const opened = openHubSqlite(":memory:");
+  if (!opened.ok) throw new Error(opened.failure.reason);
+  const sqlite = opened.value;
+  const storage = createStorage(sqlite.db, sqlite);
+  const context = {
+    unit: "report-line",
+    signal: new AbortController().signal,
+    deadlineAt: Number.MAX_SAFE_INTEGER,
+  };
+  const partition = hostPartition("reporting-host");
+  const incarnation = hostIncarnation(path);
+  const store = (page: ReportPage) => {
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
+      REPORT_BYTES,
+    );
+    const input = readReport({ ...page });
+    if (!input) throw new Error("the report wire reader refused this page");
+    return storage.run(context, partition, writeReport, {
+      ...input,
+      now: currentMs(),
+    });
+  };
+  return {
+    close: () => sqlite.close(),
+    store,
+    async accept(page: ReportPage) {
+      const saved = await store(page);
+      expect(saved).toMatchObject({ ok: true, value: { stale: false } });
+      if (!saved.ok || saved.value.stale)
+        throw new Error("the hub refused this page");
+      return { acknowledgement: saved.value.acknowledgement };
+    },
+    read: () =>
+      storage.run(context, partition, readLineReport, {
+        incarnation,
+        repository: REPO,
+      }),
+    partCount: () =>
+      sqlite.client
+        .query<{ count: number }, [string]>(
+          "SELECT count(*) AS count FROM hub_reports WHERE kind = ?",
+        )
+        .get(LINE_PART_KIND)?.count,
+  };
+}
+
+test("reports a line whose needs exceed one page and switches the hub copy on its manifest", async () => {
+  const path = root();
+  const copy = hubCopy(path);
+  try {
+    const short = line(path, "short", "one need", 1);
+    let acknowledgement = 0;
+    const accept = async (page: ReportPage) => {
+      const answer = await copy.accept(page);
+      acknowledgement = answer.acknowledgement;
+      return answer;
+    };
+    expect((await reportHostTick(path, lineHello, accept)).ok).toBe(true);
+    expect(await copy.read()).toMatchObject({
+      ok: true,
+      value: { runId: "short", needs: short },
+    });
+
+    const needs = line(path, "large", '🎄\n"'.repeat(4_000), 50);
+    expect(Buffer.byteLength(JSON.stringify(needs))).toBeGreaterThan(
+      REPORT_BYTES,
+    );
+    let pages = 0;
+    const changed = await reportHostTick(
+      path,
+      { ...lineHello, knownIncarnation: true, acknowledgement },
+      async (page) => {
+        pages++;
+        const answer = await accept(page);
+        if (!page.records.some(({ key }) => key === LATEST_LINE_KEY))
+          expect(await copy.read()).toMatchObject({
+            ok: true,
+            value: { runId: "short", needs: short },
+          });
+        return answer;
+      },
+    );
+    expect(changed.ok).toBe(true);
+    expect(pages).toBeGreaterThan(1);
+    expect(await copy.read()).toMatchObject({
+      ok: true,
+      value: { runId: "large", needs },
+    });
+
+    expect(
+      readReport({
+        incarnation: hostIncarnation(path),
+        records: [
+          {
+            repository: REPO,
+            kind: LINE_PART_KIND,
+            key: "2:0",
+            generation: 2,
+            revision: acknowledgement + 1,
+            body: { chunk: "{}" },
+          },
+        ],
+      }),
+    ).toBeNull();
+
+    const partCount = copy.partCount();
+    const incomplete = await copy.store({
+      incarnation: hostIncarnation(path),
+      records: [
+        {
+          repository: REPO,
+          kind: LINE_PART_KIND,
+          key: LATEST_LINE_KEY,
+          generation: acknowledgement + 1,
+          revision: acknowledgement + 2,
+          body: { count: 1 },
+        },
+      ],
+    });
+    expect(incomplete).toEqual({
+      ok: true,
+      value: { stale: true, reason: "incomplete-line" },
+    });
+    expect(copy.partCount()).toBe(partCount);
+    expect(await copy.read()).toMatchObject({
+      ok: true,
+      value: { runId: "large", needs },
+    });
+
+    const storeParts = (digestText: string) =>
+      copy.store({
+        incarnation: hostIncarnation(path),
+        records: [
+          {
+            repository: REPO,
+            kind: LINE_PART_KIND,
+            key: `${acknowledgement + 1}:0`,
+            generation: acknowledgement + 1,
+            revision: acknowledgement + 1,
+            body: { chunk: "{}" },
+          },
+          {
+            repository: REPO,
+            kind: LINE_PART_KIND,
+            key: LATEST_LINE_KEY,
+            generation: acknowledgement + 1,
+            revision: acknowledgement + 2,
+            body: {
+              count: 1,
+              digest: createHash("sha256").update(digestText).digest("hex"),
+            },
+          },
+        ],
+      });
+    const corrupt = await storeParts("changed");
+    expect(corrupt).toEqual({
+      ok: true,
+      value: { stale: true, reason: "incomplete-line" },
+    });
+
+    const malformed = await storeParts("{}");
+    expect(malformed).toEqual({
+      ok: true,
+      value: { stale: true, reason: "incomplete-line" },
+    });
+    expect(await copy.read()).toMatchObject({
+      ok: true,
+      value: { runId: "large", needs },
+    });
+  } finally {
+    copy.close();
+  }
+});
+
+test("finishes a line across ticks and leaves a replayed part superseded", async () => {
+  const path = root();
+  const copy = hubCopy(path);
+  try {
+    // At three bytes per character these needs fill more than ten pages.
+    const needs = line(path, "first", "界".repeat(400_000), 10);
+    const pages: ReportPage[] = [];
+    let acknowledgement = 0;
+    const accept = async (page: ReportPage) => {
+      pages.push(page);
+      const answer = await copy.accept(page);
+      acknowledgement = answer.acknowledgement;
+      return answer;
+    };
+    expect((await reportHostTick(path, lineHello, accept)).ok).toBe(true);
+    expect(pages).toHaveLength(10);
+    expect(await copy.read()).toEqual({ ok: true, value: null });
+
+    const next = line(path, "next", "a newer line", 1);
+    const resume = () =>
+      reportHostTick(
+        path,
+        { ...lineHello, knownIncarnation: true, acknowledgement },
+        accept,
+      );
+    expect((await resume()).ok).toBe(true);
+    expect(await copy.read()).toMatchObject({
+      ok: true,
+      value: { runId: "first", needs },
+    });
+
+    expect((await resume()).ok).toBe(true);
+    expect(await copy.read()).toMatchObject({
+      ok: true,
+      value: { runId: "next", needs: next },
+    });
+    expect(copy.partCount()).toBe(0);
+    const first = pages[0];
+    if (!first) throw new Error("the host sent no page");
+    await copy.accept(first);
+    expect(copy.partCount()).toBe(0);
+    expect(await copy.read()).toMatchObject({
+      ok: true,
+      value: { runId: "next", needs: next },
+    });
+  } finally {
+    copy.close();
+  }
+});
+
+test("skips an unsplittable record while reporting the other records", async () => {
+  const path = root();
+  outcome(path, REPO, "too-long", { large: "é".repeat(REPORT_BYTES) });
+  outcome(path, REPO, "small", { note: "sent" });
+  const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    const pages: ReportPage[] = [];
+    const tick = await reportHostTick(path, lineHello, collect(pages));
+    expect(tick.ok ? null : tick.failure.code).toBe("oversized-report-record");
+    expect(pages.flatMap((page) => page.records).map(({ key }) => key)).toEqual(
+      ["small"],
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/example\/allowed.*outcome.*\b\d+ bytes/),
+    );
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 test("wire-level UTF-8 byte limit splits pages and an invalid acknowledgement is not accepted", async () => {
@@ -351,6 +666,33 @@ test("receipts keep per-repository detail and omit host-wide channel starts", as
   expect(pages[0]?.records[0]?.kind).toBe("receipt");
   expect(JSON.stringify(pages)).not.toContain("private");
   expect(JSON.stringify(pages)).not.toContain("channelStarts");
+});
+
+test("a receipt amended with its original modification time is read again", async () => {
+  const path = root();
+  const now = Temporal.Now.instant();
+  const report = (reason: string) => ({
+    ...emptyReport(REPO, reason),
+    slug: REPO,
+  });
+  const receipt = {
+    version: 1 as const,
+    runId: newRunId(now),
+    startedAt: now.toString(),
+    finishedAt: now.toString(),
+    completed: true,
+    apply: true,
+    exitStatus: 0,
+    repos: [report("first reading")],
+  };
+  const file = writeReceipt(receipt, path);
+  const old = (currentMs() - 3_600_000) / 1000;
+  utimesSync(file, old, old);
+  await reportHostTick(path, hello, async () => null);
+  amendReceipt({ ...receipt, repos: [report("amended reading")] }, path);
+  const pages: ReportPage[] = [];
+  await reportHostTick(path, hello, collect(pages));
+  expect(JSON.stringify(pages)).toContain("amended reading");
 });
 
 test("an enrolled tick trims expired observations even when it sees nothing new", () => {

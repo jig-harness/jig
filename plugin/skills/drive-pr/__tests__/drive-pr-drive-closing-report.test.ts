@@ -16,7 +16,10 @@ import {
   writeRoundReport,
 } from "../scripts/lib/state/round-report.ts";
 import {
+  gitCleanEnv,
+  makeScratchRepo,
   park,
+  REVIEWER_RUN,
   SCRIPTS,
   scratchClean,
   tmpRoot,
@@ -29,6 +32,9 @@ import { readState } from "./state-rows.ts";
 useDrivePrSuite();
 
 const LAUNCH = "20261115T080000Z-abcdef02";
+
+/** Distinguishes the scratch repos of repeated unpushed-commit stalls. */
+let stallRepos = 0;
 
 /** Where the wrapper would name the report file, and the environment naming it. */
 function dispatched(): { file: string; env: Record<string, string> } {
@@ -71,15 +77,67 @@ async function stallEndingEvery(state: string, reason: string) {
  */
 async function stallEndingWith(
   byRound: (round: number) => { state: string; reason: string } | null,
+  {
+    unpushedCommit = false,
+    failingRequiredCheck = false,
+  }: { unpushedCommit?: boolean; failingRequiredCheck?: boolean } = {},
 ) {
   const { file, env } = dispatched();
+  // Unique per call: two unpushed-commit stalls in one file would otherwise
+  // re-enter the same scratch repo and collide on its `origin` remote.
+  const repo = unpushedCommit
+    ? makeScratchRepo(`hold-wait-with-unpushed-commit-${++stallRepos}`)
+    : scratchClean;
+  const git = (...args: string[]) =>
+    Bun.spawnSync(["git", ...args], { cwd: repo.dir, env: gitCleanEnv() });
+  const prHead = unpushedCommit ? git("rev-parse", "HEAD~1") : null;
+  let head = repo.head;
+  if (prHead !== null) {
+    expectSpawnExit(prHead, 0);
+    head = prHead.stdout.toString().trim();
+    expectSpawnExit(git("remote", "add", "origin", "."), 0);
+    expectSpawnExit(git("update-ref", "refs/remotes/origin/main", head), 0);
+    expectSpawnExit(git("branch", "--set-upstream-to=origin/main"), 0);
+  }
   const { dir, stateDir } = writeFixture(
     {
       threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
-      head: scratchClean.head,
-      reviewedSha: scratchClean.head,
+      head,
+      reviewedSha: head,
+      // The fixture's required checks, with `tests` completed as a failure:
+      // the failed-check evidence the CI hold deadlock's name rests on. The
+      // default set is all successes, which models the ordinary wait.
+      ...(failingRequiredCheck
+        ? {
+            withoutRequiredSuccess: true,
+            checkRuns: [
+              REVIEWER_RUN,
+              {
+                name: "code-quality-and-build",
+                status: "completed",
+                conclusion: "success",
+                app: "github-actions",
+                started: "2026-09-10T10:01:00Z",
+              },
+              {
+                name: "tests",
+                status: "completed",
+                conclusion: "failure",
+                app: "github-actions",
+                started: "2026-09-10T10:01:00Z",
+              },
+              {
+                name: "Schema gate",
+                status: "completed",
+                conclusion: "success",
+                app: "github-actions",
+                started: "2026-09-10T10:01:00Z",
+              },
+            ],
+          }
+        : {}),
     },
-    scratchClean.dir,
+    repo.dir,
   );
   const finishes = Object.fromEntries(
     Array.from({ length: 10 }, (_, i) => [i + 1, byRound(i + 1)]),
@@ -117,7 +175,7 @@ async function stallEndingWith(
     dir,
     stateDir,
     ["--max-rounds", "10", "--", ...pass],
-    undefined,
+    repo.dir,
     { env: { ...env, DRIVE_PR_STALL_ROUNDS: "2" } },
   );
   expectSpawnExit({ ...r, stdout: null }, 14);
@@ -273,6 +331,50 @@ describe("drive.ts's closing report", () => {
       "PR #999's drive stalled: every stalled pass's round ended CI_HOLD_WAIT: the CI hold is not ready on the current PR head (exit 14)",
     );
     expect(report.cause).toBe("environment");
+  }, 120_000);
+
+  it("names the CI hold deadlock when every stalled pass left a commit to push over a failed required check", async () => {
+    const { r, report, stateDir } = await stallEndingWith(
+      () => ({ state: "CI_HOLD_WAIT", reason: "the CI hold is not ready" }),
+      { unpushedCommit: true, failingRequiredCheck: true },
+    );
+    expect(r.stderr).toContain("CI hold deadlock");
+    expect(report.concluded).toContain("CI hold deadlock");
+    expect(report.cause).toBe("tool-failed");
+    expect(report.suggested_next.step).toContain(
+      "Re-arm on a build with the fix",
+    );
+    const state = readState(stateDir, "999") as {
+      events: { kind: string; finish?: unknown }[];
+    };
+    expect(
+      state.events.findLast((event) => event.kind === "stop"),
+    ).toMatchObject({
+      finish: { state: "CI_HOLD_DEADLOCK" },
+    });
+  }, 120_000);
+
+  it("keeps a stall over unpushed commits an ordinary re-drivable wait while the required checks are merely not failed", async () => {
+    const { r, report, stateDir } = await stallEndingWith(
+      () => ({ state: "CI_HOLD_WAIT", reason: "the CI hold is not ready" }),
+      { unpushedCommit: true },
+    );
+    // No failing check on the head: the wait can clear on its own once the
+    // queued or running checks complete, so naming it a hold deadlock would
+    // park for a person what a re-drive finishes.
+    expect(r.stderr).not.toContain("CI hold deadlock");
+    expect(report.cause).toBe("environment");
+    expect(report.concluded).toStartWith(
+      "PR #999's drive stalled: every stalled pass's round ended CI_HOLD_WAIT: the CI hold is not ready (exit 14)",
+    );
+    const state = readState(stateDir, "999") as {
+      events: { kind: string; finish?: unknown }[];
+    };
+    expect(
+      state.events.findLast((event) => event.kind === "stop"),
+    ).toMatchObject({
+      finish: { state: "CI_HOLD_WAIT" },
+    });
   }, 120_000);
 
   it("at a stall whose every pass's push failed, names the push's failure in the stop event and the report, and sends a person to fix it", async () => {

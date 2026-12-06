@@ -287,6 +287,19 @@ export function parseCheckRuns(raw: unknown): CheckRunLite[] | null {
   return result;
 }
 
+function matchesCheck(
+  run: CheckRunLite,
+  name: string,
+  head: string,
+  appId: number | undefined,
+): boolean {
+  return (
+    run.name === name &&
+    run.headSha === head &&
+    (appId === undefined || run.appId === appId)
+  );
+}
+
 /**
  * The newest run for `name`+`head`, by id — selected BEFORE any freshness or
  * completion check, never after. An earlier version of every caller below
@@ -310,12 +323,7 @@ function newestRunFor(
   appId?: number,
 ): CheckRunLite | undefined {
   return runs
-    .filter(
-      (run) =>
-        run.name === name &&
-        run.headSha === head &&
-        (appId === undefined || run.appId === appId),
-    )
+    .filter((run) => matchesCheck(run, name, head, appId))
     .sort((a, b) => a.id - b.id)
     .at(-1);
 }
@@ -457,12 +465,7 @@ function setAsideSkips(
   for (const name of required) {
     for (const appId of pinsOf(name, apps)) {
       const ofCheck = runs
-        .filter(
-          (run) =>
-            run.name === name &&
-            run.headSha === head &&
-            (appId === undefined || run.appId === appId),
-        )
+        .filter((run) => matchesCheck(run, name, head, appId))
         .sort((a, b) => a.id - b.id);
       const judged = ofCheck.findLast((run) => !isCompletedSkip(run));
       if (judged === undefined || !judgeable(judged)) continue;
@@ -586,6 +589,59 @@ export function completedHoldPrecondition(
     false,
     apps === undefined ? {} : { apps },
   );
+}
+
+/**
+ * Can a push replace the failed CI on a released head? Each required check
+ * and publisher must either satisfy the normal hold precondition or have
+ * a completed failure as its newest non-skip run. A failure can justify
+ * replacing the head even if it belongs to a run from before the release.
+ * This evidence is only for pushing unheld.
+ */
+export function canPushAfterRequiredFailure(
+  runs: readonly CheckRunLite[],
+  required: readonly string[],
+  head: string,
+  releasedAt: string,
+  watermark: number,
+  strictAfter: boolean,
+  apps?: ReadonlyMap<string, readonly number[]>,
+): boolean {
+  const observed = pastReleasedSkips(
+    runs,
+    required,
+    head,
+    releasedAt,
+    watermark,
+    strictAfter,
+    apps,
+  );
+  const nonSkips = runs.filter((run) => !isCompletedSkip(run));
+  let failed = false;
+  const settled = required.every((name) =>
+    pinsOf(name, apps).every((appId) => {
+      if (
+        completedRequiredCi(
+          observed,
+          [name],
+          head,
+          releasedAt,
+          false,
+          watermark,
+          strictAfter,
+          false,
+          appId === undefined ? {} : { apps: new Map([[name, [appId]]]) },
+        )
+      )
+        return true;
+      const newest = newestRunFor(nonSkips, name, head, appId);
+      if (newest?.status !== "completed" || newest.conclusion !== "failure")
+        return false;
+      failed = true;
+      return true;
+    }),
+  );
+  return settled && failed;
 }
 
 /**

@@ -119,6 +119,7 @@
  * so nothing started.
  */
 import { openCodeUsageCollector } from "../shared/agent-harness/opencode-events.ts";
+import { writeOpenCodeDiagnostic } from "./lib/opencode-diagnostic.ts";
 import { openCodeVersionProblem } from "../shared/agent-harness/opencode.ts";
 import { run } from "../shared/proc.ts";
 import { runStage, type Ran, type RunOptions } from "./lib/run-stage.ts";
@@ -198,6 +199,7 @@ import {
   settleProviderEnd,
 } from "./lib/provider-pass-end.ts";
 import { giveBackLaunch } from "./lib/provider-spend.ts";
+import { claimSessionRemoval } from "./lib/provider-transcripts.ts";
 import { type StartupFailure, startupWall } from "./lib/session-startup.ts";
 import { settleUnreported } from "./lib/end-report.ts";
 import { runStewardStage, uncertainRuns } from "./lib/steward-stage.ts";
@@ -555,6 +557,8 @@ async function runStageIn(
     await endSharedClaim(id);
     return 2;
   }
+  const collector =
+    record.vendor === "opencode" ? openCodeUsageCollector() : undefined;
   const ran = await runStage(
     command.argv,
     record.workspace.path,
@@ -577,15 +581,25 @@ async function runStageIn(
     },
     {
       ...runOptions(record),
-      ...(record.vendor === "opencode"
-        ? { usageCollector: openCodeUsageCollector() }
-        : {}),
+      ...(collector === undefined ? {} : { usageCollector: collector }),
       ...(owner === undefined ? {} : { owner }),
       secrets: providerLaunch.stageSecrets(record),
     },
   );
-  if (command.model !== undefined) ran.model = command.model;
-  return finishRun(id, record, providerLaunch.redactedRan(ran, record));
+  return finishCollectedStage(record, ran, command.model, collector);
+}
+
+/** Keep the diagnostic while this process still holds the launch credential. */
+function finishCollectedStage(
+  record: LaunchRecord,
+  ran: Ran,
+  model: StageCommand["model"],
+  collector: ReturnType<typeof openCodeUsageCollector> | undefined,
+): Promise<number> {
+  if (model !== undefined) ran.model = model;
+  if (collector !== undefined)
+    writeOpenCodeDiagnostic(record, ran, collector.diagnostic());
+  return finishRun(record.id, record, providerLaunch.redactedRan(ran, record));
 }
 
 /** A separate process owns the stage and its exit, surviving wrapper death to stop it. */
@@ -785,6 +799,9 @@ async function publishEnd(
     isDrive(record) && record.provider !== undefined
       ? readDriverReport(driverReportFile(id), id)
       : null;
+  // Marked before the exit frees the account's slot, so no tick's idle sweep
+  // can reach the database between the exit and the removal.
+  const releaseRemoval = claimSessionRemoval(record);
   const refusal = settleProviderEnd(record, ran, {
     driveRefusalRecorded: wall.refused && wall.parked,
     drivePassesCompleted:
@@ -797,7 +814,7 @@ async function publishEnd(
     !refusal.parked || (!wall.parked && !refusal.refused),
     wall.refused || refusal.refused,
   );
-  removeProviderSessions(record, ran);
+  removeProviderSessions(record, ran, undefined, releaseRemoval);
   await endSharedClaim(id);
   await labelFollowupRun(id);
   printKeptReport(id);

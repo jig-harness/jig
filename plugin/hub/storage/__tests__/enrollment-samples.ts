@@ -144,6 +144,15 @@ export function enrollmentSamples(
         ],
       },
     ],
+    readLineReport: [
+      {
+        partition: HOST,
+        input: { incarnation: "test-incarnation", repository: "acme/widgets" },
+        searches: [
+          "hub_reports USING INDEX sqlite_autoindex_hub_reports_1 (partition=? AND incarnation=? AND repository=? AND kind=?)",
+        ],
+      },
+    ],
     writeReport: [
       {
         partition: HOST,

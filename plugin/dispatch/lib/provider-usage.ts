@@ -30,6 +30,8 @@ export function launchSessions(
   record: Pick<LaunchRecord, "id" | "sessionId">,
   printed: string | null,
   root = stateRoot(),
+  /** Keep the sessions a full round list names, though its cost cannot be known whole. */
+  retained = false,
 ): string[] | null {
   const sessions = new Set<string>();
   if (typeof record.sessionId === "string") sessions.add(record.sessionId);
@@ -40,7 +42,7 @@ export function launchSessions(
       .get(record.id) as { sessions: string | null } | null | undefined;
     const rounds = readRoundSessions(row?.sessions);
     // A full list was truncated: sessions are missing, so the cost cannot be known.
-    if (rounds.length >= ROUND_SESSIONS_MAX) return null;
+    if (!retained && rounds.length >= ROUND_SESSIONS_MAX) return null;
     for (const round of rounds) sessions.add(round.session);
   } catch (error) {
     swallow(error, "a launch's round sessions were not read for its usage");

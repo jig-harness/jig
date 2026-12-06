@@ -9,8 +9,9 @@
  *
  * Checked before the write: `drive` only on an open pull request with no
  * drive ledger, no prior attempt holding the head and no `drive` label yet;
- * `rearm` on a held initial arm or a stopped drive with a known local tree
- * and no person's stop; `withdraw-rearm` only where a
+ * `rearm` on a held initial arm, or on a stopped drive (or a running one
+ * whose driver this host shows gone, which no launch holds) with a known
+ * local tree and no person's stop; `withdraw-rearm` only where a
  * request label remains; `hold` only where no `hold` label
  * is; `release` only where one is.
  */
@@ -181,16 +182,8 @@ function rearmFault(
   const ledger = d.ledger;
   if (ledger === null || typeof ledger === "string")
     return `pull request ${pr} has no readable drive ledger to re-arm`;
-  if (ledger.driver.state !== "stopped")
-    return `pull request ${pr}'s drive is running: rearm takes a stopped drive`;
-  if (
-    ledger.driver.personStop !== undefined ||
-    ledger.driver.exit === DRIVE_EXIT.MAILBOX_STOPPED ||
-    ledger.driver.exit === DRIVE_EXIT.MAILBOX_PAUSE_TIMEOUT
-  )
-    return `pull request ${pr}'s drive was stopped by a person: rearm refuses a person's stop`;
-  if (!rearmableStop(ledger))
-    return `pull request ${pr}'s drive has completed: rearm requires an eligible stop`;
+  const stop = stopFault(d, ledger, pr);
+  if (stop !== null) return stop;
   if (d.records.some((r) => pendingRearm(r.record)))
     return `pull request ${pr} still has a delivered rearm awaiting acknowledgment; let the tick finish removing its request label before sending another`;
   if (d.answer.holder !== "none")
@@ -203,6 +196,35 @@ function rearmFault(
       return `the old pass has not been witnessed gone: ${pending.fault}; recheck the processes on the original host and rearm once the scan is clear`;
   }
   return lockFault(d, ctx, ledger, dryRun);
+}
+
+/** Why the ledger's stop is not one a re-arm takes; `null` when it is. A running ledger whose driver this host shows gone is a stop its driver could not record. */
+function stopFault(d: DriveReading, ledger: Ledger, pr: string): string | null {
+  const running = ledger.driver.state === "running";
+  const died = running && d.presence?.gone === true;
+  if (running && !died) return runningFault(d, pr);
+  if (personStopped(ledger))
+    return `pull request ${pr}'s drive was stopped by a person: rearm refuses a person's stop`;
+  if (!died && !rearmableStop(ledger))
+    return `pull request ${pr}'s drive has completed: rearm requires an eligible stop`;
+  return null;
+}
+
+/** Whether a person stopped the drive: a recorded stop, or one through its mailbox. */
+function personStopped(ledger: Ledger): boolean {
+  const { personStop, exit } = ledger.driver;
+  return (
+    personStop !== undefined ||
+    exit === DRIVE_EXIT.MAILBOX_STOPPED ||
+    exit === DRIVE_EXIT.MAILBOX_PAUSE_TIMEOUT
+  );
+}
+
+/** Why a drive its ledger records running is not re-armed: a launch or lock holds it, or this host could not show its driver gone. */
+function runningFault(d: DriveReading, pr: string): string {
+  if (d.presence === null)
+    return `pull request ${pr}'s drive is running: rearm takes a stopped drive`;
+  return `pull request ${pr}'s drive is recorded running, and this host could not show its driver gone (${d.presence.why}): it may be dead, but rearm takes a stopped drive or one whose driver the host it ran on shows gone; send rearm there, or stop the drive first`;
 }
 
 /** An unreadable or possibly live local lock prevents a second launch. */
@@ -308,6 +330,19 @@ function rearmNotice(facts: PullFacts): string | null {
   return tree === null ? budget : `${tree} ${budget}`;
 }
 
+/**
+ * Whether a re-read ledger is still one a re-arm may bind: an eligible stop,
+ * or still running with no person's stop, the driver this host showed gone
+ * not yet replaced. The tick binds the request only while this host still
+ * shows that driver gone (`rearmStopOf`).
+ */
+function rearmTarget(ledger: Ledger): boolean {
+  const { state, personStop } = ledger.driver;
+  return (
+    rearmableStop(ledger) || (state === "running" && personStop === undefined)
+  );
+}
+
 /** Re-read the forge immediately before changing a re-arm request. */
 async function rearmWriteFault(
   ctx: AskContext,
@@ -354,7 +389,7 @@ async function rearmWriteFault(
       : canonical?.comment.id === stop?.comment &&
         canonical?.parsed.kind === "ledger" &&
         canonical.parsed.ledger.generation === stop?.generation &&
-        rearmableStop(canonical.parsed.ledger);
+        rearmTarget(canonical.parsed.ledger);
   return !carries && pull.value.state === "OPEN" && stillMatches
     ? ok(undefined)
     : refused(

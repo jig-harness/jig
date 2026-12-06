@@ -31,7 +31,7 @@ import {
 } from "../../../../shared/liveness.ts";
 import { isDigits } from "./cli.ts";
 import { type AccountIdentity, formatAccountIdentity } from "./identity.ts";
-import { pidAlive } from "./proc.ts";
+import { pidAlive } from "./pid-alive.ts";
 
 /** The diagnostics line — every field required, either a string or (for
  * `account`) a shape-checked nested object, except `model` and
