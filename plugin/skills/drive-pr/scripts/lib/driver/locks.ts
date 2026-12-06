@@ -21,6 +21,8 @@ import {
   takeLockRow,
 } from "./../state/lock.ts";
 import {
+  fallbackPendingPass,
+  removeFallbackPendingPass,
   pendingPassFault,
   pendingPassOf,
   pendingPassReason,
@@ -269,19 +271,22 @@ export async function acquireAfterPendingPass(
   pr: string,
 ): Promise<void> {
   const row = readLockRow(driveDb(lock.stateDir), lock.name);
-  if (row === null || pendingPassOf(row) === null) return acquire(lock, pr);
+  const fallback = row === null ? null : fallbackPendingPass(lock);
+  if (row === null || (pendingPassOf(row) === null && fallback === null))
+    return acquire(lock, pr);
   const claim = claimOf(row);
   if (!holderGone(claim))
     fail(
       11,
       `drive.ts: ${lock.what} lock retains an unwitnessed pass. Recheck it on its original host after the driver exits, then re-arm once the scan is clear.`,
     );
-  const fault = await pendingPassFault(row);
+  const fault = await pendingPassFault(row, fallback);
   if (fault !== null)
     fail(
       11,
       `drive.ts: ${lock.what} lock retains an unwitnessed pass: ${fault}. Recheck the processes on the original host and re-arm once the scan is clear.`,
     );
+  if (fallback !== null) removeFallbackPendingPass(lock);
   return acquire(lock, pr, row);
 }
 

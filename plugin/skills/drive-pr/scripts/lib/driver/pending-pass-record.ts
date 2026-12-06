@@ -1,6 +1,13 @@
 import { describeTasks, pendingTasks } from "./pass-processes.ts";
 /** Local evidence needed to recheck a stopped drive's retained locks. */
-import { readlinkSync } from "node:fs";
+import {
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
 import { swallow } from "../../../../../shared/errors.ts";
 import { type Infer, matches, s } from "../../../../../shared/shapes.ts";
 import { driveDb, inTransaction } from "../state/db.ts";
@@ -18,7 +25,65 @@ const RECORD = s.object({
   reason: s.string(),
 });
 
-type PendingPassRecord = Infer<typeof RECORD>;
+export type PendingPassRecord = Infer<typeof RECORD>;
+
+/**
+ * A lock-detail write can fail while the lock row itself remains readable.
+ * Keep an adjacent, token-bound witness for that narrow case: a later driver
+ * must recheck the pass rather than treating the now-stale row as ordinary.
+ */
+function fallbackPath(stateDir: string, token: string): string {
+  return join(stateDir, `pending-pass-${token}.json`);
+}
+
+function writeFallback(
+  held: readonly DriveLock[],
+  pass: PendingPassRecord,
+): boolean {
+  try {
+    for (const lock of held) {
+      if (lock.nonce === undefined) return false;
+      const path = fallbackPath(lock.stateDir, lock.nonce);
+      const temporary = `${path}.${process.pid}.tmp`;
+      writeFileSync(temporary, JSON.stringify(pass), { mode: 0o600 });
+      renameSync(temporary, path);
+    }
+    return true;
+  } catch (error) {
+    swallow(error, "the fallback pass recheck could not be recorded");
+    return false;
+  }
+}
+
+/** The fallback witness for this exact stale acquisition, if it is sound. */
+export function fallbackPendingPass(
+  lock: Pick<DriveLock, "stateDir" | "nonce">,
+): PendingPassRecord | "unreadable" | null {
+  if (lock.nonce === undefined) return null;
+  try {
+    const parsed: unknown = JSON.parse(
+      readFileSync(fallbackPath(lock.stateDir, lock.nonce), "utf8"),
+    );
+    return matches(RECORD, parsed) ? parsed : "unreadable";
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    swallow(error, "the fallback pass recheck could not be read");
+    return "unreadable";
+  }
+}
+
+/** Remove a fallback only after its pass was witnessed gone. */
+export function removeFallbackPendingPass(
+  lock: Pick<DriveLock, "stateDir" | "nonce">,
+): void {
+  if (lock.nonce === undefined) return;
+  try {
+    unlinkSync(fallbackPath(lock.stateDir, lock.nonce));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      swallow(error, "the fallback pass recheck could not be removed");
+  }
+}
 
 function linuxPidNamespace(): string | undefined {
   if (process.platform !== "linux") return undefined;
@@ -65,9 +130,17 @@ export function rememberPendingPass(
   const stateDir = held[0]?.stateDir;
   if (held.length !== 2 || stateDir === undefined) return false;
   const namespace = linuxPidNamespace();
+  const record: PendingPassRecord = {
+    token: pass.token,
+    reason,
+    ...(pass.pgid === undefined ? {} : { pgid: pass.pgid }),
+    ...(pass.start === undefined ? {} : { start: pass.start }),
+    ...(pass.ancestors === undefined ? {} : { ancestors: pass.ancestors }),
+    ...(namespace === undefined ? {} : { namespace }),
+  };
   try {
     const drive = driveDb(stateDir);
-    return inTransaction(drive.db, () => {
+    const recorded = inTransaction(drive.db, () => {
       const owned: LockRow[] = [];
       for (const lock of held) {
         const row = readLockRow(drive, lock.name);
@@ -86,7 +159,7 @@ export function rememberPendingPass(
           [
             JSON.stringify({
               ...detail,
-              pendingPass: { ...pass, reason, namespace },
+              pendingPass: record,
             }),
             drive.clone,
             row.name,
@@ -96,15 +169,22 @@ export function rememberPendingPass(
       }
       return true;
     });
+    if (recorded) return true;
   } catch (error) {
     swallow(error, "the pass recheck could not be recorded against its locks");
-    return false;
   }
+  // The database row can stay readable after an UPDATE failure (for example,
+  // a transient SQLite write failure). In that case this token-bound file is
+  // the durable fail-closed barrier that acquisition checks below.
+  return writeFallback(held, record);
 }
 
 /** Recheck in the original host and PID namespace; only a clean scan permits replacement. */
-export async function pendingPassFault(row: LockRow): Promise<string | null> {
-  const pass = pendingPassOf(row);
+export async function pendingPassFault(
+  row: LockRow,
+  fallback: PendingPassRecord | "unreadable" | null = null,
+): Promise<string | null> {
+  const pass = pendingPassOf(row) ?? fallback;
   if (pass === null) return null;
   if (pass === "unreadable") return "the retained pass identity is unreadable";
   if (
