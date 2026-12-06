@@ -63,8 +63,7 @@ const portsWith = (release: StationPorts["releasePickup"]): StationPorts =>
   ({ releasePickup: release }) as unknown as StationPorts;
 
 it("refuses a note without placing the hold", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pickup-holds-"));
-  dirs.push(dir);
+  const dir = tmpRoot();
   const row = { repo: SLUG } as never;
   const outcome = await holdPickupForPerson(
     row,
@@ -78,8 +77,7 @@ it("refuses a note without placing the hold", async () => {
 });
 
 it("refuses the answer, keeping the hold, when the release fails", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pickup-holds-"));
-  dirs.push(dir);
+  const dir = tmpRoot();
   const row = { repo: SLUG } as never;
   const outcome = await holdPickupForPerson(row, action, answerOf(), "hold", {
     ports: portsWith(async () => failed("refused", "tracker unreadable")),
@@ -91,6 +89,19 @@ it("refuses the answer, keeping the hold, when the release fails", async () => {
     value: [{ item: "ENG-12" }],
   });
 });
+
+const heldItems = (dir: string): string[] => {
+  const held = personPickupHolds(SLUG, dir);
+  return held.ok ? held.value.map((h) => h.item).sort() : [];
+};
+
+const tmpRoot = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), "pickup-holds-"));
+  dirs.push(dir);
+  return dir;
+};
+
+const BATCH_QUESTION = "Should the batch follow the shared approach?";
 
 type Reader = typeof import("../lib/launches.ts").readEnded;
 
@@ -116,9 +127,7 @@ const readerOf = (question: string, item: string, claimed: string[]): Reader =>
   })) as unknown as Reader;
 
 it("holds each released member of a carried batch as the anchor is held", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pickup-holds-"));
-  dirs.push(dir);
-  const row = { repo: SLUG } as never;
+  const dir = tmpRoot();
   const ports = {
     releasePickup: async () => failed("carried", "batch anchor"),
     continueBatch: async () =>
@@ -129,93 +138,90 @@ it("holds each released member of a carried batch as the anchor is held", async 
         carriedBy: "dana",
       }),
   } as unknown as StationPorts;
-  const outcome = await holdPickupForPerson(row, action, answerOf(), "hold", {
-    ports,
-    root: dir,
-    read: readerOf("Should the batch follow the shared approach?", "ENG-12", [
-      "ENG-12",
-    ]),
-  });
-  expect(outcome.ok).toBe(true);
-  const held = personPickupHolds(SLUG, dir);
-  expect(held.ok && held.value.map((h) => h.item).sort()).toEqual([
-    "ENG-12",
-    "ENG-13",
-    "ENG-14",
-  ]);
-});
-
-it("holds the siblings a released whole-batch anchor frees, not the ones its pass claimed", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pickup-holds-"));
-  dirs.push(dir);
-  const row = { repo: SLUG } as never;
-  const read = readerOf(
-    "Should the batch follow the shared approach?",
-    "ENG-12",
-    ["ENG-14"],
-  );
-  const outcome = await holdPickupForPerson(row, action, answerOf(), "hold", {
-    ports: portsWith(async () => ok("released")),
-    root: dir,
-    read,
-  });
-  expect(outcome.ok).toBe(true);
-  const held = personPickupHolds(SLUG, dir);
-  expect(held.ok && held.value.map((h) => h.item).sort()).toEqual([
-    "ENG-12",
-    "ENG-13",
-  ]);
-});
-
-it("holds the siblings before the release that frees them, and again on a retry", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pickup-holds-"));
-  dirs.push(dir);
-  const row = { repo: SLUG } as never;
-  const read = readerOf(
-    "Should the batch follow the shared approach?",
-    "ENG-12",
-    [],
-  );
-  let heldAtRelease: string[] = [];
-  const outcome = await holdPickupForPerson(row, action, answerOf(), "hold", {
-    ports: portsWith(async () => {
-      const held = personPickupHolds(SLUG, dir);
-      heldAtRelease = held.ok ? held.value.map((h) => h.item).sort() : [];
-      return failed("refused", "write failed");
-    }),
-    root: dir,
-    read,
-  });
-  expect(outcome.ok).toBe(false);
-  expect(heldAtRelease).toEqual(["ENG-12", "ENG-13", "ENG-14"]);
-  const retry = await holdPickupForPerson(row, action, answerOf(), "hold", {
-    ports: portsWith(async () => ok("released")),
-    root: dir,
-    read,
-  });
-  expect(retry.ok).toBe(true);
-});
-
-it("holds the unnamed siblings a named question's last member frees", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pickup-holds-"));
-  dirs.push(dir);
-  const row = { repo: SLUG } as never;
-  let heldAtRelease: string[] = [];
   const outcome = await holdPickupForPerson(
-    row,
-    { ...action, target: "ENG-13" },
+    { repo: SLUG } as never,
+    action,
     answerOf(),
     "hold",
     {
-      ports: portsWith(async () => {
-        const held = personPickupHolds(SLUG, dir);
-        heldAtRelease = held.ok ? held.value.map((h) => h.item).sort() : [];
-        return ok("released");
-      }),
+      ports,
       root: dir,
-      read: readerOf("Should ENG-13 use the shared approach?", "ENG-12", []),
+      read: readerOf(BATCH_QUESTION, "ENG-12", ["ENG-12"]),
     },
   );
   expect(outcome.ok).toBe(true);
-  expect(heldAtRelease).toEqual(["ENG-12", "ENG-13", "ENG-14"]);
+  expect(heldItems(dir)).toEqual(["ENG-12", "ENG-13", "ENG-14"]);
+});
+
+/** Holds ENG-12's pickup answer, recording the items held when the release runs. */
+const holdRecordingRelease = async (
+  dir: string,
+  question: string,
+  claimed: string[],
+  target: string,
+  release: StationPorts["releasePickup"],
+) => {
+  const seen: { atRelease: string[] } = { atRelease: [] };
+  const outcome = await holdPickupForPerson(
+    { repo: SLUG } as never,
+    { ...action, target },
+    answerOf(),
+    "hold",
+    {
+      ports: portsWith(async (...args) => {
+        seen.atRelease = heldItems(dir);
+        return release(...args);
+      }),
+      root: dir,
+      read: readerOf(question, "ENG-12", claimed),
+    },
+  );
+  return { outcome, seen };
+};
+
+it("holds the siblings a released whole-batch anchor frees, not the ones its pass claimed", async () => {
+  const dir = tmpRoot();
+  const { outcome } = await holdRecordingRelease(
+    dir,
+    BATCH_QUESTION,
+    ["ENG-14"],
+    "ENG-12",
+    async () => ok("released"),
+  );
+  expect(outcome.ok).toBe(true);
+  expect(heldItems(dir)).toEqual(["ENG-12", "ENG-13"]);
+});
+
+it("holds the siblings before the release that frees them, and again on a retry", async () => {
+  const dir = tmpRoot();
+  const first = await holdRecordingRelease(
+    dir,
+    BATCH_QUESTION,
+    [],
+    "ENG-12",
+    async () => failed("refused", "write failed"),
+  );
+  expect(first.outcome.ok).toBe(false);
+  expect(first.seen.atRelease).toEqual(["ENG-12", "ENG-13", "ENG-14"]);
+  const retry = await holdRecordingRelease(
+    dir,
+    BATCH_QUESTION,
+    [],
+    "ENG-12",
+    async () => ok("released"),
+  );
+  expect(retry.outcome.ok).toBe(true);
+});
+
+it("holds the unnamed siblings a named question's last member frees", async () => {
+  const dir = tmpRoot();
+  const { outcome, seen } = await holdRecordingRelease(
+    dir,
+    "Should ENG-13 use the shared approach?",
+    [],
+    "ENG-13",
+    async () => ok("released"),
+  );
+  expect(outcome.ok).toBe(true);
+  expect(seen.atRelease).toEqual(["ENG-12", "ENG-13", "ENG-14"]);
 });
