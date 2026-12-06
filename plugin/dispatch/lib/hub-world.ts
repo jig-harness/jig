@@ -58,6 +58,7 @@ import { currentMs } from "../../shared/time.ts";
 import { followupWindow } from "./followup-window.ts";
 import {
   type HubCopies,
+  type HubReads,
   hubForgeReads,
   readHubMerges,
   readHubPulls,
@@ -102,9 +103,6 @@ const background = <T>(value: T): Fact<T> => ({
   value,
   freshness: "background",
 });
-
-/** The hub session's reads the view asks: `read`, and `unheld` where the session says why. */
-type HubSession = Pick<HubTick, "read"> & Partial<Pick<HubTick, "unheld">>;
 
 /** One hub request and zero GraphQL points on the host for the repository's facts. */
 async function readRepository(
@@ -174,6 +172,27 @@ function notServed(
   else log.info(message, { repository, reason });
 }
 
+/**
+ * Why the hub, which serves `slug`, answered its repository without a copy
+ * inside the bound, so its forge part is read on the forge; null for a
+ * repository the hub does not serve or whose copy it holds.
+ */
+function repositoryUnheld(
+  hub: HubReads,
+  slug: string,
+): { ok: false; failure: { code: "not-held"; reason: string } } | null {
+  const why = hub.unheld?.(slug, "repo");
+  return why === undefined
+    ? null
+    : {
+        ok: false,
+        failure: {
+          code: "not-held",
+          reason: `the hub holds no copy of the repository inside its bound: ${why}`,
+        },
+      };
+}
+
 /** Where `opened`'s follow-up window starts, when its forge part reads merges (`tick-observe.ts` asks for them under the same condition); null when it reads none. */
 function followupStart(opened: OpenedRepo): string | null {
   return opened.section.followupCommand !== null || releaseStationOn(opened)
@@ -197,7 +216,7 @@ export interface HubViewReads {
  */
 export function hubWorldView(
   direct: WorldView,
-  hub: HubSession,
+  hub: HubReads,
   paths: readonly string[],
   slugOf: (path: string) => string | null = (path) =>
     repoOfName(process.env.GH_REPO) ?? originRepo(path),
@@ -355,8 +374,10 @@ export function hubWorldView(
           ? null
           : await hubForgeReads(copies, request, own.reads, login, currentMs());
       if (served === null || !served.ok) {
-        if (served !== null)
-          notServed(request.repo.slug, served.failure, request.report);
+        const failure =
+          served === null ? repositoryUnheld(hub, request.repo.slug) : served;
+        if (failure !== null && !failure.ok)
+          notServed(request.repo.slug, failure.failure, request.report);
         return direct.forge(request);
       }
       return forgeFacts(
@@ -381,7 +402,7 @@ export function hubWorldView(
  * none without one.
  */
 export function hubServed(
-  hub: HubSession | undefined,
+  hub: HubReads | undefined,
   paths: readonly string[] = [],
 ): ((direct: WorldView, own: HubViewReads) => WorldView) | undefined {
   return hub === undefined

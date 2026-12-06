@@ -162,9 +162,11 @@ alone to the forge, leaving the open pull requests' copies, their later
 reads and the receipt's hub status alone. The merges go to the forge all
 together: the forge lists them in one listing whatever it names, so reading
 a few on their own saves little. Each part the hub does not serve is named
-on the repository's tick receipt under `hubNotServed`: the part (`forge`
-or `merges`), the failure's code and why, the `cause` of the hub's
-`failures` entry included.
+on the repository's tick receipt under `hubNotServed`: the part (`forge`,
+`merges`, or `pull` with its number for an open pull request read on its
+own), the failure's code and why, the `cause` of the hub's `failures`
+entry included, also when the hub holds the repository itself outside its
+bound.
 Its configuration file it reads in its clone, after
 checking that the clone's remote is the forge's repository and that the
 repository's own `HEAD` still names the default branch, and fetching it.

@@ -273,7 +273,10 @@ async function markLate(
       marked: marked?.ok === true,
       ...(marked === null || marked.ok
         ? {}
-        : { markFailure: marked.failure.code }),
+        : {
+            markFailure: marked.failure.code,
+            markReason: marked.failure.reason,
+          }),
     },
   });
 }

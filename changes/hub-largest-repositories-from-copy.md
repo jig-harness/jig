@@ -22,6 +22,7 @@ release: patch
   sends the whole repository to the forge: up to 5 such pull requests are
   each read on their own on the forge and the rest come from the copy.
 - A repository's tick receipt names each part of the forge's read the hub
-  did not serve under `hubNotServed`, with the failure's code and why, the
-  hub's cause included, and the log says so at information level instead of
-  debug.
+  did not serve under `hubNotServed`: the whole forge part, the merges, or
+  each open pull request read on its own, with the failure's code and why,
+  the hub's cause included, also when the hub holds the repository itself
+  outside its bound. The log says so at information level instead of debug.

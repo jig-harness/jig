@@ -599,6 +599,36 @@ describe("an enrolled tick's forge part", () => {
     );
   }, 120_000);
 
+  it("names on the receipt why the forge part is read on the forge when the hub holds the repository outside its bound", async () => {
+    const direct = await directOutcome();
+    const staleRepository = (copy: Copy): ReadAnswer => {
+      const repo = copy.get("repo") as CopyTarget;
+      repo.confirmedAt = currentMs() - 2 * HOUR_MS;
+      return (targets) => {
+        const answered = fromCopy(copy)(targets) ?? [];
+        return targets[0]?.kind === "repo"
+          ? {
+              targets: answered,
+              failures: [
+                { index: 0, code: "unreachable", cause: "refresh-late" },
+              ],
+            }
+          : answered;
+      };
+    };
+    const { receipt } = await hubTick(staleRepository);
+    expect(outcome(receipt)).toEqual(direct);
+    expect(receipt.repos[0]?.hubNotServed).toEqual([
+      {
+        part: "forge",
+        code: "not-held",
+        reason: expect.stringMatching(
+          /^the hub holds no copy of the repository inside its bound: its copy was confirmed at \S+, outside the bound; its refresh did not finish inside the call, so the hub reads it in the background$/,
+        ),
+      },
+    ]);
+  }, 120_000);
+
   it("reads on its own on the forge an open pull request whose copy is outside its bound, and the others from the copy", async () => {
     const direct = await directOutcome();
     const { receipt, calls } = await hubTick(lateRefresh([8]));
@@ -610,7 +640,17 @@ describe("an enrolled tick's forge part", () => {
     expect(making(calls, ["DispatchRepository", "issues/7/comments"])).toEqual(
       [],
     );
-    expect(receipt.repos[0]?.hubNotServed).toBeUndefined();
+    expect(receipt.repos[0]?.hubNotServed).toEqual([
+      {
+        part: "pull",
+        code: "not-held",
+        pull: 8,
+        reason: expect.stringMatching(
+          /^its copy was confirmed at \S+, outside the bound; its refresh did not finish inside the call, so the hub reads it in the background$/,
+        ),
+      },
+    ]);
+    expect(receipt.repos[0]?.slug).toBeTruthy();
     const forge = receipt.repos[0]?.records.find(
       (record) => record.record === "forge" && record.ok,
     );

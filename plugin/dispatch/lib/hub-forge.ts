@@ -112,15 +112,22 @@ function numbers(value: unknown): number[] | null {
     : null;
 }
 
-/** Why the hub did not serve a part of a repository's forge read, as its report names it. */
+/**
+ * Why the hub did not serve a part of a repository's forge read, as its
+ * report names it: the whole forge part, the merges, or one open pull
+ * request (`pull`) read on its own on the forge while the rest came from
+ * the copy.
+ */
 export interface HubNotServed {
-  part: "forge" | "merges";
+  part: "forge" | "merges" | "pull";
   code: "not-held" | "malformed";
   reason: string;
+  /** The pull request, for the `pull` part. */
+  pull?: number;
 }
 
-/** The hub session's reads `hub-forge.ts` asks: `read`, and `unheld` where the session says why. */
-type HubReads = Pick<HubTick, "read"> & Partial<Pick<HubTick, "unheld">>;
+/** The hub session's reads the hub's view asks: `read`, and `unheld` where the session says why. */
+export type HubReads = Pick<HubTick, "read"> & Partial<Pick<HubTick, "unheld">>;
 
 interface PullCopies {
   held: Map<number, HubHeld>;
@@ -714,15 +721,7 @@ export async function hubForgeReads(
   const open = [...copy.pulls.keys()];
   const nodes = openNodes(copy, open, slug);
   if (!nodes.ok) return nodes;
-  if (copy.stale.size > 0)
-    log.info(
-      "the hub holds no copy of these pull requests inside their bound, so each is read on its own on the forge",
-      {
-        repository: slug,
-        pulls: [...copy.stale.keys()].join(","),
-        reason: [...copy.stale.values()][0] ?? "",
-      },
-    );
+  notedOnTheirOwn(slug, copy.stale, request.report);
   const single = await readOnTheirOwn(slug, own.value, reads);
   if (!single.ok) return single;
   nodes.value.push(...single.value.nodes);
@@ -746,6 +745,28 @@ export async function hubForgeReads(
     ...(reads.bound === undefined ? {} : { bound: reads.bound }),
     ...(merges?.ok === true ? mergeReads(merges.value, slug, reads) : {}),
   });
+}
+
+/**
+ * Note on `report` and in the log each open pull request the hub holds no
+ * copy of inside its bound, read on its own on the forge, with why.
+ */
+function notedOnTheirOwn(
+  slug: string,
+  stale: ReadonlyMap<number, string>,
+  report: ForgeRequest["report"],
+): void {
+  if (stale.size === 0) return;
+  report.hubNotServed ??= [];
+  for (const [pull, reason] of stale)
+    report.hubNotServed.push({ part: "pull", code: "not-held", reason, pull });
+  log.info(
+    "the hub holds no copy of these pull requests inside their bound, so each is read on its own on the forge",
+    {
+      repository: slug,
+      reasons: [...stale].map(([pull, why]) => `#${pull}: ${why}`).join("; "),
+    },
+  );
 }
 
 /**
