@@ -6,14 +6,16 @@
  */
 import type { Database } from "bun:sqlite";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { readLine } from "../../dispatch/lib/line-store.ts";
 import { stateDb } from "../../dispatch/lib/state.ts";
 import {
+  type HubReportCounts,
   type TickReceipt,
   readReceipt,
   receiptPaths,
+  type ReportVolume,
 } from "../../dispatch/receipts.ts";
 import { isMapping } from "../../shared/config-layers.ts";
 import { swallow } from "../../shared/errors.ts";
@@ -36,12 +38,26 @@ import {
   DAY_MS,
   DRIVE_POLLS_CAPABILITY,
   DRIVE_POLLS_KIND,
+  RECEIPT_RETENTION_MS,
   REPORT_BYTES as MAX_BYTES,
   REPORT_LIMIT as MAX_RECORDS,
   type ReportRecord,
 } from "../core/host-wire.ts";
 import { drivePollRecords } from "./drive-polls.ts";
 import { lineRecords, observedReportStager } from "./line-parts.ts";
+import { REPORT_DATABASE, reclaimFreedSpace } from "./report-health.ts";
+import {
+  expireReceipts,
+  numberWaitingReceipts,
+  returnUnacknowledgedReceipts,
+  stageReceipt,
+  RECEIPT_LOOKUP_MIGRATION,
+  receiptRejected,
+  receiptStaged,
+  rejectReceipt,
+  WAITING_RECEIPTS_MIGRATION,
+  waitingRecords,
+} from "./report-receipts.ts";
 const MAX_PAGES = 10;
 const RETENTION_MS = 30 * DAY_MS;
 const OBSERVATION_DATABASE = "hub-report-observations.sqlite";
@@ -85,7 +101,7 @@ export function hostIncarnation(root: string): string {
 
 function reportDb(root: string): Outcome<Database, OpenCode> {
   return openDatabase({
-    path: join(root, "hub-report.sqlite"),
+    path: join(root, REPORT_DATABASE),
     busyMs: 200,
     migrations: [
       {
@@ -108,6 +124,8 @@ function reportDb(root: string): Outcome<Database, OpenCode> {
         PRIMARY KEY (repository, kind, key)
       );`,
       },
+      { additive: true, sql: WAITING_RECEIPTS_MIGRATION },
+      { additive: true, sql: RECEIPT_LOOKUP_MIGRATION },
     ],
   });
 }
@@ -226,23 +244,46 @@ function* launchRecords(db: Database, scope: string): Iterable<SourceRecord> {
     };
 }
 
+/** How long a receipt file may still change: the tick that wrote it amends it while it reviews progress. */
+const RECEIPT_SETTLE_MS = 15 * 60_000;
+
+/**
+ * When a file last changed, or now when it cannot be read, so it is read
+ * again. The status-change time counts too: an amendment that restores the
+ * original modification time still moves it, and nothing can set it back.
+ */
+function fileMtimeMs(path: string): number {
+  try {
+    const stat = statSync(path);
+    return Math.max(stat.mtimeMs, stat.ctimeMs);
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+}
+
 function* observedRecords(
   db: Database,
   root: string,
   scope: string,
   cutoff: number,
-  knownReceipts: ReadonlySet<string>,
+  receiptCutoff: number,
+  skipReceipt: (runId: string, path: string) => boolean,
 ): Iterable<SourceRecord> {
   const line = readLine(root);
   if (!line.ok) swallow(line.failure.cause, line.failure.reason);
   else if (line.value !== null) yield* lineRecords(line.value);
   // The current tick's receipt is only final after this report call; read
   // completed receipt files, so the next tick sends it with its final result.
-  const oldestDay = isoFromMs(cutoff).slice(0, 10);
+  // A run id opens with its tick's start time, so a receipt the hub would no
+  // longer keep is passed over without reading its file.
+  const oldest = isoFromMs(receiptCutoff);
+  const oldestRun = oldest.replace(/[:.]/g, "-");
   for (const path of receiptPaths(root)) {
+    const runId = basename(path, ".json");
     if (
-      basename(dirname(path)) < oldestDay ||
-      knownReceipts.has(basename(path, ".json"))
+      basename(dirname(path)) < oldest.slice(0, 10) ||
+      runId < oldestRun ||
+      skipReceipt(runId, path)
     )
       continue;
     const receipt = readReceipt(path);
@@ -421,6 +462,55 @@ function* storedObservations(
     yield { ...row, body: JSON.parse(row.body) };
 }
 
+interface Staged {
+  acknowledgement: number;
+  oversized: OversizedRecord[];
+  staged: ReportVolume;
+  expired: number;
+}
+
+interface Trim {
+  sameIncarnation: boolean;
+  scopeChanged: boolean;
+  cutoff: number;
+  receiptCutoff: number;
+  scope: string;
+  acknowledgement: number;
+}
+
+/**
+ * Drop what the outbox no longer sends, and put receipts numbered but not
+ * acknowledged back among the waiting ones. Returns how many receipts were
+ * dropped for their age.
+ */
+function trimOutbox(outbox: Database, trim: Trim): number {
+  if (!trim.sameIncarnation) {
+    outbox.run("DELETE FROM report_records");
+    outbox.run("DELETE FROM report_receipts");
+    outbox.run("DELETE FROM report_rejected_receipts");
+  }
+  outbox
+    .query(
+      "DELETE FROM report_records WHERE observed_at < ? AND kind <> 'receipt'",
+    )
+    .run(trim.cutoff);
+  // Only a narrower scope leaves records of another repository behind.
+  if (trim.scopeChanged)
+    outbox
+      .query(
+        "DELETE FROM report_records WHERE repository NOT IN (SELECT value FROM json_each(?))",
+      )
+      .run(trim.scope);
+  const expired = expireReceipts(
+    outbox,
+    trim.receiptCutoff,
+    trim.scope,
+    trim.acknowledgement,
+  );
+  returnUnacknowledgedReceipts(outbox, trim.acknowledgement);
+  return expired;
+}
+
 /** Stage all new observations before the first network call can see them. */
 function stageReports(
   outbox: Database,
@@ -429,7 +519,7 @@ function stageReports(
   incarnation: string,
   hello: ReportHello,
   captured: Database,
-): { acknowledgement: number; oversized: OversizedRecord[] } {
+): Staged {
   const repositories = [
     ...new Set(hello.repositories.map((repo) => repo.toLowerCase())),
   ].sort((left, right) => left.localeCompare(right));
@@ -443,24 +533,26 @@ function stageReports(
       sameIncarnation ? previous.revision : 0,
       acknowledgement,
     );
-    if (!sameIncarnation) outbox.run("DELETE FROM report_records");
-
-    const cutoff = currentMs() - RETENTION_MS;
-    outbox
-      .query(`DELETE FROM report_records WHERE observed_at < ? OR
-      repository NOT IN (SELECT value FROM json_each(?))`)
-      .run(cutoff, scope);
-    const knownReceipts =
-      sameIncarnation && previous.scope === scope
-        ? new Set(
-            outbox
-              .query<{ key: string }, []>(
-                "SELECT DISTINCT key FROM report_records WHERE kind = 'receipt'",
-              )
-              .all()
-              .map(({ key }) => key),
-          )
-        : new Set<string>();
+    const now = currentMs();
+    const cutoff = now - RETENTION_MS;
+    const receiptCutoff = now - RECEIPT_RETENTION_MS;
+    const expired = trimOutbox(outbox, {
+      sameIncarnation,
+      scopeChanged: previous?.scope !== scope,
+      cutoff,
+      receiptCutoff,
+      scope,
+      acknowledgement,
+    });
+    const reuse = sameIncarnation && previous.scope === scope;
+    // A receipt file is final once the tick that wrote it has settled: a
+    // file written or amended since then is read again, and the outbox
+    // keeps the body it already holds when nothing changed.
+    const settled = now - RECEIPT_SETTLE_MS;
+    const skipReceipt = (runId: string, path: string): boolean =>
+      reuse &&
+      (receiptRejected(outbox, runId) ||
+        (receiptStaged(outbox, runId) && fileMtimeMs(path) < settled));
     const put = outbox.query(`INSERT INTO report_records
       (repository, kind, key, generation, revision, body, observed_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -474,6 +566,7 @@ function stageReports(
       WHERE repository = ? AND kind = ? AND key = ? AND observed_at < ?`);
     const seen = new Set<string>();
     const oversized: OversizedRecord[] = [];
+    const staged = { records: 0, bytes: 0 };
     const remove = outbox.query(
       "DELETE FROM report_records WHERE repository = ? AND kind = ? AND key = ? AND observed_at <= ?",
     );
@@ -486,6 +579,7 @@ function stageReports(
       const observedAt = Number.isFinite(record.observedAt)
         ? (record.observedAt ?? currentMs())
         : currentMs();
+      if (observedAt < (kind === "receipt" ? receiptCutoff : cutoff)) return;
       const candidate = {
         repository,
         kind,
@@ -495,11 +589,20 @@ function stageReports(
         body,
       };
       const singleton = JSON.stringify({ incarnation, records: [candidate] });
-      if (observedAt < cutoff) return;
       const bytes = Buffer.byteLength(singleton);
       if (bytes > MAX_BYTES) {
         oversized.push({ repository, kind, bytes });
         remove.run(repository, kind, key, observedAt);
+        if (kind === "receipt") rejectReceipt(outbox, key, observedAt);
+        return;
+      }
+      const json = JSON.stringify(body);
+      const count = () => {
+        staged.records++;
+        staged.bytes += Buffer.byteLength(json);
+      };
+      if (kind === "receipt") {
+        if (stageReceipt(outbox, repository, key, json, observedAt)) count();
         return;
       }
       const changed = put.run(
@@ -508,12 +611,12 @@ function stageReports(
         key,
         generation,
         revision + 1,
-        JSON.stringify(body),
+        json,
         observedAt,
       ).changes;
       revision += changed;
-      if (changed === 0)
-        refresh.run(observedAt, repository, kind, key, observedAt);
+      if (changed > 0) count();
+      else refresh.run(observedAt, repository, kind, key, observedAt);
     };
     const stageObserved = observedReportStager(
       outbox,
@@ -527,7 +630,8 @@ function stageReports(
       root,
       scope,
       cutoff,
-      knownReceipts,
+      receiptCutoff,
+      skipReceipt,
     ))
       stageObserved(record, revision + 1, remember);
     for (const record of storedObservations(
@@ -553,29 +657,77 @@ function stageReports(
         incarnation = excluded.incarnation, revision = excluded.revision,
         acknowledgement = excluded.acknowledgement, scope = excluded.scope`)
       .run(incarnation, revision, acknowledgement, scope);
-    return { acknowledgement, oversized };
+    return { acknowledgement, oversized, staged, expired };
   });
 }
 
-/** Read one ordered page without materializing its unsent tail. */
+interface PageRead {
+  page: ReportPage;
+  /** The bytes of the page's record bodies. */
+  bodyBytes: number;
+  /** Whether a record too large for any page was passed over. */
+  oversized: boolean;
+}
+
+/**
+ * Read one ordered page without materializing its unsent tail. A record too
+ * large for a page on its own is passed over, so the hub's acknowledgement of
+ * a later record moves the queue past it instead of stopping it there.
+ */
 function pageAfter(
   outbox: Database,
   incarnation: string,
   checkpoint: number,
-): ReportPage {
+): PageRead {
   const records: ReportRecord[] = [];
-  let bytes = Buffer.byteLength(JSON.stringify({ incarnation, records }));
+  const empty = Buffer.byteLength(JSON.stringify({ incarnation, records }));
+  let bytes = empty;
+  let bodyBytes = 0;
+  let oversized = false;
   const rows = outbox.query<StoredRecord, [number, number]>(`SELECT
     repository, kind, key, generation, revision, body
     FROM report_records WHERE revision > ? ORDER BY revision LIMIT ?`);
-  for (const row of rows.iterate(checkpoint, MAX_RECORDS)) {
-    const record = { ...row, body: JSON.parse(row.body) };
-    bytes +=
-      Buffer.byteLength(JSON.stringify(record)) + (records.length > 0 ? 1 : 0);
-    if (bytes > MAX_BYTES) break;
-    records.push(record);
+  // A scan that met only records too large for a page continues past them,
+  // so valid records behind them are not mistaken for an empty queue.
+  let from = checkpoint;
+  for (;;) {
+    let scanned = 0;
+    let full = true;
+    for (const row of rows.iterate(from, MAX_RECORDS)) {
+      scanned++;
+      from = row.revision;
+      const record = { ...row, body: JSON.parse(row.body) };
+      const size = Buffer.byteLength(JSON.stringify(record));
+      if (empty + size > MAX_BYTES) {
+        oversized = true;
+        continue;
+      }
+      bytes += size + (records.length > 0 ? 1 : 0);
+      if (bytes > MAX_BYTES) {
+        full = false;
+        break;
+      }
+      records.push(record);
+      bodyBytes += Buffer.byteLength(row.body);
+    }
+    if (records.length > 0 || !full || scanned < MAX_RECORDS) break;
   }
-  return { incarnation, records };
+  return { page: { incarnation, records }, bodyBytes, oversized };
+}
+
+/** The next page: the numbered records first, then the newest waiting receipts. */
+function nextPage(
+  outbox: Database,
+  incarnation: string,
+  checkpoint: number,
+): PageRead {
+  const read = pageAfter(outbox, incarnation, checkpoint);
+  if (read.page.records.length > 0) return read;
+  const receipts = numberWaitingReceipts(outbox, incarnation);
+  const oversized = read.oversized || receipts.oversized;
+  if (receipts.numbered === 0) return { ...read, oversized };
+  const numbered = pageAfter(outbox, incarnation, checkpoint);
+  return { ...numbered, oversized: numbered.oversized || oversized };
 }
 
 interface OversizedRecord {
@@ -587,12 +739,19 @@ interface OversizedRecord {
 type ReportFailure =
   | OpenCode
   | "invalid-report-acknowledgement"
+  | "oversized-report-record"
   | "report-unavailable";
 
+/**
+ * Stage this tick's records, then send pages until the queue is empty, the
+ * hub defers or `MAX_PAGES` were sent. `measured` is handed how the queue
+ * moved whenever staging succeeded, whatever the sending did.
+ */
 export async function reportHostTick(
   root: string,
   hello: ReportHello,
   call: (page: ReportPage) => Promise<{ acknowledgement: number } | null>,
+  measured?: (counts: HubReportCounts) => void,
 ): Promise<Outcome<void, ReportFailure>> {
   if (!Number.isSafeInteger(hello.acknowledgement) || hello.acknowledgement < 0)
     return failed(
@@ -623,23 +782,51 @@ export async function reportHostTick(
             `jig dispatch: skipped hub report record ${repository} ${kind} (${bytes} bytes exceeds ${MAX_BYTES})`,
           );
         let checkpoint = staged.acknowledgement;
+        let oversized = staged.oversized.length > 0;
+        const acknowledged = { records: 0, bytes: 0 };
+        const settle = (
+          result: Outcome<void, ReportFailure>,
+        ): Outcome<void, ReportFailure> => {
+          measured?.({
+            staged: staged.staged,
+            acknowledged,
+            expired: staged.expired,
+            revision: localState(outbox)?.revision ?? checkpoint,
+            acknowledgement: checkpoint,
+            waiting: waitingRecords(outbox, checkpoint),
+          });
+          reclaimFreedSpace(outbox);
+          return result;
+        };
+        const done = (): Outcome<void, ReportFailure> =>
+          oversized
+            ? failed(
+                "oversized-report-record",
+                "a local record exceeds the hub's report byte limit",
+              )
+            : ok(undefined);
         for (let count = 0; count < MAX_PAGES; count++) {
-          const page = pageAfter(outbox, incarnation, checkpoint);
-          const last = page.records.at(-1);
+          const read = nextPage(outbox, incarnation, checkpoint);
+          oversized ||= read.oversized;
+          const last = read.page.records.at(-1);
           if (last === undefined) break;
-          const answer = await call(page);
-          if (answer === null) return ok(undefined);
+          const answer = await call(read.page);
+          if (answer === null) return settle(done());
           if (answer.acknowledgement !== last.revision)
-            return failed(
-              "invalid-report-acknowledgement",
-              "the hub acknowledged a different report page",
+            return settle(
+              failed(
+                "invalid-report-acknowledgement",
+                "the hub acknowledged a different report page",
+              ),
             );
           checkpoint = answer.acknowledgement;
           outbox
             .query("UPDATE report_state SET acknowledgement = ? WHERE id = 1")
             .run(checkpoint);
+          acknowledged.records += read.page.records.length;
+          acknowledged.bytes += read.bodyBytes;
         }
-        return ok(undefined);
+        return settle(done());
       },
       { root, name: "hub-report", waitMs: 0 },
     );
