@@ -256,19 +256,34 @@ function verifierDirectoryProtected(stat: BigIntStats): boolean {
 }
 
 /**
- * Whether every directory from a trusted root down to the verifier's parent is
- * the machine's own and writable by no group or other. A protected root can
- * hold a group-writable subdirectory, and another account could replace the
- * verifier there after the checks below but before it is opened.
+ * The directories a trusted root's protection has to reach: the root itself,
+ * then every directory between it and the verifier's parent. Enumerated in one
+ * place so the root cannot be skipped when the verifier sits below a
+ * subdirectory.
  */
-function chainProtected(root: string, executable: string): boolean {
+function protectedChain(root: string, executable: string): string[] {
+  const chain = [root];
   let at = root;
   for (const part of relative(root, dirname(executable)).split(sep)) {
-    at = part === "" ? at : join(at, part);
-    const stat = lstatSync(at, { bigint: true, throwIfNoEntry: false });
-    if (stat === undefined || !verifierDirectoryProtected(stat)) return false;
+    if (part === "") continue;
+    at = join(at, part);
+    chain.push(at);
   }
-  return true;
+  return chain;
+}
+
+/**
+ * Whether every directory on the protected chain is the machine's own and
+ * writable by no group or other. A writable directory anywhere on it — the
+ * trusted root included — lets another account replace the verifier below it,
+ * or the subdirectory that leads to it, after the checks below but before it
+ * is opened.
+ */
+function chainProtected(root: string, executable: string): boolean {
+  return protectedChain(root, executable).every((directory) => {
+    const stat = lstatSync(directory, { bigint: true, throwIfNoEntry: false });
+    return stat !== undefined && verifierDirectoryProtected(stat);
+  });
 }
 
 /**
