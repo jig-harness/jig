@@ -813,11 +813,12 @@ hub serves the copies the hosts reported.
   which spends the tracker application's own budget every hour whether or
   not anything changed. The sweep rotates between repositories and tracker
   queues, reading a bounded batch of pull requests or a page of issues on
-  each turn. The 30-second chunk deadline leaves room to save progress and
-  release the job lease before the next chunk starts. A sweep that cannot
-  confirm every target within 15 minutes reports which repositories and
-  queues it left unconfirmed. Each
-  change, thread-state transition or deletion the sweep finds that no
+  each turn. A rate-limited read can wait for the reset while the sweep
+  continues with other work. Each chunk stops admitting reads before its
+  30-second deadline so it can save progress and release the job lease.
+  A sweep that cannot confirm every target within 15 minutes reports
+  which repositories and queues it left unconfirmed. Each change,
+  thread-state transition or deletion the sweep finds that no
   delivery brought is counted as drift
   ([Observability](#observability)). A tracker whose deliveries the hub
   cannot verify (Jira, until it can) is read by the change probe's small

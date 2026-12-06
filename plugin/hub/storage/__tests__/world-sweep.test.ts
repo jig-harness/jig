@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
+import { outboundFailure } from "../../../shared/outbound/failure.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
 import type { HubEvent } from "../../core/observability.ts";
 import { readJob, takeInFlightRead } from "../../core/operations.ts";
@@ -310,6 +311,82 @@ test("an individual read can expire and release its lease within the parent time
         ok("confirmed"),
       ),
     ).toEqual(ok({ taken: true, value: "confirmed" }));
+  } finally {
+    close();
+  }
+});
+
+test("the sweep retries rate-limited pulls and queue pages after reset while other work continues", async () => {
+  const { close, context, job, ports, put } = fixture();
+  try {
+    expect(
+      (
+        await put(
+          LARGE,
+          Array.from({ length: 10 }, (_, index) => pull(`pull:${index + 1}`)),
+        )
+      ).ok,
+    ).toBe(true);
+    expect((await put(SMALL, [pull("pull:1")])).ok).toBe(true);
+    const resetAt = START + 2 * MINUTE;
+    const calls: string[] = [];
+    const hold = () => ({
+      ok: false as const,
+      failure: outboundFailure("rate-limited", "fixture reset", {
+        until: resetAt,
+      }),
+    });
+    const reader: WorldReader = {
+      read: async (_unit, input) => {
+        const label = `${input.partition}/${input.target}`;
+        calls.push(label);
+        if (label === `repo:${LARGE}/pull:1` && ports.clock.now() < resetAt)
+          return hold();
+        return ok({
+          writes: [
+            input.kind === "repo"
+              ? { target: input.target, kind: "repo", facts: [] }
+              : pull(input.target),
+          ],
+          notModified: true,
+        });
+      },
+      inventory: async () => {
+        calls.push("queue:HELP");
+        return ports.clock.now() < resetAt
+          ? hold()
+          : ok({ writes: [], next: null });
+      },
+    };
+    const handler = reconciliationHandler(
+      ports,
+      reader,
+      {
+        github: true,
+        queues: ["HELP"],
+        repositories: () => ok([LARGE, SMALL]),
+      },
+      false,
+    );
+    const run = () =>
+      handler(context(), { job: SWEEP_JOB, dueAt: ports.clock.now() });
+    expect(await run()).toEqual(ok(undefined));
+    const attempted = calls.length;
+    expect(calls).toContain(`repo:${SMALL}/pull:1`);
+    expect(calls).toContain(`repo:${LARGE}/pull:9`);
+    ports.advance(2_000);
+    expect(await run()).toEqual(ok(undefined));
+    expect(calls).toHaveLength(attempted);
+    const held = await job();
+    expect(held.ok && held.value?.finishedAt).toBeNull();
+
+    ports.advance(resetAt - ports.clock.now());
+    expect(await run()).toEqual(ok(undefined));
+    expect(calls.slice(attempted).sort()).toEqual(
+      [`repo:${LARGE}/pull:1`, "queue:HELP"].sort(),
+    );
+    const finished = await job();
+    expect(finished.ok && finished.value?.finishedAt).toBe(resetAt);
   } finally {
     close();
   }

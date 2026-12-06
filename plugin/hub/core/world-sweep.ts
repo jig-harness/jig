@@ -18,6 +18,13 @@ import {
   type WorldJobPorts,
 } from "./world-refresh.ts";
 
+import {
+  failedToReleaseRead,
+  sweepReadResult,
+  type ReadResult,
+  type Retry,
+} from "./world-sweep-retry.ts";
+
 export const SWEEP_MS = 60 * 60_000;
 const WALK_MS = 15 * 60_000;
 const CHUNK_MS = 30_000;
@@ -35,15 +42,17 @@ export interface ReconciliationOptions {
   readonly repositories: (context: UnitContext) => Outcome<readonly string[]>;
 }
 
-type Repository = {
+type Deferred = { readonly target: string; readonly retry: Retry | null };
+type ReadLane = { readonly nextAt: number; readonly retry: Retry | null };
+type Repository = ReadLane & {
   readonly kind: "repo";
   readonly name: string;
   /** Null until the inventory has been read. */
   readonly after: string | null;
-  /** Targets claimed by another reader during the scan, retried at its end. */
-  readonly deferred: readonly string[];
+  /** Busy or transiently refused pulls, retried after scanning fresh targets. */
+  readonly deferred: readonly Deferred[];
 };
-type Queue = { readonly kind: "queue"; readonly name: string };
+type Queue = ReadLane & { readonly kind: "queue"; readonly name: string };
 type Lane = Repository | Queue;
 type Walk = {
   readonly phase: "sweep";
@@ -105,61 +114,18 @@ async function startWalk(
             name,
             after: null,
             deferred: [],
+            nextAt: 0,
+            retry: null,
           }),
         ),
         ...[...new Set(options.queues)].map(
-          (name): Queue => ({ kind: "queue", name }),
+          (name): Queue => ({ kind: "queue", name, nextAt: 0, retry: null }),
         ),
       ],
       missed: [],
     },
     done: false,
   });
-}
-
-const RESOURCE_FAILURES = new Set([
-  "not-found",
-  "unauthorized",
-  "invalid",
-  "unreachable",
-  "server-fault",
-  "too-costly",
-]);
-
-/** Report a target that cannot be confirmed while the other targets proceed. */
-export function targetUnavailable(
-  ports: WorldJobPorts,
-  context: UnitContext,
-  target: string,
-  code: string,
-  sweep = false,
-): boolean {
-  if (
-    !RESOURCE_FAILURES.has(code) &&
-    !(sweep && (code === "deadline-passed" || code === "rate-limited"))
-  )
-    return false;
-  ports.observability.event(context, {
-    name: "hub.world.target-unreadable",
-    at: ports.clock.now(),
-    code,
-    fields: { target },
-  });
-  return true;
-}
-
-type ReadResult = "done" | "busy" | "missed";
-
-function readResult(
-  ports: WorldJobPorts,
-  context: UnitContext,
-  label: string,
-  read: Outcome<boolean>,
-): Outcome<ReadResult> {
-  if (read.ok) return ok(read.value ? "done" : "busy");
-  return targetUnavailable(ports, context, label, read.failure.code, true)
-    ? ok("missed")
-    : read;
 }
 
 function readTimeout(
@@ -180,8 +146,7 @@ function readTarget(
   reader: WorldReader,
   context: UnitContext,
   partition: string,
-  target: string,
-  kind: "repo" | "pull",
+  request: Deferred & { readonly kind: "repo" | "pull" },
   startedAt: number,
 ): Promise<Outcome<ReadResult>> {
   return refreshWorld(
@@ -189,12 +154,25 @@ function readTarget(
     reader,
     context,
     partition,
-    target,
-    kind,
+    request.target,
+    request.kind,
     true,
     false,
     readTimeout(ports, context, startedAt),
-  ).then((read) => readResult(ports, context, `${partition}/${target}`, read));
+  ).then((read) =>
+    sweepReadResult(
+      ports,
+      context,
+      `${partition}/${request.target}`,
+      read,
+      startedAt + WALK_MS,
+      request.retry,
+    ),
+  );
+}
+
+function waitForRetry(lane: Lane, retry: Retry): Turn {
+  return { next: { ...lane, nextAt: retry.at, retry }, progressed: true };
 }
 
 async function readQueue(
@@ -220,18 +198,31 @@ async function readQueue(
       ),
   );
   if (!page.ok) {
-    if (page.failure.code === "lease-lost")
+    if (
+      page.failure.code === "lease-lost" &&
+      !failedToReleaseRead(page.failure)
+    )
       return ok({ next: lane, progressed: false });
-    return targetUnavailable(ports, context, target, page.failure.code, true)
-      ? ok({ next: null, progressed: true, missed: true })
-      : page;
+    const read = sweepReadResult(
+      ports,
+      context,
+      target,
+      page,
+      startedAt + WALK_MS,
+      lane.retry,
+    );
+    if (!read.ok) return read;
+    return ok(
+      read.value.kind === "retry"
+        ? waitForRetry(lane, read.value.retry)
+        : { next: null, progressed: true, missed: true },
+    );
   }
-  return page.value.taken
-    ? ok({
-        next: page.value.value.done ? null : lane,
-        progressed: true,
-      })
-    : ok({ next: lane, progressed: false });
+  if (!page.value.taken) return ok({ next: lane, progressed: false });
+  return ok({
+    next: page.value.value.done ? null : { ...lane, nextAt: 0, retry: null },
+    progressed: true,
+  });
 }
 
 /** List a page of pulls that contribute data a host can read. */
@@ -276,6 +267,57 @@ async function listPulls(
   });
 }
 
+function pickPullBatch(
+  page: { tail: string | undefined; targets: string[] },
+  deferred: readonly Deferred[],
+  now: number,
+): { batch: readonly Deferred[]; pending: Deferred[] } {
+  if (page.tail !== undefined)
+    return {
+      batch: page.targets.map((target) => ({ target, retry: null })),
+      pending: [...deferred],
+    };
+  const batch = deferred
+    .filter(({ retry }) => retry === null || retry.at <= now)
+    .slice(0, BATCH_SIZE);
+  const selected = new Set(batch);
+  return { batch, pending: deferred.filter((entry) => !selected.has(entry)) };
+}
+
+function pullBatchTurn(
+  reads: ReadonlyArray<{ requested: Deferred; read: Outcome<ReadResult> }>,
+  lane: Repository,
+  pending: Deferred[],
+  tail: string | undefined,
+  skipped: boolean,
+): Outcome<Turn> {
+  let advanced = skipped;
+  let missed = false;
+  for (const { requested, read } of reads) {
+    if (!read.ok) return read;
+    if (read.value.kind === "retry")
+      pending.push({ ...requested, retry: read.value.retry });
+    if (read.value.kind === "busy") pending.push(requested);
+    advanced ||= read.value.kind !== "busy";
+    missed ||= read.value.kind === "missed";
+  }
+  const done = tail === undefined && pending.length === 0;
+  const nextAt =
+    tail === undefined
+      ? pending.reduce(
+          (soon, { retry }) => Math.min(soon, retry?.at ?? 0),
+          Number.MAX_SAFE_INTEGER,
+        )
+      : 0;
+  return ok({
+    next: done
+      ? null
+      : { ...lane, after: tail ?? lane.after, deferred: pending, nextAt },
+    progressed: done || advanced,
+    missed,
+  });
+}
+
 /** Read one bounded batch from a repo, without re-reading a leased target's neighbors. */
 async function readPullBatch(
   ports: WorldJobPorts,
@@ -288,43 +330,31 @@ async function readPullBatch(
 ): Promise<Outcome<Turn>> {
   const page = await listPulls(ports, context, partition, after, startedAt);
   if (!page.ok) return page;
-  const { tail, skipped } = page.value;
-  const targets =
-    tail === undefined
-      ? lane.deferred.slice(0, BATCH_SIZE)
-      : page.value.targets;
-  const deferred =
-    tail === undefined
-      ? lane.deferred.slice(targets.length)
-      : [...lane.deferred];
-  const batch = await Promise.all(
-    targets.map(async (target) => ({
-      target,
+  const { batch, pending } = pickPullBatch(
+    page.value,
+    lane.deferred,
+    ports.clock.now(),
+  );
+  const reads = await Promise.all(
+    batch.map(async (requested) => ({
+      requested,
       read: await readTarget(
         ports,
         reader,
         context,
         partition,
-        target,
-        "pull",
+        { ...requested, kind: "pull" },
         startedAt,
       ),
     })),
   );
-  let advanced = skipped;
-  let missed = false;
-  for (const { target, read } of batch) {
-    if (!read.ok) return read;
-    if (read.value === "busy") deferred.push(target);
-    else advanced = true;
-    missed ||= read.value === "missed";
-  }
-  const done = tail === undefined && deferred.length === 0;
-  return ok({
-    next: done ? null : { ...lane, after: tail ?? after, deferred },
-    progressed: done || advanced,
-    missed,
-  });
+  return pullBatchTurn(
+    reads,
+    lane,
+    pending,
+    page.value.tail,
+    page.value.skipped,
+  );
 }
 
 async function readRepository(
@@ -350,18 +380,19 @@ async function readRepository(
     reader,
     context,
     partition,
-    "repo",
-    "repo",
+    { target: "repo", kind: "repo", retry: lane.retry },
     startedAt,
   );
   if (!read.ok) return read;
+  if (read.value.kind === "retry")
+    return ok(waitForRetry(lane, read.value.retry));
   return ok(
-    read.value === "busy"
+    read.value.kind === "busy"
       ? { next: lane, progressed: false }
       : {
-          next: { ...lane, after: "" },
+          next: { ...lane, after: "", nextAt: 0, retry: null },
           progressed: true,
-          missed: read.value === "missed",
+          missed: read.value.kind === "missed",
         },
   );
 }
@@ -431,12 +462,25 @@ function sliceReached(ports: WorldJobPorts, context: UnitContext): boolean {
   return ports.clock.now() >= context.deadlineAt - CHUNK_MS + START_MS;
 }
 
-function shouldYield(walk: Walk, chunk: Chunk, outOfTime: boolean): boolean {
+function shouldYield(
+  walk: Walk,
+  chunk: Chunk,
+  outOfTime: boolean,
+  now: number,
+): boolean {
+  const ready = walk.pending.filter((lane) => lane.nextAt <= now).length;
   return (
+    ready > 0 &&
+    (chunk.blocked >= ready || chunk.touches >= TURNS_PER_CHUNK || outOfTime)
+  );
+}
+
+function waitingForReset(walk: Progress | null, now: number): boolean {
+  return (
+    walk?.phase === "sweep" &&
     walk.pending.length > 0 &&
-    (chunk.blocked >= walk.pending.length ||
-      chunk.touches >= TURNS_PER_CHUNK ||
-      outOfTime)
+    now < walk.startedAt + WALK_MS &&
+    walk.pending.every((lane) => lane.nextAt > now)
   );
 }
 
@@ -458,6 +502,7 @@ export function sweepHandler(
     const checkpoint = held.value;
     if (checkpoint?.phase === "idle" && ports.clock.now() < checkpoint.nextAt)
       return ok(undefined);
+    if (waitingForReset(checkpoint, ports.clock.now())) return ok(undefined);
     const chunk: Chunk = {
       touches: 0,
       blocked: 0,
@@ -483,18 +528,33 @@ export function sweepHandler(
           chunk.progressed = true;
           return ok({ ...started.value, yield: sliceReached(ports, unit) });
         }
-        const [lane, ...rest] = walk.pending;
-        if (lane === undefined || ports.clock.now() >= walk.startedAt + WALK_MS)
+        const now = ports.clock.now();
+        if (walk.pending.length === 0 || now >= walk.startedAt + WALK_MS)
           return ok(finishWalk(run.job, walk, chunk));
+        const lane = walk.pending.find((entry) => entry.nextAt <= now);
+        if (lane === undefined)
+          return ok({ progress: walk, done: false, yield: true });
         if (sliceReached(ports, unit))
           return ok(pauseWalk(run.job, walk, chunk));
         const result = await (lane.kind === "repo"
           ? readRepository(ports, reader, unit, lane, walk.startedAt)
           : readQueue(ports, reader, unit, lane, walk.startedAt));
         if (!result.ok) return result;
-        const progress = advanceWalk(walk, lane, rest, result.value, chunk);
+        const remaining = walk.pending.filter((entry) => entry !== lane);
+        const progress = advanceWalk(
+          walk,
+          lane,
+          remaining,
+          result.value,
+          chunk,
+        );
         return ok(
-          shouldYield(progress, chunk, sliceReached(ports, unit))
+          shouldYield(
+            progress,
+            chunk,
+            sliceReached(ports, unit),
+            ports.clock.now(),
+          )
             ? pauseWalk(run.job, progress, chunk)
             : { progress, done: false },
         );

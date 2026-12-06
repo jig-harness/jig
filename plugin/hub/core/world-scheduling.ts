@@ -1,3 +1,4 @@
+import { targetUnavailable } from "./world-sweep-retry.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { listHosts } from "./host-operations.ts";
 import { MARKED_JOB } from "./world-marked.ts";
@@ -5,7 +6,6 @@ import { readJobProgress, runJob, type StepResult } from "./jobs.ts";
 import {
   sweepHandler,
   SWEEP_MS,
-  targetUnavailable,
   type ReconciliationOptions,
 } from "./world-sweep.ts";
 import {
