@@ -89,10 +89,10 @@ const setup = {
   repositories: () => ok([REPOSITORY]),
 };
 
-test("a stopped sweep resumes at its last successful target across 50-target chunks", async () => {
+test("a stopped sweep resumes at its last completed pull batch", async () => {
   const { close, context, metrics, ports, put } = fixture();
   try {
-    const targets = Array.from({ length: 100 }, (_, index) =>
+    const targets = Array.from({ length: 220 }, (_, index) =>
       pull(index + 1, false),
     );
     expect((await put(targets)).ok).toBe(true);
@@ -117,18 +117,17 @@ test("a stopped sweep resumes at its last successful target across 50-target chu
     expect(interrupted.ok ? null : interrupted.failure.code).toBe("aborted");
     expect(reads).toEqual([
       "repo",
-      ...targets.slice(0, 7).map(({ target }) => target),
+      ...targets.slice(0, 8).map(({ target }) => target),
     ]);
 
     ports.advance(30_000);
     const first = await handler(context(), run);
     expect(first.ok).toBe(true);
-    expect(reads.slice(8)).toEqual(
-      targets.slice(6, 56).map(({ target }) => target),
-    );
+    expect(reads.at(9)).toBe("pull:005");
+    expect(reads).not.toContain("pull:220");
     expect((await handler(context(), run)).ok).toBe(true);
-    expect(reads.slice(58)).toEqual(
-      targets.slice(56).map(({ target }) => target),
+    expect(reads.slice(9)).toEqual(
+      targets.slice(4).map(({ target }) => target),
     );
     expect(metrics).toEqual([]);
     const done = await ports.storage.run(
@@ -424,6 +423,7 @@ test("a host read-through resumes a sweep's inventory without repeating a page",
       read: async () => ok({ writes: [], notModified: true }),
       inventory: async (_context, _team, cursor) => {
         seen.push(cursor);
+        if (cursor === null) ports.advance(12_000);
         return ok({ writes: [], next: cursor === null ? "page-2" : null });
       },
     };

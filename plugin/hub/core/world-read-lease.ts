@@ -7,7 +7,7 @@ import {
 import { releaseInFlightRead, takeInFlightRead } from "./operations.ts";
 import type { HubPorts } from "./ports.ts";
 import type { StorageFailureCode } from "./storage.ts";
-import type { UnitContext } from "./unit.ts";
+import { runUnit, type UnitContext } from "./unit.ts";
 
 type LeaseAnswer<T> =
   | { readonly taken: false; readonly until: number }
@@ -65,4 +65,26 @@ export async function withWorldReadLease<T, Code extends string>(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Bound the read separately so its caller can still release the lease and checkpoint. */
+export function readWithin<T, Code extends string>(
+  ports: Pick<HubPorts, "clock" | "observability">,
+  context: UnitContext,
+  timeoutMs: number,
+  read: (bounded: UnitContext) => Promise<Outcome<T, Code>>,
+) {
+  const remaining = Math.min(
+    timeoutMs,
+    context.deadlineAt - ports.clock.now() - 1,
+  );
+  if (remaining <= 0)
+    return Promise.resolve(
+      failed("deadline-passed", "the read has no time left"),
+    );
+  return runUnit(
+    ports,
+    { name: context.unit, timeoutMs: remaining, stop: context.signal },
+    read,
+  );
 }

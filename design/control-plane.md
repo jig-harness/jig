@@ -811,10 +811,12 @@ hub serves the copies the hosts reported.
   points for the thread state of the active targets alone, a few points
   each; and a tracker inventory of a few paged requests per served queue,
   which spends the tracker application's own budget every hour whether or
-  not anything changed. The sweep runs in resumable chunks of 50 targets,
-  each a unit with a 30-second deadline, so a chunk fits a serverless
-  platform's per-run limits and a stopped sweep resumes at its next chunk;
-  a sweep must finish within 15 minutes, or its job reads stale. Each
+  not anything changed. The sweep rotates between repositories and tracker
+  queues, reading a bounded batch of pull requests or a page of issues on
+  each turn. The 30-second chunk deadline leaves room to save progress and
+  release the job lease before the next chunk starts. A sweep that cannot
+  confirm every target within 15 minutes reports which repositories and
+  queues it left unconfirmed. Each
   change, thread-state transition or deletion the sweep finds that no
   delivery brought is counted as drift
   ([Observability](#observability)). A tracker whose deliveries the hub
