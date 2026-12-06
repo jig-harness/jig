@@ -21,7 +21,7 @@
  * included: a false hold a person clears, never a false release. Both reads
  * are made only when a candidate record exists, and once for all of them.
  */
-import { liveHostDrivers } from "../../skills/drive-pr/scripts/lib/driver/host-drivers.ts";
+import { possibleHostDrivers } from "../../skills/drive-pr/scripts/lib/driver/host-drivers.ts";
 import type { HostDriver } from "../../skills/drive-pr/scripts/lib/driver/host-drivers.ts";
 import type { Outcome } from "../../shared/outcome.ts";
 import { type CwdScan, holdersIn, scanCwds } from "../../shared/process-cwd.ts";
@@ -44,7 +44,7 @@ const SCAN_TIMEOUT_SEC = 30;
 
 /** This host's reads. */
 export const hostWitness: HostWitness = {
-  drivers: () => liveHostDrivers(),
+  drivers: () => possibleHostDrivers(),
   scan: () =>
     scanCwds(localProbe(SCAN_TIMEOUT_SEC), {
       deadlineMs: SCAN_TIMEOUT_SEC * 1000,

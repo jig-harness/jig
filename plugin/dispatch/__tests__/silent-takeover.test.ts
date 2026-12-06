@@ -313,14 +313,10 @@ describe("jig dispatch and a running ledger inside the lease window whose driver
     return (JSON.parse(r.stdout) as TickReceipt).repos[0];
   };
 
-  it("reads it as silent and plans its takeover at the same tick, without waiting out the lease window", async () => {
+  it("keeps it driven until the lease expires, even when this host shows its driver ended", async () => {
     const w = fixture(`${CLONE}@${hostLabel()}`, await deadPid(), fresh);
     const report = await plan(w);
-    const [takeover] = report?.actions ?? [];
-    expect(takeover).toMatchObject({ stage: "rearm", target: "PR #7" });
-    expect(takeover?.takeoverGone).toContain("no longer runs");
-    expect(takeover?.reason).toContain("this host shows its run ended");
-    expect(takeover?.evidence).toMatchObject({ driverGone: true });
+    expect(report?.actions).toEqual([]);
   }, 90_000);
 
   /** PR #7's fresh running ledger in `clone`, with a person's rearm request bound to it and its label on. */

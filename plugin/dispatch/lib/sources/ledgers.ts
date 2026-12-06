@@ -146,7 +146,7 @@ import type { PickupArms } from "../pickup-arms.ts";
 import { noLedger, rearmRequest } from "./ledger-arming.ts";
 import { type Admit, type BaseHead, baseHeads, classed } from "./base-heads.ts";
 export type { Admit } from "./base-heads.ts";
-import { ended, passedBefore, type TickBound } from "./bounded.ts";
+import { ended, passedBefore, secondsLeft, type TickBound } from "./bounded.ts";
 import type { LabelConfig } from "../labels.ts";
 import { classifyRearm } from "../rearm-binding.ts";
 import type { Listing } from "../tick-comments.ts";
@@ -834,7 +834,7 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
       readFailed: true,
     };
   const ledger = snapshot.canonical.parsed.ledger;
-  const presence = await runningPresence(pr.number, ledger, r);
+  const presence = await r.admit(() => runningPresence(pr.number, ledger, r));
   const stop = rearmStopOf(ledger, snapshot.canonical.comment.id, presence);
   const request = rearmRequest(pr, r, listing.value, stop);
   const park = await readPark(
@@ -961,7 +961,7 @@ export async function readDrives(
             gone: false,
             why: passedBefore("this host looked for its driver's run"),
           })
-        : driverPresence(pr, ledger),
+        : driverPresence(pr, ledger, undefined, secondsLeft(bound)),
     comments: comments ?? ((pr) => listComments({ repo: slug, number: pr })),
     reviewerFailures: reviewer?.policy ?? reviewerFailurePolicy({}),
     ...(reviewer === undefined ? {} : { cwd: reviewer.cwd }),

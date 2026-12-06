@@ -216,7 +216,14 @@ export function strandedByRecord(
         stage: record.action,
         account: record.account,
         heldSince,
-        ...(blocked === null ? { stuck: state.reason } : { blocked }),
+        ...(blocked === null
+          ? {
+              stuck: state.reason,
+              // The trailing witness detail changes as processes come and go;
+              // backlog identity must remain tied to the underlying hold.
+              stuckKey: state.reason.split(";", 1)[0] ?? state.reason,
+            }
+          : { blocked }),
       },
       cause: "needs-person",
       notice: strandedHoldNotice(slug, pr, {

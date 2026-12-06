@@ -50,6 +50,7 @@ export async function driverPresence(
   pr: number,
   ledger: Ledger,
   drivers: LiveDrivers = liveHostDrivers,
+  timeoutSec: number | undefined = undefined,
 ): Promise<DriverPresence> {
   const { clone, started } = ledger.driver;
   const at = clone.lastIndexOf("@");
@@ -77,7 +78,7 @@ export async function driverPresence(
     };
   const result = await run(tsArgv(PRESENCE, [String(pr), key, started]), {
     stderr: "pipe",
-    timeoutSec: helperTimeoutSeconds(),
+    timeoutSec: Math.min(helperTimeoutSeconds(), timeoutSec ?? Infinity),
   });
   const said = answerOf(result);
   if ("unread" in said)
@@ -88,12 +89,12 @@ export async function driverPresence(
   return { gone: said.verdict === "gone", why: said.why };
 }
 
-/** A running ledger's class beside what this host shows of its driver: a `driven` one whose driver this host shows gone is `silent` all the same. */
+/** A stale running ledger's class beside what this host shows of its driver. A fresh heartbeat remains `driven`, so `drive.ts` remains the admission authority. */
 export function withPresence(
   classified: Classified,
   presence: DriverPresence | null,
 ): Classified {
-  if (classified.class !== "driven" || presence?.gone !== true)
+  if (classified.class !== "silent" || presence?.gone !== true)
     return classified;
   return {
     class: "silent",

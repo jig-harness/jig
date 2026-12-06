@@ -32,7 +32,7 @@ import type { HarnessName } from "../../../../../shared/agent-harness/index.ts";
 import { DB_FILE, dbPathFor, MIGRATIONS } from "../state/db.ts";
 import type { LockRow } from "../state/lock.ts";
 import { stateRoot } from "../state/store.ts";
-import { type Claim, claimAlive, claimOf } from "./locks.ts";
+import { type Claim, claimAlive, claimOf, holderGone } from "./locks.ts";
 
 /** A live driver of one pull request, as its lock records it. */
 export interface HostDriver {
@@ -92,12 +92,46 @@ export function liveHostDrivers(
   }
 }
 
-function driverOf(row: LockRow & { clone: string }): HostDriver[] {
+/** Every driver this host cannot prove gone, including one with a stale heartbeat. */
+export function possibleHostDrivers(
+  root?: string,
+): Outcome<HostDriver[], "unreadable"> {
+  const what =
+    "the drive's database could not be read for its possible drivers";
+  const path = attempt("unreadable", what, () =>
+    dbPathFor(join(databaseRoot(root ?? stateRoot()), "clone")),
+  );
+  if (!path.ok) return path;
+  const opened = openReadOnly({ path: path.value, migrations: MIGRATIONS });
+  if (!opened.ok)
+    return failed(
+      "unreadable",
+      `${what}: ${opened.failure.reason}`,
+      opened.failure.cause,
+    );
+  if (opened.value === null) return ok([]);
+  const { db } = opened.value;
+  try {
+    return attempt("unreadable", what, () =>
+      (
+        db
+          .query("SELECT * FROM locks WHERE name GLOB 'pr-drive-[0-9]*'")
+          .all() as (LockRow & { clone: string })[]
+      ).flatMap((row) => driverOf(row, true)),
+    );
+  } finally {
+    db.close();
+  }
+}
+
+function driverOf(
+  row: LockRow & { clone: string },
+  possible = false,
+): HostDriver[] {
   const pr = PR_LOCK.exec(row.name)?.[1];
   if (pr === undefined) return [];
   const claim = claimOf(row);
-  if (!claimAlive(claim) || !(samePidNamespace(claim) || fresh(claim)))
-    return [];
+  if (!kept(claim, possible)) return [];
   const diag = claim.diag;
   return [
     {
@@ -112,6 +146,12 @@ function driverOf(row: LockRow & { clone: string }): HostDriver[] {
       vendor: diag?.account.vendor ?? null,
     },
   ];
+}
+
+/** Whether this listing mode retains a lock holder. */
+function kept(claim: Claim, possible: boolean): boolean {
+  if (possible) return !holderGone(claim);
+  return claimAlive(claim) && (samePidNamespace(claim) || fresh(claim));
 }
 
 /** Whether the holder renewed its heartbeat within the window a live driver keeps. */

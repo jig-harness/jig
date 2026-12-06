@@ -1015,8 +1015,10 @@ recorded identity), retaining no pending pass that `drive.ts`'s own
 admission would refuse, while a complete listing of this user's processes
 shows none working in the run's tree (any process there, an open shell
 included, keeps the run unknown). A running ledger whose heartbeat is still
-inside the lease window is read the same way, and one whose driver this host
-shows ended is silent at once. A person's rearm request bound to a running
+inside the lease window stays `driven`, even if this host later shows its
+driver ended: the driver's own takeover admission remains authoritative until
+that lease expires. A stale running ledger whose driver this host shows ended
+is `silent`. A person's rearm request bound to a running
 ledger binds while this host shows its driver gone, and otherwise waits,
 with why, as a blocked stop does, a person being told if it outlasts the
 wait. `drive.ts --take-over` still decides whether the
