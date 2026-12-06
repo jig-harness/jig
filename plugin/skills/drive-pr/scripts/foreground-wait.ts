@@ -452,6 +452,16 @@ async function bindRunner(): Promise<{
   return null;
 }
 
+/**
+ * A launch whose result names the cancellation never handed its startup off,
+ * even when the runner records the command's identity while ending it.
+ */
+function startupSucceeded(result: Result, startupFailed: boolean): boolean {
+  return (
+    !startupFailed && result.note?.startsWith(LAUNCH_CANCELLED_NOTE) !== true
+  );
+}
+
 async function run(
   dir: string,
   argv: string[],
@@ -637,7 +647,11 @@ async function run(
       // result, so a launcher never reports that failed startup as success.
       publish(
         dir,
-        { ...result, started: true, startupSucceeded: !startupFailed },
+        {
+          ...result,
+          started: true,
+          startupSucceeded: startupSucceeded(result, startupFailed),
+        },
         registry,
         entry,
       );
