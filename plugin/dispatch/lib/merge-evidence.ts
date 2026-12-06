@@ -227,16 +227,20 @@ export async function mergeComparison(
   };
 }
 
-/** Every linked item must have complete labels and a verified size or its verified absence. */
+export interface MergeTrackerFacts {
+  labels: string[];
+  size: string | null;
+  items: Record<string, ItemEvidence>;
+}
+
+/** Read the complete labels, size and workflow state of every linked item. */
 export async function mergeItemFacts(
   tracked: Tracked,
   facts: ForgeFacts,
   values: Record<string, unknown>,
   slug: string,
   signal?: AbortSignal,
-): Promise<
-  Outcome<{ labels: string[]; size: string | null } | null, "unreadable">
-> {
+): Promise<Outcome<MergeTrackerFacts | null, "unreadable">> {
   const { keys, tracker, issueRepository } = tracked;
   const pull = facts.delegated;
   if (pull === undefined || keys === null || tracker === null)
@@ -281,12 +285,13 @@ export async function mergeItemFacts(
 interface ItemEvidence {
   labels: string[];
   size: string | null;
+  state: { id: string; name: string; type: string };
 }
 
 type EvidenceReader = (
   key: string,
   signal?: AbortSignal,
-) => Promise<{ labels: readonly string[]; size: string | null } | null>;
+) => Promise<ItemEvidence | null>;
 
 async function readItem(
   read: EvidenceReader,
@@ -315,13 +320,20 @@ async function readLinkedItems(
   linked: string[],
   read: EvidenceReader,
   signal?: AbortSignal,
-): Promise<Outcome<ItemEvidence, "unreadable">> {
+): Promise<Outcome<MergeTrackerFacts, "unreadable">> {
   const labels = new Set<string>();
   const sizes = new Set<string | null>();
+  const items: MergeTrackerFacts["items"] = Object.create(null);
   for (const key of linked) {
     const issue = await readItem(read, key, signal);
     if (!issue.ok) return issue;
     sizes.add(issue.value.size);
+    items[key] = {
+      ...issue.value,
+      labels: [...issue.value.labels].sort((left, right) =>
+        left.localeCompare(right),
+      ),
+    };
     for (const label of issue.value.labels) labels.add(label);
   }
   if (sizes.size > 1)
@@ -332,5 +344,6 @@ async function readLinkedItems(
   return ok({
     labels: [...labels].sort((left, right) => left.localeCompare(right)),
     size: [...sizes][0] ?? null,
+    items,
   });
 }

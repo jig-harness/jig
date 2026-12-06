@@ -27,6 +27,7 @@ import { log } from "../../shared/log.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import { stateRoot, type TickReceipt } from "../receipts.ts";
 import type { MachineConfig } from "./machine-config.ts";
+import type { TickBound } from "./sources/bounded.ts";
 
 const CALL_MS = 2_000;
 const TICK_MS = 10_000;
@@ -93,12 +94,19 @@ export interface HubTick {
    * milliseconds). The hub can use the stricter `activeNotOlderThan` to decide
    * when to refresh its active targets. Null entries name absent or stale
    * copies. String entries mark copies deferred to another page or too large
-   * for an answer on their own. A failed call or exhausted deadline returns null.
+   * for an answer on their own. A failed call or exhausted read deadline
+   * returns null. The `merges` part shares its round's deadline, but its
+   * failure is its own: it holds no later read of the repository's other part
+   * and leaves the receipt's hub status alone, is answered from the copy alone
+   * (the hub reads nothing through for it) and ends with the tick's `bound`.
+   * A `continuation` asks again for deferred copies, in a window of its own.
    */
   read(
     targets: readonly HubReadTarget[],
     notOlderThan: number,
     activeNotOlderThan?: number,
+    part?: "merges",
+    bound?: TickBound,
     continuation?: boolean,
   ): Promise<HubReadSlot[] | null>;
   report(): Promise<void>;
@@ -125,6 +133,15 @@ function heldTarget(value: unknown, notOlderThan: number): HubHeld | null {
     };
   }
   return { target: value.target, open: value.open, confirmedAt, facts };
+}
+
+/** The targets of a read as its failure's log names them. */
+function targetNames(targets: readonly HubReadTarget[]): string[] {
+  return targets.map((one) =>
+    one.kind === "repo"
+      ? one.kind
+      : `${one.kind}:${one.kind === "pull" ? one.pull : one.issue}`,
+  );
 }
 
 function readSlots(
@@ -327,32 +344,36 @@ export async function beginHubTick(
     return call === "report" ? REPORT_DEFERRED : null;
   }
 
+  // The merges' failures are theirs alone: they leave the receipt's hub status.
   function noteReadFailure(
     repository: string,
     targets: readonly HubReadTarget[],
     began: number,
     { protocolCode, code, reason }: OutboundFailure & { protocolCode?: string },
+    part: "merges" | undefined,
   ): null {
     const status = {
       since: isoFromMs(currentMs()),
       code: protocolCode ?? code,
     };
-    if (code === "too-costly") sizeFailure ??= status;
-    else firstReadFailure ??= status;
+    if (part === undefined) {
+      if (code === "too-costly") sizeFailure ??= status;
+      else firstReadFailure ??= status;
+    }
     log.warn("the hub read failed, so this part is read directly", {
       repository,
-      targets: targets.map((one) =>
-        one.kind === "repo"
-          ? one.kind
-          : `${one.kind}:${one.kind === "pull" ? one.pull : one.issue}`,
-      ),
+      targets: targetNames(targets),
       elapsedMs: Math.ceil(performance.now() - began),
       reason,
     });
     return null;
   }
 
-  function recordSlots(slots: HubReadSlot[] | null): HubReadSlot[] | null {
+  function recordSlots(
+    slots: HubReadSlot[] | null,
+    part: "merges" | undefined,
+  ): HubReadSlot[] | null {
+    if (part !== undefined) return slots;
     if (slots === null)
       firstReadFailure ??= {
         since: isoFromMs(currentMs()),
@@ -366,10 +387,28 @@ export async function beginHubTick(
   // Each round has an elapsed-time deadline per repository. The
   // clone and the direct reads between them do not spend this budget.
   const readDeadlines = new Map<string, number>();
+  /** What is left at `began` of the deadline `targets`' round shares for their repository. */
+  function roundTimeLeft(
+    targets: readonly HubReadTarget[],
+    repository: string,
+    began: number,
+    continuation: boolean | undefined,
+  ): number {
+    const round = targets[0]?.kind === "repo" ? "repository" : "pulls";
+    // A repository's slow read must not spend another repository's allowance.
+    const deadlineKey = `${continuation ? "continuation" : round}:${repository}`;
+    const deadline =
+      readDeadlines.get(deadlineKey) ??
+      began + (continuation ? CONTINUATION_MS : CALL_MS);
+    readDeadlines.set(deadlineKey, deadline);
+    return Math.floor(deadline - began);
+  }
   async function read(
     targets: readonly HubReadTarget[],
     notOlderThan: number,
     activeNotOlderThan?: number,
+    part?: "merges",
+    bound?: TickBound,
     continuation?: boolean,
   ): Promise<HubReadSlot[] | null> {
     const repository = targets[0]?.repository;
@@ -383,25 +422,36 @@ export async function beginHubTick(
     if (!hello.repositories.includes(repository))
       return targets.map(() => null);
     const began = performance.now();
-    const round = targets[0]?.kind === "repo" ? "repository" : "pulls";
-    // A repository's slow read must not spend another repository's allowance.
-    const deadlineKey = `${continuation ? "continuation" : round}:${repository}`;
-    const deadline =
-      readDeadlines.get(deadlineKey) ??
-      began + (continuation ? CONTINUATION_MS : CALL_MS);
-    readDeadlines.set(deadlineKey, deadline);
-    const timeoutMs = Math.floor(deadline - began);
-    if (timeoutMs <= 0) return null;
+    const timeoutMs = Math.min(
+      roundTimeLeft(targets, repository, began, continuation),
+      bound === undefined
+        ? Number.POSITIVE_INFINITY
+        : Math.floor(bound.deadline - currentMs()),
+    );
+    if (timeoutMs <= 0 || bound?.signal.aborted === true) return null;
     const answer = await callHub<unknown>(
       target,
       "read",
-      { targets, notOlderThan, activeNotOlderThan },
-      { credential, timeoutMs, readRepository: repository },
+      {
+        targets,
+        notOlderThan,
+        activeNotOlderThan,
+        ...(part === "merges" ? { copyOnly: true } : {}),
+      },
+      {
+        credential,
+        timeoutMs,
+        ...(bound === undefined ? {} : { signal: bound.signal }),
+        // The merges' failures hold only the merges' later reads.
+        readRepository:
+          part === undefined ? repository : `${repository}#${part}`,
+      },
     );
     if (!answer.ok)
-      return noteReadFailure(repository, targets, began, answer.failure);
+      return noteReadFailure(repository, targets, began, answer.failure, part);
     return recordSlots(
       readSlots(answer.value.body, targets.length, notOlderThan),
+      part,
     );
   }
 

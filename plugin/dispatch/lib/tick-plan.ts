@@ -31,6 +31,7 @@ import { readReleases, reconcileReleases } from "./followup-releases.ts";
 import { observePrRead, readIdle, updateIdle } from "./idle.ts";
 import { continuationScopeKeys } from "./station-answer-store.ts";
 import { type ReadRecord, settledEnds } from "./launches.ts";
+import { keepOwedFollowups } from "./followup-window.ts";
 import { holdBack, type PlanInput, planTick } from "./plan.ts";
 import type { SessionsReport } from "./runtime/port.ts";
 import { deadlineOf, type TickContext } from "./tick-context.ts";
@@ -207,12 +208,16 @@ export function planObserved(
   const { repo, report } = opened;
   orderTracked(context, observation);
   const onlyLabeled = observation.labels?.onlyLabeled === true;
-  planRepo(
-    context,
-    repo.slug,
-    report,
-    observedInput(context, observation, onlyLabeled),
-  );
+  const input = observedInput(context, observation, onlyLabeled);
+  planRepo(context, repo.slug, report, input);
+  // The merges planned other than done stay in view past the look-back.
+  if (forge.ok && input.section.followupCommand !== null)
+    keepOwedFollowups(
+      { slug: repo.slug, since: report.followupSince as string },
+      forge.merged,
+      report.quiet,
+      forge.mergedOutOfScope,
+    );
   if (onlyLabeled) report.inScope = [...forge.inScope];
   // Weigh overlap after the priorities ranking so its tiers preserve that rank.
   context.overlaps ??= [];

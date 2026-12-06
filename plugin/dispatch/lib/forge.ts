@@ -56,6 +56,7 @@ import {
 } from "../../shared/outbound/failure.ts";
 import { ghRunFailure } from "../../shared/outbound/github.ts";
 import type { MergedPr, RepoTarget } from "./types.ts";
+import { mergedRange, mergedWithin } from "./merged-range.ts";
 import { currentMs, parseMs } from "../../shared/time.ts";
 import {
   ended,
@@ -645,16 +646,16 @@ export async function pullRequestHead(
     : failed("unreadable", `PR #${pr}'s head did not read`);
 }
 
-/** Every pull request merged at or after `since` (ISO 8601). */
+/** Every pull request merged at or after `since` (ISO 8601), and before `until` where given: the search then names both moments, and the times are filtered exactly. */
 export async function mergedSince(
   slug: string,
   since: string,
   read = NO_LABELS,
+  until?: string,
 ): Promise<Outcome<MergedPr[], "unreadable">> {
-  const day = since.slice(0, 10);
   const listing = await listPrs(
     slug,
-    ["merged", "--search", `merged:>=${day}`],
+    ["merged", "--search", `merged:${mergedRange(since, until)}`],
     read,
   );
   if (!listing.ok) return listing;
@@ -665,7 +666,7 @@ export async function mergedSince(
         `merged pull request #${p.number} has no valid merge time`,
       );
   const merged = listed
-    .filter((p) => parseMs(p.mergedAt as string) >= parseMs(since))
+    .filter((p) => mergedWithin(p.mergedAt as string, since, until))
     .map((p) => ({
       number: p.number,
       url: p.url,

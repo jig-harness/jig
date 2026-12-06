@@ -56,7 +56,14 @@ function stateKey(intentKey: string, state: string): string {
 function event(
   slug: string,
   attempt: Attempt,
-  state: "intent" | "merged" | "closed" | "audited" | "refused" | "exhausted",
+  state:
+    | "intent"
+    | "merged"
+    | "closed"
+    | "audited"
+    | "refused"
+    | "exhausted"
+    | "mismatch",
   reason: string = attempt.audit,
 ): EventRow {
   return {
@@ -123,7 +130,7 @@ export function previouslyAttempted(
   return !unsentOnly || keys.length >= MERGE_ATTEMPT_LIMIT;
 }
 
-export function recordMergeIntent(
+function recordMergeIntent(
   slug: string,
   pr: number,
   app: string,
@@ -149,6 +156,81 @@ export function recordMergeIntent(
     retry: previous.length,
   };
   return save(slug, attempt, "intent") ? attempt : null;
+}
+
+const VERIFICATION_KEY = "delegated-merge-verification";
+
+interface PendingVerification {
+  slug: string;
+  attempt: Attempt;
+  reason: string | null;
+  stopped: boolean;
+}
+
+/** One host-wide unfinished write. A damaged record refuses all merges. */
+export function pendingMergeVerification(): PendingVerification | null {
+  const row = stateDb()
+    .query<{ value: string }, [string]>(
+      "SELECT value FROM pickup_reads WHERE key = ?",
+    )
+    .get(VERIFICATION_KEY);
+  if (row === null) return null;
+  const value: unknown = JSON.parse(row.value);
+  if (
+    !isRecord(value) ||
+    typeof value.slug !== "string" ||
+    !/^[a-z0-9][a-z0-9-]*\/[a-z0-9._-]+$/i.test(value.slug) ||
+    (value.reason !== null && typeof value.reason !== "string")
+  )
+    throw new Defect("the host's pending merge verification does not read");
+  return {
+    slug: value.slug,
+    attempt: decodeAttempt(row.value),
+    reason: value.reason,
+    stopped: value.stopped === true,
+  };
+}
+
+/** Commit the audit intent and the host interlock together before sending the mutation. */
+export function armMergeVerification(
+  slug: string,
+  pr: number,
+  app: string,
+  admitted: MergeAdmission,
+  base: Destination,
+  label: string | null,
+): Attempt | null {
+  const db = stateDb();
+  return db
+    .transaction(() => {
+      if (pendingMergeVerification() !== null) return null;
+      const attempt = recordMergeIntent(slug, pr, app, admitted, base, label);
+      if (attempt === null) return null;
+      db.query("INSERT INTO pickup_reads (key, value) VALUES (?, ?)").run(
+        VERIFICATION_KEY,
+        JSON.stringify({
+          slug,
+          key: keyOf(slug, attempt),
+          mergeAttempt: attempt,
+          reason: null,
+        }),
+      );
+      return attempt;
+    })
+    .immediate();
+}
+
+function clearVerification(slug: string, attempt: Attempt): void {
+  stateDb()
+    .query(
+      "DELETE FROM pickup_reads WHERE key = ? AND json_extract(value, '$.key') = ?",
+    )
+    .run(VERIFICATION_KEY, keyOf(slug, attempt));
+}
+
+/** Removing the host stop acknowledges its recorded mismatch. */
+export function releaseMergeVerification(pending: PendingVerification): void {
+  if (pending.stopped) clearVerification(pending.slug, pending.attempt);
 }
 
 function decodeAttempt(row: string): Attempt {
@@ -231,7 +313,8 @@ function pending(
           substr(intent.key, 1, length(intent.key)-6) || 'closed',
           substr(intent.key, 1, length(intent.key)-6) || 'refused',
           substr(intent.key, 1, length(intent.key)-6) || 'audited',
-          substr(intent.key, 1, length(intent.key)-6) || 'exhausted'
+          substr(intent.key, 1, length(intent.key)-6) || 'exhausted',
+          substr(intent.key, 1, length(intent.key)-6) || 'mismatch'
         )
       )
       AND (
@@ -249,7 +332,43 @@ export function recordMergeRefusal(
   attempt: Attempt,
   reason: string,
 ): void {
-  save(slug, attempt, "refused", reason);
+  stateDb().transaction(() => {
+    save(slug, attempt, "refused", reason);
+    clearVerification(slug, attempt);
+  })();
+}
+
+/** A person-readable line about the failure a wrapper reason discarded: its class and a bounded reason, never a raw dump. */
+function underlyingFailure(cause: unknown): string {
+  if (!isRecord(cause) || typeof cause.code !== "string") return "";
+  const reason =
+    typeof cause.reason === "string"
+      ? `: ${cause.reason.slice(0, 255).replace(/\.$/, "")}`
+      : "";
+  return ` Underlying failure (${cause.code})${reason}.`;
+}
+
+/** Preserve the observed mismatch and keep it out of ordinary success reconciliation. The journal's event carries a bounded line about `cause`, the failure the wrapper reason hid; the pending record keeps the concise reason a replay re-raises. */
+export function recordMergeMismatch(
+  slug: string,
+  attempt: Attempt,
+  reason: string,
+  stopped: boolean,
+  cause?: unknown,
+): void {
+  stateDb().transaction(() => {
+    save(slug, attempt, "mismatch", `${reason}${underlyingFailure(cause)}`);
+    stateDb()
+      .query(
+        "UPDATE pickup_reads SET value = json_set(value, '$.reason', ?, '$.stopped', json(?)) WHERE key = ? AND json_extract(value, '$.key') = ?",
+      )
+      .run(
+        reason,
+        JSON.stringify(stopped),
+        VERIFICATION_KEY,
+        keyOf(slug, attempt),
+      );
+  })();
 }
 
 interface AuditIo {
@@ -458,7 +577,10 @@ export async function recordMergeSuccess(
   io: AuditIo,
   nowMs = currentMs(),
 ): Promise<void> {
-  save(slug, attempt, "merged");
+  stateDb().transaction(() => {
+    save(slug, attempt, "merged");
+    clearVerification(slug, attempt);
+  })();
   await runAudit(slug, attempt, io, nowMs);
 }
 
@@ -488,6 +610,8 @@ export async function settleMergeJournal(
   tick = 0,
   nowMs = currentMs(),
 ): Promise<void> {
+  if (pendingMergeVerification()?.slug.toLowerCase() === slug.toLowerCase())
+    return;
   // Outstanding audits and uncertain writes each get part of the read budget.
   // Advance before the remote read so an unreadable oldest row cannot block later rows.
   for (const merged of [tick % 2 === 0, tick % 2 !== 0]) {
