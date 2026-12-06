@@ -43,13 +43,7 @@
  *
  * Nothing is kept in memory between deliveries.
  */
-import { isRecord } from "../../shared/guards.ts";
-import {
-  installationId,
-  installationOwner,
-  readInstallationOwner,
-  servesGithubOwner,
-} from "./github-owners.ts";
+import { githubDeliveryOwner } from "./github-owners.ts";
 import { ok, type Outcome } from "../../shared/outcome.ts";
 import type { Field } from "./observability.ts";
 import { DIRECTORY_PARTITION } from "./partitions.ts";
@@ -386,26 +380,15 @@ async function admitGithub(
     return ok(acknowledged(200, "ping", deliveryId));
   }
   if (intake.githubOwners !== undefined) {
-    const installation = payload.installation;
-    const id = isRecord(installation)
-      ? installationId(installation.id)
-      : undefined;
-    let owner = installationOwner(installation);
-    if (
-      owner === undefined &&
-      id !== undefined &&
-      intake.githubOwners.length > 0
-    ) {
-      const resolved = await readInstallationOwner(ports.outbound, context, id);
-      if (resolved.ok) owner = resolved.value;
-      else if (
-        resolved.failure.code !== "not-found" &&
-        resolved.failure.code !== "invalid"
-      )
-        return unavailable(ports, context, "github", resolved.failure);
-    }
-    if (id === undefined || !servesGithubOwner(intake.githubOwners, owner)) {
-      count(ports, context, "github", "owner-not-served", "owner-not-served");
+    const owner = await githubDeliveryOwner(
+      ports.outbound,
+      context,
+      intake.githubOwners,
+      payload.installation,
+    );
+    if (!owner.ok) return unavailable(ports, context, "github", owner.failure);
+    if (owner.value !== "served") {
+      count(ports, context, "github", "owner-not-served", owner.value);
       return ok(acknowledged(200, "owner-not-served", deliveryId));
     }
   }

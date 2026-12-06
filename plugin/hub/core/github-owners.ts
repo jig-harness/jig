@@ -56,3 +56,30 @@ export async function readInstallationOwner(
       }
     : ok(owner);
 }
+
+type DeliveryOwner = "served" | "owner-not-served" | "installation-not-found";
+
+/** Prefer the owner named in the signed payload, looking it up for ID-only events. */
+export async function githubDeliveryOwner(
+  outbound: OutboundPort,
+  context: UnitContext,
+  owners: readonly string[],
+  installation: unknown,
+): Promise<OutboundOutcome<DeliveryOwner>> {
+  const id = isRecord(installation)
+    ? installationId(installation.id)
+    : undefined;
+  if (id === undefined || owners.length === 0) return ok("owner-not-served");
+  const named = installationOwner(installation);
+  const owner =
+    named === undefined
+      ? await readInstallationOwner(outbound, context, id)
+      : ok(named);
+  if (!owner.ok)
+    return owner.failure.code === "not-found"
+      ? ok("installation-not-found")
+      : owner;
+  return ok(
+    servesGithubOwner(owners, owner.value) ? "served" : "owner-not-served",
+  );
+}

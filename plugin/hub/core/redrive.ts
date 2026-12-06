@@ -145,6 +145,7 @@ type RedriveProgress = {
   readonly pending: readonly Ask[];
   readonly holdFrom: number | null;
   readonly unread?: boolean;
+  readonly withInstallations?: true;
 };
 
 /** One entry of the delivery log, as far as the job reads it. */
@@ -228,7 +229,11 @@ export function redriveHandler(
       },
       async (unit, stored) => {
         const progress =
-          stored === null ? await fresh(ports, unit) : ok(stored);
+          stored === null ||
+          (options.githubOwners !== undefined &&
+            stored.withInstallations !== true)
+            ? await fresh(ports, unit)
+            : ok(stored);
         if (!progress.ok) return progress;
         return redriveStep(ports, unit, progress.value, options.githubOwners);
       },
@@ -252,6 +257,7 @@ async function fresh(
   const { reachedAt, holdFrom } = mark.value;
   return ok({
     next: FIRST_PAGE,
+    withInstallations: true,
     since:
       reachedAt === null
         ? 0
@@ -318,8 +324,16 @@ async function askNext(
       context,
       installation,
     );
-    if (!owner.ok)
-      return REFUSES_DELIVERY.has(owner.failure.code) ? skipped : owner;
+    if (!owner.ok) {
+      if (owner.failure.code !== "not-found") return owner;
+      ports.observability.event(context, {
+        name: "hub.webhook.redelivery-refused",
+        at: ports.clock.now(),
+        code: owner.failure.code,
+        fields: { delivery: guid, reason: owner.failure.reason },
+      });
+      return skipped;
+    }
     if (!servesGithubOwner(owners, owner.value)) return skipped;
   }
   const sent = await ports.outbound.call(context, {

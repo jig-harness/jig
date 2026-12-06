@@ -30,6 +30,10 @@ import {
   intakeHarness,
   type IntakeHarness,
 } from "../../core/__tests__/webhook-harness.ts";
+import { hostWorldReader } from "../../core/world-host-read.ts";
+import { worldReader } from "../../core/world-reader.ts";
+import { SWEEP_JOB } from "../../core/world-scheduling.ts";
+import { sweepHandler } from "../../core/world-sweep.ts";
 import { REDRIVE_JOB, redriveHandler } from "../../core/redrive.ts";
 import { runCommand } from "../container.ts";
 import {
@@ -416,7 +420,7 @@ describe("the GitHub App", () => {
     expect(paths).toEqual(["/app/installations/17"]);
   });
 
-  test("a repository installation outside the owner list never gets a token", async () => {
+  test("sweep and host read-through never use an excluded installation token", async () => {
     const seen: string[] = [];
     const port = githubAppOutbound({
       app: { id: 42, privateKey: "/unused.pem" },
@@ -433,24 +437,61 @@ describe("the GitHub App", () => {
         return Response.json({ id: 17, account: { login: "outside" } });
       },
     });
-    const answer = await port.call(
-      {
+    const harness = intakeHarness();
+    try {
+      const repository = "owner/project";
+      const ports = { ...harness.ports, outbound: port };
+      const reader = worldReader(ports, []);
+      const at = ports.clock.now();
+      const context = {
         unit: "test",
         signal: AbortSignal.timeout(10_000),
-        deadlineAt: now + 10_000,
-      },
-      {
-        system: "github",
-        operation: "hub.world.rest",
-        repository: "owner/project",
-        read: true,
-        method: "GET",
-        path: "/repos/owner/project/pulls",
-        conditional: true,
-      },
-    );
-    expect(answer.ok ? null : answer.failure.code).toBe("unauthorized");
-    expect(seen).toEqual(["/repos/owner/project/installation"]);
+        deadlineAt: at + 10_000,
+      };
+      const sweep = sweepHandler(ports, reader, {
+        github: true,
+        queues: [],
+        repositories: () => ok([repository]),
+      });
+      const swept = await sweep(context, { job: SWEEP_JOB, dueAt: at });
+      expect(swept.ok ? null : swept.failure.code).toBe("stale");
+      expect(
+        harness.events.some(
+          ({ name, code }) =>
+            name === "hub.world.target-unreadable" && code === "unauthorized",
+        ),
+      ).toBe(true);
+      const scope = { repositories: [repository], queues: [] };
+      const readThrough = hostWorldReader(ports, reader);
+      const answer = await readThrough(
+        context,
+        {
+          host: "test-host",
+          kind: "host",
+          request: {
+            ...scope,
+            name: "host",
+            user: "test",
+            machineId: "test",
+            version: "1.0.0",
+            releaseAt: 0,
+            publicKey: "test",
+          },
+          scope,
+          enrolledAt: at,
+          expiresAt: at + 60_000,
+          revokedAt: null,
+          nextExpiresAt: null,
+        },
+        { targets: [{ repository, kind: "repo" }], notOlderThan: at },
+      );
+      expect(
+        answer.ok && JSON.parse(answer.value.body as string).failures,
+      ).toEqual([{ index: 0, code: "unauthorized" }]);
+      expect(seen).toEqual(["/repos/owner/project/installation"]);
+    } finally {
+      harness.close();
+    }
   });
 
   test("repository reads sign as the installation and keep a revalidated page's cursor", async () => {
