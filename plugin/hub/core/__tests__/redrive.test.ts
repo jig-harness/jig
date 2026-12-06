@@ -6,9 +6,15 @@
  * refusal of one delivery is passed, while a retryable failure or a
  * refused credential resumes without asking again; a page that cannot be
  * read by waiting ends the run with the mark where it was; a delivery at
- * the cap is recorded as given up; and with no App the job does nothing.
+ * the cap is recorded as given up; with no App the job does nothing; and
+ * a database lock met outside a storage call fails the run `busy`, retried
+ * by the next run, never a defect.
  */
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ok } from "../../../shared/outcome.ts";
 import {
   type FailureClass,
@@ -496,4 +502,77 @@ test("an unauthorized redelivery request fails the step, and a later run with a 
       .rows("admitted_deliveries")
       .some((row) => row.delivery_id === "g-refused"),
   ).toBe(true);
+});
+
+/**
+ * A database another connection holds the write lock of, as a store beside
+ * the hub's (the outbound budget) is under load: `meet` asks for its lock
+ * and meets `SQLITE_BUSY`, thrown as the driver throws it, until `free`.
+ */
+function lockedStore() {
+  const dir = mkdtempSync(join(tmpdir(), "hub-redrive-busy-"));
+  const file = join(dir, "beside.sqlite");
+  const holder = new Database(file, { create: true });
+  holder.run("PRAGMA journal_mode = WAL");
+  holder.run("CREATE TABLE t (x)");
+  const asker = new Database(file);
+  asker.run("PRAGMA busy_timeout = 0");
+  holder.run("BEGIN IMMEDIATE");
+  let locked = true;
+  return {
+    meet: () => {
+      asker.run("BEGIN IMMEDIATE");
+      asker.run("ROLLBACK");
+    },
+    free: () => {
+      if (locked) holder.run("ROLLBACK");
+      locked = false;
+    },
+    close: () => {
+      if (locked) holder.run("ROLLBACK");
+      asker.close();
+      holder.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test("a lock met outside a storage call fails the run busy, reports no defect, and the next run retries it", async () => {
+  harness = intakeHarness();
+  const store = lockedStore();
+  try {
+    const now = harness.ports.clock.now();
+    const github = fakeGithub({
+      [FIRST_PAGE]: {
+        entries: [entry(4, "g-a", "Timed out", now - 1000)],
+        next: null,
+      },
+    });
+    const call = github.call;
+    const meeting = {
+      ...github,
+      call: (unitContext: UnitContext, request: OutboundRequest) => {
+        // The transport's own store meets the lock before the request leaves.
+        store.meet();
+        return call(unitContext, request);
+      },
+    };
+    const first = await runRedrive(meeting, "run-1");
+    expect(first.ok).toBe(false);
+    if (first.ok) return;
+    expect(first.failure.code).toBe("busy");
+    expect(first.failure.reason).toContain("database is locked");
+    expect(harness.ports.defects).toEqual([]);
+    expect(github.asked).toEqual([]);
+
+    // Once the lock is gone and the failed run's lease has lapsed, the next
+    // run does the work.
+    store.free();
+    harness.ports.advance(5 * 60 * 1000 + 1);
+    expect(await runRedrive(meeting, "run-2")).toEqual(ok(undefined));
+    expect(github.posts()).toEqual(["/app/hook/deliveries/4/attempts"]);
+    expect(harness.ports.defects).toEqual([]);
+  } finally {
+    store.close();
+  }
 });

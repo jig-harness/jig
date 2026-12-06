@@ -920,7 +920,11 @@ instead, and read the forge only when their target moved.
   asks 55 seconds and has a 60-second deadline of its own, outside the
   tick's total budget. A drive pass's subscription asks 20 seconds and has
   a 25-second deadline, inside its 30-second poll interval. A host holds at most one call for its scope
-  and one per running drive pass, 32 in all. A lost answer costs a
+  and one per running drive pass, 32 in all. A call takes its place with
+  a write; when another writer holds the database's write lock, the call
+  waits up to a second for it, and a lock that outlasts that is answered
+  `changes-busy` with a one-second retry, which the subscriber takes with
+  the cursor it holds rather than as a failure. A lost answer costs a
   wake-up: the subscriber calls again with the cursor it had. The watch
   credential is a deliberately narrow capability, not an OS-user boundary:
   a session that can read the dispatcher's state directory can use the host

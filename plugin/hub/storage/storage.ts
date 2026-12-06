@@ -245,5 +245,10 @@ export function createStorage(
     },
   };
 
-  return { run, batch, inspection };
+  const thrownClass = (thrown: unknown) => {
+    const kind = classify(thrown);
+    return kind === "busy" || kind === "unavailable" ? kind : null;
+  };
+
+  return { run, batch, thrownClass, inspection };
 }

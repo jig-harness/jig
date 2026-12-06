@@ -25,6 +25,10 @@
  * hold gates the iteration's forge work, so nothing reads or mutates the
  * forge during it. The probe then waits as without a hub for at least a
  * minute before asking the hub again, honoring any longer retry time.
+ * A call the hub answers `changes-busy` (another writer held its database
+ * when the call took its hold) is no failure of the feed: the wait keeps
+ * its cursor and asks again once the signed retry time, shorter than that
+ * minute, has passed.
  * Every call, its slack included, ends by the deadline's final margin, so
  * an evaluation the quota allows can still start before `--timeout`.
  * No held call is sent sooner than a second after the one
@@ -42,6 +46,7 @@ import type { Failure, Outcome } from "../../../../../shared/outcome.ts";
 import { outboundOf } from "../../../../../shared/outbound/failure.ts";
 import { isoFromMs } from "../../../../../shared/time.ts";
 import type { ChangeKind } from "../../../../../hub/core/change-kinds.ts";
+import { CHANGES_BUSY_CODE } from "../../../../../hub/core/host-wire.ts";
 import { countDrivePollsSaved } from "../../../../../hub/host/drive-polls.ts";
 import {
   hostHubWatch,
@@ -130,8 +135,14 @@ export class HubWait {
     );
     if (timeoutMs < 1) return;
     const answer = await this.deps.watch(null, 0, timeoutMs);
-    if (answer.ok) this.cursor = answer.value.cursor;
-    else this.rest(answer.failure);
+    if (answer.ok) {
+      this.cursor = answer.value.cursor;
+      return;
+    }
+    const retryAt = this.busyRetryAt(answer.failure);
+    // A busy hub takes the cursor at the next evaluation, after its retry time.
+    if (retryAt === null) this.rest(answer.failure);
+    else this.restUntil = retryAt;
   }
 
   /** The kinds the feed said moved before this poll, once; null for a poll the feed did not ask for. */
@@ -215,6 +226,12 @@ export class HubWait {
       this.lastCallAt = now;
       const answer = await this.deps.watch(this.cursor, holdMs, timeoutMs);
       if (!answer.ok) {
+        const retryAt = this.busyRetryAt(answer.failure);
+        if (retryAt !== null) {
+          // The cursor stands: ask again with it once the retry time passed.
+          await this.sleepUntil(Math.min(retryAt, lastAt));
+          continue;
+        }
         this.rest(answer.failure);
         return this.pollAfterRefusal(started, now, deadline);
       }
@@ -271,6 +288,24 @@ export class HubWait {
   private async sleepUntil(at: number): Promise<void> {
     const now = this.deps.now();
     if (at > now) await this.deps.sleep(at - now);
+  }
+
+  /**
+   * When the hub answered `changes-busy` with a retry time shorter than the
+   * rest after a failure, the time to ask it again; null for any other
+   * failure, which rests.
+   */
+  private busyRetryAt(failure: Failure): number | null {
+    if (failure.code !== CHANGES_BUSY_CODE) return null;
+    const now = this.deps.now();
+    const outbound = outboundOf(failure);
+    const retryAt =
+      outbound?.until ?? now + (outbound?.retryAfterMs ?? CALL_SPACING_MS);
+    if (retryAt >= now + HUB_RETRY_MS) return null;
+    this.deps.note(
+      `the hub's change feed was busy (${failure.reason}); asking again in ${Math.max(0, Math.ceil((retryAt - now) / 1000))}s with the cursor it holds`,
+    );
+    return retryAt;
   }
 
   private rest(failure: Failure): void {

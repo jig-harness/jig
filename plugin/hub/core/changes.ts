@@ -15,6 +15,13 @@
  * asks (at most 55 seconds), then answered with no change and the same
  * cursor. A host holds at most 32 calls at once, one of them only ever its
  * own credential's, so watch calls never shut out its scope call.
+ *
+ * A call opens by writing its hold. Host calls run on a connection that
+ * fails at once on another writer's lock, so the hold write is tried again
+ * in short pauses that leave the thread free, for at most a second within
+ * the call's deadline; a lock that outlasts that is answered 409
+ * `changes-busy` with a signed retry time of a second, so the host asks
+ * again with the cursor it holds rather than resting as after a failure.
  */
 import { ok, type Outcome } from "../../shared/outcome.ts";
 import type { ChangeKind } from "./change-kinds.ts";
@@ -47,9 +54,11 @@ import type { WaitEnd } from "./change-wait.ts";
 import { hostJson } from "./host-enrollment.ts";
 import type { Authorized } from "./host-operations.ts";
 import { hostPartition } from "./partitions.ts";
+import { CHANGES_BUSY_CODE } from "./host-wire.ts";
 import type { HubPorts } from "./ports.ts";
 import { codedResponse } from "./routes.ts";
 import type { HubResponse } from "./serving.ts";
+import type { StorageFailureCode } from "./storage.ts";
 import type { UnitContext } from "./unit.ts";
 
 /** The most calls one host holds at once: one for its scope, one per running drive pass. */
@@ -62,6 +71,13 @@ const PAGE = 500;
 const MOST_PAGES = 4;
 /** How long before the unit's deadline a held call is answered. */
 const ANSWER_MARGIN_MS = 1_000;
+/** How long, in all, a call waits for another writer's lock before it takes its hold. */
+const HOLD_TAKE_MS = 1_000;
+/** The first pause between tries for the hold; each next one doubles, up to `HOLD_PAUSE_MAX_MS`. */
+const HOLD_PAUSE_MS = 25;
+const HOLD_PAUSE_MAX_MS = 200;
+/** How soon a call refused for a held lock asks the host to try again: well inside the host's rest after a failure. */
+export const CHANGES_RETRY_MS = 1_000;
 
 type ChangesPorts = Pick<HubPorts, "storage" | "clock" | "changes">;
 
@@ -72,6 +88,36 @@ export interface ChangesOptions {
   readonly maxHoldMs?: number;
   /** How many calls one host may hold at once; `HELD_CALLS` unless a test asks fewer. */
   readonly heldCalls?: number;
+  /** How long a call waits for a held lock before it takes its hold; `HOLD_TAKE_MS` unless a test asks less. */
+  readonly holdTakeMs?: number;
+}
+
+/**
+ * Runs `write`, trying again while another writer holds the database's
+ * write lock (`busy`): in pauses that wait on the change wait port, so the
+ * thread stays free, for at most `budgetMs` of pauses and never past
+ * `latestAt`. The last failure stands when the lock outlasts that.
+ */
+async function whileBusy<T>(
+  ports: ChangesPorts,
+  context: UnitContext,
+  budgetMs: number,
+  latestAt: number,
+  write: () => Promise<Outcome<T, StorageFailureCode>>,
+): Promise<Outcome<T, StorageFailureCode>> {
+  let pause = HOLD_PAUSE_MS;
+  let waited = 0;
+  for (;;) {
+    const written = await write();
+    if (written.ok || written.failure.code !== "busy") return written;
+    const at = ports.clock.now() + pause;
+    if (waited + pause > budgetMs || at > latestAt || context.signal.aborted)
+      return written;
+    // No partition: the wait is only a pause, which ends at `at`.
+    await ports.changes.wait(context, [], at);
+    waited += pause;
+    pause = Math.min(pause * 2, HOLD_PAUSE_MAX_MS);
+  }
 }
 
 /** Why the subscriber must treat targets as moved once. */
@@ -334,6 +380,7 @@ export function hostChanges(options: ChangesOptions) {
   const { ports, identity } = options;
   const maxHoldMs = options.maxHoldMs ?? MAX_HOLD_MS;
   const cap = options.heldCalls ?? HELD_CALLS;
+  const holdTakeMs = options.holdTakeMs ?? HOLD_TAKE_MS;
 
   const answer = async (
     auth: Authorized,
@@ -459,15 +506,32 @@ export function hostChanges(options: ChangesOptions) {
     const partition = hostPartition(auth.host);
     // One slot is the host credential's alone: its scope call always fits.
     const kind = auth.kind === "watch" ? "watch" : "host";
-    const taken = await ports.storage.run(context, partition, takeChangeHold, {
-      holder,
-      kind,
-      now: ports.clock.now(),
-      until: context.deadlineAt,
-      cap,
-      watchCap: cap - 1,
-    });
-    if (!taken.ok) return taken;
+    const taken = await whileBusy(
+      ports,
+      context,
+      holdTakeMs,
+      context.deadlineAt - ANSWER_MARGIN_MS,
+      () =>
+        ports.storage.run(context, partition, takeChangeHold, {
+          holder,
+          kind,
+          now: ports.clock.now(),
+          until: context.deadlineAt,
+          cap,
+          watchCap: cap - 1,
+        }),
+    );
+    if (!taken.ok)
+      return taken.failure.code === "busy"
+        ? ok(
+            codedResponse(
+              409,
+              CHANGES_BUSY_CODE,
+              "the hub could not take this call's hold: another writer held the database's write lock",
+              CHANGES_RETRY_MS,
+            ),
+          )
+        : taken;
     if (!taken.value.taken) {
       // The signed refusal names when the hub's next slot for this call
       // frees, so the caller rests at least that long rather than to the

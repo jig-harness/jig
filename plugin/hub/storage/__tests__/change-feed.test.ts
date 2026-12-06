@@ -3,9 +3,15 @@
  * and change wait port: a held call answers within its hold when nothing
  * moved, an applied delivery, a re-validation and a sweep each bump the
  * target and wake the call held for it, a host's 33rd held call is
- * refused, and the watch credential reaches `changes` and nothing else.
+ * refused, the watch credential reaches `changes` and nothing else, and a
+ * call that meets another writer's lock waits for it to take its hold, or
+ * is told to try again shortly when the lock outlasts that wait.
  */
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ok, type Outcome } from "../../../shared/outcome.ts";
 import { currentMs } from "../../../shared/time.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
@@ -19,7 +25,7 @@ import {
   takeChangeHold,
 } from "../../core/change-operations.ts";
 import { signalingStorage } from "../../core/change-wait.ts";
-import { hostChanges } from "../../core/changes.ts";
+import { CHANGES_RETRY_MS, hostChanges } from "../../core/changes.ts";
 import {
   generateIdentity,
   hashText,
@@ -32,6 +38,7 @@ import {
   redeemJoin,
 } from "../../core/host-operations.ts";
 import { hostRoutes } from "../../core/host-routes.ts";
+import { CHANGES_BUSY_CODE } from "../../core/host-wire.ts";
 import {
   DIRECTORY_PARTITION,
   hostPartition,
@@ -84,7 +91,7 @@ interface Answer {
 }
 
 /** The host protocol's change feed over `ports`, with one host enrolled. */
-async function feed(base: HubPorts, heldCalls?: number) {
+async function feed(base: HubPorts, heldCalls?: number, holdTakeMs?: number) {
   // A re-check longer than any test waits: only a bump's signal wakes a call in time.
   const changes = processChanges(base, 60_000);
   const ports: HubPorts = {
@@ -102,6 +109,7 @@ async function feed(base: HubPorts, heldCalls?: number) {
       ports,
       identity,
       ...(heldCalls === undefined ? {} : { heldCalls }),
+      ...(holdTakeMs === undefined ? {} : { holdTakeMs }),
     }),
   });
   const credential = randomToken();
@@ -203,6 +211,39 @@ function store() {
   return { ...fakePorts(START), storage: createStorage(sqlite.db, sqlite) };
 }
 
+/**
+ * The store over a database file on the host calls' fail-fast connection
+ * (no busy timeout), with a second connection that can hold its write lock
+ * as the worker's and intake's writes do.
+ */
+function contendedStore() {
+  const dir = mkdtempSync(join(tmpdir(), "hub-change-feed-"));
+  const file = join(dir, "hub.sqlite");
+  const opened = openHubSqlite(file, 0);
+  if (!opened.ok) throw new Error(opened.failure.reason);
+  const sqlite = opened.value;
+  const writer = new Database(file);
+  let locked = false;
+  const unlock = () => {
+    if (locked) writer.run("ROLLBACK");
+    locked = false;
+  };
+  closers.push(() => {
+    unlock();
+    writer.close();
+    sqlite.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return {
+    ports: { ...fakePorts(START), storage: createStorage(sqlite.db, sqlite) },
+    lock: () => {
+      writer.run("BEGIN IMMEDIATE");
+      locked = true;
+    },
+    unlock,
+  };
+}
+
 const pullTarget = (pull: number, kinds?: string[]) => ({
   kind: "pull",
   repository: REPOSITORY,
@@ -239,6 +280,52 @@ test("a call with nothing moved returns within its hold, with the same cursor", 
     status: 200,
     body: { cursor: held, changes: [] },
   });
+});
+
+test("a call that meets another writer's lock waits for it, takes its hold and answers as usual", async () => {
+  const store = contendedStore();
+  const { call, cursor } = await feed(store.ports);
+  const held = await cursor({ scope: true });
+  store.lock();
+  // The lock is held for less than the call's wait for it.
+  const unlocking = setTimeout(store.unlock, 200);
+  try {
+    const answer = await within(
+      call("changes", { scope: true, cursor: held, holdMs: 0 }),
+      5_000,
+    );
+    expect(answer).toEqual({
+      status: 200,
+      body: { cursor: held, changes: [] },
+    });
+  } finally {
+    clearTimeout(unlocking);
+    store.unlock();
+  }
+});
+
+test("a call whose wait the lock outlasts is told to try again shortly, with a code", async () => {
+  const store = contendedStore();
+  const { call, cursor } = await feed(store.ports, undefined, 100);
+  const held = await cursor({ scope: true });
+  store.lock();
+  try {
+    const answer = await within(
+      call("changes", { scope: true, cursor: held, holdMs: 0 }),
+      5_000,
+    );
+    expect(answer.status).toBe(409);
+    expect(answer.body.error?.code).toBe(CHANGES_BUSY_CODE);
+    // Well inside the minute a host rests after a failed call.
+    expect(answer.body.error?.retryMs).toBe(CHANGES_RETRY_MS);
+    expect(CHANGES_RETRY_MS).toBeLessThan(60_000);
+  } finally {
+    store.unlock();
+  }
+  // Once the lock is gone, the same cursor is served.
+  expect(
+    await call("changes", { scope: true, cursor: held, holdMs: 0 }),
+  ).toEqual({ status: 200, body: { cursor: held, changes: [] } });
 });
 
 function pullPayload(at: number, action: string, labels: string[] = []) {
