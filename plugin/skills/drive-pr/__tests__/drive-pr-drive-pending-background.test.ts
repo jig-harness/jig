@@ -5,7 +5,13 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -19,10 +25,12 @@ import {
   lockDirs,
   lockHeld,
   pollUntil,
+  state,
   runDrive,
   runDriveIn,
   worktreeLockNameFor,
 } from "./drive-loop-harness.ts";
+import { parseLedger } from "../scripts/lib/state/ledger.ts";
 import { trackedTree } from "./drive-pr-pickup-fixtures.ts";
 
 useDrivePrSuite();
@@ -90,9 +98,20 @@ function passScript(
 
 const UNREADABLE_PID = 2_147_483_647;
 
-function writeProcStat(dir: string, entry: string, ticks: number): void {
+function writeProcStat(
+  dir: string,
+  entry: string,
+  ticks: number,
+  parent = 1,
+): void {
   mkdirSync(dir, { recursive: true });
-  const fields = ["S", "1", "0", ...Array<string>(16).fill("0"), String(ticks)];
+  const fields = [
+    "S",
+    String(parent),
+    "0",
+    ...Array<string>(16).fill("0"),
+    String(ticks),
+  ];
   writeFileSync(
     join(dir, "stat"),
     `${entry} (confined-helper) ${fields.join(" ")}\n`,
@@ -100,11 +119,11 @@ function writeProcStat(dir: string, entry: string, ticks: number): void {
 }
 
 /** A fake process list with one owned process whose environment is denied. */
-function unreadableProc(name: string, start: number): string {
+function unreadableProc(name: string, start: number, parent = 1): string {
   const root = join(tmpRoot, `${name}-proc`);
   writeProcStat(join(root, "self"), "self", 1);
   const candidate = join(root, String(UNREADABLE_PID));
-  writeProcStat(candidate, String(UNREADABLE_PID), start);
+  writeProcStat(candidate, String(UNREADABLE_PID), start, parent);
   writeFileSync(join(candidate, "cmdline"), "/bin/confined-helper\0arg\0");
   // Mode 000 exercises an actual failed read without depending on a process
   // the host happens to run. A root test runner can bypass the file mode,
@@ -155,6 +174,33 @@ describe("a successful pass that left a background task running", () => {
   );
 
   it.skipIf(process.platform !== "linux")(
+    "ignores an unreadable process rooted in an older unrelated process",
+    async () => {
+      const name = "pending-bg-unrelated-ancestry";
+      const ancestor = UNREADABLE_PID - 2;
+      const parent = UNREADABLE_PID - 1;
+      const procRoot = unreadableProc(name, Number.MAX_SAFE_INTEGER, parent);
+      writeProcStat(
+        join(procRoot, String(parent)),
+        String(parent),
+        Number.MAX_SAFE_INTEGER,
+        ancestor,
+      );
+      writeProcStat(join(procRoot, String(ancestor)), String(ancestor), 1);
+      const script = passScript(name, 0, false);
+      const r = await runDrive(
+        work,
+        ["--no-head-sync", "--max-rounds", "2", "--", process.execPath, script],
+        trackedTree(name),
+        { env: { DRIVE_PR_PROC_ROOT: procRoot } },
+      );
+      expectSpawnExit({ ...r, stdout: null }, 6);
+      expect(r.stderr).not.toContain("possible pass processes");
+    },
+    120_000,
+  );
+
+  it.skipIf(process.platform !== "linux")(
     "holds both locks when a possible descendant stays unreadable",
     async () => {
       const name = "pending-bg-persistent";
@@ -167,7 +213,7 @@ describe("a successful pass that left a background task running", () => {
         stateDir,
         ["--no-head-sync", "--max-rounds", "2", "--", process.execPath, script],
         tree,
-        { env: { DRIVE_PR_PROC_ROOT: procRoot } },
+        { env: { DRIVE_PR_PROC_ROOT: procRoot, DRIVE_PR_LEDGER: "on" } },
       );
       expectSpawnExit({ ...r, stdout: null }, 1);
       expect(r.stderr).toMatch(/confined-helper.*(?:EACCES|EPERM|EISDIR)/);
@@ -175,6 +221,67 @@ describe("a successful pass that left a background task running", () => {
       const locks = lockDirs(dir, stateDir, await worktreeLockNameFor(tree));
       expect(lockHeld(locks.worktree)).toBe(true);
       expect(lockHeld(locks.pr)).toBe(true);
+      const read = await state(stateDir, ["get", "999"], tree);
+      expectSpawnExit(read, 0);
+      expect(JSON.parse(read.stdout).events.at(-1)).toMatchObject({
+        kind: "stop",
+        probe: {
+          state: "LIVENESS_READ_FAILED",
+          failure: "read",
+          reason: expect.stringContaining("confined-helper"),
+        },
+      });
+      const posted = Bun.spawnSync(
+        ["jq", "--slurp", "map(.body)", join(dir, "posted.jsonl")],
+        { stdout: "pipe", stderr: "pipe" },
+      );
+      expectSpawnExit(posted, 0);
+      const bodies: string[] = JSON.parse(posted.stdout.toString());
+      const ledger = bodies
+        .map(parseLedger)
+        .findLast((entry) => entry?.kind === "ledger");
+      if (ledger === undefined) throw new Error(r.stderr);
+      expect(ledger.ledger.driver).toMatchObject({
+        state: "stopped",
+        exit: 1,
+        probe: {
+          state: "LIVENESS_READ_FAILED",
+          failure: "read",
+          reason: expect.stringContaining("confined-helper"),
+        },
+      });
+      const args = [
+        "--no-head-sync",
+        "--max-rounds",
+        "2",
+        "--",
+        process.execPath,
+        script,
+      ];
+      const settings = {
+        env: { DRIVE_PR_PROC_ROOT: procRoot, DRIVE_PR_LEDGER: "on" },
+      };
+      const refused = await runDriveIn(dir, stateDir, args, tree, settings);
+      expectSpawnExit({ ...refused, stdout: null }, 11);
+      expect(refused.stderr).toMatch(
+        /retains an unwitnessed pass.*confined-helper/,
+      );
+      expect(lockHeld(locks.worktree)).toBe(true);
+      expect(lockHeld(locks.pr)).toBe(true);
+
+      rmSync(join(procRoot, String(UNREADABLE_PID)), { recursive: true });
+      const rearmed = await runDriveIn(
+        dir,
+        stateDir,
+        ["--take-over", ...args],
+        tree,
+        settings,
+      );
+      expectSpawnExit({ ...rearmed, stdout: null }, 6);
+      expect(rearmed.stderr).toContain("recovered a stale worktree lock");
+      expect(rearmed.stderr).toContain("recovered a stale PR #999 lock");
+      expect(lockHeld(locks.worktree)).toBe(false);
+      expect(lockHeld(locks.pr)).toBe(false);
     },
     120_000,
   );
@@ -191,7 +298,7 @@ describe("a successful pass that left a background task running", () => {
       writeFileSync(join(task, "environ"), "JIG_DRIVE_PASS_TOKEN=fixture\0");
       const script = join(tmpRoot, `${name}.ts`);
       const scanner = pathToFileURL(
-        join(SCRIPTS, "lib/driver/pending-background.ts"),
+        join(SCRIPTS, "lib/driver/pass-processes.ts"),
       ).href;
       writeFileSync(
         script,

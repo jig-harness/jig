@@ -56,10 +56,14 @@ export function treeDrivers(tree: HeldTree): string[] | { unreadable: string } {
     const treeKey = worktreePathKey(tree.path);
     const reasons: string[] = [];
     const driver = liveHolderIn(db, clone, lockNameOfTreeKey(treeKey));
-    if (driver !== null)
+    if (driver !== null) {
+      const pr = driver.diag ? ` of PR #${driver.diag.pr}` : "";
       reasons.push(
-        `a live driver${driver.diag ? ` of PR #${driver.diag.pr}` : ""} holds it (pid ${driver.pid} on ${driver.host || "this host"})`,
+        driver.pendingPassReason === null
+          ? `a live driver${pr} holds it (pid ${driver.pid} on ${driver.host || "this host"})`
+          : `a stopped driver${pr} retains the tree until its pass can be rechecked`,
       );
+    }
     for (const lease of liveLeasesOfTree(db, clone, actorOfTreeKey(treeKey)))
       reasons.push(`a live lease of ${leaseHolderLabel(lease)} holds it`);
     return reasons;

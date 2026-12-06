@@ -8,7 +8,13 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
@@ -36,6 +42,11 @@ import {
   trackedLinkedTree,
   trackedTree,
 } from "./drive-pr-pickup-fixtures.ts";
+
+import { classifyEnded } from "../../../dispatch/lib/log.ts";
+import type { ReadRecord } from "../../../dispatch/lib/launches.ts";
+import { readProbeStop } from "../scripts/lib/status/probe-stop.ts";
+import { DRIVE_EXIT } from "../scripts/lib/status/terminal-states.ts";
 
 useDrivePrSuite();
 
@@ -241,6 +252,52 @@ describe("drive.ts --take-over admits and refuses by the holder", () => {
   async function merged() {
     return writeFixture({ prState: "MERGED" }, scratchClean.dir);
   }
+
+  it("reports an unanswered doctor read as a read failure to dispatch", async () => {
+    const { dir, stateDir } = await merged();
+    const tree = trackedLinkedTree("takeover-doctor-deadline");
+    plantPrLock(stateDir, await deadPid(), tree);
+    const extraBinDir = join(dir, "slow-doctor-bin");
+    mkdirSync(extraBinDir);
+    writeFileSync(
+      join(extraBinDir, "git"),
+      '#!/bin/sh\nif [ "$1 $2" = "worktree list" ]; then exec tail -f /dev/null; fi\nexec "$FIXTURE_GIT" "$@"\n',
+      { mode: 0o755 },
+    );
+    const run = await runDriveIn(
+      dir,
+      stateDir,
+      ["--take-over", "--no-head-sync", "--", ...NOOP],
+      undefined,
+      {
+        extraBinDir,
+        env: {
+          DRIVE_PR_HELPER_TIMEOUT: "1",
+          FIXTURE_GIT: Bun.which("git") ?? "git",
+        },
+      },
+    );
+    expectSpawnExit({ ...run, stdout: null }, DRIVE_EXIT.INDETERMINATE);
+    const probe = readProbeStop(run.stderr);
+    expect(probe).toMatchObject({
+      state: "TAKEOVER_DOCTOR_READ_FAILED",
+      failure: "read",
+    });
+    const at = new Date().toISOString();
+    const launch = {
+      record: { action: "takeover" },
+      state: {
+        kind: "ended",
+        exit: { at, code: run.exitCode, signal: null, context: run.stderr },
+      },
+    } as ReadRecord;
+    expect(
+      classifyEnded(launch, at, { merged: null, takenOver: false }),
+    ).toMatchObject({
+      class: "read failed",
+      reason: expect.stringContaining("drives.ts --doctor"),
+    });
+  });
 
   it("admits a dead holder whose tree is clean, recording it DEAD", async () => {
     const { dir, stateDir } = await merged();

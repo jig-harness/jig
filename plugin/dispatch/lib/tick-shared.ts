@@ -27,6 +27,7 @@ import {
 import { withHeadReviews } from "./not-settled-reviews.ts";
 import {
   settleFailedTakeovers,
+  settleTakeoverReadFailures,
   settleRepeatedNotSettled,
 } from "./repeated-ends.ts";
 import { releaseRoutineMarkers } from "./routine-reruns.ts";
@@ -327,7 +328,10 @@ export function settleOwnDrives(
 ): DrivenPr[] {
   const placed = markUnlaunched(
     settleUnownedTakeovers(
-      allowance === undefined ? drives : withRedrives(drives, allowance),
+      settleTakeoverReadFailures(
+        allowance === undefined ? drives : withRedrives(drives, allowance),
+        own,
+      ),
       own,
       claims,
       host,

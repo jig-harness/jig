@@ -37,7 +37,10 @@
  * different exit or a person's rearm request starts the count again.
  * A takeover killed by a signal counts as failed.
  */
-import { readProbeStop } from "../../skills/drive-pr/scripts/lib/status/probe-stop.ts";
+import {
+  readProbeStop,
+  TAKEOVER_DOCTOR_READ_FAILED,
+} from "../../skills/drive-pr/scripts/lib/status/probe-stop.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { driveHold, drivesOf, factsOf } from "./actions/drive-hold.ts";
@@ -315,6 +318,45 @@ function settleNotSettledBackoff(
     evidence,
     retryAfter: until,
   };
+}
+
+/** Hold a takeover whose doctor read could not answer on the current ledger facts. */
+export function settleTakeoverReadFailures(
+  drives: readonly DrivenPr[],
+  own: readonly ReadRecord[],
+): DrivenPr[] {
+  return drives.map((pr) => {
+    if (pr.class !== "silent" || pr.evidence.rearm === true) return pr;
+    const last = drivesOf(pr, own).at(-1);
+    if (
+      last?.record.action !== "takeover" ||
+      last.state.kind !== "ended" ||
+      last.state.exit.code !== DRIVE_EXIT.INDETERMINATE ||
+      !sameFacts(last.record.facts, factsOf(pr))
+    )
+      return pr;
+    const probe = readProbeStop(last.state.exit.context ?? "");
+    if (
+      probe?.state !== TAKEOVER_DOCTOR_READ_FAILED ||
+      probe.code !== last.state.exit.code ||
+      probe.failure !== "read"
+    )
+      return pr;
+    return {
+      ...pr,
+      class: "needs-person",
+      why: `${pr.why}; takeover could not verify its holder: ${probe.reason}`,
+      evidence: {
+        ...pr.evidence,
+        settled: true,
+        failedTakeover: last.record.id,
+        takeoverExit: probe.code,
+        probeState: probe.state,
+        probeReason: probe.reason,
+        probeFailure: probe.failure,
+      },
+    };
+  });
 }
 
 /**

@@ -238,6 +238,8 @@ export function ourHost(root: string): string | null {
 export interface DriveRow {
   /** The driver lock: `live`, `stale`, `empty`, `contested` or `unreadable`. */
   lock: string;
+  clone?: string;
+  pendingPass?: { reason: string; fault: string | null };
   host: string | null;
   doctor: {
     verdict: string;
@@ -259,9 +261,23 @@ const text = (v: unknown): string | null =>
 function rowOf(v: Record<string, unknown>): DriveRow {
   const diag = isRecord(v.diag) ? v.diag : {};
   const doctor = isRecord(v.doctor) ? v.doctor : null;
+  const pendingPass = isRecord(v.pendingPass) ? v.pendingPass : null;
   const account = isRecord(diag.account) ? text(diag.account.account) : null;
   return {
     lock: text(v.state) ?? "unreadable",
+    ...(pendingPass === null
+      ? {}
+      : {
+          pendingPass: {
+            reason:
+              text(pendingPass.reason) ??
+              "the retained pass could not be inspected",
+            fault:
+              pendingPass.fault === null
+                ? null
+                : (text(pendingPass.fault) ?? "the recheck did not answer"),
+          },
+        }),
     host: text(v.host),
     doctor: doctor === null ? null : doctorOf(doctor),
     worktree: text(diag.worktree),
@@ -381,7 +397,9 @@ function parseListing(
       "unreadable",
       "the drive's listing printed an invalid row list",
     );
-  return ok(findDriveRow(value.rows, pr));
+  const row = findDriveRow(value.rows, pr);
+  if (row !== null && typeof value.clone === "string") row.clone = value.clone;
+  return ok(row);
 }
 
 function findDriveRow(rows: unknown[], pr: number): DriveRow | null {

@@ -20,6 +20,11 @@ import {
   renewLockRow,
   takeLockRow,
 } from "./../state/lock.ts";
+import {
+  pendingPassFault,
+  pendingPassOf,
+  pendingPassReason,
+} from "./pending-pass-record.ts";
 import { currentMs, parseMs } from "../../../../../shared/time.ts";
 
 // ── Single-instance locking ─────────────────────────────────────────────────
@@ -91,6 +96,7 @@ export interface Claim {
   diag: ClaimDiag | null;
   /** When the holder last renewed its heartbeat. */
   renewedAt: string;
+  pendingPassReason: string | null;
 }
 
 /** The claim a lock row records. */
@@ -106,6 +112,7 @@ export function claimOf(row: LockRow): Claim {
     platform: row.platform,
     diag: row.detail === null ? null : parseDiagText(row.detail),
     renewedAt: row.renewed_at,
+    pendingPassReason: pendingPassReason(row),
   };
 }
 
@@ -180,7 +187,7 @@ export function liveHolderIn(
     .get(clone, name) as LockRow | null;
   if (row === null) return null;
   const claim = claimOf(row);
-  return claimAlive(claim) ? claim : null;
+  return claimAlive(claim) || claim.pendingPassReason !== null ? claim : null;
 }
 
 /** Take the lock over `seen` (or a free slot); whether this process now holds it. */
@@ -210,7 +217,7 @@ function takeLock(lock: DriveLock, seen: LockRow | null): boolean {
  * replaces it and the other's replace finds a token it did not see, and
  * refuses rather than drives.
  */
-export function acquire(lock: DriveLock, pr: string): void {
+export function acquire(lock: DriveLock, pr: string, checked?: LockRow): void {
   if (takeLock(lock, null)) return;
   const row = readLockRow(driveDb(lock.stateDir), lock.name);
   const held = row === null ? null : claimOf(row);
@@ -231,6 +238,18 @@ export function acquire(lock: DriveLock, pr: string): void {
       "If that loop is genuinely gone, run drives.ts --stop <PR> or wait for its heartbeat to age out.",
     );
   }
+  if (
+    row !== null &&
+    pendingPassOf(row) !== null &&
+    (checked?.token !== row.token ||
+      checked.detail !== row.detail ||
+      checked.renewed_at !== row.renewed_at)
+  ) {
+    fail(
+      11,
+      `drive.ts: ${lock.what} lock retains an unwitnessed pass. Check it on its original host and re-arm once the scan is clear.`,
+    );
+  }
   if (held !== null) {
     console.error(
       `drive.ts: recovered a stale ${lock.what} lock (owner pid ${held.pid} is gone)`,
@@ -244,13 +263,39 @@ export function acquire(lock: DriveLock, pr: string): void {
   }
 }
 
+/** Normal drive admission also witnesses the pass protected by a retained lock. */
+export async function acquireAfterPendingPass(
+  lock: DriveLock,
+  pr: string,
+): Promise<void> {
+  const row = readLockRow(driveDb(lock.stateDir), lock.name);
+  if (row === null || pendingPassOf(row) === null) return acquire(lock, pr);
+  const claim = claimOf(row);
+  if (!holderGone(claim))
+    fail(
+      11,
+      `drive.ts: ${lock.what} lock retains an unwitnessed pass. Recheck it on its original host after the driver exits, then re-arm once the scan is clear.`,
+    );
+  const fault = await pendingPassFault(row);
+  if (fault !== null)
+    fail(
+      11,
+      `drive.ts: ${lock.what} lock retains an unwitnessed pass: ${fault}. Recheck the processes on the original host and re-arm once the scan is clear.`,
+    );
+  return acquire(lock, pr, row);
+}
+
 /** Reserve exactly the acquisition whose complete termination a recovery witnessed. */
 export function acquireObservedLock(
   lock: DriveLock,
   expectedNonce: string | null,
 ): boolean {
   const row = readLockRow(driveDb(lock.stateDir), lock.name);
-  return (row?.token ?? null) === expectedNonce && takeLock(lock, row);
+  return (
+    (row?.token ?? null) === expectedNonce &&
+    (row === null || pendingPassOf(row) === null) &&
+    takeLock(lock, row)
+  );
 }
 
 /** Renew this acquisition's heartbeat; `false` when the lock is no longer this acquisition's. */
