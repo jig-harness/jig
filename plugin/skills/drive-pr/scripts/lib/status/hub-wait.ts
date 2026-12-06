@@ -84,6 +84,7 @@ export interface HubWaitDependencies extends Clock {
 export class HubWait {
   private cursor: string | null = null;
   private restUntil = 0;
+  private retryUntil = 0;
   private moved: readonly ChangeKind[] | null = null;
   private lastCallAt = Number.NEGATIVE_INFINITY;
   private readonly baseMs: number;
@@ -139,9 +140,16 @@ export class HubWait {
   async beforeEvaluation(
     cache: { wokenBy(moved: readonly ChangeKind[] | null): void } | undefined,
     deadline: number,
-  ): Promise<void> {
+  ): Promise<boolean> {
     await this.mark(deadline);
+    const now = this.deps.now();
+    if (now < this.retryUntil) {
+      if (this.retryUntil >= deadline - FINAL_EVALUATION_MARGIN_MS)
+        return false;
+      await this.sleepUntil(this.retryUntil);
+    }
     cache?.wokenBy(this.takeMoved());
+    return true;
   }
 
   /** Wait as `StatusPollPacing.wait` does, on the feed where it can; true when the caller polls now. */
@@ -195,9 +203,7 @@ export class HubWait {
       const answer = await this.deps.watch(this.cursor, holdMs, timeoutMs);
       if (!answer.ok) {
         this.rest(answer.failure);
-        // A failed call costs at most one interval from when it was sent.
-        await this.sleepToPoll(started, now + this.baseMs, deadline);
-        break;
+        return this.pollAfterRefusal(started, now, deadline);
       }
       this.cursor = answer.value.cursor;
       if (answer.value.moved.length > 0) {
@@ -207,6 +213,24 @@ export class HubWait {
         break;
       }
     }
+    return this.finish(started, deadline);
+  }
+
+  /** Allow one interval after an ordinary failure, or wait out a rate limit. */
+  private async pollAfterRefusal(
+    started: number,
+    sentAt: number,
+    deadline: number,
+  ): Promise<boolean> {
+    if (this.retryUntil >= deadline - FINAL_EVALUATION_MARGIN_MS) {
+      await this.sleepUntil(deadline);
+      return false;
+    }
+    await this.sleepToPoll(
+      started,
+      Math.max(sentAt + this.baseMs, this.retryUntil),
+      deadline,
+    );
     return this.finish(started, deadline);
   }
 
@@ -237,13 +261,15 @@ export class HubWait {
     const now = this.deps.now();
     const outbound = outboundOf(failure);
     this.cursor = null;
-    this.restUntil = Math.max(
-      now + HUB_RETRY_MS,
-      outbound?.until ?? 0,
-      now + (outbound?.retryAfterMs ?? 0),
-    );
+    const retryAt = outbound?.until ?? now + (outbound?.retryAfterMs ?? 0);
+    this.retryUntil = outbound?.code === "rate-limited" ? retryAt : 0;
+    this.restUntil = Math.max(now + HUB_RETRY_MS, retryAt);
+    const next =
+      this.retryUntil > now
+        ? `next poll deferred for ${Math.ceil((this.retryUntil - now) / 1000)}s`
+        : `polling as without a hub for ${Math.ceil((this.restUntil - now) / 1000)}s`;
     this.deps.note(
-      `the hub's change feed did not answer (${failure.code}: ${failure.reason}); polling as without a hub for ${Math.ceil((this.restUntil - now) / 1000)}s`,
+      `the hub's change feed did not answer (${failure.code}: ${failure.reason}); ${next}`,
     );
   }
 

@@ -325,6 +325,11 @@ describe("a drive's wait on the hub's change feed", () => {
   test.each([
     ["a reset time", { until: 180 * second }, 180 * second],
     ["a retry delay", { retryAfterMs: 180 * second }, 180 * second + 5],
+    [
+      "the later transport hold",
+      { until: 180 * second, retryAfterMs: second },
+      180 * second,
+    ],
   ] as const)(
     "a failed hub call rests until %s",
     async (_, retry, resumeAt) => {
@@ -338,12 +343,35 @@ describe("a drive's wait on the hub's change feed", () => {
       const probe = fixture([minted, refusal]);
       await probe.hub.mark();
       expect(await probe.wait(1800 * second)).toBe(true);
-      probe.advance(resumeAt - probe.now() - 1);
-      await probe.hub.mark();
+      expect(probe.now()).toBe(resumeAt);
       expect(probe.calls).toHaveLength(2);
-      probe.advance(1);
       await probe.hub.mark();
       expect(probe.calls).toHaveLength(3);
+    },
+  );
+
+  test.each([
+    [180 * second, true, 120 * second],
+    [60 * second, false, 0],
+  ])(
+    "an initial hub refusal respects the poll deadline of %i ms",
+    async (deadline, evaluate, at) => {
+      const probe = fixture([
+        () => ({
+          tookMs: 0,
+          answer: {
+            ok: false,
+            failure: outboundFailure("rate-limited", "try again later", {
+              until: 120 * second,
+            }),
+          },
+        }),
+      ]);
+      expect(await probe.hub.beforeEvaluation(undefined, deadline)).toBe(
+        evaluate,
+      );
+      expect(probe.now()).toBe(at);
+      expect(probe.calls).toHaveLength(1);
     },
   );
 

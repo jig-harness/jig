@@ -2139,7 +2139,9 @@ the drive reads the moved kinds' detectors where it can reuse the cached
 report, or makes a full read otherwise. These reads respect forge quota,
 including when quota defers a poll past the deadline. After a hub failure,
 the drive falls back to timed polling and waits at least a minute before
-asking the hub again. A longer hub retry time extends that wait.
+asking the hub again. A rate limit defers the next poll and hub call until
+both the transport's fallback hold and any signed retry delay have elapsed.
+Other signed retry delays can extend the wait before asking the hub again.
 
 **Unchanged waiting polls use conditional REST detectors.**
 `evaluate()` reuses only an `AWAITING_REVIEWER` observation with a reviewer
