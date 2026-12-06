@@ -429,9 +429,216 @@ describe("a required category", () => {
     });
   });
 
+  const withFlag: Taxonomy = {
+    ...areas,
+    categories: areas.categories.map((c) => ({ ...c, requires: ["frontend"] })),
+    flags: [
+      { id: "pr-followup", requires: [], requiresCategory: [] },
+      { id: "frontend", requires: [], requiresCategory: [] },
+    ],
+  };
+  const flaggedCatalog: CatalogSource = {
+    catalog: parseCatalog({
+      areas: {
+        web: {
+          paths: ["web/**"],
+          tracker: { labels: ["Area:UI"], flags: ["Frontend"] },
+        },
+      },
+    }),
+  };
+  const flaggedLabels = (tax: Taxonomy) =>
+    entryLabels("pr-followup", { path: "web/a.ts" }, tax, () => flaggedCatalog);
+
+  test("satisfies a category prerequisite from the area's tracker flags", () => {
+    expect(flaggedLabels(withFlag)).toEqual({
+      labels: ["pr-followup", "area:ui", "frontend"],
+    });
+  });
+
+  test("reconsiders a required group after adding a flag that exempts it", () => {
+    const exempted: Taxonomy = {
+      ...withFlag,
+      groups: withFlag.groups.map((g) =>
+        g.id === "repo"
+          ? { ...g, required: true, notRequiredOn: ["frontend"] }
+          : g,
+      ),
+    };
+    expect(flaggedLabels(exempted)).toEqual({
+      labels: ["pr-followup", "area:ui", "frontend"],
+    });
+  });
+
+  test("explains an added flag's unmet category prerequisite", () => {
+    const constrained: Taxonomy = {
+      ...withFlag,
+      categories: [
+        ...withFlag.categories,
+        {
+          id: "team",
+          prefix: "team:",
+          labels: ["team:ui"],
+          open: null,
+          max: null,
+          recommended: false,
+          required: false,
+          notRequiredOn: [],
+          fieldOnly: false,
+          requires: [],
+        },
+      ],
+      flags: withFlag.flags.map((f) =>
+        f.id === "frontend" ? { ...f, requiresCategory: ["team"] } : f,
+      ),
+    };
+    expect(flaggedLabels(constrained)).toEqual({
+      why: "'frontend' requires at least one label of category 'team' (team:…) beside it",
+    });
+  });
+
   test("leaves the entry to a person where no area carries one, naming it", () => {
     expect(labelsFor("docs/a.md")).toEqual({
       why: "it lacks an area label: no area covering docs/a.md (docs) carries one",
     });
+  });
+});
+
+describe("a projected flag that lifts or requires", () => {
+  const lifted = (tax: Taxonomy, catalog: CatalogSource) =>
+    entryLabels("pr-followup", { path: "web/a.ts" }, tax, () => catalog);
+
+  const areaCategory = {
+    id: "area",
+    prefix: "area:",
+    labels: ["area:ui", "area:server"],
+    open: null,
+    max: null,
+    recommended: false,
+    required: true,
+    notRequiredOn: [],
+    requires: [],
+    fieldOnly: false,
+  };
+
+  test("files a projected flag for a family the areas carry no label of, whose requirement the flag lifts", () => {
+    const exempted: Taxonomy = {
+      ...taxonomy(),
+      groups: taxonomy().groups.map((g) =>
+        g.id === "repo"
+          ? { ...g, required: true, notRequiredOn: ["frontend"] }
+          : g,
+      ),
+      flags: [{ id: "frontend", requires: [], requiresCategory: [] }],
+    };
+    const catalog: CatalogSource = {
+      catalog: parseCatalog({
+        areas: {
+          web: { paths: ["web/**"], tracker: { flags: ["Frontend"] } },
+        },
+      }),
+    };
+    expect(lifted(exempted, catalog)).toEqual({
+      labels: ["pr-followup", "frontend"],
+    });
+  });
+
+  test("derives, with a required flag, the other flag its own requires names and the areas carry", () => {
+    const chained: Taxonomy = {
+      ...taxonomy(false),
+      categories: [{ ...areaCategory, requires: ["frontend"] }],
+      flags: [
+        { id: "pr-followup", requires: [], requiresCategory: [] },
+        { id: "frontend", requires: ["design"], requiresCategory: [] },
+        { id: "design", requires: [], requiresCategory: [] },
+      ],
+    };
+    const catalog: CatalogSource = {
+      catalog: parseCatalog({
+        areas: {
+          web: {
+            paths: ["web/**"],
+            tracker: { labels: ["Area:UI"], flags: ["Frontend", "Design"] },
+          },
+        },
+      }),
+    };
+    expect(lifted(chained, catalog)).toEqual({
+      labels: ["pr-followup", "area:ui", "frontend", "design"],
+    });
+  });
+
+  test("derives, with a required flag, a label of the category its requires_category names", () => {
+    const flagged: Taxonomy = {
+      ...taxonomy(false),
+      categories: [
+        { ...areaCategory, requires: ["frontend"] },
+        {
+          id: "team",
+          prefix: "team:",
+          labels: ["team:ui"],
+          open: null,
+          max: null,
+          recommended: false,
+          required: false,
+          notRequiredOn: [],
+          requires: [],
+          fieldOnly: false,
+        },
+      ],
+      flags: [
+        { id: "pr-followup", requires: [], requiresCategory: [] },
+        { id: "frontend", requires: [], requiresCategory: ["team"] },
+      ],
+    };
+    const catalog: CatalogSource = {
+      catalog: parseCatalog({
+        areas: {
+          web: {
+            paths: ["web/**"],
+            tracker: { labels: ["Area:UI", "team:ui"], flags: ["Frontend"] },
+          },
+        },
+      }),
+    };
+    expect(lifted(flagged, catalog)).toEqual({
+      labels: ["pr-followup", "area:ui", "frontend", "team:ui"],
+    });
+  });
+
+  test("reports a prerequisite the entry's own labels leave unmet, with no family missing", () => {
+    const constraining: Taxonomy = {
+      ...taxonomy(false),
+      flags: [
+        { id: "pr-followup", requires: ["frontend"], requiresCategory: [] },
+        { id: "frontend", requires: [], requiresCategory: [] },
+      ],
+    };
+    expect(
+      entryLabels("pr-followup", { path: "web/a.ts" }, constraining, () => {
+        throw new Error("the catalog is not read");
+      }),
+    ).toEqual({ why: "'pr-followup' requires 'frontend' beside it" });
+  });
+
+  test("returns the entry's own labels when no family is missing and each prerequisite is met", () => {
+    const constraining: Taxonomy = {
+      ...taxonomy(false),
+      flags: [
+        { id: "pr-followup", requires: ["frontend"], requiresCategory: [] },
+        { id: "frontend", requires: [], requiresCategory: [] },
+      ],
+    };
+    expect(
+      entryLabels(
+        "pr-followup",
+        { path: "web/a.ts" },
+        constraining,
+        () => {
+          throw new Error("the catalog is not read");
+        },
+        ["frontend"],
+      ),
+    ).toEqual({ labels: ["pr-followup", "frontend"] });
   });
 });

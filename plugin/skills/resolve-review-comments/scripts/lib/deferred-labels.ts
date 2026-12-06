@@ -16,6 +16,14 @@
  * The size group is the size facet's, as the filing check reads it. A
  * required category is filled with each of its labels those areas carry,
  * since an issue may carry several.
+ *
+ * A required family those areas carry no label of is still filed when they
+ * carry a flag its `not_required_on` lists: the flag is filed with the entry,
+ * and the filing carries no label of the family. A label derived beside a
+ * family's own — a category's `requires`, that flag's prerequisites — brings
+ * the labels it requires that the areas carry, while one the areas do not
+ * carry is reported, never guessed. The labels an entry already has are
+ * checked for the same prerequisites before they are filed alone.
  */
 import { listed } from "../../../do-item/scripts/lib/tracker/facets/complete.ts";
 import {
@@ -33,6 +41,7 @@ import {
   inCategory,
   missingRequired,
   SIZE_GROUP,
+  labelPrerequisiteErrors,
 } from "../../../file-issue/scripts/lib/validate.ts";
 
 /** What a group's label is derived from: the catalog, or why there is none. */
@@ -57,8 +66,11 @@ export type FindingFile = { path: string } | { none: string };
  * The labels an entry on `file` is filed with, or why a person files it:
  * `label`, then the one label the file's seed areas carry of each required
  * group `label` leaves unfilled, compared ignoring case and spelt as the
- * taxonomy spells it. With no taxonomy, or none of its required groups
- * unfilled, `label` alone, and the catalog is not read.
+ * taxonomy spells it — or a flag the areas carry that lifts the group's
+ * requirement, with what that flag requires beside it. With no taxonomy,
+ * `label` alone; with none of its required groups unfilled, the same labels
+ * once each of them meets its own prerequisites, and the catalog is not
+ * read either way.
  */
 export function entryLabels(
   label: string,
@@ -69,8 +81,9 @@ export function entryLabels(
   type?: string,
 ): { labels: string[] } | { why: string } {
   const initial = [...new Set([label, ...present])];
-  const missing = taxonomy === null ? [] : lackedBy(initial, taxonomy, type);
-  if (taxonomy === null || missing.length === 0) return { labels: initial };
+  if (taxonomy === null) return { labels: initial };
+  const missing = lackedBy(initial, taxonomy, type);
+  if (missing.length === 0) return settledLabels(initial, taxonomy, type);
   const lacks = `it lacks ${article(missing[0])} ${listed(missing)} label`;
   if ("none" in file)
     return {
@@ -84,51 +97,206 @@ export function entryLabels(
     return {
       why: `${lacks}: no area of the change-area catalog covers ${path}`,
     };
-  const projected = new Set(
-    areas.flatMap((a) =>
-      (source.catalog.get(a)?.trackerLabels ?? []).map((l) => l.toLowerCase()),
-    ),
-  );
+  const areaLabels = areas.flatMap((id) => {
+    const area = source.catalog.get(id);
+    return area === undefined ? [] : [...area.trackerLabels, ...area.flags];
+  });
+  const projection = {
+    areaLabels,
+    folded: new Set(areaLabels.map((l) => l.toLowerCase())),
+    path,
+    location: `${path} (${listed(areas)})`,
+  };
   const labels = initial;
-  for (const id of missing) {
-    // A group takes exactly one label; a category takes each one the areas carry.
-    const group = taxonomy.groups.find((g) => g.id === id);
-    const category = taxonomy.categories.find((c) => c.id === id);
-    const found = carried(group, category, areas, source.catalog, projected);
-    const lacking = `it lacks ${article(id)} ${id} label`;
-    if (found.length === 0)
-      return {
-        why: `${lacking}: no area covering ${path} (${listed(areas)}) carries one`,
-      };
-    if (group && found.length > 1)
-      return {
-        why: `${lacking}: the areas covering ${path} carry more than one (${listed(found)})`,
-      };
-    labels.push(...found);
-    const unmet = addRequired(labels, category, projected);
-    if (unmet !== undefined)
-      return {
-        why: `${lacking}: it requires '${unmet}' beside it, which no area covering ${path} (${listed(areas)}) carries`,
-      };
-  }
-  return { labels };
+  const filled = fillFamilies(labels, taxonomy, type, projection);
+  if (filled !== null) return filled;
+  return settledLabels(labels, taxonomy, type);
 }
 
 /**
- * Add to `labels` what `category`'s labels require beside them, where the
- * areas carry it (`projected`); the first they do not carry, if any.
+ * Fills, in `labels`, each required family the projection supplies a label
+ * of — or a flag that lifts one's requirement — until none is left, or why
+ * none of the families still missing is derivable. `labels` is filled in
+ * place; `null` says every family is filled.
  */
-function addRequired(
+function fillFamilies(
   labels: string[],
-  category: LabelCategory | undefined,
-  projected: ReadonlySet<string>,
+  taxonomy: Taxonomy,
+  type: string | undefined,
+  projection: AreaProjection,
+): { why: string } | null {
+  for (;;) {
+    const remaining = lackedBy(labels, taxonomy, type);
+    if (remaining.length === 0) return null;
+    const present = new Set(type === undefined ? labels : [...labels, type]);
+    const plans = remaining.map((id) =>
+      deriveFamily(id, taxonomy, present, projection),
+    );
+    const candidates = plans.flatMap((plan) =>
+      "labels" in plan ? [plan.labels] : [],
+    );
+    const fillable =
+      candidates.find(
+        (candidate) =>
+          labelPrerequisiteErrors([...labels, ...candidate], taxonomy, type)
+            .length === 0,
+      ) ?? candidates[0];
+    // Filling another family may supply a prerequisite or lift a requirement.
+    if (fillable === undefined) {
+      // No family's own label is derivable: a projected flag that lifts one
+      // of their requirements is still a filing the areas supply.
+      const lift = liftedBy(remaining, taxonomy, present, projection);
+      if (lift !== undefined) {
+        labels.push(
+          ...carriedPrerequisites([lift], taxonomy, present, projection),
+        );
+        continue;
+      }
+      return {
+        why: plans.flatMap((p) => ("why" in p ? [p.why] : [])).join("; "),
+      };
+    }
+    labels.push(...fillable);
+  }
+}
+
+/**
+ * `labels` when each of them meets its own prerequisites, or why one does
+ * not: the check an entry's own labels are held to before they are filed
+ * alone, and a derived set after its families are filled.
+ */
+export function settledLabels(
+  labels: string[],
+  taxonomy: Taxonomy,
+  type?: string,
+): { labels: string[] } | { why: string } {
+  const errors = labelPrerequisiteErrors(labels, taxonomy, type);
+  return errors.length === 0 ? { labels } : { why: errors.join("; ") };
+}
+
+/**
+ * A projected flag whose filing lifts one of `remaining`'s requirements:
+ * the fallback for a family the areas carry no label of.
+ */
+function liftedBy(
+  remaining: string[],
+  taxonomy: Taxonomy,
+  present: ReadonlySet<string>,
+  projection: AreaProjection,
 ): string | undefined {
-  for (const needed of category?.requires ?? []) {
-    if (labels.includes(needed)) continue;
-    if (!projected.has(needed.toLowerCase())) return needed;
-    labels.push(needed);
+  const family = (id: string) =>
+    taxonomy.groups.find((g) => g.id === id) ??
+    taxonomy.categories.find((c) => c.id === id);
+  return remaining
+    .map((id) => exemptingFlag(family(id), taxonomy, projection))
+    .find((flag) => flag !== undefined && !present.has(flag));
+}
+
+interface AreaProjection {
+  areaLabels: string[];
+  folded: ReadonlySet<string>;
+  path: string;
+  location: string;
+}
+
+function deriveFamily(
+  id: string,
+  taxonomy: Taxonomy,
+  present: ReadonlySet<string>,
+  projection: AreaProjection,
+): { labels: string[] } | { why: string } {
+  const group = taxonomy.groups.find((g) => g.id === id);
+  const category = taxonomy.categories.find((c) => c.id === id);
+  const found = carried(
+    group,
+    category,
+    projection.areaLabels,
+    projection.folded,
+  );
+  const lacking = `it lacks ${article(id)} ${id} label`;
+  if (found.length === 0)
+    return {
+      why: `${lacking}: no area covering ${projection.location} carries one`,
+    };
+  if (group && found.length > 1)
+    return {
+      why: `${lacking}: the areas covering ${projection.path} carry more than one (${listed(found)})`,
+    };
+  const required = (category?.requires ?? []).filter(
+    (l) => !present.has(l) && !found.includes(l),
+  );
+  const unmet = required.find((l) => !projection.folded.has(l.toLowerCase()));
+  if (unmet !== undefined)
+    return {
+      why: `${lacking}: it requires '${unmet}' beside it, which no area covering ${projection.location} carries`,
+    };
+  return {
+    labels: [
+      ...new Set([
+        ...found,
+        ...carriedPrerequisites(required, taxonomy, present, projection),
+      ]),
+    ],
+  };
+}
+
+/**
+ * The taxonomy-spelt flag of `family`'s `not_required_on` that the areas
+ * carry: filing it lifts the family's requirement. A type listed there is
+ * the entry's own facet, already beside the labels `lackedBy` reads.
+ */
+function exemptingFlag(
+  family: { notRequiredOn: string[] } | undefined,
+  taxonomy: Taxonomy,
+  projection: AreaProjection,
+): string | undefined {
+  if (family === undefined) return undefined;
+  for (const id of family.notRequiredOn) {
+    const flag = taxonomy.flags.find((f) => f.id === id);
+    if (flag !== undefined && projection.folded.has(flag.id.toLowerCase()))
+      return flag.id;
   }
   return undefined;
+}
+
+/**
+ * The labels to file beside what the filing already carries: `seeds`, then
+ * what each of them requires that the areas carry — a flag's `requires` and
+ * the labels of each of its `requires_category`, a category label's
+ * `requires` — until a pass adds none. A prerequisite the areas do not carry
+ * is left out: the filing check reports it rather than the label set
+ * guessing one.
+ */
+function carriedPrerequisites(
+  seeds: string[],
+  taxonomy: Taxonomy,
+  present: ReadonlySet<string>,
+  projection: AreaProjection,
+): string[] {
+  const filed: string[] = [];
+  const queue = [...seeds];
+  while (queue.length > 0) {
+    const label = queue.shift();
+    if (label === undefined) break;
+    if (present.has(label) || filed.includes(label)) continue;
+    if (!projection.folded.has(label.toLowerCase())) continue;
+    filed.push(label);
+    const flag = taxonomy.flags.find((f) => f.id === label);
+    const requires = flag
+      ? [
+          ...flag.requires,
+          ...flag.requiresCategory.flatMap((id) =>
+            projectedOf(
+              taxonomy.categories.find((c) => c.id === id),
+              projection.areaLabels,
+            ),
+          ),
+        ]
+      : (taxonomy.categories.find((c) => label.startsWith(c.prefix))
+          ?.requires ?? []);
+    queue.push(...requires);
+  }
+  return filed;
 }
 
 /**
@@ -156,13 +324,12 @@ const article = (id: string | undefined): string =>
 function carried(
   group: LabelGroup | undefined,
   category: LabelCategory | undefined,
-  areas: string[],
-  catalog: ChangeAreaCatalog,
+  areaLabels: string[],
   projected: ReadonlySet<string>,
 ): string[] {
   return group
     ? group.labels.filter((l) => projected.has(l.toLowerCase()))
-    : projectedOf(category, areas, catalog);
+    : projectedOf(category, areaLabels);
 }
 
 /**
@@ -171,12 +338,10 @@ function carried(
  */
 function projectedOf(
   category: LabelCategory | undefined,
-  areas: string[],
-  catalog: ChangeAreaCatalog,
+  areaLabels: string[],
 ): string[] {
   if (category === undefined) return [];
-  const spelt = areas
-    .flatMap((a) => catalog.get(a)?.trackerLabels ?? [])
+  const spelt = areaLabels
     .map(
       (l) =>
         category.labels.find((c) => c.toLowerCase() === l.toLowerCase()) ??
