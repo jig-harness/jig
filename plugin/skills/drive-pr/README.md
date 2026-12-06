@@ -714,10 +714,13 @@ recorded: the refusal that stops the round now. When every stalled pass's
 `finish-round.ts` ended on the same state (`CI_HOLD_WAIT`, say), the stop and
 its closing report name that state and its reason, and the report's cause
 follows from it (`environment` for `CI_HOLD_WAIT`) instead of `unknown`; the
-drive's ledger names them too. If every pass waited for the hold and the
-local branch has commits ahead of the pull request head, the stop names the
+drive's ledger names them too. If every pass waited for the hold, the
+local branch has commits ahead of the pull request head, and a required
+check has already failed on that head, the stop names the
 CI hold deadlock. The dispatcher directs you to re-arm on a build with the
-fix or push the local commits. When they did not all end on one state, the stop
+fix or push the local commits. A wait on checks that are merely queued or
+running stays an ordinary stall, so a re-drive finishes it once they
+complete. When they did not all end on one state, the stop
 names the last reasons they recorded instead and counts each pass that recorded none, and the
 ledger, the closing report and the dispatcher's account of the stall (which the
 steward reads) carry that tally. A failed push's reason says why it failed (a

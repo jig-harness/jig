@@ -20,15 +20,21 @@ export async function recordCiAttempt(
   return result.code === 0;
 }
 
-/** Record a landed, unheld repair separately from the other hold outcomes. */
+/**
+ * Record a landed, unheld repair separately from the other hold outcomes.
+ * Whether the event landed: the caller of a `false` reports that the push
+ * it describes already happened while the ledger's record of it did not —
+ * the record is owed, never the push's undoing.
+ */
 export async function recordUnheldCiRepair(
   pr: string,
   report: Report,
-): Promise<void> {
+): Promise<boolean> {
   if (report.ciHoldOutcome === "required-check-failed")
-    await recordCiAttempt(
+    return recordCiAttempt(
       pr,
       "repair",
       `required-check-failed: pushed ${report.head} without the CI hold`,
     );
+  return true;
 }

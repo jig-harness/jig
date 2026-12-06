@@ -678,9 +678,14 @@ state other than `FINISHED`, the stop prints that state and the last reason,
 and the closing report names them and takes its cause from the state
 (`CI_HOLD_WAIT` reads `environment`) instead of `unknown`. The drive's `stop`
 event records that state and reason as its `finish`, and the ledger's summary
-names them. If every pass ended on `CI_HOLD_WAIT` and the local branch is
-ahead of the pull request head, the stop records `CI_HOLD_DEADLOCK` with
-cause `tool-failed`. Its report and the dispatcher's reason direct the
+names them. If every pass ended on `CI_HOLD_WAIT`, the local branch is
+ahead of the pull request head, and the gate's fresh CI read names a
+failing check on that head, the stop records `CI_HOLD_DEADLOCK` with
+cause `tool-failed`: the failed required check is what kept the hold
+refusing the repair push. A wait on checks that are merely queued or
+running — whose stall clears on its own once they complete — stays
+`CI_HOLD_WAIT` and reads `environment`, so the dispatcher re-drives it.
+Its report and the dispatcher's reason direct the
 reader to re-arm on a build with the fix or push the local commits.
 When the passes did not all end on one state, the stop prints how
 they finished instead (`How those passes finished: …`): the last reasons they recorded,

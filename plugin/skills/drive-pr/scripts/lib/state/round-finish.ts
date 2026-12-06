@@ -132,7 +132,7 @@ export function sharedFinish(
 
 export const CI_HOLD_DEADLOCK = "CI_HOLD_DEADLOCK";
 export const CI_HOLD_DEADLOCK_REASON =
-  "CI hold deadlock: every stalled pass waited for the hold while local commits were ready to push";
+  "CI hold deadlock: every stalled pass waited for the hold while a required check had already failed on the head and local commits were ready to push";
 export const CI_HOLD_DEADLOCK_NEXT =
   "Re-arm on a build with the fix, or push the local commits to the pull request branch.";
 

@@ -1378,7 +1378,13 @@ async function main(): Promise<number> {
   }
   report.pushed = true;
 
-  await recordUnheldCiRepair(pr, report);
+  // The push has landed, so a ledger event that could not be recorded is a
+  // gap in the drive's telemetry, never a reason to unwind it: the round
+  // still finishes, and the line a person reads says the record is owed.
+  if (!(await recordUnheldCiRepair(pr, report)))
+    console.error(
+      `finish-round: the unheld repair push landed on ${report.head}, but its CI repair event was not recorded in the drive ledger — record it with drive-state.ts record-event once the state store answers.`,
+    );
 
   // A concurrent commit during the push would invalidate the stamps below.
   const afterRes = await git(["rev-parse", "HEAD"], {
