@@ -18,6 +18,7 @@ import {
   REPORT_BYTES,
 } from "../../core/host-wire.ts";
 import { type ReportPage, reportHostTick } from "../report.ts";
+import { outboxBytes } from "../report-bound.ts";
 import { BACKLOG_AGE_MS, hubReportCheck } from "../report-health.ts";
 
 const roots: string[] = [];
@@ -351,4 +352,122 @@ test("a receipt oversized for a page is reported once even when the hub defers",
   // The rejected file is not read and rejected again on later ticks.
   const second = await reportHostTick(path, hello, async () => null);
   expect(second.ok).toBe(true);
+});
+
+test("the outbox is kept under its byte bound, dropping the oldest receipts before current-state records and counting the drop", async () => {
+  const path = root();
+  const now = currentMs();
+  outcome(path, "old-outcome", now - 2 * DAY_MS);
+  outcome(path, "new-outcome", now - 60_000);
+  const padding = "x".repeat(64 * 1024);
+  const runs: string[] = [];
+  for (let index = 0; index < 8; index++)
+    runs.push(receipt(path, now - (index + 1) * 60 * 60_000, padding));
+  // Room for the outcomes and about three receipts.
+  const limit = 3 * padding.length + 32 * 1024;
+  let counts: HubReportCounts | undefined;
+  await reportHostTick(
+    path,
+    hello,
+    async () => null,
+    (c) => {
+      counts = c;
+    },
+    { outboxBytes: limit },
+  );
+  const db = outbox(path);
+  try {
+    expect(outboxBytes(db)).toBeLessThanOrEqual(limit);
+  } finally {
+    db.close();
+  }
+  const outcomes = keys(
+    path,
+    "SELECT key FROM report_records WHERE kind = 'outcome' ORDER BY key",
+  );
+  expect(outcomes).toEqual(["new-outcome", "old-outcome"]);
+  const receipts = keys(
+    path,
+    "SELECT key FROM report_receipts UNION ALL SELECT key FROM report_records WHERE kind = 'receipt'",
+  );
+  // The newest receipts are kept, the oldest dropped.
+  expect(receipts.length).toBeGreaterThan(0);
+  expect(receipts.length).toBeLessThan(runs.length);
+  expect(new Set(receipts)).toEqual(new Set(runs.slice(0, receipts.length)));
+  const dropped = runs.length - receipts.length;
+  expect(counts?.dropped?.records).toBe(dropped);
+  expect(counts?.dropped?.bytes).toBeGreaterThan(dropped * padding.length);
+  expect(counts?.waiting).toBe(2 + receipts.length);
+
+  // A dropped receipt's file is not staged again on the next tick.
+  let later: HubReportCounts | undefined;
+  await reportHostTick(
+    path,
+    hello,
+    async () => null,
+    (c) => {
+      later = c;
+    },
+    { outboxBytes: limit },
+  );
+  expect(later?.staged.records).toBe(0);
+  expect(later?.dropped).toEqual({ records: 0, bytes: 0 });
+});
+
+test("acknowledged receipts are dropped for the byte bound before any waiting record, and not counted as a loss", async () => {
+  const path = root();
+  const now = currentMs();
+  const padding = "x".repeat(64 * 1024);
+  const sent = receipt(path, now - 2 * 60 * 60_000, padding);
+  const pages: ReportPage[] = [];
+  await reportHostTick(path, hello, acknowledgeAll(pages));
+  const acknowledgement = pages.at(-1)?.records.at(-1)?.revision ?? 0;
+  const waiting = receipt(path, now - 60 * 60_000, padding);
+  let counts: HubReportCounts | undefined;
+  await reportHostTick(
+    path,
+    { ...hello, knownIncarnation: true, acknowledgement },
+    async () => null,
+    (c) => {
+      counts = c;
+    },
+    { outboxBytes: padding.length + 16 * 1024 },
+  );
+  const kept = keys(
+    path,
+    "SELECT key FROM report_receipts UNION ALL SELECT key FROM report_records WHERE kind = 'receipt'",
+  );
+  expect(kept).toEqual([waiting]);
+  expect(kept).not.toContain(sent);
+  expect(counts?.dropped).toEqual({ records: 0, bytes: 0 });
+});
+
+test("a drain the caller defers is marked deferred while records wait; a failed one is not", async () => {
+  const path = root();
+  outcome(path, "one");
+  let counts: HubReportCounts | undefined;
+  await reportHostTick(
+    path,
+    hello,
+    async () => "deferred",
+    (c) => {
+      counts = c;
+    },
+  );
+  expect(counts?.deferred).toBe(true);
+  expect(counts?.waiting).toBe(1);
+  await reportHostTick(
+    path,
+    hello,
+    async () => null,
+    (c) => {
+      counts = c;
+    },
+  );
+  expect(counts?.deferred).toBeUndefined();
+  await reportHostTick(path, hello, acknowledgeAll([]), (c) => {
+    counts = c;
+  });
+  expect(counts?.deferred).toBeUndefined();
+  expect(counts?.waiting).toBe(0);
 });

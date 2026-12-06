@@ -133,6 +133,104 @@ async function seedReportPages(w: World, count: number): Promise<void> {
   }
 }
 
+/** What one enrolled tick's report did, as `reportTicks` prints it. */
+interface ReportTick {
+  /** Each report page's call deadline, in milliseconds. */
+  pages: number[];
+  status: TickReceipt["hub"];
+  hubReport?: TickReceipt["hubReport"];
+  retryRecord: boolean;
+  hellos: number;
+}
+
+/**
+ * Run `ticks` enrolled ticks' report phases in one child whose hub calls are
+ * faked: a hello takes 100 ms and a report call runs `report`, a function
+ * body over `body` and `options` that advances the fake clock `now` and
+ * returns the call's result (`acknowledge(body)` acknowledges the page).
+ * `seed` unacknowledged records wait in the outbox first.
+ */
+async function reportTicks(
+  w: World,
+  report: string,
+  { seed = 1_001, ticks = 1 }: { seed?: number; ticks?: number } = {},
+): Promise<ReportTick[]> {
+  const entry = join(w.root, "report-ticks.ts");
+  const client = resolve(import.meta.dir, "../../hub/host/client.ts");
+  const hubTick = resolve(import.meta.dir, "../lib/hub-tick.ts");
+  const machineConfig = resolve(import.meta.dir, "../lib/machine-config.ts");
+  const receipts = resolve(import.meta.dir, "../receipts.ts");
+  const fingerprint = "f".repeat(64);
+  writeFileSync(
+    entry,
+    `import { spyOn, mock } from "bun:test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+const client = ${JSON.stringify(client)};
+const real = await import(client);
+let now = 0;
+let pages = [];
+let hellos = 0;
+const fingerprint = ${JSON.stringify(fingerprint)};
+const acknowledge = (body) => ({ ok: true, value: { fingerprint, body: {
+  acknowledgement: body.records.at(-1)?.revision ?? 0,
+} } });
+mock.module(client, () => ({
+  ...real,
+  callHub: async (_target, call, body, options) => {
+    if (call === "hello") {
+      hellos++;
+      now += 100;
+      return { ok: true, value: { fingerprint, body: {
+        knownIncarnation: true,
+        acknowledgement: 0,
+        repositories: [${JSON.stringify(SLUG)}],
+        capabilities: ["report-v1"],
+      } } };
+    }
+    if (call === "report") {
+      pages.push(options.timeoutMs);
+      ${report}
+    }
+    throw new Error("unexpected hub call: " + call);
+  },
+}));
+spyOn(performance, "now").mockImplementation(() => now);
+const { beginHubTick } = await import(${JSON.stringify(hubTick)});
+const { readMachineConfig } = await import(${JSON.stringify(machineConfig)});
+const { stateRoot } = await import(${JSON.stringify(receipts)});
+const machine = readMachineConfig();
+if (!machine.ok) throw new Error(machine.failure.reason);
+const results = [];
+for (let index = 0; index < ${ticks}; index++) {
+  pages = [];
+  const tick = await beginHubTick(machine.value);
+  if (!tick) throw new Error("the enrolled tick is absent");
+  const receipt = {};
+  await tick.report(receipt);
+  results.push({
+    pages,
+    status: tick.status(),
+    hubReport: receipt.hubReport,
+    retryRecord: existsSync(join(stateRoot(), "hub-retry-" + fingerprint + ".json")),
+    hellos,
+  });
+}
+console.log(JSON.stringify(results));
+`,
+  );
+  try {
+    enroll(w, "http://127.0.0.1:1", fingerprint);
+    await seedReportPages(w, seed);
+    const result = await w.dispatch([], entry);
+    expectSpawnExit(result, 0);
+    return JSON.parse(result.stdout) as ReportTick[];
+  } finally {
+    w.close();
+    current = null;
+  }
+}
+
 /** One tick of the fixture's world, as its receipt. */
 async function tick(w: World): Promise<TickReceipt> {
   const r = await w.dispatch([
@@ -188,60 +286,51 @@ describe("an enrolled tick's world view", () => {
 
   it("defers the next report page when a successful answer spends the tick budget", async () => {
     const w = fixture();
-    const entry = join(w.root, "report-budget.ts");
-    const client = resolve(import.meta.dir, "../../hub/host/client.ts");
-    const hubTick = resolve(import.meta.dir, "../lib/hub-tick.ts");
-    const machineConfig = resolve(import.meta.dir, "../lib/machine-config.ts");
-    const fingerprint = "f".repeat(64);
-    writeFileSync(
-      entry,
-      `import { mock, spyOn } from "bun:test";
-const client = ${JSON.stringify(client)};
-const real = await import(client);
-let now = 0;
-const pages = [];
-mock.module(client, () => ({
-  ...real,
-  callHub: async (_target, call, body, options) => {
-    now += options.timeoutMs;
-    if (call === "hello") return { ok: true, value: { fingerprint: ${JSON.stringify(fingerprint)}, body: {
-      knownIncarnation: false,
-      acknowledgement: 0,
-      repositories: [${JSON.stringify(SLUG)}],
-      capabilities: ["report-v1"],
-    } } };
-    if (call === "report") {
-      pages.push(body);
-      return { ok: true, value: { fingerprint: ${JSON.stringify(fingerprint)}, body: {
-        acknowledgement: body.records.at(-1)?.revision ?? 0,
-      } } };
-    }
-    throw new Error("unexpected hub call: " + call);
-  },
-}));
-spyOn(performance, "now").mockImplementation(() => now);
-const { beginHubTick } = await import(${JSON.stringify(hubTick)});
-const { readMachineConfig } = await import(${JSON.stringify(machineConfig)});
-const machine = readMachineConfig();
-if (!machine.ok) throw new Error(machine.failure.reason);
-const tick = await beginHubTick(machine.value);
-if (!tick) throw new Error("the enrolled tick is absent");
-await tick.report();
-console.log(JSON.stringify({ pages, status: tick.status() }));
-`,
+    const [result] = await reportTicks(
+      w,
+      "now += options.timeoutMs; return acknowledge(body);",
     );
-    try {
-      enroll(w, "http://127.0.0.1:1", fingerprint);
-      await seedReportPages(w, 1_001);
-      const result = await w.dispatch([], entry);
-      expectSpawnExit(result, 0);
-      const { pages, status } = JSON.parse(result.stdout);
-      expect(pages).toHaveLength(2);
-      expect(status).toBeUndefined();
-    } finally {
-      w.close();
-      current = null;
-    }
+    expect(result?.pages).toEqual([2_000, 2_000]);
+    expect(result?.status).toBeUndefined();
+  }, 90_000);
+
+  it("stops a backlog's drain before a page's deadline would be cut short, deferring it without marking the hub", async () => {
+    const w = fixture();
+    // Each page is answered in 1.5 s: the window after hello holds three
+    // full calls, and then less than one.
+    const [result] = await reportTicks(
+      w,
+      "now += 1_500; return acknowledge(body);",
+      { seed: 5_000 },
+    );
+    expect(result?.pages).toEqual([2_000, 2_000, 2_000]);
+    expect(result?.status).toBeUndefined();
+    expect(result?.retryRecord).toBe(false);
+    expect(result?.hubReport?.deferred).toBe(true);
+    expect(result?.hubReport?.acknowledged.records).toBe(1_500);
+    expect(result?.hubReport?.waiting).toBeGreaterThanOrEqual(3_500);
+    expect(result?.hubReport?.failure).toBeUndefined();
+  }, 90_000);
+
+  it("records a report page that times out inside its full deadline on the report alone, leaving the next tick's hub reads enabled", async () => {
+    const w = fixture();
+    const [first, second] = await reportTicks(
+      w,
+      `now += options.timeoutMs;
+    return { ok: false, failure: { code: "unreachable", reason: "the hub did not answer in time" } };`,
+      { ticks: 2 },
+    );
+    expect(first?.pages).toEqual([2_000]);
+    expect(first?.status).toBeUndefined();
+    expect(first?.retryRecord).toBe(false);
+    expect(first?.hubReport?.failure).toEqual({
+      code: "unreachable",
+      reason: "the hub did not answer in time",
+    });
+    expect(first?.hubReport?.deferred).toBeUndefined();
+    // The next tick says hello and reports again instead of staying local.
+    expect(second?.hellos).toBe(2);
+    expect(second?.pages).toEqual([2_000]);
   }, 90_000);
 
   it("leaves local budget contention out of the hub status and counts it in the ledger", async () => {

@@ -39,7 +39,8 @@ CREATE INDEX report_records_waiting ON report_records (revision, observed_at);`;
 /**
  * The outbox migration that indexes receipts by run id, so a receipt file is
  * looked up one at a time, and keeps the run ids of receipt files rejected
- * for their size, so an unchanged oversized file is not read again.
+ * for their size or dropped for the outbox's byte bound (`report-bound.ts`),
+ * so such a file is not read and staged again.
  */
 export const RECEIPT_LOOKUP_MIGRATION = `CREATE INDEX report_records_receipt_key ON report_records (key) WHERE kind = 'receipt';
 CREATE INDEX report_receipts_key ON report_receipts (key);
@@ -60,7 +61,7 @@ export function receiptStaged(outbox: Database, runId: string): boolean {
   );
 }
 
-/** Whether a receipt file was rejected for its size. */
+/** Whether a receipt file was rejected for its size or dropped for the outbox's byte bound. */
 export function receiptRejected(outbox: Database, runId: string): boolean {
   return (
     outbox
@@ -69,7 +70,7 @@ export function receiptRejected(outbox: Database, runId: string): boolean {
   );
 }
 
-/** Remember a receipt file rejected for its size. */
+/** Remember a receipt file rejected for its size or dropped for the outbox's byte bound. */
 export function rejectReceipt(
   outbox: Database,
   runId: string,

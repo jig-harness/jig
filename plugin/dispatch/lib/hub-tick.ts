@@ -40,7 +40,6 @@ const WORLD_READ_MS = 2 * CALL_MS;
 const CONTINUATION_MS = 2 * CALL_MS;
 const RETRY_MS = 60_000;
 const REPORT_RETRIES = 2;
-const REPORT_DEFERRED = Symbol("report deferred");
 
 type HubStatus = NonNullable<TickReceipt["hub"]>;
 
@@ -120,7 +119,13 @@ export interface HubTick {
    * (`unheldReasons`). Undefined for a target answered fresh or never asked.
    */
   unheld?(repository: string, target: string): string | undefined;
-  /** Send the host's report queue, and put how it moved on `receipt`. */
+  /**
+   * Send the host's report queue, and put how it moved on `receipt`. A drain
+   * the tick's send window cuts short is deferred, and a failed report is
+   * recorded on `receipt.hubReport`: neither sets the tick's hub status or
+   * holds the hub off the next ticks' reads, which only a failed `hello` or
+   * read does.
+   */
   report(receipt?: TickReceipt): Promise<void>;
 }
 
@@ -421,38 +426,58 @@ export async function beginHubTick(
   }
   let credential = credentials.value.credential;
 
+  // The tick's report pages share one send window, beside the world reads.
   const remaining = () => TICK_MS - WORLD_READ_MS - spent;
-  let reportRetries = REPORT_RETRIES;
-  async function send(
-    call: "hello" | "report",
-    body: unknown,
-  ): Promise<unknown> {
-    while (failure === undefined && remaining() > 0) {
-      const began = performance.now();
-      const answer = await callHub<unknown>(target, call, body, {
+  async function timed<T>(work: () => Promise<T>): Promise<T> {
+    const began = performance.now();
+    try {
+      return await work();
+    } finally {
+      spent += Math.ceil(performance.now() - began);
+    }
+  }
+
+  async function sayHello(body: unknown): Promise<unknown> {
+    const answer = await timed(() =>
+      callHub<unknown>(target, "hello", body, {
         credential,
         timeoutMs: Math.min(CALL_MS, remaining()),
-      });
-      spent += Math.ceil(performance.now() - began);
-      if (answer.ok) return answer.value.body;
-      const { protocolCode, code, retryAfterMs } = answer.failure;
-      if (
-        call !== "report" ||
-        protocolCode !== REPORT_BUSY_CODE ||
-        retryAfterMs === undefined
-      ) {
-        stop(protocolCode ?? code);
+      }),
+    );
+    if (answer.ok) return answer.value.body;
+    stop(answer.failure.protocolCode ?? answer.failure.code);
+    return null;
+  }
+
+  let reportFailure: { code: string; reason: string } | undefined;
+  let reportRetries = REPORT_RETRIES;
+  /**
+   * Send one report page with its full per-call deadline, or defer it when
+   * what is left of the send window cannot hold one; the hub's busy answer
+   * is waited out while the window holds the wait and another call.
+   */
+  async function sendPage(
+    page: unknown,
+  ): Promise<{ body: unknown } | "deferred" | null> {
+    for (;;) {
+      if (remaining() < CALL_MS) return "deferred";
+      const answer = await timed(() =>
+        callHub<unknown>(target, "report", page, {
+          credential,
+          timeoutMs: CALL_MS,
+        }),
+      );
+      if (answer.ok) return { body: answer.value.body };
+      const { protocolCode, code, reason, retryAfterMs } = answer.failure;
+      if (protocolCode !== REPORT_BUSY_CODE || retryAfterMs === undefined) {
+        reportFailure = { code: protocolCode ?? code, reason };
         return null;
       }
-      if (reportRetries === 0 || retryAfterMs >= remaining())
-        return REPORT_DEFERRED;
+      if (reportRetries === 0 || retryAfterMs + CALL_MS > remaining())
+        return "deferred";
       reportRetries--;
-      const waiting = performance.now();
-      await Bun.sleep(retryAfterMs);
-      spent += Math.ceil(performance.now() - waiting);
-      if (remaining() <= 0) return REPORT_DEFERRED;
+      await timed(() => Bun.sleep(retryAfterMs));
     }
-    return call === "report" ? REPORT_DEFERRED : null;
   }
 
   // The merges' failures are theirs alone: they leave the receipt's hub status.
@@ -581,7 +606,7 @@ export async function beginHubTick(
   // Allow the one probe after the retry time while keeping the original failure time.
   failure = undefined;
   try {
-    const answer = await send("hello", {
+    const answer = await sayHello({
       incarnation: hostIncarnation(root),
       ...hubVersion(),
       ...scope,
@@ -642,26 +667,33 @@ export async function beginHubTick(
         root,
         hello,
         async (page) => {
-          const body = await send("report", page);
-          if (body === REPORT_DEFERRED) {
+          const sent = await sendPage(page);
+          if (sent === "deferred") {
             console.warn(
-              "jig dispatch: the hub report is still busy and will be retried on a later tick",
+              "jig dispatch: the hub report drain is deferred to a later tick",
             );
-            return null;
+            return "deferred";
           }
-          if (isMapping(body) && validRevision(body.acknowledgement))
-            return { acknowledgement: body.acknowledgement };
-          if (failure === undefined) stop("invalid-acknowledgement");
+          if (sent === null) return null;
+          if (isMapping(sent.body) && validRevision(sent.body.acknowledgement))
+            return { acknowledgement: sent.body.acknowledgement };
+          reportFailure = {
+            code: "invalid-acknowledgement",
+            reason: "the hub's report answer carries no valid acknowledgement",
+          };
           return null;
         },
         measured,
       );
-      if (!reported.ok) {
-        console.error(
-          `jig dispatch: hub report failed: ${reported.failure.reason}`,
-        );
-        if (failure === undefined) stop(reported.failure.code);
-      }
+      if (!reported.ok)
+        reportFailure ??= {
+          code: reported.failure.code,
+          reason: reported.failure.reason,
+        };
+      if (reportFailure === undefined) return;
+      console.error(`jig dispatch: hub report failed: ${reportFailure.reason}`);
+      if (receipt?.hubReport !== undefined)
+        receipt.hubReport.failure = reportFailure;
     },
   };
 }

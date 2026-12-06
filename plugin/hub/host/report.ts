@@ -45,6 +45,7 @@ import {
 } from "../core/host-wire.ts";
 import { drivePollRecords } from "./drive-polls.ts";
 import { lineRecords, observedReportStager } from "./line-parts.ts";
+import { boundOutbox, OUTBOX_BYTES } from "./report-bound.ts";
 import { REPORT_DATABASE, reclaimFreedSpace } from "./report-health.ts";
 import {
   expireReceipts,
@@ -467,6 +468,7 @@ interface Staged {
   oversized: OversizedRecord[];
   staged: ReportVolume;
   expired: number;
+  dropped: ReportVolume;
 }
 
 interface Trim {
@@ -519,6 +521,7 @@ function stageReports(
   incarnation: string,
   hello: ReportHello,
   captured: Database,
+  outboxLimit: number,
 ): Staged {
   const repositories = [
     ...new Set(hello.repositories.map((repo) => repo.toLowerCase())),
@@ -657,7 +660,8 @@ function stageReports(
         incarnation = excluded.incarnation, revision = excluded.revision,
         acknowledgement = excluded.acknowledgement, scope = excluded.scope`)
       .run(incarnation, revision, acknowledgement, scope);
-    return { acknowledgement, oversized, staged, expired };
+    const dropped = boundOutbox(outbox, acknowledgement, outboxLimit);
+    return { acknowledgement, oversized, staged, expired, dropped };
   });
 }
 
@@ -742,16 +746,23 @@ type ReportFailure =
   | "oversized-report-record"
   | "report-unavailable";
 
+/** What sending one page came to: the hub's acknowledgement, a deferral to a later tick, or null for a failure the caller records. */
+export type PageAnswer = { acknowledgement: number } | "deferred" | null;
+
 /**
- * Stage this tick's records, then send pages until the queue is empty, the
- * hub defers or `MAX_PAGES` were sent. `measured` is handed how the queue
- * moved whenever staging succeeded, whatever the sending did.
+ * Stage this tick's records, keep the outbox under its byte bound
+ * (`outboxBytes`, `OUTBOX_BYTES` by default), then send pages until the
+ * queue is empty, `call` defers or fails, or `MAX_PAGES` were sent.
+ * `measured` is handed how the queue moved whenever staging succeeded,
+ * whatever the sending did; a drain that stopped with records waiting for a
+ * deferral or the page cap is marked `deferred`.
  */
 export async function reportHostTick(
   root: string,
   hello: ReportHello,
-  call: (page: ReportPage) => Promise<{ acknowledgement: number } | null>,
+  call: (page: ReportPage) => Promise<PageAnswer>,
   measured?: (counts: HubReportCounts) => void,
+  { outboxBytes = OUTBOX_BYTES }: { outboxBytes?: number } = {},
 ): Promise<Outcome<void, ReportFailure>> {
   if (!Number.isSafeInteger(hello.acknowledgement) || hello.acknowledgement < 0)
     return failed(
@@ -776,6 +787,7 @@ export async function reportHostTick(
           incarnation,
           hello,
           captured.value,
+          outboxBytes,
         );
         for (const { repository, kind, bytes } of staged.oversized)
           console.warn(
@@ -784,16 +796,20 @@ export async function reportHostTick(
         let checkpoint = staged.acknowledgement;
         let oversized = staged.oversized.length > 0;
         const acknowledged = { records: 0, bytes: 0 };
+        let deferred = false;
         const settle = (
           result: Outcome<void, ReportFailure>,
         ): Outcome<void, ReportFailure> => {
+          const waiting = waitingRecords(outbox, checkpoint);
           measured?.({
             staged: staged.staged,
             acknowledged,
             expired: staged.expired,
+            dropped: staged.dropped,
             revision: localState(outbox)?.revision ?? checkpoint,
             acknowledgement: checkpoint,
-            waiting: waitingRecords(outbox, checkpoint),
+            waiting,
+            ...(deferred && waiting > 0 ? { deferred: true as const } : {}),
           });
           reclaimFreedSpace(outbox);
           return result;
@@ -805,13 +821,19 @@ export async function reportHostTick(
                 "a local record exceeds the hub's report byte limit",
               )
             : ok(undefined);
-        for (let count = 0; count < MAX_PAGES; count++) {
+        for (let count = 0; ; count++) {
+          // The page cap bounds what one tick drains; the next tick sends on.
+          if (count === MAX_PAGES) {
+            deferred = true;
+            break;
+          }
           const read = nextPage(outbox, incarnation, checkpoint);
           oversized ||= read.oversized;
           const last = read.page.records.at(-1);
           if (last === undefined) break;
           const answer = await call(read.page);
-          if (answer === null) return settle(done());
+          if (answer === "deferred") deferred = true;
+          if (answer === null || answer === "deferred") return settle(done());
           if (answer.acknowledgement !== last.revision)
             return settle(
               failed(
