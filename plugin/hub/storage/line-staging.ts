@@ -3,22 +3,14 @@
  * whose generation is not the published one, how a page's new parts are
  * admitted under it, and how an expired or refused generation is reclaimed.
  */
-import { ok } from "../../shared/outcome.ts";
-import {
-  and,
-  eq,
-  inArray,
-  isNotNull,
-  lt,
-  sql,
-} from "../../shared/vendor/drizzle.mjs";
+import { and, eq, isNotNull, lt, sql } from "../../shared/vendor/drizzle.mjs";
 import {
   LATEST_LINE_KEY,
   LINE_PART_KIND,
   LINE_STAGED_BYTES,
   LINE_STAGED_MS,
   LINE_STAGED_PARTS,
-  type LineRefusal,
+  type RefusedGeneration,
   type LineRefusalReason,
 } from "../core/host-wire.ts";
 import type { HubDatabase } from "./prepared.ts";
@@ -40,7 +32,7 @@ const generationKey = (repository: string, generation: number) =>
 
 /** The refusals of one page, by line generation. */
 export class LineRefusals {
-  readonly #byGeneration = new Map<string, LineRefusal>();
+  readonly #byGeneration = new Map<string, RefusedGeneration>();
 
   refuse(repository: string, generation: number, reason: LineRefusalReason) {
     const key = generationKey(repository, generation);
@@ -56,7 +48,7 @@ export class LineRefusals {
     );
   }
 
-  list(): LineRefusal[] {
+  list(): RefusedGeneration[] {
     return [...this.#byGeneration.values()];
   }
 }
@@ -96,6 +88,9 @@ export function lineStaging(
   const lines = [...new Set(parts.map(({ repository }) => repository))].map(
     (repository) => ({
       repository,
+      pieces: parts.filter(
+        (row) => row.repository === repository && row.key !== LATEST_LINE_KEY,
+      ),
       reclaim: db
         .delete(hubReports)
         .where(
@@ -136,23 +131,17 @@ export function lineStaging(
      * generation of a part past either is refused whole.
      */
     admit(after: number, refusals: LineRefusals) {
-      for (const { repository, reclaim, usage } of lines) {
+      for (const { repository, pieces, reclaim, usage } of lines) {
         reclaim.run();
         let held = usage.get() ?? { parts: 0, bytes: 0 };
-        for (const row of parts) {
-          if (
-            row.repository !== repository ||
-            row.key === LATEST_LINE_KEY ||
-            row.revision <= after ||
-            refusals.covers(row)
-          )
-            continue;
+        for (const row of pieces.filter(({ revision }) => revision > after)) {
+          if (refusals.covers(row)) continue;
           const next = {
             parts: held.parts + 1,
             bytes: held.bytes + encoder.encode(row.body).length,
           };
-          if (next.parts > limits.parts || next.bytes > limits.bytes)
-            refusals.refuse(repository, row.generation, "line-quota");
+          const over = next.parts > limits.parts || next.bytes > limits.bytes;
+          if (over) refusals.refuse(repository, row.generation, "line-quota");
           else held = next;
         }
       }
@@ -166,17 +155,17 @@ export function lineStaging(
 }
 
 /**
- * The trimming job's reclaim of staged parts: the oldest parts of `partition`
- * accepted before `before` whose generation is not their line's published
- * one, at most `limit` of them.
+ * The trimming job's reclaim of staged parts: the row ids of the oldest parts
+ * of `partition` accepted before `before` whose generation is not their
+ * line's published one, at most `limit` of them.
  */
-export function trimStagedLineParts(
+export function expiredStagedParts(
   db: HubDatabase,
   partition: string,
   before: number,
   limit: number,
 ) {
-  const oldest = db
+  return db
     .select({ id: sql<number>`rowid` })
     .from(hubReports)
     .where(
@@ -197,13 +186,4 @@ export function trimStagedLineParts(
     )
     .orderBy(hubReports.reportedAt)
     .limit(limit);
-  const trim = db
-    .delete(hubReports)
-    .where(inArray(sql`rowid`, oldest))
-    .returning({ id: sql<number>`rowid` })
-    .prepare();
-  return ok({
-    statements: [trim],
-    run: () => ({ deleted: trim.all().length }),
-  });
 }

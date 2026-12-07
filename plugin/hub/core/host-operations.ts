@@ -1,7 +1,7 @@
 import type {
   HostScope,
   JoinRequest,
-  LineRefusal,
+  RefusedGeneration,
   ReportRequest,
 } from "./host-wire.ts";
 import { operation } from "./storage.ts";
@@ -127,7 +127,7 @@ export const writeReport = operation<
       stale: false;
       acknowledgement: number;
       /** Line generations over the staging quota or left incomplete, acknowledged, discarded and not published. */
-      refused?: readonly LineRefusal[];
+      refused?: readonly RefusedGeneration[];
       /** Split lines over the part limit, acknowledged and not published. */
       skipped?: readonly {
         repository: string;

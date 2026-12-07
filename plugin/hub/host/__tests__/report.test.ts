@@ -4,13 +4,12 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { hubCopy, line, lineHello } from "./line-copy.ts";
 import {
   closeStateDb,
   stateDb,
   statePath,
 } from "../../../dispatch/lib/state.ts";
-import { writeLine } from "../../../dispatch/lib/line-store.ts";
-import type { LineSnapshot } from "../../../dispatch/lib/dashboard-contract.ts";
 import { emptyReport } from "../../../dispatch/lib/tick-context.ts";
 import {
   amendReceipt,
@@ -19,7 +18,6 @@ import {
 } from "../../../dispatch/receipts.ts";
 import { closeDatabase } from "../../../shared/records/db.ts";
 import { isoFromMs, currentMs } from "../../../shared/time.ts";
-import { readLineReport, writeReport } from "../../core/host-operations.ts";
 import {
   DRIVE_POLLS_CAPABILITY,
   DRIVE_POLLS_KIND,
@@ -27,16 +25,11 @@ import {
   LINE_PART_CAPABILITY,
   LINE_PART_KIND,
   LINE_PART_LIMIT,
-  LINE_STAGED_MS,
   readReport,
   REPORT_BYTES,
   REPORT_LIMIT,
 } from "../../core/host-wire.ts";
-import { hostPartition } from "../../core/partitions.ts";
-import { openHubSqlite } from "../../process/sqlite.ts";
-import { createStorage } from "../../storage/storage.ts";
 import { countDrivePollsSaved } from "../drive-polls.ts";
-import { refusedLines } from "../line-parts.ts";
 import {
   hostIncarnation,
   hostReportObservations,
@@ -177,115 +170,6 @@ test("respects repository scope and revisions order changed bodies at the same g
     },
   ]);
 });
-
-const lineHello = { ...hello, capabilities: [LINE_PART_CAPABILITY] };
-
-function line(path: string, runId: string, reason: string, count: number) {
-  const at = isoFromMs(currentMs());
-  const needs: LineSnapshot["needs"] = Array.from(
-    { length: count },
-    (_, index) => ({
-      cause: "epic-plan",
-      stage: "pickup",
-      repo: REPO,
-      target: `#${index + 1}`,
-      since: at,
-      reason,
-      pr: null,
-      item: null,
-      url: null,
-      title: null,
-      decisions: [],
-      notified: null,
-      workspaces: [],
-    }),
-  );
-  writeLine(
-    {
-      version: 1,
-      runId,
-      startedAt: at,
-      finishedAt: at,
-      exitStatus: 0,
-      apply: true,
-      applyWithheld: null,
-      intervalMs: 300_000,
-      longestTickMs: 60_000,
-      plugin: null,
-      accounts: [],
-      lastAccount: null,
-      sessions: [],
-      needs,
-      queue: [],
-      repos: [
-        {
-          slug: REPO,
-          path: "",
-          refused: null,
-          stages: [],
-          failedReads: [],
-          notes: [],
-        },
-      ],
-    },
-    "{}",
-    path,
-  );
-  return needs;
-}
-
-function hubCopy(path: string) {
-  const opened = openHubSqlite(":memory:");
-  if (!opened.ok) throw new Error(opened.failure.reason);
-  const sqlite = opened.value;
-  const storage = createStorage(sqlite.db, sqlite);
-  const context = {
-    unit: "report-line",
-    signal: new AbortController().signal,
-    deadlineAt: Number.MAX_SAFE_INTEGER,
-  };
-  const partition = hostPartition("reporting-host");
-  const incarnation = hostIncarnation(path);
-  let offset = 0;
-  const store = (page: ReportPage) => {
-    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
-      REPORT_BYTES,
-    );
-    const input = readReport({ ...page });
-    if (!input) throw new Error("the report wire reader refused this page");
-    return storage.run(context, partition, writeReport, {
-      ...input,
-      now: currentMs() + offset,
-    });
-  };
-  return {
-    close: () => sqlite.close(),
-    /** Moves the hub's clock `ms` ahead of the host's. */
-    advance: (ms: number) => {
-      offset += ms;
-    },
-    store,
-    async accept(page: ReportPage) {
-      const saved = await store(page);
-      expect(saved).toMatchObject({ ok: true, value: { stale: false } });
-      if (!saved.ok || saved.value.stale)
-        throw new Error("the hub refused this page");
-      const { acknowledgement, refused } = saved.value;
-      return { acknowledgement, ...(refused ? { refused } : {}) };
-    },
-    read: () =>
-      storage.run(context, partition, readLineReport, {
-        incarnation,
-        repository: REPO,
-      }),
-    partCount: () =>
-      sqlite.client
-        .query<{ count: number }, [string]>(
-          "SELECT count(*) AS count FROM hub_reports WHERE kind = ?",
-        )
-        .get(LINE_PART_KIND)?.count,
-  };
-}
 
 test("reports a line whose needs exceed one page and switches the hub copy on its manifest", async () => {
   const path = root();
@@ -485,77 +369,6 @@ test("reports a line whose needs exceed one page and switches the hub copy on it
   } finally {
     copy.close();
   }
-});
-
-test("a host stages a line again after the hub refuses its expired generation", async () => {
-  const path = root();
-  const copy = hubCopy(path);
-  try {
-    let acknowledgement = 0;
-    const refused: unknown[] = [];
-    const accept = async (page: ReportPage) => {
-      const answer = await copy.accept(page);
-      acknowledgement = answer.acknowledgement;
-      refused.push(...(answer.refused ?? []));
-      return answer;
-    };
-    const known = () => ({
-      ...lineHello,
-      knownIncarnation: true,
-      acknowledgement,
-    });
-    line(path, "short", "one need", 1);
-    expect((await reportHostTick(path, lineHello, accept)).ok).toBe(true);
-
-    const needs = line(path, "large", '🎄\n"'.repeat(4_000), 50);
-    // The first tick's window closes after one part of the large line.
-    let sent = 0;
-    const first = await reportHostTick(path, known(), async (page) =>
-      sent++ === 0 ? accept(page) : "deferred",
-    );
-    expect(first.ok).toBe(true);
-    expect(sent).toBe(2);
-
-    // The rest arrives after the first part expired: the hub refuses the
-    // generation and keeps serving the earlier line.
-    copy.advance(LINE_STAGED_MS + 1);
-    expect((await reportHostTick(path, known(), accept)).ok).toBe(true);
-    expect(refused).toEqual([
-      {
-        repository: REPO,
-        generation: expect.any(Number),
-        reason: "incomplete-line",
-      },
-    ]);
-    expect(await copy.read()).toMatchObject({
-      ok: true,
-      value: { runId: "short" },
-    });
-
-    // The host dropped the refused generation, so its next tick stages the
-    // same line again under a new one, which the hub publishes.
-    expect((await reportHostTick(path, known(), accept)).ok).toBe(true);
-    expect(refused).toHaveLength(1);
-    expect(await copy.read()).toMatchObject({
-      ok: true,
-      value: { runId: "large", needs },
-    });
-  } finally {
-    copy.close();
-  }
-});
-
-test("a report answer's refused lines are read as the host acts on them, malformed entries left out", () => {
-  expect(refusedLines(undefined)).toEqual([]);
-  expect(
-    refusedLines([
-      { repository: "Example/Allowed", generation: 4, reason: "line-quota" },
-      { repository: "example/allowed", generation: 0 },
-      { repository: "example/allowed", generation: 1.5 },
-      { repository: 7, generation: 4 },
-      null,
-    ]),
-  ).toEqual([{ repository: "example/allowed", generation: 4 }]);
 });
 
 test("an offline upgrade treats line-part support as unknown and stages a newly oversized line", async () => {

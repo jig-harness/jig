@@ -181,7 +181,7 @@ export const LINE_STAGED_MS = 6 * 60 * 60_000;
 /** Why the hub refused a line's generation: its staging quota, or a manifest its parts do not complete. */
 export type LineRefusalReason = "line-quota" | "incomplete-line";
 /** A line generation the hub acknowledged without storing or publishing it. */
-export interface LineRefusal {
+export interface RefusedGeneration {
   readonly repository: string;
   readonly generation: number;
   readonly reason: LineRefusalReason;
