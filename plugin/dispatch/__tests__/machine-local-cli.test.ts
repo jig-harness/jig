@@ -114,7 +114,9 @@ test.skipIf(process.platform === "win32")(
     );
     expect(policy?.status).toBe("pass");
     expect(policy?.detail).toContain(`unallocated hold from ${weights}`);
-    expect(policy?.detail).toContain("objective bugs true from");
+    expect(policy?.detail).toContain(
+      "objective bugs true from .config/jig.yaml",
+    );
     expectSpawnExit(await run.dispatch(["--json"]), 0);
     const line = await run.dispatch(["line", "--json"]);
     expectSpawnExit(line, 0);
@@ -122,7 +124,10 @@ test.skipIf(process.platform === "win32")(
     expect(snapshot.repos[0]?.prioritiesStartPolicy).toMatchObject({
       unallocated: "hold",
       objectiveBugs: true,
-      sources: { unallocated: weights },
+      sources: {
+        unallocated: weights,
+        objectiveBugs: ".config/jig.yaml",
+      },
     });
   },
   60_000,
