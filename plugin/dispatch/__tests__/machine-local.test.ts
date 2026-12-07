@@ -491,7 +491,7 @@ for (const removed of [false, true]) {
       const read = readMachineConfig(file);
       expect(read).toMatchObject({
         ok: true,
-        value: { accounts: [{ maxPerAccount: 0 }] },
+        value: { accounts: [{ maxPerAccount: 2 }] },
       });
       if (!read.ok) return;
       expect(read.value?.localProblem).toContain(cache);
@@ -506,7 +506,7 @@ for (const removed of [false, true]) {
 }
 
 localTest(
-  "an older reader cannot replace a newer snapshot after validating",
+  "an older reader rereads instead of applying stale settings after validating",
   () => {
     const { file, local } = fixture("    max_per_account: 2\n");
     const text = readFileSync(file, "utf8");
@@ -528,7 +528,7 @@ localTest(
       if (!parsed.ok) throw new Error(parsed.failure.reason);
       return parsed;
     });
-    expect(older.accounts[0]?.maxPerAccount).toBe(1);
+    expect(older.accounts[0]?.maxPerAccount).toBe(0);
 
     writeFileSync(local, "accounts: [");
     expect(readMachineConfig(file)).toMatchObject({

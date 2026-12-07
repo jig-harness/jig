@@ -244,7 +244,7 @@ function statProblem(
 /** Why Git tracks the file or cannot say, or `null` when it does not track it. */
 export function hostLocalTrackingProblem(
   realPath: string,
-  git = "git",
+  git?: string,
 ): string | null {
   const env: Record<string, string> = {};
   // A Git variable in the environment could point the check at another
@@ -253,8 +253,11 @@ export function hostLocalTrackingProblem(
     if (v !== undefined && !k.startsWith("GIT_") && k !== "LANGUAGE")
       env[k] = v;
   env.LC_ALL = "C";
+  const program = git ?? Bun.which("git", { PATH: "/usr/bin:/bin" });
+  if (program === null)
+    return "Git could not be found in the system command directories";
   const run = spawnSync(
-    git,
+    program,
     [
       "--literal-pathspecs",
       "-C",

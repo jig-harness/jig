@@ -45,6 +45,8 @@ const SETTINGS: Record<string, readonly string[]> = {
 
 type Overlay = { text: string; settings: Mapping };
 
+const RECHECK_LIVE_SETTINGS = "the live settings changed while they were saved";
+
 function readOverlay(file: string): Checked<Overlay | null> {
   const read = readHostLocalFile(file);
   if (!read.ok) return invalid(read.failure.reason);
@@ -221,7 +223,7 @@ function publish(
 ): string | null {
   const current = readHostLocalFile(local);
   if (!current.ok) return current.failure.reason;
-  if (current.value?.text !== overlay?.text) return null;
+  if (current.value?.text !== overlay?.text) return RECHECK_LIVE_SETTINGS;
   const previous = readHostLocalFile(cache);
   if (!previous.ok) return previous.failure.reason;
   if (clear && previous.value === null) return null;
@@ -335,6 +337,7 @@ export function readMachineLocal(
   base: MachineConfig,
   file: string,
   parse: Parse,
+  attempts = 0,
 ): MachineConfig {
   const local = join(dirname(file), "dispatch.local.yaml");
   const cache = `${local}.last-valid.json`;
@@ -342,10 +345,28 @@ export function readMachineLocal(
   if (live.ok) {
     const { config, edits, overlay } = live.value;
     const problem = remember(local, cache, overlay, edits.length === 0);
+    if (problem === RECHECK_LIVE_SETTINGS) {
+      if (attempts < 1)
+        return readMachineLocal(values, base, file, parse, attempts + 1);
+      return {
+        ...base,
+        localProblem: `${local}: ${RECHECK_LIVE_SETTINGS}; using machine settings`,
+      };
+    }
     const effective = record(config, edits, local);
-    return problem === null
-      ? effective
-      : { ...effective, localProblem: `${local}: ${problem}` };
+    if (problem === null) return effective;
+    const saved = fallback(values, base, parse, cache, local);
+    return {
+      ...saved.config,
+      localProblem: [
+        `${local}: ${problem}; using ${
+          saved.config.localSources
+            ? "last valid local settings where applicable"
+            : "machine settings"
+        }`,
+        ...saved.problems,
+      ].join("; "),
+    };
   }
   const { config, problems } = fallback(values, base, parse, cache, local);
   const source = config.localSources
