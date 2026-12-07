@@ -271,6 +271,7 @@ export const CAUSE_ICONS = {
   "account-startup": is(TriangleAlert, "repeated startup failures"),
   "account-credit": is(Coins, "credit spent"),
   "state-storage": is(HardDrive, "Jig state storage"),
+  "no-allowed-provider": is(ShieldBan, "no allowed provider account"),
 } satisfies Record<NeedCause, IconWord>;
 
 export const EVERYONE_ICONS = {

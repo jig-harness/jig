@@ -4,7 +4,6 @@ import type { LineSnapshot } from "../../dispatch/lib/dashboard-contract.ts";
 import { currentMs } from "../../shared/time.ts";
 import {
   LATEST_LINE_KEY,
-  LINE_PART_CAPABILITY,
   LINE_PART_KIND,
   REPORT_BYTES,
   type ReportRecord,
@@ -91,10 +90,9 @@ export function observedReportStager(
   outbox: Database,
   incarnation: string,
   acknowledgement: number,
-  capabilities: readonly string[] | undefined,
+  acceptsParts: boolean,
   approved: ReadonlySet<string>,
 ) {
-  const acceptsParts = capabilities?.includes(LINE_PART_CAPABILITY) === true;
   if (!acceptsParts)
     outbox
       .query("DELETE FROM report_records WHERE kind = ?")

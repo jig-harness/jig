@@ -61,6 +61,7 @@ const ACTS: Record<NeedCause, PersonAct> = {
   "calls-failing": "inspect the failing caller",
   "probe-floor": "inspect the quota spending",
   "state-storage": "inspect Jig state storage",
+  "no-allowed-provider": "configure an allowed provider account",
 };
 
 export function personAct(cause: NeedCause): PersonAct {
@@ -147,7 +148,7 @@ function entryOf(need: LineNeed): WaitingEntry | null {
   ].filter((q) => q.length > 0);
   // A red-base pause is a repository-level need: no pickup item carries it,
   // and the act that clears it names the base branch, not a station.
-  if (host || need.cause === "red-base")
+  if (host || need.cause === "red-base" || need.cause === "no-allowed-provider")
     return { address: null, ...shared(need), questions };
   const station = stationOf(need);
   const key =
