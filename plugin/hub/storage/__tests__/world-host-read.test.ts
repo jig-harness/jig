@@ -43,13 +43,13 @@ import {
   host,
   REPO,
   saveStalePull,
+  TARGET,
   upstream,
 } from "./world-host-read-fixtures.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "hub-host-read-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-const TARGET = { kind: "pull", repository: REPO, pull: 1 };
 const ISSUE_ID = "0f1f30f9-a264-448a-8bb4-d9bf9fad7a20";
 const ISSUE_TARGET = `linear:${ISSUE_ID}`;
 
@@ -181,40 +181,6 @@ test("two hosts sharing a stale pull cause one authoritative read", async () => 
     expect(
       first.ok && JSON.parse(first.value.body).targets[0].confirmedAt,
     ).toBe(ports.clock.now());
-  } finally {
-    close();
-  }
-});
-
-test("a host refreshes an inactive pull at the requested active bound", async () => {
-  const { ports, context, close } = fixture();
-  try {
-    const at = await saveStalePull(ports, context);
-    let calls = 0;
-    let active: boolean | undefined;
-    const read = hostWorldReader(
-      ports,
-      upstream(async (_unit, request) => {
-        calls++;
-        active = request.active;
-        return ok({ writes: [], notModified: true });
-      }),
-    );
-    const answer = await read(context, host("a"), {
-      targets: [TARGET],
-      notOlderThan: at - 2,
-      activeNotOlderThan: at,
-    });
-    expect(calls).toBe(1);
-    expect(active).toBe(true);
-    expect(answer.ok && JSON.parse(answer.value.body)).toEqual({
-      targets: [
-        expect.objectContaining({
-          target: "pull:1",
-          confirmedAt: at - 1,
-        }),
-      ],
-    });
   } finally {
     close();
   }

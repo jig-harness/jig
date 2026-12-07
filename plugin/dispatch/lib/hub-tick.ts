@@ -79,6 +79,11 @@ export interface HubHeld {
   target: string;
   open: boolean;
   confirmedAt: number | null;
+  /**
+   * Whether the hub's world view holds the target active (a `drive` label,
+   * or a drive a host reported recently); absent from a hub that does not say.
+   */
+  active?: boolean;
   facts: Record<string, HubHeldFact>;
 }
 
@@ -132,6 +137,10 @@ export interface HubTick {
   report(receipt?: TickReceipt): Promise<void>;
 }
 
+/** Whether the hub holds `value`'s target active, where its answer says. */
+const activeOf = (value: Record<string, unknown>): { active?: boolean } =>
+  typeof value.active === "boolean" ? { active: value.active } : {};
+
 function heldTarget(value: unknown, notOlderThan: number): HubHeld | null {
   if (
     !isMapping(value) ||
@@ -152,7 +161,13 @@ function heldTarget(value: unknown, notOlderThan: number): HubHeld | null {
       confirmedAt: validRevision(fact.confirmedAt) ? fact.confirmedAt : null,
     };
   }
-  return { target: value.target, open: value.open, confirmedAt, facts };
+  return {
+    target: value.target,
+    open: value.open,
+    confirmedAt,
+    ...activeOf(value),
+    facts,
+  };
 }
 
 /** The targets of a read as its failure's log names them. */
@@ -164,7 +179,12 @@ function targetNames(targets: readonly HubReadTarget[]): string[] {
   );
 }
 
-function readSlots(
+/**
+ * The slots of a read's answer `body` naming `count` targets: each held copy
+ * confirmed since `notOlderThan`, null for one not held or older, and the
+ * deferred and oversized markers as given; null when the body does not read.
+ */
+export function readSlots(
   body: unknown,
   count: number,
   notOlderThan: number,

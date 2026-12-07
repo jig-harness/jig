@@ -281,6 +281,21 @@ async function markLate(
   });
 }
 
+/**
+ * The confirmation time `held` must meet: the active bound for a pull request
+ * the world view holds active (a `drive` label, or a drive a host reported
+ * within `ACTIVE_REPORT_MS`), the background bound for any other target.
+ */
+const bound = (
+  target: ReadTarget,
+  held: HeldTarget,
+  notOlderThan: number,
+  activeNotOlderThan: number,
+) =>
+  target.kind === "pull" && held.active === true
+    ? activeNotOlderThan
+    : notOlderThan;
+
 /** Whether a copy answered stale for `cause` is read in the background. */
 const marks = (cause: StaleCause | undefined) =>
   cause === "refresh-late" || cause === "read-through-budget";
@@ -356,8 +371,7 @@ export function hostWorldReader(
     };
     const fresh = (held: HeldTarget | undefined) =>
       held?.confirmedAt != null &&
-      held.confirmedAt >=
-        (target.kind === "pull" ? activeNotOlderThan : notOlderThan);
+      held.confirmedAt >= bound(target, held, notOlderThan, activeNotOlderThan);
     const observeFailure = (code: string) => {
       ports.observability.event(context, {
         name: "hub.world.target-unreadable",
@@ -433,9 +447,15 @@ export function hostWorldReader(
         partition,
         target: target.target,
         kind: target.kind,
-        // A pull read is refreshed at the active bound, so it must also
-        // retrieve the active-only facts that bound promises to refresh.
-        active: target.kind === "pull" || (latest?.active ?? false),
+        // An active target is refreshed at the active bound, so it must also
+        // retrieve the active-only facts that bound promises to refresh. A
+        // pull request with no confirmed copy yet may be active — one a
+        // repository inventory discovered holds no read that says otherwise —
+        // so it gets them too.
+        active:
+          latest !== undefined && latest.confirmedAt != null
+            ? (latest.active ?? target.kind === "pull")
+            : target.kind === "pull",
         ...(latest === undefined ? {} : { held: latest }),
       });
       if (!answer.ok) return currentCopy(unit, refreshFailed(answer.failure));

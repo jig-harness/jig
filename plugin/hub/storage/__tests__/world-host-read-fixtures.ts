@@ -1,3 +1,8 @@
+/**
+ * The hub's host read handler (`core/world-host-read.ts`) over an in-memory
+ * store: a host's authorization, the store and its ports, and an upstream
+ * reader the test answers for.
+ */
 import { expect } from "bun:test";
 import { ok } from "../../../shared/outcome.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
@@ -10,6 +15,7 @@ import { openHubSqlite } from "../../process/sqlite.ts";
 import { createStorage } from "../storage.ts";
 
 export const REPO = "example/repository";
+export const TARGET = { kind: "pull", repository: REPO, pull: 1 };
 
 export function host(id: string): Authorized {
   return {
@@ -76,4 +82,20 @@ export async function saveStalePull(
   );
   expect(saved.ok).toBe(true);
   return at;
+}
+
+/** `ports` with every event it emits kept in `events`. */
+export function observing(ports: ReturnType<typeof fixture>["ports"]) {
+  const events: Array<{ name: string; code?: string; fields?: unknown }> = [];
+  const observed = {
+    ...ports,
+    observability: {
+      ...ports.observability,
+      event: (unit: UnitContext, event: (typeof events)[number]) => {
+        events.push(event);
+        return ports.observability.event(unit, event as never);
+      },
+    },
+  } as typeof ports;
+  return { observed, events };
 }
