@@ -16,7 +16,7 @@ const RECLAIM_STEP_PAGES = 16_384;
 const INCREMENTAL = 2;
 
 /** The integer value of one pragma; 0 when it reads nothing. */
-export function pragmaNumber(db: Database, name: string): number {
+function pragmaNumber(db: Database, name: string): number {
   const row = db.query(`PRAGMA ${name}`).get() as Record<string, number> | null;
   return row === null ? 0 : (Object.values(row)[0] ?? 0);
 }
