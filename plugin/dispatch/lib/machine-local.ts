@@ -311,7 +311,10 @@ function fallback(
       : { config: base, problems: [] };
   const edits = overlayEdits(cached.value.settings);
   if (!edits.ok)
-    return { config: base, problems: [`${cache}: ${edits.failure.reason}`] };
+    return {
+      config: closeAdmission(base, `${cache} (admission closed)`),
+      problems: [`${cache}: ${edits.failure.reason}; admission closed`],
+    };
   const source = `${local} (last valid settings)`;
   const all = applyEdits(values, edits.value, base, parse);
   if (all.ok)
@@ -386,16 +389,10 @@ export function readMachineLocal(
     }
     const effective = record(config, edits, local);
     if (problem === null) return effective;
-    const saved = fallback(values, base, parse, cache, local, true);
     return {
-      ...saved.config,
+      ...effective,
       localProblem: [
-        `${local}: ${problem}; using ${
-          saved.config.localSources
-            ? "last valid local settings where applicable"
-            : "machine settings"
-        }`,
-        ...saved.problems,
+        `${local}: ${problem}; using validated live local settings`,
       ].join("; "),
     };
   }

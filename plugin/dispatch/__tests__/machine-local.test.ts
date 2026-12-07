@@ -498,7 +498,7 @@ for (const removed of [false, true]) {
       expect(read.value?.localProblem).toContain(cache);
       expect(read.value?.localProblem).toContain("tracked");
       expect(read.value?.localProblem).toContain(
-        "last valid local settings where applicable",
+        "validated live local settings",
       );
       if (removed) {
         expect(existsSync(cache)).toBe(false);
@@ -542,12 +542,42 @@ localTest(
   },
 );
 
-localTest("closes admission when publishing local settings fails", () => {
+localTest(
+  "preserves live local settings when publishing their snapshot fails",
+  () => {
+    const { file, local } = fixture("    max_per_account: 2\n");
+    mkdirSync(`${local}.last-valid.json`);
+    writeFileSync(local, "accounts: {account-a: {max_per_account: 0}}", {
+      mode: 0o600,
+    });
+
+    const read = readMachineConfig(file);
+    expect(read).toMatchObject({
+      ok: true,
+      value: { accounts: [{ maxPerAccount: 0 }] },
+    });
+    if (!read.ok) return;
+    expect(read.value?.accounts[0]?.maxPerAccountSource).toBe(local);
+    expect(read.value?.localProblem).toContain("validated live local settings");
+
+    writeFileSync(local, "accounts: [", { mode: 0o600 });
+    expect(readMachineConfig(file)).toMatchObject({
+      ok: true,
+      value: { accounts: [{ maxPerAccount: 0 }] },
+    });
+  },
+);
+
+localTest("closes admission when a saved overlay is invalid", () => {
   const { file, local } = fixture("    max_per_account: 2\n");
-  mkdirSync(`${local}.last-valid.json`);
-  writeFileSync(local, "accounts: {account-a: {max_per_account: 0}}", {
-    mode: 0o600,
-  });
+  writeFileSync(
+    `${local}.last-valid.json`,
+    '{"accounts":{"account-a":{"unknown":true}}}',
+    {
+      mode: 0o600,
+    },
+  );
+  writeFileSync(local, "accounts: [", { mode: 0o600 });
 
   const read = readMachineConfig(file);
   expect(read).toMatchObject({
@@ -559,12 +589,6 @@ localTest("closes admission when publishing local settings fails", () => {
     "admission closed",
   );
   expect(read.value?.localProblem).toContain("admission closed");
-
-  writeFileSync(local, "accounts: [", { mode: 0o600 });
-  expect(readMachineConfig(file)).toMatchObject({
-    ok: true,
-    value: { accounts: [{ maxPerAccount: 0 }] },
-  });
 });
 
 localTest(
