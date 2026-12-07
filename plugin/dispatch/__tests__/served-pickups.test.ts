@@ -91,7 +91,30 @@ describe("served pickups", () => {
     expect(read.unplaced.map((item) => item.target)).not.toContain("#3");
     expect(
       await freshServedPickup(f.tracker, "#3", "alex", undefined, policy),
-    ).toContain("do_item.claim_from");
+    ).toEqual(
+      "#3 is in Backlog (backlog); do_item.claim_from lets work start only from todo (Todo)",
+    );
+  });
+
+  it("keeps an eligible direct factory assignment outside claim_from", async () => {
+    const f = fake();
+    const backlog = { id: "b", name: "Backlog", type: "backlog" } as const;
+    const direct = { ...issue("#6"), state: backlog };
+    f.tracker.assignedIssues = async (_, states) =>
+      states.includes("in_progress") ? [] : [direct];
+    const read = await readPickups(
+      () => f.tracker,
+      { identity: "factory", states: ["backlog"] } as DispatchSection,
+      undefined,
+      {
+        people,
+        cache: f.cache,
+        nowMs: 1,
+        headroom: true,
+        claimFrom: ["todo"],
+      },
+    );
+    expect(read.wanted.map((item) => item.key)).toContain("#6");
   });
 
   it.each([

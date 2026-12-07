@@ -96,10 +96,16 @@ export function readyForWalk(
   options: ServedOptions,
 ): boolean {
   const blocked = tracker.stateName("blocked", issue.nativeType ?? null);
-  if (servedStartRefusal(issue, tracker, options) !== null) return false;
+  // Factory assignments are admitted by dispatch.states and rechecked by
+  // freshPickup. They are not served claims, so claim_from must not hide a
+  // direct factory root before its own admission path can inspect it.
+  const factoryEligible =
+    options.factory?.eligible?.has(issue.identifier) === true;
+  if (!factoryEligible && servedStartRefusal(issue, tracker, options) !== null)
+    return false;
   if (ready(issue, blocked)) return true;
   if (closed(issue) || isBlocked(issue, blocked)) return false;
-  return options.factory?.eligible?.has(issue.identifier) === true;
+  return factoryEligible;
 }
 
 function isBlocked(issue: PoolIssue, blocked: string | null): boolean {

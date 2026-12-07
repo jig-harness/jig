@@ -105,23 +105,7 @@ export function refusalOf(
   return refusal.members.find((m) => m.key === item) ?? null;
 }
 
-/** When a `waits` result lets the pass start again, and what it waits for, as the launch row carries them. */
-export function waitsOf(row: {
-  result?: string | null;
-  result_until?: string | null;
-  result_wait?: string | null;
-}): { waitsUntil?: string; waitsFor?: WaitFor } {
-  const until = row.result_until ?? null;
-  if (row.result !== "failed") return {};
-  const wait = readWaitFor(row.result_wait);
-  if (until !== null) return { waitsUntil: until, waitsFor: wait };
-  return wait.condition === undefined ? {} : { waitsFor: wait };
-}
-
-/**
- * Recover the state from the claim's refusal text, including old results
- * whose closing report quotes it without recording an issue timestamp.
- */
+/** The explicitly named state in a claim_from refusal, if this is one. */
 export function refusedStartState(reason: string, key: string): string | null {
   const opening = `${key} is in `;
   const start = reason.indexOf(opening);
@@ -135,4 +119,17 @@ export function refusedStartState(reason: string, key: string): string | null {
   return reason
     .slice(from, end)
     .replace(/(?: \([a-z_, ]+\)|, which maps to no canonical state)$/, "");
+}
+
+/** When a `waits` result lets the pass start again, and what it waits for, as the launch row carries them. */
+export function waitsOf(row: {
+  result?: string | null;
+  result_until?: string | null;
+  result_wait?: string | null;
+}): { waitsUntil?: string; waitsFor?: WaitFor } {
+  const until = row.result_until ?? null;
+  if (row.result !== "failed") return {};
+  const wait = readWaitFor(row.result_wait);
+  if (until !== null) return { waitsUntil: until, waitsFor: wait };
+  return wait.condition === undefined ? {} : { waitsFor: wait };
 }

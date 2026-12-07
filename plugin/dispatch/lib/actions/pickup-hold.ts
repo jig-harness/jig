@@ -293,41 +293,23 @@ function stoppedHold(
   // The pass named the members it refused, and this is not one of them.
   if (recorded !== null && refusal === null) return { kind: "none" };
   if (refusal === null && leftUnclaimed(latest, item)) return { kind: "none" };
-  if (refusal !== null && updatedAt !== undefined) {
-    if (changedSince(updatedAt, refusal.updatedAt)) return { kind: "none" };
+  if (refusal !== null) {
+    const refusedState = refusedStartState(refusal.reason, item);
+    if (
+      refusedState !== null &&
+      state !== undefined &&
+      state.trim().toLowerCase() !== refusedState.trim().toLowerCase()
+    )
+      return { kind: "none" };
+    if (updatedAt !== undefined && changedSince(updatedAt, refusal.updatedAt))
+      return { kind: "none" };
     return {
       kind: "refused",
       record: latest,
       why: `held: the repository's start rules refused its claim (launch record ${latest.record.id}): ${refusal.reason}; it is picked up again once the item changes (updated after ${refusal.updatedAt})`,
     };
   }
-  return (
-    refusalWithoutTimestamp(latest, item, state, refusal?.reason) ?? {
-      kind: "ended",
-      record: latest,
-      why: endedWhy(latest, assignee),
-    }
-  );
-}
-
-/** A refusal without a measured issue timestamp holds only the refused state. */
-function refusalWithoutTimestamp(
-  latest: ReadRecord,
-  item: string,
-  state: string | undefined,
-  recordedReason: string | undefined,
-): PickupHold | null {
-  const report = latest.report?.report;
-  const reason =
-    recordedReason ?? (report?.cause === "refused" ? report.concluded : "");
-  const refusedState = refusedStartState(reason, item);
-  if (refusedState === null) return null;
-  if (
-    state !== undefined &&
-    state.trim().toLowerCase() !== refusedState.trim().toLowerCase()
-  )
-    return { kind: "none" };
-  return { kind: "refused", record: latest, why: reason };
+  return { kind: "ended", record: latest, why: endedWhy(latest, assignee) };
 }
 
 /** Why an ended record holds its item: the record, never released, and the assignment only when there is one. */

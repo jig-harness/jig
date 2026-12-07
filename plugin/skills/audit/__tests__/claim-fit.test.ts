@@ -38,17 +38,19 @@ describe("claimFromFindings", () => {
   });
 
   it("warns, naming each difference, when they differ", () => {
-    const [finding, ...rest] = claimFromFindings({
-      do_item: { claim_from: ["todo", "in_review"] },
-      dispatch: { states: ["todo", "backlog"] },
-    });
-    expect(rest).toEqual([]);
-    expect(finding).toMatchObject({
-      id: "rule:do_item.claim_from",
-      severity: "warning",
-    });
-    expect(finding?.message).toContain("picks up from backlog");
-    expect(finding?.message).toContain("allows in_review");
+    expect(
+      claimFromFindings({
+        do_item: { claim_from: ["todo", "in_review"] },
+        dispatch: { states: ["todo", "backlog"] },
+      }),
+    ).toEqual([
+      {
+        id: "rule:do_item.claim_from",
+        severity: "warning",
+        message:
+          "do_item.claim_from and dispatch.states differ: the dispatcher picks up from backlog, which do_item.claim_from refuses, so those pickups are launched only to be refused; do_item.claim_from allows in_review, which dispatch.states never picks up from",
+      },
+    ]);
   });
 });
 
@@ -63,13 +65,21 @@ describe("servedClaimFindings", () => {
     ).toEqual([]);
   });
 
-  it("reports excluded served states even without dispatch.states", () => {
-    expect(servedClaimFindings({ do_item: { claim_from: ["todo"] } })).toEqual([
+  it("reports nominal exclusions only when the factory lane is configured", () => {
+    expect(servedClaimFindings({ do_item: { claim_from: ["todo"] } })).toEqual(
+      [],
+    );
+    expect(
+      servedClaimFindings({
+        do_item: { claim_from: ["todo"] },
+        dispatch: { identity: "factory" },
+      }),
+    ).toEqual([
       {
         id: "rule:dispatch.served.claim_from",
         severity: "warning",
         message:
-          "do_item.claim_from excludes triage, backlog from served pickups.",
+          "do_item.claim_from excludes nominal served states triage, backlog; native tracker mappings can change which assigned items this affects.",
       },
     ]);
   });

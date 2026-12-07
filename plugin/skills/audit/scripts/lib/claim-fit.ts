@@ -69,7 +69,10 @@ export function claimFromFindings(config: Config): Finding[] {
 /** A warning when claim policy narrows the states that served queues consider. */
 export function servedClaimFindings(config: Config): Finding[] {
   const claimFrom = listAt(config, "do_item", "claim_from");
-  if (claimFrom === null) return [];
+  // Without a factory identity there is no dispatcher-served lane to compare.
+  const identity = at(config, "dispatch.identity");
+  if (claimFrom === null || typeof identity !== "string" || identity === "")
+    return [];
   const refused = SERVED_OPEN_STATES.filter(
     (state) => !claimFrom.includes(state),
   );
@@ -78,7 +81,7 @@ export function servedClaimFindings(config: Config): Finding[] {
     {
       id: "rule:dispatch.served.claim_from",
       severity: "warning",
-      message: `do_item.claim_from excludes ${refused.join(", ")} from served pickups.`,
+      message: `do_item.claim_from excludes nominal served states ${refused.join(", ")}; native tracker mappings can change which assigned items this affects.`,
     },
   ];
 }
