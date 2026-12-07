@@ -13,7 +13,7 @@ describe("OpenCode provider walls read from the pass stream", () => {
     });
     observer.observe("stderr", Buffer.from(line.slice(0, 40)));
     observer.observe("stderr", Buffer.from(`${line.slice(40)}\n`));
-    const block = observer.finish();
+    const block = observer.finish(false);
     expect(block).toMatchObject({
       vendor: "opencode",
       window: "rate-limited",
@@ -30,7 +30,7 @@ describe("OpenCode provider walls read from the pass stream", () => {
       "stdout",
       Buffer.from(event("error", { error: { type: "provider.quota" } })),
     );
-    expect(observer.finish()).toMatchObject({
+    expect(observer.finish(false)).toMatchObject({
       vendor: "opencode",
       window: "too-costly",
       resetAt: null,
@@ -47,16 +47,50 @@ describe("OpenCode provider walls read from the pass stream", () => {
         Buffer.from(event("error", { error: { type: "provider.auth" } })),
       );
       if (type === "step_start") {
-        expect(observer.finish()).toMatchObject({
+        expect(observer.finish(false)).toMatchObject({
           vendor: "opencode",
           window: "unauthorized",
           resetAt: null,
+          atStartup: true,
         });
       } else {
-        expect(observer.finish()).toBeNull();
+        expect(observer.finish(false)).toBeNull();
       }
     },
   );
+
+  test("keeps a spent-credit refusal when a later rate limit reports a reset", () => {
+    const observer = observeProviderWall("opencode");
+    observer.observe(
+      "stdout",
+      Buffer.from(
+        `${event("error", { error: { type: "provider.quota" } })}\n${event(
+          "error",
+          { error: { type: "provider.go-limit", retryAfterMs: 45_000 } },
+        )}\n`,
+      ),
+    );
+    expect(observer.finish(false)).toMatchObject({
+      window: "too-costly",
+      resetAt: null,
+    });
+  });
+
+  test("lets a spent-credit refusal replace a sleepable rate limit", () => {
+    const observer = observeProviderWall("opencode");
+    observer.observe(
+      "stdout",
+      Buffer.from(
+        `${event("error", {
+          error: { type: "provider.rate-limit", retryAfterMs: 45_000 },
+        })}\n${event("error", { error: { type: "provider.quota" } })}\n`,
+      ),
+    );
+    expect(observer.finish(false)).toMatchObject({
+      window: "too-costly",
+      resetAt: null,
+    });
+  });
 
   test("clears a startup credential refusal when the model responds", () => {
     const observer = observeProviderWall("opencode");
@@ -66,7 +100,7 @@ describe("OpenCode provider walls read from the pass stream", () => {
       event("error", { error: { type: "unknown" } }),
     ];
     observer.observe("stdout", Buffer.from(`${lines.join("\n")}\n`));
-    expect(observer.finish()).toBeNull();
+    expect(observer.finish(false)).toBeNull();
   });
 
   test("preserves a usage refusal when a startup credential refusal clears", () => {
@@ -77,6 +111,19 @@ describe("OpenCode provider walls read from the pass stream", () => {
       event("text"),
     ];
     observer.observe("stdout", Buffer.from(`${lines.join("\n")}\n`));
-    expect(observer.finish()).toMatchObject({ window: "rate-limited" });
+    expect(observer.finish(false)).toMatchObject({ window: "rate-limited" });
+  });
+
+  test("reports no wall for a pass that recovered from it and exited successfully", () => {
+    const observer = observeProviderWall("opencode");
+    const lines = [
+      event("error", {
+        error: { type: "provider.go-limit", retryAfterMs: 45_000 },
+      }),
+      event("text"),
+      event("step_finish", { part: { cost: 0, tokens: {} } }),
+    ];
+    observer.observe("stdout", Buffer.from(`${lines.join("\n")}\n`));
+    expect(observer.finish(true)).toBeNull();
   });
 });
