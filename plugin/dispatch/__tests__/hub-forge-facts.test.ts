@@ -224,6 +224,52 @@ describe("an open pull request from the hub's copy", () => {
     ).toBe("not-held");
   });
 
+  it("reads only its head's checks and statuses, so ones an earlier head kept without their links do not stop it", () => {
+    const earlier = "c".repeat(40);
+    const legacy = held({
+      "check:5": { name: "ci", status: "completed", head: earlier },
+      "check:6": { name: "ci", status: "completed", head: earlier },
+      "status:old": { state: "failure", head: earlier },
+    });
+    expect(served(legacy).statusCheckRollup).toEqual(
+      served(held()).statusCheckRollup,
+    );
+    // The same facts kept for the head itself hold its checks only in part.
+    for (const [why, extra] of [
+      [
+        "a check without its link",
+        { "check:5": { name: "x", head: HEAD, suite: "1" } },
+      ],
+      [
+        "a check without its suite",
+        { "check:5": { name: "x", head: HEAD, url: null } },
+      ],
+      [
+        "a status without its link",
+        { "status:old": { state: "failure", head: HEAD } },
+      ],
+    ] as const) {
+      const node = heldOpenPull(held(extra), SLUG);
+      expect([why, node.ok ? "served" : node.failure]).toEqual([
+        why,
+        {
+          code: "not-held",
+          reason: "the copy of PR #7 holds its checks only in part",
+        },
+      ]);
+    }
+  });
+
+  it("is malformed when a check or status it holds does not read", () => {
+    for (const extra of [{ "check:12": "a run" }, { "status:lint": 5 }]) {
+      const node = heldOpenPull(held(extra), SLUG);
+      expect(node.ok ? "served" : node.failure).toEqual({
+        code: "malformed",
+        reason: "a check or status of PR #7 does not read",
+      });
+    }
+  });
+
   it("is not served when the copy holds it only in part", () => {
     const partial: Array<[string, HubHeld]> = [
       [
