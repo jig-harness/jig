@@ -18,7 +18,7 @@
  */
 import { CLOSED_WORK_MS } from "../../shared/closed-work.ts";
 import { Defect, ok, type Outcome } from "../../shared/outcome.ts";
-import { RECEIPT_RETENTION_MS } from "./host-wire.ts";
+import { LINE_STAGED_MS, RECEIPT_RETENTION_MS } from "./host-wire.ts";
 import { type JobFailureCode, runJob } from "./jobs.ts";
 import { trimExpired } from "./operations.ts";
 import { DIRECTORY_PARTITION, parsePartition } from "./partitions.ts";
@@ -43,6 +43,8 @@ export const RETENTION = {
   closedWorkFacts: CLOSED_WORK_MS,
   /** Copies of host records, after their work closed. */
   hostRecordCopies: 30 * DAY_MS,
+  /** A split line's part whose generation was never published, since the hub accepted it. */
+  stagedLineParts: LINE_STAGED_MS,
   /** Tick receipts, since the hub accepted them. */
   hostTickReceipts: RECEIPT_RETENTION_MS,
   /** The cost ledger's hourly totals. */
@@ -102,6 +104,12 @@ export const RETENTION_RULES: readonly RetentionRule[] = [
     table: "hub_reports",
     column: "reported_at",
     keepMs: RETENTION.hostRecordCopies,
+    partitionKind: "host",
+  },
+  {
+    table: "hub_reports",
+    column: "staged_reported_at",
+    keepMs: RETENTION.stagedLineParts,
     partitionKind: "host",
   },
   {

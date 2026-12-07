@@ -4,13 +4,12 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { hubCopy, line, lineHello } from "./line-copy.ts";
 import {
   closeStateDb,
   stateDb,
   statePath,
 } from "../../../dispatch/lib/state.ts";
-import { writeLine } from "../../../dispatch/lib/line-store.ts";
-import type { LineSnapshot } from "../../../dispatch/lib/dashboard-contract.ts";
 import { emptyReport } from "../../../dispatch/lib/tick-context.ts";
 import {
   amendReceipt,
@@ -19,7 +18,6 @@ import {
 } from "../../../dispatch/receipts.ts";
 import { closeDatabase } from "../../../shared/records/db.ts";
 import { isoFromMs, currentMs } from "../../../shared/time.ts";
-import { readLineReport, writeReport } from "../../core/host-operations.ts";
 import {
   DRIVE_POLLS_CAPABILITY,
   DRIVE_POLLS_KIND,
@@ -31,9 +29,6 @@ import {
   REPORT_BYTES,
   REPORT_LIMIT,
 } from "../../core/host-wire.ts";
-import { hostPartition } from "../../core/partitions.ts";
-import { openHubSqlite } from "../../process/sqlite.ts";
-import { createStorage } from "../../storage/storage.ts";
 import { countDrivePollsSaved } from "../drive-polls.ts";
 import {
   hostIncarnation,
@@ -176,109 +171,6 @@ test("respects repository scope and revisions order changed bodies at the same g
   ]);
 });
 
-const lineHello = { ...hello, capabilities: [LINE_PART_CAPABILITY] };
-
-function line(path: string, runId: string, reason: string, count: number) {
-  const at = isoFromMs(currentMs());
-  const needs: LineSnapshot["needs"] = Array.from(
-    { length: count },
-    (_, index) => ({
-      cause: "epic-plan",
-      stage: "pickup",
-      repo: REPO,
-      target: `#${index + 1}`,
-      since: at,
-      reason,
-      pr: null,
-      item: null,
-      url: null,
-      title: null,
-      decisions: [],
-      notified: null,
-      workspaces: [],
-    }),
-  );
-  writeLine(
-    {
-      version: 1,
-      runId,
-      startedAt: at,
-      finishedAt: at,
-      exitStatus: 0,
-      apply: true,
-      applyWithheld: null,
-      intervalMs: 300_000,
-      longestTickMs: 60_000,
-      plugin: null,
-      accounts: [],
-      lastAccount: null,
-      sessions: [],
-      needs,
-      queue: [],
-      repos: [
-        {
-          slug: REPO,
-          path: "",
-          refused: null,
-          stages: [],
-          failedReads: [],
-          notes: [],
-        },
-      ],
-    },
-    "{}",
-    path,
-  );
-  return needs;
-}
-
-function hubCopy(path: string) {
-  const opened = openHubSqlite(":memory:");
-  if (!opened.ok) throw new Error(opened.failure.reason);
-  const sqlite = opened.value;
-  const storage = createStorage(sqlite.db, sqlite);
-  const context = {
-    unit: "report-line",
-    signal: new AbortController().signal,
-    deadlineAt: Number.MAX_SAFE_INTEGER,
-  };
-  const partition = hostPartition("reporting-host");
-  const incarnation = hostIncarnation(path);
-  const store = (page: ReportPage) => {
-    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
-      REPORT_BYTES,
-    );
-    const input = readReport({ ...page });
-    if (!input) throw new Error("the report wire reader refused this page");
-    return storage.run(context, partition, writeReport, {
-      ...input,
-      now: currentMs(),
-    });
-  };
-  return {
-    close: () => sqlite.close(),
-    store,
-    async accept(page: ReportPage) {
-      const saved = await store(page);
-      expect(saved).toMatchObject({ ok: true, value: { stale: false } });
-      if (!saved.ok || saved.value.stale)
-        throw new Error("the hub refused this page");
-      return { acknowledgement: saved.value.acknowledgement };
-    },
-    read: () =>
-      storage.run(context, partition, readLineReport, {
-        incarnation,
-        repository: REPO,
-      }),
-    partCount: () =>
-      sqlite.client
-        .query<{ count: number }, [string]>(
-          "SELECT count(*) AS count FROM hub_reports WHERE kind = ?",
-        )
-        .get(LINE_PART_KIND)?.count,
-  };
-}
-
 test("reports a line whose needs exceed one page and switches the hub copy on its manifest", async () => {
   const path = root();
   const copy = hubCopy(path);
@@ -352,16 +244,47 @@ test("reports a line whose needs exceed one page and switches the hub copy on it
         },
       ],
     });
+    // A manifest its parts do not complete is acknowledged and refused, so
+    // the host stages the line again instead of resending it forever.
     expect(incomplete).toEqual({
       ok: true,
-      value: { stale: true, reason: "incomplete-line" },
+      value: {
+        stale: false,
+        acknowledgement: acknowledgement + 2,
+        refused: [
+          {
+            repository: REPO,
+            generation: acknowledgement + 1,
+            reason: "incomplete-line",
+          },
+        ],
+      },
     });
+    acknowledgement += 2;
     expect(copy.partCount()).toBe(partCount);
     expect(await copy.read()).toMatchObject({
       ok: true,
       value: { runId: "large", needs },
     });
 
+    const refusedLine = (count = 1) => {
+      const generation = acknowledgement + 1;
+      acknowledgement += count + 1;
+      return {
+        ok: true as const,
+        value: {
+          stale: false as const,
+          acknowledgement,
+          refused: [
+            {
+              repository: REPO,
+              generation,
+              reason: "incomplete-line" as const,
+            },
+          ],
+        },
+      };
+    };
     const storeParts = (chunk: string, digestText = chunk, count = 1) => {
       const generation = acknowledgement + 1;
       const header = { repository: REPO, kind: LINE_PART_KIND, generation };
@@ -395,10 +318,9 @@ test("reports a line whose needs exceed one page and switches the hub copy on it
       needs: [],
     });
     const corrupt = await storeParts(valid, "changed");
-    expect(corrupt).toEqual({
-      ok: true,
-      value: { stale: true, reason: "incomplete-line" },
-    });
+    expect(corrupt).toEqual(refusedLine());
+    // A refused generation's parts are discarded with it.
+    expect(copy.partCount()).toBe(partCount);
 
     const [need] = needs;
     const stored = previous.value.repo as Record<string, unknown>;
@@ -413,10 +335,7 @@ test("reports a line whose needs exceed one page and switches the hub copy on it
         await storeParts(
           JSON.stringify({ ...previous.value, needs: [], ...broken }),
         ),
-      ).toEqual({
-        ok: true,
-        value: { stale: true, reason: "incomplete-line" },
-      });
+      ).toEqual(refusedLine());
     // The parts an older sender staged go with its oversized manifest.
     const staged = copy.partCount();
     expect(await storeParts(valid, valid, LINE_PART_LIMIT + 1)).toEqual({
