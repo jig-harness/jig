@@ -3253,6 +3253,10 @@ as a hook error), and is off with `JIG_TURN_BUDGET=0`; its knobs are in
 [CONFIGURATION.md § Environment variables](CONFIGURATION.md#environment-variables)
 and the practice is [M1's rung](https://github.com/jig-harness/jig/blob/main/modules/M1-gates-enforcement-ladder/README.md#core-pieces).
 
+The same hook refuses direct push and merge commands that the harness
+receives during an unattended drive pass. That check uses the pass
+environment and runs independently of the turn budget.
+
 ## Releases
 
 Every merged change to `plugin/` is released as a new version, tagged

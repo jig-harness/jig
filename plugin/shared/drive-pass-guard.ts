@@ -1,0 +1,205 @@
+/** Refuse direct pushes and merges from an unattended drive pass. */
+
+export const PASS_GUARD_ENV = "JIG_DRIVE_PASS_GUARD";
+
+/** Return the shell command carried by Claude Code or Codex's hook payload. */
+export function commandFromPayload(payload: unknown): string | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const record = payload as Record<string, unknown>;
+  for (const candidate of [record.tool_input, record.input]) {
+    if (typeof candidate !== "object" || candidate === null) continue;
+    const command = (candidate as Record<string, unknown>).command;
+    if (typeof command === "string") return command;
+  }
+  return null;
+}
+
+/**
+ * Split the normal shell forms the runtimes hand to a command tool. This is
+ * deliberately not a shell interpreter: eval, aliases and generated command
+ * text remain outside this hook's syntax.
+ */
+function segments(command: string): string[] {
+  const result: string[] = [];
+  let start = 0;
+  let hereDocEnd = 0;
+  const tokens = /'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S]|<<<|<<|[;&|\n]/g;
+  for (
+    let match = tokens.exec(command);
+    match !== null;
+    match = tokens.exec(command)
+  ) {
+    const { 0: token, index } = match;
+    if (token === "<<") hereDocEnd = endOfHereDoc(command, index, hereDocEnd);
+    if (!/^[;&|\n]$/.test(token)) continue;
+    result.push(command.slice(start, index));
+    start = (token === "\n" ? Math.max(index, hereDocEnd) : index) + 1;
+    tokens.lastIndex = start;
+  }
+  result.push(command.slice(start));
+  return result;
+}
+
+function endOfHereDoc(
+  command: string,
+  start: number,
+  previousEnd: number,
+): number {
+  const opener = /^<<(-?)[ \t]*(['"]?)([\w.-]+)\2/.exec(command.slice(start));
+  if (opener === null) return previousEnd;
+  const [, stripTabs, , delimiter] = opener;
+  let end = Math.max(command.indexOf("\n", start), previousEnd);
+  while (end < command.length) {
+    const next = command.indexOf("\n", end + 1);
+    const line = command.slice(end + 1, next < 0 ? undefined : next);
+    if ((stripTabs ? line.replace(/^\t+/, "") : line) === delimiter)
+      return next < 0 ? command.length : next;
+    if (next < 0) break;
+    end = next;
+  }
+  return previousEnd;
+}
+
+function words(segment: string): string[] {
+  const pattern = /(?:[^\s"'\\]+|'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S])+/g;
+  return Array.from(segment.matchAll(pattern), ([word]) =>
+    word.replace(
+      /'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|\\([\s\S])/g,
+      (
+        _,
+        single: string | undefined,
+        double: string | undefined,
+        escaped: string | undefined,
+      ) =>
+        single ??
+        double?.replace(/\\(["\\$`])/g, "$1") ??
+        (escaped === "\n" ? "" : (escaped ?? "")),
+    ),
+  ).filter(Boolean);
+}
+
+const PREFIXES = new Set(["env", "sudo", "command", "exec"]);
+const GIT_OPTIONS_WITH_VALUE = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--config-env",
+]);
+
+function programName(path: string): string {
+  return (path.split(/[\\/]/).at(-1) ?? "")
+    .toLowerCase()
+    .replace(/\.(?:exe|cmd)$/, "");
+}
+
+function commandWords(segment: string): string[] {
+  const values = words(segment);
+  let index = 0;
+  while (
+    index < values.length &&
+    (PREFIXES.has(programName(values[index] ?? "")) ||
+      /^[a-zA-Z_][a-zA-Z_0-9]*=/.test(values[index] ?? ""))
+  )
+    index++;
+  return unwrapGovernedCommand(values.slice(index));
+}
+
+function unwrapGovernedCommand(argv: string[]): string[] {
+  if (programName(argv[0] ?? "") !== "bun") return argv;
+  const script = argv.findIndex(
+    (value, i) => i > 0 && !value.startsWith("-") && value !== "run",
+  );
+  if (script < 0 || !/(?:^|\/)shared\/command\.ts$/.test(argv[script] ?? ""))
+    return argv;
+  const separator = argv.indexOf("--", script + 1);
+  return separator < 0 ? argv : argv.slice(separator + 1);
+}
+
+function gitSubcommand(args: string[]): string[] {
+  let index = 0;
+  while (args[index]?.startsWith("-")) {
+    index += GIT_OPTIONS_WITH_VALUE.has(args[index] ?? "") ? 2 : 1;
+  }
+  return args.slice(index);
+}
+
+function githubApiMerge(args: string[]): boolean {
+  if (args[0] !== "api") return false;
+  const mergeEndpoint = args.some((arg) =>
+    /^(?:\/?repos\/[^/]+\/[^/]+\/pulls\/[^/]+\/merge|\/?repos\/[^/]+\/[^/]+\/merges)$/.test(
+      arg,
+    ),
+  );
+  const write = args.some(
+    (arg, index) =>
+      /^(?:--method=|-X)(?:PUT|POST)$/i.test(arg) ||
+      (["--method", "-X"].includes(arg) &&
+        /^(?:PUT|POST)$/i.test(args[index + 1] ?? "")),
+  );
+  return mergeEndpoint && write;
+}
+
+function refuseGit(args: string[]): string | null {
+  const [subcommand, ...parameters] = gitSubcommand(args);
+  if (subcommand === "push")
+    return "drive pass guard: refusing direct git push; push only through guarded-push.ts";
+  const cleanup =
+    parameters.length === 1 &&
+    ["--abort", "--quit"].includes(parameters[0] ?? "");
+  if (subcommand === "merge" && !cleanup)
+    return "drive pass guard: refusing direct git merge; use base-sync.ts for the local base merge";
+  return null;
+}
+
+function isForgeMerge(name: string, args: string[]): boolean {
+  if (name === "gh" && githubApiMerge(args)) return true;
+  return (
+    ["gh", "glab", "hub"].includes(name) &&
+    ["pr", "mr"].includes(args[0] ?? "") &&
+    args[1] === "merge"
+  );
+}
+
+function refusalForArgv([program, ...args]: string[]): string | null {
+  const name = programName(program ?? "");
+  if (name === "git") return refuseGit(args);
+  if (isForgeMerge(name, args))
+    return "drive pass guard: refusing direct forge merge; a person merges the pull request";
+  return null;
+}
+
+/** Why a pass command is refused, or null when no guarded action was found. */
+export function refusalFor(
+  command: string,
+  env: Record<string, string | undefined> = process.env,
+): string | null {
+  if (env[PASS_GUARD_ENV] !== "1") return null;
+  for (const segment of segments(command)) {
+    const refusal = refusalForArgv(commandWords(segment));
+    if (refusal !== null) return refusal;
+  }
+  return null;
+}
+
+const SHELL_TOOLS = new Set(["Bash", "exec_command", "functions.exec_command"]);
+
+function isShellCall(payload: unknown): boolean {
+  if (typeof payload !== "object" || payload === null) return false;
+  const tool = (payload as Record<string, unknown>).tool_name;
+  return typeof tool === "string" && SHELL_TOOLS.has(tool);
+}
+
+/** Check one hook payload before the runtime executes it. */
+export function refusalFromPayload(
+  payload: unknown,
+  env: Record<string, string | undefined> = process.env,
+): string | null {
+  if (env[PASS_GUARD_ENV] !== "1") return null;
+  const command = commandFromPayload(payload);
+  if (command !== null) return refusalFor(command, env);
+  return isShellCall(payload)
+    ? "drive pass guard: refusing a shell tool call with no readable command"
+    : null;
+}

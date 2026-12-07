@@ -764,11 +764,11 @@ may push, change any other checkout on the machine, and call anything the
 network lets it reach. So opt in after checking what that account reaches.
 Claude Code's `bypassPermissions` still honours explicit ask rules, tools that
 need a person and the checks before removing critical paths; Codex's flag runs
-with no sandbox and no approvals at all. What steers a pass from there is the
-instructions the drive gives it (`guarded-push.ts` pushes to the pull request's
-branch only, and the bots-only rule keeps it to bot threads), which a pass
-follows but nothing stops it from ignoring. A host that needs a mechanical
-limit puts Claude Code `permissions.deny` rules or hooks in that account's own
+with no sandbox and no approvals at all. The drive's command hook refuses
+direct pushes and merge commands when the harness runs it. Guarded pushes
+target the pull request's branch. The hook
+covers command calls the harness sends to it. A host can further restrict
+Claude Code with `permissions.deny` rules or hooks in the account's own
 settings, since a pull request can edit the checkout's.
 
 **Hook trust under Codex.** A pass's `codex exec` runs only the hooks Codex

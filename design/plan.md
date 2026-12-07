@@ -48,13 +48,10 @@ request per boundary, in this order:
   person's credential could otherwise post an unmarked comment) or the pass
   has a separate credential, decided in one place, `plugin/shared/trusted-authors.ts`. A pass then cannot answer its
   own park or write the drive ledger.
-- **The push and the merge**: inside a drive pass, a push that does not go
-  through `plugin/skills/drive-pr/scripts/guarded-push.ts` and every merge
-  command are refused by something that runs (a plugin hook, a deny rule
-  the drive installs for its pass, or a pre-push check that sees every
-  push), and the refusal reaches the pass. A raw `git push` then no longer
-  escapes a person's `hold-push`, and a person's own session is not
-  affected.
+- **Pass commands outside the hook**: extend push and merge enforcement to
+  OpenCode and other pass commands that lack the Claude Code and Codex
+  pre-tool hook. A runtime that holds the forge credential still needs a
+  boundary at the credential or process when commands run outside its hook.
 - **A loosened ratchet**: a `Ratchet-Loosen` trailer counts only with
   evidence a person gave it, such as a commit the person signed or an
   approval recorded on the pull request, and the ratchet says which
@@ -89,9 +86,8 @@ this item: no pass runs there. It waits on nothing, and delegated merge
 
 Done when each boundary `plugin/MECHANISMS.md` lists as instruction-only
 for an unattended pass is enforced by a mechanism or recorded there as an
-accepted risk, and the map says which: a park answer a pass posts under the
-person's login is not taken as the person's, and a raw `git push` or a
-merge command from a pass is refused.
+accepted risk, and the map says which. For example, a park answer a pass
+posts under the person's login is not taken as the person's.
 
 ### 33. The dispatcher: a tick that starts the execution line's stages
 

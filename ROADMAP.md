@@ -23,9 +23,9 @@ An agent that works one round of a pull request's review with nobody
 watching, a [drive pass](plugin/MECHANISMS.md#the-two-kinds-of-part),
 usually uses the login of the person who started the drive. Only its
 instructions stop it from a few things it must never do. It could answer a
-question it left for a person, push while a person holds pushes, or merge.
-It could also loosen a check, resolve a review thread nobody answered, or
-edit the records the dispatcher reads and the plugin copy its timers run.
+question it left for a person, loosen a check, or resolve a review thread
+nobody answered. It could edit the records the dispatcher reads and the
+plugin copy its timers run.
 Each of these gets a mechanism that runs instead: a hook, a permission rule
 or a credential of its own. The
 [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)

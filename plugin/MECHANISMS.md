@@ -1016,16 +1016,17 @@ stops a model. A team that runs passes unattended should know which:
   A pass holding the forge credential can bypass the script with a direct
   mutation; the credential does not enforce this check. The skill's
   instructions still govern that boundary and whether the fix was pushed.
-- **The push and the merge.** A pass pushes through
-  `skills/drive-pr/scripts/guarded-push.ts` and
-  never merges because its instructions say so: the plugin's only hook is
-  the turn-budget guard, which blocks nothing, and the mailbox's
-  `hold-push` recheck is armed only for a push that script makes.
-  Under `bypassPermissions` only the runtime's own deny rules and hooks
-  still stop a command
-  ([permission mode](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)).
-  A pass runs in that mode only on the host's say: the configuration reader
-  refuses the setting in a repository's file
+- **The push and the merge.** The driver's pass marker scopes the
+  pre-tool hook to unattended passes. The hook refuses direct Git pushes
+  and pull-request merge commands. The guarded push owns its own Git
+  subprocess and arms the mailbox's `hold-push` recheck for that push.
+  The hook covers direct shell commands submitted by Claude Code and
+  Codex. Codex loads the hook when its registered entry is trusted.
+  OpenCode and custom commands rely on the pass instructions. A pass that
+  holds the forge credential still has the account's access outside the
+  hook.
+  A pass bypasses permission prompts only on the host's say. The
+  configuration reader refuses the setting in a repository's file
   (`shared/config-layers.ts`), and the dispatcher admits a Codex account only
   on a host that opted in to its bypass (`dispatch/lib/accounts.ts`). A
   checkout's own `.claude/settings.json` is outside that check, and a pull

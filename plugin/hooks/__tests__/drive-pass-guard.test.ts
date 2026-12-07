@@ -1,0 +1,109 @@
+import { expect, test } from "bun:test";
+import {
+  commandFromPayload,
+  refusalFor,
+  refusalFromPayload,
+} from "../../shared/drive-pass-guard.ts";
+
+const pass = { JIG_DRIVE_PASS_GUARD: "1" };
+
+test.each(["git push origin HEAD", "git -C /tmp/tree push origin HEAD"])(
+  "a drive pass refuses a raw push (%s)",
+  (command) => {
+    expect(refusalFor(command, pass)).toBe(
+      "drive pass guard: refusing direct git push; push only through guarded-push.ts",
+    );
+  },
+);
+
+test("the guard does not change a person's session", () => {
+  expect(refusalFor("git push origin HEAD", {})).toBeNull();
+  expect(refusalFor("git merge main", {})).toBeNull();
+});
+
+test("a drive pass refuses a git merge", () => {
+  expect(refusalFor("git merge main", pass)).toBe(
+    "drive pass guard: refusing direct git merge; use base-sync.ts for the local base merge",
+  );
+});
+
+test.each([
+  "gh pr merge 42",
+  "glab mr merge 42",
+  "gh api repos/example/project/pulls/42/merge --method PUT",
+])("a drive pass refuses a forge merge (%s)", (command) =>
+  expect(refusalFor(command, pass)).toBe(
+    "drive pass guard: refusing direct forge merge; a person merges the pull request",
+  ),
+);
+
+test("a drive pass can still read whether a pull request merged", () => {
+  expect(
+    refusalFor("gh api repos/example/project/pulls/42/merge", pass),
+  ).toBeNull();
+});
+
+test("ordinary multiline tool calls inspect each command", () => {
+  expect(refusalFor("git status\ngit push origin HEAD", pass)).toContain(
+    "refusing direct git push",
+  );
+  expect(refusalFor("git merge --abort\ngh pr merge 42", pass)).toContain(
+    "refusing direct forge merge",
+  );
+});
+
+test("a heredoc is data and commands after its delimiter are still checked", () => {
+  const prose = "cat <<'TEXT'\ngit push origin HEAD\nunfinished 'quote\nTEXT";
+  expect(refusalFor(prose, pass)).toBeNull();
+  expect(refusalFor(`${prose}\ngh pr merge 42\nprintf 'text'`, pass)).toContain(
+    "refusing direct forge merge",
+  );
+});
+
+test.each(["git merge --abort", "git -C /tmp/tree merge --quit"])(
+  "merge cleanup remains available to a drive pass (%s)",
+  (command) => expect(refusalFor(command, pass)).toBeNull(),
+);
+
+test("the payload parser handles both runtime command fields", () => {
+  expect(
+    commandFromPayload({ tool_input: { command: "git push origin HEAD" } }),
+  ).toBe("git push origin HEAD");
+  expect(commandFromPayload({ input: { command: "git merge main" } })).toBe(
+    "git merge main",
+  );
+  expect(
+    refusalFromPayload(
+      { tool_input: { command: "git push origin HEAD" } },
+      pass,
+    ),
+  ).toBe(
+    "drive pass guard: refusing direct git push; push only through guarded-push.ts",
+  );
+});
+
+test("an unreadable shell payload is refused while a file tool is allowed", () => {
+  expect(
+    refusalFromPayload({ tool_name: "Bash", tool_input: {} }, pass),
+  ).toContain("no readable command");
+  expect(
+    refusalFromPayload({ tool_name: "Read", tool_input: {} }, pass),
+  ).toBeNull();
+});
+
+test.each([
+  'bun "x/shared/command.ts" -- git push origin HEAD',
+  'bun "x/shared/command.ts" -- gh pr merge 42',
+  'bun "x/shared command/shared/command.ts" -- git -C "tree with spaces" push origin HEAD',
+])(
+  "the governed command wrapper cannot bypass the pass guard (%s)",
+  (command) => {
+    expect(refusalFor(command, pass)).not.toBeNull();
+  },
+);
+
+test("an unrelated executable cannot claim the governed wrapper shape", () => {
+  expect(
+    refusalFor('helper "x/shared/command.ts" -- git push origin HEAD', pass),
+  ).toBeNull();
+});

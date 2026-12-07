@@ -28,6 +28,7 @@ import { resolveAccountIdentity, type AccountIdentity } from "../identity.ts";
 import { parkOnWall, refusedSignIn, wallHeadline } from "./wall-park.ts";
 
 import { DRIVER_REPORT_VARIABLE } from "../../../../../shared/driver-report.ts";
+import { PASS_GUARD_ENV } from "../../../../../shared/drive-pass-guard.ts";
 import {
   repairRound,
   ROUND_VARIABLE,
@@ -60,6 +61,10 @@ export function passEnv(
 ): NodeJS.ProcessEnv {
   const env = { ...process.env };
   delete env.CLAUDECODE;
+  // The installed runtime hook uses this marker to distinguish an unattended
+  // drive pass from a person's own session in the same worktree. Keep it on
+  // both review and repair passes; the driver itself never receives it.
+  env[PASS_GUARD_ENV] = "1";
   env.JIG_OUTBOUND_CALLER = `pass:drive:${task?.task ?? "review"}:${env.JIG_LAUNCH ?? "manual"}`;
   // A headless pass has no next turn to receive a background task's result.
   Object.assign(env, NO_BACKGROUND_TASKS);
