@@ -19,6 +19,12 @@ import { stateDb } from "./state.ts";
  */
 export const MERGE_JOURNAL_KEY_PREFIX = "delegated-merge";
 
+/** Durable safety readings which retention must leave for their owner to clear. */
+export const DURABLE_PICKUP_READ_KEY_PREFIXES = [
+  MERGE_JOURNAL_KEY_PREFIX,
+  "red-base:",
+] as const;
+
 /** How stale an entry's last use may read before a read writes it again. */
 const USE_STAMP_MS = 3_600_000;
 

@@ -28,7 +28,7 @@ import { swallow } from "../../shared/errors.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { attempt } from "../../shared/outcome.ts";
 import { reclaimFreedSpace } from "../../shared/records/reclaim.ts";
-import { MERGE_JOURNAL_KEY_PREFIX } from "./pickup-reads.ts";
+import { DURABLE_PICKUP_READ_KEY_PREFIXES } from "./pickup-reads.ts";
 import { inTransaction, stateDb, statePath } from "./state.ts";
 import { isStewardDigest, type StewardDigest } from "./steward.ts";
 
@@ -222,17 +222,20 @@ function trimRun(
   };
 }
 
-/** Keys outside the merge journal, used before the cutoff. */
+/** Cached reads outside durable safety state, used before the cutoff. */
 const EXPIRED_READS = `
   FROM pickup_reads
   WHERE used_at_ms IS NOT NULL AND used_at_ms <= ?
+    AND substr(key, 1, ?) <> ?
     AND substr(key, 1, ?) <> ?`;
 
-function expiredArgs(nowMs: number): [number, number, string] {
+function expiredArgs(nowMs: number): [number, number, string, number, string] {
   return [
     nowMs - PICKUP_READ_REUSE_DAYS * DAY_MS,
-    MERGE_JOURNAL_KEY_PREFIX.length,
-    MERGE_JOURNAL_KEY_PREFIX,
+    DURABLE_PICKUP_READ_KEY_PREFIXES[0].length,
+    DURABLE_PICKUP_READ_KEY_PREFIXES[0],
+    DURABLE_PICKUP_READ_KEY_PREFIXES[1].length,
+    DURABLE_PICKUP_READ_KEY_PREFIXES[1],
   ];
 }
 
@@ -257,8 +260,14 @@ export function removeExpiredPickupReads(nowMs: number, root?: string): number {
   const db = stateDb(root);
   return inTransaction(db, () => {
     db.query(
-      "UPDATE pickup_reads SET used_at_ms = ? WHERE used_at_ms IS NULL AND substr(key, 1, ?) <> ?",
-    ).run(nowMs, MERGE_JOURNAL_KEY_PREFIX.length, MERGE_JOURNAL_KEY_PREFIX);
+      "UPDATE pickup_reads SET used_at_ms = ? WHERE used_at_ms IS NULL AND substr(key, 1, ?) <> ? AND substr(key, 1, ?) <> ?",
+    ).run(
+      nowMs,
+      DURABLE_PICKUP_READ_KEY_PREFIXES[0].length,
+      DURABLE_PICKUP_READ_KEY_PREFIXES[0],
+      DURABLE_PICKUP_READ_KEY_PREFIXES[1].length,
+      DURABLE_PICKUP_READ_KEY_PREFIXES[1],
+    );
     return db.query(`DELETE ${EXPIRED_READS}`).run(...expiredArgs(nowMs))
       .changes;
   });
@@ -269,9 +278,14 @@ export function uninitializedPickupReads(db: Database): number {
   return (
     db
       .query(
-        "SELECT count(*) AS rows FROM pickup_reads WHERE used_at_ms IS NULL AND substr(key, 1, ?) <> ?",
+        "SELECT count(*) AS rows FROM pickup_reads WHERE used_at_ms IS NULL AND substr(key, 1, ?) <> ? AND substr(key, 1, ?) <> ?",
       )
-      .get(MERGE_JOURNAL_KEY_PREFIX.length, MERGE_JOURNAL_KEY_PREFIX) as {
+      .get(
+        DURABLE_PICKUP_READ_KEY_PREFIXES[0].length,
+        DURABLE_PICKUP_READ_KEY_PREFIXES[0],
+        DURABLE_PICKUP_READ_KEY_PREFIXES[1].length,
+        DURABLE_PICKUP_READ_KEY_PREFIXES[1],
+      ) as {
       rows: number;
     }
   ).rows;

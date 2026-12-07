@@ -357,7 +357,7 @@ describe("trimming superseded runs", () => {
 });
 
 describe("pickup read retention", () => {
-  test("removes reads unused past the window, never the merge journal's", () => {
+  test("removes cached reads unused past the window, never durable safety state", () => {
     const dir = root();
     const db = stateDb(dir);
     const now = 100 * DAY;
@@ -369,6 +369,7 @@ describe("pickup read retention", () => {
     put.run("versioned:recent", now - DAY);
     put.run("delegated-merge:o/r:1:abc", old);
     put.run("delegated-merge-cursor:o/r:audit", old);
+    put.run("red-base:o/r", old);
     put.run("legacy", null);
     expect(expiredPickupReads(db, now).rows).toBe(1);
     expect(removeExpiredPickupReads(now, dir)).toBe(1);
@@ -381,6 +382,7 @@ describe("pickup read retention", () => {
       "delegated-merge-cursor:o/r:audit",
       "delegated-merge:o/r:1:abc",
       "legacy",
+      "red-base:o/r",
       "versioned:recent",
     ]);
     // An entry written without its use time counts from the run that found it.
