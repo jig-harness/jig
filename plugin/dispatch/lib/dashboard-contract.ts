@@ -352,10 +352,17 @@ export type QueueSource =
 /**
  * What will happen to a queued target, which is how the page orders them:
  * `starts` when a tick finds a free slot; `held` behind a serialized leader or
- * a person's label; `reported` and not started, whatever waiting; `never`
- * refused by a check it will fail again.
+ * a person's label; `followup-held`, a merged pull request whose follow-up a
+ * person's hold label stands down until a person releases it; `reported` and
+ * not started, whatever waiting; `never` refused by a check it will fail
+ * again.
  */
-export type QueueGroup = "starts" | "held" | "reported" | "never";
+export type QueueGroup =
+  | "starts"
+  | "held"
+  | "followup-held"
+  | "reported"
+  | "never";
 
 export interface LineQueued {
   source: QueueSource;

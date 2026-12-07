@@ -453,10 +453,11 @@ describe("a parked drive whose pull request conflicts with its base", () => {
   };
   const PARKED = { exit: 8, ledger: { parked: [PARK] } };
   const CAUSE = "parked waiting on finding F1, and conflicting with its base";
+  const PARK_CHANGE = `head ${HEAD_SHA}, parked on a conflict`;
   const stateOf = (r: TickReceipt) =>
     r.repos[0]?.labels?.states.find((s) => s.target === "PR #7")?.state;
 
-  it("is re-driven once for the pair of heads, carrying stale rather than parked while it is owed", async () => {
+  it("is re-driven once for its head, carrying stale rather than parked while it is owed", async () => {
     const w = fixture(
       { mergeable: "CONFLICTING" },
       { ...PARKED, yaml: LABELS_ON },
@@ -470,8 +471,9 @@ describe("a parked drive whose pull request conflicts with its base", () => {
     const record = launched?.record ?? "";
     expect(readRecord(record, dispatchState(w))?.redrive).toEqual({
       cause: CAUSE,
-      change: CHANGE,
+      change: PARK_CHANGE,
       conflictStop: true,
+      earlier: [CHANGE],
     });
     await waitFor("the exit", () => exitWritten(w, record));
 
@@ -531,7 +533,7 @@ describe("a parked drive whose pull request conflicts with its base", () => {
     expect(driveRuns(w)).toHaveLength(1);
   }, 120_000);
 
-  it("goes back to a person, its park and its conflict, when the re-drive leaves it parked at the same pair", async () => {
+  it("goes back to a person, its park and its conflict, when the re-drive leaves it parked at the same head, however its base moves", async () => {
     const w = fixture(
       { mergeable: "CONFLICTING" },
       { ...PARKED, yaml: LABELS_ON },
@@ -545,11 +547,54 @@ describe("a parked drive whose pull request conflicts with its base", () => {
     expect(notified(later)).toEqual([["PR #7", "parked", "sent"]]);
     const [action] = later.repos[0]?.actions ?? [];
     expect(action?.notice?.text).toContain(
-      `${CAUSE}, and launch record ${record} already re-drove it for this change and ended 8: a person answers its parks and settles the conflict until its head or its base moves`,
+      `${CAUSE}, and launch record ${record} already re-drove it for this change and ended 8: a person answers its parks and settles the conflict until its head moves`,
     );
     expect(action?.notice?.text).toContain(PARK.record);
+
+    // A move of its base alone is no new change, and no new notice.
+    w.setBaseHead(BASE_MOVED);
+    const moved = await tick(w);
+    expect(launches(moved)).toEqual([]);
+    expect(stateOf(moved)).toBe("parked");
+    expect(notified(moved)).toEqual([["PR #7", "parked", "suppressed"]]);
     expect(driveRuns(w)).toHaveLength(1);
-  }, 90_000);
+
+    // A new head is.
+    w.setPrs("open", [
+      openPr(7, HEAD, { headRefOid: MOVED, mergeable: "CONFLICTING" }),
+    ]);
+    const again = await redrive(w, 8);
+    expect(readRecord(again, dispatchState(w))?.redrive?.change).toBe(
+      `head ${MOVED}, parked on a conflict`,
+    );
+    expect(driveRuns(w)).toHaveLength(2);
+  }, 150_000);
+
+  for (const key of ["round-ceiling", "divergence-stop"])
+    it(`is not re-driven while it waits on the ${key} circuit park, however its base moves`, async () => {
+      const circuit: ParkedItem = { ...PARK, key, reason: `${key} reached` };
+      const w = fixture(
+        { mergeable: "CONFLICTING" },
+        { exit: 8, ledger: { parked: [circuit] }, yaml: LABELS_ON },
+      );
+      const first = await tick(w);
+      expect(launches(first)).toEqual([]);
+      expect(stateOf(first)).toBe("parked");
+      expect(notified(first)).toEqual([["PR #7", "parked", "sent"]]);
+      const [action] = first.repos[0]?.actions ?? [];
+      expect(action?.notice?.text).toContain(
+        `Nothing re-drives it while the ${key} park waits`,
+      );
+      expect(action?.notice?.text).not.toContain("re-drive did not resolve");
+
+      // A move of its base alone is no new launch and no new notice.
+      w.setBaseHead(BASE_MOVED);
+      const moved = await tick(w);
+      expect(launches(moved)).toEqual([]);
+      expect(stateOf(moved)).toBe("parked");
+      expect(notified(moved)).toEqual([["PR #7", "parked", "suppressed"]]);
+      expect(driveRuns(w)).toHaveLength(0);
+    }, 90_000);
 
   it("needs a person once the re-drive stops 9 at the same pair, and is re-driven again when the base moves", async () => {
     const w = fixture({ mergeable: "CONFLICTING" }, PARKED);

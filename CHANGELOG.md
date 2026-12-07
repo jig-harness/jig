@@ -404,6 +404,69 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.381.0] - 2026-12-07
+
+### Added
+
+- Configure Anthropic Messages endpoints for Claude Code and OpenAI Responses endpoints for Codex in the machine file, including OpenScale. Each profile pins its endpoint hosts and requires its own entry in the repository's provider allow list. Compatible-profile accounts remain configured, not admitted until their harness request path can refuse cross-host redirects.
+
+## [0.380.2] - 2026-12-07
+
+### Fixed
+
+- `jig dispatch` no longer re-drives a drive parked on its round ceiling or
+  its divergence park (`round-ceiling`, `divergence-stop`) when its pull
+  request conflicts with its base. Each move of the base cost a launch, an
+  account slot and a `jig:parked`/`jig:driving` label flip for a drive that
+  waits on a person's call whether to drive on at all; at the ceiling it
+  parked again before any pass. It now stays parked until a person answers
+  the park or re-arms the drive, and a base that moves no longer sends a
+  new notice for a parked pull request. A drive parked on an ordinary
+  question whose pull request conflicts is re-driven once per head of the
+  pull request, so a base that keeps moving no longer re-launches it.
+- A hold label left on a pull request when it merges no longer stands its
+  follow-up down without a word. The line and the dashboard's "What is
+  coming" list it in a group of its own, "Follow-up held (merged)", with a
+  reason that names the merge, apart from the open pull requests a hold keeps
+  off. `jig ask followup@…` says the follow-up waits on a person releasing the
+  hold (`jig send followup@<owner>/<name> <PR> release`).
+
+## [0.380.1] - 2026-12-07
+
+### Fixed
+
+- A Hub keeps the previous repository line when a split report contains malformed needs, decisions or failed reads, or exceeds the assembly limit. It reports a line over the limit as a `hub.report.line-skipped` event and discards its parts.
+- Restore the dispatcher state database's migration 62 (`account_rotation_cursors`) ahead of the two state-retention migrations added in `v0.379.0`, and accept databases already created or upgraded by `v0.379.0` through `v0.380.0` once their live schema is verified while preserving their recorded `db_migrations` rows so already-running processes of those releases remain compatible across upgrades.
+
+## [0.380.0] - 2026-12-07
+
+### Added
+
+- The dispatcher shows one dashboard need when a repository has work ready
+  and its provider allow list admits no account on the host. The need names
+  the allowed providers and clears when an account is admitted.
+
+### Fixed
+
+- During a hub outage, the dispatcher stages observations for the last approved repositories, expires old report records, and records the queue counts on its tick receipt. Reporting resumes against the hub's current scope and acknowledgement when it reconnects.
+- Receipt pages whose replies were lost now count toward the outbox byte bound, restored repositories stage their missing receipt rows, and upgrades during an outage preserve unknown line-splitting support so oversized dashboard lines remain queued.
+- Count a dispatch dashboard failure even when the tick was already waiting for a tracker rate limit to reset, and record the wait on the tick's receipt so its failure ledger and its reader name the same cause.
+- Keep hub fallback receipts and log reasons in a stable order across concurrent page reads, for open pulls and merges alike.
+
+## [0.379.1] - 2026-12-07
+
+### Fixed
+
+- An enrolled dispatcher tick serves an open pull request from the hub's copy
+  even when its head carries more than 100 check runs and status contexts, or
+  it has more than 100 review threads. The hub reads them all, so the tick
+  now counts the latest run of each check name in each suite — as the query
+  does — and every status context of the head and every unresolved thread.
+  Before, such a pull request was read again on the forge, which reads only
+  the first 100 checks and threads. Past five such pull requests, the tick read the whole repository on
+  the forge on every tick. A copy the hub could only read in part is still
+  read on the forge.
+
 ## [0.379.0] - 2026-12-07
 
 ### Added
@@ -13610,7 +13673,12 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.379.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.381.0...HEAD
+[0.381.0]: https://github.com/jig-harness/jig/compare/v0.380.2...v0.381.0
+[0.380.2]: https://github.com/jig-harness/jig/compare/v0.380.1...v0.380.2
+[0.380.1]: https://github.com/jig-harness/jig/compare/v0.380.0...v0.380.1
+[0.380.0]: https://github.com/jig-harness/jig/compare/v0.379.1...v0.380.0
+[0.379.1]: https://github.com/jig-harness/jig/compare/v0.379.0...v0.379.1
 [0.379.0]: https://github.com/jig-harness/jig/compare/v0.378.2...v0.379.0
 [0.378.2]: https://github.com/jig-harness/jig/compare/v0.378.1...v0.378.2
 [0.378.1]: https://github.com/jig-harness/jig/compare/v0.378.0...v0.378.1

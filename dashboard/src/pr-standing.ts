@@ -70,6 +70,7 @@ const NEED_LABEL: Record<LineNeed["cause"], string> = {
   "account-startup": "An account repeatedly failed to start",
   "account-credit": "An account has no credit left",
   "state-storage": "Jig state storage needs attention",
+  "no-allowed-provider": "no allowed provider account",
 };
 
 const KIND_TONE: Record<StandingKind, StandingTone> = {
@@ -172,6 +173,7 @@ function needFacts(n: LineNeed, clock: Clock): string[] {
 const GROUP_LABEL: Record<LineQueued["group"], string> = {
   starts: "Queued",
   held: "Held back",
+  "followup-held": "Follow-up held",
   reported: "Reported, not started",
   never: "Refused, will not start",
 };

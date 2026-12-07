@@ -91,6 +91,23 @@ machine_fields:
       optional: [format]
     read_by: [dispatch]
     since: 0.296.0
+  provider_profiles:
+    type: map
+    values_type:
+      type: map
+      fields:
+        protocol:
+          type: enum
+          values: [anthropic-messages, openai-responses]
+        credential_env:
+          type: enum
+          values: [ANTHROPIC_AUTH_TOKEN, OPENAI_API_KEY]
+        allowed_hosts:
+          type: list
+          items: string
+          nonempty: true
+    read_by: [dispatch]
+    since: 0.381.0
 strict:
   - gc
   - changelog

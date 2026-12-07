@@ -92,6 +92,7 @@ export interface QueueGroupView {
 const GROUP_TITLE: Record<QueueGroup, string> = {
   starts: "Starts next",
   held: "Held",
+  "followup-held": "Follow-up held (merged)",
   reported: "Reported, not started",
   never: "Will not start",
 };
@@ -196,6 +197,12 @@ export function queueGroups(
       : `When a tick finds a free slot. Available account: ${next}. Launch weights determine the next choice.`,
   );
   add("held", inGroup("held").sort(longestWaitFirst), null);
+  add(
+    "followup-held",
+    inGroup("followup-held"),
+    "Merged with a hold label still on: each follow-up waits until a person releases the hold.",
+    true,
+  );
   const reported = inGroup("reported");
   add(
     "reported",
