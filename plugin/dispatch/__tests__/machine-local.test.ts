@@ -497,9 +497,12 @@ for (const removed of [false, true]) {
       if (!read.ok) return;
       expect(read.value?.localProblem).toContain(cache);
       expect(read.value?.localProblem).toContain("tracked");
-      expect(read.value?.localProblem).toContain(
-        "validated live local settings",
-      );
+      expect(read.value?.localProblem).toContain("admission closed");
+      writeFileSync(local, "accounts: [", { mode: 0o600 });
+      expect(readMachineConfig(file)).toMatchObject({
+        ok: true,
+        value: { accounts: [{ maxPerAccount: 0 }] },
+      });
       if (removed) {
         expect(existsSync(cache)).toBe(false);
       } else {
@@ -542,31 +545,30 @@ localTest(
   },
 );
 
-localTest(
-  "preserves live local settings when publishing their snapshot fails",
-  () => {
-    const { file, local } = fixture("    max_per_account: 2\n");
-    mkdirSync(`${local}.last-valid.json`);
-    writeFileSync(local, "accounts: {account-a: {max_per_account: 0}}", {
-      mode: 0o600,
-    });
+localTest("closes admission when publishing local settings fails", () => {
+  const { file, local } = fixture("    max_per_account: 2\n");
+  mkdirSync(`${local}.last-valid.json`);
+  writeFileSync(local, "accounts: {account-a: {max_per_account: 0}}", {
+    mode: 0o600,
+  });
 
-    const read = readMachineConfig(file);
-    expect(read).toMatchObject({
-      ok: true,
-      value: { accounts: [{ maxPerAccount: 0 }] },
-    });
-    if (!read.ok) return;
-    expect(read.value?.accounts[0]?.maxPerAccountSource).toBe(local);
-    expect(read.value?.localProblem).toContain("validated live local settings");
+  const read = readMachineConfig(file);
+  expect(read).toMatchObject({
+    ok: true,
+    value: { accounts: [{ maxPerAccount: 0 }] },
+  });
+  if (!read.ok) return;
+  expect(read.value?.accounts[0]?.maxPerAccountSource).toContain(
+    "admission closed",
+  );
+  expect(read.value?.localProblem).toContain("admission closed");
 
-    writeFileSync(local, "accounts: [", { mode: 0o600 });
-    expect(readMachineConfig(file)).toMatchObject({
-      ok: true,
-      value: { accounts: [{ maxPerAccount: 0 }] },
-    });
-  },
-);
+  writeFileSync(local, "accounts: [", { mode: 0o600 });
+  expect(readMachineConfig(file)).toMatchObject({
+    ok: true,
+    value: { accounts: [{ maxPerAccount: 0 }] },
+  });
+});
 
 localTest("closes admission when a saved overlay is invalid", () => {
   const { file, local } = fixture("    max_per_account: 2\n");

@@ -288,6 +288,24 @@ function closeAdmission(base: MachineConfig, source: string): MachineConfig {
   return { ...base, accounts, localSources, localValues };
 }
 
+function admissionMarker(cache: string): string {
+  return `${cache}.admission-closed`;
+}
+
+function markAdmissionClosed(cache: string): string | null {
+  try {
+    writeFileSync(admissionMarker(cache), "", { mode: 0o600 });
+    return null;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+function clearAdmissionClosed(cache: string): void {
+  const marker = admissionMarker(cache);
+  if (existsSync(marker)) unlinkSync(marker);
+}
+
 function fallback(
   values: unknown,
   base: MachineConfig,
@@ -296,6 +314,14 @@ function fallback(
   local: string,
   closeWhenMissing = false,
 ): { config: MachineConfig; problems: string[] } {
+  const marker = admissionMarker(cache);
+  if (existsSync(marker))
+    return {
+      config: closeAdmission(base, `${marker} (admission closed)`),
+      problems: [
+        `${marker}: settings publication previously failed; admission closed`,
+      ],
+    };
   const cached = readOverlay(cache);
   if (!cached.ok)
     return {
@@ -388,11 +414,23 @@ export function readMachineLocal(
       };
     }
     const effective = record(config, edits, local);
-    if (problem === null) return effective;
+    if (problem === null) {
+      clearAdmissionClosed(cache);
+      return effective;
+    }
+    const markerProblem = markAdmissionClosed(cache);
     return {
-      ...effective,
+      ...closeAdmission(
+        effective,
+        `${admissionMarker(cache)} (admission closed)`,
+      ),
       localProblem: [
-        `${local}: ${problem}; using validated live local settings`,
+        `${local}: ${problem}; admission closed`,
+        ...(markerProblem === null
+          ? []
+          : [
+              `${admissionMarker(cache)}: could not record admission closure: ${markerProblem}`,
+            ]),
       ].join("; "),
     };
   }
