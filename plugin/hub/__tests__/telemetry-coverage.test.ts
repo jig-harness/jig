@@ -1,0 +1,149 @@
+/**
+ * The hub's emission coverage: the hub runs over fixtures
+ * (`telemetry-scenarios.ts`), and every metric its registry declares must
+ * have been emitted by some run, since M11's no-dark-instruments check
+ * reads the registry alone and cannot tell. The events the runs emitted,
+ * as a collector receives them, pass M11's event-schema lint against the
+ * hub's schema. A fixture's token and comment text reach no line the
+ * runs wrote.
+ */
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { main as checkEvents } from "../../../modules/M11-process-observability/reference/event-schema-lint/check-events.ts";
+import { currentMs } from "../../shared/time.ts";
+import type { TelemetryRecord } from "../process/observability.ts";
+import { hubSinks } from "../process/sinks.ts";
+import {
+  defect,
+  intakeAndFeed,
+  leakyEmissions,
+  processSignals,
+  type Recorder,
+  recorder,
+  redrive,
+  worldPasses,
+} from "./telemetry-scenarios.ts";
+
+const TELEMETRY = join(import.meta.dir, "..", "telemetry");
+const TOKEN = `ghp_${"Q7rT9xLm2Vb4Nc8Zp1Kd6Wf3Hs5Jy0Ae"}`;
+const COMMENT = "please do not export this comment text";
+
+/** The metric ids the registry declares. */
+export function declaredMetrics(text: string): string[] {
+  return [...text.matchAll(/^\s*-\s*id:\s*([^\s#]+)/gm)].flatMap((match) =>
+    match[1] === undefined ? [] : [match[1]],
+  );
+}
+
+/** The declared metrics no run emitted. */
+export function unemitted(
+  declared: readonly string[],
+  emitted: ReadonlySet<string>,
+): string[] {
+  return declared.filter((id) => !emitted.has(id));
+}
+
+/** An exported record as one line of M11's logfmt event stream. */
+function logfmt(record: TelemetryRecord): string {
+  const token = (value: unknown) => String(value).replace(/\s+/g, "_") || "_";
+  const fields = Object.entries(record.fields ?? {}).map(
+    ([key, value]) => `${key}=${token(value)}`,
+  );
+  return [
+    `type=${record.name}`,
+    ...(record.code === undefined ? [] : [`code=${token(record.code)}`]),
+    ...fields,
+  ].join(" ");
+}
+
+let rec: Recorder;
+let scratch: string;
+
+beforeAll(async () => {
+  scratch = mkdtempSync(join(tmpdir(), "hub-coverage-"));
+  rec = recorder();
+  await intakeAndFeed(rec, `${COMMENT} ${TOKEN}`);
+  await worldPasses(rec);
+  await redrive(rec);
+  await defect(rec);
+  await processSignals(rec, join(scratch, "outbound.sqlite"));
+}, 60_000);
+
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+test("every metric the registry declares is emitted by some run", () => {
+  const declared = declaredMetrics(
+    readFileSync(join(TELEMETRY, "metrics-registry.yaml"), "utf8"),
+  );
+  expect(declared.length).toBeGreaterThan(0);
+  expect(unemitted(declared, rec.metrics)).toEqual([]);
+  // What the runs emitted is declared too, so the registry is the whole set.
+  expect([...rec.metrics].filter((name) => !declared.includes(name))).toEqual(
+    [],
+  );
+});
+
+test("a metric declared but never emitted fails the coverage", () => {
+  const declared = declaredMetrics(
+    readFileSync(join(TELEMETRY, "metrics-registry.yaml"), "utf8"),
+  );
+  expect(unemitted([...declared, "hub_never_emitted"], rec.metrics)).toEqual([
+    "hub_never_emitted",
+  ]);
+});
+
+test("the events the runs emitted pass M11's event-schema lint", () => {
+  const stream = join(scratch, "events.log");
+  expect(rec.records.length).toBeGreaterThan(0);
+  writeFileSync(stream, `${rec.records.map(logfmt).join("\n")}\n`);
+  expect(
+    checkEvents([stream], { SCHEMA: join(TELEMETRY, "event-schema.yaml") }),
+  ).toBe(0);
+});
+
+test("an event the schema does not declare fails the lint", () => {
+  const stream = join(scratch, "unknown.log");
+  writeFileSync(stream, "type=hub.never.declared source=github\n");
+  expect(
+    checkEvents([stream], { SCHEMA: join(TELEMETRY, "event-schema.yaml") }),
+  ).toBe(1);
+});
+
+test("a fixture's token and comment text reach no log line and no OTLP export", async () => {
+  const leaky = recorder();
+  await intakeAndFeed(leaky, `${COMMENT} ${TOKEN}`);
+  leakyEmissions(leaky, TOKEN, COMMENT);
+  const sent: string[] = [];
+  const sinks = hubSinks({
+    settings: {
+      collector: { endpoint: "http://127.0.0.1:4318", headers: {} },
+      monitor: null,
+      spendBaseline: {},
+    },
+    ledger: join(scratch, "outbound.sqlite"),
+    version: "0.0.0",
+    ports: { clock: { now: currentMs }, observability: leaky.port },
+    fetchImpl: (async (_url: string, init: RequestInit) => {
+      sent.push(String(init.body));
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch,
+  });
+  for (const record of leaky.exported) sinks.tap(record);
+  await sinks.flush();
+  expect(leaky.lines.length).toBeGreaterThan(0);
+  expect(sent.length).toBe(2);
+  for (const line of [...leaky.lines, ...sent]) {
+    expect(line).not.toContain(TOKEN);
+    expect(line).not.toContain(COMMENT);
+    expect(line).not.toContain("user:");
+  }
+  // The local log keeps a reason, scrubbed; an export never carries one.
+  expect(
+    leaky.lines.some((line) =>
+      line.includes("GitHub answered with [redacted]"),
+    ),
+  ).toBe(true);
+  expect(sent.some((body) => body.includes("GitHub answered"))).toBe(false);
+});

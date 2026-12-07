@@ -1,0 +1,88 @@
+# The hub's event schema (M11 event-schema lint): the closed set of events
+# the hub emits, each with the fields every such event carries as a
+# collector receives it. A failure's code travels beside the fields and its
+# reason never leaves the process, so neither is listed. The
+# emission-coverage test (plugin/hub/__tests__/telemetry-coverage.test.ts)
+# lints the events its runs emit against this file, and
+# scripts/check-hub-telemetry.ts fails an event name the hub's source emits
+# that this file does not declare.
+version: 1
+
+event_types:
+  # Webhook intake: what became of each delivery, per source.
+  - type: hub.webhook.admitted
+    required: [source, outcome]
+  - type: hub.webhook.admitted-reread
+    required: [source, outcome]
+  - type: hub.webhook.duplicate-id
+    required: [source, outcome]
+  - type: hub.webhook.replayed-body
+    required: [source, outcome]
+  - type: hub.webhook.departure
+    required: [source, outcome]
+  - type: hub.webhook.ping
+    required: [source, outcome]
+  - type: hub.webhook.filtered
+    required: [source, outcome]
+  - type: hub.webhook.owner-not-served
+    required: [source, outcome]
+  - type: hub.webhook.refused
+    required: [source, outcome]
+  - type: hub.webhook.rate-limited
+    required: [source, outcome]
+  - type: hub.webhook.unavailable
+    required: [source, outcome]
+  - type: hub.webhook.secrets-unavailable
+    required: [source]
+  - type: hub.webhook.apply-not-scheduled
+    required: [job]
+
+  # The redrive of failed GitHub deliveries.
+  - type: hub.webhook.redrive-not-configured
+    required: [job]
+  - type: hub.webhook.redrive-expired
+    required: [count]
+  - type: hub.webhook.redelivery-refused
+    required: [delivery]
+  - type: hub.webhook.redelivered
+    required: [delivery]
+  - type: hub.webhook.redrive-page-unreadable
+    required: []
+  - type: hub.webhook.redrive-given-up
+    required: [delivery, redeliveries]
+
+  # The world view: reads, the sweep and the re-validation.
+  - type: hub.world.marked-read-failed
+    required: [partition, target]
+  - type: hub.world.read-through-late
+    required: [partition, target, marked]
+  - type: hub.world.target-unreadable
+    required: [target]
+  - type: hub.world.read-lease-release-deferred
+    required: [partition, target]
+  - type: hub.world.pull-read-held
+    required: [partition, target]
+  - type: hub.world.sweep-contended
+    required: [target]
+
+  # The change feed, trimming and the scheduled jobs.
+  - type: hub.changes.release-failed
+    required: [partition]
+  - type: hub.trim.partition-skipped
+    required: [partition]
+  - type: hub.job.failed
+    required: [job]
+  - type: hub.schedule.unsaved
+    required: [job]
+
+  # Health, the optional sinks, and what the hub drops or fails on.
+  - type: hub.health.sources-unreadable
+    required: [parts]
+  - type: hub.sink.failed
+    required: [sink]
+  - type: hub.sink.test
+    required: [sink]
+  - type: hub.dropped
+    required: [error]
+  - type: hub.defect
+    required: [boundary]

@@ -46,6 +46,7 @@ import { withWorldReadLease } from "./world-read-lease.ts";
 import { persistWorldRead } from "./world-read-write.ts";
 import { pullReadHold, type WorldReader } from "./world-reader.ts";
 import { ACTIVE_REPORT_MS, drift } from "./world-refresh.ts";
+import { METRIC, type ReadServed } from "./signals.ts";
 import { stepWorldInventory } from "./world-inventory.ts";
 
 const MINUTE_MS = 60_000;
@@ -275,7 +276,7 @@ async function markLate(
         ? {}
         : {
             markFailure: marked.failure.code,
-            markReason: marked.failure.reason,
+            reason: marked.failure.reason,
           }),
     },
   });
@@ -297,6 +298,35 @@ const bound = (
     : notOlderThan;
 
 /** Whether a copy answered stale for `cause` is read in the background. */
+/** Whether a read went through to the forge or the tracker inside the call. */
+interface ReadTrace {
+  through: boolean;
+}
+
+/** A read's arguments after its trace. */
+type TraceRest<T> = T extends [ReadTrace, ...infer Rest] ? Rest : never;
+
+/** Counts one target of a host's `read` by how it was served: from the copy, through, or a stale copy. */
+function countServed(
+  ports: ReadPorts,
+  context: UnitContext,
+  host: string,
+  answer: Outcome<ReadResult>,
+  trace: ReadTrace,
+): void {
+  const served: ReadServed = trace.through
+    ? "through"
+    : answer.ok && answer.value.failure === undefined
+      ? "copy"
+      : "stale";
+  ports.observability.metric(context, {
+    name: METRIC.readTargets,
+    value: 1,
+    at: ports.clock.now(),
+    labels: { host, served },
+  });
+}
+
 const marks = (cause: StaleCause | undefined) =>
   cause === "refresh-late" || cause === "read-through-budget";
 
@@ -333,18 +363,21 @@ export function hostWorldReader(
     );
   }
 
-  /** One target's answer; a late or unbudgeted refresh marks it for the background. */
+  /** One target's answer, counted by how it was served; a late or unbudgeted refresh marks it for the background. */
   async function one(
-    ...args: Parameters<typeof readOne>
+    ...args: TraceRest<Parameters<typeof readOne>>
   ): Promise<Outcome<ReadResult>> {
-    const answer = await readOne(...args);
+    const trace: ReadTrace = { through: false };
+    const answer = await readOne(trace, ...args);
     const cause = answer.ok ? answer.value.cause : undefined;
+    countServed(ports, args[0], args[1], answer, trace);
     if (cause !== undefined && marks(cause))
       await markLate(ports, args[0], args[2], cause);
     return answer;
   }
 
   async function readOne(
+    trace: ReadTrace,
     context: UnitContext,
     host: string,
     target: ReadTarget,
@@ -438,6 +471,7 @@ export function hostWorldReader(
           ...refreshFailed({ code: "rate-limited" }),
           cause: "read-through-budget",
         });
+      trace.through = true;
       if (target.inventory && target.queue !== undefined) {
         const inventory = await readQueue(ports, reader, unit, target.queue);
         if (!inventory.ok) return inventory;

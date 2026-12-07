@@ -3189,10 +3189,31 @@ make, use the entry's term instead.
   when the job is done. A run that finds it held does not run; one that
   stopped leaves it to lapse, and the next run resumes from the progress
   it stored.
-- **OpenTelemetry and OTLP** — OpenTelemetry is an open standard for a
+- <a id="opentelemetry-and-otlp"></a>**OpenTelemetry and OTLP** — OpenTelemetry is an open standard for a
   program's telemetry (logs, metrics and spans); OTLP, the OpenTelemetry
   Protocol, is the protocol that sends it to any collector that speaks it. The *hub*'s process adapter exports its
   signals this way.
+- <a id="hub-health"></a>**Hub health** — the *hub*'s one answer to "how
+  is it doing": each scheduled job's class (green, degraded, red, *stale*
+  or running), each feed's age, each budget, each threshold the hub is
+  held to (how late deliveries are applied, how slowly hosts are answered,
+  how much it reads through and spends) and its optional sinks' last
+  results, with an overall class, the worst of them. Hosts, the dashboard
+  and `jig doctor hub` read it
+  ([plugin/hub/README.md](plugin/hub/README.md#observing-it)).
+- **Percentile** — the value a given share of samples stays at or under:
+  the 95th percentile of a latency is the time 95 of every 100 calls took
+  at most, which, unlike an average, shows the slow tail a few calls meet.
+- **Emission coverage** — the check that every metric a program's
+  registry declares is really emitted: a test runs the program over
+  fixtures and fails on a declared metric no run emitted. M11's
+  no-dark-instruments check reads only the registry, so it proves each
+  metric names a source, not that the source sends it.
+- **Optional sink** — a place outside the *hub* its signals can be sent
+  to, off unless a setting names it: an OTLP collector, an external
+  heartbeat monitor. A sink that is set is a claim the signals arrive, so
+  the hub checks it when it starts and after each sweep, and reports it
+  degraded until it answers.
 - **Notification channel** — one way the *dispatcher*'s notices reach a
   person: a workspace card in Orca, an *incoming webhook*, a team's chat.
   The tick sends each notice through every channel a machine enables and

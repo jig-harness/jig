@@ -1,14 +1,33 @@
 /**
  * The process adapter's observability port: one JSON line per event,
  * metric, span or defect on standard error, where the resident job's
- * scheduler keeps it (the systemd journal, launchd's log file). An
- * exporter to a collector is a later step.
+ * scheduler keeps it (the systemd journal, launchd's log file), and the
+ * taps that keep the metrics `health` serves and buffer what an OTLP
+ * collector receives when one is set
+ * ([design/control-plane.md § Observability](../../../design/control-plane.md#observability)).
+ *
+ * Every line goes through the telemetry check (`core/telemetry-safe.ts`)
+ * before it leaves: the local log keeps a failure's reason, scrubbed and
+ * cut short, and a defect's message and stack, scrubbed; a tap receives the
+ * export form, which carries neither.
  */
 import type { DropReporter } from "../../shared/dropped.ts";
 import type { Defect } from "../../shared/outcome.ts";
 import { ok } from "../../shared/outcome.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
-import type { ObservabilityPort } from "../core/observability.ts";
+import type {
+  Field,
+  HubEvent,
+  MetricSample,
+  ObservabilityPort,
+  Span,
+} from "../core/observability.ts";
+import {
+  safeFields,
+  safeLabels,
+  safeName,
+  scrubText,
+} from "../core/telemetry-safe.ts";
 import type { UnitContext } from "../core/unit.ts";
 
 /** Where a line goes; standard error unless a test collects them. */
@@ -17,6 +36,116 @@ export type LineWriter = (line: string) => void;
 const toStderr: LineWriter = (line) => {
   process.stderr.write(`${line}\n`);
 };
+
+/** The longest defect message or stack the local log keeps. */
+const DEFECT_TEXT = 4_000;
+
+/** One record in the form it leaves the process for a collector. */
+export interface TelemetryRecord {
+  readonly kind: "event" | "metric" | "span" | "defect";
+  readonly unit: string;
+  readonly name: string;
+  readonly at: number;
+  readonly code?: string;
+  /** An event's or a span's fields; a defect's boundary. */
+  readonly fields?: Readonly<Record<string, Field>>;
+  /** A metric's value and labels. */
+  readonly value?: number;
+  readonly labels?: Readonly<Record<string, string>>;
+  /** A span's start; `at` is its end. */
+  readonly startedAt?: number;
+}
+
+/** What hears each record after the local log: the metric windows, a collector's buffer. */
+export type TelemetryTap = (record: TelemetryRecord) => void;
+
+function eventRecord(unit: string, event: HubEvent): TelemetryRecord {
+  return {
+    kind: "event",
+    unit: safeName(unit),
+    name: safeName(event.name),
+    at: event.at,
+    ...(event.code === undefined ? {} : { code: safeName(event.code) }),
+    fields: safeFields(event.fields, "export"),
+  };
+}
+
+function metricRecord(unit: string, sample: MetricSample): TelemetryRecord {
+  return {
+    kind: "metric",
+    unit: safeName(unit),
+    name: safeName(sample.name),
+    at: sample.at,
+    value: Number.isFinite(sample.value) ? sample.value : 0,
+    labels: safeLabels(sample.labels),
+  };
+}
+
+function spanRecord(unit: string, span: Span): TelemetryRecord {
+  return {
+    kind: "span",
+    unit: safeName(unit),
+    name: safeName(span.name),
+    at: span.endedAt,
+    startedAt: span.startedAt,
+    ...(span.code === undefined ? {} : { code: safeName(span.code) }),
+    fields: safeFields(span.fields, "export"),
+  };
+}
+
+/** A defect leaves as its class and code only, and the boundary that caught it. */
+function defectRecord(unit: string, at: number): TelemetryRecord {
+  const boundary = unit.split(":", 1)[0] ?? unit;
+  return {
+    kind: "defect",
+    unit: safeName(unit),
+    name: "hub.defect",
+    at,
+    code: "defect",
+    fields: { boundary: safeName(boundary) },
+  };
+}
+
+/**
+ * Calls `port` and then each tap with the record's export form; a tap that
+ * throws is the tap's defect, kept from the emitting unit.
+ */
+export function tappedObservability(
+  port: ObservabilityPort,
+  taps: readonly TelemetryTap[],
+  now: () => number = currentMs,
+): ObservabilityPort {
+  const tell = (record: TelemetryRecord) => {
+    for (const tap of taps)
+      try {
+        tap(record);
+      } catch {
+        // A tap that fails loses its own copy; the local line was written.
+      }
+  };
+  return {
+    event: (context, event) => {
+      const written = port.event(context, event);
+      tell(eventRecord(context.unit, event));
+      return written;
+    },
+    metric: (context, sample) => {
+      const written = port.metric(context, sample);
+      tell(metricRecord(context.unit, sample));
+      return written;
+    },
+    span: (context, span) => {
+      const written = port.span(context, span);
+      tell(spanRecord(context.unit, span));
+      return written;
+    },
+    defect: (context, defect) => {
+      const written = port.defect(context, defect);
+      tell(defectRecord(context.unit, now()));
+      return written;
+    },
+  };
+}
 
 export function processObservability(
   write: LineWriter = toStderr,
@@ -28,19 +157,37 @@ export function processObservability(
         ...body,
         at: isoFromMs(now()),
         kind,
-        unit: context.unit,
+        unit: safeName(context.unit),
       }),
     );
     return ok(undefined);
   };
   return {
-    event: (context, event) => line(context, "event", event),
-    metric: (context, sample) => line(context, "metric", sample),
-    span: (context, span) => line(context, "span", span),
+    event: (context, event) =>
+      line(context, "event", {
+        name: safeName(event.name),
+        ...(event.code === undefined ? {} : { code: safeName(event.code) }),
+        fields: safeFields(event.fields, "local"),
+      }),
+    metric: (context, sample) => {
+      const { unit: _unit, ...record } = metricRecord(context.unit, sample);
+      return line(context, "metric", { ...record });
+    },
+    span: (context, span) =>
+      line(context, "span", {
+        name: safeName(span.name),
+        startedAt: span.startedAt,
+        endedAt: span.endedAt,
+        ...(span.code === undefined ? {} : { code: safeName(span.code) }),
+        fields: safeFields(span.fields, "local"),
+      }),
     defect: (context, defect: Defect) =>
       line(context, "defect", {
-        message: defect.message,
-        stack: defect.stack ?? null,
+        message: scrubText(defect.message, DEFECT_TEXT),
+        stack:
+          defect.stack === undefined
+            ? null
+            : scrubText(defect.stack, DEFECT_TEXT),
       }),
   };
 }

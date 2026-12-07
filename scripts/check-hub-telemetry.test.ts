@@ -1,0 +1,68 @@
+import { afterAll, expect, test } from "bun:test";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkHubTelemetry } from "./check-hub-telemetry.ts";
+
+const root = join(import.meta.dir, "..");
+const temporary: string[] = [];
+afterAll(() => {
+  for (const path of temporary) rmSync(path, { recursive: true, force: true });
+});
+
+/** A root holding a copy of the hub's registries and one source file. */
+function copy(source = 'emit({ name: "hub.webhook.admitted" });\n'): string {
+  const dir = mkdtempSync(join(tmpdir(), "jig-hub-telemetry-"));
+  temporary.push(dir);
+  mkdirSync(join(dir, "plugin/hub"), { recursive: true });
+  cpSync(
+    join(root, "plugin/hub/telemetry"),
+    join(dir, "plugin/hub/telemetry"),
+    {
+      recursive: true,
+    },
+  );
+  writeFileSync(join(dir, "plugin/hub/emit.ts"), source);
+  return dir;
+}
+
+const registry = (dir: string, name: string) =>
+  join(dir, "plugin/hub/telemetry", name);
+
+test("the hub's registries pass", () => {
+  expect(checkHubTelemetry(root)).toBe(0);
+  expect(checkHubTelemetry(copy())).toBe(0);
+});
+
+test("a metric with no source fails", () => {
+  const dir = copy();
+  const path = registry(dir, "metrics-registry.yaml");
+  writeFileSync(
+    path,
+    `${readFileSync(path, "utf8")}  - id: hub_dark\n    description: wired to nothing\n    source: TODO\n`,
+  );
+  expect(checkHubTelemetry(dir)).toBe(1);
+});
+
+test("an event the source emits that the schema does not declare fails", () => {
+  expect(
+    checkHubTelemetry(copy('emit({ name: "hub.undeclared.event" });\n')),
+  ).toBe(1);
+});
+
+test("a job the hub runs that the cadence registry does not declare fails, and a registry that does not read cannot be checked", () => {
+  const dir = copy();
+  const path = registry(dir, "scheduled-jobs.yaml");
+  const text = readFileSync(path, "utf8");
+  writeFileSync(path, text.replace(/ {2}- id: backup\n(?: {4}.*\n)+/, ""));
+  expect(checkHubTelemetry(dir)).toBe(1);
+  writeFileSync(path, "jobs: []\n");
+  expect(checkHubTelemetry(dir)).toBe(2);
+});

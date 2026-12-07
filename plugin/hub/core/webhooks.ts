@@ -49,6 +49,7 @@ import type { Field } from "./observability.ts";
 import { DIRECTORY_PARTITION } from "./partitions.ts";
 import type { HubPorts } from "./ports.ts";
 import { codedResponse } from "./routes.ts";
+import { METRIC } from "./signals.ts";
 import type { HubRequest, HubResponse, RequestHandler } from "./serving.ts";
 import type { UnitContext } from "./unit.ts";
 import {
@@ -161,7 +162,7 @@ function count(
     fields,
   });
   ports.observability.metric(context, {
-    name: "hub_webhook_deliveries",
+    name: METRIC.webhookDeliveries,
     value: 1,
     at,
     labels: { source, outcome },
@@ -202,7 +203,7 @@ function unavailable(
     fields: { source, outcome: "unavailable", reason: failure.reason },
   });
   ports.observability.metric(context, {
-    name: "hub_webhook_deliveries",
+    name: METRIC.webhookDeliveries,
     value: 1,
     at,
     labels: { source, outcome: "unavailable" },
@@ -408,7 +409,7 @@ async function admitGithub(
   const { admission, reread, heldBodyBytes } = admitted.value;
   if (heldBodyBytes !== null)
     ports.observability.metric(context, {
-      name: "hub_webhook_held_body_bytes",
+      name: METRIC.webhookHeldBodyBytes,
       value: heldBodyBytes,
       at: ports.clock.now(),
       labels: { source: "github", partition },
@@ -549,12 +550,29 @@ function intakeHandler(
   intake: WebhookIntake,
   source: WebhookSource,
 ): RequestHandler {
+  const tally = (context: UnitContext, name: string, value = 1) =>
+    ports.observability.metric(context, {
+      name,
+      value,
+      at: ports.clock.now(),
+      labels: { source },
+    });
   return async (context, request) => {
+    tally(context, METRIC.webhookReceived);
     const checked = await verify(ports, intake, source, context, request);
-    if ("answer" in checked) return checked.answer;
-    return source === "github"
-      ? admitGithub(ports, intake, context, request, checked.verified)
-      : admitLinear(ports, intake, context, request, checked.verified);
+    if (!("answer" in checked)) tally(context, METRIC.webhookVerified);
+    const answer =
+      "answer" in checked
+        ? checked.answer
+        : await (source === "github"
+            ? admitGithub(ports, intake, context, request, checked.verified)
+            : admitLinear(ports, intake, context, request, checked.verified));
+    tally(
+      context,
+      METRIC.webhookAckMs,
+      Math.max(0, ports.clock.now() - request.receivedAt),
+    );
+    return answer;
   };
 }
 

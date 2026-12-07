@@ -1,0 +1,144 @@
+# The hub's metric registry (M11 no-dark-instruments): every metric the hub
+# emits, named as it is emitted, with the emission point that wires it
+# (`source`). `bun run gates` fails a metric whose source is missing or a
+# placeholder (scripts/check-hub-telemetry.ts), and the emission-coverage
+# test (plugin/hub/__tests__/telemetry-coverage.test.ts) runs the hub and
+# fails on a metric declared here that no run emitted. The names are the
+# ones `plugin/hub/core/signals.ts` holds; `health` reads its thresholds
+# from them (plugin/hub/core/health-thresholds.ts).
+version: 1
+
+metrics:
+  # --- webhook intake, per source ---
+  - id: hub_webhook_received
+    description: deliveries that reached the webhook listener, per source
+    source: plugin/hub/core/webhooks.ts
+    owner: hub
+  - id: hub_webhook_verified
+    description: deliveries whose signature verified, per source
+    source: plugin/hub/core/webhooks.ts
+    owner: hub
+  - id: hub_webhook_deliveries
+    description: what became of each delivery (admitted, filtered, refused, rate-limited, unavailable), per source
+    source: plugin/hub/core/webhooks.ts
+    owner: hub
+  - id: hub_webhook_ack_ms
+    description: a delivery's time from arrival to its acknowledgement; 99th percentile over 10 minutes is a threshold
+    source: plugin/hub/core/webhooks.ts
+    owner: hub
+  - id: hub_webhook_apply_lag_ms
+    description: a delivery's time from admission to its copy applied; 95th percentile over 10 minutes is a threshold
+    source: plugin/hub/core/apply-deliveries.ts
+    owner: hub
+  - id: hub_webhook_coalesced
+    description: deliveries per target one apply page reached, the per-target coalescing that saves reads
+    source: plugin/hub/core/apply-deliveries.ts
+    owner: hub
+  - id: hub_webhook_held_body_bytes
+    description: a partition's pending delivery bodies, in bytes, against its budget
+    source: plugin/hub/core/webhooks.ts
+    owner: hub
+  - id: hub_webhook_redriven
+    description: deliveries the redrive asked GitHub to send again
+    source: plugin/hub/core/redrive.ts
+    owner: hub
+  - id: hub_webhook_redrive_pending
+    description: failed deliveries the redrive still has to ask for
+    source: plugin/hub/core/redrive.ts
+    owner: hub
+
+  # --- the reconciliation sweep and the active targets' re-validation ---
+  - id: hub_world_checks
+    description: targets a pass read, per pass (sweep, revalidate, marked), labelled changed or unchanged; changed over a sweep's targets is the drift share threshold
+    source: plugin/hub/core/world-refresh.ts
+    owner: hub
+  - id: hub_world_drift
+    description: facts a read found changed that no delivery brought, per partition
+    source: plugin/hub/core/world-refresh.ts
+    owner: hub
+  - id: hub_world_walk_ms
+    description: how long one walk of the sweep or the re-validation took
+    source: plugin/hub/core/world-sweep.ts
+    owner: hub
+
+  # --- reads ---
+  - id: hub_read_targets
+    description: targets of a host's read, per host, served from the copy, through, or as a stale copy; the read-through share over an hour is a threshold
+    source: plugin/hub/core/world-host-read.ts
+    owner: hub
+
+  # --- the change feed ---
+  - id: hub_changes_held
+    description: changes calls held now, per kind of credential
+    source: plugin/hub/core/changes.ts
+    owner: hub
+  - id: hub_changes_wakeups
+    description: held calls woken by a bump
+    source: plugin/hub/core/changes.ts
+    owner: hub
+  - id: hub_changes_wake_ms
+    description: a woken call's time from the bump to its answer, the intentional hold left out; 95th percentile over 10 minutes is a threshold
+    source: plugin/hub/core/changes.ts
+    owner: hub
+  - id: hub_changes_cursor_expired
+    description: calls whose cursor could not continue and were resynchronized
+    source: plugin/hub/core/changes.ts
+    owner: hub
+  - id: hub_changes_polls_saved
+    description: polls a host's drive passes did not make while the change feed held their wait, as the host reports them, per host, repository and day
+    source: plugin/hub/core/host-routes.ts
+    owner: hub
+  - id: hub_change_to_host_ms
+    description: from a bump in the change log to the first answer that names it to a host; 95th percentile over an hour is a threshold
+    source: plugin/hub/core/changes.ts
+    owner: hub
+
+  # --- the host protocol and the hosts ---
+  - id: hub_host_call_ms
+    description: a host call's time from arrival to answer, per call; ordinary calls' 95th percentile over 10 minutes is a threshold
+    source: plugin/hub/core/host-observed.ts
+    owner: hub
+  - id: hub_host_call_failures
+    description: host calls refused or failed, per call and code
+    source: plugin/hub/core/host-observed.ts
+    owner: hub
+  - id: hub_host_report_age_ms
+    description: each enrolled host's newest report's age, against its cadence
+    source: plugin/hub/process/observe.ts
+    owner: hub
+
+  # --- defects ---
+  - id: hub_defects
+    description: defects caught, per kind of unit boundary (webhook, host, job)
+    source: plugin/hub/core/unit.ts
+    owner: hub
+
+  # --- scheduled jobs ---
+  - id: hub_job_runs
+    description: runs of each scheduled job, by result code
+    source: plugin/hub/process/job-runs.ts
+    owner: hub
+  - id: hub_job_run_ms
+    description: how long each run of a scheduled job took
+    source: plugin/hub/process/job-runs.ts
+    owner: hub
+
+  # --- what it spends ---
+  - id: hub_quota_spent
+    description: quota spent over the trailing day per credential, repository and operation, from the outbound cost ledger
+    source: plugin/hub/process/observe.ts
+    owner: hub
+  - id: hub_budget_remaining_share
+    description: each budget window's remaining share; under 20% degraded, under 5% red
+    source: plugin/hub/process/observe.ts
+    owner: hub
+
+  # --- the optional sinks ---
+  - id: hub_sink_exports
+    description: exports to the collector and heartbeats to the monitor, by result
+    source: plugin/hub/process/sinks.ts
+    owner: hub
+  - id: hub_telemetry_dropped
+    description: records the collector's buffer dropped, oldest first, when it was full
+    source: plugin/hub/process/sinks.ts
+    owner: hub

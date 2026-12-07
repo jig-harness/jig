@@ -11,8 +11,8 @@ The design is
 This page is for the person who runs a hub on their own machine, with the
 process adapter: `jig hub serve` on Bun, its database a SQLite file. It
 covers setting it up, enrolling hosts, receiving webhooks from GitHub and
-Linear, upgrading it, backing it up, rotating its secrets and recovering it
-after a compromise.
+Linear, observing it, upgrading it, backing it up, rotating its secrets and
+recovering it after a compromise.
 
 ## What runs
 
@@ -410,7 +410,8 @@ so it must never reach the hub's settings or its database.
    running hub's webhook listener, which must acknowledge it.
    Linear's subscription is not checked, since the
    hub holds no Linear credential to read it with; the check says so as a
-   warning.
+   warning. It also reads what the running hub observed
+   ([Observing it](#observing-it)).
 
 `jig hub serve --settings <file>` runs the hub in the foreground, for a
 first try; it stops on Ctrl-C.
@@ -623,6 +624,161 @@ ingress:
 `tailscale funnel --bg --set-path /webhooks/ http://127.0.0.1:7462/webhooks/`
 (`--bg` keeps it published after the command ends and across restarts),
 and nothing at `/`.
+
+## Observing it
+
+The hub says when it is falling behind, losing deliveries or overspending,
+so the hosts that read it never read stale facts without anyone knowing.
+What a person reads needs nothing else running: `health`, the hub's logs,
+the metrics `health` serves, and `jig doctor hub`. An OpenTelemetry
+collector and an external heartbeat monitor are optional settings.
+
+### Health
+
+[`health`](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#hub-health) answers how the hub is doing, as JSON:
+
+- `class`: `green`, `degraded`, `stale` or `red`, the worst of the parts
+  below that count;
+- `jobs`: each scheduled job's class (green, degraded, red, stale or
+  running), as the [heartbeat classifier](https://github.com/jig-harness/jig/blob/main/modules/M11-process-observability/reference/heartbeat/README.md)
+  puts it, from the runs since the hub started and the cadence
+  [`telemetry/scheduled-jobs.yaml`](telemetry/scheduled-jobs.yaml)
+  declares; a job with no result inside its cadence and grace is stale,
+  never green;
+- `feeds`: each webhook source's newest delivery and each enrolled host's
+  newest report, a host older than its cadence (5 minutes, the
+  dispatcher's tick, and 5 more as grace) being stale; a host's age is
+  shown but not counted in the hub's class, since a host that sleeps says
+  nothing of the hub;
+- `thresholds`: each row below, with what it measured;
+- `sinks`: the collector's and the monitor's last attempt, success and
+  failure code;
+- `changes`: the change feed's calls held now, and its wake-ups and
+  expired cursors over the last hour.
+
+Three places serve it:
+
+- `POST /v1/health` on the host protocol, with a host's own or its watch
+  credential, as every host call is;
+- `GET /health` on the feed listener, for the dashboard and a person:
+  `curl --unix-socket ~/.jig/hub-feed/feed.sock http://hub/health`;
+- `health.json` in the database directory, written every 30 seconds and
+  after each sink's attempt, and kept when the hub stops, which
+  `jig doctor hub` reads.
+
+| Signal | Degraded when | Red when |
+| --- | --- | --- |
+| Apply lag, admission to applied, 95th percentile over 10 minutes | over 60 seconds | over 5 minutes |
+| Webhook acknowledgement, 99th percentile over 10 minutes | over 2 seconds | over 8 seconds |
+| Host-protocol latency, `changes` left out, 95th percentile over 10 minutes | over 500 milliseconds | over 2 seconds |
+| Change-feed wake latency, the hold left out, 95th percentile over 10 minutes | over 500 milliseconds | over 2 seconds |
+| Change-to-host latency, a bump to the first answer naming it, 95th percentile over 1 hour | over 2 minutes | over 10 minutes |
+| Share of `read` targets answered by a read-through, over 1 hour | over 20% | over 50% |
+| Drift, the share of a sweep's targets found changed, over 1 hour | over 2% | over 10% |
+| A budget window's remaining share | under 20% | under 5% |
+| The hub's GitHub requests for a repository over the trailing day, against `observability.spend_baseline` | over 1.2 times | over 2 times |
+| The sweep (hourly) or the re-validation (every 10 minutes) | late by half its cadence | late by a whole cadence |
+
+A row with nothing in its window to judge is green, and the spend row is
+judged only for a repository the baseline names.
+
+### Logs
+
+The hub writes one JSON line per event, metric sample, span and defect to
+standard error, and the resident job's scheduler keeps it: the systemd
+journal on Linux (`journalctl --user -u jig-hub.service`), and
+`~/.jig/hub/job/scheduler-error.log` under launchd on macOS. A line
+carries codes, ids, counts, durations, target names and versions; a body,
+a header, a token, a URL's credentials or comment text never reaches it.
+A failure's line carries its code and its reason, a sentence the hub
+writes, with any secret in it replaced; a defect's carries its message and
+stack the same way.
+
+Keep the logs 14 days:
+
+- **Linux**: set `MaxRetentionSec=14day` in `/etc/systemd/journald.conf`
+  (or a file in `/etc/systemd/journald.conf.d/`), with
+  `Storage=persistent`, then `sudo systemctl restart systemd-journald`.
+- **macOS**: rotate the log daily and keep 14, with a line in
+  `/etc/newsyslog.d/jig-hub.conf` (the hub user's own path):
+
+  ```text
+  /Users/jig-hub/.jig/hub/job/scheduler-error.log  jig-hub:staff  600  14  *  $D0  N
+  ```
+
+### Metrics
+
+The metrics are declared in
+[`telemetry/metrics-registry.yaml`](telemetry/metrics-registry.yaml), each
+with the code that emits it, and the events in
+[`telemetry/event-schema.yaml`](telemetry/event-schema.yaml): webhook
+intake per source (received, verified, each outcome, the acknowledgement's
+latency, apply lag, deliveries coalesced per target, redriven), the sweep
+and the re-validation (targets checked, the share unchanged, drift, each
+walk's duration), reads per host from the copy or through, the change
+feed (calls held, wake-ups, wake latency, expired cursors, the polls each
+host's drive passes did not make), change-to-host latency, the host
+protocol's latency and coded failures per call, defects per kind of
+boundary, each job's runs, quota spent per credential, repository and
+operation from the outbound cost ledger, each budget's remaining share,
+and each enrolled host's report age. Each sample is a log line, and
+`health` keeps the last hour of them.
+
+### A collector and a monitor
+
+Both are off unless the settings name them:
+
+```yaml
+observability:
+  collector:
+    endpoint: https://otel.example.com   # /v1/logs and /v1/metrics are added
+    headers: { authorization: "Bearer …" }
+  monitor:
+    url: https://heartbeat.example.com/ping/abc
+  spend_baseline:                        # one host's GitHub requests a day
+    owner/name: 2400
+```
+
+- **The collector** receives the hub's logs and metrics as
+  [OTLP](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#opentelemetry-and-otlp)
+  over HTTP with JSON bodies, every 30 seconds and at once when the hub
+  starts and after each sweep (a test record when nothing is waiting). It
+  receives the same lines as the log, without a failure's reason or a
+  defect's message.
+- **The monitor** receives a `GET` to its address when the hub starts and
+  after each sweep, so it hears from the hub about once an hour; set it to
+  alarm after about two hours of silence, which notices a hub that stopped
+  entirely.
+- Each address is `https:` to a public host, or `http:` on the loopback
+  host for a collector on the same machine; the collector's carries no
+  credentials, which go in its `headers`. The settings file is the hub
+  user's alone, so a header or the monitor's address, which is often its
+  credential, sits there and nowhere else.
+- Each request is bounded (10 seconds), recorded in the hub's outbound
+  cost ledger under a hash of its address, and held after a refusal like
+  any other outbound call.
+
+A sink that is set is a claim that the hub's signals arrive there, so
+`health` is degraded while its last attempt failed, and `jig doctor hub`
+fails until one has succeeded.
+
+### What `jig doctor hub` checks
+
+Beside the checks of [Setting it up](#setting-it-up), it reads
+`health.json`:
+
+- `hub:health`: the hub's class and what is not green; a record the
+  running hub stopped refreshing fails;
+- `hub:collector` and `hub:monitor`: skipped when unset; when set, failed
+  until an export or a heartbeat has succeeded and while the last one
+  failed;
+- `hub:sweep`: the sweep's job class and how late its walk is;
+- `hub:subscriptions`: the change feed's calls held, wake-ups and expired
+  cursors, warned or failed with its wake latency;
+- `hub:delivery-applied`: the apply job's class and the apply lag.
+
+The sweep and delivery checks are skipped where no webhook source is
+served.
 
 ## Upgrading
 
