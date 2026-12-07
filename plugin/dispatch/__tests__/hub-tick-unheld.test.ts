@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "bun:test";
 import { isoFromMs } from "../../shared/time.ts";
-import { unheldReasons } from "../lib/hub-tick.ts";
+import { unheldBook, unheldReasons } from "../lib/hub-tick.ts";
 
 const REPOSITORY = "example-org/example-repo";
 const at = 1_800_000_000_000;
@@ -114,5 +114,67 @@ describe("the reasons a hub read leaves a target unheld", () => {
       "pull:2":
         "the hub holds no copy of it; its refresh failed (server-fault)",
     });
+  });
+});
+
+describe("the reasons kept for a tick's concurrent reads", () => {
+  const stale = `its copy was confirmed at ${isoFromMs(at - 1)}, outside the bound`;
+  const late = `${stale}; its refresh did not finish inside the call, so the hub reads it in the background`;
+  const lateAnswer = {
+    targets: [copy("pull:5", at - 1)],
+    failures: [{ index: 0, code: "unreachable", cause: "refresh-late" }],
+  };
+  const freshAnswer = { targets: [copy("pull:5", at)] };
+
+  /** An open-pull read and a merges read of PR #5 in flight together, finishing in `order`, each remembered as it answers. */
+  async function concurrently(
+    order: readonly ("open" | "merges")[],
+    answers: { open: unknown; merges: unknown },
+  ) {
+    const book = unheldBook();
+    const gates = {
+      open: Promise.withResolvers<void>(),
+      merges: Promise.withResolvers<void>(),
+    };
+    const reads = (["open", "merges"] as const).map(async (part) => {
+      await gates[part].promise;
+      book.remember(
+        REPOSITORY,
+        [pull(5)],
+        answers[part],
+        at,
+        part === "merges" ? "merges" : undefined,
+      );
+    });
+    for (const part of order) {
+      gates[part].resolve();
+      await Promise.resolve();
+    }
+    await Promise.all(reads);
+    return {
+      open: book.get(REPOSITORY, "pull:5"),
+      merges: book.get(REPOSITORY, "pull:5", "merges"),
+    };
+  }
+
+  for (const order of [
+    ["open", "merges"],
+    ["merges", "open"],
+  ] as const)
+    it(`keeps each part's reasons its own when the ${order[0]} read finishes first`, async () => {
+      expect(
+        await concurrently(order, { open: lateAnswer, merges: freshAnswer }),
+      ).toEqual({ open: late, merges: undefined });
+      expect(
+        await concurrently(order, { open: freshAnswer, merges: lateAnswer }),
+      ).toEqual({ open: undefined, merges: late });
+    });
+
+  it("keeps a failed merges read's reason out of the open pull requests' reasons", () => {
+    const book = unheldBook();
+    book.remember(REPOSITORY, [pull(5)], lateAnswer, at, undefined);
+    book.failed(REPOSITORY, [pull(5)], "the hub timed out", "merges");
+    expect(book.get(REPOSITORY, "pull:5")).toBe(late);
+    expect(book.get(REPOSITORY, "pull:5", "merges")).toBe("the hub timed out");
   });
 });
