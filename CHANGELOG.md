@@ -404,6 +404,23 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.377.0] - 2026-12-07
+
+### Added
+
+- Categories and flags in a label taxonomy can use `requires_one_of` to
+  require at least one of several allowed labels. Any `requires` entries
+  still apply. Upgrade filing hosts before adding the new key.
+
+### Fixed
+
+- SQLite's extended contention codes (`SQLITE_BUSY_RECOVERY` while another
+  process recovers the database, among others) are retried as contention by
+  forge pacing, budget admission and owner resolution, where only the base
+  `SQLITE_BUSY` was: a concurrent open no longer skips a governed send's
+  spacing, and a store's nonblocking write no longer throws out of the
+  caller that is there to retry it.
+
 ## [0.376.0] - 2026-12-07
 
 ### Security
@@ -13466,7 +13483,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.376.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.377.0...HEAD
+[0.377.0]: https://github.com/jig-harness/jig/compare/v0.376.0...v0.377.0
 [0.376.0]: https://github.com/jig-harness/jig/compare/v0.375.0...v0.376.0
 [0.375.0]: https://github.com/jig-harness/jig/compare/v0.374.1...v0.375.0
 [0.374.1]: https://github.com/jig-harness/jig/compare/v0.374.0...v0.374.1
