@@ -1,5 +1,13 @@
 import { attempt, ok } from "../../shared/outcome.ts";
 import {
+  hasFields,
+  isNumber,
+  isString,
+  listOf,
+  NEED_FIELDS,
+  nullOr,
+} from "../../dispatch/lib/line-fields.ts";
+import {
   and,
   eq,
   inArray,
@@ -59,41 +67,48 @@ function lineBody(text: string | null | undefined) {
   return parsed.ok ? asObject(parsed.value) : null;
 }
 
-function arrayOf(value: unknown, matches: (entry: unknown) => boolean) {
-  return Array.isArray(value) && value.every(matches);
-}
+const strings = (value: unknown) =>
+  Array.isArray(value) && value.every(isString);
 
-const string = (value: unknown) => typeof value === "string";
-const object = (value: unknown) => asObject(value) !== null;
+// A reported line is another machine's, so the hub also requires the
+// contract's fields the host's own reader leaves unread.
+const isNeedList = listOf({
+  ...NEED_FIELDS,
+  stage: isString,
+  pr: nullOr(isNumber),
+  item: nullOr(isString),
+  url: nullOr(isString),
+  title: nullOr(isString),
+  notified: nullOr((value) =>
+    hasFields(value, {
+      at: nullOr(isString),
+      outcome: isString,
+      workspace: nullOr(isString),
+      detail: (v) => v === undefined || isString(v),
+    }),
+  ),
+  workspaces: strings,
+});
 
-function isNeed(value: unknown) {
-  const need = asObject(value);
-  return (
-    need !== null &&
-    string(need.cause) &&
-    string(need.stage) &&
-    string(need.repo) &&
-    string(need.target) &&
-    string(need.since) &&
-    string(need.reason) &&
-    arrayOf(need.decisions, object) &&
-    arrayOf(need.workspaces, string)
-  );
-}
+const isFailedReadList = listOf({
+  record: isString,
+  source: isString,
+  detail: isString,
+});
 
 function lineSnapshot(text: string) {
   const line = lineBody(text);
   const repo = asObject(line?.repo);
   if (
     line === null ||
-    !string(line.runId) ||
-    !arrayOf(line.needs, isNeed) ||
+    !isString(line.runId) ||
+    !isNeedList(line.needs) ||
     repo === null ||
-    !(string(repo.slug) || (repo.slug === null && string(repo.lastSlug))) ||
-    !string(repo.path) ||
-    !arrayOf(repo.stages, string) ||
-    !arrayOf(repo.failedReads, object) ||
-    !arrayOf(repo.notes, string)
+    !(isString(repo.slug) || (repo.slug === null && isString(repo.lastSlug))) ||
+    !isString(repo.path) ||
+    !strings(repo.stages) ||
+    !isFailedReadList(repo.failedReads) ||
+    !strings(repo.notes)
   )
     return null;
   return line;
@@ -292,6 +307,30 @@ export function reportOperations() {
           (kind === "line" || kind === LINE_PART_KIND) &&
           key === LATEST_LINE_KEY,
       );
+      // A manifest left out above never becomes a head, so no prune reaches
+      // the parts its generation staged.
+      const oversized = stored
+        .filter(
+          (row) =>
+            row.kind === LINE_PART_KIND &&
+            row.key === LATEST_LINE_KEY &&
+            !writable.includes(row),
+        )
+        .map((head) => ({
+          head,
+          discard: db
+            .delete(hubReports)
+            .where(
+              and(
+                eq(hubReports.partition, partition),
+                eq(hubReports.incarnation, incarnation),
+                eq(hubReports.repository, head.repository),
+                eq(hubReports.kind, LINE_PART_KIND),
+                eq(hubReports.generation, head.generation),
+              ),
+            )
+            .prepare(),
+        }));
       const prune = lineHeads.map((head) =>
         db
           .delete(hubReports)
@@ -360,6 +399,7 @@ export function reportOperations() {
             earlier,
             clearOrdinary,
           ]),
+          ...oversized.map(({ discard }) => discard),
           checkpoint,
         ],
         run: () => {
@@ -397,8 +437,19 @@ export function reportOperations() {
           // Preserve the revision of the old line while removing its body so
           // it cannot reappear when an older part of the newer line expires.
           for (const { clearOrdinary } of fresh) clearOrdinary.run();
+          const skipped = oversized
+            .filter(({ head }) => head.revision > after)
+            .map(({ head, discard }) => {
+              discard.run();
+              const { repository, generation, revision } = head;
+              return { repository, generation, parts: revision - generation };
+            });
           checkpoint.run();
-          return { stale: false, acknowledgement } as const;
+          return {
+            stale: false,
+            acknowledgement,
+            ...(skipped.length > 0 ? { skipped } : {}),
+          } as const;
         },
       });
     }),

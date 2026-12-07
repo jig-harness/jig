@@ -398,20 +398,40 @@ test("reports a line whose needs exceed one page and switches the hub copy on it
       value: { stale: true, reason: "incomplete-line" },
     });
 
-    const malformed = await storeParts(
-      JSON.stringify({ ...previous.value, needs: [null] }),
-    );
-    expect(malformed).toEqual({
-      ok: true,
-      value: { stale: true, reason: "incomplete-line" },
-    });
+    const [need] = needs;
+    const stored = previous.value.repo as Record<string, unknown>;
+    for (const broken of [
+      { needs: [null] },
+      { needs: [{ ...need, decisions: [{}] }] },
+      { needs: [{ ...need, pr: undefined }] },
+      { needs: [{ ...need, notified: {} }] },
+      { repo: { ...stored, failedReads: [{}] } },
+    ])
+      expect(
+        await storeParts(
+          JSON.stringify({ ...previous.value, needs: [], ...broken }),
+        ),
+      ).toEqual({
+        ok: true,
+        value: { stale: true, reason: "incomplete-line" },
+      });
+    // The parts an older sender staged go with its oversized manifest.
+    const staged = copy.partCount();
     expect(await storeParts(valid, valid, LINE_PART_LIMIT + 1)).toEqual({
       ok: true,
       value: {
         stale: false,
         acknowledgement: acknowledgement + LINE_PART_LIMIT + 2,
+        skipped: [
+          {
+            repository: REPO,
+            generation: acknowledgement + 1,
+            parts: LINE_PART_LIMIT + 1,
+          },
+        ],
       },
     });
+    expect(copy.partCount()).toBe(staged);
     expect(await copy.read()).toMatchObject({
       ok: true,
       value: { runId: "large", needs },
