@@ -431,11 +431,43 @@ console.log(JSON.stringify(out));`,
         until: new Date(Date.now() + 600_000).toISOString(),
       });
       settleFailures(receipt, context, true);
+      expect(context.tickSettledExit).toBeUndefined();
+      finalizeTickFailure(receipt, context);
       expect(
         readFailures(undefined, root).filter((r) => r.kind === "tick"),
       ).toEqual([]);
       expect(receipt.exitStatus).toBe(1);
     }
+  });
+
+  it("counts a dashboard failure after a quota wait without clearing the streak", () => {
+    const { root } = world(["/a"]);
+    const failure = {
+      class: "rate-limited",
+      until: new Date(Date.now() + 600_000).toISOString(),
+    };
+    const first = allRefusedTick(root, { class: "unreachable" });
+    settleFailures(first.receipt, first.context, true);
+
+    const waiting = allRefusedTick(root, failure);
+    settleFailures(waiting.receipt, waiting.context, true);
+    finalizeTickFailure(waiting.receipt, waiting.context);
+    const count = () =>
+      readFailures(undefined, root).find((row) => row.kind === "tick")?.count;
+    expect(count()).toBe(1);
+
+    waiting.receipt.lineFailed = "disk full";
+    finalizeTickFailure(waiting.receipt, waiting.context);
+    finalizeTickFailure(waiting.receipt, waiting.context);
+    expect(count()).toBe(2);
+    expect(
+      readFailures(undefined, root).find((row) => row.kind === "tick")?.reason,
+    ).toContain("disk full");
+
+    const next = allRefusedTick(root, { class: "unreachable" });
+    settleFailures(next.receipt, next.context, true);
+    finalizeTickFailure(next.receipt, next.context);
+    expect(count()).toBe(3);
   });
 
   it("counts the all-refused exit once the rate limit's reset has passed", () => {
