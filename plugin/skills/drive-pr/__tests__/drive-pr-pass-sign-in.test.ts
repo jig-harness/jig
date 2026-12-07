@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { QUOTA_PARKED_EXIT } from "../scripts/drive";
 
@@ -258,6 +258,51 @@ describe("a pass refused its account's sign-in", () => {
     };
     expect(saved.quotaPark.window).toBe("unauthorized");
   });
+
+  it("parks an OpenCode pass refused its credential at startup, uncharged", async () => {
+    const { dir, stateDir } = writeFixture(CONFLICTING, scratchClean.dir);
+    const agent = join(dir, "opencode");
+    writeFileSync(
+      agent,
+      [
+        "#!/bin/sh",
+        `printf '%s\\n' '${JSON.stringify({
+          type: "error",
+          error: { type: "provider.auth" },
+        })}'`,
+        "exit 1",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    const proc = spawnDriveIn(
+      dir,
+      stateDir,
+      ["--no-head-sync", "--keep-draft", "--", agent, "999"],
+      scratchClean.dir,
+      {
+        env: {
+          JIG_PROVIDER_IDENTITY: "provider:example:0123456789ab",
+          DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "1",
+        },
+        stdout: "ignore",
+      },
+    );
+    const [stderr, exitCode] = await Promise.all([
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    expectSpawnExit({ exitCode, stdout: null, stderr }, QUOTA_PARKED_EXIT);
+    expect(stderr).toContain(
+      "the conflict-resolve pass was refused its account's sign-in.",
+    );
+    expect(stderr).toContain(
+      "The pass did no work, so it is not charged to the repair budget.",
+    );
+    const saved = readState(stateDir, "999") as {
+      quotaPark: { window: string };
+    };
+    expect(saved.quotaPark.window).toBe("unauthorized");
+  }, 60_000);
 
   it("parks a review pass's drive the same way", async () => {
     const { stderr, exitCode, stateDir } = await driveRefused({

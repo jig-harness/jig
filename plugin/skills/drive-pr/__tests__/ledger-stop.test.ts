@@ -39,6 +39,7 @@ import {
   lockRow,
   removeLock,
   putLease,
+  putLock,
   putTreeLease,
   writeState,
 } from "./state-rows.ts";
@@ -910,6 +911,45 @@ it("scoped doctor leaves an unrelated released driver record and ledger untouche
   await plantRecord(s, true);
   const before = s.forge.comments()[0]?.body;
   expectSpawnExit(await drives(s, ["--doctor", "--json", "--pr", "998"]), 0);
+  expect(driverRecordRow(s.leaf, "999")).not.toBeNull();
+  expect(s.forge.comments()[0]?.body).toBe(before);
+});
+
+it("takeover leaves an unrelated released driver record and ledger untouched", async () => {
+  const s = stage();
+  await plantRecord(s, true);
+  const before = s.forge.comments()[0]?.body;
+  putLock(s.leaf, "pr-drive-998", {
+    pid: await deadPid(),
+    diag: {
+      pr: "998",
+      worktree: join(s.forge.repo, "removed-tree"),
+      log: join(s.leaf, "drive-pr-998.log"),
+      started: s.started,
+    },
+  });
+  const entry = join(s.forge.dir, "takeover.ts");
+  writeFileSync(
+    entry,
+    `#!/usr/bin/env bun
+import { decideTakeover } from ${JSON.stringify(join(SCRIPTS, "lib", "driver", "takeover.ts"))};
+console.log((await decideTakeover("998", null)).verdict);
+`,
+    { mode: 0o755 },
+  );
+  const proc = Bun.spawn(scriptArgv(entry), {
+    cwd: s.forge.repo,
+    env: { ...s.forge.env, DRIVE_PR_STATE_DIR: s.leaf },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  expectSpawnExit({ stdout, stderr, exitCode }, 0);
+  expect(stdout.trim()).toBe("DEAD");
   expect(driverRecordRow(s.leaf, "999")).not.toBeNull();
   expect(s.forge.comments()[0]?.body).toBe(before);
 });

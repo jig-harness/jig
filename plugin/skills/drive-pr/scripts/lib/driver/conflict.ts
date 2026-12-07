@@ -188,6 +188,13 @@ async function conflictPassOutcome(
       resolve.providerWall,
       context,
       resolve.providerIdentity,
+      // The pass was charged above; when that spent the last conflict-repair
+      // attempt, a reopened window has nothing left to retry — parking lets a
+      // re-arm after the reset start a fresh budget, where sleeping would hold
+      // this drive's locks for hours to reach the same stop.
+      context.conflictRepairs < conflictRepairRounds()
+        ? undefined
+        : "no conflict-resolution pass remains to use the reopened window",
     );
   if (resolve.code === 0) return "continue";
   console.error(

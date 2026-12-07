@@ -18,6 +18,8 @@ import { serialUndecided } from "./serial-pickups.ts";
 import type { Contention } from "./contention.ts";
 import { passTimeoutSeconds } from "../../skills/drive-pr/scripts/lib/driver/settings.ts";
 import { hostCodexOptIn, lastAccount, slotTable } from "./accounts.ts";
+import { readRotationCursors } from "./account-cursor.ts";
+import { stateDb } from "./state.ts";
 import { driversOf, type HostDrivers } from "./host-drivers.ts";
 import {
   type ApplyState,
@@ -145,6 +147,7 @@ export function applyState(
     ),
     weights,
     last: lastAccount(records),
+    rotationCursors: readRotationCursors(stateDb()),
     passDeadlineSec: passTimeoutSeconds(),
     codexOptIn: hostCodexOptIn(),
     ...(drivers === undefined ? {} : { drivers }),

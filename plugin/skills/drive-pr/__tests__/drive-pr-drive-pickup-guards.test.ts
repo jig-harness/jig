@@ -29,6 +29,7 @@ import {
   writeFixture,
 } from "./drive-pr-harness.ts";
 import { runDriveIn, state } from "./drive-loop-harness.ts";
+import { putLock } from "./state-rows.ts";
 import {
   alive,
   deadPid,
@@ -255,14 +256,15 @@ describe("drive.ts --take-over admits and refuses by the holder", () => {
 
   it("reports an unanswered doctor read as a read failure to dispatch", async () => {
     const { dir, stateDir } = await merged();
-    const tree = trackedLinkedTree("takeover-doctor-deadline");
-    plantPrLock(stateDir, await deadPid(), tree);
-    const extraBinDir = join(dir, "slow-doctor-bin");
-    mkdirSync(extraBinDir);
+    const preload = join(dir, "slow-doctor.ts");
     writeFileSync(
-      join(extraBinDir, "git"),
-      '#!/bin/sh\nif [ "$1 $2" = "worktree list" ]; then exec tail -f /dev/null; fi\nexec "$FIXTURE_GIT" "$@"\n',
-      { mode: 0o755 },
+      preload,
+      `if (process.argv[1]?.endsWith("drives.ts") && process.argv.includes("--doctor")) {
+  for (let line = 1; line <= 4; line++) console.error("doctor diagnostic " + line);
+  setInterval(() => {}, 1000);
+  await new Promise(() => {});
+}
+`,
     );
     const run = await runDriveIn(
       dir,
@@ -270,14 +272,19 @@ describe("drive.ts --take-over admits and refuses by the holder", () => {
       ["--take-over", "--no-head-sync", "--", ...NOOP],
       undefined,
       {
-        extraBinDir,
         env: {
-          DRIVE_PR_HELPER_TIMEOUT: "1",
-          FIXTURE_GIT: Bun.which("git") ?? "git",
+          DRIVE_PR_HELPER_TIMEOUT: "2",
+          BUN_OPTIONS: `--preload=${preload}`,
         },
       },
     );
     expectSpawnExit({ ...run, stdout: null }, DRIVE_EXIT.INDETERMINATE);
+    expect(run.stderr).toContain("deadline exceeded");
+    expect(run.stderr).toContain("exit 124");
+    expect(run.stderr).toContain(
+      "doctor diagnostic 1 | doctor diagnostic 2 | doctor diagnostic 3",
+    );
+    expect(run.stderr).not.toContain("doctor diagnostic 4");
     const probe = readProbeStop(run.stderr);
     expect(probe).toMatchObject({
       state: "TAKEOVER_DOCTOR_READ_FAILED",
@@ -327,12 +334,40 @@ describe("drive.ts --take-over admits and refuses by the holder", () => {
     const row = (await doctorRows(stateDir)).find((r) => r.key === "999");
     expect(row?.doctor?.verdict).toBe("DEAD");
     expect(row?.doctor?.reason).toContain(`(${tree}) is missing`);
-    const r = await runDriveIn(dir, stateDir, [
-      "--take-over",
-      "--no-head-sync",
-      "--",
-      ...NOOP,
-    ]);
+    const unrelatedTree = trackedLinkedTree("takeover-unrelated");
+    const unrelatedPid = await deadPid();
+    for (let pr = 1000; pr < 1032; pr++) {
+      putLock(stateDir, `pr-drive-${pr}`, {
+        pid: unrelatedPid,
+        diag: {
+          pr: String(pr),
+          worktree: unrelatedTree,
+          log: join(stateDir, `drive-pr-${pr}.log`),
+          started: new Date().toISOString(),
+        },
+      });
+    }
+    const extraBinDir = join(dir, "slow-unrelated-probe");
+    mkdirSync(extraBinDir);
+    writeFileSync(
+      join(extraBinDir, "git"),
+      '#!/bin/sh\nif [ "$PWD" = "$UNRELATED_TREE" ] && [ "$1" = status ]; then exec tail -f /dev/null; fi\nexec "$FIXTURE_GIT" "$@"\n',
+      { mode: 0o755 },
+    );
+    const r = await runDriveIn(
+      dir,
+      stateDir,
+      ["--take-over", "--no-head-sync", "--", ...NOOP],
+      undefined,
+      {
+        extraBinDir,
+        env: {
+          DRIVE_PR_HELPER_TIMEOUT: "4",
+          FIXTURE_GIT: Bun.which("git") ?? "git",
+          UNRELATED_TREE: unrelatedTree,
+        },
+      },
+    );
     expectSpawnExit({ ...r, stdout: null }, 5);
     expect(r.stderr).toContain("is missing");
     expect(r.stderr).toContain("taking the drive over");
