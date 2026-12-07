@@ -2133,8 +2133,8 @@ report. In such a pass:
   closes unmerged. When a person must choose whether to wait for a pull
   request, name that option `Wait for #123 to merge` with the actual number
   so choosing it places the same conditional hold.
-- **A claim the repository's preflight command refused** (exit `3` with
-  `"why": "preflight"` and an `"updatedAt"` in the JSON) is not a failure
+- **A claim the repository's start rules refused with an `"updatedAt"`**
+  (exit `3`) is not a failure
   of the pass. Nothing was written: record it with the `--refused` command
   the prompt names, passing that `updatedAt` and the reason it printed. The
   dispatcher shows the item as held with that reason and does not launch it
@@ -2142,15 +2142,9 @@ report. In such a pass:
   prompt names a fixed served batch) adds `--key <the refused issue>` beside
   its `--refused`, the `"issue"` and `"updatedAt"` from that claim's JSON,
   repeated for each member refused: only those members are held, and the
-  rest of the batch is launched again without them. A preflight refusal
-  with no `updatedAt` (the item could not be read) and a `claim_from`
-  refusal record plain `failed`.
-  For a `claim_from` refusal whose item state was read, record the structured
-  refusal with the `jig dispatch result … failed --refused <updatedAt>
-  --reason "<reason>"` command in the session prompt. A closing report is
-  narrative only and never quiets a pickup. A refusal whose state could not
-  be read stays an ordinary failed pickup: it may already be eligible on the
-  next tick.
+  rest of the batch is launched again without them. A refusal with no
+  `updatedAt` (the item could not be read) records plain `failed`.
+  A closing report is narrative only and never quiets a pickup.
 - **Never pick on the person's behalf** to finish unattended: a question
   the pass cannot settle from the repository's rules is the person's.
 - **The pass has a deadline** (`dispatch.pickup_deadline`, 3 hours by
