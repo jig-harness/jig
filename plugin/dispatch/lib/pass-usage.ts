@@ -220,7 +220,10 @@ export function recordPassUsage(
 function rolesOf(value: unknown): Record<string, number> | null {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     return null;
-  const roles: Record<string, number> = {};
+  const roles: Record<string, number> = Object.create(null) as Record<
+    string,
+    number
+  >;
   for (const [role, tokens] of Object.entries(value)) {
     if (typeof tokens !== "number") return null;
     roles[role] = tokens;

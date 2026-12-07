@@ -281,8 +281,11 @@ export function settlePass(
   writing(path, "record a pass's cost", (db) => {
     const day = capDay(end.at, end.zone);
     const known = db
-      .query("SELECT started_at FROM provider_pass WHERE launch = ?")
-      .get(end.launch) as { started_at: number } | null;
+      .query("SELECT started_at, ended_at FROM provider_pass WHERE launch = ?")
+      .get(end.launch) as {
+      started_at: number;
+      ended_at: number | null;
+    } | null;
     if (known === null)
       db.query(
         `INSERT INTO provider_pass
@@ -299,6 +302,10 @@ export function settlePass(
         Math.max(0, Math.round(fallback.reservedMicros)),
         end.at,
       );
+    // Settlement is retried after a wrapper crash. Preserve the first
+    // authoritative result rather than replacing it with a later, less
+    // complete transcript read (or moving its spend to another day).
+    else if (known.ended_at !== null) return;
     db.query(
       `UPDATE provider_pass SET day = ?, cost = ?, source = ?, model = ?,
          input_tokens = ?, output_tokens = ?, ended_at = ?

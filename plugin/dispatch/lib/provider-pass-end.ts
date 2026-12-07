@@ -210,10 +210,13 @@ function costOf(
   const cost = passCost(priced, billing, models);
   if (
     record.vendor !== "opencode" ||
-    billing === "flat-rate" ||
     !providerPassIncomplete(record, ran, at.drivePassesCompleted)
   )
     return { read, cost, partial: false };
+
+  // A flat-rate plan has no unobserved monetary cost, but the tokens still
+  // describe only completed steps and must not be presented as complete.
+  if (billing === "flat-rate") return { read, cost, partial: true };
 
   // Unknown cost keeps the whole reservation beside the completed steps'
   // known cost, covering requests without a finished event.
