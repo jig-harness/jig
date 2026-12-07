@@ -112,8 +112,8 @@ groups:
         - "jig dispatch result > requires a nonempty no-PR reason and rejects contradictory or invalid handoffs"
         - "jig dispatch result > takes --refused only on a pickup's failed, with a time and a reason"
       plugin/dispatch/__tests__/redrive-conflict.test.ts:
-        - "a parked drive whose pull request conflicts with its base > goes back to a person, its park and its conflict, when the re-drive leaves it parked at the same pair"
-        - "a parked drive whose pull request conflicts with its base > is re-driven once for the pair of heads, carrying stale rather than parked while it is owed"
+        - "a parked drive whose pull request conflicts with its base > goes back to a person, its park and its conflict, when the re-drive leaves it parked at the same head, however its base moves"
+        - "a parked drive whose pull request conflicts with its base > is re-driven once for its head, carrying stale rather than parked while it is owed"
         - "a parked drive whose pull request conflicts with its base > needs a person once the re-drive stops 9 at the same pair, and is re-driven again when the base moves"
         - "a parked drive whose pull request conflicts with its base > stays parked while the forge reports it mergeable or is still computing"
         - "jig dispatch --apply re-drives a drive that stopped on a conflict > gives a converged re-drive that stops 9 one more attempt under the new key, then tells a person"

@@ -372,8 +372,9 @@ export function settleConflictStops(
 
 /**
  * A stop whose re-drive for the change it shows now is spent: a
- * person's. A park stays parked, so its notice still carries the decisions it
- * waits on beside the conflict; any other stop needs a person.
+ * person's. A park stays parked until its head moves, so its notice still
+ * carries the decisions it waits on beside the conflict; any other stop
+ * needs a person.
  */
 export function settledConflict(
   pr: DrivenPr,
@@ -381,7 +382,8 @@ export function settledConflict(
   reDriven = false,
 ): DrivenPr {
   const { stale, ...rest } = pr;
-  const until = "until its head or its base moves (see the drive's handoff)";
+  // A park on a conflict is re-driven once per head: its base moving is no new change.
+  const until = "until its head moves (see the drive's handoff)";
   // The ordinary allowance still settles this stop. Only the steward's
   // separately guarded flake proposal may inspect the original CI-repair
   // change; keeping it apart from `stale` prevents any ordinary re-drive

@@ -362,6 +362,46 @@ describe("jig dispatch reads a person's drive and hold labels", () => {
   }, 60_000);
 });
 
+describe("jig dispatch with a hold label on a merged pull request", () => {
+  const FOLLOWUP = config(
+    "  labels: { enabled: true }\n  followup_command: /followup",
+  );
+  const args = ["--apply", "--followup-since", "2026-10-01"];
+
+  it("holds its follow-up as a follow-up held, naming the merge, until a person releases the hold", async () => {
+    const w = fixture(FOLLOWUP, ["followup"]);
+    const mergedAt = new Date().toISOString();
+    // Held while open, merged with the label still on.
+    w.setPrs("merged", [
+      labeled(mergedPr(7, "feature/7", mergedAt), "jig:hold"),
+    ]);
+
+    const held = await tick(w, args);
+    expect(repo(held)?.actions.filter((a) => a.target === "PR #7")).toEqual([]);
+    const [entry] = repo(held)?.labels?.held ?? [];
+    expect(entry).toMatchObject({ target: "PR #7", stage: "followup" });
+    expect(entry?.reason).toStartWith(
+      "follow-up held: a person's hold label is still on this merged pull request and stands its follow-up down until a person releases the hold; without it the tick would followup: ",
+    );
+    expect(entry?.reason).toContain(`merged ${mergedAt}`);
+
+    // The person releases the hold: the follow-up is wanted again.
+    w.setPrs("merged", [mergedPr(7, "feature/7", mergedAt)]);
+    const released = await tick(w, args);
+    expect(repo(released)?.labels?.held ?? []).toEqual([]);
+    expect(repo(released)?.actions).toContainEqual(
+      expect.objectContaining({ target: "PR #7", stage: "followup" }),
+    );
+    expect(repo(released)?.launches).toContainEqual(
+      expect.objectContaining({
+        target: "PR #7",
+        action: "followup",
+        outcome: "refused",
+      }),
+    );
+  }, 60_000);
+});
+
 describe("jig dispatch with only_labeled", () => {
   it("never reads or launches an unlabeled pull request with a ledger, and still drives a labeled one", async () => {
     const w = fixture(ONLY);
