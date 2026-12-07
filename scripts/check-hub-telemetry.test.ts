@@ -250,6 +250,58 @@ test("a HubEvent-typed parameter forwards an event only when every caller in the
   ).toBe(1);
 });
 
+test("an event emitted through a statically computed event member is inventoried", () => {
+  expect(
+    checkHubTelemetry(
+      copy(
+        `port["event"](unit, { name: "hub.webhook.ping", at: 1, fields: {} });\n`,
+      ),
+    ),
+  ).toBe(0);
+  expect(
+    checkHubTelemetry(
+      copy(
+        `const event = { name: "hub.webhook.ping", at: 1, fields: {} };\nevent.name = "hub.undeclared";\nport["event"](unit, event);\n`,
+      ),
+    ),
+  ).toBe(1);
+});
+
+test("a computed member this check cannot resolve, called with an event value, fails", () => {
+  expect(
+    checkHubTelemetry(
+      copy(
+        `port[key](unit, { name: "hub.webhook.ping", at: 1, fields: {} });\n`,
+      ),
+    ),
+  ).toBe(1);
+});
+
+test("a forwarding body that can change or replace the event it was handed fails", () => {
+  const members = `metric: () => {}, span: () => {}, defect: () => {}`;
+  expect(
+    checkHubTelemetry(
+      copy(
+        `const sink = {\n  event: (context, event) => {\n    event.name = "hub.undeclared";\n    return port.event(context, event);\n  },\n  ${members},\n};\n`,
+      ),
+    ),
+  ).toBe(1);
+  expect(
+    checkHubTelemetry(
+      copy(
+        `const sink = {\n  event: (context, event) => {\n    log(event);\n    return port.event(context, event);\n  },\n  ${members},\n};\n`,
+      ),
+    ),
+  ).toBe(1);
+  expect(
+    checkHubTelemetry(
+      copy(
+        `function keep(unit: string, event: HubEvent) {\n  return event.name;\n}\nconst sink = {\n  event: (context, event) => {\n    keep(context.unit, event);\n    return port.event(context, event);\n  },\n  ${members},\n};\n`,
+      ),
+    ),
+  ).toBe(0);
+});
+
 test("a job the hub runs that the cadence registry does not declare fails, and a registry that does not read cannot be checked", () => {
   const dir = copy();
   const path = registry(dir, "scheduled-jobs.yaml");

@@ -10,24 +10,29 @@
 //      object literal carrying the event's own mandatory keys — `name`,
 //      `at`, `fields`; a telemetry record, which a `kind` key marks, is
 //      built downstream of the port, not constructed) and at every
-//      emission through the observability port. Properties resolve in
+//      emission through the observability port, whichever way its `event`
+//      member is spelled (`.event(...)` and a statically computed
+//      `["event"](...)` are the same member). Properties resolve in
 //      source order, so a later spread or computed key that may define
 //      `name` counts against an earlier one, and a computed key the parser
-//      cannot read statically is refused rather than skipped. An
-//      emission's event value must be an object literal written at the
-//      site, or forward through a channel the inventory can prove: the
-//      port's own `event` member, the telemetry message channel's payload,
-//      or a `HubEvent`-typed parameter of a function whose every call site
-//      in the file passes a value this rule accepts. A constant binding is
-//      not proof — it can be written or escaped after its initializer — so
-//      it is refused. A runtime family (`WEBHOOK_OUTCOME_EVENTS` for
-//      `hub.webhook.${outcome}`) exempts a template only where its
-//      expressions are bound to the closed set's type as declared in the
-//      module that defines it — imported from there, or written in that
-//      module itself — so a same-shaped template over an unrelated type of
-//      the same name is refused. An event that names itself any other way —
-//      an identifier, a call, an unbound template — cannot pass without a
-//      schema declaration;
+//      cannot read statically is refused rather than skipped. An emission's
+//      event value must be an object literal written at the site, or forward
+//      through a channel the inventory can prove unchanged: the port's own
+//      `event` member, the telemetry message channel's payload, or a
+//      `HubEvent`-typed parameter of a function whose every call site in the
+//      file passes a value this rule accepts. A forwarding body that can
+//      write, rebind, return or hand the event to a call this check cannot
+//      read does not preserve it, so it is refused; a computed member call
+//      this check cannot resolve, given an event-shaped value, is refused
+//      too. A constant binding is not proof — it can be written or escaped
+//      after its initializer — so it is refused. A runtime family
+//      (`WEBHOOK_OUTCOME_EVENTS` for `hub.webhook.${outcome}`) exempts a
+//      template only where its expressions are bound to the closed set's
+//      type as declared in the module that defines it — imported from there,
+//      or written in that module itself — so a same-shaped template over an
+//      unrelated type of the same name is refused. An event that names
+//      itself any other way — an identifier, a call, an unbound template —
+//      cannot pass without a schema declaration;
 //   3. the cadence registry reads as M11's heartbeat classifier reads one,
 //      and declares exactly the jobs the hub runs (JOB_NAMES).
 //
@@ -52,9 +57,16 @@ import { JOB_NAMES } from "../plugin/hub/process/jobs.ts";
 import { WEBHOOK_OUTCOME_EVENTS } from "../plugin/hub/core/webhooks.ts";
 import { type AstNode, isNode } from "./check-throws.ts";
 import {
+  type ForwardingContext,
+  type ForwardParameter,
+  MAX_FORWARD_DEPTH,
+  preservesParameter,
+} from "../lib/forwarding-proof.ts";
+import {
   annotationOf,
   finalName,
   isEventConstruction,
+  memberKey,
   nearestParameter,
   propertyKey,
   staticKeys,
@@ -329,7 +341,8 @@ function inventoryFile(
   for (const { node, ancestors } of treeNodes(parsed.program)) {
     if (node.type === "ObjectExpression")
       inventoryLiteral(node, ancestors, source, rel, imports, names, refusals);
-    else if (node.type === "CallExpression")
+    else if (node.type === "CallExpression") {
+      noteUnresolvedEmission(node, ancestors, source, rel, refusals);
       checkEmission(
         node,
         ancestors,
@@ -340,7 +353,48 @@ function inventoryFile(
         names,
         refusals,
       );
+    }
   }
+}
+
+/**
+ * A call through a computed member whose key this check cannot resolve,
+ * given an event-shaped argument, may be the port's `event` member under a
+ * spelling the inventory cannot read. Refuse it rather than let the event
+ * pass uninventoried: the member must be written `.event` or `["event"]`.
+ */
+function noteUnresolvedEmission(
+  node: AstNode,
+  ancestors: readonly AstNode[],
+  source: string,
+  rel: string,
+  refusals: string[],
+): void {
+  const callee = isNode(node.callee) ? node.callee : null;
+  if (callee === null || callee.type !== "MemberExpression") return;
+  if (!callee.computed || memberKey(callee) !== null) return;
+  const argument = (node.arguments as AstNode[])[1];
+  if (!isNode(argument)) return;
+  if (!eventShaped(unwrap(argument), ancestors, source)) return;
+  refusals.push(
+    `${rel}:${lineAt(source, node.start)} calls a computed member this ` +
+      `check cannot resolve with an event value; write the member as ` +
+      `\`.event\` or \`["event"]\` so the emission can be inventoried`,
+  );
+}
+
+/** Whether a value could be an emitted hub event: an event construction, or
+ * a parameter declared as the event type. */
+function eventShaped(
+  value: AstNode,
+  ancestors: readonly AstNode[],
+  source: string,
+): boolean {
+  if (value.type === "ObjectExpression" && isEventConstruction(value))
+    return true;
+  if (value.type !== "Identifier") return false;
+  const parameter = nearestParameter(String(value.name), ancestors, source);
+  return parameter?.annotation === `: ${EVENT_PARAMETER_TYPE}`;
 }
 
 /** Reads one object literal's name: an event construction's name the
@@ -506,17 +560,21 @@ const FORWARD_UNPROVEN =
   "the forwarding function local with every caller passing an inventoried " +
   "event";
 
-/** Whether a call expression reads as the observability port's `event`. */
+/** Why a forwarding body is refused: it can change or replace the event it
+ * was handed. */
+const FORWARD_MUTABLE =
+  "an event emission through a forwarding body that can change or replace " +
+  "the event it was handed; the body may only read the event's members, " +
+  "spread it, or pass it unchanged to the port or a local function that " +
+  "preserves it in turn";
+
+/** Whether a call expression reads as the observability port's `event`:
+ * the member's key resolves to `event`, whether written as `.event` or a
+ * statically computed `["event"]`. */
 function callsEvent(node: AstNode): boolean {
   const callee = isNode(node.callee) ? node.callee : null;
-  if (callee === null || callee.type !== "MemberExpression" || callee.computed)
-    return false;
-  const property = isNode(callee.property) ? callee.property : null;
-  return (
-    property !== null &&
-    property.type === "Identifier" &&
-    property.name === "event"
-  );
+  if (callee === null || callee.type !== "MemberExpression") return false;
+  return memberKey(callee) === "event";
 }
 
 /** The event argument a call passes, null when it passes none. */
@@ -555,23 +613,27 @@ function identifierArgument(emitted: AstNode, site: EmissionSite): void {
     refuseEmission(site, UNTRACEABLE);
     return;
   }
-  if (insidePortForward(site.ancestors)) return;
+  const proof: ForwardingContext = {
+    source: site.source,
+    program: site.program,
+    isEventCall: callsEvent,
+  };
+  if (insidePortForward(site.ancestors)) {
+    if (!preservesParameter(parameter, proof, 0))
+      refuseEmission(site, FORWARD_MUTABLE);
+    return;
+  }
   if (parameter.annotation !== `: ${EVENT_PARAMETER_TYPE}`) {
     refuseEmission(site, UNTRACEABLE);
+    return;
+  }
+  if (!preservesParameter(parameter, proof, 0)) {
+    refuseEmission(site, FORWARD_MUTABLE);
     return;
   }
   if (!forwardedCallsInventoried(parameter, site, 0))
     refuseEmission(site, FORWARD_UNPROVEN);
 }
-
-/** A parameter, and the function that declares it. */
-interface ForwardParameter {
-  readonly fn: AstNode;
-  readonly index: number;
-}
-
-/** How deep a chain of forwarding functions the inventory follows. */
-const MAX_FORWARD_DEPTH = 8;
 
 /**
  * Whether every call site of a forwarding function in this file passes an

@@ -66,6 +66,22 @@ export function propertyKey(property: AstNode): string | null {
 }
 
 /**
+ * The statically written member a member expression reads: an identifier's
+ * text for a non-computed member, a string literal or an expression-free
+ * template for a computed one, and null when the member is computed from a
+ * value the parser cannot read. `.event` and `["event"]` are the same
+ * member; `[name]` is none this check can name.
+ */
+export function memberKey(member: AstNode): string | null {
+  if (member.type !== "MemberExpression") return null;
+  const key = isNode(member.property) ? member.property : null;
+  if (key === null) return null;
+  if (!member.computed)
+    return key.type === "Identifier" ? String(key.name) : null;
+  return computedKeyText(key);
+}
+
+/**
  * The static text a `name:` value carries: a string literal of either
  * quote style, or a template literal. An expression of any other shape —
  * an identifier, a member access, a call — reads as null: no static
