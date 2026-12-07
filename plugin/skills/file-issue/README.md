@@ -119,7 +119,11 @@ A taxonomy is a closed vocabulary in families:
   recurring bug; the pattern must match the whole slug, so `[a-z]+`
   accepts `flaky` and refuses `Foo bar`), can warn above a number of labels or when none is
   present, and can require an umbrella label beside its own: a facet never
-  appears without the label it refines. A category marked `required: true`
+  appears without the label it refines. Categories and flags can also set
+  `requires_one_of: [bug, chore]` to allow either prerequisite. If both keys
+  are set, all labels in `requires` and at least one in `requires_one_of`
+  must be present. Upgrade filing hosts before adding the new key. A category
+  marked `required: true`
   needs at least one of its labels on every issue, except one carrying a flag
   or type its `not_required_on` lists, so that an area is never left off. An
   installed plugin refuses a taxonomy key it does not know, so mark a
@@ -139,9 +143,10 @@ names, closed non-empty types and statuses, every flag firing something
 with a scope and a rule for when it applies, every group with labels,
 every category with a prefix that no other prefix begins and with labels
 or an open pattern that compiles, no type, flag or group label inside a
-category's prefix, every `requires` naming a label of the file and none
-of a field-only category, every `requires_category` naming a category
-that is not field-only, every
+category's prefix, every `requires` and `requires_one_of` naming labels of
+the file outside field-only categories and a present `requires_one_of`
+naming at least one of them, every `requires_category` naming a
+category that is not field-only, every
 `color` six hex digits written as text (`cfd3d7`, no `#`: the colour the
 label shows in the tracker, recorded so it does not drift), and no unknown
 key (at the top level or in any entry) or repeated key.
@@ -169,12 +174,13 @@ bun <plugin>/skills/file-issue/scripts/validate-labels.ts --native-type Epic <la
 It rejects (exit `3`) an empty label or one with whitespace around its
 name, a label the taxonomy does not define, an open
 category's label whose slug does not match, no type or two, two labels of
-one group or none of a required group or category, a label whose `requires` is unmet
+one group or none of a required group or category, a label with an unmet prerequisite
 (a facet without its umbrella), and a flag without a label of a category
 it requires. Given the issue's own tracker type (`--native-type`, or the
 `nativeType` of the issue JSON it reads), an issue of a type
 `issue_tracker.labels.epic_types` lists is checked as if it carried the epic
-label, so a `requires` naming that label is met by it. It warns, without
+label, which can satisfy either prerequisite rule; a prerequisite naming
+the issue's type or size is met by that facet. It warns, without
 failing, above a category's `max` and when
 a recommended category is absent. A label of a field-only category is
 known, not rejected: it warns that the value is set on the tracker field

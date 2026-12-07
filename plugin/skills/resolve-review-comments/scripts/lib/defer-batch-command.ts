@@ -13,7 +13,6 @@ import {
   type TrackerConfig,
 } from "../../../do-item/scripts/lib/tracker/config.ts";
 import { readTaxonomy } from "../../../do-item/scripts/lib/tracker/facets/complete.ts";
-import type { Taxonomy } from "../../../file-issue/scripts/lib/taxonomy.ts";
 import { openTracker } from "../../../do-item/scripts/lib/tracker/index.ts";
 import { validateLabels } from "../../../file-issue/scripts/lib/validate.ts";
 import { entryFacets, identityLine, textLine } from "../file-deferred.ts";
@@ -141,20 +140,11 @@ function configured(a: Input, review: Review) {
 }
 
 /**
- * `labels` when each of them meets its own prerequisites: the check
- * `entryLabels` applies to an entry's own labels before it derives any
- * family's, refusing the filing when one leaves a prerequisite unmet.
+ * `labels` when each of them meets its own prerequisites, falling back to
+ * `entryLabels` when one does not: the check it applies to an entry's own
+ * labels refuses the filing when a prerequisite stays unmet, after the
+ * finding's areas have had their chance to supply a choice.
  */
-function checkedLabels(
-  labels: string[],
-  taxonomy: Taxonomy,
-  type: string,
-): string[] {
-  const settled = settledLabels(labels, taxonomy, type);
-  if ("why" in settled) throw new JigError("deferral", settled.why);
-  return settled.labels;
-}
-
 async function filingLabels(
   a: Input,
   config: Config,
@@ -189,8 +179,11 @@ async function filingLabels(
     ]),
   ];
   if (taxonomy === null) return labels;
-  if (lackedBy(labels, taxonomy, type).length === 0)
-    return checkedLabels(labels, taxonomy, type);
+  if (
+    lackedBy(labels, taxonomy, type).length === 0 &&
+    "labels" in settledLabels(labels, taxonomy, type)
+  )
+    return labels;
   const path = a["thread-url"]
     ? (await forge.threadPaths(a.pr)).get(a.source)
     : undefined;

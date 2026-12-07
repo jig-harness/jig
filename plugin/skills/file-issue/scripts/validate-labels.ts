@@ -410,11 +410,13 @@ export function placementMayChangeInvalidity(
     taxonomy.categories.some(
       (category) =>
         (initial.parsed.categories[category.id]?.length ?? 0) !== 0 &&
-        category.requires.includes(epic),
+        (category.requires.includes(epic) ||
+          category.requiresOneOf.includes(epic)),
     ) ||
     taxonomy.flags.some(
       (flag) =>
-        initial.parsed.flags.includes(flag.id) && flag.requires.includes(epic),
+        initial.parsed.flags.includes(flag.id) &&
+        (flag.requires.includes(epic) || flag.requiresOneOf.includes(epic)),
     )
   );
 }

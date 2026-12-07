@@ -18,9 +18,10 @@
 //      booleans, and a field-only category is never `recommended:`;
 //   6. group and category ids are unique and differ from types, statuses and
 //      flags;
-//   7. every `requires:` (on a flag or a category) names a type, group label,
+//   7. `requires:` and `requires_one_of:` (on flags or categories) name a type, group label,
 //      flag or closed category label of the file, never itself, nor a
-//      field-only category's label; every `requires_category:` names a
+//      field-only category's label; a `requires_one_of:`, when present, is
+//      non-empty; every `requires_category:` names a
 //      category that is not field-only;
 //   8. no UNKNOWN top-level keys, and no mapping repeats a key;
 //   9. an entry's `color:`, when present, is six hex digits as a text

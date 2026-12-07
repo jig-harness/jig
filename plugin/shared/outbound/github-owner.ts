@@ -61,7 +61,7 @@ import {
   isRateLimited,
 } from "./budget.ts";
 import { recordCall } from "./ledger.ts";
-import { errnoCode, swallow } from "../errors.ts";
+import { swallow } from "../errors.ts";
 import { isGithubLogin } from "../forge-logins.ts";
 import { isRecord } from "../guards.ts";
 import { failureOf, type OutboundFailure, outboundFailure } from "./failure.ts";
@@ -78,7 +78,11 @@ import {
   userOwner,
 } from "./github-credential.ts";
 import { scopedCredential } from "./github-scope.ts";
-import { inTransaction, openDatabase } from "../records/db.ts";
+import {
+  inTransaction,
+  openDatabase,
+  sqliteContention,
+} from "../records/db.ts";
 import { BUDGET_MIGRATIONS } from "./schema.ts";
 import { currentMs, isoFromMs } from "../time.ts";
 
@@ -755,7 +759,7 @@ function question(
 
 /** Rethrow `error` unless it is a store's contention. */
 function busyOrThrow(error: unknown): void {
-  if (errnoCode(error) !== "SQLITE_BUSY") throw error;
+  if (!sqliteContention(error)) throw error;
 }
 
 /** Run a nonblocking store write; `false` when the store's lock was held. */
