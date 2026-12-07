@@ -804,6 +804,30 @@ test("redeliveries the hub did not ask for count toward the cap of one it did as
   expect(github.posts()).toEqual(["/app/hook/deliveries/1/attempts"]);
 });
 
+test("an original read by an earlier run does not count the redeliveries made since", async () => {
+  harness = intakeHarness();
+  const guid = "11111111-2222-4333-8444-555555555555";
+  const older = "/app/hook/deliveries?per_page=100&cursor=older";
+  const at = harness.ports.clock.now() - 1000;
+  const original = entry(1, guid, "Timed out", at);
+  const pages: Parameters<typeof fakeGithub>[0] = {
+    [FIRST_PAGE]: { entries: [original], next: null },
+    [older]: { fails: "server-fault" },
+  };
+  const failures: Record<string, FailureClass> = { 1: "rate-limited" };
+  const github = fakeGithub(pages, async (id) => failures[id]);
+  await runRedrive(github, "run-1");
+  const retry = (id: number) => entry(id, guid, "Timed out", at + id, true);
+  // Three redeliveries followed; the next scan reads only the newest.
+  harness.ports.advance(10 * 60_000);
+  pages[FIRST_PAGE] = { entries: [retry(4)], next: older };
+  await runRedrive(github, "run-2");
+  pages[older] = { entries: [retry(3), retry(2), original], next: null };
+  harness.ports.advance(10 * 60_000);
+  await runRedrive(github, "run-3");
+  expect(github.posts()).toEqual(["/app/hook/deliveries/1/attempts"]);
+});
+
 test.each([
   { above: [3], below: [2], posts: [] },
   { above: [], below: [2], posts: ["/app/hook/deliveries/4/attempts"] },

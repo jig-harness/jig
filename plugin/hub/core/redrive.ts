@@ -11,8 +11,9 @@
  * failures not yet asked for and, until the delivery ages out, what was
  * asked of each: a lagging delivery log causes no duplicate request, and
  * the original time holds when a scan reads only some of a delivery's
- * attempts. A retried delivery waits until its original attempt is read,
- * so redeliveries asked for by anyone count toward the cap. A refusal of a
+ * attempts. A retried delivery, or one an earlier run left, waits until
+ * this run reads its original attempt, so redeliveries asked for by anyone
+ * count toward the cap. A refusal of a
  * single delivery is recorded and passed. A transport failure that needs a later retry is surfaced. A slow
  * or unreadable older page allows work from the pages already read, with the
  * mark left in place for the next run.

@@ -80,7 +80,11 @@ export function mergeSeen(
   return Object.fromEntries(merged);
 }
 
-/** The failures an unfinished run leaves: those it had read and those it had yet to ask for. */
+/**
+ * The failures an unfinished run leaves: those it had read and those it had
+ * yet to ask for. None keeps that its original attempt was read: attempts
+ * made since may lie between it and what the next scan reads.
+ */
 export function unfinishedWork(
   carried: Readonly<Record<string, Seen>>,
   seen: Readonly<Record<string, Seen>>,
@@ -96,16 +100,21 @@ export function unfinishedWork(
           redeliveryIds,
           originalAt,
           attemptAt,
-          true,
+          false,
           installation,
         ] satisfies Seen,
       ],
     ),
   );
   return Object.fromEntries(
-    Object.entries(mergeSeen(mergeSeen(carried, waiting), seen)).filter(
-      ([, [, failedLast]]) => failedLast,
-    ),
+    Object.entries(mergeSeen(mergeSeen(carried, waiting), seen))
+      .filter(([, [, failedLast]]) => failedLast)
+      .map(
+        ([guid, [id, failed, ids, originalAt, newestAt, , installation]]) => [
+          guid,
+          [id, failed, ids, originalAt, newestAt, false, installation],
+        ],
+      ),
   );
 }
 
