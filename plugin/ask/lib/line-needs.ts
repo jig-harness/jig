@@ -50,6 +50,16 @@ export function busyHolderNeed(
   );
 }
 
+/** What the newest tick's delegated merge policy, in shadow mode, would have done with this pull request. */
+export function lineShadowMerges(ctx: AskContext, pr: number): string[] {
+  const repo = ctx.address.repo.toLowerCase();
+  const named = new RegExp(`PR #${pr}(?!\\d)`);
+  return (
+    lineOf(ctx)?.repos.find((r) => r.slug?.toLowerCase() === repo)
+      ?.shadowMerges ?? []
+  ).filter((verdict) => named.test(verdict));
+}
+
 /** Answered holds on this address from the same tick as its other readings. */
 export function lineHiddenCards(ctx: AskContext) {
   return hiddenCardsFor(lineOf(ctx), ctx.address);

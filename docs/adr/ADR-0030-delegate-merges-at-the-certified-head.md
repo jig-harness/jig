@@ -123,6 +123,15 @@ the host cannot write the stop file, the unfinished record blocks further
 delegated merges until the file can be written. Jig performs no automatic revert. The re-read uses the governed
 forge transport under [ADR-0021](ADR-0021-outbound-calls-are-governed.md).
 
+A policy in shadow mode (`pull_requests.merge.mode: shadow`) runs the same
+stage against live pull requests and stops where the merge would be sent.
+It records each candidate's refusal, or the merge it would send, as a
+shadow's record that the dispatch dashboard and `jig ask` show as such.
+It needs no App; with one configured, it runs the App eligibility and
+protection reads and records their answer. It sends no merge, writes no
+merge journal entry, label or stop file, and raises no need. Switching it to
+`merge` is a policy change a person merges on the default branch.
+
 ## Extraction (decisions-become-checks)
 
 Policy and dispatcher tests exercise the certified-head requirement, the

@@ -17,7 +17,7 @@ import {
   RESTORE_CARD_OPTION,
   stationSendCommand,
 } from "../shared/decisions/station.ts";
-import { lineHiddenCards } from "./lib/line-needs.ts";
+import { lineHiddenCards, lineShadowMerges } from "./lib/line-needs.ts";
 import { ExitError } from "../shared/cli.ts";
 import { layeredConfig } from "../shared/consumer.ts";
 import { attempt } from "../shared/outcome.ts";
@@ -291,6 +291,10 @@ function hiddenDetails(ctx: AskContext): string {
 function answerOf(found: StationAnswer, ctx: AskContext): AskAnswer {
   const { address } = ctx;
   const hidden = found.found ? hiddenDetails(ctx) : "";
+  const shadow =
+    found.found && address.station === "drive"
+      ? lineShadowMerges(ctx, Number(address.key))
+      : [];
   const answer: AskAnswer = {
     v: ANSWER_VERSION,
     address: ctx.name,
@@ -308,6 +312,7 @@ function answerOf(found: StationAnswer, ctx: AskContext): AskAnswer {
     waitsOn: found.waitsOn,
     ...(found.overlap === undefined ? {} : { overlap: found.overlap }),
     ...(found.footprint === undefined ? {} : { footprint: found.footprint }),
+    ...(shadow.length === 0 ? {} : { shadow }),
     last: found.last,
     sources: ctx.reading.sources(),
   };

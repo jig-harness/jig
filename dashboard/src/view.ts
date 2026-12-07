@@ -823,11 +823,11 @@ function trackerKeptNote(
   return `Its item cards and the needs about items are as of the ${stamp(read, hostDay(nowMs, timeZone), timeZone)} reading, ${ago(read, nowMs)} ago (${kept.reason}).`;
 }
 
-/** A repository's line in the fold: its stages, then what was refused, failed or noted, and what its kept tracker part is from. */
+/** A repository's line in the fold: its stages, then what was refused, failed or noted, what its kept tracker part is from, and what its delegated merge policy in shadow mode would have done. */
 export function repoRow(
   r: LineRepo,
   clockNow: Clock,
-): { slug: string; note: string; kept: string | null } {
+): { slug: string; note: string; kept: string | null; shadow: string[] } {
   const details = [
     ...(r.refused === null ? [] : [r.refused]),
     ...r.failedReads.map((f) => f.detail),
@@ -837,5 +837,6 @@ export function repoRow(
     slug: r.slug ?? retainedSlug(r) ?? r.path,
     note: [r.stages.join(", "), ...details].filter((x) => x !== "").join(". "),
     kept: trackerKeptNote(r, clockNow),
+    shadow: r.shadowMerges ?? [],
   };
 }

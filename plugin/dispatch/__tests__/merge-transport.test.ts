@@ -7,6 +7,7 @@ import type { CallRecord } from "../../shared/outbound/ledger.ts";
 import { currentMs } from "../../shared/time.ts";
 import type { HeadCheck } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import {
+  checkMergeAuthority,
   mergeAtCertifiedHead,
   type MergeTransportDependencies,
 } from "../lib/merge-transport.ts";
@@ -781,5 +782,62 @@ describe("delegated merge transport", () => {
       ok: false,
       failure: { code: "not-found" },
     });
+  });
+});
+
+describe("the read-only merge authority check", () => {
+  test("reads the App and the protection a merge reads, and writes nothing", async () => {
+    const { events, deps } = fixture();
+    const protection: string[] = [];
+    const checked = await checkMergeAuthority(repo, identity, true, undefined, {
+      ...deps,
+      readProtection: (path) => {
+        protection.push(path);
+        return deps.readProtection(path);
+      },
+    });
+    expect(checked).toEqual(ok(undefined));
+    expect(events.map((event) => event.path)).toEqual([
+      "/repos/example/project/installation",
+      "/app/installations/32/access_tokens",
+      "/installation/repositories",
+      "/app/installations/32/access_tokens",
+    ]);
+    expect(events[3]?.body.permissions).toMatchObject({ workflows: "write" });
+    expect(protection).toEqual([
+      "repos/example/project/branches/main/protection",
+      "repos/example/project/rules/branches/main?per_page=100",
+      "repos/example/project/rulesets?includes_parents=true&per_page=100",
+      "repos/example/project/rulesets/17",
+    ]);
+  });
+
+  test.each([
+    { noKey: true },
+    { anotherRepository: true },
+    {
+      bypass: [
+        {
+          actor_type: "Integration",
+          actor_id: 25,
+          bypass_mode: "pull_request",
+        },
+      ],
+    },
+  ])("refuses as a merge would (%j)", async (options) => {
+    const { events, deps } = fixture(options);
+    const checked = await checkMergeAuthority(
+      repo,
+      identity,
+      false,
+      undefined,
+      deps,
+    );
+    expect(checked).toMatchObject({ ok: false });
+    expect(
+      events.some(
+        (event) => event.path === "/graphql" || event.path === "host-current",
+      ),
+    ).toBe(false);
   });
 });

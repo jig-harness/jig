@@ -256,7 +256,7 @@ async function repositoryOfInstallation(
       );
 }
 
-interface AppInstallation {
+export interface AppInstallation {
   login: string;
   transport: AppTransport;
 }

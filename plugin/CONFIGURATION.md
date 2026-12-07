@@ -340,8 +340,9 @@ person.
 
 | Field | Type | When absent | What it does |
 |-------|------|-------------|--------------|
-| `pull_requests.merge.identity.app_id` | positive integer | Delegation disabled | Identifies a dedicated GitHub App with Contents and Pull requests write and Checks read, and Workflows write only to admit a workflow change. The App must have no protection bypass |
-| `pull_requests.merge.identity.installation_id` | positive integer | Delegation disabled | Identifies the App installation. It must select exactly the target repository |
+| `pull_requests.merge.mode` | `merge`, `shadow` | `merge` | `merge` sends the merge through the App. `shadow` runs the policy against live pull requests and records what it would do, and merges nothing (see [Shadow mode](#shadow-mode)) |
+| `pull_requests.merge.identity.app_id` | positive integer | Delegation disabled; optional in `shadow` mode | Identifies a dedicated GitHub App with Contents and Pull requests write and Checks read, and Workflows write only to admit a workflow change. The App must have no protection bypass |
+| `pull_requests.merge.identity.installation_id` | positive integer | Delegation disabled; optional in `shadow` mode | Identifies the App installation. It must select exactly the target repository |
 | `pull_requests.merge.protected_paths` | list of path globs | None | Refuses additional reviewer prompts or configuration, protection definitions, and other paths across all classes |
 | `pull_requests.merge.classes` | ordered list | Delegation disabled | Uses the first class whose selectors match. A refusal in that class leaves the merge to a person |
 
@@ -380,7 +381,39 @@ on that host. The dispatcher reads the stop on each tick.
 A merge record names the class,
 head, destination, checks and certificate. With labels enabled, `jig:auto-merged`
 records the outcome using the repository's label prefix. Ordinary
-post-merge follow-up still applies. [ADR-0030](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
+post-merge follow-up still applies.
+
+#### Shadow mode
+
+With `mode: shadow`, the policy runs against live pull requests before it
+merges any. A [shadow mode](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
+tick runs the merge stage as it would to merge: the host stop file, the
+choice of candidates, the fresh read of the default branch, the class and
+every admission check, and the 60-second admission window. Where it would
+send the merge, it records one line instead:
+`would merge PR #<n> at <head> under class <class>`. A candidate the
+policy refuses records the same reason a merging policy gives. Like a
+merge, it stops at the first candidate it would merge, so at most one per
+repository per tick.
+
+A shadow needs no App. When `identity` names one, it also checks the App's
+installation and the default branch's protection, the reads a merge makes
+before it writes, and the line says whether they would allow the merge or
+why not. A shadow sends no merge, adds no `jig:auto-merged` label, writes
+no merge journal entry and never writes `$JIG_HOME/merge.pause` or raises a
+need.
+
+The dispatcher marks each of these records as a shadow's (their source is
+`shadow delegated merge at <owner>/<repo>`). The dispatch dashboard shows
+them on the repository's line with a `shadow merge` tag, `jig ask` prints
+the one about a pull request as its `shadow` field, and the
+`jig dispatch --apply` report prints them as `read shadow`. Compare them with what
+people merged. A shadow never becomes a merge by itself: switching to
+`mode: merge` is a policy change a person merges on the default branch.
+The dispatcher reads the mode from the default branch, like every other
+field here, and only the `dispatch` component reads it.
+
+[ADR-0030](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
 records the decision.
 
 ### Trusted automation
@@ -3549,6 +3582,7 @@ pull_requests:
       update_types: [patch, minor, pin, lockfile]
     - dependabot[bot]
   merge:                                 # opt in on the default branch after provisioning the merge App
+    mode: merge                          # or shadow: record what it would merge, merge nothing
     identity:
       app_id: 12345
       installation_id: 67890

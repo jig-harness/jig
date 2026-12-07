@@ -715,6 +715,8 @@ export interface RecordRead {
   failure?: ReadFailure;
   /** The tracker's record only: where each issue facet is kept, and the assigned items lacking one. */
   facets?: FacetRecord;
+  /** A verdict of a delegated merge policy in shadow mode: what it would have done, nothing it did. */
+  shadow?: true;
 }
 
 /** One issue facet's store as the tick's tracker record shows it. */

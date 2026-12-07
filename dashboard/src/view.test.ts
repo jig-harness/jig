@@ -937,6 +937,23 @@ describe("a repository", () => {
     );
   });
 
+  it("keeps a shadow merge policy's verdicts apart from its details", () => {
+    const row = repoRow(
+      {
+        ...REPO,
+        shadowMerges: [
+          "would merge PR #7 at abc under class routine; the merge App and branch protection would allow it",
+        ],
+      },
+      CLOCK,
+    );
+    expect(row.note).toBe("rearm, notify");
+    expect(row.shadow).toEqual([
+      "would merge PR #7 at abc under class routine; the merge App and branch protection would allow it",
+    ]);
+    expect(repoRow(REPO, CLOCK).shadow).toEqual([]);
+  });
+
   it("names itself by its path when the forge could not say", () => {
     expect(repoRow({ ...REPO, slug: null }, CLOCK).slug).toBe("/srv/work/web");
   });

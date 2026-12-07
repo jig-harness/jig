@@ -1,0 +1,302 @@
+/**
+ * One apply tick's delegated merge stage over one converged pull request,
+ * run in a child whose home is the test's, so the stage's pause file, merge
+ * journal and state stay there. Run as `bun merge-stage-child.ts <scenario>`
+ * with a `MergeStageScenario` as JSON; it prints a `MergeStageResult`.
+ *
+ * Every forge and tracker read the stage makes is answered here, through
+ * its seam (`merge-stage-io.ts`), from an eligible pull request the scenario
+ * changes in one way; the merge transport and the App check only count their
+ * calls.
+ */
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { jigHome } from "../../shared/config-layers.ts";
+import { failed, ok } from "../../shared/outcome.ts";
+import { outboundFailure } from "../../shared/outbound/failure.ts";
+import { currentMs } from "../../shared/time.ts";
+import type { ForgeFacts } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
+import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
+import { previouslyAttempted } from "../lib/merge-journal.ts";
+import type { MergeStageIo } from "../lib/merge-stage-io.ts";
+import { readSection } from "../lib/section.ts";
+import type { TickContext } from "../lib/tick-context.ts";
+import { applyDelegatedMerge } from "../lib/tick-merge.ts";
+import type { RepoObservation } from "../lib/tick-observe.ts";
+import type { Action, DrivenPr, RecordRead } from "../lib/types.ts";
+
+export interface MergeStageScenario {
+  mode: "merge" | "shadow";
+  /** Whether the policy names its merge App. */
+  identity: boolean;
+  /** How the App check answers, where one is named. */
+  authority?: "allow" | "refuse";
+  /** The one way the pull request differs from an eligible one. */
+  change?:
+    | "commit-type"
+    | "moved-head"
+    | "pr-label"
+    | "item-label"
+    | "refused-path"
+    | "hold-label"
+    | "host-paused";
+}
+
+export interface MergeStageResult {
+  records: RecordRead[];
+  actions: Action[];
+  /** Calls to the merge transport. */
+  transport: number;
+  /** Calls to the App and protection check. */
+  authority: number;
+  pauseFile: boolean;
+  /** Whether the merge journal holds an attempt at the head. */
+  journal: boolean;
+}
+
+const SLUG = "example/project";
+const PR = 7;
+const HEAD = "a".repeat(40);
+const BASE = "b".repeat(40);
+const CERTIFIED_AT = "2026-12-05T12:10:00.000Z";
+const CHECKED_AT = "2026-12-05T12:00:00.000Z";
+const WHERE = ".config/jig.yaml";
+
+function config(scenario: MergeStageScenario): string {
+  return [
+    "review:",
+    "  reviewer_app: example-review",
+    "pull_requests:",
+    "  merge:",
+    `    mode: ${scenario.mode}`,
+    ...(scenario.identity
+      ? ["    identity: { app_id: 17, installation_id: 42 }"]
+      : []),
+    "    classes:",
+    "      - name: routine",
+    "        commits: [fix]",
+    "        max_size: small",
+    "        max_changed_lines: 200",
+    "        refuse_labels: [security]",
+    '        refuse_paths: ["infra/**"]',
+    "        required_checks: [gates]",
+    "        reviewer_check: AI review",
+    "",
+  ].join("\n");
+}
+
+function facts(scenario: MergeStageScenario): ForgeFacts {
+  const labels =
+    scenario.change === "pr-label"
+      ? ["security"]
+      : scenario.change === "hold-label"
+        ? ["jig:hold"]
+        : [];
+  return {
+    delegated: {
+      id: "PR_node",
+      branch: "main",
+      open: true,
+      changedFiles: 1,
+      body: "Closes #1",
+      headBranch: "fix-report",
+      closing: [],
+      closingComplete: true,
+    },
+    number: PR,
+    head: scenario.change === "moved-head" ? "c".repeat(40) : HEAD,
+    base: "main",
+    draft: false,
+    mergeable: "MERGEABLE",
+    mergeState: "CLEAN",
+    mergeQueue: false,
+    reviewDecision: null,
+    authorAssociation: "MEMBER",
+    author: "maintainer",
+    crossRepository: false,
+    labels,
+    unresolvedThreads: 0,
+    checks: [
+      {
+        name: "gates",
+        app: "checks",
+        required: true,
+        state: "success",
+        id: 1,
+        startedAt: CHECKED_AT,
+        completedAt: CHECKED_AT,
+      },
+      {
+        name: "AI review",
+        app: "example-review",
+        required: false,
+        state: "success",
+        id: 2,
+        startedAt: CHECKED_AT,
+        completedAt: CHECKED_AT,
+      },
+    ],
+    reviews: [],
+    requested: [],
+    methods: { squash: true, merge: false, rebase: false },
+    partial: null,
+  };
+}
+
+function drive(): DrivenPr {
+  return {
+    number: PR,
+    url: `https://github.com/${SLUG}/pull/${PR}`,
+    title: "fix: report a missing session",
+    head: HEAD,
+    class: "done",
+    why: "converged",
+    evidence: {
+      verifiedSha: HEAD,
+      heartbeat: CERTIFIED_AT,
+      exit: DRIVE_EXIT.CONVERGED,
+      generation: 3,
+      round: 2,
+    },
+  } as DrivenPr;
+}
+
+function io(
+  scenario: MergeStageScenario,
+  calls: { transport: number; authority: number },
+): MergeStageIo {
+  const text = config(scenario);
+  return {
+    readMergeFacts: async () =>
+      ok({
+        pulls: new Map([[PR, facts(scenario)]]),
+        cost: 1,
+        remaining: null,
+        limit: null,
+        config: text,
+        defaultBranch: { name: "main", head: BASE },
+      }),
+    mergeComparison: async () => ({
+      ok: true,
+      value: {
+        files: [
+          {
+            path:
+              scenario.change === "refused-path"
+                ? "infra/network.tf"
+                : "src/report.ts",
+            status: "modified",
+          },
+        ],
+        commits: [
+          scenario.change === "commit-type"
+            ? "docs: describe the report"
+            : "fix: report a missing session",
+        ],
+        changedLines: 40,
+      },
+    }),
+    mergeItemFacts: async () =>
+      ok(
+        scenario.change === "item-label"
+          ? { labels: ["security"], size: "xs", items: {} }
+          : null,
+      ),
+    // The author is no trusted automation, so the stage never asks.
+    readAutomationFacts: async () =>
+      failed("unreadable", "the author is no trusted automation"),
+    summaryReport: async () => ({
+      pr: PR,
+      stickyCommentId: 100,
+      declaredUnanchored: 0,
+      total: 0,
+      findings: [],
+      unaddressed: [],
+      ignoredBacklog: [],
+      notBlockingBacklog: [],
+    }),
+    mergeAtCertifiedHead: async () => {
+      calls.transport++;
+      return {
+        ok: false,
+        stage: "preflight",
+        failure: outboundFailure(
+          "invalid",
+          "the test's transport sends nothing",
+        ),
+      };
+    },
+    checkMergeAuthority: async () => {
+      calls.authority++;
+      return scenario.authority === "refuse"
+        ? {
+            ok: false,
+            failure: outboundFailure(
+              "unauthorized",
+              "the configured merge App is not an eligible installation of this repository",
+            ),
+          }
+        : ok(undefined);
+    },
+  };
+}
+
+function observation(scenario: MergeStageScenario): RepoObservation {
+  const read = readSection(config(scenario), WHERE);
+  if (!read.ok) throw new Error(read.failure.reason);
+  return {
+    opened: {
+      repo: { slug: SLUG, path: process.cwd(), defaultBranch: "main" },
+      values: read.value.values,
+      section: read.value.section,
+      where: WHERE,
+      report: { records: [], actions: [] },
+      stages: new Set(["rearm"]),
+      listed: true,
+      owner: true,
+    },
+    tracked: {},
+    forge: {
+      ok: true,
+      scoped: false,
+      inScope: new Set(),
+      disputed: new Set(),
+      open: [{ number: PR, headRefOid: HEAD }],
+      login: "maintainer",
+    },
+    drives: [drive()],
+    held: new Set(),
+    serialized: { held: new Set(), unplaced: new Set() },
+  } as unknown as RepoObservation;
+}
+
+async function main(): Promise<void> {
+  const scenario = JSON.parse(process.argv[2] ?? "{}") as MergeStageScenario;
+  const pause = join(jigHome(), "merge.pause");
+  mkdirSync(jigHome(), { recursive: true, mode: 0o700 });
+  if (scenario.change === "host-paused")
+    writeFileSync(pause, "a person stopped delegated merges on this host\n", {
+      mode: 0o600,
+    });
+  const obs = observation(scenario);
+  const calls = { transport: 0, authority: 0 };
+  const context = {
+    apply: { tick: 0 },
+    reads: { comments: new Map() },
+    bound: {
+      deadline: currentMs() + 60_000,
+      signal: AbortSignal.timeout(60_000),
+    },
+  } as unknown as TickContext;
+  await applyDelegatedMerge(context, obs, io(scenario, calls));
+  const result: MergeStageResult = {
+    records: obs.opened.report.records,
+    actions: obs.opened.report.actions,
+    ...calls,
+    pauseFile: existsSync(pause),
+    journal: previouslyAttempted(SLUG, PR, HEAD),
+  };
+  process.stdout.write(JSON.stringify(result));
+}
+
+await main();

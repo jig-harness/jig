@@ -433,6 +433,8 @@ export interface LineRepo {
   waitingUnread?: string[];
   /** What each record's read said about what this repository has, such as no pickups. */
   notes: string[];
+  /** What its delegated merge policy, in shadow mode, would have done at the newest tick: each candidate's refusal, or the merge it would have sent. Absent when no shadow ran. */
+  shadowMerges?: string[];
   /** Why the board read did not place its converged pull requests at the newest tick; `null` when it did, absent when it did not run. */
   boardUnread?: string | null;
   /** Cards beyond the line's per-repository bound; absent before Ready was read. */

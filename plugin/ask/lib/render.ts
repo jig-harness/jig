@@ -156,6 +156,12 @@ export function renderAnswer(a: AskAnswer): string {
       ? []
       : field("overlap", overlapLines(a.overlap))),
     ...(a.footprint === undefined ? [] : field("footprint", [a.footprint])),
+    ...(a.shadow === undefined
+      ? []
+      : field(
+          "shadow",
+          a.shadow.map((verdict) => `shadow merge: ${verdict}`),
+        )),
     ...field("last", [lastLine(a.last)]),
     ...(a.last === null
       ? []
