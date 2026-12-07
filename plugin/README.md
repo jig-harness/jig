@@ -405,7 +405,7 @@ at the same pair; a head or a base that moves is a new attempt. A drive
 parked on a question for a person whose pull request conflicts with its base
 is re-driven once per head of the pull request, a base that moves being no new
 attempt, and not at all while it waits on its round ceiling or divergence
-park, which the drive would park again before repairing anything. A drive that
+park, which ask a person whether to drive it on at all. A drive that
 stalled (exit `14`) or whose CI-repair passes were spent (exit `21`) is
 re-driven once per head commit, a stall that left work in its tree only in
 that tree, and a person is told when the same head stops the same way again;

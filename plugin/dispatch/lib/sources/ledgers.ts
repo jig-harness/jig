@@ -66,9 +66,10 @@
  * resolve, such as two requirements that contradict each other, is that
  * person's decision too. A park that waits on a circuit park
  * (`round-ceiling`, `divergence-stop`) is not re-driven at all, conflicting
- * or not: the driver refuses every round past the circuit breaker before
- * its conflict-resolve round, so a re-drive could only park again. A
- * person's answer that drives on, or an explicit re-arm, re-arms it.
+ * or not: the park asks a person whether to drive on at all, and at the
+ * round ceiling a re-arm parks again before any pass, conflict repair
+ * included (`park-class.ts`). A person's answer that drives on, or an
+ * explicit re-arm, re-arms it.
  *
  * A stall, an unreadable check-runs listing (`CHECK_RUNS_UNREADABLE`), a
  * status probe read failure or a CI stop without a diagnosis on the current

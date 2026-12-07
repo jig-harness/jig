@@ -506,11 +506,12 @@ describe("a parked drive whose pull request conflicts with its base", () => {
     );
     expect(action?.notice?.text).toContain(PARK.record);
 
-    // A move of its base alone is no new change.
+    // A move of its base alone is no new change, and no new notice.
     w.setBaseHead(BASE_MOVED);
     const moved = await tick(w);
     expect(launches(moved)).toEqual([]);
     expect(stateOf(moved)).toBe("parked");
+    expect(notified(moved)).toEqual([["PR #7", "parked", "suppressed"]]);
     expect(driveRuns(w)).toHaveLength(1);
 
     // A new head is.
@@ -535,11 +536,18 @@ describe("a parked drive whose pull request conflicts with its base", () => {
       expect(launches(first)).toEqual([]);
       expect(stateOf(first)).toBe("parked");
       expect(notified(first)).toEqual([["PR #7", "parked", "sent"]]);
+      const [action] = first.repos[0]?.actions ?? [];
+      expect(action?.notice?.text).toContain(
+        `Nothing re-drives it while the ${key} park waits`,
+      );
+      expect(action?.notice?.text).not.toContain("re-drive did not resolve");
 
+      // A move of its base alone is no new launch and no new notice.
       w.setBaseHead(BASE_MOVED);
       const moved = await tick(w);
       expect(launches(moved)).toEqual([]);
       expect(stateOf(moved)).toBe("parked");
+      expect(notified(moved)).toEqual([["PR #7", "parked", "suppressed"]]);
       expect(driveRuns(w)).toHaveLength(0);
     }, 90_000);
 

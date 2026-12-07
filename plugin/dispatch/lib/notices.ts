@@ -31,6 +31,7 @@ import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-st
 import { formatAddress } from "../../shared/address.ts";
 import { shellQuote } from "../../shared/cli.ts";
 import { decisionOf } from "./line-decision.ts";
+import { isCircuitPark } from "./sources/park-class.ts";
 import type { DrivenPr, Notice, RepoReport, WaitingPark } from "./types.ts";
 
 const TAG = "[jig dispatch: ";
@@ -265,16 +266,22 @@ function parkText(slug: string, pr: DrivenPr): Notice {
     pr.evidence.rearm === true
       ? `, refused rearm request ${String(pr.evidence.rearmRequestId ?? "unknown")}`
       : "";
-  // A park is read beside its base only while its pull request conflicts.
+  // A park is read beside its head only while its pull request conflicts: a base that moves alone is no new notice.
+  const circuit = waiting.find((p) => isCircuitPark(p.key));
   const conflict =
-    pr.evidence.mergeable === "CONFLICTING"
-      ? [
-          `It also conflicts with its base, which the dispatcher's re-drive did not resolve: ${pr.why}. Merge its base in, or settle the conflict on the pull request if it needs a decision (see the drive's handoff).`,
-          "",
-        ]
-      : [];
+    pr.evidence.mergeable !== "CONFLICTING"
+      ? []
+      : circuit === undefined
+        ? [
+            `It also conflicts with its base, which the dispatcher's re-drive did not resolve: ${pr.why}. Merge its base in, or settle the conflict on the pull request if it needs a decision (see the drive's handoff).`,
+            "",
+          ]
+        : [
+            `It also conflicts with its base. Nothing re-drives it while the ${circuit.key} park waits: the drive settles the conflict once a person answers that park, or a person merges its base in.`,
+            "",
+          ];
   return notice(
-    `${slug} PR #${pr.number} parked, ledger generation ${generation(pr)}: ${keys}${disputeKey}${staleKey}${rearmRefusal}${conflict.length === 0 ? "" : `, conflicting head ${pr.evidence.headSha ?? "unknown"}, base ${pr.evidence.baseSha ?? "unknown"}`}`,
+    `${slug} PR #${pr.number} parked, ledger generation ${generation(pr)}: ${keys}${disputeKey}${staleKey}${rearmRefusal}${conflict.length === 0 ? "" : `, conflicting head ${pr.evidence.headSha ?? "unknown"}`}`,
     [
       `PR #${pr.number} (${pr.title}) is parked: ${waiting.length === 1 ? "one decision waits" : `${waiting.length} decisions wait`} for a person.`,
       ...(pr.evidence.rearm === true ? [`${pr.why}.`] : []),

@@ -38,11 +38,16 @@ export function parkClass(
   );
 }
 
-/** The circuit parks (`round-ceiling`, `divergence-stop`), which the driver re-parks before any pass, the conflict-resolve round included. */
+/** The circuit parks (`round-ceiling`, `divergence-stop`): each asks a person whether the pull request is driven any further. */
 const CIRCUIT_PARKS: ReadonlySet<string> = new Set([
   ROUND_CEILING_PARK,
   DIVERGENCE_PARK,
 ]);
+
+/** Whether a park's key names a circuit park. */
+export function isCircuitPark(key: string): boolean {
+  return CIRCUIT_PARKS.has(key);
+}
 
 /** The unanswered circuit park a parked ledger waits on, or `null`. */
 function waitingCircuitPark(
@@ -56,9 +61,11 @@ function waitingCircuitPark(
 
 /**
  * A park that waits on a circuit park: `parked`, whether or not its pull
- * request conflicts with its base. The driver refuses every round past the
- * circuit breaker before its conflict-resolve round runs, so a re-drive
- * could only park again; the conflict is settled once a person answers.
+ * request conflicts with its base. The park asks a person whether to drive
+ * the pull request on at all: at the round ceiling a re-arm parks again
+ * before any pass, conflict repair included, and past a divergence stop
+ * more rounds are the very thing the person is asked about. The conflict
+ * is settled once a person answers.
  */
 function circuitParkClass(
   key: string,
