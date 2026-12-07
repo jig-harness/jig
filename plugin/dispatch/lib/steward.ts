@@ -389,7 +389,7 @@ export function keepStewardRun(
     );
 }
 /** A whole digest's SHA-256 and length in bytes, which its run keeps after retention cuts the digest. */
-export function digestFingerprint(text: string): {
+function digestFingerprint(text: string): {
   sha256: string;
   bytes: number;
 } {
