@@ -32,6 +32,8 @@ import type { DrivenPr } from "../lib/types.ts";
 import { dispatchJobSpec } from "../install.ts";
 import { duration } from "../lib/machine-config.ts";
 import { settledRecords } from "../lib/shared-launches.ts";
+import { admitRearm, lastAccount, slotTable } from "../lib/accounts.ts";
+import { readRotationCursors } from "../lib/account-cursor.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -227,6 +229,93 @@ it("retains one ordinal anchor per account when old records are collected", () =
   expect(
     pruneLaunches([anchor, later], Date.parse("2027-01-01"), 7, dir),
   ).toEqual([]);
+});
+
+it("keeps each repository and stage's equal-weight cursor when its launch is pruned", () => {
+  const dir = root();
+  const quietRearm = ended(
+    record("20260101T000000Z-cccccccc", {
+      repo: "o/quiet",
+      account: "b",
+      configDir: "/b",
+      accountLaunchOrdinal: 1,
+    }),
+    0,
+    "2026-01-01T00:00:00.000Z",
+  );
+  const quietFollowup = ended(
+    record("20260102T000000Z-dddddddd", {
+      action: "followup",
+      repo: "o/quiet",
+      account: "c",
+      configDir: "/c",
+      createdAt: "2026-01-02T00:00:00.000Z",
+      accountLaunchOrdinal: 1,
+    }),
+    0,
+    "2026-01-02T00:00:00.000Z",
+  );
+  const laterRearm = ended(
+    record("20260201T000000Z-eeeeeeee", {
+      repo: "o/busy",
+      account: "b",
+      configDir: "/b",
+      createdAt: "2026-02-01T00:00:00.000Z",
+      accountLaunchOrdinal: 2,
+    }),
+    0,
+    "2026-02-01T00:00:00.000Z",
+  );
+  const laterFollowup = ended(
+    record("20260202T000000Z-ffffffff", {
+      action: "followup",
+      repo: "o/busy",
+      account: "c",
+      configDir: "/c",
+      createdAt: "2026-02-02T00:00:00.000Z",
+      accountLaunchOrdinal: 2,
+    }),
+    0,
+    "2026-02-02T00:00:00.000Z",
+  );
+  const records = [quietRearm, quietFollowup, laterRearm, laterFollowup];
+  const removed = pruneLaunches(records, Date.parse("2027-01-01"), 7, dir);
+  const retained = records.filter(({ record }) => !removed.includes(record.id));
+  const cursors = readRotationCursors(stateDb(dir));
+
+  expect(removed).toEqual([quietRearm.record.id, quietFollowup.record.id]);
+  expect(lastAccount(retained, "o/quiet", "rearm")).toBeNull();
+  expect(lastAccount(retained, "o/quiet", "rearm", cursors)).toBe("b");
+  expect(lastAccount(retained, "o/quiet", "followup", cursors)).toBe("c");
+
+  const table = slotTable(
+    ["a", "b", "c"].map((name) => ({
+      name,
+      vendor: "claude" as const,
+      configDir: `/${name}`,
+      identity: name,
+      maxPerAccount: 1000,
+    })),
+    [],
+    0,
+    dir,
+  );
+  expect(
+    admitRearm(
+      table,
+      null,
+      {
+        kind: "pass",
+        deadlineSec: 5400,
+        codex: { on: true },
+        stage: "rearm",
+        allowed: { repo: "o/quiet", providers: ["anthropic"] },
+      },
+      new Set(),
+      retained,
+      cursors,
+    ),
+  ).toMatchObject({ admitted: { account: { name: "c" } } });
 });
 
 it("refuses malformed stored test-lock observations while reading older records", () => {

@@ -10,7 +10,8 @@
  * weight and no wall. Equal-weight eligible accounts take turns after the
  * most recent launch in that repository and stage. Unequal weights divide
  * launches using weighted-turn.ts. Launch records carry both forms of progress
- * between ticks. A takeover uses the replaced record's account and slot,
+ * between ticks; pruning saves each equal-weight cursor before removing its
+ * record. A takeover uses the replaced record's account and slot,
  * while its weight remains positive and readable and no wall holds. With no
  * account available the action waits, naming every account's slots and weights.
  *
@@ -59,6 +60,11 @@
  */
 import { resolve } from "node:path";
 import type { AccountWeights } from "./local-weights.ts";
+import {
+  launchStage,
+  savedRotationAccount,
+  type RotationCursors,
+} from "./account-cursor.ts";
 import { weightedTurn } from "./weighted-turn.ts";
 import {
   isMapping,
@@ -638,6 +644,7 @@ export function admitRearm(
   launch: LaunchKind,
   excluded: ReadonlySet<string> = new Set(),
   records: readonly ReadRecord[] = [],
+  rotationCursors?: RotationCursors,
 ): Admission {
   const eligible = table.filter(
     (s) => !excluded.has(s.account.name) && closed(s, launch) === null,
@@ -656,7 +663,12 @@ export function admitRearm(
   const cursor =
     launch.allowed === undefined
       ? last
-      : lastAccount(records, launch.allowed.repo, launch.stage);
+      : lastAccount(
+          records,
+          launch.allowed.repo,
+          launch.stage,
+          rotationCursors,
+        );
   const start = table.findIndex((s) => s.account.name === cursor) + 1;
   for (let i = 0; i < table.length; i++) {
     const slots = table[(start + i) % table.length] as Slots;
@@ -816,23 +828,26 @@ export function admitHostDriverTakeover(
   return { admitted: slots };
 }
 
-/** The most recent launch's account, optionally within a repository and stage. */
+/** The most recent launch's account, optionally within a repository and stage, including cursors saved by pruning. */
 export function lastAccount(
   records: readonly ReadRecord[],
   repo?: string,
   stage?: ServedStage,
+  rotationCursors?: RotationCursors,
 ): string | null {
   let latest: ReadRecord | null = null;
   for (const r of records) {
     const record = r.record;
     if (repo !== undefined && record.repo !== repo) continue;
-    const recordedStage =
-      record.action === "takeover" ? "rearm" : record.action;
-    if (stage !== undefined && recordedStage !== stage) continue;
+    if (stage !== undefined && launchStage(record) !== stage) continue;
     if (latest === null || r.record.createdAt >= latest.record.createdAt)
       latest = r;
   }
-  return latest?.record.account ?? null;
+  return (
+    savedRotationAccount(rotationCursors, repo, stage, latest) ??
+    latest?.record.account ??
+    null
+  );
 }
 
 const RUN_TS = resolve(import.meta.dir, "../run.ts");

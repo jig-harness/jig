@@ -97,6 +97,8 @@ export interface ApplyState {
   table: Slots[];
   /** The account of the most recent launch record, where the turn resumes. */
   last: string | null;
+  /** Equal-weight cursors saved by launch-history pruning, read once as the tick starts. */
+  rotationCursors?: import("../account-cursor.ts").RotationCursors;
   /** The tick's pass deadline in seconds (0 for none), recorded for the driver and follow-up wrapper. */
   passDeadlineSec: number;
   /** The tick's Codex bypass opt-in, also recorded so the pass uses the admitted options. */
