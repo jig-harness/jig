@@ -797,8 +797,9 @@ hub serves the copies the hosts reported.
 - **Deliveries the sender will not resend are redriven.** Linear retries
   a delivery that failed; GitHub does not. Every 10 minutes the hub lists
   the App's recent deliveries from GitHub's delivery log and asks GitHub to
-  redeliver each one that failed or timed out and that it has not admitted,
-  within the 3 days GitHub keeps them. A change whose delivery is lost
+  redeliver failures it has yet to admit, newest first. The log scan starts
+  at the head on every run. Its window extends at most one reconciliation
+  interval into the past. A change whose delivery ages out or is lost
   outright waits for its target's re-validation or the sweep.
 - **Order comes from the facts, not the deliveries.** Every fact in the
   world view keeps the version its source gave it (an update time, a head

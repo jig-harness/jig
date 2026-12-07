@@ -3106,9 +3106,10 @@ make, use the entry's term instead.
 - **Redrive** — asking a sender to deliver again a *webhook* that failed:
   the *hub* reads its GitHub App's delivery log every 10 minutes and asks
   GitHub to resend each delivery that failed or timed out (one it refused
-  as over its rate, for one) and that it has not admitted, within the 3
-  days GitHub keeps them. GitHub does not resend a failed delivery on its
-  own; Linear does, so its deliveries are not redriven.
+  as over its rate, for one) and that it has not admitted, as long as the
+  delivery is no older than the *reconciliation sweep*'s interval. GitHub
+  does not resend a failed delivery on its own; Linear does, so its
+  deliveries are not redriven.
 - **Reconciliation sweep** — the *hub*'s slow, scheduled read of every
   target it serves (hourly by default, using conditional requests where the
   source honours them, which GitHub does not charge against its primary
