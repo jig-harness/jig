@@ -3,6 +3,7 @@ import { afterEach, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { readLine } from "../lib/line-store.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
   ledgerComment,
@@ -116,4 +117,60 @@ it("launches when the default branch's list names the account's provider", async
   expect(typeof id).toBe("string");
   if (typeof id === "string")
     await waitFor("the re-arm to finish", () => exitWritten(w, id));
+});
+
+it("reports one repository need across multiple refused launches and clears it when the allow list admits the account", async () => {
+  const w = fixture(["openrouter"]);
+  w.setPrs("open", [
+    openPr(7, "feature/7-parked"),
+    openPr(8, "feature/8-parked"),
+  ]);
+  w.setComments(8, [ledgerComment(801, stoppedLedger(8, 16))]);
+  const path = join(w.root, "ws-8");
+  mkdirSync(path);
+  w.setWorkspaces([
+    { branch: "feature/7-parked", linkedPR: 7, path: join(w.root, "ws-7") },
+    { branch: "feature/8-parked", linkedPR: 8, path },
+  ]);
+
+  const providerNeeds = () => {
+    const line = readLine(join(w.home, ".local", "state", "jig", "dispatch"));
+    if (!line.ok) throw new Error(line.failure.reason);
+    if (line.value === null) throw new Error("the tick did not write a line");
+    return line.value.needs.filter(
+      (need) => need.cause === "no-allowed-provider",
+    );
+  };
+  let since: string | undefined;
+  for (let tick = 0; tick < 2; tick++) {
+    const receipt = await apply(w);
+    const repo = receipt.repos[0];
+    if (repo === undefined)
+      throw new Error("the tick did not report the repository");
+    expect(
+      repo.launches.filter((launch) =>
+        launch.detail.startsWith("provider-not-allowed:"),
+      ),
+    ).toHaveLength(2);
+    const needs = providerNeeds();
+    expect(needs).toHaveLength(1);
+    expect(needs[0]).toMatchObject({
+      repo: SLUG,
+      target: SLUG,
+      item: null,
+      reason: expect.stringContaining("[openrouter]"),
+    });
+    since ??= needs[0]?.since;
+    expect(needs[0]?.since).toBe(since);
+  }
+  w.setConfig(
+    `issue_tracker:\n  adapter: github\n  github:\n    repository: ${SLUG}\ndispatch:\n  allowed_providers: [anthropic]\n`,
+  );
+  const receipt = await apply(w);
+  expect(providerNeeds()).toHaveLength(0);
+  for (const launch of receipt.repos[0]?.launches ?? []) {
+    const id = launch.record;
+    if (id !== null)
+      await waitFor("the re-arm to finish", () => exitWritten(w, id));
+  }
 });

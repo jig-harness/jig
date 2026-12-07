@@ -66,6 +66,7 @@ import { refusedRearms } from "../steward-rearms.ts";
 import type { StationContext } from "../line-station.ts";
 import { parseTrackerLabels } from "../../../shared/tracker-labels.ts";
 import type { PoolIssue } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
+import { addProviderNeed } from "../provider-allow.ts";
 import type { RepoObservation } from "../tick-observe.ts";
 import type { Tracked } from "../tick-tracker.ts";
 import type { Action, LaunchOutcome, RepoReport } from "../types.ts";
@@ -206,6 +207,12 @@ export async function applySteward(
     reason: `${request === null ? "" : `${request.by} requested a steward pass; `}${trigger.kind === "due" ? triggerReason(trigger) : `${counts.unjudged} of the judgment backlog's ${counts.members} members wait on the steward's judgment`}`,
     evidence: { hash },
   };
+  addProviderNeed(
+    report,
+    state.machine.accounts,
+    repo.slug,
+    opened.section.allowedProviders,
+  );
   const admitted = await admitAccount(
     state,
     repo.slug,

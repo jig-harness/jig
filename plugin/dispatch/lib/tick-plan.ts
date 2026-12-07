@@ -49,6 +49,7 @@ import type { PrLinkText } from "./work-links.ts";
 import { preparePriorities } from "./tick-priorities.ts";
 import { epicsSourceOf } from "./progress-review-epics.ts";
 import { rearmLockNeeds } from "./rearm-lock-needs.ts";
+import { addProviderNeed } from "./provider-allow.ts";
 
 /** Put the steward's recorded queue order on the tracked pickups, where this host owns the repository. */
 function orderTracked(
@@ -214,6 +215,7 @@ export function planObserved(
   const onlyLabeled = observation.labels?.onlyLabeled === true;
   const input = observedInput(context, observation, onlyLabeled);
   planRepo(context, repo.slug, report, input);
+  planProviderNeed(context, opened);
   // The merges planned other than done stay in view past the look-back.
   if (forge.ok && input.section.followupCommand !== null)
     keepOwedFollowups(
@@ -229,6 +231,29 @@ export function planObserved(
   preparePrioritiesOf(context, observation);
   planFailing(context, observation, onlyLabeled);
   report.planned = true;
+}
+
+/** A single repository need, regardless of how many launches the list blocks. */
+function planProviderNeed(
+  context: TickContext,
+  { repo, section, report, stages }: RepoObservation["opened"],
+): void {
+  const machine = context.options.machine;
+  if (machine == null) return;
+  const ready = report.actions.some(({ stage, release }) => {
+    if (stage === "followup" && release !== undefined) return false;
+    return (
+      (stage === "pickup" || stage === "rearm" || stage === "followup") &&
+      stages.has(stage)
+    );
+  });
+  if (!ready) return;
+  addProviderNeed(
+    report,
+    machine.accounts,
+    repo.slug,
+    section.allowedProviders,
+  );
 }
 
 /**

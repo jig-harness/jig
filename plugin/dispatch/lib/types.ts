@@ -410,6 +410,7 @@ export interface Unplaced {
 /** What a notification is about. */
 export type NotifyCause =
   | "double-claim"
+  | "no-allowed-provider"
   | "red-base"
   | "busy-holder"
   | "stalled"

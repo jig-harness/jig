@@ -146,6 +146,7 @@ function noLinkOf(n: LineNeed, tracker: Tracker): string | null {
     n.url !== null ||
     n.repo === "host" ||
     n.cause === "state-storage" ||
+    n.cause === "no-allowed-provider" ||
     n.cause === "tracker-unreachable"
   )
     return null;

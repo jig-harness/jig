@@ -25,6 +25,7 @@
 import { ok } from "../../shared/outcome.ts";
 import type { MachineAccount } from "./machine-config.ts";
 import { type Checked, invalid } from "./machine-values.ts";
+import type { RepoReport } from "./types.ts";
 import { PROVIDER_NAME } from "./provider-account.ts";
 
 /** The provider each subscription vendor's account sends a pass's text to. */
@@ -81,6 +82,49 @@ export function providerRefusal(
         : "its dispatch section names no allowed_providers, and a provider account needs the list to name its provider"
       : `its dispatch.allowed_providers is [${allow.providers.join(", ")}]`;
   return `${PROVIDER_NOT_ALLOWED}: ${allow.repo} does not allow the provider ${provider ?? `of the vendor ${account.vendor}`} of the account ${account.name}; ${why}`;
+}
+
+/** Why ready work has no account on this host that its repository admits. */
+function noAllowedProvider(
+  accounts: readonly MachineAccount[],
+  allow: AllowList,
+): string | null {
+  if (
+    allow.unread === true ||
+    accounts.some((account) => providerRefusal(account, allow) === null)
+  )
+    return null;
+  const allowed =
+    allow.providers === null
+      ? `[${DEFAULT_ALLOWED_PROVIDERS.join(", ")}] for subscription accounts only`
+      : `[${allow.providers.join(", ")}]`;
+  return `${allow.repo} has ready work, but no account on this host matches its allowed providers ${allowed}.`;
+}
+
+/** Show at most one need for all ready work blocked by the repository's list. */
+export function addProviderNeed(
+  report: RepoReport,
+  accounts: readonly MachineAccount[],
+  repo: string,
+  providers: AllowList["providers"] | undefined,
+): void {
+  if (report.actions.some((action) => action.cause === "no-allowed-provider"))
+    return;
+  const reason = noAllowedProvider(accounts, {
+    repo,
+    providers: providers ?? null,
+  });
+  if (reason === null) return;
+  report.actions.push({
+    stage: "notify",
+    cause: "no-allowed-provider",
+    target: repo,
+    record: "runtime",
+    reason,
+    evidence: {
+      title: "No account matches the repository's allowed providers",
+    },
+  });
 }
 
 /** `dispatch.allowed_providers`: absent, or a list of distinct provider names. */
