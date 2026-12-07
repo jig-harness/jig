@@ -4,22 +4,23 @@
  * it has asked for of each delivery, and where its older pages resume.
  */
 
-/** What the window holds of one GUID: its newest attempt's id, whether that failed, its redeliveries, its oldest attempt's time and its newest's. */
+/** What the window holds of one GUID: its newest attempt's id, whether that failed, the ids of its redeliveries, its original time, its newest attempt's time and whether its original attempt was read. */
 export type Seen = readonly [
   id: string,
   failed: boolean,
-  redeliveries: number,
+  redeliveryIds: readonly string[],
   originalAt: number | null,
   newestAt: number,
+  originalRead: boolean,
 ];
 
-/** A delivery to ask for: the failed attempt's id, its GUID, its original time, that attempt's time and the redeliveries so far. */
+/** A delivery to ask for: the failed attempt's id, its GUID, its original time, that attempt's time and the redeliveries read. */
 export type Ask = readonly [
   id: string,
   guid: string,
   originalAt: number,
   attemptAt: number,
-  redeliveries: number,
+  redeliveryIds: readonly string[],
 ];
 
 /** What the job has asked for of one GUID: its redeliveries so far, its original time and the attempt last asked about. */
@@ -49,7 +50,7 @@ export function own<T>(
 
 /**
  * Both views of the window, one entry a GUID: the later attempt speaks for
- * it, keeping either view's original time and the higher redelivery count.
+ * it, keeping either view's original time and the redeliveries of both.
  */
 export function mergeSeen(
   earlier: Readonly<Record<string, Seen>>,
@@ -67,9 +68,10 @@ export function mergeSeen(
     merged.set(guid, [
       newer[0],
       newer[1],
-      Math.max(newer[2], older[2]),
+      [...new Set([...newer[2], ...older[2]])],
       newer[3] ?? older[3],
       newer[4],
+      newer[5] || older[5],
     ]);
   }
   return Object.fromEntries(merged);
@@ -82,9 +84,9 @@ export function unfinishedWork(
   pending: readonly Ask[],
 ): Record<string, Seen> {
   const waiting = Object.fromEntries(
-    pending.map(([id, guid, originalAt, attemptAt, redeliveries]) => [
+    pending.map(([id, guid, originalAt, attemptAt, redeliveryIds]) => [
       guid,
-      [id, true, redeliveries, originalAt, attemptAt] satisfies Seen,
+      [id, true, redeliveryIds, originalAt, attemptAt, true] satisfies Seen,
     ]),
   );
   return Object.fromEntries(

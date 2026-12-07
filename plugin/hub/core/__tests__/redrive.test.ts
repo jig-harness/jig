@@ -672,6 +672,41 @@ test("partial scans keep a delivery's original time and its redelivery cap", asy
   );
 });
 
+test.each([
+  { above: [3], below: [2], posts: [] },
+  { above: [], below: [2], posts: ["/app/hook/deliveries/4/attempts"] },
+])(
+  "a retry with no record of a request waits for its original attempt, counting redeliveries $above read before it and $below after",
+  async ({ above, below, posts }) => {
+    harness = intakeHarness();
+    const now = harness.ports.clock.now();
+    const original = now - 5 * 60_000;
+    const ticks = (BigInt(original) * 10_000n + 122192928000000000n)
+      .toString(16)
+      .padStart(15, "0");
+    const guid = `${ticks.slice(7)}-${ticks.slice(3, 7)}-1${ticks.slice(0, 3)}-8000-000000000000`;
+    const retry = (id: number) =>
+      entry(id, guid, "Timed out", original + id * 1000, true);
+    const middle = "/app/hook/deliveries?per_page=100&cursor=middle";
+    const older = "/app/hook/deliveries?per_page=100&cursor=older";
+    const pages: Parameters<typeof fakeGithub>[0] = {
+      [FIRST_PAGE]: { entries: [retry(4)], next: middle },
+      [middle]: { entries: above.map(retry), next: older },
+      [older]: { fails: "server-fault" },
+    };
+    const github = fakeGithub(pages);
+    await runRedrive(github, "run-1");
+    expect(github.posts()).toEqual([]);
+    pages[older] = {
+      entries: [...below.map(retry), entry(1, guid, "Timed out", original)],
+      next: null,
+    };
+    harness.ports.advance(10 * 60_000);
+    expect(await runRedrive(github, "run-2")).toEqual(ok(undefined));
+    expect(github.posts()).toEqual([...posts]);
+  },
+);
+
 test("an unauthorized redelivery request fails the step, and a later run with a working credential redelivers the 429-refused delivery", async () => {
   harness = intakeHarness();
   const payload = (n: number) => ({

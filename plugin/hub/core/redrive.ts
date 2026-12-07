@@ -11,7 +11,8 @@
  * failures not yet asked for and, until the delivery ages out, what was
  * asked of each: a lagging delivery log causes no duplicate request, and
  * the cap and the original time hold when a scan reads only some of a
- * delivery's attempts. A refusal of a single delivery is recorded and
+ * delivery's attempts. A delivery with no record of a request waits until
+ * its original attempt is read, so every redelivery is counted. A refusal of a single delivery is recorded and
  * passed. A transport failure that needs a later retry is surfaced. A slow
  * or unreadable older page allows work from the pages already read, with the
  * mark left in place for the next run.
@@ -325,16 +326,16 @@ async function finishRun(
     });
   reportPending(ports, context, at.pending.length);
   // Keep the attempt history of deliveries still eligible for another try.
-  const since =
-    at.unread === true
-      ? at.since
-      : [
-          ...Object.values(at.asked).map(([, deliveryAt]) => deliveryAt),
-          ...at.pending.map(([, , deliveryAt]) => deliveryAt),
-        ].reduce(
-          (oldest, deliveryAt) => Math.min(oldest, deliveryAt),
-          at.reached ?? ports.clock.now(),
-        );
+  const since = [
+    ...Object.values(at.asked).map(([, deliveryAt]) => deliveryAt),
+    ...at.pending.map(([, , deliveryAt]) => deliveryAt),
+    ...Object.values(at.carried).flatMap(
+      ([, , , deliveryAt]) => deliveryAt ?? [],
+    ),
+  ].reduce(
+    (oldest, deliveryAt) => Math.min(oldest, deliveryAt),
+    at.unread === true ? at.since : (at.reached ?? ports.clock.now()),
+  );
   return ok({
     progress: { ...at, since },
     done: true,
@@ -349,7 +350,8 @@ async function askNext(
   at: RedriveProgress,
 ): Promise<Step> {
   const [ask, ...rest] = at.pending as [Ask, ...Ask[]];
-  const [id, guid, originalAt, attemptAt, redeliveries] = ask;
+  const [id, guid, originalAt, attemptAt, redeliveryIds] = ask;
+  const redeliveries = redeliveriesOf(redeliveryIds, own(at.asked, guid));
   reportPending(ports, context, at.pending.length);
   const sent = await ports.outbound.call(context, {
     system: "github",
@@ -499,7 +501,6 @@ async function prepareAsks(
       ...at,
       next: null,
       seen: {},
-      carried: {},
       ...pending.value,
     },
     done: false,
@@ -536,32 +537,53 @@ function gather(
   );
   for (const attempt of recent) {
     const known = gathered[attempt.guid];
-    const redelivered = attempt.redelivery ? 1 : 0;
+    const redelivered = attempt.redelivery ? [attempt.id] : [];
     const origin = originalAt(attempt);
     gathered[attempt.guid] =
       known === undefined
-        ? [attempt.id, !attempt.ok, redelivered, origin, attempt.at]
+        ? [
+            attempt.id,
+            !attempt.ok,
+            redelivered,
+            origin,
+            attempt.at,
+            !attempt.redelivery,
+          ]
         : [
             known[0],
             known[1],
-            known[2] + redelivered,
+            [...new Set([...known[2], ...redelivered])],
             origin === null ? known[3] : Math.min(known[3] ?? origin, origin),
             known[4],
+            known[5] || !attempt.redelivery,
           ];
   }
   return gathered;
 }
 
+/** The redeliveries of one GUID: those read, or those the job asked for when the log shows fewer. */
+function redeliveriesOf(
+  read: readonly string[],
+  asked: Asked | undefined,
+): number {
+  return Math.max(read.length, asked?.[0] ?? 0);
+}
+
 /**
  * The GUIDs whose newest attempt failed, under the redelivery cap, that
  * the directory's index does not hold; one at the cap is recorded as
- * given up.
+ * given up. One whose redeliveries cannot all be counted yet is carried.
  */
 async function toAsk(
   ports: RedrivePorts,
   context: UnitContext,
   at: RedriveProgress,
-): Promise<Outcome<{ pending: Ask[]; expired: number }, string>> {
+): Promise<
+  Outcome<
+    { pending: Ask[]; carried: Record<string, Seen>; expired: number },
+    string
+  >
+> {
   const cutoff = ports.clock.now() - SWEEP_MS;
   const since = Math.max(at.since, cutoff);
   const candidates = Object.entries(mergeSeen(at.carried, at.seen)).filter(
@@ -575,8 +597,10 @@ async function toAsk(
   );
   if (!held.ok) return held;
   const pending: Ask[] = [];
+  const carried: [string, Seen][] = [];
   let expired = 0;
-  for (const [guid, [id, , read, readAt, newestAt]] of candidates) {
+  for (const [guid, seen] of candidates) {
+    const [id, , redeliveryIds, readAt, newestAt, originalRead] = seen;
     const asked = own(at.asked, guid);
     const original = readAt ?? asked?.[1] ?? null;
     if (held.value.has(guid) || original === null) continue;
@@ -585,18 +609,18 @@ async function toAsk(
       continue;
     }
     if (newestAt < since) continue;
-    const redeliveries = Math.max(read, asked?.[0] ?? 0);
-    if (redeliveries < MOST_REDELIVERIES)
-      pending.push([id, guid, original, newestAt, redeliveries]);
-    else
+    const redeliveries = redeliveriesOf(redeliveryIds, asked);
+    if (redeliveries >= MOST_REDELIVERIES)
       ports.observability.event(context, {
         name: "hub.webhook.redrive-given-up",
         at: ports.clock.now(),
         fields: { delivery: guid, redeliveries },
       });
+    else if (asked === undefined && !originalRead) carried.push([guid, seen]);
+    else pending.push([id, guid, original, newestAt, redeliveryIds]);
   }
   pending.sort((left, right) => right[2] - left[2]);
-  return ok({ pending, expired });
+  return ok({ pending, carried: Object.fromEntries(carried), expired });
 }
 
 async function admittedGuids(
