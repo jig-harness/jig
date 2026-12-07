@@ -15,10 +15,12 @@ import {
 } from "./fixtures.ts";
 import {
   account,
+  codexAccount,
   exitWritten,
   machineFile,
   waitFor,
 } from "./launch-fixtures.ts";
+import { withOrigin } from "./pickup-fixtures.ts";
 
 let current: World | null = null;
 afterEach(() => {
@@ -71,6 +73,21 @@ async function apply(w: World) {
   const result = await w.dispatch(["--apply", "--json"]);
   expectSpawnExit(result, 0);
   return JSON.parse(result.stdout) as TickReceipt;
+}
+
+async function plan(w: World) {
+  const result = await w.dispatch(["--json"]);
+  expectSpawnExit(result, 0);
+  return JSON.parse(result.stdout) as TickReceipt;
+}
+
+function providerNeeds(w: World) {
+  const line = readLine(join(w.home, ".local", "state", "jig", "dispatch"));
+  if (!line.ok) throw new Error(line.failure.reason);
+  if (line.value === null) throw new Error("the tick did not write a line");
+  return line.value.needs.filter(
+    (need) => need.cause === "no-allowed-provider",
+  );
 }
 
 it("refuses a launch the default branch's list does not allow, though the checkout's list widens it", async () => {
@@ -133,14 +150,6 @@ it("reports one repository need across multiple refused launches and clears it w
     { branch: "feature/8-parked", linkedPR: 8, path },
   ]);
 
-  const providerNeeds = () => {
-    const line = readLine(join(w.home, ".local", "state", "jig", "dispatch"));
-    if (!line.ok) throw new Error(line.failure.reason);
-    if (line.value === null) throw new Error("the tick did not write a line");
-    return line.value.needs.filter(
-      (need) => need.cause === "no-allowed-provider",
-    );
-  };
   let since: string | undefined;
   for (let tick = 0; tick < 2; tick++) {
     const receipt = await apply(w);
@@ -152,7 +161,7 @@ it("reports one repository need across multiple refused launches and clears it w
         launch.detail.startsWith("provider-not-allowed:"),
       ),
     ).toHaveLength(2);
-    const needs = providerNeeds();
+    const needs = providerNeeds(w);
     expect(needs).toHaveLength(1);
     expect(needs[0]).toMatchObject({
       repo: SLUG,
@@ -167,10 +176,83 @@ it("reports one repository need across multiple refused launches and clears it w
     `issue_tracker:\n  adapter: github\n  github:\n    repository: ${SLUG}\ndispatch:\n  allowed_providers: [anthropic]\n`,
   );
   const receipt = await apply(w);
-  expect(providerNeeds()).toHaveLength(0);
+  expect(providerNeeds(w)).toHaveLength(0);
   for (const launch of receipt.repos[0]?.launches ?? []) {
     const id = launch.record;
     if (id !== null)
       await waitFor("the re-arm to finish", () => exitWritten(w, id));
   }
+});
+
+function stewardPlanningFixture(allowed: string) {
+  const w = fixture([allowed]);
+  withOrigin(w);
+  machineFile(
+    w,
+    [account(w, "steward", "steward@example.com")],
+    { steward: { enabled: true, every: "20m" } },
+    ["steward"],
+  );
+  w.setConfig(
+    `issue_tracker:\n  adapter: github\n  github:\n    repository: ${SLUG}\ndispatch:\n  identity: factory-bot\n  allowed_providers: [${allowed}]\n`,
+  );
+  w.setComments(7, [ledgerComment(701, stoppedLedger(7, 2))]);
+  return w;
+}
+
+it("judges the allow list against the accounts that serve the ready stage", async () => {
+  const w = fixture(["openai"]);
+  machineFile(w, [
+    { ...codexAccount(w, "pickup", "pickup-id"), stages: ["pickup"] },
+    { ...account(w, "rearm", "rearm@example.com"), stages: ["rearm"] },
+  ]);
+
+  await plan(w);
+
+  expect(providerNeeds(w)).toHaveLength(1);
+  expect(providerNeeds(w)[0]).toMatchObject({
+    repo: SLUG,
+    reason: expect.stringContaining("[openai]"),
+  });
+});
+
+it("keeps an unserved ready stage distinct from a provider refusal", async () => {
+  const w = fixture(["openai"]);
+  machineFile(w, [
+    { ...codexAccount(w, "pickup", "pickup-id"), stages: ["pickup"] },
+  ]);
+
+  await plan(w);
+
+  expect(providerNeeds(w)).toHaveLength(0);
+});
+
+it("raises the need when the host has no accounts", async () => {
+  const w = fixture(["openrouter"]);
+  machineFile(w, []);
+
+  await plan(w);
+
+  expect(providerNeeds(w)).toHaveLength(1);
+});
+
+it("raises the need for a due steward on a planning-only tick", async () => {
+  const w = stewardPlanningFixture("openrouter");
+
+  await plan(w);
+
+  expect(providerNeeds(w)).toHaveLength(1);
+  expect(providerNeeds(w)[0]).toMatchObject({
+    repo: SLUG,
+    reason: expect.stringContaining("[openrouter]"),
+  });
+});
+
+it("raises no provider need for an enabled steward with an empty backlog", async () => {
+  const w = stewardPlanningFixture("openrouter");
+  w.setPrs("open", []);
+
+  await plan(w);
+
+  expect(providerNeeds(w)).toHaveLength(0);
 });

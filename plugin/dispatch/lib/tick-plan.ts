@@ -35,7 +35,7 @@ import { type ReadRecord, settledEnds } from "./launches.ts";
 import { keepOwedFollowups } from "./followup-window.ts";
 import { holdBack, type PlanInput, planTick } from "./plan.ts";
 import type { SessionsReport } from "./runtime/port.ts";
-import { deadlineOf, type TickContext } from "./tick-context.ts";
+import { allRecords, deadlineOf, type TickContext } from "./tick-context.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import type { RepoReport } from "./types.ts";
 import { judgesOrders, orderByStewardRecords } from "./steward-orders.ts";
@@ -50,6 +50,10 @@ import { preparePriorities } from "./tick-priorities.ts";
 import { epicsSourceOf } from "./progress-review-epics.ts";
 import { rearmLockNeeds } from "./rearm-lock-needs.ts";
 import { addProviderNeed } from "./provider-allow.ts";
+import { stewardReady } from "./actions/steward.ts";
+import { stateRoot } from "../receipts.ts";
+import { stationContextOf } from "./line-station.ts";
+import type { ServedStage } from "./account-stages.ts";
 
 /** Put the steward's recorded queue order on the tracked pickups, where this host owns the repository. */
 function orderTracked(
@@ -205,17 +209,17 @@ function planFailing(
 }
 
 /** Plan one observed repository into its report. */
-export function planObserved(
+export async function planObserved(
   context: TickContext,
   observation: RepoObservation,
-): void {
+): Promise<void> {
   const { opened, forge } = observation;
   const { repo, report } = opened;
   orderTracked(context, observation);
   const onlyLabeled = observation.labels?.onlyLabeled === true;
   const input = observedInput(context, observation, onlyLabeled);
   planRepo(context, repo.slug, report, input);
-  planProviderNeed(context, opened);
+  await planProviderNeed(context, observation);
   // The merges planned other than done stay in view past the look-back.
   if (forge.ok && input.section.followupCommand !== null)
     keepOwedFollowups(
@@ -234,25 +238,42 @@ export function planObserved(
 }
 
 /** A single repository need, regardless of how many launches the list blocks. */
-function planProviderNeed(
+async function planProviderNeed(
   context: TickContext,
-  { repo, section, report, stages }: RepoObservation["opened"],
-): void {
+  observation: RepoObservation,
+): Promise<void> {
+  const { repo, section, report, stages } = observation.opened;
   const machine = context.options.machine;
   if (machine == null) return;
-  const ready = report.actions.some(({ stage, release }) => {
-    if (stage === "followup" && release !== undefined) return false;
-    return (
+  const ready = new Set<ServedStage>();
+  for (const { stage, release } of report.actions) {
+    if (stage === "followup" && release !== undefined) continue;
+    if (
       (stage === "pickup" || stage === "rearm" || stage === "followup") &&
       stages.has(stage)
-    );
-  });
-  if (!ready) return;
+    )
+      ready.add(stage);
+  }
+  if (
+    context.apply === null &&
+    (await stewardReady(
+      {
+        machine,
+        records: allRecords(context),
+        root: stateRoot(),
+        startedAt: context.startedMs,
+      },
+      observation,
+      stationContextOf(repo.slug, context.lineInputs.get(report.path)),
+    ))
+  )
+    ready.add("steward");
   addProviderNeed(
     report,
     machine.accounts,
     repo.slug,
     section.allowedProviders,
+    [...ready],
   );
 }
 

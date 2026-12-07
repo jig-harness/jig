@@ -42,9 +42,8 @@ the 402, 429 and 401 policies are built (`plugin/dispatch/lib/provider-spend.ts`
 and so is the read of an OpenCode Go account's [usage windows](#usage-windows)
 before each launch (`plugin/dispatch/lib/usage-windows.ts`,
 `plugin/shared/outbound/opencode-go-usage.ts`).
-The rest is not built yet: the allow list's reach over the measurement's replays
-and the repository need when no allowed account exists, redirect
-refusal (see [the routing environment](#the-routing-environment)) and a
+The rest is not built yet: the allow list's reach over the measurement's replays,
+redirect refusal (see [the routing environment](#the-routing-environment)) and a
 minimum length beyond 8 characters are not enforced; the
 per-run ceiling is not handed to the harness as its own limit, and a pass
 over it raises no need; Codex's provider refusals inside a drive's pass are

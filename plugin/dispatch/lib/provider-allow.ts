@@ -27,6 +27,7 @@ import type { MachineAccount } from "./machine-config.ts";
 import { type Checked, invalid } from "./machine-values.ts";
 import type { RepoReport } from "./types.ts";
 import { PROVIDER_NAME } from "./provider-account.ts";
+import { serves, type ServedStage } from "./account-stages.ts";
 
 /** The provider each subscription vendor's account sends a pass's text to. */
 const VENDOR_PROVIDER: Record<string, string> = {
@@ -88,12 +89,19 @@ export function providerRefusal(
 function noAllowedProvider(
   accounts: readonly MachineAccount[],
   allow: AllowList,
+  stages: readonly ServedStage[],
 ): string | null {
-  if (
-    allow.unread === true ||
-    accounts.some((account) => providerRefusal(account, allow) === null)
-  )
-    return null;
+  if (allow.unread === true) return null;
+  const blocked =
+    accounts.length === 0 ||
+    stages.some((stage) => {
+      const serving = accounts.filter((account) => serves(account, stage));
+      return (
+        serving.length > 0 &&
+        serving.every((account) => providerRefusal(account, allow) !== null)
+      );
+    });
+  if (!blocked) return null;
   const allowed =
     allow.providers === null
       ? `[${DEFAULT_ALLOWED_PROVIDERS.join(", ")}] for subscription accounts only`
@@ -107,13 +115,21 @@ export function addProviderNeed(
   accounts: readonly MachineAccount[],
   repo: string,
   providers: AllowList["providers"] | undefined,
+  stages: readonly ServedStage[],
 ): void {
-  if (report.actions.some((action) => action.cause === "no-allowed-provider"))
+  if (
+    stages.length === 0 ||
+    report.actions.some((action) => action.cause === "no-allowed-provider")
+  )
     return;
-  const reason = noAllowedProvider(accounts, {
-    repo,
-    providers: providers ?? null,
-  });
+  const reason = noAllowedProvider(
+    accounts,
+    {
+      repo,
+      providers: providers ?? null,
+    },
+    stages,
+  );
   if (reason === null) return;
   report.actions.push({
     stage: "notify",

@@ -114,7 +114,7 @@ function triggerReason(
 
 /** Pace automatic cause-only catch-up so it cannot drain the host budget. */
 function causeCatchUpWaits(
-  state: ApplyState,
+  state: StewardReadState,
   repo: string,
   backlog: Backlog,
   judged: ReadonlySet<string>,
@@ -152,51 +152,16 @@ export async function applySteward(
   const off = notRunning(opened, config);
   if (off !== null) return skip(off);
   await replayPending(state, repo.slug, report);
-  const prepared = await prepareRequest(state, repo.slug, skip);
-  if (prepared === null) return;
-  const { request, currentRecords } = prepared;
-  if (!mayStart(state, observation, request, currentRecords)) return;
-  const judged = judgedMembers(
-    repo.slug,
-    state.root,
-    new Set(
-      state.records.filter((r) => holds(r.state)).map((r) => r.record.id),
-    ),
-  );
-  const found = await backlogOf(state, observation, station, judged);
-  if (!found.ok) return skip(found.failure.reason);
-  const backlog = found.value.backlog;
-  const refusals = unshownRefusals(
-    repo.slug,
-    observation.tracked.pickups,
-    undefined,
-    state.root,
-    refusedRearms(observation, state.root),
-  );
-  const trigger = triggerWithRefusals(
-    stewardTrigger(backlog.members, judged),
-    refusals,
-  );
-  if (trigger.kind !== "due" && request === null) {
-    report.steward = notStarted(trigger);
-    return;
-  }
-  if (
-    request === null &&
-    refusals === 0 &&
-    causeCatchUpWaits(state, repo.slug, backlog, judged)
-  )
-    return skip(
-      "historical cause catch-up waits an hour after this repository's last steward pass",
-    );
-  const counts = countsOf(trigger);
-  const read = await readDigest(
+  const prepared = await prepareStewardLaunch(
     state,
     observation,
-    backlog,
-    found.value.queue,
-    found.value.releases,
+    station,
+    skip,
   );
+  if (!prepared.ready) return;
+  const { request, trigger, backlog, queue, releases } = prepared;
+  const counts = countsOf(trigger);
+  const read = await readDigest(state, observation, backlog, queue, releases);
   if (!read.ok) return skip(read.failure.reason);
   const digest = read.value;
   const hash = backlogHash(backlog.members);
@@ -212,6 +177,7 @@ export async function applySteward(
     state.machine.accounts,
     repo.slug,
     opened.section.allowedProviders,
+    ["steward"],
   );
   const admitted = await admitAccount(
     state,
@@ -268,6 +234,102 @@ export async function applySteward(
   // the request to start anew.
 }
 
+/** The launch-record and machine state a read-only steward projection needs. */
+export type StewardReadState = Pick<
+  ApplyState,
+  "machine" | "records" | "root" | "startedAt"
+>;
+
+type StewardMode = "apply" | "read";
+type StewardPreparation =
+  | { ready: false }
+  | {
+      ready: true;
+      request: StewardRequest | null;
+      trigger: StewardTrigger;
+      backlog: Backlog;
+      queue: PoolIssue[];
+      releases: StewardReleaseEvidence[];
+    };
+
+/**
+ * Whether this observation has steward work ready to launch, without settling
+ * requests, replaying launches or changing the report.
+ */
+export async function stewardReady(
+  state: StewardReadState,
+  observation: RepoObservation,
+  station: StationContext,
+): Promise<boolean> {
+  if (notRunning(observation.opened, state.machine.steward) !== null)
+    return false;
+  const prepared = await prepareStewardLaunch(
+    state,
+    observation,
+    station,
+    () => undefined,
+    "read",
+  );
+  return prepared.ready;
+}
+
+/** The shared trigger projection behind an apply and a read-only planning tick. */
+async function prepareStewardLaunch(
+  state: StewardReadState,
+  observation: RepoObservation,
+  station: StationContext,
+  skip: (status: string) => void,
+  mode: StewardMode = "apply",
+): Promise<StewardPreparation> {
+  const { opened } = observation;
+  const { repo, report } = opened;
+  const prepared = await prepareRequest(state, repo.slug, skip, mode);
+  if (prepared === null) return { ready: false };
+  const { request, currentRecords } = prepared;
+  if (!mayStart(state, observation, request, currentRecords, mode))
+    return { ready: false };
+  const judged = judgedMembers(
+    repo.slug,
+    state.root,
+    new Set(
+      state.records.filter((r) => holds(r.state)).map((r) => r.record.id),
+    ),
+  );
+  const found = await backlogOf(state, observation, station, judged);
+  if (!found.ok) {
+    if (mode === "apply") skip(found.failure.reason);
+    return { ready: false };
+  }
+  const { backlog } = found.value;
+  const refusals = unshownRefusals(
+    repo.slug,
+    observation.tracked.pickups,
+    undefined,
+    state.root,
+    refusedRearms(observation, state.root),
+  );
+  const trigger = triggerWithRefusals(
+    stewardTrigger(backlog.members, judged),
+    refusals,
+  );
+  if (trigger.kind !== "due" && request === null) {
+    if (mode === "apply") report.steward = notStarted(trigger);
+    return { ready: false };
+  }
+  if (
+    request === null &&
+    refusals === 0 &&
+    causeCatchUpWaits(state, repo.slug, backlog, judged)
+  ) {
+    if (mode === "apply")
+      skip(
+        "historical cause catch-up waits an hour after this repository's last steward pass",
+      );
+    return { ready: false };
+  }
+  return { ready: true, request, trigger, ...found.value };
+}
+
 /** Why the steward does not run on this repository at all, or `null`. */
 function notRunning(
   opened: RepoObservation["opened"],
@@ -285,9 +347,10 @@ function notRunning(
  * Returns `null` once the request is settled or kept waiting for this tick.
  */
 async function prepareRequest(
-  state: ApplyState,
+  state: StewardReadState,
   slug: string,
   skip: (status: string) => void,
+  mode: StewardMode,
 ): Promise<{
   request: StewardRequest | null;
   currentRecords: ReadRecord[] | null;
@@ -296,10 +359,11 @@ async function prepareRequest(
   if (request === null) return { request: null, currentRecords: null };
   const fresh = await readLaunches(state.root);
   if (fresh.unreadable.length > 0) {
-    skip("the steward's launches did not all read");
+    if (mode === "apply") skip("the steward's launches did not all read");
     return null;
   }
-  if (settleRequest(state, slug, request, fresh.records, skip)) return null;
+  if (settleRequest(state, slug, request, fresh.records, skip, mode))
+    return null;
   return { request, currentRecords: fresh.records };
 }
 
@@ -311,15 +375,21 @@ async function prepareRequest(
  * Whether the request needs no further handling this tick.
  */
 function settleRequest(
-  state: ApplyState,
+  state: StewardReadState,
   slug: string,
   request: StewardRequest,
   records: readonly ReadRecord[],
   skip: (status: string) => void,
+  mode: StewardMode,
 ): boolean {
-  if (answerRequest(state, slug, request, records, skip)) return true;
+  if (mode === "apply") {
+    if (answerRequest(state, slug, request, records, skip)) return true;
+  } else if (records.some((r) => answersStewardRequest(r, request))) {
+    return true;
+  }
   const pending = records.find((r) => pendingForStewardRequest(r, request));
   if (pending === undefined) return false;
+  if (mode === "read") return true;
   if (pending.state.kind === "unknown") {
     skip(
       `${request.by}'s request is kept: steward launch ${pending.record.id} has an ambiguous claim (${pending.state.reason}) and awaits operator resolution`,
@@ -340,7 +410,7 @@ function settleRequest(
  * wrapper or execution evidence. Whether it was settled.
  */
 function answerRequest(
-  state: ApplyState,
+  state: StewardReadState,
   slug: string,
   request: StewardRequest,
   records: readonly ReadRecord[],
@@ -361,7 +431,7 @@ function answerRequest(
 
 /** Report or consume a rule refusal on `report`, returning `false`. */
 function denyStart(
-  state: ApplyState,
+  state: StewardReadState,
   request: StewardRequest | null,
   report: RepoReport,
   rule: StewardRule,
@@ -381,31 +451,33 @@ function denyStart(
  * holder that ended before a replacement request arrived never consumes it.
  */
 function mayStart(
-  state: ApplyState,
+  state: StewardReadState,
   observation: RepoObservation,
   request: StewardRequest | null,
   currentRecords: readonly ReadRecord[] | null,
+  mode: StewardMode,
 ): boolean {
   const { opened, forge } = observation;
   const { repo, report } = opened;
   const authoritative = currentRecords ?? state.records;
   if (stewardHeld(authoritative, repo.slug))
-    return denyStart(state, request, report, "held");
+    return mode === "apply" ? denyStart(state, request, report, "held") : false;
   if (request !== null && stewardHeld(state.records, repo.slug)) {
-    report.steward = {
-      status: `${request.by}'s request waits for the next tick: the earlier steward holder ended during this tick`,
-      requestedBy: request.by,
-    };
+    if (mode === "apply")
+      report.steward = {
+        status: `${request.by}'s request waits for the next tick: the earlier steward holder ended during this tick`,
+        requestedBy: request.by,
+      };
     return false;
   }
   if (!forge.ok || report.records.some((r) => !r.ok)) {
-    report.steward = { status: "the digest's records did not all read" };
+    if (mode === "apply")
+      report.steward = { status: "the digest's records did not all read" };
     return false;
   }
   const runs = countedRuns(authoritative, stewardRuns(null, state.root));
-  return stewardBudgetSpent(runs, currentMs())
-    ? denyStart(state, request, report, "budget")
-    : true;
+  if (!stewardBudgetSpent(runs, currentMs())) return true;
+  return mode === "apply" ? denyStart(state, request, report, "budget") : false;
 }
 
 /** What a steward launch is started with, beside what every steward record holds. */
@@ -477,7 +549,7 @@ type BacklogCounts = { members: number; unjudged: number };
 
 /** Take a requested pass a rule refused, saying which on the receipt and in the outcome log. */
 function refuseRequest(
-  state: ApplyState,
+  state: StewardReadState,
   request: StewardRequest,
   report: RepoReport,
   rule: StewardRule,
@@ -555,7 +627,7 @@ async function replayPending(
 
 /** The judgment backlog, derived from the whole queue: a queued item the tick did not read is read now. */
 async function backlogOf(
-  state: ApplyState,
+  state: StewardReadState,
   observation: RepoObservation,
   station: StationContext,
   judged: ReadonlySet<string>,
@@ -625,7 +697,7 @@ function notStarted(
 
 /** The facts the tick already read that the judgment backlog is derived from. */
 function backlogInput(
-  state: ApplyState,
+  state: StewardReadState,
   observation: RepoObservation,
   station: StationContext,
   queue: PoolIssue[],
