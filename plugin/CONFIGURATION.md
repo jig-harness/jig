@@ -387,31 +387,54 @@ post-merge follow-up still applies.
 
 With `mode: shadow`, the policy runs against live pull requests before it
 merges any. A [shadow mode](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
-tick runs the merge stage as it would to merge: the host stop file, the
-choice of candidates, the fresh read of the default branch, the class and
-every admission check, and the 60-second admission window. Where it would
-send the merge, it records one line instead:
-`would merge PR #<n> at <head> under class <class>`. A candidate the
-policy refuses records the same reason a merging policy gives. Like a
-merge, it stops at the first candidate it would merge, so at most one per
-repository per tick.
+tick runs the merge stage's admission as it would to merge: the host stop
+file, the choice of candidates, the fresh read of the default branch, the
+class and every admission check, and the 60-second admission window. Where
+it would send the merge, it records one line instead:
+`would merge PR #<n> at <head> under class <class>`. Like a merge, it stops
+at the first candidate it would merge, so at most one per repository per
+tick.
+
+A shadow records refusals and failed reads exactly as the merging stage
+does, with the same wording. A refusal the policy decides (no class, a
+label, a path, a hold) is a verdict; a read that fails, such as a fresh
+snapshot, comparison or tracker read that does not answer, stays a failed
+read and fails the tick as it does in `merge` mode.
+
+A shadow stops where the merge would be sent, so it skips the last checks
+the merge makes just before its write: the re-read of the linked tracker
+facts, the drive's convergence certificate, the review summary and Ready
+timeline, the final read of the pull request, and the host stop check
+before the attempt is recorded. A `would merge` line means the admission
+passed, not that every one of those last checks would.
 
 A shadow needs no App. When `identity` names one, it also checks the App's
-installation and the default branch's protection, the reads a merge makes
-before it writes, and the line says whether they would allow the merge or
-why not. A shadow sends no merge, adds no `jig:auto-merged` label, writes
-no merge journal entry and never writes `$JIG_HOME/merge.pause` or raises a
-need.
+installation and token and the default branch's protection against it, and
+the line says whether they would allow the merge, or why they would refuse
+it. A check that gets no answer, or an answer that does not read, is
+recorded as a failed read (`… but the merge App and branch protection
+checks did not read (<class>): <reason>`), not as a refusal. A shadow sends
+no merge, adds no `jig:auto-merged` label, writes no merge journal entry
+and never writes `$JIG_HOME/merge.pause` or raises a need.
+
+Because a shadow writes no journal entry, it evaluates an eligible pull
+request again on every apply tick. Each tick costs the admission reads (the
+default branch snapshot, the comparison, the linked tracker items, the
+review summary, and the Ready timeline where draft-skipping reviewers are
+configured) and, with an App named, the App reads: its installation, two
+installation token mints and its repository listing, then three or more
+protection reads.
 
 The dispatcher marks each of these records as a shadow's (their source is
-`shadow delegated merge at <owner>/<repo>`). The dispatch dashboard shows
-them on the repository's line with a `shadow merge` tag, `jig ask` prints
-the one about a pull request as its `shadow` field, and the
-`jig dispatch --apply` report prints them as `read shadow`. Compare them with what
-people merged. A shadow never becomes a merge by itself: switching to
-`mode: merge` is a policy change a person merges on the default branch.
-The dispatcher reads the mode from the default branch, like every other
-field here, and only the `dispatch` component reads it.
+`shadow delegated merge at <owner>/<repo>`). The dispatch dashboard shows a
+verdict on the repository's line with a `shadow merge` tag and a failed
+read among the failed reads, prefixed `shadow merge:`; `jig ask` prints
+those about a pull request as its `shadow` field, and the
+`jig dispatch --apply` report marks them `ok shadow` or `FAILED shadow`.
+Compare them with what people merged. A shadow never becomes a merge by
+itself: switching to `mode: merge` is a policy change a person merges on
+the default branch. The dispatcher reads the mode from the default branch,
+like every other field here, and only the `dispatch` component reads it.
 
 [ADR-0030](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
 records the decision.

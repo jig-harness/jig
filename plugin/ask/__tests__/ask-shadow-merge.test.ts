@@ -52,7 +52,13 @@ function line(repos: LineRepo[]): LineSnapshot {
   } as unknown as LineSnapshot;
 }
 
-function world(shadowMerges?: string[]): SendWorld {
+const UNREAD =
+  "PR #12 tracker evidence did not read. the tracker did not answer";
+
+function world(
+  shadowMerges?: string[],
+  failedReads: LineRepo["failedReads"] = [],
+): SendWorld {
   const w = sendWorld();
   current = w;
   pullRequest(
@@ -68,7 +74,7 @@ function world(shadowMerges?: string[]): SendWorld {
         path: w.repo,
         stages: ["rearm"],
         refused: null,
-        failedReads: [],
+        failedReads,
         notes: [],
         ...(shadowMerges === undefined ? {} : { shadowMerges }),
       },
@@ -80,13 +86,27 @@ function world(shadowMerges?: string[]): SendWorld {
 }
 
 it("names the shadow's verdict on this pull request, and no other's", async () => {
-  const w = world([
-    WOULD,
-    "PR #120 waits for a person. no delegated merge class selects this pull request",
-  ]);
+  const w = world(
+    [
+      WOULD,
+      "PR #120 waits for a person. no delegated merge class selects this pull request",
+    ],
+    [
+      {
+        record: "forge",
+        source: `shadow delegated merge at ${REPO}`,
+        detail: UNREAD,
+        shadow: true,
+      },
+      { record: "forge", source: "gh", detail: "PR #12 comments did not read" },
+    ],
+  );
   const json = await w.ask([`drive@${REPO}#12`, "--json"]);
   expectSpawnExit(json, 0);
-  expect((JSON.parse(json.stdout) as AskAnswer).shadow).toEqual([WOULD]);
+  expect((JSON.parse(json.stdout) as AskAnswer).shadow).toEqual([
+    WOULD,
+    UNREAD,
+  ]);
   const text = await w.ask([`drive@${REPO}#12`]);
   expectSpawnExit(text, 0);
   expect(text.stdout).toContain(`shadow merge: ${WOULD}`);

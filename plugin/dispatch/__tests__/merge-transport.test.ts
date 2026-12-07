@@ -11,6 +11,7 @@ import {
   mergeAtCertifiedHead,
   type MergeTransportDependencies,
 } from "../lib/merge-transport.ts";
+import { answerUnread } from "../lib/merge-transport-app.ts";
 import {
   protectionReader,
   verifyProtection,
@@ -786,6 +787,33 @@ describe("delegated merge transport", () => {
 });
 
 describe("the read-only merge authority check", () => {
+  test("tells an answer that does not read from a refusal", async () => {
+    const check = async (options: Parameters<typeof fixture>[0]) => {
+      const { deps } = fixture(options);
+      const checked = await checkMergeAuthority(
+        repo,
+        identity,
+        false,
+        undefined,
+        deps,
+      );
+      return checked.ok ? null : answerUnread(checked.failure);
+    };
+    expect(await check({ classic: "not protection" })).toBe(true);
+    expect(
+      await check({
+        bypass: [
+          {
+            actor_type: "Integration",
+            actor_id: 25,
+            bypass_mode: "pull_request",
+          },
+        ],
+      }),
+    ).toBe(false);
+    expect(await check({ noKey: true })).toBe(false);
+  });
+
   test("reads the App and the protection a merge reads, and writes nothing", async () => {
     const { events, deps } = fixture();
     const protection: string[] = [];

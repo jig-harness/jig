@@ -791,9 +791,12 @@ export async function applyDelegatedMerge(
   }
   if (policy.value === null) return;
   const from = opened.report.records.length;
-  await mergeOne(context, obs, policy.value, bound, io);
-  if (policy.value.mode === "shadow")
-    markShadow(opened.report.records, from, opened.repo.slug);
+  try {
+    await mergeOne(context, obs, policy.value, bound, io);
+  } finally {
+    if (policy.value.mode === "shadow")
+      markShadow(opened.report.records, from, opened.repo.slug);
+  }
 }
 
 /** The host's stop, then the first candidate the policy admits; in shadow mode, recorded where it would merge. */
@@ -845,7 +848,7 @@ async function sendAdmitted(
     io.checkMergeAuthority,
   );
   if (verdict === null) return "stale";
-  reportMerge(obs, verdict, true);
+  reportMerge(obs, verdict.detail, verdict.ok);
   return "settled";
 }
 

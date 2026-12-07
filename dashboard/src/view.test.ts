@@ -948,6 +948,24 @@ describe("a repository", () => {
       CLOCK,
     );
     expect(row.note).toBe("rearm, notify");
+    expect(
+      repoRow(
+        {
+          ...REPO,
+          failedReads: [
+            {
+              record: "forge",
+              source: "shadow delegated merge at example/web",
+              detail: "PR #6 has no fresh evidence at the certified head",
+              shadow: true,
+            },
+          ],
+        },
+        CLOCK,
+      ).note,
+    ).toBe(
+      "rearm, notify. shadow merge: PR #6 has no fresh evidence at the certified head",
+    );
     expect(row.shadow).toEqual([
       "would merge PR #7 at abc under class routine; the merge App and branch protection would allow it",
     ]);

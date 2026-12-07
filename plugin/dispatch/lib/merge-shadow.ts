@@ -4,9 +4,11 @@
  * the merge it records what it would do instead. Nothing reaches the forge:
  * no merge, no outcome label, no merge journal entry, no pause file.
  */
+import type { FailureClass } from "../../shared/outbound/failure.ts";
 import { currentMs } from "../../shared/time.ts";
 import type { MergeAdmission, MergeIdentity } from "./merge-policy.ts";
 import type { MergeStageIo } from "./merge-stage-io.ts";
+import { answerUnread } from "./merge-transport-app.ts";
 import { MERGE_EVIDENCE_MAX_AGE_MS } from "./merge-transport.ts";
 import type { TickBound } from "./sources/bounded.ts";
 import type { RecordRead, RepoTarget } from "./types.ts";
@@ -32,6 +34,21 @@ export interface ShadowAttempt {
 const NO_APP =
   "no merge App is configured, so its eligibility and branch protection were not checked";
 
+/** The failure classes that say the call did not get an answer, not that the App or protection refused. */
+const UNANSWERED: ReadonlySet<FailureClass> = new Set([
+  "rate-limited",
+  "local-contention",
+  "unreachable",
+  "too-costly",
+  "server-fault",
+]);
+
+/** A shadow's record of an admitted pull request: `ok` is false when the App and protection checks did not read. */
+export interface ShadowRecord {
+  detail: string;
+  ok: boolean;
+}
+
 /**
  * What an admitted pull request's merge would have done, or `null` when its
  * admission is older than a merge may send on, so the stage admits it again
@@ -44,27 +61,33 @@ export async function shadowVerdict(
   bound: TickBound,
   check: MergeStageIo["checkMergeAuthority"],
   now: () => number = currentMs,
-): Promise<string | null> {
+): Promise<ShadowRecord | null> {
   const expired = () =>
     now() - attempt.readStartedAt >= MERGE_EVIDENCE_MAX_AGE_MS;
   if (expired()) return null;
-  const authority =
+  const checked =
     identity === null
-      ? NO_APP
-      : authorityText(
-          await check(repo, identity, attempt.workflowChanges, bound),
-        );
+      ? null
+      : await check(repo, identity, attempt.workflowChanges, bound);
   if (expired()) return null;
   const { grant } = attempt;
-  return `would merge PR #${attempt.pr} at ${grant.head} under class ${grant.className}; ${authority}`;
-}
-
-function authorityText(
-  checked: Awaited<ReturnType<MergeStageIo["checkMergeAuthority"]>>,
-): string {
-  return checked.ok
-    ? "the merge App and branch protection would allow it"
-    : `the merge App or branch protection would refuse it: ${checked.failure.reason}`;
+  const would = `would merge PR #${attempt.pr} at ${grant.head} under class ${grant.className}`;
+  if (checked === null) return { detail: `${would}; ${NO_APP}`, ok: true };
+  if (checked.ok)
+    return {
+      detail: `${would}; the merge App and branch protection would allow it`,
+      ok: true,
+    };
+  const { code, reason } = checked.failure;
+  return UNANSWERED.has(code) || answerUnread(checked.failure)
+    ? {
+        detail: `${would}, but the merge App and branch protection checks did not read (${code}): ${reason}`,
+        ok: false,
+      }
+    : {
+        detail: `${would}; the merge App or branch protection would refuse it: ${reason}`,
+        ok: true,
+      };
 }
 
 /** Mark the stage's records from index `from` on as a shadow's. */

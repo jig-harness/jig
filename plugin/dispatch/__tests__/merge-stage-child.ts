@@ -23,14 +23,18 @@ import { readSection } from "../lib/section.ts";
 import type { TickContext } from "../lib/tick-context.ts";
 import { applyDelegatedMerge } from "../lib/tick-merge.ts";
 import type { RepoObservation } from "../lib/tick-observe.ts";
+import { unreadable } from "../lib/merge-transport-app.ts";
+import type { SummaryReport } from "../../skills/drive-pr/scripts/summary-findings.ts";
 import type { Action, DrivenPr, RecordRead } from "../lib/types.ts";
 
 export interface MergeStageScenario {
   mode: "merge" | "shadow";
   /** Whether the policy names its merge App. */
   identity: boolean;
-  /** How the App check answers, where one is named. */
-  authority?: "allow" | "refuse";
+  /** How the App check answers, where one is named: allows, refuses, or does not read (no answer, or one that does not read). */
+  authority?: "allow" | "refuse" | "unreachable" | "unreadable";
+  /** PR #6, whose listed head moved since its drive converged, is tried first. */
+  earlier?: boolean;
   /** The one way the pull request differs from an eligible one. */
   change?:
     | "commit-type"
@@ -39,7 +43,8 @@ export interface MergeStageScenario {
     | "item-label"
     | "refused-path"
     | "hold-label"
-    | "host-paused";
+    | "host-paused"
+    | "summary-throws";
 }
 
 export interface MergeStageResult {
@@ -52,6 +57,8 @@ export interface MergeStageResult {
   pauseFile: boolean;
   /** Whether the merge journal holds an attempt at the head. */
   journal: boolean;
+  /** What the stage threw, if it did. */
+  threw: string | null;
 }
 
 const SLUG = "example/project";
@@ -143,10 +150,10 @@ function facts(scenario: MergeStageScenario): ForgeFacts {
   };
 }
 
-function drive(): DrivenPr {
+function drive(number = PR): DrivenPr {
   return {
-    number: PR,
-    url: `https://github.com/${SLUG}/pull/${PR}`,
+    number,
+    url: `https://github.com/${SLUG}/pull/${number}`,
     title: "fix: report a missing session",
     head: HEAD,
     class: "done",
@@ -159,6 +166,40 @@ function drive(): DrivenPr {
       round: 2,
     },
   } as DrivenPr;
+}
+
+function summary(): SummaryReport {
+  return {
+    pr: PR,
+    stickyCommentId: 100,
+    declaredUnanchored: 0,
+    total: 0,
+    findings: [],
+    unaddressed: [],
+    ignoredBacklog: [],
+    notBlockingBacklog: [],
+  };
+}
+
+function authority(
+  answer: MergeStageScenario["authority"],
+): Awaited<ReturnType<MergeStageIo["checkMergeAuthority"]>> {
+  if (answer === "refuse")
+    return {
+      ok: false,
+      failure: outboundFailure(
+        "unauthorized",
+        "the configured merge App is not an eligible installation of this repository",
+      ),
+    };
+  if (answer === "unreachable")
+    return {
+      ok: false,
+      failure: outboundFailure("unreachable", "GitHub did not answer in time"),
+    };
+  if (answer === "unreadable")
+    return unreadable("GitHub returned an unreadable merge App answer");
+  return ok(undefined);
 }
 
 function io(
@@ -205,16 +246,11 @@ function io(
     // The author is no trusted automation, so the stage never asks.
     readAutomationFacts: async () =>
       failed("unreadable", "the author is no trusted automation"),
-    summaryReport: async () => ({
-      pr: PR,
-      stickyCommentId: 100,
-      declaredUnanchored: 0,
-      total: 0,
-      findings: [],
-      unaddressed: [],
-      ignoredBacklog: [],
-      notBlockingBacklog: [],
-    }),
+    summaryReport: async () => {
+      if (scenario.change === "summary-throws")
+        throw new Error("the summary read broke");
+      return summary();
+    },
     mergeAtCertifiedHead: async () => {
       calls.transport++;
       return {
@@ -228,15 +264,7 @@ function io(
     },
     checkMergeAuthority: async () => {
       calls.authority++;
-      return scenario.authority === "refuse"
-        ? {
-            ok: false,
-            failure: outboundFailure(
-              "unauthorized",
-              "the configured merge App is not an eligible installation of this repository",
-            ),
-          }
-        : ok(undefined);
+      return authority(scenario.authority);
     },
   };
 }
@@ -261,10 +289,15 @@ function observation(scenario: MergeStageScenario): RepoObservation {
       scoped: false,
       inScope: new Set(),
       disputed: new Set(),
-      open: [{ number: PR, headRefOid: HEAD }],
+      open: [
+        ...(scenario.earlier === true
+          ? [{ number: 6, headRefOid: "d".repeat(40) }]
+          : []),
+        { number: PR, headRefOid: HEAD },
+      ],
       login: "maintainer",
     },
-    drives: [drive()],
+    drives: scenario.earlier === true ? [drive(6), drive()] : [drive()],
     held: new Set(),
     serialized: { held: new Set(), unplaced: new Set() },
   } as unknown as RepoObservation;
@@ -288,13 +321,19 @@ async function main(): Promise<void> {
       signal: AbortSignal.timeout(60_000),
     },
   } as unknown as TickContext;
-  await applyDelegatedMerge(context, obs, io(scenario, calls));
+  let threw: string | null = null;
+  try {
+    await applyDelegatedMerge(context, obs, io(scenario, calls));
+  } catch (error) {
+    threw = error instanceof Error ? error.message : String(error);
+  }
   const result: MergeStageResult = {
     records: obs.opened.report.records,
     actions: obs.opened.report.actions,
     ...calls,
     pauseFile: existsSync(pause),
     journal: previouslyAttempted(SLUG, PR, HEAD),
+    threw,
   };
   process.stdout.write(JSON.stringify(result));
 }

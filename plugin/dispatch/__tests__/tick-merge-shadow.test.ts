@@ -14,6 +14,7 @@ import { ok } from "../../shared/outcome.ts";
 import { outboundFailure } from "../../shared/outbound/failure.ts";
 import { parseMergePolicy } from "../lib/merge-policy.ts";
 import { markShadow, shadowVerdict } from "../lib/merge-shadow.ts";
+import { unreadable } from "../lib/merge-transport-app.ts";
 import type { RecordRead } from "../lib/types.ts";
 import type {
   MergeStageResult,
@@ -115,6 +116,57 @@ describe("a shadow policy with an eligible candidate", () => {
   });
 });
 
+describe("a shadow whose App check did not read", () => {
+  test.each([
+    [
+      "no answer",
+      "unreachable",
+      "(unreachable): GitHub did not answer in time",
+    ],
+    [
+      "an answer that does not read",
+      "unreadable",
+      "(invalid): GitHub returned an unreadable merge App answer",
+    ],
+  ] as const)(
+    "records %s as a failed read, not a refusal",
+    (_why, authority, says) => {
+      const shadow = stage({ mode: "shadow", identity: true, authority });
+      expect(shadow.transport).toBe(0);
+      expect(shadow.records).toEqual([
+        {
+          record: "forge",
+          source: SHADOW_SOURCE,
+          detail: `would merge PR #7 at ${HEAD} under class routine, but the merge App and branch protection checks did not read ${says}`,
+          ok: false,
+          shadow: true,
+        },
+      ]);
+    },
+  );
+});
+
+describe("a shadow stage that stops on a defect", () => {
+  test("still marks what it recorded before", () => {
+    const shadow = stage({
+      mode: "shadow",
+      identity: false,
+      earlier: true,
+      change: "summary-throws",
+    });
+    expect(shadow.threw).toBe("the summary read broke");
+    expect(shadow.records).toEqual([
+      {
+        record: "forge",
+        source: SHADOW_SOURCE,
+        detail: "PR #6 has no fresh evidence at the certified head",
+        ok: false,
+        shadow: true,
+      },
+    ]);
+  });
+});
+
 describe("a shadow policy refuses as the merging stage does", () => {
   test.each([
     ["class selection", "commit-type", "no delegated merge class selects"],
@@ -196,9 +248,39 @@ describe("a shadow verdict", () => {
     expect(asked).toEqual([
       [repo, { appId: 17, installationId: 42 }, true, bound],
     ]);
-    expect(verdict).toEndWith(
-      "the merge App or branch protection would refuse it: GitHub did not answer",
-    );
+    expect(verdict).toEqual({
+      detail: `would merge PR #7 at ${HEAD} under class routine, but the merge App and branch protection checks did not read (unreachable): GitHub did not answer`,
+      ok: false,
+    });
+  });
+
+  test("tells a refusal from a check that did not read", async () => {
+    const answered = (failure: ReturnType<typeof outboundFailure>) =>
+      shadowVerdict(
+        repo,
+        { appId: 17, installationId: 42 },
+        attempt,
+        bound,
+        async () => ({ ok: false, failure }),
+        () => 1_000,
+      );
+    for (const failure of [
+      outboundFailure("unauthorized", "the App may bypass the rules"),
+      outboundFailure("not-found", "the App is not installed"),
+      outboundFailure("invalid", "the default branch requires a merge queue"),
+    ])
+      expect(await answered(failure)).toEqual({
+        detail: `would merge PR #7 at ${HEAD} under class routine; the merge App or branch protection would refuse it: ${failure.reason}`,
+        ok: true,
+      });
+    for (const failure of [
+      outboundFailure("rate-limited", "the quota is spent"),
+      outboundFailure("too-costly", "the read costs too much"),
+      outboundFailure("server-fault", "GitHub failed"),
+      unreadable("GitHub returned unreadable classic branch protection")
+        .failure,
+    ])
+      expect(await answered(failure)).toMatchObject({ ok: false });
   });
 
   test("marks only the stage's own records from where it began", () => {

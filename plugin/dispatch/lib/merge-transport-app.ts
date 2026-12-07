@@ -14,6 +14,7 @@ import type { BudgetGovernor } from "../../shared/outbound/budget-governor.ts";
 import {
   outboundFailure,
   type FailureClass,
+  type OutboundFailure,
 } from "../../shared/outbound/failure.ts";
 import { appJwt } from "../../shared/outbound/github-app-jwt.ts";
 import { installationOwner } from "../../shared/outbound/github-credential.ts";
@@ -45,6 +46,23 @@ export const refused = (
   ok: false,
   failure: outboundFailure(code, reason, { sent }),
 });
+
+/**
+ * An answer GitHub gave that does not read, as against a refusal: the check
+ * could not tell whether the App or the protection would allow the merge.
+ * A merge refuses on it all the same (`invalid`).
+ */
+export const unreadable = (
+  reason: string,
+): { ok: false; failure: OutboundFailure & { unreadable: true } } => ({
+  ok: false,
+  failure: { ...outboundFailure("invalid", reason), unreadable: true },
+});
+
+/** Whether a failed App or protection check failed on an answer that did not read (`unreadable`). */
+export function answerUnread(failure: OutboundFailure): boolean {
+  return "unreadable" in failure && failure.unreadable === true;
+}
 
 /** Keep a platform or crypto error code without copying a message that might contain key material. */
 function errorCode(error: unknown): string | null {
@@ -121,7 +139,7 @@ async function readObject(
   } catch {
     // Invalid credential responses can contain secrets. Report only the error class.
   }
-  return refused("invalid", "GitHub returned an unreadable merge App answer");
+  return unreadable("GitHub returned an unreadable merge App answer");
 }
 
 const ORDINARY_PERMISSIONS = {

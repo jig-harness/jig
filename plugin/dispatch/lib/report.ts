@@ -127,10 +127,10 @@ function stageLine(
     : `\n        accounts: ${names.join(", ")}`;
 }
 
-/** How a record read: a shadow merge policy's verdict is neither a read that held nor one that failed. */
+/** How a record read, and whether a delegated merge policy in shadow mode recorded it. */
 function readMark(x: RepoReport["records"][number]): string {
-  if (x.shadow === true) return "shadow";
-  return x.ok ? "ok    " : "FAILED";
+  const mark = x.ok ? "ok    " : "FAILED";
+  return x.shadow === true ? `${mark.trim()} shadow` : mark;
 }
 
 function repoLines(

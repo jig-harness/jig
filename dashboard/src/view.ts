@@ -830,7 +830,9 @@ export function repoRow(
 ): { slug: string; note: string; kept: string | null; shadow: string[] } {
   const details = [
     ...(r.refused === null ? [] : [r.refused]),
-    ...r.failedReads.map((f) => f.detail),
+    ...r.failedReads.map((f) =>
+      f.shadow === true ? `shadow merge: ${f.detail}` : f.detail,
+    ),
     ...r.notes,
   ];
   return {

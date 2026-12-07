@@ -589,11 +589,12 @@ function repoOf(
         }),
     ...(broughtNothing(report) ? { unobserved: true as const } : {}),
     failedReads: report.records
-      .filter((r) => !r.ok && r.shadow !== true)
+      .filter((r) => !r.ok)
       .map((r) => ({
         record: r.record,
         source: r.source,
         detail: r.detail,
+        ...(r.shadow === true ? { shadow: true as const } : {}),
       })),
     ...waitingReadFailures(report, input),
     notes: [
@@ -607,10 +608,10 @@ function repoOf(
   };
 }
 
-/** What a delegated merge policy in shadow mode would have done this tick. */
+/** What a delegated merge policy in shadow mode decided this tick; its failed reads stay among the failed reads. */
 function shadowMerges(report: RepoReport): Pick<LineRepo, "shadowMerges"> {
   const shadow = report.records
-    .filter((r) => r.shadow === true)
+    .filter((r) => r.shadow === true && r.ok)
     .map((r) => r.detail);
   return shadow.length === 0 ? {} : { shadowMerges: shadow };
 }

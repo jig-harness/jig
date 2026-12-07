@@ -124,13 +124,20 @@ delegated merges until the file can be written. Jig performs no automatic revert
 forge transport under [ADR-0021](ADR-0021-outbound-calls-are-governed.md).
 
 A policy in shadow mode (`pull_requests.merge.mode: shadow`) runs the same
-stage against live pull requests and stops where the merge would be sent.
-It records each candidate's refusal, or the merge it would send, as a
-shadow's record that the dispatch dashboard and `jig ask` show as such.
-It needs no App; with one configured, it runs the App eligibility and
-protection reads and records their answer. It sends no merge, writes no
-merge journal entry, label or stop file, and raises no need. Switching it to
-`merge` is a policy change a person merges on the default branch.
+admission against live pull requests and stops where the merge would be
+sent, so it skips the last checks the merge makes before its write (the
+re-read of tracker facts, the convergence certificate, the review summary
+and Ready timeline, the final pull request read, and the host stop check
+before the attempt is recorded). It records each candidate's refusal, or
+the merge it would send, as a shadow's record, and a failed read as a
+failed read, exactly as the merging stage does; the dispatch dashboard and
+`jig ask` show them as a shadow's. It needs no App; with one configured, it
+checks the App's installation and the protection against it, recording a
+refusal as a refusal and a check that did not read as a failed read. It
+sends no merge, writes no merge journal entry, label or stop file, and
+raises no need, so it evaluates an eligible pull request again on every
+apply tick. Switching it to `merge` is a policy change a person merges on
+the default branch.
 
 ## Extraction (decisions-become-checks)
 

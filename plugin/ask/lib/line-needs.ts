@@ -50,14 +50,17 @@ export function busyHolderNeed(
   );
 }
 
-/** What the newest tick's delegated merge policy, in shadow mode, would have done with this pull request. */
+/** What the newest tick's delegated merge policy, in shadow mode, recorded about this pull request: its verdicts, then the reads it failed. */
 export function lineShadowMerges(ctx: AskContext, pr: number): string[] {
   const repo = ctx.address.repo.toLowerCase();
   const named = new RegExp(`PR #${pr}(?!\\d)`);
-  return (
-    lineOf(ctx)?.repos.find((r) => r.slug?.toLowerCase() === repo)
-      ?.shadowMerges ?? []
-  ).filter((verdict) => named.test(verdict));
+  const line = lineOf(ctx)?.repos.find((r) => r.slug?.toLowerCase() === repo);
+  return [
+    ...(line?.shadowMerges ?? []),
+    ...(line?.failedReads ?? [])
+      .filter((f) => f.shadow === true)
+      .map((f) => f.detail),
+  ].filter((entry) => named.test(entry));
 }
 
 /** Answered holds on this address from the same tick as its other readings. */

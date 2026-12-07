@@ -1,13 +1,14 @@
 /**
- * The line keeps what a delegated merge policy in shadow mode would have
- * done apart from the repository's failed reads, so the dashboard and
- * `jig ask` show it as a shadow's verdict, not as a read that failed.
+ * The line keeps what a delegated merge policy in shadow mode decided apart
+ * from the repository's failed reads, so the dashboard and `jig ask` show it
+ * as a shadow's verdict, while a read the shadow failed stays a failed read,
+ * marked as the shadow's.
  */
 import { expect, it } from "bun:test";
 import { buildLine } from "../lib/line.ts";
 import { input, PATH, REPO, report } from "./line-fixtures.ts";
 
-it("lists a shadow policy's verdicts apart from the failed reads", () => {
+it("lists a shadow policy's verdicts apart from its failed reads, which stay failed reads", () => {
   const line = buildLine(
     input({
       reports: [
@@ -47,13 +48,18 @@ it("lists a shadow policy's verdicts apart from the failed reads", () => {
       failedReads: [
         {
           record: "forge",
+          source: `shadow delegated merge at ${REPO}`,
+          detail: "PR #7 has no fresh evidence at the certified head",
+          shadow: true,
+        },
+        {
+          record: "forge",
           source: "gh",
           detail: "the pull requests cannot be read",
         },
       ],
       notes: [],
       shadowMerges: [
-        "PR #7 has no fresh evidence at the certified head",
         `would merge PR #8 at ${"a".repeat(40)} under class routine`,
       ],
     },
