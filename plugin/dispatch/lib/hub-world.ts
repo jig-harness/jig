@@ -38,9 +38,9 @@
  * Any read the hub does not answer, or answers without a copy inside the
  * bound, or holds only in part or out of date, is made by the direct view
  * instead, for the whole of that part, with one exception: a few open pull
- * requests the copy holds no copy of inside their bound (at most
- * `STALE_ON_FORGE`) are read on their own on the forge and the rest from
- * the copy (`hub-forge.ts`). The repository's report names each part the
+ * requests the copy holds no copy of inside their bound, or holds only in
+ * part or out of date (at most `STALE_ON_FORGE`), are read on their own on
+ * the forge and the rest from the copy (`hub-forge.ts`). The repository's report names each part the
  * hub did not serve and why (`hubNotServed`), the hub's own cause included
  * where its answer gives one (`HubTick.unheld`); an answer that does not
  * read is logged as a warning, an expected gap as information. A failed
