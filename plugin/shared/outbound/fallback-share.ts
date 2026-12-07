@@ -33,7 +33,7 @@ let counts: FallbackCounts | null = null;
  * (a GitHub Issues queue spends them too), Linear's and Jira's the tracker's.
  * Any other system (a model provider) is no host's to share: `null`.
  */
-export function fallbackService(system: string): FallbackService | null {
+function fallbackService(system: string): FallbackService | null {
   const name = system.toLowerCase();
   if (name === "github") return "forge";
   if (name === "linear" || name === "jira") return "tracker";

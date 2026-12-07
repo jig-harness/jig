@@ -101,7 +101,7 @@ export function keepFallbackCounts(
 }
 
 /** The counts the last `hello` gave; `null` when none is kept or the copy does not read. */
-export function keptFallbackCounts(
+function keptFallbackCounts(
   root: string,
   fingerprint: string,
 ): FallbackCounts | null {
