@@ -360,6 +360,22 @@ export const DISPATCHER: RecordKind[] = [
   ),
   plain(
     "machine",
+    "dispatch-slot-reservation",
+    "dispatch/lib/act-reservations.ts",
+    `${DISPATCH_DIR}reservations/<uuid>.json`,
+    0,
+    "An admitted launch's account slot while its workspace opens outside the act lock. Every tick's admission counts it until the open is over; one whose writer is gone holds nothing.",
+  ),
+  plain(
+    "machine",
+    "dispatch-act-mark",
+    "dispatch/lib/act-marks.ts",
+    `${DISPATCH_DIR}acted/<16 hex>`,
+    0,
+    "The run id of the tick that last acted on a repository. A tick that lent the repository's observe locks leaves it once another tick's id is there.",
+  ),
+  plain(
+    "machine",
     "dispatch-wake",
     "shared/wake.ts",
     `${DISPATCH_DIR}wake/<digest>/pending/<request>, waiter, started, last-run.log`,
