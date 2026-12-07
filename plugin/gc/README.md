@@ -330,9 +330,10 @@ The agent tool holds no session admission and keeps no registry, and a
 subagent at work rarely shows as a process inside its tree (the session
 running it has its working directory elsewhere), so what admits these trees
 is the idle guard and the absence of a process holding the tree. The guard
-uses the latest modification time in the tree and the timestamp Git recorded
-in its latest `HEAD` reflog entry (Git's record of moves of `HEAD`). Rewriting
-the reflog during clone maintenance leaves that timestamp intact. If the
+uses the latest modification time in the tree and the verified modification
+time of its `HEAD` reflog (Git's record of moves of `HEAD`), rather than a
+committer-controlled timestamp embedded in an entry. Rewriting the reflog
+during clone maintenance therefore restarts the guard conservatively. If the
 reflog has no entries, the receipt explains that the guard used only the
 tree's modification times. What makes removal safe is the rest of
 the proof, which applies unchanged: a tree is

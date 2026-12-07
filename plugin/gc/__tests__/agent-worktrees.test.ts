@@ -762,7 +762,7 @@ process.exit(content === "generated" ? 0 : 1);
     expect(existsSync(f.tree)).toBe(true);
   }, 60_000);
 
-  test("a clone-wide reflog rewrite preserves idle worktree eligibility", () => {
+  test("a clone-wide reflog rewrite keeps the worktree until the idle guard elapses again", () => {
     const f = setup();
     idle(f);
     f.command([
@@ -773,7 +773,10 @@ process.exit(content === "generated" ? 0 : 1);
       "--expire=never",
       "--expire-unreachable=never",
     ]);
-    expect(line(gc(f, []))).toMatchObject({ outcome: "would-collect" });
+    expect(line(gc(f, []))).toMatchObject({
+      outcome: "refused",
+      reason: expect.stringContaining("idle guard has not elapsed"),
+    });
   }, 60_000);
 
   test("a recent checkout keeps a worktree with old files", () => {

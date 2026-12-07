@@ -559,6 +559,18 @@ test("the idle guard accepts complete SHA-1 and SHA-256 HEAD reflog entries", ()
   }
 });
 
+test("a backdated reflog identity cannot make a recent HEAD update idle", () => {
+  const f = reflogActivity(oldReflogEntry);
+  const old = new Date("2020-01-01T00:00:00Z");
+  fs.utimesSync(f.tree, old, old);
+  expect(worktreeActivity(f.tree, f.admin)).toMatchObject({
+    ok: true,
+    value: { idleMs: expect.any(Number) },
+  });
+  const activity = worktreeActivity(f.tree, f.admin);
+  expect(activity.ok && activity.value.idleMs).toBeLessThan(60_000);
+});
+
 test("a malformed HEAD reflog entry cannot authorize idleness", () => {
   for (const entry of [
     "garbage <x> 1 +0000",

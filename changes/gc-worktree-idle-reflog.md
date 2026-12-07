@@ -4,4 +4,4 @@ release: patch
 
 ### Fixed
 
-- Git maintenance can rewrite a worktree's reflog without extending the time Jig keeps the worktree. The idle guard uses the last recorded move of HEAD and falls back to the worktree's own modification times when the reflog is empty.
+- A backdated Git committer identity can no longer make an active worktree eligible for collection. The idle guard uses the verified reflog write time and falls back to the worktree's own modification times when the reflog is empty.

@@ -492,7 +492,11 @@ export async function holderOf(
   );
 }
 
-/** Read the latest HEAD entry directly. Git's reflog walk can fall back to the branch's log. */
+/**
+ * Read the latest HEAD entry directly. Git's reflog walk can fall back to the
+ * branch's log. The reflog's file timestamp is the observed write time: its
+ * entry's committer timestamp may be deliberately backdated.
+ */
 function headReflogTime(admin: string): Outcome<number | null> {
   const reading = attempt("unreadable", "Cannot read the HEAD reflog", () => {
     const path = join(admin, "logs", "HEAD");
@@ -507,10 +511,12 @@ function headReflogTime(admin: string): Outcome<number | null> {
       return failed("unreadable", "Cannot open the HEAD reflog", error);
     }
     try {
-      const entry = readReflogTail(descriptor, path);
-      if (!entry.ok) return entry;
-      if (entry.value === null) return ok(null);
-      return parseReflogTimestamp(entry.value);
+      const reflog = readReflogTail(descriptor, path);
+      if (!reflog.ok) return reflog;
+      if (reflog.value.entry === null) return ok(null);
+      const parsed = parseReflogTimestamp(reflog.value.entry);
+      if (!parsed.ok) return parsed;
+      return ok(reflog.value.mtimeMs);
     } finally {
       closeSync(descriptor);
     }
@@ -521,7 +527,7 @@ function headReflogTime(admin: string): Outcome<number | null> {
 function readReflogTail(
   descriptor: number,
   path: string,
-): Outcome<string | null> {
+): Outcome<{ entry: string | null; mtimeMs: number }> {
   const file = fstatSync(descriptor);
   if (!file.isFile())
     return failed("unreadable", "HEAD reflog is not a regular file");
@@ -539,18 +545,26 @@ function readReflogTail(
     );
   const opened = fstatSync(descriptor);
   const named = statSync(path);
-  if (opened.size !== file.size || named.size !== opened.size)
+  if (
+    opened.size !== file.size ||
+    named.size !== opened.size ||
+    opened.mtimeMs !== file.mtimeMs ||
+    named.mtimeMs !== opened.mtimeMs
+  )
     return failed("unreadable", "HEAD reflog changed while it was read");
   if (opened.dev !== named.dev || opened.ino !== named.ino)
     return failed("unreadable", "HEAD reflog was replaced while it was read");
-  if (file.size === 0) return ok(null);
+  if (file.size === 0) return ok({ entry: null, mtimeMs: opened.mtimeMs });
   const previous = tail.subarray(0, -1).lastIndexOf(10);
   if (previous < 0 && start !== 0)
     return failed(
       "unreadable",
       "Latest HEAD reflog entry exceeds the read limit",
     );
-  return ok(tail.toString("utf8", previous + 1, tail.length - 1));
+  return ok({
+    entry: tail.toString("utf8", previous + 1, tail.length - 1),
+    mtimeMs: opened.mtimeMs,
+  });
 }
 
 function parseReflogTimestamp(entry: string): Outcome<number> {
