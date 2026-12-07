@@ -49,7 +49,7 @@ import {
   probeFailure,
 } from "../../skills/drive-pr/scripts/lib/status/probe-stop.ts";
 import { endedNext, normalizeNext, type NextOwner } from "./next-owner.ts";
-import { testLockNote } from "./test-lock-waits.ts";
+import { testLockNote } from "./test-lock-note.ts";
 import type { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { isMapping } from "../../shared/config-layers.ts";
@@ -57,12 +57,9 @@ import { swallow } from "../../shared/errors.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { stateRoot } from "../receipts.ts";
-import {
-  isDrive,
-  type LaunchAction,
-  type ReadRecord,
-  targetOf,
-} from "./launches.ts";
+import type { LaunchAction, ReadRecord } from "./launches.ts";
+import { isDrive } from "./launch-kind.ts";
+import { targetOf } from "./launch-target.ts";
 import type { WrapperRefusal } from "./cancellation.ts";
 import { insertLogRow } from "./log-insert.ts";
 import { sessionResultClass } from "./session-result-class.ts";

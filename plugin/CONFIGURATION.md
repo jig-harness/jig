@@ -2052,7 +2052,7 @@ cannot supply its Bun configuration or preloads, and name the checkout with
 | `dispatch.renotify_after` | duration, or `0s` | `24h`: a notification whose cause still stands this long after it was last sent is sent again, saying since when it has waited, until the cause goes. `0s` sends each one once | dispatch |
 | `dispatch.reviewer_failures_before_escalation` | positive whole number | `3`: how many times a drive can stop on the same pull request head after the configured reviewer says it did not complete the review. At that count the dispatcher raises one need naming the reviewer and holds automatic re-arms until the reviewer reviews that head or the head changes | dispatch |
 | `dispatch.redrive.stalled` | whole number, `0` or more | `1`: how many times the dispatcher re-drives a drive that stalled (exit `14`) at one head commit before a person is told that the same head stopped the same way again. The machine file's [`redrive_max`](#the-machines-dispatch-file) caps it on each host. `0` tells a person at the first stall, with no re-drive. The re-drives of a stall that left work in its tree still run only in that tree. For this setting and the two below, the re-drives of every host that dispatches the repository count together, and the re-drives that draw on the pull request's recovery budget still do | dispatch |
-| `dispatch.redrive.conflict` | whole number, `0` or more | `1`: how many times the dispatcher re-drives a drive that stopped on a conflict with its base (exit `9`, or a failure or a park while its pull request conflicts) at one pair of its head and its base branch's head, so its conflict-resolve round runs again; a head or a base that moves is a new attempt. Capped by the host's `redrive_max`; `0` tells a person at once | dispatch |
+| `dispatch.redrive.conflict` | whole number, `0` or more | `1`: how many times the dispatcher re-drives a drive that stopped on a conflict with its base (exit `9`, or a failure or a park while its pull request conflicts) at one pair of its head and its base branch's head, so its conflict-resolve round runs again; a head or a base that moves is a new attempt. A park is counted at its head alone, and a park waiting on `round-ceiling` or `divergence-stop` is not re-driven. Capped by the host's `redrive_max`; `0` tells a person at once | dispatch |
 | `dispatch.redrive.ci` | whole number, `0` or more | `1`: how many times the dispatcher re-drives a drive whose CI-repair passes were spent (exit `21`) at one head commit. Capped by the host's `redrive_max`; `0` tells a person at once. A head whose CI was diagnosed goes to a person whatever this says | dispatch |
 | `dispatch.labels.enabled` | `true` or `false` | `false`: no label is read or written. `true` turns the [pull request state labels](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) on (below), for every writer (the drive, the follow-up through `jig dispatch marker` and the dispatcher's wrapper, and the dispatcher's tick): a repository with no dispatcher turns them on here too | dispatch, drive-pr |
 | `dispatch.labels.prefix` | string of at most 35 characters, with no comma and no space at either end | `jig:`: put before every label name (`jig:driving`, `jig:ready`, `jig:hold`). A repository whose label taxonomy has a convention of its own picks one that fits it | dispatch, drive-pr |
@@ -2279,7 +2279,12 @@ no state label that promises the dispatcher will act (`jig:stale`, or a
 removes `jig:parked`, `jig:stale` and an unbacked `jig:driving`. A hold never
 keeps a pull request from being ready to merge; the CI hold label
 (`ci.hold_label`) does, since under it the required checks fail on
-purpose.
+purpose. A hold still on a pull request when it merges, whether set before
+the merge or after it, stands its follow-up down until a person releases it
+(`jig send followup@<owner>/<name> <PR> release`): the line and the
+dashboard list it as a follow-up held, naming the merge, apart from the open
+pull requests a hold keeps off, and `jig ask` says the follow-up waits on
+that release.
 
 The same projection has one output on the tracker where the repository
 names `issue_tracker.states.blocked`: each item the pull request links goes
