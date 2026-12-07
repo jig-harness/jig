@@ -17,7 +17,7 @@ import { DEFAULT_ARCHIVE_MAX_BYTES } from "./legacy-archive.ts";
 
 const REPOSITORY_KINDS = ["worktrees", "tool-state", "scratch"] as const;
 /** The kinds that belong to the machine, not to a repository. */
-const MACHINE_KINDS = ["receipts", "orca-terminals"] as const;
+const MACHINE_KINDS = ["receipts", "orca-terminals", "dispatch-state"] as const;
 export interface Declaration {
   kinds: Exclude<KindName, (typeof MACHINE_KINDS)[number]>[];
   worktree_roots: string[];
