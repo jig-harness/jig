@@ -16,9 +16,56 @@ import type { UnitContext } from "./unit.ts";
 /** A telemetry field's value: a code, an id, a count, a duration. */
 export type Field = string | number | boolean;
 
+/**
+ * The closed set of the hub's event names. The type checker refuses any
+ * other name wherever an event is built, and the telemetry gate
+ * (scripts/check-hub-telemetry.ts) holds the set equal to what
+ * telemetry/event-schema.yaml declares.
+ */
+export const HUB_EVENT_NAMES = [
+  "hub.webhook.admitted",
+  "hub.webhook.admitted-reread",
+  "hub.webhook.duplicate-id",
+  "hub.webhook.replayed-body",
+  "hub.webhook.departure",
+  "hub.webhook.ping",
+  "hub.webhook.filtered",
+  "hub.webhook.owner-not-served",
+  "hub.webhook.refused",
+  "hub.webhook.rate-limited",
+  "hub.webhook.unavailable",
+  "hub.webhook.secrets-unavailable",
+  "hub.webhook.apply-not-scheduled",
+  "hub.webhook.redrive-not-configured",
+  "hub.webhook.redrive-expired",
+  "hub.webhook.redelivery-refused",
+  "hub.webhook.redelivered",
+  "hub.webhook.redrive-page-unreadable",
+  "hub.webhook.redrive-given-up",
+  "hub.world.marked-read-failed",
+  "hub.world.read-through-late",
+  "hub.world.target-unreadable",
+  "hub.world.read-lease-release-deferred",
+  "hub.world.pull-read-held",
+  "hub.world.sweep-contended",
+  "hub.changes.release-failed",
+  "hub.trim.partition-skipped",
+  "hub.job.failed",
+  "hub.schedule.unsaved",
+  "hub.report.line-skipped",
+  "hub.health.sources-unreadable",
+  "hub.health.unwritable",
+  "hub.sink.failed",
+  "hub.sink.test",
+  "hub.dropped",
+  "hub.defect",
+] as const;
+
+export type HubEventName = (typeof HUB_EVENT_NAMES)[number];
+
 /** One typed event: a name the hub's event registry declares, and its fields. */
 export interface HubEvent {
-  readonly name: string;
+  readonly name: HubEventName;
   readonly at: number;
   /** The failure's code, when the event reports one. */
   readonly code?: string;

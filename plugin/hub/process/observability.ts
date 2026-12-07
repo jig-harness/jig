@@ -17,6 +17,7 @@ import { currentMs, isoFromMs } from "../../shared/time.ts";
 import type {
   Field,
   HubEvent,
+  HubEventName,
   MetricSample,
   ObservabilityPort,
   Span,
@@ -41,10 +42,11 @@ const toStderr: LineWriter = (line) => {
 const DEFECT_TEXT = 4_000;
 
 /** One record in the form it leaves the process for a collector. */
-export interface TelemetryRecord {
-  readonly kind: "event" | "metric" | "span" | "defect";
+export type TelemetryRecord = (
+  | { readonly kind: "event"; readonly name: HubEventName }
+  | { readonly kind: "metric" | "span" | "defect"; readonly name: string }
+) & {
   readonly unit: string;
-  readonly name: string;
   readonly at: number;
   readonly code?: string;
   /** An event's or a span's fields; a defect's boundary. */
@@ -54,7 +56,7 @@ export interface TelemetryRecord {
   readonly labels?: Readonly<Record<string, string>>;
   /** A span's start; `at` is its end. */
   readonly startedAt?: number;
-}
+};
 
 /** What hears each record after the local log: the metric windows, a collector's buffer. */
 export type TelemetryTap = (record: TelemetryRecord) => void;
@@ -63,7 +65,8 @@ function eventRecord(unit: string, event: HubEvent): TelemetryRecord {
   return {
     kind: "event",
     unit: safeName(unit),
-    name: safeName(event.name),
+    // The scrub leaves a declared name as it is, so it stays one.
+    name: safeName(event.name) as HubEventName,
     at: event.at,
     ...(event.code === undefined ? {} : { code: safeName(event.code) }),
     fields: safeFields(event.fields, "export"),
@@ -211,7 +214,8 @@ export function processObservability(
   return {
     event: (context, event) =>
       line(context, "event", {
-        name: safeName(event.name),
+        // The scrub leaves a declared name as it is, so it stays one.
+        name: safeName(event.name) as HubEventName,
         ...(event.code === undefined ? {} : { code: safeName(event.code) }),
         fields: safeFields(event.fields, "local"),
       }),

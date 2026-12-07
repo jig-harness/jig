@@ -4,8 +4,9 @@
 # reason never leaves the process, so neither is listed. The
 # emission-coverage test (plugin/hub/__tests__/telemetry-coverage.test.ts)
 # lints the events its runs emit against this file, and
-# scripts/check-hub-telemetry.ts fails an event name the hub's source emits
-# that this file does not declare.
+# scripts/check-hub-telemetry.ts holds this file equal to HUB_EVENT_NAMES
+# (plugin/hub/core/observability.ts), the closed set an event's name is typed
+# with.
 version: 1
 
 event_types:

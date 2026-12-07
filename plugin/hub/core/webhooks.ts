@@ -136,15 +136,6 @@ const OUTCOMES = [
   "rate-limited",
 ] as const;
 
-/**
- * The closed set of webhook outcome events, `hub.webhook.<outcome>` for
- * each: the names `count` builds at runtime, so the telemetry gate
- * (scripts/check-hub-telemetry.ts) can check every one against the schema.
- */
-export const WEBHOOK_OUTCOME_EVENTS: readonly string[] = OUTCOMES.map(
-  (outcome) => `hub.webhook.${outcome}`,
-);
-
 /** What became of a delivery, as the answer and the telemetry name it. */
 type Outcomes = (typeof OUTCOMES)[number];
 
