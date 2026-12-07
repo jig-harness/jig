@@ -8,8 +8,8 @@
  * record accounts for (`host-drivers.ts`): one a pickup armed, or one
  * started by hand, which bills the account all the same. A new launch needs a free slot, a positive readable
  * weight and no wall. Equal-weight eligible accounts take turns after the
- * most recent launch's account; unequal weights divide launches using the
- * sequence in weighted-turn.ts. Launch records carry both forms of progress
+ * most recent launch in that repository and stage. Unequal weights divide
+ * launches using weighted-turn.ts. Launch records carry both forms of progress
  * between ticks. A takeover uses the replaced record's account and slot,
  * while its weight remains positive and readable and no wall holds. With no
  * account available the action waits, naming every account's slots and weights.
@@ -631,7 +631,7 @@ export function hasFullAccount(
 
 export type Admission = { admitted: Slots } | { waits: string };
 
-/** A new launch follows weighted shares, or the turn after `last` when eligible weights are equal. */
+/** A new launch follows weighted shares or rotates within its repository and stage. */
 export function admitRearm(
   table: Slots[],
   last: string | null,
@@ -653,7 +653,11 @@ export function admitRearm(
         records,
       ),
     };
-  const start = table.findIndex((s) => s.account.name === last) + 1;
+  const cursor =
+    launch.allowed === undefined
+      ? last
+      : lastAccount(records, launch.allowed.repo, launch.stage);
+  const start = table.findIndex((s) => s.account.name === cursor) + 1;
   for (let i = 0; i < table.length; i++) {
     const slots = table[(start + i) % table.length] as Slots;
     if (!excluded.has(slots.account.name) && closed(slots, launch) === null)
@@ -812,12 +816,22 @@ export function admitHostDriverTakeover(
   return { admitted: slots };
 }
 
-/** The most recent launch's account, where an equal-weight turn resumes. */
-export function lastAccount(records: ReadRecord[]): string | null {
+/** The most recent launch's account, optionally within a repository and stage. */
+export function lastAccount(
+  records: readonly ReadRecord[],
+  repo?: string,
+  stage?: ServedStage,
+): string | null {
   let latest: ReadRecord | null = null;
-  for (const r of records)
+  for (const r of records) {
+    const record = r.record;
+    if (repo !== undefined && record.repo !== repo) continue;
+    const recordedStage =
+      record.action === "takeover" ? "rearm" : record.action;
+    if (stage !== undefined && recordedStage !== stage) continue;
     if (latest === null || r.record.createdAt >= latest.record.createdAt)
       latest = r;
+  }
   return latest?.record.account ?? null;
 }
 

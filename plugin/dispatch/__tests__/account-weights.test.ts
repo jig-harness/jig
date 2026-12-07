@@ -8,7 +8,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { admitRearm, admitTakeover, slotTable } from "../lib/accounts.ts";
+import {
+  admitRearm,
+  admitTakeover,
+  lastAccount,
+  slotTable,
+} from "../lib/accounts.ts";
 import { accountLaunchOrdinal } from "../lib/account-ordinal.ts";
 import { weightReport } from "../lib/account-report.ts";
 import { writeWall } from "../lib/walls.ts";
@@ -88,6 +93,66 @@ function sequence(
 }
 
 describe("host-local account weights", () => {
+  for (const restriction of ["stage", "provider", "none"] as const) {
+    it(`rotates evenly within a repository and stage with ${restriction} restrictions`, () => {
+      const third: MachineAccount = {
+        ...entry(accounts),
+        name: "c",
+        configDir: "/config/c",
+        identity: "c",
+        ...(restriction === "stage" ? { stages: ["rearm"] } : {}),
+        ...(restriction === "provider" ? { vendor: "codex" } : {}),
+      };
+      const table = slotTable(
+        [...accounts, third],
+        [],
+        0,
+        "/nonexistent-state-root",
+      );
+      const records: ReadRecord[] = [];
+      const broad: string[] = [];
+      const narrow: string[] = [];
+      const launch = (
+        repo: string,
+        stage: "pickup" | "rearm",
+        providers: string[],
+      ) => {
+        const answer = admitRearm(
+          table,
+          lastAccount(records),
+          { ...PASS, stage, allowed: { repo, providers } },
+          new Set(),
+          records,
+        );
+        if (!("admitted" in answer)) throw new Error(answer.waits);
+        const { name: account, vendor, configDir } = answer.admitted.account;
+        records.push(
+          record({
+            action: stage,
+            repo,
+            account,
+            vendor,
+            configDir,
+            createdAt: isoFromMs(records.length * 1000),
+          }),
+        );
+        return account;
+      };
+
+      for (let turn = 0; turn < 6; turn++) {
+        if (restriction === "stage")
+          narrow.push(launch("example/web", "pickup", ["anthropic"]));
+        if (restriction === "provider")
+          narrow.push(launch("example/api", "rearm", ["anthropic"]));
+        broad.push(launch("example/web", "rearm", ["anthropic", "openai"]));
+      }
+
+      expect(broad).toEqual(["a", "b", "c", "a", "b", "c"]);
+      if (restriction !== "none")
+        expect(narrow).toEqual(["a", "b", "a", "b", "a", "b"]);
+    });
+  }
+
   it("keeps proportional shares when old records are continuously pruned", () => {
     const selected = sequence("accounts: {a: 75, b: 25}", 400, accounts, 8);
     expect(selected.filter((name) => name === "a")).toHaveLength(300);
