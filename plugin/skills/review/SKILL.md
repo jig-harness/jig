@@ -342,7 +342,23 @@ each changed file its `exclude` globs do not exclude, and every entry in
 
 ### Step 3: Run tiered checks
 
-**Tier 1, pattern checks (fast model):** run the applicable rules' patterns
+When delegating a review, resolve its model from the base snapshot:
+
+```sh
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/scripts/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/review.ts" role "<session>" "<role>" "<runtime>"
+```
+
+Use `review_high_risk` for changes triggering mandatory specialist review
+or affecting security, isolation, breaking interfaces, migrations or state
+transitions. Use `review_standard` for routine reviews. When a caller
+supplies the launch stage, pass it after the runtime. Use the returned
+`model` when the delegated harness accepts it and its effective reviewer
+definition leaves its model open. A null result or a pinned reviewer
+keeps the existing model. When the harness cannot accept a configured
+model in an open field, stop the review and report the unsupported model.
+A failed resolution also stops the review.
+
+**Tier 1, pattern checks (fast model when the role is unset):** run the applicable rules' patterns
 with grep or a regular expression against the files in `<effective-files>`,
 skipping only the files each rule's own `exclude` globs carve out. A
 `require-nearby` rule (one with a `follow_check`) is violated when its `pattern` matches without the companion
@@ -416,7 +432,8 @@ repository gives it: a failing check that is one of its gates, a required CI
 status, or a rule marked `critical` blocks the review; findings from any other
 check are warnings (non-blocking).
 
-**Tier 3, semantic review (strongest model):** triggered conditionally:
+**Tier 3, semantic review (strongest model when the role is unset):**
+triggered conditionally:
 
 - `db_migration` detected → invoke the repository's database-migration review
   skill, if it has one (mandatory).

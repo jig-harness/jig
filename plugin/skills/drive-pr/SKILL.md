@@ -1856,7 +1856,23 @@ Then:
 
 - **`ci-repair`** — repair CI on this PR. Read `$DRIVE_PR_ROUND_REPAIR_SKILL`
   when set, or [`/jig:fix-ci`](../fix-ci/SKILL.md) otherwise. Apply its repair
-  steps after the log triage and base sync below. Read the logs of the runs
+  steps after the log triage and base sync below. The driver resolves the
+  `ci_repair` role for the repair pass and keeps the ordinary pass model
+  when the role is unset or the driver was given `--pass-model`. When
+  delegating a mechanical CI fix within a pass, resolve the same role
+  using the shared helper:
+
+  ```bash
+  bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/resolve-role.ts" ci_repair "<runtime>" rearm
+  ```
+
+  Use the returned `model` if the delegated harness accepts it and the
+  effective agent definition leaves it open. A null result or pinned
+  definition keeps the existing model. When the harness cannot accept a
+  configured model in an open field, stop the delegation and report the
+  unsupported model. A failed resolution also stops the delegation.
+
+  Read the logs of the runs
   `$DRIVE_PR_ROUND_FAILED_RUNS` names and of the statuses
   `$DRIVE_PR_ROUND_FAILED_STATUSES` names:
   `bun "${CLAUDE_SKILL_DIR}/../fix-ci/scripts/parse-ci-log.ts" --pr <PR>`

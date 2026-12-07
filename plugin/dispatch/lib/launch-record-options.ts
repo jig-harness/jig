@@ -122,6 +122,7 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
     optionalBooleans(value, [
       "rearmConsumed",
       "pooled",
+      "batchStageRoute",
       "codexBypass",
       "headless",
       "routineTags",

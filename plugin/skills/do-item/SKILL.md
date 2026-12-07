@@ -75,7 +75,8 @@ implement, open a pull request or arm a drive.
    on to item 5.
 3. Run each scout named in the result with the task or full issue, the
    repository instructions and the relevant context. Use the harness's
-   subagent tool with that scout's definition; when it is unavailable, read
+   subagent tool with that scout's definition and the
+   [scout role](#routing-delegated-work); when it is unavailable, read
    the definition and perform its checks in this session. The scouts gather
    context only. Collect their findings, evidence paths and unresolved
    questions. If a scout fails, report the partial findings and the failure;
@@ -99,7 +100,7 @@ implement, open a pull request or arm a drive.
    code it concerns as the base branch has it (fetch the base first), and
    predict the paths its change would touch: the files, and a directory
    (ending in `/`) where the change's files within it cannot be named yet.
-   Use the harness's subagent tool, briefed with this item; when it is
+   Use the harness's subagent tool with the scout role, briefed with this item; when it is
    unavailable, do it in this session. Write the paths, one per line, to
    `.context/scratch/footprint-paths.txt` with the file-writing tool, then
    record them beside the findings without claiming the item:
@@ -123,6 +124,25 @@ implement, open a pull request or arm a drive.
 - **judgment** — the shape shown is illustrative (for example a tool call in
   one harness); use the available equivalent while keeping the required
   fields, guards and data flow.
+
+### Routing delegated work
+
+Before launching a scout, routine review, high-risk review or a delegated
+mechanical CI or gate repair, resolve its role for the delegated runtime:
+
+```bash
+bun "${CLAUDE_SKILL_DIR}/scripts/resolve-role.ts" "<role>" "<runtime>" pickup
+```
+
+Use `scout`, `review_standard`, `review_high_risk` or `ci_repair`.
+Use the returned `model` when the harness accepts it and the effective
+agent definition leaves its model open. A null result keeps the step’s
+existing model choice, normally inherited from the parent session. A pinned
+definition keeps its model. When the harness cannot accept a configured model in an
+open field, stop the delegation and report the unsupported model. A failed
+resolution also stops the delegation and names the configuration error.
+The implementing agent and its review fix loop keep the route derived
+for the issue.
 
 ### Consumer configuration
 
@@ -674,7 +694,8 @@ implementation. Skip this check for issues about the repository's own code.
 > elsewhere (a missing authorization or ownership filter, an off-by-one, a
 > swallowed error, a missing `await`, an unparameterized query, a hidden
 > dependency on the wall clock), not a typo, a single content fix or a
-> one-off data regression. Spawn one fast, inexpensive explore scout for
+> one-off data regression. Spawn one explore scout using the scout role, or a
+> fast, inexpensive model when that role is unset, for
 > sibling occurrences of the same class before delegating. Three or fewer
 > mechanically identical siblings: add them to the delegation prompt as
 > further locations to fix in the same PR. Four or more, or siblings spanning
@@ -750,8 +771,8 @@ implementation. Skip this check for issues about the repository's own code.
 
    For example, a repository might route `agent:backend` to a "Backend Agent"
    whose scouts are a schema scout and a constraint validator. Unless Step 2
-   returned `reuse`, spawn the scouts it names once item 2 has started the
-   issue.
+   returned `reuse`, spawn the scouts it names using the scout role once
+   item 2 has started the issue.
 
    **exact** — **Derive the route**, the model tier and effort the
    implementer would run on:
@@ -1247,8 +1268,8 @@ implementation. Skip this check for issues about the repository's own code.
    while its reviewed files are unchanged; rerun it after any fix touches
    them — a stale approval does not cover the code the PR now ships.
 
-   **Tier 1 — Pattern checks (fast scout):** give a fast, inexpensive model
-   the output of `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git diff "<base>...HEAD"` (non-test files) and the repository's documented
+   **Tier 1 — Pattern checks:** use `review_standard`, or a fast, inexpensive
+   model when that role is unset. Give the reviewer the output of `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git diff "<base>...HEAD"` (non-test files) and the repository's documented
    coding rules (its agent instructions and any machine-readable rules file).
    `CRITICAL` violations **block**: fix before proceeding.
 
@@ -1259,7 +1280,11 @@ implementation. Skip this check for issues about the repository's own code.
    queries. Tier 2 findings are **warnings** (non-blocking; include them
    verbatim in the PR description under `## Review Notes`).
 
-   **Tier 3 — Semantic review:** spawn the strongest available reviewer with
+   **Tier 3 — Semantic review:** use `review_high_risk` for changes that
+   trigger a mandatory specialist review or affect security, isolation,
+   breaking interfaces, migrations or state transitions. Use
+   `review_standard` for routine changes. Use the strongest available reviewer
+   when the selected role is unset. Give the reviewer
    the full diff, the issue description and acceptance criteria, and the
    relevant framework context. It covers correctness and edge cases,
    security (authorization, data isolation, injection), compliance with the
@@ -1373,7 +1398,8 @@ implementation. Skip this check for issues about the repository's own code.
       step), file a bug with `issue_tracker.file_command`, and, when
       reflection is on, record it with [`/jig:reflect`](../reflect/SKILL.md)
       so the class of failure gets a systematic fix.
-   4. **judgment** — If any error is related, fix it.
+   4. **judgment** — If any error is related, fix it. When delegating a
+      mechanical repair, use the `ci_repair` role.
    5. **judgment** — If you cannot tell, assume related and investigate.
 
    Repository hooks are mandatory: a failing hook means the branch is not

@@ -50,6 +50,7 @@ import { runtimeModel } from "../../../../shared/model-families.ts";
 import {
   RoutingError,
   routingModelCell,
+  subagentModelCell,
   type Stage,
   STAGES,
   tierNamed,
@@ -313,6 +314,38 @@ export function withHarnessModel(
     model,
     modelOption(argv)?.index ?? null,
   );
+}
+
+/** Apply an explicit CI-repair role to a registered pass command. */
+export function ciRepairPassModel(
+  argv: string[],
+  overlay = readOptionalOverlay,
+  stage?: Stage,
+  provider = pinnedProvider(),
+): string[] {
+  const harness = harnessOfProgram(argv[0]);
+  if (harness === null) return argv;
+  const cell = subagentModelCell(
+    overlay(),
+    harness.runtime,
+    "ci_repair",
+    stage,
+  );
+  if (cell === undefined) return argv;
+  const model = runtimeModel(harness.runtime, cell.model);
+  if (harness.parseProviderModel !== undefined) {
+    const qualified = harness.parseProviderModel(model);
+    if (qualified === null)
+      throw new RoutingError(
+        `${cell.field} must name a provider-qualified model for ${harness.runtime}`,
+      );
+    if (provider !== undefined && qualified.provider !== provider)
+      throw new RoutingError(
+        `${cell.field} must name a model on provider ${provider}`,
+      );
+  }
+  console.error(`  CI repair pass model: ${model} (${cell.field}).`);
+  return withHarnessModel(argv, model);
 }
 
 /**

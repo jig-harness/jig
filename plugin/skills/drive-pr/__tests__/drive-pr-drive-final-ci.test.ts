@@ -106,6 +106,52 @@ describe("drive.ts loop control", () => {
     expect(r.stderr).toContain("Running CI-repair pass 1/1");
   });
 
+  it("uses the drive stage's tier for CI repair without passing the stage variable to the agent", async () => {
+    const programs = mkdtempSync(join(tmpdir(), "jig-ci-repair-model-"));
+    try {
+      writeFileSync(
+        join(programs, "claude"),
+        '#!/bin/sh\nprintf \'%s model=%s stage=%s\\n\' "$DRIVE_PR_ROUND_TASK" "$2" "${DRIVE_PR_ROUTING_STAGE-unset}" >&2\nexit 1\n',
+        { mode: 0o755 },
+      );
+      const r = await runDrive(
+        {
+          threads: [],
+          head: scratchClean.head,
+          reviewedSha: scratchClean.head,
+          checkRuns: [REVIEWER_RUN, DORMANT_ARM, FAILING_RUN],
+        },
+        [
+          "--keep-draft",
+          "--no-head-sync",
+          "--",
+          "claude",
+          "-p",
+          "/jig:drive-pr 999",
+        ],
+        undefined,
+        {
+          extraBinDir: programs,
+          env: {
+            DRIVE_PR_CI_REPAIR_ROUNDS: "1",
+            DRIVE_PR_QUOTA_NO_SPAWN_PREP: "1",
+            DRIVE_PR_ROUTING_STAGE: "rearm",
+            JIG__ROUTING__SUBAGENTS: '{"ci_repair":{"claude-code":"simple"}}',
+            JIG__ROUTING__STAGES:
+              '{"rearm":{"models":{"claude-code":{"simple":"opus","standard":"opus"}}}}',
+          },
+        },
+      );
+      expectSpawnExit({ ...r, stdout: null }, CI_REPAIR_SPENT_EXIT);
+      expect(r.stderr).toContain("ci-repair model=opus stage=unset");
+      expect(r.stderr).toContain(
+        "routing.stages.rearm.models.claude-code.simple",
+      );
+    } finally {
+      rmSync(programs, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   // A diagnosing drive runs a repair round and then the diagnosing round,
   // each a chain of driver helpers spawned under the CI shard's parallel
   // files. The receipt rules themselves are unit tests in

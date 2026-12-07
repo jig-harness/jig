@@ -61,6 +61,16 @@ test.each([
     "routing:\n  models:\n    codex: {simple: luna}\n",
     "routing.models.codex.simple: luna is a Scout family",
   ],
+  [
+    "an unclassified model for a subagent",
+    "routing:\n  subagents:\n    review_standard: {codex: unclassified-model}\n",
+    "routing.subagents.review_standard.codex",
+  ],
+  [
+    "an unclassified model for work-batch",
+    "routing:\n  stages:\n    work_batch:\n      models:\n        codex: {standard: unclassified-model}\n",
+    "routing.stages.work_batch.models.codex.standard",
+  ],
 ])("%s is refused as do-item refuses it", (_, config, field) => {
   expect(rejection(findings(config))).toContain(field);
 });
@@ -73,6 +83,14 @@ test("a valid routing section is not refused", () => {
   expect(found.some((f) => f.id === "taxonomy:routing.raise.flags")).toBe(
     false,
   );
+});
+
+test("valid work-batch and subagent routes pass the audit", () => {
+  const found = findings(
+    "routing:\n  stages:\n    work_batch:\n      models:\n        codex: {standard: terra}\n  subagents:\n    scout: {codex: simple}\n    review_high_risk: {claude-code: opus}\n",
+  );
+  expect(rejection(found)).toBeUndefined();
+  expect(found.filter((f) => f.id.endsWith(":routing.subagents"))).toEqual([]);
 });
 
 test("the taxonomy these tests share passes the label lint do-item reads", () => {

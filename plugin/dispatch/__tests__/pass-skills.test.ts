@@ -46,6 +46,18 @@ function frontmatter(skill: string): Record<string, unknown> {
 }
 
 describe("a fixed served batch's prompt", () => {
+  it("uses a batch stage model while leaving a legacy batch's route unapplied", () => {
+    const batch = {
+      ...record,
+      batchItems: [{ key: "#1", person: "someone" }],
+      model: "sonnet",
+    };
+    expect(pickupPassArgv(batch, [])).not.toContain("--model");
+    const argv = pickupPassArgv({ ...batch, batchStageRoute: true }, []);
+    expect(argv).toContain("--model");
+    expect(argv[argv.indexOf("--model") + 1]).toBe("sonnet");
+  });
+
   const prompt =
     pickupPassArgv(
       {

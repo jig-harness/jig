@@ -132,9 +132,9 @@ strict:
 # the user file may set is an error in a repository's file whatever its value,
 # `null` included); nested map types and a skill's
 # own validators can still reject it (a work-type entry must be a mapping, and
-# routing's validation refuses a `null` for `routing.model_tiers`, `routing.stages`
-# and `routing.stages.<stage>.models` separately, and the loader refuses one that
-# survives the merge).
+# routing's validation refuses a `null` for `routing.model_tiers`, `routing.stages`,
+# `routing.stages.<stage>.models` and `routing.subagents` separately, and the
+# loader refuses one that survives the merge).
 null_refused:
   - repository
   - repository.remote
@@ -144,6 +144,7 @@ null_refused:
   - file_issue.sweep.move
   - routing.model_tiers
   - routing.stages
+  - routing.subagents
   - reflection.classes
   - reflection.classes_from
 
@@ -1402,8 +1403,13 @@ fields:
     values_type:
       type: map
       values_type: { type: map, values_type: { type: map, values_type: string } }
-    read_by: [do-item, drive-pr, dispatch]
+    read_by: [do-item, drive-pr, dispatch, work-batch]
     since: 0.311.0
+  routing.subagents:
+    type: map
+    values_type: { type: map, values_type: string }
+    read_by: [do-item, drive-pr, review]
+    since: next
   routing.efforts:
     type: map
     values_type: { type: map, values_type: string }

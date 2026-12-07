@@ -53,6 +53,7 @@ import {
   TIERS,
   type Tier,
   token,
+  tierNamed,
 } from "./routing-fields.ts";
 
 export type ModelRow = Record<Tier, string>;
@@ -72,7 +73,13 @@ export interface FamilyTier {
 export type FamilyTiers = Record<string, Record<string, FamilyTier>>;
 
 /** The dispatcher's launch stages, which a `routing.stages` row names. */
-export const STAGES = ["pickup", "rearm", "followup", "steward"] as const;
+export const STAGES = [
+  "pickup",
+  "rearm",
+  "followup",
+  "steward",
+  "work_batch",
+] as const;
 export type Stage = (typeof STAGES)[number];
 
 /** Stage → runtime → the cells the stage's row sets. */
@@ -317,6 +324,7 @@ function familyTier(
   name: string,
   field: string,
   familyTiers: FamilyTiers,
+  allowScout = false,
 ): M0Tier | undefined {
   const byAlias = familyOf(runtime, name);
   const family = byAlias ?? familyOfModel(runtime, name);
@@ -327,7 +335,7 @@ function familyTier(
     field,
     family !== undefined || own !== undefined,
   );
-  if (family?.tier === "scout" || own === "scout")
+  if (!allowScout && (family?.tier === "scout" || own === "scout"))
     throw new RoutingError(
       `${field}: ${formatDisplayValue(name)} is a Scout family, which M0 keeps read-only, so it is never a pickup's route and no routing.model_tiers or routing.family_tiers entry changes that (ADR-0009); an implementer may still hand it simple sub-steps`,
     );
@@ -391,10 +399,47 @@ function checkRow(
   );
 }
 
+export const SUBAGENT_ROLES = [
+  "scout",
+  "review_standard",
+  "review_high_risk",
+  "ci_repair",
+] as const;
+export type SubagentRole = (typeof SUBAGENT_ROLES)[number];
+type SubagentModels = Partial<Record<SubagentRole, Record<string, string>>>;
+
+function parseSubagents(
+  raw: unknown,
+  familyTiers: FamilyTiers,
+): SubagentModels {
+  const subagents: SubagentModels = Object.create(null);
+  if (raw === undefined) return subagents;
+  const section = mapping(raw, "routing.subagents", "map roles to runtimes");
+  refuseUnknownKeys(section, SUBAGENT_ROLES, "routing.subagents");
+  for (const role of SUBAGENT_ROLES) {
+    if (!Object.hasOwn(section, role)) continue;
+    const field = `routing.subagents.${role}`;
+    const models: Record<string, string> = Object.create(null);
+    for (const [runtime, value] of Object.entries(
+      mapping(section[role], field, "map runtimes to tiers or models"),
+    )) {
+      runtimeKey(runtime, field);
+      const at = `${field}.${formatField([runtime])}`;
+      const model = token(value, at, "a complexity tier or model");
+      if (tierNamed(model) === undefined)
+        familyTier(runtime, model, at, familyTiers, role === "scout");
+      models[runtime] = model;
+    }
+    subagents[role] = models;
+  }
+  return subagents;
+}
+
 /** The parsed table: each runtime's row, the stages' rows, and what the audit reports of them. */
 export interface ParsedModels {
   models: Record<string, ModelRow>;
   stages: StageModels;
+  subagents: SubagentModels;
   reported: string[];
 }
 
@@ -473,6 +518,7 @@ export function parseModels(
   raw: unknown,
   familyTiers: FamilyTiers,
   stagesRaw?: unknown,
+  subagentsRaw?: unknown,
 ): ParsedModels {
   const models: Record<string, ModelRow> = Object.create(null);
   for (const [runtime, row] of Object.entries(DEFAULT_MODELS))
@@ -509,7 +555,12 @@ export function parseModels(
       reported.push(
         `routing.${key}.${formatField([runtime])}.${formatField([family])} reads ${formatField([family])} as a ${tier} family: ${formatDisplayValue(reason)}`,
       );
-  return { models, stages, reported };
+  return {
+    models,
+    stages,
+    subagents: parseSubagents(subagentsRaw, familyTiers),
+    reported,
+  };
 }
 
 /** A model a tier runs on, and the field that named it. */
