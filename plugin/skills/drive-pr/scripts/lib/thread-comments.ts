@@ -9,12 +9,14 @@ import { ghCall, ghRepoEnv } from "./proc.ts";
 import type { CommentLike } from "./answer-forms.ts";
 
 const THREAD_QUERY =
-  "query($id:ID!){node(id:$id){... on PullRequestReviewThread{isResolved comments(first:100){pageInfo{hasNextPage} nodes{url author{login} authorAssociation createdAt lastEditedAt body}}}}}";
+  "query($id:ID!){node(id:$id){... on PullRequestReviewThread{isResolved pullRequest{number repository{nameWithOwner}} comments(first:100){pageInfo{hasNextPage} nodes{url author{login} authorAssociation createdAt lastEditedAt body}}}}}";
 
 /** A complete review-thread read, including its current resolution state. */
 export interface ThreadComments {
   comments: CommentLike[];
   isResolved: boolean | null;
+  /** The pull request that owns this globally-addressed thread. */
+  pullRequest?: { number: number; repository: string };
 }
 
 function parseComment(comment: unknown): CommentLike | null {
@@ -51,12 +53,19 @@ export function parseThreadComments(value: unknown): ThreadComments | null {
   for (const key of ["data", "node"])
     node = isRecord(node) ? node[key] : undefined;
   const comments = isRecord(node) ? node.comments : undefined;
+  const pullRequest = isRecord(node) ? node.pullRequest : undefined;
+  if (!isRecord(pullRequest) || !isRecord(pullRequest.repository)) return null;
+  const pullRequestNumber = pullRequest.number;
+  const pullRequestRepository = pullRequest.repository;
   if (
     !isRecord(node) ||
     !isRecord(comments) ||
     !isRecord(comments.pageInfo) ||
     comments.pageInfo.hasNextPage !== false ||
-    !Array.isArray(comments.nodes)
+    !Array.isArray(comments.nodes) ||
+    typeof pullRequestNumber !== "number" ||
+    !Number.isSafeInteger(pullRequestNumber) ||
+    typeof pullRequestRepository.nameWithOwner !== "string"
   )
     return null;
   const parsed: CommentLike[] = [];
@@ -68,6 +77,10 @@ export function parseThreadComments(value: unknown): ThreadComments | null {
   return {
     isResolved: typeof node.isResolved === "boolean" ? node.isResolved : null,
     comments: parsed,
+    pullRequest: {
+      number: pullRequestNumber,
+      repository: pullRequestRepository.nameWithOwner,
+    },
   };
 }
 

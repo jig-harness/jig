@@ -239,6 +239,38 @@ describe("provisional-reply.ts", () => {
     expect((await decisions(forge)).decisions).toEqual([]);
   });
 
+  it("refuses recovery evidence from another pull request", async () => {
+    const forge = fakeForge(UNATTENDED);
+    forge.thread("PRRT_p", [FINDING, PROVISIONAL]);
+    forge.write(
+      "thread-PRRT_p-pr.json",
+      JSON.stringify({
+        number: 13,
+        repository: { nameWithOwner: "example-org/example-repo" },
+      }),
+    );
+    const r = await runIn(
+      forge,
+      join(SCRIPTS, "drive-state.ts"),
+      ["record-decision", "12"],
+      {
+        env: { ...DRIVER, DRIVE_PR_POLICY_BASE: "" },
+        stdin: JSON.stringify({
+          class: "provisional-reply",
+          what: "kept the configured retry budget",
+          record: "https://example.invalid/PRRT_p/comment-1",
+          reverse: "comment on the thread as an owner, member or collaborator",
+          key: "PRRT_p",
+          outcome: "wont-fix",
+          recovered: true,
+        }),
+      },
+    );
+    expectSpawnExit(r, 3);
+    expect(r.stderr).toContain("not on this pull request");
+    expect((await decisions(forge)).decisions).toEqual([]);
+  });
+
   it("a retry records but never resolves a reply a person commented after, and the sweep parks its reversal", async () => {
     const forge = fakeForge(WIDE);
     await rule(forge, { verdict: "escalate", class: "escalated" });

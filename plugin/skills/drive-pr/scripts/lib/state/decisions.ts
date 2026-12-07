@@ -37,6 +37,7 @@ import { layeredConfig } from "../../../../../shared/consumer.ts";
 import { fail } from "../cli.ts";
 import { isProvisionalReply, PROVISIONAL_OUTCOMES } from "../outcome.ts";
 import { threadComments } from "../thread-comments.ts";
+import { ghCall, ghRepoEnv } from "../proc.ts";
 import { TRUSTED_ASSOCIATIONS } from "../../summary-findings.ts";
 import type { StateStore } from "./store.ts";
 import { currentIso, parseMs } from "../../../../../shared/time.ts";
@@ -259,6 +260,7 @@ function parseInput(raw: string, usage: string): Record<string, unknown> {
  */
 async function recoveredReplyAt(
   input: Record<string, unknown>,
+  pr: string,
 ): Promise<string | null> {
   if (input.recovered !== true) return null;
   if (input.class !== "provisional-reply")
@@ -271,7 +273,26 @@ async function recoveredReplyAt(
       3,
       "record-decision: recovery needs the provisional reply's thread key and record URL.",
     );
+  const repo = await ghCall(
+    ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"],
+    { stderr: "pipe", env: ghRepoEnv() },
+  );
+  if (repo.code !== 0 || repo.stdout.trim() === "")
+    fail(
+      3,
+      "record-decision: could not establish this repository for recovery evidence.",
+    );
   const thread = await threadComments(input.key);
+  if (
+    thread === null ||
+    thread.pullRequest === undefined ||
+    thread.pullRequest.number !== Number(pr) ||
+    thread.pullRequest.repository !== repo.stdout.trim()
+  )
+    fail(
+      3,
+      "record-decision: recovery record is not on this pull request in this repository.",
+    );
   const reply = thread?.comments.find(
     (comment) =>
       comment.url === input.record &&
@@ -298,6 +319,7 @@ async function recoveredReplyAt(
 export async function recordDecision(
   store: StateStore,
   raw: string,
+  pr: string,
 ): Promise<number> {
   const input = parseInput(
     raw,
@@ -305,7 +327,7 @@ export async function recordDecision(
   );
   // A recovery is only the completion of a provisional reply that the forge
   // already holds. Its original publication time is the reversal boundary.
-  const recoveredAt = await recoveredReplyAt(input);
+  const recoveredAt = await recoveredReplyAt(input, pr);
   const recovering = recoveredAt !== null;
   // Otherwise the level the action was authorized under, when the caller
   // captured it: the configuration can change between the action and this
