@@ -592,11 +592,9 @@ async function actAll(
   }
   // The launches wait until every repository is gathered, so none holds the tick's time against another's.
   // A repository's observe locks are kept until its own launches and close are done.
-  act.scope(context, acted);
-  act.yielder.lend(true);
-  await applyInTurns(context.pending, apply?.tick ?? 0, hostTurns(host, apply));
-  act.yielder.lend(false);
-  act.yielder.check();
+  await act.launch(context, acted, () =>
+    applyInTurns(context.pending, apply?.tick ?? 0, hostTurns(host, apply)),
+  );
   for (const path of acted) {
     locks.get(path)?.release();
     locks.delete(path);

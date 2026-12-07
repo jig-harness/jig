@@ -59,6 +59,12 @@ export interface ActLocks {
   attach(context: TickContext): Promise<void>;
   /** Each repository's launches given up when another tick took it, and its observe locks once its close is done. */
   scope(context: TickContext, acted: readonly string[]): void;
+  /** Run the tick's launches (`run`) scoped so, lending observe locks while each slow call runs; a defect once the act lock is lost. */
+  launch(
+    context: TickContext,
+    acted: readonly string[],
+    run: () => Promise<void>,
+  ): Promise<void>;
 }
 
 /**
@@ -145,41 +151,60 @@ export function actLocks(input: {
     if (slug !== undefined && pathsOf(slug).length === 0)
       giveUp(`${REPOSITORY_LOCK_PREFIX}${slug}`);
   };
+  const scope: ActLocks["scope"] = (ctx, acted) => {
+    const skip = (p: PendingRepository) =>
+      yielder.lost() !== null ||
+      (p.repo !== undefined && left.has(slugOf.get(p.repo) ?? ""));
+    for (const p of ctx.pending) if (p.repo !== undefined) waiting.add(p.repo);
+    // A repository with nothing left to launch gives its locks up now.
+    for (const path of acted) if (!waiting.has(path)) giveUp(path);
+    ctx.pending = ctx.pending.map((p) => scoped(p, () => skip(p), done));
+  };
   return {
     yielder,
+    scope,
+    launch: async (ctx, acted, run) => {
+      scope(ctx, acted);
+      yielder.lend(true);
+      try {
+        await run();
+      } finally {
+        yielder.lend(false);
+      }
+      yielder.check();
+    },
     attach: async (ctx) => {
       if (ctx.apply === null) return;
       ctx.apply.actYield = yielder;
       // Slots another tick reserved for a workspace still opening count from the start.
       await refreshApply(ctx.apply, input.runId, root);
     },
-    scope: (ctx, acted) => {
-      const skip = (p: PendingRepository) =>
-        yielder.lost() !== null ||
-        (p.repo !== undefined && left.has(slugOf.get(p.repo) ?? ""));
-      for (const p of ctx.pending)
-        if (p.repo !== undefined) waiting.add(p.repo);
-      // A repository with nothing left to launch gives its locks up now.
-      for (const path of acted) if (!waiting.has(path)) giveUp(path);
-      ctx.pending = ctx.pending.map((p) => ({
-        ...p,
-        ...(p.applyRearmRequests === undefined
-          ? {}
-          : {
-              applyRearmRequests: async () => {
-                if (!skip(p)) await p.applyRearmRequests?.();
-              },
-            }),
-        apply: async (group) => {
-          if (!skip(p)) await p.apply(group);
-        },
-        finish: async () => {
-          if (!skip(p)) await p.finish();
-        },
-        done: () => {
-          if (p.repo !== undefined) done(p.repo);
-        },
-      }));
+  };
+}
+
+/** A repository's launches and close, skipped once `skip` says so, and `done` once its close is. */
+function scoped(
+  p: PendingRepository,
+  skip: () => boolean,
+  done: (path: string) => void,
+): PendingRepository {
+  return {
+    ...p,
+    ...(p.applyRearmRequests === undefined
+      ? {}
+      : {
+          applyRearmRequests: async () => {
+            if (!skip()) await p.applyRearmRequests?.();
+          },
+        }),
+    apply: async (group) => {
+      if (!skip()) await p.apply(group);
+    },
+    finish: async () => {
+      if (!skip()) await p.finish();
+    },
+    done: () => {
+      if (p.repo !== undefined) done(p.repo);
     },
   };
 }

@@ -115,6 +115,47 @@ export function slowly<T>(
     : state.actYield.outside(state, scope, slow);
 }
 
+/** The reservation a slow call needs before the act lock is given up: none, the one written, or `unwritten` when it could not be. */
+function reserveFor(
+  deps: ActYieldDeps,
+  state: ApplyState,
+  scope: YieldScope,
+): Reservation | null | "unwritten" {
+  if (!scope.open || state.admitting === undefined) return null;
+  const reservation = { id: randomUUID(), run: deps.run, ...state.admitting };
+  return reserveSlot(deps.root, reservation).ok ? reservation : "unwritten";
+}
+
+/** The lent repositories taken back, the ones another tick holds now left to it. */
+function retakeLent(deps: ActYieldDeps, lent: readonly Lent[]): Lent[] {
+  return lent.filter((l) => {
+    const holder = l.retake();
+    if (holder === null) return true;
+    deps.lending?.leave(
+      l.slug,
+      `another tick took it while this tick's launch ran outside the act lock (${holder})`,
+    );
+    return false;
+  });
+}
+
+/** The repositories taken back that another tick launched for meanwhile, left to it. */
+function leaveChanged(
+  deps: ActYieldDeps,
+  back: readonly Lent[],
+  changed: ReadonlySet<string>,
+): void {
+  for (const l of back)
+    if (changed.has(l.slug))
+      deps.lending?.leave(
+        l.slug,
+        "another tick launched for it while this tick's launch ran outside the act lock",
+      );
+}
+
+/** A slow call's answer or its failure, so the act lock is taken back before either is passed on. */
+type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
 export function actYield(deps: ActYieldDeps): ActYield {
   let held: { release(): void } | null = deps.held;
   let lost: string | null = null;
@@ -133,63 +174,55 @@ export function actYield(deps: ActYieldDeps): ActYield {
       await Bun.sleep(RETAKE_POLL_MS);
     }
   };
+  /** After the call: the observe locks first, then the act lock, the order every tick takes them in; then what other ticks wrote meanwhile. */
+  const takeBack = async (
+    state: ApplyState,
+    scope: YieldScope,
+    reservation: Reservation | null,
+    lent: readonly Lent[],
+  ): Promise<void> => {
+    const back = retakeLent(deps, lent);
+    await retakeAct();
+    if (reservation !== null) unreserveSlot(deps.root, reservation.id);
+    if (scope.open) delete state.admitting;
+    if (lost !== null) return;
+    leaveChanged(deps, back, await refreshApply(state, deps.run, deps.root));
+  };
+  const check = () => {
+    if (lost !== null) throw new Defect(lost);
+  };
   return {
     release: () => {
       held?.release();
       held = null;
     },
     lost: () => lost,
-    check: () => {
-      if (lost !== null) throw new Defect(lost);
-    },
+    check,
     lend: (on) => {
       lending = on;
     },
-    async outside(state, scope, slow) {
-      if (lost !== null) throw new Defect(lost);
+    async outside<T>(
+      state: ApplyState,
+      scope: YieldScope,
+      slow: () => Promise<T>,
+    ): Promise<T> {
+      check();
       // Nested, or a tick that does not hold the lock now: nothing to give up.
       if (held === null) return slow();
-      let reservation: Reservation | null = null;
-      if (scope.open && state.admitting !== undefined) {
-        reservation = { id: randomUUID(), run: deps.run, ...state.admitting };
-        // A slot no other tick could count keeps the open under the act lock.
-        if (!reserveSlot(deps.root, reservation).ok) return slow();
-      }
-      const lent =
-        lending && deps.lending !== undefined
-          ? deps.lending.lend(scope.slug)
-          : [];
+      const reservation = reserveFor(deps, state, scope);
+      // A slot no other tick could count keeps the open under the act lock.
+      if (reservation === "unwritten") return slow();
+      const lent = lending ? (deps.lending?.lend(scope.slug) ?? []) : [];
       held.release();
       held = null;
-      try {
-        return await slow();
-      } finally {
-        // The observe locks first, then the act lock: the order every tick takes them in.
-        const back = lent.filter((l) => {
-          const holder = l.retake();
-          if (holder === null) return true;
-          deps.lending?.leave(
-            l.slug,
-            `another tick took it while this tick's launch ran outside the act lock (${holder})`,
-          );
-          return false;
-        });
-        await retakeAct();
-        if (reservation !== null) unreserveSlot(deps.root, reservation.id);
-        if (scope.open) delete state.admitting;
-        if (lost === null) {
-          const changed = await refreshApply(state, deps.run, deps.root);
-          for (const l of back)
-            if (changed.has(l.slug))
-              deps.lending?.leave(
-                l.slug,
-                "another tick launched for it while this tick's launch ran outside the act lock",
-              );
-        }
-        // Without the act lock nothing more is decided: a throw here replaces the call's answer.
-        // biome-ignore lint/correctness/noUnsafeFinally: a lost act lock must stop the tick
-        if (lost !== null) throw new Defect(lost);
-      }
+      const settled: Settled<T> = await slow().then(
+        (value) => ({ ok: true, value }),
+        (error: unknown) => ({ ok: false, error }),
+      );
+      await takeBack(state, scope, reservation, lent);
+      // Without the act lock nothing more is decided: the lost lock replaces the call's answer.
+      check();
+      return settled.ok ? settled.value : Promise.reject(settled.error);
     },
   };
 }
