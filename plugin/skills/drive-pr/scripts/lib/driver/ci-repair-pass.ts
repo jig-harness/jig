@@ -56,7 +56,7 @@ export async function afterTakeover(
   return "continue";
 }
 
-function repairCommand(context: DriveRoundContext): string[] | number {
+export function repairCommand(context: DriveRoundContext): string[] | number {
   if (context.passModelOverride) return context.agent;
   try {
     return ciRepairPassModel(context.agent, undefined, context.routingStage);

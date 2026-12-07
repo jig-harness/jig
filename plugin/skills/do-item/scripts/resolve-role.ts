@@ -11,7 +11,11 @@ import {
 
 try {
   const [role, runtime, stage, ...extra] = process.argv.slice(2);
-  if (runtime === undefined || extra.length > 0)
+  if (
+    runtime === undefined ||
+    extra.length > 0 ||
+    (role === "work_batch" && stage !== undefined)
+  )
     throw new RoutingError(
       "Usage: resolve-role.ts <role|work_batch> <runtime> [stage]",
     );

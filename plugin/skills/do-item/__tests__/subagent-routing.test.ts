@@ -4,6 +4,8 @@ import {
   subagentModelCell,
   workBatchModelCell,
 } from "../scripts/lib/routing.ts";
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
 
 describe("subagent and batch routing", () => {
   const stages = { work_batch: { models: { codex: { standard: "sol" } } } };
@@ -67,5 +69,20 @@ describe("subagent and batch routing", () => {
         routing: { subagents: { ci_repair: { codex: "luna" } } },
       }),
     ).toThrow("Scout");
+  });
+
+  it("refuses a stage argument for work_batch", () => {
+    const result = spawnSync(
+      "bun",
+      [
+        resolve(import.meta.dir, "../scripts/resolve-role.ts"),
+        "work_batch",
+        "codex",
+        "pickup",
+      ],
+      { encoding: "utf8" },
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Usage: resolve-role.ts");
   });
 });

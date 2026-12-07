@@ -309,7 +309,16 @@ describe("drive.ts loop control", () => {
           },
         }));
         const { diagnoseCi } = await import(driver + "/ci-diagnosis.ts");
-        const result = await diagnoseCi({ pr: "999" }, process.env.TEST_HEAD, "checks", {});
+        const result = await diagnoseCi(
+          {
+            pr: "999",
+            agent: ["echo"],
+            passModelOverride: true,
+          },
+          process.env.TEST_HEAD,
+          "checks",
+          {},
+        );
         process.exit(result);`,
       ],
       {
