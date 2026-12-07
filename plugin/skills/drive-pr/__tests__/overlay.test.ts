@@ -11,6 +11,7 @@ import {
   baseBranch,
   changeAreasCatalogPath,
   ciHoldLabelSetting,
+  ciRepairPolicyOverlay,
   ciRepairSkillSetting,
   isReviewerLogin,
   requiredChecksSetting,
@@ -38,6 +39,9 @@ const KEYS = [
   "DRIVE_PR_SHA_MARKER",
   "DRIVE_PR_SKIP_NOTICE_MARKER",
   "DRIVE_PR_REVIEWER_EVIDENCE",
+  "DRIVE_PR_TARGET",
+  "DRIVE_PR_POLICY_BASE",
+  "DRIVE_PR_POLICY_BASE_UNREADABLE",
 ] as const;
 let saved: Record<string, string | undefined>;
 let dir: string;
@@ -149,6 +153,20 @@ describe("CI repair control plane", () => {
     expect(
       ciRepairSkillSetting(() => ({ ci: { repair_skill: "base-repair" } })),
     ).toEqual({ ok: true, value: "base-repair" });
+  });
+
+  it("fails closed when a driver could not read its trusted base policy", () => {
+    overlay("ci:\n  repair_skill: untrusted-repair\n");
+    expect(ciRepairPolicyOverlay()).toEqual({
+      ci: { repair_skill: "untrusted-repair" },
+    });
+
+    process.env.DRIVE_PR_TARGET = "999";
+    process.env.DRIVE_PR_POLICY_BASE = "";
+    process.env.DRIVE_PR_POLICY_BASE_UNREADABLE = "1";
+    expect(() => ciRepairPolicyOverlay()).toThrow(
+      "the base branch's configuration cannot be read",
+    );
   });
 });
 

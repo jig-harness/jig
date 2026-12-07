@@ -68,7 +68,19 @@ export function readOptionalOverlay(): Record<string, unknown> {
  */
 export function ciRepairPolicyOverlay(): Record<string, unknown> {
   const commit = (process.env[POLICY_BASE_VARIABLE] ?? "").trim();
-  if (commit === "") return readOptionalOverlay();
+  // An empty policy base occurs outside a driver too, where a manual repair
+  // reads its checkout.  A driver marks a failed lookup separately: letting
+  // that path read the checkout would let the PR select its own repair
+  // routing precisely when the trusted policy is unavailable.
+  if (commit === "") {
+    if (process.env.DRIVE_PR_POLICY_BASE_UNREADABLE !== "1")
+      return readOptionalOverlay();
+    throw new DecodeError(
+      configSource("routing.subagents.ci_repair"),
+      "$.routing.subagents.ci_repair",
+      "the base branch's configuration cannot be read (no base-branch snapshot is available)",
+    );
+  }
   const snapshot = readSnapshotAt(
     commit,
     POLICY_BASE_VARIABLE,
