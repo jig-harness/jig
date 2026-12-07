@@ -12,8 +12,9 @@
  *   unreported run), kept whole, with the history when a record re-arms. Each
  *   tick reads a record's run digest again only by that record's own names,
  *   so it reads the same entries as before. The run keeps its time, its
- *   submitted flag, its records and the SHA-256 and length of the whole
- *   digest.
+ *   submitted flag, its records and, when recorded with the whole digest,
+ *   its SHA-256 and length. A legacy row without those fields keeps them
+ *   unavailable rather than deriving them from surviving text.
  * - **Pickup reads.** A cached read nothing has read or written for
  *   `PICKUP_READ_REUSE_DAYS` can no longer be reused: every live key is read
  *   on the tick that needs it. The merge journal's durable entries are never
@@ -29,11 +30,7 @@ import { attempt } from "../../shared/outcome.ts";
 import { reclaimFreedSpace } from "../../shared/records/reclaim.ts";
 import { MERGE_JOURNAL_KEY_PREFIX } from "./pickup-reads.ts";
 import { inTransaction, stateDb, statePath } from "./state.ts";
-import {
-  digestFingerprint,
-  isStewardDigest,
-  type StewardDigest,
-} from "./steward.ts";
+import { isStewardDigest, type StewardDigest } from "./steward.ts";
 
 /** Days a pickup read may go unread and unwritten before `jig gc` removes it. */
 export const PICKUP_READ_REUSE_DAYS = 7;
@@ -201,9 +198,10 @@ function trimRun(
 ): { bytes: number; unreadable: boolean } | null {
   const row = db
     .query(
-      "SELECT digest, digest_sha256 AS sha256, digest_bytes AS bytes FROM steward_runs WHERE id = ? AND trimmed_at_ms IS NULL",
+      `SELECT s.digest, s.digest_sha256 AS sha256, s.digest_bytes AS bytes
+       ${TRIMMABLE} AND s.id = ?`,
     )
-    .get(id) as {
+    .get(nowMs - STARTING_MS, id) as {
     digest: string;
     sha256: string | null;
     bytes: number | null;
@@ -211,7 +209,7 @@ function trimRun(
   if (row === null) return null;
   const whole =
     row.sha256 === null || row.bytes === null
-      ? digestFingerprint(row.digest)
+      ? { sha256: null, bytes: null }
       : { sha256: row.sha256, bytes: row.bytes };
   const cut = trimmedText(row.digest, recordNames(runRecordValues(db, id)));
   const next = cut ?? UNREADABLE_TRIMMED;
@@ -266,6 +264,19 @@ export function removeExpiredPickupReads(nowMs: number, root?: string): number {
   });
 }
 
+/** How many pre-retention pickup reads still need their first use time. */
+export function uninitializedPickupReads(db: Database): number {
+  return (
+    db
+      .query(
+        "SELECT count(*) AS rows FROM pickup_reads WHERE used_at_ms IS NULL AND substr(key, 1, ?) <> ?",
+      )
+      .get(MERGE_JOURNAL_KEY_PREFIX.length, MERGE_JOURNAL_KEY_PREFIX) as {
+      rows: number;
+    }
+  ).rows;
+}
+
 /** The size of the database file and its write-ahead log. */
 export function stateFileBytes(root?: string): number {
   const path = statePath(root);
@@ -285,10 +296,11 @@ export function compactStateDb(root?: string): {
   before: number;
   after: number;
   checkpointBusy: boolean;
+  reclaimPending: boolean;
 } {
   const before = stateFileBytes(root);
   const db = stateDb(root);
-  reclaimFreedSpace(
+  const reclaimPending = reclaimFreedSpace(
     db,
     "the dispatch state database keeps its free pages until a later gc run",
   );
@@ -301,5 +313,10 @@ export function compactStateDb(root?: string): {
   } catch (error) {
     swallow(error, "the dispatch state database's log is folded in later");
   }
-  return { before, after: stateFileBytes(root), checkpointBusy };
+  return {
+    before,
+    after: stateFileBytes(root),
+    checkpointBusy,
+    reclaimPending,
+  };
 }

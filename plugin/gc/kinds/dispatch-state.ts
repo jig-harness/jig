@@ -6,8 +6,13 @@
  * this kind only runs them on gc's schedule and under its receipts.
  */
 import { existsSync } from "node:fs";
+import { reclaimPending } from "../../shared/records/reclaim.ts";
 import { stateRoot } from "../../dispatch/receipts.ts";
-import { readOnlyStateDb, statePath } from "../../dispatch/lib/state.ts";
+import {
+  readOnlyStateDb,
+  stateDb,
+  statePath,
+} from "../../dispatch/lib/state.ts";
 import {
   compactStateDb,
   expiredPickupReads,
@@ -15,6 +20,7 @@ import {
   removeExpiredPickupReads,
   trimmableDigests,
   trimSupersededDigests,
+  uninitializedPickupReads,
 } from "../../dispatch/lib/state-retention.ts";
 import { exclusiveGcLock } from "../../shared/gc-lock.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
@@ -23,10 +29,14 @@ import type { CollectionKind, Proof, Resource } from "../types.ts";
 
 const DIGESTS = "steward-digests";
 const READS = "pickup-reads";
+const INITIALIZE_READS = "pickup-read-initialization";
+const RECLAIM = "state-db-reclaim";
 
 const DESCRIPTIONS: Record<string, string> = {
   [DIGESTS]: "steward digests a newer run replaced",
   [READS]: `pickup reads unused for ${PICKUP_READ_REUSE_DAYS} days`,
+  [INITIALIZE_READS]: "pickup reads from before retention tracking",
+  [RECLAIM]: "free pages remaining in the dispatch state database",
 };
 
 /**
@@ -54,6 +64,10 @@ function pending(
           const digests = trimmableDigests(db, currentMs());
           return { count: digests.runs, bytes: digests.bytes };
         }
+        if (id === INITIALIZE_READS)
+          return { count: uninitializedPickupReads(db), bytes: 0 };
+        if (id === RECLAIM)
+          return { count: reclaimPending(db) ? 1 : 0, bytes: 0 };
         const reads = expiredPickupReads(db, currentMs());
         return { count: reads.rows, bytes: reads.bytes };
       },
@@ -70,7 +84,7 @@ export function dispatchStateKind(root = stateRoot()): CollectionKind {
     inventory: async () => {
       if (!existsSync(statePath(root))) return ok([]);
       const resources: Resource[] = [];
-      for (const id of [DIGESTS, READS]) {
+      for (const id of [DIGESTS, READS, INITIALIZE_READS, RECLAIM]) {
         const left = pending(id, root);
         if (!left.ok) return left;
         if (left.value.count > 0)
@@ -101,6 +115,10 @@ export function dispatchStateKind(root = stateRoot()): CollectionKind {
         "unavailable",
         "the dispatch state database could not be written",
         () => {
+          const initialized =
+            resource.id === INITIALIZE_READS
+              ? uninitializedPickupReads(stateDb(root))
+              : 0;
           const cut =
             resource.id === DIGESTS
               ? trimSupersededDigests(currentMs(), root)
@@ -108,7 +126,12 @@ export function dispatchStateKind(root = stateRoot()): CollectionKind {
           const count =
             cut?.runs ?? removeExpiredPickupReads(currentMs(), root);
           return {
-            count,
+            count:
+              resource.id === INITIALIZE_READS
+                ? initialized
+                : resource.id === RECLAIM
+                  ? 1
+                  : count,
             unreadable: cut?.unreadable ?? 0,
             file: compactStateDb(root),
           };
@@ -120,7 +143,11 @@ export function dispatchStateKind(root = stateRoot()): CollectionKind {
       const reason =
         resource.id === DIGESTS
           ? `cut ${count} digests to what later reads take${unreadable > 0 ? `, ${unreadable} of them unreadable and removed whole` : ""}`
-          : `removed ${count} pickup reads`;
+          : resource.id === INITIALIZE_READS
+            ? `initialized ${count} pickup reads for retention`
+            : resource.id === RECLAIM
+              ? "retried reclaiming free database pages"
+              : `removed ${count} pickup reads`;
       return {
         outcome: "collected",
         reason: file.checkpointBusy
@@ -132,6 +159,7 @@ export function dispatchStateKind(root = stateRoot()): CollectionKind {
           fileBefore: file.before,
           fileAfter: file.after,
           checkpointBusy: file.checkpointBusy,
+          reclaimPending: file.reclaimPending,
         },
       };
     },

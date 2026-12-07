@@ -111,4 +111,29 @@ describe("the dispatch-state kind", () => {
       value: [],
     });
   });
+
+  test("initializes legacy pickup reads even when none has expired", async () => {
+    const root = mkdtempSync(join(tmpdir(), "gc-dispatch-state-legacy-"));
+    roots.push(root);
+    stateDb(root)
+      .query(
+        "INSERT INTO pickup_reads (key, value, used_at_ms) VALUES (?, ?, NULL)",
+      )
+      .run("legacy", "value");
+    const kind = dispatchStateKind(root);
+    const listed = await kind.inventory();
+    if (!listed.ok) throw new Error(listed.failure.reason);
+    expect(listed.value).toEqual([
+      {
+        id: "pickup-read-initialization",
+        bytes: 0,
+        details: { count: 1 },
+      },
+    ]);
+    const [initialization] = listed.value;
+    if (initialization === undefined)
+      throw new Error("legacy read was not listed");
+    expect((await kind.collect(initialization)).outcome).toBe("collected");
+    expect(await kind.inventory()).toEqual({ ok: true, value: [] });
+  });
 });

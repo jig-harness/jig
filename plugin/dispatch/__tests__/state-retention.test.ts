@@ -331,7 +331,7 @@ describe("trimming superseded runs", () => {
     expect(whole.map((r) => r.id)).toEqual(["newest", "running", "starting"]);
   });
 
-  test("replaces an unreadable superseded digest with a marker, hashing an earlier release's run when cut", () => {
+  test("replaces an unreadable superseded digest with a marker, leaving an unavailable whole fingerprint absent", () => {
     const dir = root();
     keepStewardRun("bad", fullDigest(), 0, dir);
     keepStewardRun("good", fullDigest(), DAY, dir);
@@ -342,12 +342,17 @@ describe("trimming superseded runs", () => {
       .run();
     expect(trimSupersededDigests(2 * DAY, dir).runs).toBe(1);
     const row = stateDb(dir)
-      .query("SELECT digest, digest_sha256 FROM steward_runs WHERE id = 'bad'")
-      .get() as { digest: string; digest_sha256: string };
+      .query(
+        "SELECT digest, digest_sha256, digest_bytes FROM steward_runs WHERE id = 'bad'",
+      )
+      .get() as {
+      digest: string;
+      digest_sha256: string | null;
+      digest_bytes: number | null;
+    };
     expect(row.digest).toContain("unreadable digest removed");
-    expect(row.digest_sha256).toBe(
-      createHash("sha256").update("not json").digest("hex"),
-    );
+    expect(row.digest_sha256).toBeNull();
+    expect(row.digest_bytes).toBeNull();
   });
 });
 

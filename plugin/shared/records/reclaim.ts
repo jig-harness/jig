@@ -21,6 +21,16 @@ function pragmaNumber(db: Database, name: string): number {
   return row === null ? 0 : (Object.values(row)[0] ?? 0);
 }
 
+/** Whether enough free pages remain that a later collection should retry reclamation. */
+export function reclaimPending(db: Database): boolean {
+  try {
+    return pragmaNumber(db, "freelist_count") >= RECLAIM_FLOOR_PAGES;
+  } catch (error) {
+    swallow(error, "the database's free pages are checked again later");
+    return false;
+  }
+}
+
 /**
  * Give the database's free pages back to the disk. Best effort: a database
  * busy elsewhere keeps its pages until a later call, and `why` names what
@@ -29,20 +39,22 @@ function pragmaNumber(db: Database, name: string): number {
 export function reclaimFreedSpace(
   db: Database,
   why = "the database keeps its free pages until a later call",
-): void {
+): boolean {
   try {
     const free = pragmaNumber(db, "freelist_count");
-    if (free < RECLAIM_FLOOR_PAGES) return;
+    if (free < RECLAIM_FLOOR_PAGES) return false;
     if (pragmaNumber(db, "auto_vacuum") === INCREMENTAL) {
       db.query(`PRAGMA incremental_vacuum(${RECLAIM_STEP_PAGES})`).all();
-      return;
+      return reclaimPending(db);
     }
     // Entering incremental mode rebuilds the file once; only worth it when
     // a quarter of the file is free.
-    if (free * 4 < pragmaNumber(db, "page_count")) return;
+    if (free * 4 < pragmaNumber(db, "page_count")) return false;
     db.run(`PRAGMA auto_vacuum = ${INCREMENTAL}`);
     db.run("VACUUM");
+    return reclaimPending(db);
   } catch (error) {
     swallow(error, why);
+    return true;
   }
 }

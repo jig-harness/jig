@@ -720,6 +720,11 @@ export const MIGRATIONS: readonly Migration[] = [
     UPDATE pickup_reads SET used_at_ms = CAST(strftime('%s', 'now') AS INTEGER) * 1000;
   `,
   },
+  {
+    // Retention scans pickup reads by their last use time.
+    additive: true,
+    sql: "CREATE INDEX pickup_reads_used_at_ms ON pickup_reads (used_at_ms);",
+  },
 ];
 
 /** The schema version this plugin writes. */
