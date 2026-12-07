@@ -65,6 +65,12 @@ interface Request {
   cost: number | null;
 }
 
+interface CodexTotal {
+  input: number;
+  cached: number;
+  output: number;
+}
+
 /** The key a Claude Code request is counted once under: its message id, else its request id, else the record's own. */
 function requestKey(record: Line, message: Line): string | null {
   for (const key of [message.id, record.requestId, record.uuid])
@@ -125,6 +131,25 @@ function mainModel(requests: readonly Request[]): string | null {
   return best;
 }
 
+/** The last running Codex total in a token-count event, or `invalid` when its counts do not read. */
+function codexTotal(record: Line): CodexTotal | "invalid" | null {
+  const payload = mapping(record.payload);
+  if (record.type !== "event_msg" || payload?.type !== "token_count")
+    return null;
+  const total = mapping(mapping(payload.info)?.total_token_usage);
+  if (total === null) return null;
+  const input = count(total.input_tokens);
+  const cached = count(total.cached_input_tokens);
+  const output = count(total.output_tokens);
+  if (input === null || cached === null || output === null) return "invalid";
+  return {
+    input,
+    // The cached input is part of the input, never more than it.
+    cached: Math.min(cached, input),
+    output,
+  };
+}
+
 /** What a Claude Code transcript (one or several, joined by newlines) reports a pass used. */
 export function claudeCodeUsage(
   text: string,
@@ -166,14 +191,13 @@ export function codexUsage(text: string): Outcome<HarnessUsage, NotSupplied> {
   let input = 0;
   let cached = 0;
   let output = 0;
-  let session: { input: number; cached: number; output: number } | null = null;
+  let session: CodexTotal | null = null;
   let model: string | null = null;
   let counted = false;
   const transcript = lines(text);
   if (transcript === null)
     return failed("not-supplied", "the transcript is malformed or incomplete");
   for (const record of transcript) {
-    const payload = mapping(record.payload);
     if (record.type === "session_meta" && session !== null) {
       input += session.input;
       cached += session.cached;
@@ -181,27 +205,13 @@ export function codexUsage(text: string): Outcome<HarnessUsage, NotSupplied> {
       counted = true;
       session = null;
     }
+    const payload = mapping(record.payload);
     if (record.type === "turn_context" && typeof payload?.model === "string")
       model = payload.model;
-    if (record.type !== "event_msg" || payload?.type !== "token_count")
-      continue;
-    const total = mapping(mapping(payload.info)?.total_token_usage);
-    if (total !== null) {
-      const totalInput = count(total.input_tokens);
-      const totalCached = count(total.cached_input_tokens);
-      const totalOutput = count(total.output_tokens);
-      if (totalInput === null || totalCached === null || totalOutput === null)
-        return failed(
-          "not-supplied",
-          "the transcript has invalid token counts",
-        );
-      session = {
-        input: totalInput,
-        // The cached input is part of the input, never more than it.
-        cached: Math.min(totalCached, totalInput),
-        output: totalOutput,
-      };
-    }
+    const total = codexTotal(record);
+    if (total === "invalid")
+      return failed("not-supplied", "the transcript has invalid token counts");
+    if (total !== null) session = total;
   }
   if (session !== null) {
     input += session.input;
