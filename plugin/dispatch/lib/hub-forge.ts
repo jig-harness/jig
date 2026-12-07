@@ -790,20 +790,22 @@ function notedOnTheirOwn(
 ): void {
   if (oversized.length === 0 && stale.size === 0) return;
   report.hubNotServed ??= [];
-  for (const pull of oversized)
+  // Keep each fallback group in pull-number order across concurrent page reads.
+  const staleInOrder = [...stale].sort(([a], [b]) => a - b);
+  for (const pull of oversized.toSorted((a, b) => a - b))
     report.hubNotServed.push({
       part: "pull",
       code: "not-held",
       reason: "the hub's copy is too large for an answer",
       pull,
     });
-  for (const [pull, reason] of stale)
+  for (const [pull, reason] of staleInOrder)
     report.hubNotServed.push({ part: "pull", code: "not-held", reason, pull });
   log.info(
     "the hub's copy does not serve these pull requests, so each is read on its own on the forge",
     {
       repository: slug,
-      reasons: [...stale].map(([pull, why]) => `#${pull}: ${why}`).join("; "),
+      reasons: staleInOrder.map(([pull, why]) => `#${pull}: ${why}`).join("; "),
     },
   );
 }

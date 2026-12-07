@@ -356,6 +356,25 @@ describe("an enrolled tick's forge part", () => {
     ]);
   }, 120_000);
 
+  it("orders fallback receipts independently of which copy fits in the first page", async () => {
+    const fallbacks = async (order: number[]) => {
+      const confirmedAt = currentMs() - 2 * HOUR_MS;
+      const { receipt } = await hubTick((copy) => {
+        for (const number of [7, 8]) {
+          const pull = pullOf(copy, number);
+          pull.confirmedAt = confirmedAt;
+          pull.facts.large = { value: "🌊".repeat(140_000), confirmedAt };
+        }
+        const repo = copy.get("repo") as CopyTarget;
+        repo.facts.openPulls = { value: order, confirmedAt: repo.confirmedAt };
+        return fromCopy(copy);
+      });
+      return receipt.repos[0]?.hubNotServed?.map((entry) => entry.pull);
+    };
+    expect(await fallbacks([7, 8])).toEqual([7, 8]);
+    expect(await fallbacks([8, 7])).toEqual([7, 8]);
+  }, 120_000);
+
   it("names on the receipt why the forge part is read on the forge when the hub holds the repository outside its bound", async () => {
     const direct = await directOutcome();
     const staleRepository = (copy: Copy): ReadAnswer => {
