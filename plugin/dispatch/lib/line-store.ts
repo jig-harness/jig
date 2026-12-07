@@ -21,6 +21,7 @@ import type { LineSnapshot, StateAnswer } from "./dashboard-contract.ts";
 import { readLocalView } from "./local-view-store.ts";
 import { hostTimeZone } from "./host-time.ts";
 import { readOnlyStateDb, SCHEMA_VERSION, stateDb } from "./state.ts";
+import { displayUsageWindow } from "./usage-display.ts";
 import { isoFromMs } from "../../shared/time.ts";
 
 /**
@@ -516,9 +517,24 @@ export function stateAnswer(
     timeZone: line.value?.timeZone ?? hostTimeZone(),
     plugin: pluginVersion(),
     schema: SCHEMA_VERSION,
-    line: line.value,
+    line: line.value === null ? null : displayUsage(line.value, nowMs),
     ...localOf(root),
   });
+}
+
+/** Refresh the usage display when a stored snapshot is read between ticks. */
+function displayUsage(line: LineSnapshot, nowMs: number): LineSnapshot {
+  const accounts = line.accounts.map((account) => {
+    const usage = account.usage;
+    if (!Array.isArray(usage?.windows)) return account;
+    const windows = usage.windows.map((window) =>
+      typeof window?.resetsAt === "string"
+        ? displayUsageWindow(window, nowMs)
+        : window,
+    );
+    return { ...account, usage: { ...usage, windows } };
+  });
+  return { ...line, accounts };
 }
 
 /** The local loop's view, `null` when there is none; one that does not read is `null` with why. */

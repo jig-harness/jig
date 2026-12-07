@@ -65,7 +65,7 @@ import type {
   ReportCause,
   SuggestedNext,
 } from "../../../../../shared/closing-report.ts";
-import { Defect } from "../../../../../shared/errors.ts";
+import { Defect } from "../../../../../shared/outcome.ts";
 
 export type TerminalStateCategory =
   | "state"
