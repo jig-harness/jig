@@ -1175,6 +1175,22 @@ make, use the entry's term instead.
   a report-only run included: the kinds it evaluated, each resource with its
   outcome (collected with its proof and size, would be collected, refused
   with its reason, unverified) and the exit status.
+- <a id="recovery-transaction"></a>**Recovery transaction** — the
+  journaled way a collector would remove a *worktree* without losing bytes
+  written to it after its files were checked: it records what it is about to
+  do, moves the whole directory into a private place on the same filesystem,
+  and only then retires the worktree's registration. A collector that stops
+  part-way reads the record when it starts again and, where the paths and the
+  registration allow, finishes retiring the registration or puts the tree
+  back. Otherwise, as when the old path is occupied or the backend cannot be
+  reached, it keeps what survives for a person to reconcile
+  ([resource GC design](design/resource-gc.md#proposed-recovery-for-worktrees-with-verified-files)).
+- <a id="writer-boundary"></a>**Writer boundary** — a limit the operating
+  system enforces, not one tools agree to honour, that keeps a process still
+  writing into a moved *worktree* from creating a second tree at the old
+  path. It must outlast a collector crash and hold until no old writer can
+  reach either place; where a backend cannot set one up, the worktree is
+  kept ([resource GC design](design/resource-gc.md#proposed-recovery-for-worktrees-with-verified-files)).
 - **Machine-local store** — a folder outside every *worktree*, one per clone
   and at a path the user can move, where tools keep what the worktrees of one
   machine share: locks, *leases*, a review loop's records, a working copy of
