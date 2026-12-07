@@ -50,9 +50,8 @@ transcripts apart, its stage, account, harness, model, duration and how it
 ended. A subscription pass's row carries no cost and takes no reservation,
 so a report can price its tokens from a rate card; usage that could not be
 read is kept as unavailable or partial, never as zero.
-The rest is not built yet: the allow list's reach over the measurement's replays
-and the repository need when no allowed account exists, redirect
-refusal (see [the routing environment](#the-routing-environment)) and a
+The rest is not built yet: the allow list's reach over the measurement's replays,
+redirect refusal (see [the routing environment](#the-routing-environment)) and a
 minimum length beyond 8 characters are not enforced; the
 per-run ceiling is not handed to the harness as its own limit, and a pass
 over it raises no need; Codex's provider refusals inside a drive's pass are
@@ -648,9 +647,10 @@ dispatch:
 - **A refused launch.** The launch does not start and nothing is reserved. Its
   receipt and the dashboard line give the reason `provider-not-allowed`, naming
   the provider and the repository, as any other hold does. It raises no need
-  per launch. Planned, not built: a repository that has work ready and no
-  account on the host that its list allows raises one need for the
-  repository, which clears when the list or the accounts change.
+  per launch. When the repository has work ready and no account on the host
+  that its list allows, the dispatcher shows one repository need alongside
+  the launch refusals in the dashboard. The need names the allowed providers
+  and clears when the list or the host's accounts change to admit an account.
 
 ### The harness profile of a stage
 

@@ -759,3 +759,190 @@ test("a drain the caller defers is marked deferred while records wait; a failed 
   expect(counts?.deferred).toBeUndefined();
   expect(counts?.waiting).toBe(0);
 });
+
+test("an offline tick stages and expires records before hello reconciles the scope", async () => {
+  const path = root();
+  const now = currentMs();
+  receipt(path, now - RECEIPT_RETENTION_MS + 60_000);
+  const pages: ReportPage[] = [];
+  expect((await reportHostTick(path, hello, async () => "deferred")).ok).toBe(
+    true,
+  );
+  outcome(path, "offline");
+  receipt(path, now);
+  const counts: HubReportCounts[] = [];
+  const clock = spyOn(Temporal.Now, "instant").mockReturnValue(
+    Temporal.Instant.fromEpochMilliseconds(now + 120_000),
+  );
+  try {
+    expect(
+      (
+        await reportHostTick(
+          path,
+          { offlineRepositories: [REPO] },
+          undefined,
+          (value) => counts.push(value),
+        )
+      ).ok,
+    ).toBe(true);
+  } finally {
+    clock.mockRestore();
+  }
+  expect(counts).toEqual([
+    expect.objectContaining({
+      staged: expect.objectContaining({ records: 2 }),
+      expired: 1,
+      acknowledgement: 0,
+      waiting: 2,
+      deferred: true,
+    }),
+  ]);
+
+  expect(
+    (
+      await reportHostTick(
+        path,
+        {
+          ...hello,
+          knownIncarnation: true,
+          repositories: [],
+        },
+        acknowledgeAll(pages),
+      )
+    ).ok,
+  ).toBe(true);
+  expect(pages).toEqual([]);
+});
+
+test("hello can acknowledge a numbered receipt after an offline tick", async () => {
+  const path = root();
+  receipt(path, currentMs());
+  let revision = 0;
+  await reportHostTick(path, hello, async ({ records }) => {
+    revision = records.at(-1)?.revision ?? 0;
+    return null;
+  });
+  expect(revision).toBeGreaterThan(0);
+
+  await reportHostTick(path, { offlineRepositories: [REPO] }, undefined);
+  const pages: ReportPage[] = [];
+  await reportHostTick(
+    path,
+    { ...hello, knownIncarnation: true, acknowledgement: revision },
+    acknowledgeAll(pages),
+  );
+  expect(pages).toEqual([]);
+});
+
+test("the offline byte bound includes numbered receipts and preserves their revisions for hello", async () => {
+  const path = root();
+  const now = currentMs();
+  const padding = "x".repeat(256 * 1024);
+  const numbered = receipt(path, now - 120_000, padding);
+  let revision = 0;
+  await reportHostTick(path, hello, async ({ records }) => {
+    revision = records.at(-1)?.revision ?? 0;
+    return null;
+  });
+  expect(revision).toBeGreaterThan(0);
+  const waiting = receipt(path, now - 60_000, padding);
+
+  let counts: HubReportCounts | undefined;
+  const offline = await reportHostTick(
+    path,
+    { offlineRepositories: [REPO] },
+    undefined,
+    (value) => {
+      counts = value;
+    },
+    { outboxBytes: Math.round(1.5 * padding.length) },
+  );
+  expect(offline.ok).toBe(true);
+  expect(counts?.dropped?.records).toBe(1);
+  const kept = keys(
+    path,
+    "SELECT key FROM report_receipts UNION ALL SELECT key FROM report_records WHERE kind = 'receipt'",
+  );
+  expect(kept).toEqual([waiting]);
+  const state = outbox(path);
+  try {
+    expect(
+      state
+        .query<{ revision: number }, []>(
+          "SELECT revision FROM report_state WHERE id = 1",
+        )
+        .get()?.revision,
+    ).toBe(revision);
+  } finally {
+    state.close();
+  }
+
+  const pages: ReportPage[] = [];
+  const reconnected = await reportHostTick(
+    path,
+    { ...hello, knownIncarnation: true, acknowledgement: revision },
+    acknowledgeAll(pages),
+  );
+  expect(reconnected.ok).toBe(true);
+  const sent = pages.flatMap((page) =>
+    page.records.map((record) => record.key),
+  );
+  expect(sent).toContain(waiting);
+  expect(sent).not.toContain(numbered);
+});
+
+test("restoring a configured repository stages its missing receipt row without a scope change", async () => {
+  const path = root();
+  const SECOND = "example/second";
+  const both = { ...hello, repositories: [REPO, SECOND] };
+  await reportHostTick(path, both, async () => null);
+  const at = currentMs();
+  const runId = newRunId(Temporal.Instant.fromEpochMilliseconds(at));
+  writeReceipt(
+    {
+      version: 1,
+      runId,
+      startedAt: isoFromMs(at),
+      finishedAt: isoFromMs(at),
+      completed: true,
+      apply: true,
+      exitStatus: 0,
+      repos: [
+        { ...emptyReport(REPO, "first"), slug: REPO },
+        { ...emptyReport(SECOND, "second"), slug: SECOND },
+      ],
+    },
+    path,
+  );
+  await reportHostTick(path, { offlineRepositories: [REPO] }, undefined);
+  expect(
+    repositories(
+      path,
+      "SELECT repository FROM report_receipts WHERE key = ?",
+      runId,
+    ),
+  ).toEqual([REPO]);
+
+  const clock = spyOn(Temporal.Now, "instant").mockReturnValue(
+    Temporal.Instant.fromEpochMilliseconds(at + 16 * 60_000),
+  );
+  try {
+    await reportHostTick(
+      path,
+      { offlineRepositories: [REPO, SECOND] },
+      undefined,
+    );
+  } finally {
+    clock.mockRestore();
+  }
+  expect(
+    repositories(
+      path,
+      `SELECT repository FROM report_receipts WHERE key = ?
+      UNION SELECT repository FROM report_records WHERE kind = 'receipt' AND key = ?
+      ORDER BY repository`,
+      runId,
+      runId,
+    ),
+  ).toEqual([REPO, SECOND]);
+});

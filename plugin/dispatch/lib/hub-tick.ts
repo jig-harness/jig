@@ -500,8 +500,27 @@ export async function beginHubTick(
     read: () => Promise.resolve(null),
     unheld: () => undefined,
     report: async (receipt) => {
-      if (receipt !== undefined && stagingFailure !== undefined)
+      const reported = await reportHostTick(
+        root,
+        { offlineRepositories: scope.repositories },
+        undefined,
+        receipt === undefined
+          ? undefined
+          : (counts) => {
+              receipt.hubReport = counts;
+            },
+        { reportedBy: receipt?.runId },
+      );
+      if (!reported.ok) {
+        const { code, reason, cause } = reported.failure;
+        console.error(
+          `jig dispatch: hub report failed: ${reason}`,
+          ...(cause === undefined ? [] : [cause]),
+        );
+        if (receipt !== undefined) receipt.hubReportFailure = { code, reason };
+      } else if (receipt !== undefined && stagingFailure !== undefined) {
         receipt.hubReportFailure = stagingFailure;
+      }
     },
   };
   if (failure !== undefined && currentMs() < failure.retryAt) return local;

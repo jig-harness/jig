@@ -110,10 +110,26 @@ export interface Migration {
   readonly additive: boolean;
 }
 
+/**
+ * An already-released ordering of a contiguous migration range whose completed
+ * schema equals the canonical migration history. A database carrying that exact
+ * completed sequence is verified structurally and accepted with its recorded
+ * `db_migrations` rows preserved, so already-running processes of that release
+ * stay compatible across upgrades.
+ */
+export interface EquivalentMigrationHistory {
+  /** 1-based version of the first migration in the range. */
+  readonly fromVersion: number;
+  /** The migrations in the exact order that release recorded them. */
+  readonly migrations: readonly Migration[];
+}
+
 /** A component's database: where it lives and its schema. */
 export interface DatabaseSpec {
   readonly path: string;
   readonly migrations: readonly Migration[];
+  /** Released migration-order variants whose completed range matches the canonical schema. */
+  readonly equivalentHistories?: readonly EquivalentMigrationHistory[];
   /** Maximum time SQLite may wait for a lock while opening or migrating this database. */
   readonly busyMs?: number;
 }

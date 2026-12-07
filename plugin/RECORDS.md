@@ -142,7 +142,11 @@ one before it.
 
 Each database also records migration SQL and compatibility declarations as
 SHA-256 digests in `db_migrations` (`db-migration`). A different digest at
-the same version refuses the open, including cached and read-only opens.
+the same version refuses the open, including cached and read-only opens,
+unless the component declares that exact completed range as an equivalent
+released ordering and the database's live schema matches the canonical
+replay; those `db_migrations` rows are preserved as recorded so already-running
+processes of that release remain compatible across upgrades.
 New migration SQL and its digest commit together under the write lock.
 Databases predating these records first have their complete structural
 schema compared with a scratch replay of the known migrations. Missing or

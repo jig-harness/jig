@@ -33,7 +33,7 @@ import { codedResponse } from "./routes.ts";
 import type { HubRequest, HubResponse, RequestHandler } from "./serving.ts";
 import type { UnitContext } from "./unit.ts";
 
-type HostPorts = Pick<HubPorts, "storage">;
+type HostPorts = Pick<HubPorts, "storage" | "observability">;
 type Answer = Promise<Outcome<HubResponse>>;
 const AUTH_FAILURE = "a live host credential is required";
 const REPORT_RETRY_MS = 250;
@@ -187,15 +187,18 @@ async function report({
         "the line manifest does not match a complete JSON line",
       ),
     );
-  return saved.value.stale
-    ? ok(
-        codedResponse(
-          409,
-          "stale-report",
-          "a newer revision is already stored",
-        ),
-      )
-    : ok(hostJson({ acknowledgement: saved.value.acknowledgement }));
+  if (saved.value.stale)
+    return ok(
+      codedResponse(409, "stale-report", "a newer revision is already stored"),
+    );
+  for (const line of saved.value.skipped ?? [])
+    ports.observability.event(context, {
+      name: "hub.report.line-skipped",
+      at: request.receivedAt,
+      code: "line-too-large",
+      fields: { host: auth.host, ...line },
+    });
+  return ok(hostJson({ acknowledgement: saved.value.acknowledgement }));
 }
 
 async function authenticate(
