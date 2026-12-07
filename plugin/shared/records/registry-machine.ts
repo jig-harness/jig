@@ -376,6 +376,14 @@ export const DISPATCHER: RecordKind[] = [
   ),
   plain(
     "machine",
+    "dispatch-hub-probe",
+    "dispatch/lib/hub-probe.ts",
+    `${DISPATCH_DIR}probe/hub/state.json`,
+    1,
+    "The host's cursor in its pinned hub's change feed and the last call's answer time and failure, shared across service probe jobs. A cursor advances once all named wakes record.",
+  ),
+  plain(
+    "machine",
     "dispatch-jira-probe",
     "dispatch/lib/change-probe-jira.ts",
     `${DISPATCH_DIR}probe-jira/state.json`,

@@ -3124,8 +3124,12 @@ from duplicating each other is by what each reads:
 
 A probe never asks a service for a scope the hub's feed covers while the
 hub answers, so nothing is read twice; and a hub that stops costs a host
-one probe interval, as it costs a drive pass one poll. No route into the
-host is opened by any of this (see Left out).
+one probe interval, as it costs a drive pass one poll. The enabled probe
+jobs share a cursor and an answer when their runs overlap. A feed answer
+maps repository names to local checkouts and Linear queues to the
+checkouts that dispatch them. It requests one wake per matching checkout
+as `probe:hub`. The hub's answer leaves the service probes' own marks
+available for fallback. The host opens the connection to the hub.
 
 ## Build order
 
@@ -3412,17 +3416,15 @@ has reviewed the plan.
     updates. The unpaged request costs two GraphQL points and its
     estimated floor rounds up to a one-minute interval. See the dated
     [comparison with the REST listing](outbound-calls.md#issue-search-comparison).
-19. **The hub's feed replaces the probes.** For an enrolled host, the probe
-    job waits on the change feed and wakes what it names, asks no service
-    while the hub answers, and runs the per-service probes again when it
-    does not, each within the host's share of any budget the hosts share
-    and pausing while that share is spent, the ticks reading at their
-    interval. Tests: with a fake hub answering, no forge or tracker request
-    is sent by the probe job; with the hub stopped, the next run probes
-    within the share and pauses when it is spent;
-    the local loop is the same either way. Waits on step 15 and on the
-    hub's change feed (epic #865). Usable alone: an enrolled host's
-    probes spend no budget.
+19. **The hub's feed replaces the probes.** The enrolled host's scheduled
+    probe jobs share one held scope request. Each applies the same wake
+    rule as the service probes, with `probe:hub` as the requester. An
+    answer covers the scheduled probes while the hub serves the feed.
+    When it fails, each due job falls back within its existing budget
+    and retains the cursor for the next run. The local loop uses its own
+    timer and reads the host's gauges and processes. Tests cover a
+    healthy hub, simultaneous service jobs, a failed hub read and
+    a budget refusal during fallback.
 20. **Grow the sweep.** The report prints the interval step 13's count
     supports; the first host to lengthen its interval does so by hand, and
     the plan's live check is a week of its sweeps at the longer interval

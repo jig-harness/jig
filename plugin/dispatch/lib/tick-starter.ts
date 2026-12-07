@@ -10,7 +10,7 @@
  * - `command`: the `jig` command a person or a script ran;
  * - `local`: the local loop;
  * - `probe:<service>`: the tick a change probe woke, by the service it
- *   asked (`probe:forge`, `probe:linear`; later `probe:jira`, `probe:hub`);
+ *   asked (`probe:forge`, `probe:linear`, `probe:jira`, `probe:hub`);
  * - `wake:<requester>`: the tick a wake woke, by who asked (`wake:send`,
  *   `jig send`'s); `wake` alone when the request named nobody (one an
  *   earlier release wrote);

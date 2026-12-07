@@ -414,18 +414,30 @@ export async function wakeTickHere(
   reason: string,
   by: string = WAKE_STARTER,
 ): Promise<Outcome<WaitEnd, "failed">> {
+  const requested = requestTickHere(path, reason, by);
+  return requested.ok ? requested.value() : requested;
+}
+
+/** Record a wake here, then let its caller run any waiter after releasing its own lock. */
+export function requestTickHere(
+  path: string,
+  reason: string,
+  by: string,
+): Outcome<() => Promise<Outcome<WaitEnd, "failed">>, "failed"> {
   const dir = tickWakeDir(path);
   const requested = attempt("failed", "the wake did not record", () =>
     requestWake(dir, undefined, reason, by),
   );
   if (!requested.ok) return requested;
-  if (!requested.value.startWaiter) return ok("elsewhere");
-  try {
-    return ok(await waiterMain(path, by));
-  } catch (error) {
-    const thrown = error instanceof Error ? error.message : String(error);
-    return failed("failed", `the waiter did not run: ${thrown}`, error);
-  }
+  return ok(async () => {
+    if (!requested.value.startWaiter) return ok("elsewhere");
+    try {
+      return ok(await waiterMain(path, by));
+    } catch (error) {
+      const thrown = error instanceof Error ? error.message : String(error);
+      return failed("failed", `the waiter did not run: ${thrown}`, error);
+    }
+  });
 }
 
 /** The waiter: run the repository's tick under the wake's rule, then exit. */

@@ -57,6 +57,7 @@ import {
 } from "../runtime/scheduler.ts";
 import { probeRoot } from "./lib/change-probe.ts";
 import { jiraProbeRoot } from "./lib/change-probe-jira.ts";
+import { HUB_PROBE_WINDOW_MS } from "./lib/hub-probe.ts";
 import { JIRA_DEFAULT_PROBE_MS } from "./lib/probe-config.ts";
 import { linearProbeRoot } from "./lib/linear-scopes.ts";
 import { ownerFloorLines, probeLine } from "./lib/probe-floor.ts";
@@ -141,7 +142,7 @@ export function dispatchJobSpec(
  * It carries the tick's Orca command configuration, so the two installed
  * jobs resolve the same Orca.
  */
-export function probeJobSpec(
+function wakeJobSpec(
   machine: MachineConfig | null = null,
   env: NodeJS.ProcessEnv = process.env,
   captured: Record<string, string> = {},
@@ -171,6 +172,19 @@ export function probeJobSpec(
             WAKE_ATTEMPTS * (tick.deadlineSec + WAKE_SPACING_MS / 1000),
         }),
   };
+}
+
+/** An enrolled probe has time for its held call before its wake waiters run. */
+export function probeJobSpec(
+  machine: MachineConfig | null = null,
+  env: NodeJS.ProcessEnv = process.env,
+  captured: Record<string, string> = {},
+  minutes = 1,
+): JobSpec {
+  const spec = wakeJobSpec(machine, env, captured, minutes);
+  if (machine?.hub !== undefined && spec.deadlineSec !== undefined)
+    spec.deadlineSec += HUB_PROBE_WINDOW_MS / 1000;
+  return spec;
 }
 
 /** Jira has its own timer, launcher, lock and state alongside the forge's. */
@@ -221,7 +235,7 @@ export function linearProbeJobSpec(
  * The local loop's job, every `seconds`, with its own state directory under
  * the dispatcher's, its launcher copy and logs its own. Under its timer the
  * loop waits for the ticks it wakes, as the probe does, so it takes the
- * probe's deadline and the tick's Orca command configuration.
+ * wake waiter's deadline and the tick's Orca command configuration.
  */
 export function localJobSpec(
   seconds: number = LOCAL_LOOP_DEFAULT_MS / 1000,
@@ -229,7 +243,7 @@ export function localJobSpec(
   env: NodeJS.ProcessEnv = process.env,
   captured: Record<string, string> = {},
 ): JobSpec {
-  const probe = probeJobSpec(machine, env, captured);
+  const probe = wakeJobSpec(machine, env, captured);
   return {
     ...probe,
     name: "jig-dispatch-local",

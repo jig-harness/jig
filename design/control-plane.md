@@ -941,9 +941,16 @@ instead, and read the forge only when their target moved.
 - **A held call, then an answer.** When nothing has moved past the
   cursor, the hub holds the call until something does, for the hold the
   call asks (at most 55 seconds, under the proxies' and tunnels' usual 60),
-  then answers with no change and the same cursor. A scope subscription
-  asks 55 seconds and has a 60-second deadline of its own, outside the
-  tick's total budget. A drive pass's subscription asks 20 seconds and has
+  then answers with no change and the cursor to use next. The host's
+  scheduled probe jobs share one scope subscription and its answer. The
+  call holds for up to 55 seconds within its own 60-second deadline. The
+  probe maps the answer's repository names and Linear queues to the
+  machine's configured checkouts, requests one wake per matching checkout
+  as `probe:hub`, and advances the cursor after the wakes record. When
+  the hub does not answer, each due service probe uses its own budget.
+  The hub currently supplies forge and Linear changes. A Jira change
+  can wake the host through the feed when the hub supplies Jira changes.
+  The timer sweep continues. A drive pass's subscription asks 20 seconds and has
   a 25-second deadline, inside its 30-second poll interval. A host holds at most one call for its scope
   and one per running drive pass, 32 in all. A call takes its place with
   a write; when another writer holds the database's write lock, the call
