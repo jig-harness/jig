@@ -98,13 +98,6 @@ export function observedReportStager(
     outbox
       .query("DELETE FROM report_records WHERE kind = ?")
       .run(LINE_PART_KIND);
-  // An older host may have staged an oversized line that the hub now
-  // refuses. Remove the generation so it cannot block later revisions.
-  outbox
-    .query(`DELETE FROM report_records WHERE kind = ? AND
-    repository IN (SELECT repository FROM report_records WHERE
-      kind = ? AND key = ? AND json_extract(body, '$.count') > ?)`)
-    .run(LINE_PART_KIND, LINE_PART_KIND, LATEST_LINE_KEY, LINE_PART_LIMIT);
   const manifestRow = outbox.query<
     { revision: number; body: string },
     [string, string, string]

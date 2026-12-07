@@ -245,6 +245,14 @@ export function reportOperations() {
         .prepare();
       // Receipts and line parts are replay-protected by the incarnation's
       // checkpoint, so expired receipts and superseded parts can be deleted.
+      // Older senders can have a larger generation in their outbox. Consume
+      // its revisions without publishing a head or blocking subsequent pages.
+      const writable = stored.filter(
+        ({ kind, key, revision, generation }) =>
+          kind !== LINE_PART_KIND ||
+          revision - generation <=
+            (key === LATEST_LINE_KEY ? LINE_PART_LIMIT : LINE_PART_LIMIT - 1),
+      );
       const insert = db.insert(hubReports);
       const checkpointed = (kind: string) =>
         kind === "receipt" || kind === LINE_PART_KIND;
@@ -253,14 +261,14 @@ export function reportOperations() {
             SELECT ${partition}, ${incarnation}, value ->> '$.repository',
               value ->> '$.kind', value ->> '$.key', value ->> '$.generation',
               value ->> '$.revision', value ->> '$.body', ${now}
-            FROM json_each(${JSON.stringify(stored)})
+            FROM json_each(${JSON.stringify(writable)})
             WHERE value ->> '$.kind' NOT IN ('receipt', ${LINE_PART_KIND}) OR value ->> '$.revision' >
               coalesce((SELECT ${hubReportCheckpoints.acknowledgement}
                 FROM ${hubReportCheckpoints}
                 WHERE ${hubReportCheckpoints.partition} = ${partition}
                   AND ${hubReportCheckpoints.incarnation} = ${incarnation}), 0)
           `)
-        : insert.values(stored);
+        : insert.values(writable);
       const write = rows
         .onConflictDoUpdate({
           target: [
@@ -279,7 +287,7 @@ export function reportOperations() {
           setWhere: sql`${hubReports.revision} < excluded.revision`,
         })
         .prepare();
-      const lineHeads = stored.filter(
+      const lineHeads = writable.filter(
         ({ kind, key }) =>
           (kind === "line" || kind === LINE_PART_KIND) &&
           key === LATEST_LINE_KEY,

@@ -407,11 +407,23 @@ test("reports a line whose needs exceed one page and switches the hub copy on it
     });
     expect(await storeParts(valid, valid, LINE_PART_LIMIT + 1)).toEqual({
       ok: true,
-      value: { stale: true, reason: "incomplete-line" },
+      value: {
+        stale: false,
+        acknowledgement: acknowledgement + LINE_PART_LIMIT + 2,
+      },
     });
     expect(await copy.read()).toMatchObject({
       ok: true,
       value: { runId: "large", needs },
+    });
+    acknowledgement += LINE_PART_LIMIT + 2;
+    expect(await storeParts(valid)).toMatchObject({
+      ok: true,
+      value: { stale: false },
+    });
+    expect(await copy.read()).toMatchObject({
+      ok: true,
+      value: { runId: "replacement", needs: [] },
     });
   } finally {
     copy.close();
