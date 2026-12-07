@@ -1585,8 +1585,11 @@ external monitor for the stopped-host notice.
    Still its own: the tracker's queues, which the copy does not hold as the
    tracker adapters read them (a GitHub Issues queue's fields, types and
    board status, a Linear queue's relations, parents and labels, any Jira
-   queue); the forge's login; and the fall-back share, since `hello` names
-   no shared budget yet.
+   queue); the forge's login, which the tick keeps on the host and reuses
+   while it can identify the same credential; and the fall-back share,
+   since `hello` names no shared budget yet. A login cache miss makes one
+   governed GitHub REST request to `GET /user`. A cache hit makes no
+   network request.
 9. Drive passes on the change feed, built whatever drive polling's share
    of the busiest shared credential's spend (the measurement before the
    first wave tracks that share; it does not gate this step): the drive's
