@@ -22,6 +22,34 @@ import {
 
 const MINUTE = 60_000;
 
+/**
+ * Read the pull target through the host reader with the suite's bounds,
+ * capturing whether the upstream read asked for the active details and how
+ * many reads it took.
+ */
+async function readCapturingActive(
+  ports: ReturnType<typeof fixture>["ports"],
+  context: UnitContext,
+  now: number,
+) {
+  let calls = 0;
+  let active: boolean | undefined;
+  const read = hostWorldReader(
+    ports,
+    upstream(async (_unit, request) => {
+      calls++;
+      active = request.active;
+      return ok({ writes: [], notModified: true });
+    }),
+  );
+  const answer = await read(context, host("a"), {
+    targets: [TARGET],
+    notOlderThan: now - 75 * MINUTE,
+    activeNotOlderThan: now - 10 * MINUTE,
+  });
+  return { answer, calls, active };
+}
+
 /** Write open pull requests `pulls`, confirmed by a read at `confirmedAt`, carrying the `drive` label when `drive`. */
 async function savePulls(
   ports: ReturnType<typeof fixture>["ports"],
@@ -99,21 +127,11 @@ test("a host's active pull outside the active bound is refreshed with its active
   try {
     const now = ports.clock.now();
     await savePulls(ports, context, [1], now - 15 * MINUTE, true);
-    let calls = 0;
-    let active: boolean | undefined;
-    const read = hostWorldReader(
+    const { answer, calls, active } = await readCapturingActive(
       ports,
-      upstream(async (_unit, request) => {
-        calls++;
-        active = request.active;
-        return ok({ writes: [], notModified: true });
-      }),
+      context,
+      now,
     );
-    const answer = await read(context, host("a"), {
-      targets: [TARGET],
-      notOlderThan: now - 75 * MINUTE,
-      activeNotOlderThan: now - 10 * MINUTE,
-    });
     expect(calls).toBe(1);
     expect(active).toBe(true);
     expect(answer.ok && JSON.parse(answer.value.body).failures).toBeUndefined();
@@ -127,21 +145,7 @@ test("a host's idle pull outside the background bound is refreshed without the a
   try {
     const now = ports.clock.now();
     await savePulls(ports, context, [1], now - 80 * MINUTE, false);
-    let calls = 0;
-    let active: boolean | undefined;
-    const read = hostWorldReader(
-      ports,
-      upstream(async (_unit, request) => {
-        calls++;
-        active = request.active;
-        return ok({ writes: [], notModified: true });
-      }),
-    );
-    await read(context, host("a"), {
-      targets: [TARGET],
-      notOlderThan: now - 75 * MINUTE,
-      activeNotOlderThan: now - 10 * MINUTE,
-    });
+    const { calls, active } = await readCapturingActive(ports, context, now);
     expect(calls).toBe(1);
     expect(active).toBe(false);
   } finally {
@@ -153,19 +157,7 @@ test("a host reads a pull with no copy yet with the active details, since it may
   const { ports, context, close } = fixture();
   try {
     const now = ports.clock.now();
-    let active: boolean | undefined;
-    const read = hostWorldReader(
-      ports,
-      upstream(async (_unit, request) => {
-        active = request.active;
-        return ok({ writes: [], notModified: true });
-      }),
-    );
-    await read(context, host("a"), {
-      targets: [TARGET],
-      notOlderThan: now - 75 * MINUTE,
-      activeNotOlderThan: now - 10 * MINUTE,
-    });
+    const { active } = await readCapturingActive(ports, context, now);
     expect(active).toBe(true);
   } finally {
     close();
@@ -195,19 +187,7 @@ test("a host reads a pull a repository inventory discovered, which no read has c
       },
     );
     expect(discovered.ok).toBe(true);
-    let active: boolean | undefined;
-    const read = hostWorldReader(
-      ports,
-      upstream(async (_unit, request) => {
-        active = request.active;
-        return ok({ writes: [], notModified: true });
-      }),
-    );
-    await read(context, host("a"), {
-      targets: [TARGET],
-      notOlderThan: now - 75 * MINUTE,
-      activeNotOlderThan: now - 10 * MINUTE,
-    });
+    const { active } = await readCapturingActive(ports, context, now);
     expect(active).toBe(true);
   } finally {
     close();
