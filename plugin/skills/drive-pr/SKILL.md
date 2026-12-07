@@ -4121,7 +4121,14 @@ on the answer:
   on another account. A review pass and a repair pass (conflict, CI repair,
   CI diagnosis, backlog verification) both read it; a repair pass refused
   this way did no work, so it is not charged to its repair budget. It is
-  the only wall a repair pass reads.
+  the only subscription-account wall a repair pass reads.
+
+On an OpenCode provider account, the driver reads refusals from the pass's
+JSON output. `provider.rate-limit` and `provider.go-limit` are usage limits.
+The driver sleeps through a reported reset within the sleep bound, or records
+a quota park and exits `16`. A credit refusal or a credential refusal at
+startup also parks the drive. The same quota handling applies after a
+failed review or repair pass.
 
 The asymmetry is deliberate and every uncertainty resolves toward stopping:
 sleeping when we should have stopped strands a drive — and its locks, and

@@ -18,7 +18,7 @@ import {
 
 useDrivePrSuite();
 
-const ANSWER = readFileSync(
+const SPENT_CREDIT = readFileSync(
   join(
     import.meta.dir,
     "../../../shared/__tests__/fixtures/provider-answers/opencode-200-spent-credit.txt",
@@ -27,10 +27,21 @@ const ANSWER = readFileSync(
 ).trimEnd();
 
 describe.skipIf(skipLongDriveFixture)(
-  "drive.ts on a spent provider account",
+  "drive.ts on a provider account with a refusal",
   () => {
-    for (const task of ["review", "ci-repair", "conflict-resolve"] as const) {
-      it(`parks the account after a failed ${task} pass`, async () => {
+    const rateLimit = JSON.stringify({
+      type: "error",
+      error: { type: "provider.go-limit", message: "Allowance exhausted" },
+    });
+    const cases = [
+      { task: "review", answer: SPENT_CREDIT, window: "too-costly" },
+      { task: "ci-repair", answer: SPENT_CREDIT, window: "too-costly" },
+      { task: "conflict-resolve", answer: SPENT_CREDIT, window: "too-costly" },
+      { task: "review", answer: rateLimit, window: "rate-limited" },
+      { task: "ci-repair", answer: rateLimit, window: "rate-limited" },
+    ] as const;
+    for (const { task, answer, window } of cases) {
+      it(`parks the account after a failed ${task} pass with ${window}`, async () => {
         const fixture = {
           threads:
             task === "review"
@@ -87,7 +98,7 @@ describe.skipIf(skipLongDriveFixture)(
             "--no-head-sync",
             "--",
             agent,
-            ANSWER,
+            answer,
             "pass for 999",
           ],
           undefined,
@@ -110,17 +121,19 @@ describe.skipIf(skipLongDriveFixture)(
         expect(stderr).toContain(`provider fixture task: ${task}`);
         expectSpawnExit({ stdout, stderr, exitCode }, QUOTA_PARKED_EXIT);
         expect(stderr).toContain("provider account");
-        expect(stderr).toContain("too-costly");
+        expect(stderr).toContain(window);
         expect(JSON.parse(readFileSync(report, "utf8")).report).toMatchObject({
           concluded: expect.stringMatching(
-            /provider account ending in [0-9a-f]{8} \(too-costly\)/,
+            new RegExp(
+              `provider account ending in [0-9a-f]{8} \\(${window}\\)`,
+            ),
           ),
           suggested_next: { owner: "line" },
         });
         const persisted = await state(stateDir, ["get", "999"]);
         expect(JSON.parse(persisted.stdout).quotaPark).toMatchObject({
           vendor: "opencode",
-          window: "too-costly",
+          window,
           resetAt: null,
           account: expect.stringMatching(/^acct-/),
         });

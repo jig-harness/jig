@@ -1,5 +1,6 @@
-/** Read spent-credit evidence from the current provider pass while forwarding its output. */
+/** Read account refusals from the current provider pass while forwarding its output. */
 import { StringDecoder } from "node:string_decoder";
+import { openCodeModelResponded } from "../../../../../shared/agent-harness/opencode-events.ts";
 import { classifyProviderRefusal } from "../../../../../shared/outbound/provider-refusal.ts";
 import { currentMs } from "../../../../../shared/time.ts";
 import type { QuotaBlock } from "../quota/types.ts";
@@ -7,20 +8,37 @@ import type { QuotaBlock } from "../quota/types.ts";
 const MAX_LINE_CHARS = 256 * 1024;
 
 export function observeProviderWall(vendor: string) {
-  let block: QuotaBlock | null = null;
+  let usageBlock: QuotaBlock | null = null;
+  let startupAuthBlock: QuotaBlock | null = null;
+  let modelResponded = false;
 
   function read(line: string, stream: string): void {
+    if (vendor === "opencode" && !modelResponded)
+      modelResponded = openCodeModelResponded(line);
     const at = currentMs();
     const refusal = classifyProviderRefusal(line, at, null, vendor);
-    if (refusal?.class !== "too-costly") return;
-    block = {
+    if (refusal === null) return;
+    // Other harnesses already check startup credentials in their transcripts.
+    if (
+      refusal.class === "unauthorized" &&
+      (vendor !== "opencode" || modelResponded)
+    )
+      return;
+    const block: QuotaBlock = {
       vendor,
       window: refusal.class,
       observedAt: Temporal.Instant.fromEpochMilliseconds(at),
-      resetAt: null,
+      resetAt:
+        refusal.resetAtMs === null
+          ? null
+          : Temporal.Instant.fromEpochMilliseconds(
+              Math.ceil(refusal.resetAtMs),
+            ),
       evidence: refusal.evidence,
       source: `the pass's ${stream}`,
     };
+    if (refusal.class === "unauthorized") startupAuthBlock = block;
+    else usageBlock = block;
   }
 
   function observeStream(stream: string) {
@@ -63,7 +81,7 @@ export function observeProviderWall(vendor: string) {
     finish(): QuotaBlock | null {
       output.stdout.finish();
       output.stderr.finish();
-      return block;
+      return usageBlock ?? (modelResponded ? null : startupAuthBlock);
     },
   };
 }
