@@ -253,10 +253,11 @@ function parseInput(raw: string, usage: string): Record<string, unknown> {
 /**
  * `record-decision [PR]`: append one decision, read as JSON on stdin
  * (`{ "class", "what", "reverse", "record"?, "level"?, "key"?, "outcome"?,
- * "posted"? }`), at the `level` the caller captured, else the level in force
- * now. A provisional class is refused unless that level is `wide`;
- * `posted: true` records a provisional reply already posted, at `wide`,
- * whatever the level now.
+ * "recovered"? }`), at the `level` the caller captured, else the level in
+ * force now. A provisional class is refused unless that level is `wide`.
+ * Recovery of a decision already recorded on the pull request declares
+ * `recovered: true`; it preserves the original wide-level decision when the
+ * base policy has become unreadable, but is not a way to take a new one.
  */
 export async function recordDecision(
   store: StateStore,
@@ -266,22 +267,26 @@ export async function recordDecision(
     raw,
     'record-decision reads one JSON object on stdin: {"class", "what", "reverse", "record"?, "level"?, "key"?, "outcome"?}',
   );
-  // `posted: true` completes a provisional reply already on its thread,
-  // posted at `wide` (its text says so): recording it whatever the level is
-  // now keeps it under the boundary sweep and in the report once an
-  // off-hours window closes between the post and the record.
-  const completing =
-    input.posted === true && input.class === "provisional-reply";
+  // A recovery records an already-published, wide-level provisional decision
+  // after a crash or a policy-read failure. It needs the durable decision
+  // record and reversal key; a caller's old `posted` assertion alone never
+  // creates this exception.
+  const recovering =
+    input.recovered === true &&
+    PROVISIONAL_CLASSES.has(input.class as DecisionClass) &&
+    oneLine(input.key) &&
+    isRecordUrl(input.record) &&
+    input.record !== "";
   // Otherwise the level the action was authorized under, when the caller
   // captured it: the configuration can change between the action and this
   // command.
   const policy = readPolicySnapshot();
-  if (!completing && policy.from === "unreadable")
+  if (!recovering && policy.from === "unreadable")
     fail(
       3,
       `record-decision: POLICY_UNREADABLE: ${policy.reason}; park the decision under human-decision.`,
     );
-  const level = completing
+  const level = recovering
     ? "wide"
     : (input.level ??
       resolveAutonomy(layeredConfig(), process.env, undefined, policy).level);
