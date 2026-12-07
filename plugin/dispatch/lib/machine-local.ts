@@ -220,7 +220,8 @@ function publish(
   clear: boolean,
 ): string | null {
   const current = readHostLocalFile(local);
-  if (!current.ok || current.value?.text !== overlay?.text) return null;
+  if (!current.ok) return current.failure.reason;
+  if (current.value?.text !== overlay?.text) return null;
   const previous = readHostLocalFile(cache);
   if (!previous.ok) return previous.failure.reason;
   if (clear && previous.value === null) return null;
