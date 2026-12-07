@@ -484,11 +484,11 @@ The hub can ask GitHub to redeliver its App's own failed webhooks. Every
 ten minutes it refreshes the delivery log and works newest first, within
 the reconciliation sweep's interval. A slow log scan leaves half the run's
 time for the redelivery requests it already found, and the next run goes on
-from the older pages it did not reach, once it has read down to the original
-attempt of each delivery left waiting above them. The hub determines the age from the
+from the older pages it did not reach once its fresh scan overlaps the
+checkpoint. The checkpoint keeps the attempts read in that contiguous span. The hub determines the age from the
 original attempt or a time-based delivery ID, and remembers it, with the
 requests made, for each delivery it asks for. A retried delivery, or one
-an earlier run left, waits until the current run's scan reads its original
+an earlier run left, waits until the scan and its checkpoint cover its original
 attempt, so that earlier redeliveries, whoever asked for them, count
 toward the limit of three. Each run can send
 up to 80 redelivery requests at one REST request each. On the regular schedule that is up to
@@ -498,7 +498,8 @@ reads are charged separately through the same governed transport.
 The `hub_webhook_redrive_pending` sample reports the number of eligible
 deliveries waiting in the scan, including any left for the next run.
 The `hub.webhook.redrive-expired` event counts failed, unadmitted deliveries
-observed in the scan that were older than the sweep interval. The hub
+observed in the scan that were older than the sweep interval and had an
+attempt newer than the one the hub last asked to redeliver, if any. The hub
 stops reading at the window boundary, so that count covers the failures it
 saw, including those on the boundary page.
 
