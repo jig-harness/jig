@@ -162,7 +162,9 @@ function pinnedProfileHold(
         : `${setting} differs from the profile's pinned endpoint`,
     endpoint,
   );
-  return refusal === null ? null : `configured, not admitted: ${refusal}`;
+  return refusal === null
+    ? "configured, not admitted: a compatible provider profile is held until its harness request path refuses cross-host redirects"
+    : `configured, not admitted: ${refusal}`;
 }
 
 /**

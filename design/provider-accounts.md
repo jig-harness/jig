@@ -33,9 +33,10 @@ so is the hardening of a provider account's launch: the routing table and
 its namespace, stream redaction of a stage's output, removal of the
 original transcripts, the withheld names read once per launch and one
 resolution of the credential per launch. Provider accounts are admitted
-for the harness and provider pairs the routing table names
-(`plugin/dispatch/lib/provider-environment.ts`); any other pair is reported
-as configured and not admitted. The spend
+for the built-in harness and provider pairs the routing table names
+(`plugin/dispatch/lib/provider-environment.ts`); a compatible-profile
+account is held until its request path can refuse cross-host redirects, and
+any other pair is reported as configured and not admitted. The spend
 cap's admission, each pass's cost on the budget record and the ledger, and
 the 402, 429 and 401 policies are built (`plugin/dispatch/lib/provider-spend.ts`,
 `provider-pass-end.ts`, `provider-park.ts`, `plugin/shared/outbound/provider-*.ts`),
@@ -90,7 +91,7 @@ unknown key in the file is.
 | `kind` | `provider` | required for this kind | |
 | `harness` | a registered harness (`claude-code`, `codex`, `opencode`) | required | The agent harness the account's passes run in |
 | `provider` | lowercase name, `^[a-z][a-z0-9-]*$` | required | The provider the account bills, spelled as a repository's allow list spells it (`openrouter`, `gemini`, `anthropic`) |
-| `base_url` | an `https://` URL | the harness's own default, allowed only for `anthropic` on `claude-code` and `openai` on `codex`; otherwise required, and always on `opencode`, whose launch is [pinned](#the-provider-pin) to it | Where the harness sends its requests. A non-HTTPS URL is refused, except a loopback address. The path carries no percent escape and no credential-shaped value, so a URL whose path does is refused. The host must be one the provider's profile names, or be named in the machine file's `provider_hosts` for that provider. Refusing a redirect to another host is deferred ([the routing environment](#the-routing-environment)). A loopback or private-network address is admitted only when the machine file names it for the account |
+| `base_url` | an `https://` URL | the harness's own default, allowed only for `anthropic` on `claude-code` and `openai` on `codex`; otherwise required, and always on `opencode`, whose launch is [pinned](#the-provider-pin) to it | Where the harness sends its requests. A non-HTTPS URL is refused, except a loopback address. The path carries no percent escape and no credential-shaped value, so a URL whose path does is refused. The host must be one the provider's profile names, or be named in the machine file's `provider_hosts` for that provider. For a built-in route, refusing a redirect to another host is deferred; a compatible-profile account is held out of admission until its request path can enforce that refusal ([the routing environment](#the-routing-environment)). A loopback or private-network address is admitted only when the machine file names it for the account |
 | `credential` | a [credential reference](#the-credential-reference) | required | Never the credential itself |
 | `billing` | `pay-per-token` or `flat-rate` | `pay-per-token` | A `flat-rate` plan has no `spend_cap`: its own usage windows bound it, through the account's wall and `max_per_account` |
 | `spend_cap.daily` | decimal US dollars, as a string | required for `pay-per-token` | The day's [spend cap](#the-spend-cap) |
@@ -225,7 +226,9 @@ OpenRouter. Codex uses `openai-responses` with a dedicated Responses adapter in 
 explicitly and goes through the existing URL checks. The repository's
 allow list matches the profile name. The launch record carries the protocol
 so the wrapper can check it against the machine configuration before
-resolving the credential.
+resolving the credential. A compatible-profile account is configured, not
+admitted until its harness request path can refuse cross-host redirects, so
+the host pin cannot be bypassed after the initial request.
 
 A pair without a built-in route or a matching profile is held out of
 admission. OpenCode's built-in routes continue to use its provider pin.
@@ -319,12 +322,15 @@ it streams, so a harness's terminal interface would lose its terminal. A
 provider account is therefore never admitted for an interactive session,
 and says so in its held reason; its stages run headless.
 
-**Redirects are not refused.** The loader holds a base URL's host to the
-provider's own or one `provider_hosts` names, but the harness, not Jig, sends
-the requests, and Jig cannot see or refuse a redirect a provider answers
-with. Refusing one needs a request path Jig controls, such as the proxy
-[left out](#left-out) below, or a harness option that refuses cross-host
-redirects; until one exists this stays deferred.
+**Redirects and compatible profiles.** The loader holds a base URL's host to
+the provider's own or one `provider_hosts` names, but the harness, not Jig,
+sends the requests, and Jig cannot see or refuse a redirect a provider
+answers with. A compatible-profile account is therefore held out of
+admission: its profile's host list must govern every request, not only the
+initial one. For the built-in routes, refusing a redirect needs a request
+path Jig controls, such as the proxy [left out](#left-out) below, or a
+harness option that refuses cross-host redirects; until one exists this
+stays deferred.
 
 ### The credential reference
 

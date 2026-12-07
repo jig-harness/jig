@@ -2706,10 +2706,11 @@ in the file. A provider account is admitted only for a harness and provider
 pair the dispatcher knows how to authenticate: `anthropic` and `openrouter`
 on `claude-code`, `openai` on `codex`, and `melious`, `opencode-go` and
 `openrouter` on `opencode`. The machine file can also declare a compatible
-provider profile. An unmapped pair without a profile (`gemini` on
-`claude-code`, for example) loads, and is reported on every run as
-configured and not admitted, naming the pair, and nothing is launched on
-it. Its spend cap, the cost of its passes and a provider's refusals are
+provider profile; its accounts are configured, not admitted while the
+harness request path cannot enforce the profile's host pin across redirects.
+An unmapped pair without a profile (`gemini` on `claude-code`, for example)
+loads, and is reported on every run as configured and not admitted, naming
+the pair, and nothing is launched on it. Its spend cap, the cost of its passes and a provider's refusals are
 enforced at admission and as a pass ends
 ([below](#the-spend-cap-a-passs-cost-and-a-providers-refusal)).
 
@@ -2721,7 +2722,12 @@ Each profile requires `protocol`, `credential_env` and a nonempty
 set an explicit `base_url` on one of those hosts. The usual URL checks
 apply, including HTTPS except on pinned loopback addresses. The profile's
 host list is the complete pin for its accounts. The account directory
-settings must agree with the pinned route. For a Codex Responses profile, use a dedicated account directory without
+settings must agree with the pinned route.
+
+A compatible-profile account is configured, not admitted until its harness
+request path can refuse cross-host redirects. This keeps a redirect from
+sending the repository content or credential to a host outside the profile's
+pin. For a Codex Responses profile, use a dedicated account directory without
 a pre-existing `config.toml`. Jig writes that file with the profile
 endpoint and checks it on subsequent launches. When changing the
 endpoint, use a fresh account directory.
@@ -2731,8 +2737,8 @@ endpoint, use a fresh account directory.
 | `anthropic-messages` | `claude-code` | `ANTHROPIC_AUTH_TOKEN` | `https://api.openscale.so/anthropic` |
 | `openai-responses` | `codex` | `OPENAI_API_KEY` | `https://api.openscale.so/v1` |
 
-For example, to route Claude Code to OpenScale, add the profile and a
-provider account to your machine file.
+For example, this declares an OpenScale profile and provider account in the
+machine file.
 
 ```yaml
 provider_profiles:

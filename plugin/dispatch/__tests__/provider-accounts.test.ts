@@ -58,53 +58,71 @@ describe("compatible provider profiles", () => {
     ["messages", "claude-code", "anthropic", "ANTHROPIC_AUTH_TOKEN"],
     ["responses", "codex", "v1", "OPENAI_API_KEY"],
   ] as const) {
-    it(`loads, admits and isolates a compatible ${harness} account`, () => {
-      const url = `https://api.openscale.so/${path}`;
-      const parsed = load(
-        [router({ provider, harness, base_url: url })],
-        COMPATIBLE,
-      );
-      if (!parsed.ok) expect(parsed.failure.reason).toBe("");
-      if (!parsed.ok) return;
-      const [account] = parsed.value.accounts;
-      expect(account).toBeDefined();
-      if (account === undefined) return;
-      expect(providerHold(account)).toBeNull();
-      const launch = providerLaunchOf(account);
-      expect(launch).toBeDefined();
-      if (launch === undefined) return;
-      const env = withProviderVariables(
-        {
-          Anthropic_Api_Key: "ambient",
-          OpenAi_Api_Key: "ambient",
-          GEMINI_API_KEY: "ambient",
-          OPENROUTER_API_KEY: "ambient",
-        },
-        launch,
-        "routed",
-      );
-      expect(Object.values(env)).not.toContain("ambient");
-      expect(env[key]).toBe("routed");
-      if (harness === "claude-code") {
-        expect(env.ANTHROPIC_BASE_URL).toBe(url);
-        expect(env.ANTHROPIC_API_KEY).toBe("");
-      } else {
-        expect(env.OPENAI_BASE_URL).toBeUndefined();
+    it(`loads, holds and isolates a compatible ${harness} account`, () => {
+      const config_dir = mkdtempSync(join(tmpdir(), "compatible-provider-"));
+      try {
+        const url = `https://api.openscale.so/${path}`;
+        const parsed = load(
+          [router({ provider, harness, base_url: url, config_dir })],
+          COMPATIBLE,
+        );
+        if (!parsed.ok) expect(parsed.failure.reason).toBe("");
+        if (!parsed.ok) return;
+        const [account] = parsed.value.accounts;
+        expect(account).toBeDefined();
+        if (account === undefined) return;
+        expect(providerHold(account)).toContain("cross-host redirects");
+        const launch = providerLaunchOf(account);
+        expect(launch).toBeDefined();
+        if (launch === undefined) return;
+        const env = withProviderVariables(
+          {
+            Anthropic_Api_Key: "ambient",
+            OpenAi_Api_Key: "ambient",
+            GEMINI_API_KEY: "ambient",
+            OPENROUTER_API_KEY: "ambient",
+          },
+          launch,
+          "routed",
+        );
+        expect(Object.values(env)).not.toContain("ambient");
+        expect(env[key]).toBe("routed");
+        if (harness === "claude-code") {
+          expect(env.ANTHROPIC_BASE_URL).toBe(url);
+          expect(env.ANTHROPIC_API_KEY).toBe("");
+        } else {
+          expect(env.OPENAI_BASE_URL).toBeUndefined();
+        }
+        expect(
+          providerRefusal(account, {
+            repo: "example/project",
+            providers: ["anthropic", "openai"],
+          }),
+        ).toContain("provider-not-allowed");
+        expect(
+          providerRefusal(account, {
+            repo: "example/project",
+            providers: [provider],
+          }),
+        ).toBeNull();
+      } finally {
+        rmSync(config_dir, { recursive: true, force: true });
       }
-      expect(
-        providerRefusal(account, {
-          repo: "example/project",
-          providers: ["anthropic", "openai"],
-        }),
-      ).toContain("provider-not-allowed");
-      expect(
-        providerRefusal(account, {
-          repo: "example/project",
-          providers: [provider],
-        }),
-      ).toBeNull();
     });
   }
+
+  it("does not hold a built-in route on the compatible-profile redirect guard", () => {
+    const config_dir = mkdtempSync(join(tmpdir(), "built-in-provider-"));
+    try {
+      const parsed = load([router({ config_dir })]);
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) return;
+      const [account] = parsed.value.accounts;
+      expect(account && providerHold(account)).toBeNull();
+    } finally {
+      rmSync(config_dir, { recursive: true, force: true });
+    }
+  });
 
   it("holds a profile if account settings can redirect the harness", () => {
     const config_dir = mkdtempSync(join(tmpdir(), "compatible-provider-"));
