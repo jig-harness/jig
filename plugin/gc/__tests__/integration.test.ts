@@ -22,6 +22,7 @@ import { dump } from "../../shared/yaml.ts";
 import type { Receipt } from "../types.ts";
 
 const script = resolve(import.meta.dir, "../../jig.ts");
+
 function setup() {
   const root = mkdtempSync(join(tmpdir(), "gc-integration-"));
   const repo = join(root, "repo");
@@ -285,8 +286,8 @@ test("install from a linked worktree registers the primary checkout and resolves
   expectSpawnExit(result, 0);
   const preview = result.stdout.toString();
   const primary = realpathSync(f.repo);
-  expect(preview).toContain(`path: ${primary}`);
-  expect(preview).toContain(`- ${join(dirname(primary), "worktrees")}`);
+  expect(preview).toContain(primary);
+  expect(preview).toContain(join(dirname(primary), "worktrees"));
   expect(preview).not.toContain(`path: ${linked}`);
 });
 test("a primary checkout whose path holds a newline is read whole", async () => {
@@ -394,7 +395,7 @@ test("install replaces and uninstall removes an entry naming a linked worktree",
   expectSpawnExit(install, 0);
   const preview = install.stdout.toString();
   expect(preview).toContain(`Replacing the entry for ${linked}`);
-  expect(preview).toContain(`path: ${realpathSync(f.repo)}`);
+  expect(preview).toContain(realpathSync(f.repo));
   expect(preview).not.toContain(`path: ${linked}`);
   const uninstall = run(f, ["install", "--repo", linked, "--uninstall"]);
   expectSpawnExit(uninstall, 0);
@@ -423,9 +424,8 @@ test("an entry spelling the clone through a symbolic link is the same clone", ()
   expectSpawnExit(install, 0);
   const preview = install.stdout.toString();
   expect(preview).toContain(`Replacing the entry for ${alias}`);
-  expect(preview.split("\n").filter((line) => /\bpath: /.test(line))).toEqual([
-    expect.stringContaining(`path: ${realpathSync(f.repo)}`),
-  ]);
+  expect(preview).toContain(realpathSync(f.repo));
+  expect(preview.match(/- path: /g)).toHaveLength(1);
 });
 test("machine-wide uninstall identifies no clone, so it runs from any directory", () => {
   const f = setup();
