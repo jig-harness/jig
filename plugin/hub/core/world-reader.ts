@@ -3,8 +3,8 @@ import { ok } from "../../shared/outcome.ts";
 import { outboundFailure } from "../../shared/outbound/failure.ts";
 import {
   isBotAuthor,
-  TRUSTED_ASSOCIATIONS,
-} from "../../shared/trusted-authors.ts";
+  VOUCHED_ASSOCIATIONS,
+} from "../../shared/author-association.ts";
 import { ledgerBodyMayBeActive } from "../../skills/drive-pr/scripts/lib/state/ledger-activity.ts";
 import type { OutboundAnswer, OutboundOutcome } from "./outbound.ts";
 import { parsePartition } from "./partitions.ts";
@@ -102,13 +102,14 @@ export function pullReadHold(held: HeldTarget | undefined): string | null {
  * association the forge vouches for, or a bot account. A bot's
  * `author_association` is `NONE` for every reader, and the login a host drives
  * under is commonly a bot, so judging by association alone would read that
- * host's running ledger as idle. The host still identifies its canonical
- * ledger with its own login, which the hub cannot see.
+ * host's running ledger as idle. This only sets how soon the copy reads the
+ * pull request again: the host still identifies its canonical ledger with
+ * its own login and verifies its author's permission, which the hub cannot.
  */
 function activityAuthor(comment: Record<string, unknown>): boolean {
   const author = record(comment.user)?.login;
   return (
-    TRUSTED_ASSOCIATIONS.has(String(comment.author_association)) ||
+    VOUCHED_ASSOCIATIONS.has(String(comment.author_association)) ||
     (typeof author === "string" && isBotAuthor(author))
   );
 }

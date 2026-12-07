@@ -1,4 +1,5 @@
 /** GitHub comments count when the author owns the credential or can write to the repository. */
+import { VOUCHED_ASSOCIATIONS } from "./author-association.ts";
 import { isGithubLogin } from "./forge-logins.ts";
 import { ghRepoEnvFor } from "./gh-repo-env.ts";
 import { isRecord, valueAt } from "./guards.ts";
@@ -6,29 +7,9 @@ import { swallow } from "./errors.ts";
 import { ghRunFailure } from "./outbound/github.ts";
 import { ghCall } from "./proc.ts";
 
-/** Associations used by non-GitHub issue trackers as their membership signal. */
-const TRUSTED_TRACKER_ASSOCIATIONS = new Set([
-  "OWNER",
-  "MEMBER",
-  "COLLABORATOR",
-]);
-
+/** Whether a non-GitHub issue tracker's association is its membership signal. */
 export function isTrustedTrackerAssociation(association: string): boolean {
-  return TRUSTED_TRACKER_ASSOCIATIONS.has(association);
-}
-
-/** Associations the hub's copy weighs; not proof of repository write access. */
-export const TRUSTED_ASSOCIATIONS = TRUSTED_TRACKER_ASSOCIATIONS;
-
-/**
- * Whether `login` names a bot account: GitHub appends `[bot]` to an App's
- * login. A bot's `author_association` is `NONE` for every reader, so a rule
- * that trusts associations alone reads a bot's comment as untrusted; one that
- * has to judge an author without knowing its own identity asks this beside the
- * association.
- */
-export function isBotAuthor(login: string | null | undefined): boolean {
-  return typeof login === "string" && login.endsWith("[bot]");
+  return VOUCHED_ASSOCIATIONS.has(association);
 }
 
 /**
