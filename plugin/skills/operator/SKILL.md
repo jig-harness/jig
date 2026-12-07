@@ -286,6 +286,12 @@ are not proof that full CI passed.
 | stop a drive | `jig send drive@<owner>/<name> <PR> stop --dry-run` |
 | start a steward pass for a repository now | `jig send steward@<owner>/<name> start --dry-run` |
 
+A hold label still on a pull request when it merges stands its follow-up
+down the same way as `followup@<owner>/<name> <PR> hold`, whenever it was set: the
+line lists it as a follow-up held, and `jig ask followup@<owner>/<name> <PR>` says it waits on
+a person's release. Finishing a pull request by hand and merging it with
+its hold on therefore holds its follow-up; release it to let it run.
+
 `start` asks the dispatcher of the host that owns the repository to start
 one steward pass on its next tick, even when the judgment backlog is empty
 or every member of it was already judged: for a person who settled a
