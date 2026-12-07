@@ -415,10 +415,7 @@ function queueMembers(
 function heldTarget(
   row: typeof worldTargets.$inferSelect,
   activeSince: number | undefined,
-  issues: {
-    readonly members: ReadonlyMap<string, readonly string[]>;
-    readonly incomplete: boolean;
-  },
+  issues?: ReturnType<typeof queueMembers>,
 ): HeldTarget {
   const { target, scope } = row;
   const open = row.open === 1;
@@ -432,8 +429,8 @@ function heldTarget(
     ...(scope === null ? {} : { scope }),
     ...(target.startsWith("queue:") && scope !== null
       ? {
-          issues: issues.members.get(scope) ?? [],
-          ...(issues.incomplete ? { issuesIncomplete: true as const } : {}),
+          issues: issues?.members.get(scope) ?? [],
+          ...(issues?.incomplete ? { issuesIncomplete: true as const } : {}),
         }
       : {}),
     ...(activeSince === undefined ? {} : { active }),
@@ -471,11 +468,14 @@ const readWorldTargetsImpl = implement(
         ),
       )
       .prepare();
-    const queues = targets.filter((target) => target.startsWith("queue:"));
-    const members =
-      queues.length === 0
-        ? null
-        : db
+    const queues = new Set(
+      targets.filter((target) => target.startsWith("queue:")),
+    );
+    const members = [...queues].map(
+      (queue) =>
+        [
+          queue,
+          db
             .select({
               target: worldTargets.target,
               scope: worldTargets.scope,
@@ -486,23 +486,27 @@ const readWorldTargetsImpl = implement(
                 eq(worldTargets.partition, partition),
                 eq(worldTargets.kind, "linear"),
                 eq(worldTargets.departed, 0),
-                inArray(
-                  worldTargets.scope,
-                  queues.map((queue) => queue.slice("queue:".length)),
-                ),
+                eq(worldTargets.scope, queue.slice("queue:".length)),
                 sql`${worldTargets.target} like 'linear:%'`,
               ),
             )
             .orderBy(worldTargets.target)
             .limit(MAX_QUEUE_MEMBERS + 1)
-            .prepare();
+            .prepare(),
+        ] as const,
+    );
     return ok({
-      statements: members === null ? [rows, facts] : [rows, facts, members],
+      statements: [rows, facts, ...members.map(([, query]) => query)],
       run: () => {
-        const issues = queueMembers(members?.all() ?? []);
+        const issues = new Map(
+          members.map(([queue, query]) => [queue, queueMembers(query.all())]),
+        );
         const held = new Map<string, HeldTarget>();
         for (const row of rows.all())
-          held.set(row.target, heldTarget(row, activeSince, issues));
+          held.set(
+            row.target,
+            heldTarget(row, activeSince, issues.get(row.target)),
+          );
         for (const fact of facts.all()) {
           const target = held.get(fact.target);
           if (target === undefined || fact.droppedAt !== null) continue;

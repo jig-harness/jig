@@ -22,15 +22,15 @@
  * from before the window's start, by the time the listing keeps with it
  * (`recentMergeTimes`), is not asked, since the hub's trimming may have
  * removed it already. The merges are asked in the same round as the open
- * pulls, in parallel with them and under the same deadline, from the copy
- * alone: the hub never reads a merge through, so the
- * merges spend neither the host's read-through allowance nor time the open
- * pulls need. A merge is used only when its copy was confirmed within the
- * `background` bound, which the hub's sweep keeps it inside, and is served
- * as the merged listing gives it (`heldMerge`), with no update time, so
- * markers a tick kept are never paired with it (`merge-reads.ts`). A merges
- * page that fails or is late sends the merges alone to the forge: it holds
- * no later read of the open pulls and leaves the receipt's hub status
+ * pulls, in parallel with them through a pool of their own. The hub answers
+ * merges from the copy alone, saving the host's read-through allowance for
+ * open pulls, and each page keeps its own call budget while it waits for a
+ * place in the pool. A merge is used only when its copy was confirmed within
+ * the `background` bound, which the hub's sweep keeps it inside, and is
+ * served as the merged listing gives it (`heldMerge`), with no update time,
+ * so markers a tick kept are never paired with it (`merge-reads.ts`). A
+ * merges page that fails or is late sends the merges alone to the forge: it
+ * holds no later read of the open pulls and leaves the receipt's hub status
  * alone (`hub-tick.ts`). The merges from before
  * the window whose follow-up this host still owes the copy no longer holds:
  * they are listed on the forge, and their markers read there. A window that
@@ -97,7 +97,7 @@ import {
   inWindow,
 } from "./followup-window.ts";
 import { type ForgeReads, listOwed, type MergedRead } from "./tick-forge.ts";
-import { pool } from "./pool.ts";
+import { type Pool, pool } from "./pool.ts";
 import type { TickReads } from "./tick-reads.ts";
 import type { MergedPr } from "./types.ts";
 import { FRESHNESS_BOUND_MS, type ForgeRequest } from "./world-view.ts";
@@ -155,18 +155,24 @@ export const STALE_ON_FORGE = 5;
  */
 export const MERGE_READ_TARGETS = 10;
 
+/** Concurrent merge pages across the tick, including continuations. A page
+ * that waits for a place in this pool still asks with a full call budget of
+ * its own (`hub-tick.ts`). */
+export const MERGE_READ_CONCURRENCY = 8;
+
 /**
  * Each of `pulls` as the hub holds it, asked in parallel pages of at most
  * `HUB_READ_TARGETS` (`MERGE_READ_TARGETS` for the merges') within the
- * tick's shared read deadline (`hub-tick.ts`), at `notOlderThan` and, for a
+ * tick's bound (`hub-tick.ts`), at `notOlderThan` and, for a
  * target the hub refreshes at the tighter bound, `activeNotOlderThan`. The
  * copies the hub defers are asked again in continuation pages, and those too
  * large for an answer on their own are named in `oversized`, those it holds
  * no copy of inside the bound in `unheld`, with why (`HubTick.unheld`).
- * `part` names the merges' pages, whose failure is theirs alone. Not held
- * when an answer is missing, malformed when an answer names another target.
- * A page costs one hub request and zero host GraphQL points, continuations
- * included.
+ * `part` names the merges' pages, whose failure is theirs alone; each of those
+ * asks with its own call budget, so a page queued behind the merge pool keeps
+ * its full budget. Not held when an answer is missing, malformed when an
+ * answer names another target. A page costs one hub request and zero host
+ * GraphQL points, continuations included.
  */
 async function readPages(
   hub: HubReads,
@@ -175,6 +181,7 @@ async function readPages(
   bounds: { notOlderThan: number; activeNotOlderThan?: number },
   part?: "merges",
   bound?: TickBound,
+  mergePages?: Pool,
 ): Promise<Held<PullCopies>> {
   const found: PullCopies = {
     held: new Map(),
@@ -183,13 +190,10 @@ async function readPages(
     notes: new Map(),
   };
   const why = (pull: number) => hub.unheld?.(repository, `pull:${pull}`);
-  // One wave: a page's deferred continuations all run together, at most one
-  // page's worth in flight, so the continuation window serves them in the
-  // waves its per-call deadline covers. A narrower pool queues a page of
-  // single-copy continuations into many waves — 49 of them take nine waves
-  // at six wide — and a healthy hub answering each wave in half a second
-  // still runs past the window, sending the repository to the forge read.
-  const continuations = pool(HUB_READ_TARGETS);
+  // Open pulls can defer a page's worth of single-copy continuations. Let
+  // that wave fit in its read window. Merge pages share their own smaller
+  // pool with the initial merge reads, leaving room for open pulls.
+  const continuations = mergePages ?? pool(HUB_READ_TARGETS);
   async function page(
     batch: number[],
     continuing = false,
@@ -203,7 +207,9 @@ async function readPages(
         bound,
         ...(continuing ? [true] : []),
       );
-    const answer = await (continuing ? continuations.run(ask) : ask());
+    const answer = await (continuing || mergePages !== undefined
+      ? continuations.run(ask)
+      : ask());
     if (answer === null || answer.length !== batch.length)
       return failed(
         "not-held",
@@ -532,12 +538,11 @@ interface HeldMerges {
 /**
  * The copies of the merges the copy of `repo` lists merged since the start
  * of `window`, requested in the same round, beside the open pulls and in
- * parallel with them. They are asked from the copy alone (the `merges` part,
- * `copyOnly`) at no bound (`notOlderThan` 0), so the hub never reads a
- * merge through, one it lists without a confirmed copy included: a merge's
- * refresh would spend the host's read-through allowance and the round's
- * deadline the open pulls need, and the sweep keeps every merge inside its
- * bound anyway. `heldMerges` checks the bound where the copies are used.
+ * parallel with them through the tick's merge page pool. The hub serves
+ * them from its copy (`copyOnly`) at any age (`notOlderThan` 0), keeping
+ * its read-through allowance for open pulls. Each page keeps its own call
+ * budget while it waits for a place in the pool. The sweep refreshes merge
+ * copies, and `heldMerges` checks their bound before using them.
  */
 export async function readHubMerges(
   hub: HubReads,
@@ -545,6 +550,7 @@ export async function readHubMerges(
   repo: HubHeld,
   window: FollowupWindow,
   bound?: TickBound,
+  mergePages = pool(MERGE_READ_CONCURRENCY),
 ): Promise<Held<Map<number, HubHeld>>> {
   const listed = listedMerges(repo, window.start);
   if (!listed.ok) return listed;
@@ -555,6 +561,7 @@ export async function readHubMerges(
     { notOlderThan: 0 },
     "merges",
     bound,
+    mergePages,
   );
   if (!copies.ok) return copies;
   const [large] = copies.value.oversized;
