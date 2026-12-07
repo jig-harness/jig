@@ -47,25 +47,39 @@ function parseComment(comment: unknown): CommentLike | null {
   };
 }
 
+/** An omitted owner is tolerated for legacy local parser callers. */
+function parsePullRequest(
+  node: Record<string, unknown>,
+): ThreadComments["pullRequest"] | null | undefined {
+  if (!("pullRequest" in node)) return undefined;
+  const pullRequest = node.pullRequest;
+  if (!isRecord(pullRequest) || !isRecord(pullRequest.repository)) return null;
+  if (
+    typeof pullRequest.number !== "number" ||
+    !Number.isSafeInteger(pullRequest.number) ||
+    typeof pullRequest.repository.nameWithOwner !== "string"
+  )
+    return null;
+  return {
+    number: pullRequest.number,
+    repository: pullRequest.repository.nameWithOwner,
+  };
+}
+
 /** Decode a complete thread response without silently losing evidence. */
 export function parseThreadComments(value: unknown): ThreadComments | null {
   let node = value;
   for (const key of ["data", "node"])
     node = isRecord(node) ? node[key] : undefined;
+  if (!isRecord(node)) return null;
   const comments = isRecord(node) ? node.comments : undefined;
-  const pullRequest = isRecord(node) ? node.pullRequest : undefined;
-  if (!isRecord(pullRequest) || !isRecord(pullRequest.repository)) return null;
-  const pullRequestNumber = pullRequest.number;
-  const pullRequestRepository = pullRequest.repository;
+  const pullRequest = parsePullRequest(node);
   if (
-    !isRecord(node) ||
     !isRecord(comments) ||
     !isRecord(comments.pageInfo) ||
     comments.pageInfo.hasNextPage !== false ||
     !Array.isArray(comments.nodes) ||
-    typeof pullRequestNumber !== "number" ||
-    !Number.isSafeInteger(pullRequestNumber) ||
-    typeof pullRequestRepository.nameWithOwner !== "string"
+    pullRequest === null
   )
     return null;
   const parsed: CommentLike[] = [];
@@ -77,10 +91,7 @@ export function parseThreadComments(value: unknown): ThreadComments | null {
   return {
     isResolved: typeof node.isResolved === "boolean" ? node.isResolved : null,
     comments: parsed,
-    pullRequest: {
-      number: pullRequestNumber,
-      repository: pullRequestRepository.nameWithOwner,
-    },
+    ...(pullRequest === undefined ? {} : { pullRequest }),
   };
 }
 
