@@ -447,6 +447,13 @@ describe("a pull request's comments from the hub's copy", () => {
 describe("a pull request whose drive may run", () => {
   const running = stoppedLedger(7, undefined);
   running.driver = { ...running.driver, state: "running" };
+  const body = (text: string) => ({
+    id: 1,
+    body: text,
+    user: { login: "maintainer" },
+    author_association: "MEMBER",
+    updated_at: AT,
+  });
   it("is one whose ledger runs, is held elsewhere, or whose comments are not held", () => {
     expect(mayBeActive([ledgerComment(1, running)], null)).toBe(true);
     expect(mayBeActive([ledgerComment(1, stoppedLedger(7, 11))], null)).toBe(
@@ -457,5 +464,26 @@ describe("a pull request whose drive may run", () => {
       mayBeActive([ledgerComment(1, stoppedLedger(7, undefined))], null),
     ).toBe(false);
     expect(mayBeActive([], null)).toBe(false);
+  });
+
+  it("is one whose ledger does not read: a damaged body or a version this reader does not know", () => {
+    const ledgerData = (data: string) =>
+      `<!-- drive-pr-ledger -->\n<!-- drive-pr-ledger-data\n${data}\n-->`;
+    // A damaged body is an unreadable drive, not evidence that none runs.
+    expect(
+      mayBeActive([body(ledgerData('{"driver":{"state":"stopped"}}'))], null),
+    ).toBe(true);
+    expect(
+      mayBeActive(
+        [
+          body(
+            ledgerData('{"ledgerVersion":999,"driver":{"state":"stopped"}}'),
+          ),
+        ],
+        null,
+      ),
+    ).toBe(true);
+    // A comment that opens no ledger marker leaves nothing that could run.
+    expect(mayBeActive([body("A conversation comment.")], null)).toBe(false);
   });
 });
