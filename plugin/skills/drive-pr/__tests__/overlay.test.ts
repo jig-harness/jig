@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   baseBranch,
   changeAreasCatalogPath,
@@ -41,7 +42,10 @@ const KEYS = [
   "DRIVE_PR_REVIEWER_EVIDENCE",
   "DRIVE_PR_TARGET",
   "DRIVE_PR_POLICY_BASE",
+  "DRIVE_PR_POLICY_BOUND",
   "DRIVE_PR_POLICY_BASE_UNREADABLE",
+  "JIG_CONSUMER_ROOT",
+  "JIG__CI__REPAIR_SKILL",
 ] as const;
 let saved: Record<string, string | undefined>;
 let dir: string;
@@ -166,6 +170,59 @@ describe("CI repair control plane", () => {
     process.env.DRIVE_PR_POLICY_BASE_UNREADABLE = "1";
     expect(() => ciRepairPolicyOverlay()).toThrow(
       "the base branch's configuration cannot be read",
+    );
+  });
+
+  it("uses the trusted integration snapshot instead of a stacked base", () => {
+    const repo = join(dir, "stacked-policy");
+    mkdirSync(join(repo, ".config"), { recursive: true });
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync(["git", ...args], {
+        cwd: repo,
+        env: {
+          PATH: process.env.PATH ?? "",
+          GIT_AUTHOR_NAME: "t",
+          GIT_AUTHOR_EMAIL: "t@example.test",
+          GIT_COMMITTER_NAME: "t",
+          GIT_COMMITTER_EMAIL: "t@example.test",
+        },
+      });
+      expectSpawnExit(result, 0, `git ${args[0]}`);
+      return result;
+    };
+    git("init", "-q");
+    writeFileSync(
+      join(repo, ".config/jig.yaml"),
+      "ci:\n  repair_skill: integration-repair\n",
+    );
+    git("add", ".config/jig.yaml");
+    git("commit", "-qm", "integration policy");
+    const integration = git("rev-parse", "HEAD").stdout.toString().trim();
+    writeFileSync(
+      join(repo, ".config/jig.yaml"),
+      "ci:\n  repair_skill: untrusted-lower-repair\n",
+    );
+    git("commit", "-am", "lower policy", "-q");
+    process.env.JIG_CONSUMER_ROOT = repo;
+    process.env.DRIVE_PR_TARGET = "999";
+    process.env.DRIVE_PR_POLICY_BASE = git("rev-parse", "HEAD")
+      .stdout.toString()
+      .trim();
+    process.env.DRIVE_PR_POLICY_BOUND = integration;
+
+    expect(ciRepairPolicyOverlay()).toEqual({
+      ci: { repair_skill: "integration-repair" },
+    });
+
+    process.env.JIG__CI__REPAIR_SKILL = "host-repair";
+    expect(ciRepairPolicyOverlay()).toEqual({
+      ci: { repair_skill: "host-repair" },
+    });
+    delete process.env.JIG__CI__REPAIR_SKILL;
+
+    process.env.DRIVE_PR_POLICY_BOUND = "not-a-commit";
+    expect(() => ciRepairPolicyOverlay()).toThrow(
+      "the integration branch's configuration cannot be read",
     );
   });
 });

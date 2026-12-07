@@ -87,7 +87,10 @@ function driveWithStatus(
     stateDir,
     ["--keep-draft", "--no-head-sync", "--", ...PASS_STATUSES],
     undefined,
-    { env: { JIG_OVERLAY: statusOverlay(dir, repairSkill), ...env } },
+    {
+      env: { JIG_OVERLAY: statusOverlay(dir, repairSkill), ...env },
+      preload: join(import.meta.dir, "fixtures", "scratch-policy-preload.ts"),
+    },
   );
 }
 

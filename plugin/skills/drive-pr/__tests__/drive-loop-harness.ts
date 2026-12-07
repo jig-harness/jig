@@ -163,6 +163,8 @@ export async function runDriveIn(
     env?: Record<string, string>;
     /** Prepended ahead of `binDir` in PATH — for a probe's own `git` stub. */
     extraBinDir?: string;
+    /** A module loaded before the driver, for a fixture's external-service seam. */
+    preload?: string;
   } = {},
 ) {
   const proc = spawnDriveIn(dir, stateDir, args, cwd, opts);
@@ -180,6 +182,8 @@ export async function runDrive(
   opts: {
     env?: Record<string, string>;
     extraBinDir?: string;
+    /** A module loaded before the driver, for a fixture's external-service seam. */
+    preload?: string;
   } = {},
 ) {
   const { dir, stateDir } = writeFixture(f, cwd ?? scratchClean.dir);
