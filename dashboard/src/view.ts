@@ -699,8 +699,11 @@ function usageText(
       ? "Usage windows not read yet"
       : `Usage read ${ago(parseMs(usage.readAt), nowMs)} ago: ${usage.windows
           .map((w) => {
+            const resetAt = parseMs(w.resetsAt);
+            if (w.percent === null || resetAt <= nowMs)
+              return `${w.name} reset, awaiting next read`;
             const spent = w.status === "rate-limited" || w.percent >= 100;
-            return `${w.name} ${w.percent}%${spent ? ", spent" : ""}, resets ${stamp(parseMs(w.resetsAt), today, timeZone)}`;
+            return `${w.name} ${w.percent}%${spent ? ", spent" : ""}, resets ${stamp(resetAt, today, timeZone)}`;
           })
           .join("; ")}`;
   return `${read}${usageFailureText(usage.failure, nowMs)}`;

@@ -2587,7 +2587,7 @@ rejects any other form.
 | `notify.channels[].url_env` | Required; the name of the environment variable, in the tick's environment, that holds the webhook's address. The address is a credential: the file names the variable, never the address, and a value that is not a variable's name is refused without being shown. The address must be `https:`, or `http:` on the loopback host for a relay on the same machine. The scheduled tick does not read a shell profile, so the variable reaches it through the job's own environment: on Linux a systemd drop-in for the dispatch service (`Environment=` or, better for a secret, `EnvironmentFile=` naming a file only the host's user can read), on macOS the launch agent's `EnvironmentVariables`, which `jig install dispatch --env <name>` writes and a reinstall keeps ([the scheduled tick's environment](#the-scheduled-ticks-environment)), or a wrapper that exports it and then runs the launcher. An ntfy topic's name is its only secret on a public server: make it long and random (32 or more random characters), as for any password. Unset, empty or refused, the channel is unreachable: every notification on it waits, counting no failure, and the tick reports the channel once each tick in its receipt as the host's fault, naming the variable and never its value. The address never appears in a notification, the receipt, the outcome log or the outbound cost ledger, which keys the channel's requests by a hash of it |
 | `notify.channels[].format` | `text`; how a notification is posted. `text` posts plain text with `Title` and, for a pull request, `Click` headers, which ntfy shows as a phone push (any endpoint that takes plain text reads the body). `slack` posts a Slack incoming webhook's `{"text": …}`, links not unfurled. `discord` posts a Discord webhook's `{"content": …}` with every mention off. Each notification opens with its key line, then the framed decisions, the acts that settle it, its address and its pull request's link, cut to what the destination takes (4,000 bytes for `text`, 3,900 characters for `slack`, 2,000 for `discord`). Each post has a 10-second deadline within the tick's remaining time. A 2xx answer is delivered. A 429 is not a failure: the notification waits, and the address is held in the host's budget record (`~/.local/state/jig/tracker/budget.sqlite`) until the answer's `Retry-After`, or, naming none, for a minute doubled with each 429 in a row up to fifteen; until then no repository's tick on this host posts to it, and its notifications wait. Any other refusal (4xx, 5xx, a redirect, which is never followed) or no answer within the deadline is a failed delivery, counted in the failure ledger. After a 5xx, a 429 or no answer, the tick's remaining notifications on that channel wait for the next tick, and a destination that did not answer is asked once before the rest the next tick |
 | `priorities.enforce` | `false`; whether the owner host's pickups start in the order the [declared priorities ranking](#priorities) gives. With `false` the ranking is reported beside dispatch's own selection and changes nothing it starts. With `true` the ranking places every pickup the tick plans to start (a pickup a session or launch record holds, or one waiting on a person, takes no place), and its order ranks pickups within their overlap tiers: the shortlist's eligible positions (Urgent issues, then High bugs, then the weighted lanes by weight and the peripheral floor), then the unallocated work, then any pickup the ranking did not place (an epic, an allocation conflict, an item whose ancestry did not read). On a host that dispatches several repositories the order is the host's: every owned repository's Urgent issues start first, then their High bugs, then the weighted lanes' starts in one walk over every repository's queues, so a start one repository's ranking takes counts toward the lane the next repository's work is owed, then the unallocated and unranked work; within each part the repositories alternate in the tick's turn order. Each repository's pickups launch in their places in that order, and a pickup whose earlier starts belong to another repository waits until those have started or passed their start on: meanwhile the other repository's launches of that group (its re-launched pickups, pickups and follow-ups) run. Drives keep the repositories' turns. The weights divide starts, never slots: how many pickups start is still the load factor's, each account's free slots and walls', and `max_per_account` stays a ceiling. A pickup that cannot start now (its fresh read changed or no account is free) passes its start to the next, so no lane keeps a start free while other ready work could take it. A pickup whose lane is out of rotation (weight 0, or a [weights file](#the-weights-file) that fails closed) is withheld and listed as quiet (`lane-paused`); a batch member in such a lane leaves its batch, and a batch whose first item is in one is withheld whole. A ranking that fails leaves the plan's own order for that tick and says so. The report names, for each start, the lane and objective it is charged to and why, each pickup that passed its start on with the reason, and each one withheld. Turning it on is a person's call, made after reading the ranking's reports |
-| `load.enforce` | `false`; whether the [load factor](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) holds a launch one of the host's gauges refuses. Each tick reads the gauges once, under the act lock, when it builds what it launches against: memory (`MemAvailable` on Linux, the free memory the platform reports on Windows, not read on macOS), the one-minute load per core (not read on Windows), the test lock's holders and waiters, the least free space among the filesystems of the running workspaces and the repositories, the forge's budget the tick read at its start, and the accounts' free slots. Each gauge's fill against its line, and the fullest of them as the load factor with the gauge that binds ("82% · memory binds"), are on every receipt (`load`), the dashboard's line and the Running view; a gauge the host cannot read is left out and says why. A launch fits while every gauge stays under its line with its kind's memory reservation and every reservation the tick already admitted counted; the test lock's waiters stop only pickups and drive passes; and a pickup also keeps room for a drive or follow-up after it (the larger of their reservations above the memory floor, and one account slot free). With `false` a launch that does not fit still starts and the receipt lists it under `load.holds` as one the load factor would hold (`held: false`); with `true` it waits for a later tick, its launch naming the gauge, and is listed with `held: true`. The relaunch of a pickup whose push the host's test lock held past the pre-push hook's wait (`waits --reason test-lock`) waits on the validation and test-lock gauges with either value, and is listed with `held: true`; a gauge that does not read holds it with neither. A pickup is first asked whether any account has a free slot for it and, with `true`, whether the gauges hold it, before its fresh tracker reads: a pickup either holds sends the tracker no request, and its item is not read again that tick, so its hold says nothing of whether the item still qualifies. Turning it on is a person's call, made after reading a week of those receipts |
+| `load.enforce` | `false`; whether the [load factor](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) holds a launch one of the host's gauges refuses. Each tick reads the gauges once, under the act lock, when it builds what it launches against, and counts against them the launches other ticks admit while its own workspace open or launch call runs outside that lock: memory (`MemAvailable` on Linux, the free memory the platform reports on Windows, not read on macOS), the one-minute load per core (not read on Windows), the test lock's holders and waiters, the least free space among the filesystems of the running workspaces and the repositories, the forge's budget the tick read at its start, and the accounts' free slots. Each gauge's fill against its line, and the fullest of them as the load factor with the gauge that binds ("82% · memory binds"), are on every receipt (`load`), the dashboard's line and the Running view; a gauge the host cannot read is left out and says why. A launch fits while every gauge stays under its line with its kind's memory reservation and every reservation the tick already admitted counted; the test lock's waiters stop only pickups and drive passes; and a pickup also keeps room for a drive or follow-up after it (the larger of their reservations above the memory floor, and one account slot free). With `false` a launch that does not fit still starts and the receipt lists it under `load.holds` as one the load factor would hold (`held: false`); with `true` it waits for a later tick, its launch naming the gauge, and is listed with `held: true`. The relaunch of a pickup whose push the host's test lock held past the pre-push hook's wait (`waits --reason test-lock`) waits on the validation and test-lock gauges with either value, and is listed with `held: true`; a gauge that does not read holds it with neither. A pickup is first asked whether any account has a free slot for it and, with `true`, whether the gauges hold it, before its fresh tracker reads: a pickup either holds sends the tracker no request, and its item is not read again that tick, so its hold says nothing of whether the item still qualifies. Turning it on is a person's call, made after reading a week of those receipts |
 | `load.memory_free` | `0.15`; the share of the host's memory a launch must leave available after its reservation, above 0 and below 1 |
 | `load.load_per_core` | `0.9`; the one-minute load per core the processors stay under |
 | `load.lock_waiters` | `2`; the runs waiting on the machine-wide test lock (`LOCK_ROOT`, else the temporary directory; `LOCK_NAME`, else `heavy`, as a launch's environment sets them: the dispatcher's own for an Orca launch, what `process.env_keep` keeps for a process launch) at which no pickup or drive pass starts |
@@ -3363,6 +3363,11 @@ gc:
   regenerable_paths: [.fallow, dist]
   verified_files:
     build/generated.bin: /opt/build-tools/verify-generated
+priorities:
+  start_policy:
+    unallocated: {types: [bug], priority: high}
+    hold_bug_other: true
+    objective_bugs: true
 dispatch:
   identity: example-factory
   person: example-maintainer
@@ -3868,3 +3873,62 @@ continuous refill and honours fixed-window resets. Unknown complexity costs
 cannot drive a points forecast. Other applications' spending is visible in
 the balance but cannot be attributed to Jig's operations. These reports add
 no GitHub admission window and no dashboard quota view.
+
+### Repository start policy
+
+When priorities enforcement is active, a restrictive repository start policy
+holds fresh pickups whenever ranking cannot be evaluated. An unreadable
+weights file therefore holds every fresh pickup, including Urgent and
+High-bug work; an invalid `lanes` entry instead takes only its affected
+weighted lane out of rotation.
+
+With the host's `priorities.enforce: true`, a repository can constrain its
+pickup starts in `.config/jig.yaml`:
+
+```yaml
+priorities:
+  start_policy:
+    unallocated: hold            # start (default), hold, or a filter below
+    hold_bug_other: true         # default: false
+    objective_bugs: true         # default: false
+```
+
+| Field | Type | Default and behavior | Read by |
+| --- | --- | --- | --- |
+| `priorities.start_policy.unallocated` | `start`, `hold`, or a filter | `start`: admit unallocated pickups | dispatch |
+| `priorities.start_policy.hold_bug_other` | boolean | `false`: use the host's weighting for the repository's `bug-other` lane | dispatch |
+| `priorities.start_policy.objective_bugs` | boolean | `false`: keep assigned Medium, Low and unprioritized bugs in `bug-other` | dispatch |
+
+A filter is a mapping such as `unallocated: {types: [bug], labels: [security],
+priority: high}`. A matching type or label admits an item only when it also
+meets the priority floor, if supplied. The floor is `urgent`, `high`,
+`medium`, or `low`; missing priority is below every floor. Either list may be
+omitted, and omitting both selects all types and labels. `hold` holds every
+unallocated pickup; `start` keeps the default behavior. Held pickups and their
+reasons appear as quiet in the tick report. The policy applies only while
+priorities enforcement is enabled.
+
+`hold_bug_other: true` pauses the `bug-other` lane for this repository.
+The default, `false`, leaves it under the host's lane weights. With `objective_bugs: true`, assigned Medium, Low and unprioritized
+bugs that belong to an objective enter its lane. Urgent items and High bugs
+retain their higher tiers. This option defaults to false to preserve the
+existing ranking.
+
+A host can override each key independently in `$JIG_HOME/weights.local.yaml`:
+
+```yaml
+repositories:
+  example-org/example-repo:
+    unallocated: {types: [bug], priority: high}
+    hold_bug_other: true
+    objective_bugs: true
+```
+
+The host entry wins over the repository setting, which wins over the default.
+The tick report, `jig dispatch line --json`, and `jig doctor` name the values
+and their sources. A conflicting pull request that stopped for a person's
+decision stays parked on the same head when its linked work lies outside the
+objectives and the repository policy holds it. An answer, explicit re-arm,
+new pull request head, or objective match allows the usual re-drive. An invalid policy prevents
+pickup starts under enforcement until corrected. An unreadable weights file
+holds unallocated starts and takes weighted lanes out of rotation.

@@ -103,6 +103,8 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
     { kind: "pull", after: "", limit: 10, openOnly: true, activeSince: T0 },
     [
       "world_targets USING INDEX sqlite_autoindex_world_targets_1 (partition=? AND target>?)",
+      // The ledger mark that keeps a target active below the freshness bound.
+      "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=? AND fact=?)",
     ],
   ),
   noteDriveReports: sample({ targets: ["pull:1"], at: T0 }, []),

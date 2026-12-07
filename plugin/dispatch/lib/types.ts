@@ -818,6 +818,8 @@ export interface EndRunOutcome {
 export interface RepoReport {
   /** Why ordinary pickups and relaunches are held at this repository. */
   redBase?: string;
+  /** Why the rest of its act was left to another tick: one that took it, or launched for it, while this tick's launch ran outside the act lock (`act-yield.ts`). */
+  left?: string;
   /** The steward on this tick: what it did, and for a pass the judgment backlog or a person's request started or did not start, why (`trigger`). */
   steward?: {
     status: string;
@@ -888,7 +890,7 @@ export interface RepoReport {
   /** The ranking of declared priorities on the owner host (`tick-priorities.ts`), or why it could not be made; dispatch's selection reads it only under the host's `priorities.enforce`, which orders the pickups by it. */
   priorities?:
     | import("./tick-priorities.ts").PrioritiesReport
-    | { failed: string };
+    | { failed: string; policyInvalid?: true };
   /** The scheduled progress review's part, on the owner host when the machine file enables `progress_review` (`progress-review-tick.ts`). */
   progressReview?: import("./progress-review-tick.ts").ProgressReviewPart;
   /** Targets that need nothing from the tick, by class: a pull request's ledger class, a pickup's, or a follow-up's. */

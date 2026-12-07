@@ -3581,10 +3581,15 @@ make, use the entry's term instead.
   then dropped.
   See [computed ranking](design/priorities-and-overview.md#computed-ranking-proposes-a-shortlist).
 - **Weights file** — a host's own file, `$JIG_HOME/weights.local.yaml`, never
-  committed, that sets each *priority lane*'s weight and each subscription
-  account's share of new launches. The *dispatcher* reads it on every *tick*,
-  so a change takes effect without a pull request or a restart; a missing
-  file or entry means the defaults.
+  committed, that sets each *priority lane*'s weight, each subscription
+  account's share of new launches, and host-local *repository start policy*
+  overrides. The *dispatcher* reads it on every *tick*, so a change takes
+  effect without a pull request or a restart; a missing file or entry means
+  the defaults.
+- **Repository start policy** — a repository's constraints on starting
+  unallocated work and selected bug work when a host enables priorities
+  enforcement. It lives in the repository configuration and a host can
+  override its individual settings in the *weights file*.
   See [lanes and their weights](design/priorities-and-overview.md#lanes-and-their-weights).
 - **Person profile** — one person's own preferences on a host, planned to
   hold their time zone, their routine with its timed override, and how chat

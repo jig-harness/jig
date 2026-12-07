@@ -15,6 +15,21 @@ import type {
   SnapshotItem,
 } from "../../shared/priorities/snapshot.ts";
 
+type SnapshotSource = Pick<
+  PoolIssue,
+  | "identifier"
+  | "title"
+  | "priority"
+  | "type"
+  | "isEpic"
+  | "hasOpenChildren"
+  | "labels"
+> &
+  Partial<Pick<QueueIssue, "parent" | "relations">> & {
+    state: Pick<PoolIssue["state"], "name">;
+    assignee: PoolIssue["assignee"] | string;
+  };
+
 /** Closed state categories a blocker no longer blocks in. */
 const DONE = new Set([
   "done",
@@ -31,7 +46,7 @@ const DONE = new Set([
  * facets the port does not carry (due date, project, cycle) are gaps.
  */
 export function snapshotItem(
-  issue: PoolIssue | QueueIssue,
+  issue: SnapshotSource,
   options: {
     scope: string;
     /** The canonical state name for `ready`; the issue's canonical state is matched to it. */
@@ -50,7 +65,9 @@ export function snapshotItem(
   );
   if (blockers === null) gaps.push("blockers");
   const parent =
-    "parent" in issue ? (issue.parent?.issue.identifier ?? null) : undefined;
+    issue.parent === undefined
+      ? undefined
+      : (issue.parent?.issue.identifier ?? null);
   if (parent === undefined) gaps.push("parent");
   if (lacksChildren(issue, options.children)) gaps.push("children");
   const assigned = assignedOf(issue, options.assigned);
@@ -84,7 +101,7 @@ function priorityOf(n: number): 1 | 2 | 3 | 4 | null {
 
 /** Whether an epic or parent's children are unread: the walk carried none and the issue has some. */
 function lacksChildren(
-  issue: PoolIssue | QueueIssue,
+  issue: Pick<SnapshotSource, "isEpic" | "hasOpenChildren">,
   children: string[] | null | undefined,
 ): boolean {
   if (children !== undefined && children !== null) return false;
@@ -93,7 +110,7 @@ function lacksChildren(
 
 /** The caller's answer where it gave one, else whether the issue has an assignee. */
 function assignedOf(
-  issue: PoolIssue | QueueIssue,
+  issue: Pick<SnapshotSource, "assignee">,
   given: boolean | null | undefined,
 ): boolean | null {
   return given !== undefined ? given : issue.assignee !== null;

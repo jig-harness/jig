@@ -46,7 +46,14 @@ import { readPickupTree, type TreeReader } from "./pickup-tree.ts";
 import { type CarrierInput, carrierInput } from "./carried-pr.ts";
 import { branchPattern } from "./section.ts";
 import type { PrLinkText } from "./work-links.ts";
-import { preparePriorities } from "./tick-priorities.ts";
+import {
+  holdInvalidPolicyPickups,
+  notStarted,
+  preparePriorities,
+  snapshotItems,
+  type PrioritiesTickInput,
+} from "./tick-priorities.ts";
+import { parkOffObjective } from "./parked-priority.ts";
 import { epicsSourceOf } from "./progress-review-epics.ts";
 import { rearmLockNeeds } from "./rearm-lock-needs.ts";
 import { addProviderNeed } from "./provider-allow.ts";
@@ -137,15 +144,14 @@ function observedInput(
   };
 }
 
-/** On the owner host, read the priorities ranking's inputs for the tick to rank once every repository is planned. */
-function preparePrioritiesOf(
+/** The inputs shared by the parked-drive policy and the pickup ranking. */
+function prioritiesInput(
   context: TickContext,
   observation: RepoObservation,
-): void {
+): PrioritiesTickInput {
   const { opened, tracked } = observation;
   const { repo, report } = opened;
-  if (!opened.owner) return;
-  const prepared = preparePriorities(report, {
+  return {
     slug: repo.slug,
     path: repo.path,
     defaultBranch: repo.defaultBranch,
@@ -155,13 +161,10 @@ function preparePrioritiesOf(
     trackerComplete: tracked.claimed !== null && tracked.partial !== true,
     nowMs: context.nowMs,
     enforce: context.options.machine?.priorities?.enforce === true,
+    configValues: opened.values,
     epics: epicsSourceOf(opened.values, tracked.tracker),
     ...deadlineField(context),
-  });
-  if (prepared !== null) {
-    context.priorities ??= [];
-    context.priorities.push(prepared);
-  }
+  };
 }
 
 /** Plan the failure notices and rearm lock needs, held back with every other action. */
@@ -216,9 +219,17 @@ export async function planObserved(
   const { opened, forge } = observation;
   const { repo, report } = opened;
   orderTracked(context, observation);
+  const priorities = prioritiesInput(context, observation);
+  const prepared =
+    opened.owner || priorities.enforce
+      ? preparePriorities(report, priorities)
+      : null;
+  if (prepared !== null && priorities.enforce)
+    await parkOffObjective(context, observation, prepared);
   const onlyLabeled = observation.labels?.onlyLabeled === true;
   const input = observedInput(context, observation, onlyLabeled);
   planRepo(context, repo.slug, report, input);
+  holdInvalidPolicyPickups(report, priorities.enforce === true);
   await planProviderNeed(context, observation);
   // The merges planned other than done stay in view past the look-back.
   if (forge.ok && input.section.followupCommand !== null)
@@ -232,7 +243,14 @@ export async function planObserved(
   // Weigh overlap after the priorities ranking so its tiers preserve that rank.
   context.overlaps ??= [];
   context.overlaps.push({ observation });
-  preparePrioritiesOf(context, observation);
+  if (opened.owner && prepared !== null) {
+    prepared.snapshot.items = snapshotItems(
+      { ...priorities, unplaced: report.unplaced },
+      notStarted(report),
+    );
+    context.priorities ??= [];
+    context.priorities.push(prepared);
+  }
   planFailing(context, observation, onlyLabeled);
   report.planned = true;
 }

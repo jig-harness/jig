@@ -265,7 +265,7 @@ test.each([
   },
 );
 
-test("scans that keep stopping early still read the original of a delivery left waiting", async () => {
+test("a waiting delivery survives a checkpoint longer than the next scan budget", async () => {
   harness = intakeHarness();
   const start = harness.ports.clock.now();
   const middle = "/app/hook/deliveries?per_page=100&cursor=middle";
@@ -297,11 +297,19 @@ test("scans that keep stopping early still read the original of a delivery left 
   refusing = false;
   harness.ports.advance(10 * 60_000);
   const from = github.asked.length;
-  await runRedrive(github, "run-2");
+  await runRedrive(
+    {
+      ...github,
+      async call(context, request) {
+        const result = await github.call(context, request);
+        if (request.method === "GET") harness.ports.advance(80_000);
+        return result;
+      },
+    },
+    "run-2",
+  );
   expect(github.asked.slice(from).map((request) => request.path)).toEqual([
     FIRST_PAGE,
-    middle,
-    below,
     older,
     "/app/hook/deliveries/2/attempts",
   ]);

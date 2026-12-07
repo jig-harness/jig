@@ -41,10 +41,8 @@ export type Resume = {
   readonly path: string;
   readonly head: number;
   readonly tail: number;
+  readonly covered: Readonly<Record<string, Seen>>;
 };
-
-/** How far a time-based GUID may date a delivery before the log does. */
-const GUID_SKEW_MS = 60_000;
 
 /** `record[key]` when it is the record's own: a GUID may name a prototype's member. */
 export function own<T>(
@@ -131,29 +129,6 @@ export function unfinishedWork(
         ],
       ),
   );
-}
-
-/**
- * `resume` with its head moved down past the originals of the carried
- * deliveries it would skip. A scan that keeps stopping early keeps its
- * resume, and each of them waits until the current scan reads its original.
- */
-export function coverOriginals(
-  resume: Resume | null,
-  carried: Readonly<Record<string, Seen>>,
-  asked: Readonly<Record<string, Asked>>,
-): Resume | null {
-  if (resume === null) return null;
-  const head = Object.entries(carried).reduce(
-    (least, [guid, [, , , originalAt]]) => {
-      const at = originalAt ?? own(asked, guid)?.[1];
-      return at === undefined || at < resume.tail - GUID_SKEW_MS
-        ? least
-        : Math.min(least, Math.max(at, resume.tail));
-    },
-    resume.head,
-  );
-  return { ...resume, head };
 }
 
 /**

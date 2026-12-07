@@ -404,6 +404,29 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.378.2] - 2026-12-07
+
+### Fixed
+
+- A dispatching host's ticks no longer wait behind one tick's slow workspace open or launch. `jig dispatch` holds its act lock (`tick.lock`) only while it decides what to launch and writes what holds it; a workspace's open and a launch's runtime call run outside it, so a woken tick for another repository acts meanwhile instead of ending as held after two minutes. A launch admitted before its workspace opens holds its account slot through a reservation every tick counts, and is given back when the open fails or the tick ends, so `max_per_account`, `followup_concurrency` and the host's load, its validation forecast included, stay enforced across ticks. A tick that cannot read another's reservation launches nothing more, and a tick that cannot mark the repositories it acts on stops before it acts. A repository's observe locks are given up once its own launches and close are done, and are lent to other ticks while another repository's launch runs; a repository another tick acted on meanwhile is left to that tick. **Consumer action:** none.
+
+## [0.378.1] - 2026-12-07
+
+### Fixed
+
+- Resume interrupted webhook delivery scans from a checkpoint that remembers the attempts already covered.
+- Apply the active freshness bound to pull requests with possible running drives, including when their comment listing exceeds the hub's copy limit.
+- Show elapsed OpenCode Go usage windows as reset in the budget command, dispatch line and dashboard while preserving the readings for active windows.
+
+## [0.378.0] - 2026-12-07
+
+Repositories can focus enforced pickup starts on their objectives.
+
+### Added
+
+- Configure a repository's unallocated starts and bug lane independently, with host-local overrides and reasons for held work.
+- Keep conflicting off-objective pull requests parked when the repository policy holds their work and only the base changes.
+
 ## [0.377.7] - 2026-12-07
 
 ### Fixed
@@ -13569,7 +13592,10 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.377.7...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.378.2...HEAD
+[0.378.2]: https://github.com/jig-harness/jig/compare/v0.378.1...v0.378.2
+[0.378.1]: https://github.com/jig-harness/jig/compare/v0.378.0...v0.378.1
+[0.378.0]: https://github.com/jig-harness/jig/compare/v0.377.7...v0.378.0
 [0.377.7]: https://github.com/jig-harness/jig/compare/v0.377.6...v0.377.7
 [0.377.6]: https://github.com/jig-harness/jig/compare/v0.377.5...v0.377.6
 [0.377.5]: https://github.com/jig-harness/jig/compare/v0.377.4...v0.377.5
