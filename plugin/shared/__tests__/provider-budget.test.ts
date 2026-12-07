@@ -170,6 +170,40 @@ describe("a pass's cost", () => {
     });
   });
 
+  test("an assistant request with unreadable usage makes the whole transcript unavailable", () => {
+    const valid = {
+      type: "assistant",
+      message: {
+        id: "valid",
+        model: "some-model",
+        usage: {
+          input_tokens: 1,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 0,
+          output_tokens: 1,
+        },
+      },
+    };
+    for (const usage of [undefined, null, "unreadable"]) {
+      const transcript = [
+        valid,
+        {
+          type: "assistant",
+          message: { id: "unreadable", model: "some-model", usage },
+        },
+      ]
+        .map((record) => JSON.stringify(record))
+        .join("\n");
+      expect(claudeCode.usage(transcript)).toEqual({
+        ok: false,
+        failure: {
+          code: "not-supplied",
+          reason: "the transcript has invalid token counts",
+        },
+      });
+    }
+  });
+
   test("a reported cost comes first; with neither a cost nor a price it is unknown; a flat-rate plan's is flat", () => {
     const usage = {
       inputTokens: 1,

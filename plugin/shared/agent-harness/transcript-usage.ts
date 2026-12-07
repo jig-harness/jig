@@ -85,14 +85,18 @@ function modelOf(message: Line): string | null {
     : null;
 }
 
-/** One Claude Code request's usage, or `invalid` when a request's token counts do not read. */
+/** One Claude Code request's usage, or `invalid` when a request's usage does not read. */
 function claudeRequest(
   record: Line,
 ): { key: string; request: Request } | "invalid" | null {
   if (record.type !== "assistant") return null;
   const message = mapping(record.message);
-  const usage = mapping(message?.usage);
-  if (message === null || usage === null) return null;
+  // An assistant record with no message is not a request record. Once a
+  // message is present, however, missing usage must make the pass unavailable:
+  // skipping it would settle and price an incomplete request set.
+  if (message === null) return null;
+  const usage = mapping(message.usage);
+  if (usage === null) return "invalid";
   const key = requestKey(record, message);
   if (key === null) return null;
   const cost = usage.cost;
