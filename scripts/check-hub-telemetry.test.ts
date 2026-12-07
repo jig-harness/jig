@@ -79,12 +79,21 @@ test("an emission without a static name property fails", () => {
   ).toBe(1);
 });
 
-test("an event a registered runtime family builds at an emission site passes, and one an unregistered template builds fails", () => {
+test("an event a registered runtime family builds where its expression is bound to the closed set passes, an unbound template of the same shape fails, and one an unregistered template builds fails", () => {
   expect(
     checkHubTelemetry(
-      copy(`port.event(unit, { name: \`hub.webhook.\${outcome}\`, at: 1 });\n`),
+      copy(
+        `function emit(outcome: Outcomes) {\n  port.event(unit, { name: \`hub.webhook.\${outcome}\`, at: 1 });\n}\n`,
+      ),
     ),
   ).toBe(0);
+  expect(
+    checkHubTelemetry(
+      copy(
+        `const outcome = "undeclared";\nport.event(unit, { name: \`hub.webhook.\${outcome}\`, at: 1 });\n`,
+      ),
+    ),
+  ).toBe(1);
   expect(
     checkHubTelemetry(
       copy(`port.event(unit, { name: \`hub.undeclared.\${kind}\`, at: 1 });\n`),
@@ -94,7 +103,7 @@ test("an event a registered runtime family builds at an emission site passes, an
 
 test("a webhook outcome the schema does not declare fails", () => {
   const dir = copy(
-    `port.event(unit, { name: \`hub.webhook.\${outcome}\`, at: 1 });\n`,
+    `function emit(outcome: Outcomes) {\n  port.event(unit, { name: \`hub.webhook.\${outcome}\`, at: 1 });\n}\n`,
   );
   const path = registry(dir, "event-schema.yaml");
   writeFileSync(
@@ -105,6 +114,58 @@ test("a webhook outcome the schema does not declare fails", () => {
     ),
   );
   expect(checkHubTelemetry(dir)).toBe(1);
+});
+
+test("an event a forwarded constant constructs with a call-valued name fails", () => {
+  expect(
+    checkHubTelemetry(
+      copy(
+        `const makeName = () => "hub.undeclared.event";\nconst event = { name: makeName(), at: 1, fields: {} };\nport.event(unit, event);\n`,
+      ),
+    ),
+  ).toBe(1);
+});
+
+test("an emission whose event value a call builds fails", () => {
+  expect(
+    checkHubTelemetry(
+      copy(`const event = makeEvent();\nport.event(unit, event);\n`),
+    ),
+  ).toBe(1);
+});
+
+test("a spread after the name property that may define name fails, and one that cannot passes", () => {
+  expect(
+    checkHubTelemetry(
+      copy(
+        `port.event(unit, { name: "hub.webhook.ping", ...event, at: 1 });\n`,
+      ),
+    ),
+  ).toBe(1);
+  expect(
+    checkHubTelemetry(
+      copy(
+        `port.event(unit, { name: "hub.webhook.ping", at: 1, ...(code === undefined ? {} : { code }) });\n`,
+      ),
+    ),
+  ).toBe(0);
+});
+
+test("an event a traced constant constructs with a static name passes, and an undeclared one fails", () => {
+  expect(
+    checkHubTelemetry(
+      copy(
+        `const event = { name: "hub.webhook.ping", at: 1, fields: {} };\nport.event(unit, event);\n`,
+      ),
+    ),
+  ).toBe(0);
+  expect(
+    checkHubTelemetry(
+      copy(
+        `const event = { name: "hub.undeclared.event", at: 1, fields: {} };\nport.event(unit, event);\n`,
+      ),
+    ),
+  ).toBe(1);
 });
 
 test("a job the hub runs that the cadence registry does not declare fails, and a registry that does not read cannot be checked", () => {
