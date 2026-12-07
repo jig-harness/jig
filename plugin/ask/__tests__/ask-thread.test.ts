@@ -433,6 +433,55 @@ describe("jig ask followup", () => {
     expect(answer.holder).toBe("none");
     expect(answer.waitsOn).toBe("none");
   });
+
+  it("waits on a person to release the hold, as the line holds the follow-up", async () => {
+    const w = world();
+    w.api(
+      `repos/${REPO}/pulls/5`,
+      pullDoc(5, {
+        state: "closed",
+        merged: true,
+        merged_at: "2026-11-01T00:00:00Z",
+      }),
+    );
+    w.api(`repos/${REPO}/issues/5/comments`, []);
+    const why =
+      "follow-up held: a person's hold label is still on this merged pull request and stands its follow-up down until a person releases the hold; without it the tick would followup: merged 2026-11-01T00:00:00Z with no follow-up marker";
+    writeLine(
+      {
+        ...LINE,
+        needs: [],
+        queue: [
+          {
+            source: "merged",
+            group: "followup-held",
+            repo: REPO,
+            target: "PR #5",
+            pr: 5,
+            item: null,
+            url: null,
+            title: null,
+            why,
+            stale: false,
+            assignedBy: null,
+            hold: null,
+            launch: null,
+          },
+        ],
+      },
+      "{}",
+      w.state,
+    );
+    const r = await w.ask([`followup@${REPO}#5`, "--json"], w.away);
+    expectSpawnExit(r, 0);
+    const answer = JSON.parse(r.stdout) as AskAnswer;
+    expect(answer.state).toBe("not claimed");
+    expect(answer.waitsOn).toMatchObject({
+      person: "remove the label",
+      needAct: "Authorize",
+      why,
+    });
+  });
 });
 
 const LINE: LineSnapshot = {

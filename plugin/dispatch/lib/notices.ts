@@ -31,6 +31,7 @@ import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-st
 import { formatAddress } from "../../shared/address.ts";
 import { shellQuote } from "../../shared/cli.ts";
 import { decisionOf } from "./line-decision.ts";
+import { isCircuitPark } from "./sources/circuit-parks.ts";
 import type { DrivenPr, Notice, RepoReport, WaitingPark } from "./types.ts";
 
 const TAG = "[jig dispatch: ";
@@ -233,18 +234,25 @@ export function parkNotice(slug: string, pr: DrivenPr): Notice {
   };
 }
 
-function parkConflict(pr: DrivenPr): { key: string; lines: string[] } {
-  const { headSha, baseSha, mergeable, prioritiesPark } = pr.evidence;
+/** What a park's notice says of its pull request's conflict with its base. */
+function parkConflict(
+  pr: DrivenPr,
+  waiting: readonly WaitingPark[],
+): { key: string; lines: string[] } {
+  const { headSha, mergeable, prioritiesPark } = pr.evidence;
   if (prioritiesPark === true)
     return {
       key: `, priorities hold ${headSha ?? "unknown"}`,
       lines: [`It conflicts with its base and is ${pr.why}.`, ""],
     };
   if (mergeable !== "CONFLICTING") return { key: "", lines: [] };
+  const circuit = waiting.find((p) => isCircuitPark(p.key));
   return {
-    key: `, conflicting head ${headSha ?? "unknown"}, base ${baseSha ?? "unknown"}`,
+    key: `, conflicting head ${headSha ?? "unknown"}`,
     lines: [
-      `It also conflicts with its base, which the dispatcher's re-drive did not resolve: ${pr.why}. Merge its base in, or settle the conflict on the pull request if it needs a decision (see the drive's handoff).`,
+      circuit === undefined
+        ? `It also conflicts with its base, which the dispatcher's re-drive did not resolve: ${pr.why}. Merge its base in, or settle the conflict on the pull request if it needs a decision (see the drive's handoff).`
+        : `It also conflicts with its base. Nothing re-drives it while the ${circuit.key} park waits: the drive settles the conflict once a person answers that park, or a person merges its base in.`,
       "",
     ],
   };
@@ -282,7 +290,7 @@ function parkText(slug: string, pr: DrivenPr): Notice {
     pr.evidence.rearm === true
       ? `, refused rearm request ${String(pr.evidence.rearmRequestId ?? "unknown")}`
       : "";
-  const conflict = parkConflict(pr);
+  const conflict = parkConflict(pr, waiting);
   return notice(
     `${slug} PR #${pr.number} parked, ledger generation ${generation(pr)}: ${keys}${disputeKey}${staleKey}${rearmRefusal}${conflict.key}`,
     [
