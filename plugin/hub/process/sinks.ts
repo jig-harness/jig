@@ -12,6 +12,13 @@
  * - **Between them**, the collector gets what was buffered every
  *   `FLUSH_MS`, at most `BATCH` records an export; a buffer past `BUFFER`
  *   drops its oldest records and counts them (`hub_telemetry_dropped`).
+ *   An export that failed has not delivered its batch: a failure a later
+ *   attempt can clear (the transport's retryable classes) puts the batch
+ *   back for the next flush, and one it cannot is counted as dropped. A
+ *   200 whose body reports rejected records or points (OTLP's partial
+ *   success) is a failed export too, and its rejected records are counted
+ *   as dropped, never re-sent: the accepted portion of that answer
+ *   already reached the collector.
  * - **Each result** is kept (`states`), counted (`hub_sink_exports`) and
  *   handed to `onResult`; `health` is degraded while a set sink's last
  *   attempt failed, and `jig doctor hub` fails until one has succeeded.
@@ -26,7 +33,20 @@ import type { SinkName, SinkState } from "../core/health.ts";
 import { METRIC } from "../core/signals.ts";
 import type { UnitContext } from "../core/unit.ts";
 import { withLedgerPath } from "../../shared/outbound/ledger.ts";
-import { type HttpOutcome, sendHttp } from "../../shared/outbound/http.ts";
+import {
+  outboundFailure,
+  type OutboundFailure,
+} from "../../shared/outbound/failure.ts";
+import { swallow } from "../../shared/errors.ts";
+import { ok } from "../../shared/outcome.ts";
+import {
+  answerFailure,
+  type HttpOutcome,
+  type HttpRequest,
+  type HttpResult,
+  readHttp,
+  sendHttp,
+} from "../../shared/outbound/http.ts";
 import {
   reportThrown,
   type TelemetryRecord,
@@ -80,6 +100,64 @@ interface Kept {
   lastCode: string | null;
 }
 
+/** Failure classes a later attempt can clear: a batch that met one goes back for the next flush. */
+const RETRYABLE: ReadonlySet<string> = new Set([
+  "rate-limited",
+  "local-contention",
+  "unreachable",
+  "server-fault",
+]);
+
+/** What `settle` reads of one attempt: whether it succeeded, and its failure. */
+type AttemptOutcome =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly failure: OutboundFailure };
+
+/** What one collector export learned: its failure, if any, and how many of its records and points the collector rejected. */
+interface ExportResult {
+  readonly failure: HttpOutcome | null;
+  readonly rejected: number;
+}
+
+/**
+ * Reads an OTLP answer's body, which `sendHttp` never sees: a 200 can
+ * carry a partial success reporting rejected log records or metric
+ * points ([OTLP](https://opentelemetry.io/docs/specs/otlp/#partial-success)),
+ * which must not advance the sink's last success. `0` for a body that
+ * names no partial success or does not parse.
+ */
+async function rejectedBy(response: Response): Promise<number> {
+  const held = await attemptParse(response);
+  const partial = held?.partialSuccess;
+  if (partial === undefined) return 0;
+  const count = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value) && value > 0
+      ? value
+      : 0;
+  return count(partial.rejectedLogRecords) + count(partial.rejectedDataPoints);
+}
+
+async function attemptParse(response: Response): Promise<{
+  partialSuccess?: {
+    rejectedLogRecords?: unknown;
+    rejectedDataPoints?: unknown;
+  };
+} | null> {
+  try {
+    return (await response.json()) as {
+      partialSuccess?: {
+        rejectedLogRecords?: unknown;
+        rejectedDataPoints?: unknown;
+      };
+    };
+  } catch (error) {
+    // A body that is not JSON names no partial success; a plain 2xx answer
+    // from a collector that reports none is `{}`.
+    swallow(error, "read the OTLP answer's body");
+    return null;
+  }
+}
+
 export function hubSinks(setup: SinkSetup): HubSinks {
   const { settings, ports } = setup;
   const collector = settings.collector;
@@ -118,10 +196,58 @@ export function hubSinks(setup: SinkSetup): HubSinks {
       }),
     );
 
-  const settle = (sink: SinkName, results: readonly HttpOutcome[]) => {
+  /**
+   * Sends one OTLP export and reads its answer's body, so a partial
+   * success — a 200 whose body reports rejected log records or metric
+   * points — is a failure of the export, not a success of it.
+   */
+  const exportOne = async (
+    endpoint: string,
+    operation: string,
+    path: "/v1/logs" | "/v1/metrics",
+    headers: Record<string, string>,
+    body: string,
+  ): Promise<HttpResult<{ rejected: number }>> => {
+    const url = `${endpoint}${path}`;
+    const request: HttpRequest = {
+      system: "otlp",
+      operation,
+      url,
+      destination: "the OTLP collector",
+      timeoutMs: SEND_MS,
+      method: "POST",
+      headers,
+      body,
+      ...(setup.fetchImpl === undefined ? {} : { fetchImpl: setup.fetchImpl }),
+    };
+    return withLedgerPath(setup.ledger, () =>
+      readHttp(request, url, async (response, tookMs) => {
+        const failure = answerFailure(request, response, tookMs);
+        if (failure !== null) {
+          response.body?.cancel().catch(() => undefined);
+          return { ok: false, failure };
+        }
+        return ok({ rejected: await rejectedBy(response) });
+      }),
+    );
+  };
+
+  const settle = (
+    sink: SinkName,
+    results: readonly AttemptOutcome[],
+    rejected = 0,
+  ): HttpOutcome | null => {
     const at = ports.clock.now();
     const found = results.find((result) => !result.ok);
-    const failure = found === undefined || found.ok ? null : found.failure;
+    const failure =
+      found === undefined || found.ok
+        ? rejected > 0
+          ? outboundFailure(
+              "invalid",
+              `the OTLP collector rejected ${rejected} of the export's records and points`,
+            )
+          : null
+        : found.failure;
     const code = failure?.code ?? null;
     kept[sink] = {
       lastAttemptAt: at,
@@ -143,44 +269,75 @@ export function hubSinks(setup: SinkSetup): HubSinks {
         fields: { sink, reason: failure.reason },
       });
     setup.onResult?.();
+    return failure === null ? null : { ok: false, failure };
   };
 
-  const exportBatch = async (records: readonly TelemetryRecord[]) => {
-    if (collector === null) return;
+  const exportBatch = async (
+    records: readonly TelemetryRecord[],
+  ): Promise<ExportResult> => {
+    if (collector === null) return { failure: null, rejected: 0 };
+    const { endpoint } = collector;
     const headers = {
       "content-type": "application/json",
       ...collector.headers,
     };
     const logs = records.some((record) => record.kind !== "metric");
     const metrics = records.some((record) => record.kind === "metric");
-    const results: HttpOutcome[] = [];
+    const results: AttemptOutcome[] = [];
+    let rejected = 0;
+    const keep = (sent: HttpResult<{ rejected: number }>) => {
+      rejected += sent.ok ? sent.value.rejected : 0;
+      results.push(sent.ok ? { ok: true } : sent);
+    };
     if (logs)
-      results.push(
-        await send(
-          "collector",
+      keep(
+        await exportOne(
+          endpoint,
           "export logs",
-          `${collector.endpoint}/v1/logs`,
-          {
-            method: "POST",
-            headers,
-            body: JSON.stringify(otlpLogs(records, setup.version)),
-          },
+          "/v1/logs",
+          headers,
+          JSON.stringify(otlpLogs(records, setup.version)),
         ),
       );
     if (metrics)
-      results.push(
-        await send(
-          "collector",
+      keep(
+        await exportOne(
+          endpoint,
           "export metrics",
-          `${collector.endpoint}/v1/metrics`,
-          {
-            method: "POST",
-            headers,
-            body: JSON.stringify(otlpMetrics(records, setup.version)),
-          },
+          "/v1/metrics",
+          headers,
+          JSON.stringify(otlpMetrics(records, setup.version)),
         ),
       );
-    settle("collector", results);
+    // A partial rejection is a failure of the export even over a 2xx, and
+    // its rejected records are dropped, never re-sent: the accepted
+    // portion of that answer already reached the collector.
+    return { failure: settle("collector", results, rejected), rejected };
+  };
+
+  /**
+   * An export that failed has not delivered its batch: what a later
+   * attempt can clear goes back for the next flush, the buffer still
+   * bounding it, and what it cannot is counted as dropped, never lost
+   * silently. Records the collector rejected are counted as dropped, not
+   * re-sent: the accepted portion of that answer already reached it.
+   */
+  const undelivered = (
+    batch: readonly TelemetryRecord[],
+    sent: ExportResult,
+  ) => {
+    if (batch.length === 0 || sent.failure === null) return;
+    const code = sent.failure.ok ? null : sent.failure.failure.code;
+    if (code !== null && RETRYABLE.has(code)) {
+      buffer.unshift(...batch);
+      if (buffer.length > BUFFER) {
+        const over = buffer.length - BUFFER;
+        buffer.splice(0, over);
+        dropped += over;
+      }
+      return;
+    }
+    dropped += sent.rejected > 0 ? sent.rejected : batch.length;
   };
 
   const drain = async (test: boolean) => {
@@ -196,7 +353,7 @@ export function hubSinks(setup: SinkSetup): HubSinks {
     }
     const batch = buffer.splice(0, BATCH);
     if (batch.length === 0 && !test) return;
-    await exportBatch(
+    const sent = await exportBatch(
       batch.length > 0
         ? batch
         : [
@@ -209,6 +366,7 @@ export function hubSinks(setup: SinkSetup): HubSinks {
             },
           ],
     );
+    undelivered(batch, sent);
   };
 
   /**

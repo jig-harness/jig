@@ -52,6 +52,28 @@ export interface JobClass {
   readonly consecutiveFailures: number;
 }
 
+/**
+ * The class of a job with no result yet: running while its first run is
+ * still expected, else stale. An empty history counts from the hub's own
+ * start, so a job whose first run is not yet due is not stale at startup;
+ * only a run in progress under its own maximum keeps a history running,
+ * as M11's classifier requires — runs that all hung or were cancelled
+ * read stale, never running on the hub's age alone.
+ */
+function noResultClass(
+  runs: readonly JobRunRecord[],
+  inProgress: boolean,
+  now: number,
+  since: number,
+  due: number,
+): "running" | "stale" {
+  const firstAt =
+    runs.length === 0 ? since : Math.min(...runs.map((run) => run.startedAt));
+  return now - firstAt <= due && (runs.length === 0 || inProgress)
+    ? "running"
+    : "stale";
+}
+
 /** Puts one job in its class from its runs, the time now and when the hub started. */
 export function classifyJob(
   job: DeclaredJob,
@@ -75,7 +97,7 @@ export function classifyJob(
   if (last === undefined)
     return {
       id: job.id,
-      class: now - since <= due ? "running" : "stale",
+      class: noResultClass(runs, inProgress, now, since, due),
       lastResultAt: null,
       lastResult: null,
       code: null,

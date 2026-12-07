@@ -57,6 +57,19 @@ test("an event the source emits that the schema does not declare fails", () => {
   ).toBe(1);
 });
 
+test("a webhook outcome the schema does not declare fails", () => {
+  const dir = copy();
+  const path = registry(dir, "event-schema.yaml");
+  writeFileSync(
+    path,
+    readFileSync(path, "utf8").replace(
+      "  - type: hub.webhook.ping\n    required: [source, outcome]\n",
+      "",
+    ),
+  );
+  expect(checkHubTelemetry(dir)).toBe(1);
+});
+
 test("a job the hub runs that the cadence registry does not declare fails, and a registry that does not read cannot be checked", () => {
   const dir = copy();
   const path = registry(dir, "scheduled-jobs.yaml");

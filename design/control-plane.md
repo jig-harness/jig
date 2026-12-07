@@ -1063,10 +1063,12 @@ monitor sets it, and a setting that names one is checked to be wired.
     cursors expired, and the polls subscribers did not make, which each
     host counts and reports;
   - change-to-host latency: from the change-log bump a delivery's apply or
-    a read made to the first answer to a host that names it. A host's
-    cursor names each bump once, so each answer that names bumps records
-    one sample, the age of the oldest bump it names; the apply lag before
-    the bump is its own signal;
+    a read made to an answer to a host that names it. A host's cursor
+    names each bump once, but an answer can name a bump an earlier answer
+    already named (a replayed cursor, a second subscription on the same
+    host), so each answer that names bumps records one sample, the age of
+    the oldest bump it names, replay included; the apply lag before the
+    bump is its own signal;
   - quota spent per credential, per repository and per named operation,
     from the cost ledger of [outbound calls](outbound-calls.md), kept
     through the storage port;

@@ -672,7 +672,7 @@ Three places serve it:
 | Webhook acknowledgement, 99th percentile over 10 minutes | over 2 seconds | over 8 seconds |
 | Host-protocol latency, `changes` left out, 95th percentile over 10 minutes | over 500 milliseconds | over 2 seconds |
 | Change-feed wake latency, the hold left out, 95th percentile over 10 minutes | over 500 milliseconds | over 2 seconds |
-| Change-to-host latency, a bump to the first answer naming it, 95th percentile over 1 hour | over 2 minutes | over 10 minutes |
+| Change-to-host latency, the oldest bump an answer names, replay included, 95th percentile over 1 hour | over 2 minutes | over 10 minutes |
 | Share of `read` targets answered by a read-through, over 1 hour | over 20% | over 50% |
 | Drift, the share of a sweep's targets found changed, over 1 hour | over 2% | over 10% |
 | A budget window's remaining share | under 20% | under 5% |
@@ -680,7 +680,10 @@ Three places serve it:
 | The sweep (hourly) or the re-validation (every 10 minutes) | late by half its cadence | late by a whole cadence |
 
 A row with nothing in its window to judge is green, and the spend row is
-judged only for a repository the baseline names.
+judged only for a repository the baseline names. The spend row's window
+is the cost ledger's whole hours covering the trailing day — the ledger
+keeps one row per hour — so the count includes the part of the hour
+before the day began and never undercounts.
 
 ### Logs
 
@@ -757,6 +760,14 @@ observability:
 - Each request is bounded (10 seconds), recorded in the hub's outbound
   cost ledger under a hash of its address, and held after a refusal like
   any other outbound call.
+
+What the collector holds afterwards is the operator's to manage: its
+labels and records name hosts and repositories, and the hub keeps no copy
+of what it exported. An operator who must limit that evidence classifies
+it, minimizes or pseudonymizes those identifiers where the collector
+allows, configures the collector's retention or expiry, and verifies the
+deletion at the destination — the hub's own fourteen-day log retention
+says nothing of the collector's.
 
 A sink that is set is a claim that the hub's signals arrive there, so
 `health` is degraded while its last attempt failed, and `jig doctor hub`

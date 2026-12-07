@@ -110,6 +110,9 @@ function defectRecord(unit: string, at: number): TelemetryRecord {
  * Reports what a piece of the adapter threw, outside any unit: a defect
  * through `port`, with its stack, counted under `hub_defects` by its
  * `boundary`. A port that throws in turn has nowhere further to report.
+ * A thrown value that cannot be converted to text (a null-prototype
+ * object, a throwing `toString`) is named by a constant, as the core's
+ * `runUnit` names it: this must not throw reporting a throw.
  */
 export function reportThrown(
   port: ObservabilityPort,
@@ -123,13 +126,17 @@ export function reportThrown(
     signal: new AbortController().signal,
     deadlineAt: Number.MAX_SAFE_INTEGER,
   };
+  const message = (() => {
+    try {
+      return thrown instanceof Error ? thrown.message : String(thrown);
+    } catch {
+      return "a value that cannot be converted to text";
+    }
+  })();
   const defect =
     thrown instanceof Defect
       ? thrown
-      : new Defect(
-          `${unit} threw: ${thrown instanceof Error ? thrown.message : String(thrown)}`,
-          { cause: thrown },
-        );
+      : new Defect(`${unit} threw: ${message}`, { cause: thrown });
   try {
     port.defect(context, defect);
     port.metric(context, {

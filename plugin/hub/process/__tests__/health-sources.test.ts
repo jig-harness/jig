@@ -100,3 +100,41 @@ test("a walk whose progress does not parse is a failure with its reason, keeping
   ]);
   expect(read.sources.walks).toEqual(kept.walks);
 });
+
+test("a walk whose progress parses but names no due time is a failure, keeping its last reading", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hub-sources-"));
+  const opened = openHubSqlite(join(dir, "hub.sqlite"));
+  if (!opened.ok) throw new Error(opened.failure.reason);
+  const sqlite = opened.value;
+  cleanups.push(() => {
+    sqlite.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  sqlite.db.run(
+    sql`insert into job_leases (partition, job, holder, lease_until, progress, started_at, finished_at, updated_at)
+      values (${DIRECTORY_PARTITION}, 'world:sweep', null, null, '{"phase":"idle"}', ${NOW}, null, ${NOW})`,
+  );
+  const kept = {
+    ...NO_SOURCES,
+    walks: [{ job: "world:sweep", cadenceMs: 3_600_000, dueAt: NOW - 1 }],
+  };
+  const read = readHealthSources(
+    {
+      sqlite,
+      ledger: join(dir, "outbound.sqlite"),
+      baseline: {},
+      walks: [{ job: "world:sweep", cadenceMs: 3_600_000 }],
+    },
+    kept,
+    NOW,
+  );
+  expect(read.failures).toEqual([
+    {
+      part: "walks",
+      reason: expect.stringContaining(
+        "the progress of world:sweep names no due time",
+      ),
+    },
+  ]);
+  expect(read.sources.walks).toEqual(kept.walks);
+});

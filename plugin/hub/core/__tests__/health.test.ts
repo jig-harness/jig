@@ -369,6 +369,18 @@ describe("job classes agree with M11's heartbeat classifier", () => {
       "stale",
     );
   });
+  test("a job whose only run hung past its maximum is stale, never running", () => {
+    // The run started long before `maxRunMs` and never finished: the hub's
+    // own age must not read it as running.
+    expect(
+      classifyJob(
+        job,
+        [{ startedAt: NOW - 60 * MINUTE }],
+        NOW,
+        NOW - 90 * MINUTE,
+      ).class,
+    ).toBe("stale");
+  });
   test("a job running after failures counts as degraded in the hub's class", () => {
     const runs = [
       {

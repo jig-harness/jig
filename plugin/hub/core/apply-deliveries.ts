@@ -407,6 +407,9 @@ function observeApplied(
 /**
  * Deliveries per target one page's writes reached: several deliveries for
  * one target coalesce into its one copy and, when it is marked, one read.
+ * A delivery that reaches several targets counts once per target it
+ * reached, so a page whose deliveries each reach two targets reports one
+ * delivery per target, not half of one.
  */
 function observeCoalesced(
   ports: HubPorts,
@@ -416,7 +419,7 @@ function observeCoalesced(
   for (const source of new Set(applied.map((one) => one.source))) {
     const mine = applied.filter((one) => one.source === source);
     const targets = new Set(mine.flatMap((one) => one.targets));
-    const reaching = mine.filter((one) => one.targets.length > 0).length;
+    const reaching = mine.reduce((total, one) => total + one.targets.length, 0);
     if (targets.size === 0) continue;
     ports.observability.metric(context, {
       name: METRIC.webhookCoalesced,
@@ -467,9 +470,10 @@ async function applyOne(
     applied: world === partition ? applied : [],
   });
   if (!saved.ok) return saved;
-  observeApplied(ports, context, delivery);
   const targets = writes.value.map((write) => `${world}/${write.target}`);
   if (world === partition) {
+    // The same transaction acknowledged the delivery, so its lag is final.
+    observeApplied(ports, context, delivery);
     observeHeldBodyBytes(
       ports,
       context,
@@ -479,6 +483,9 @@ async function applyOne(
     );
     return ok(targets);
   }
+  // The original row is still pending here: its apply lag is sampled only
+  // once the transaction that acknowledges it has succeeded, so a delivery
+  // the retry picks up again is not counted as applied twice.
   const acknowledged = await ports.storage.run(context, partition, writeWorld, {
     writes: [],
     now,
@@ -486,6 +493,7 @@ async function applyOne(
     applied,
   });
   if (!acknowledged.ok) return acknowledged;
+  observeApplied(ports, context, delivery);
   observeHeldBodyBytes(
     ports,
     context,
@@ -510,7 +518,12 @@ async function applyPage(
     const applied: { source: string; targets: readonly string[] }[] = [];
     for (const delivery of pending.value) {
       const result = await applyOne(ports, context, partition, delivery);
-      if (!result.ok) return result;
+      if (!result.ok) {
+        // Deliveries whose transactions committed before this failure are
+        // still counted: the page's sample covers its committed portion.
+        observeCoalesced(ports, context, applied);
+        return result;
+      }
       applied.push({ source: delivery.source, targets: result.value });
     }
     observeCoalesced(ports, context, applied);

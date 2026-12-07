@@ -122,16 +122,31 @@ export interface WebhookIntake {
   readonly bodyBudget?: number;
 }
 
+/** Every outcome a delivery's counted event name is built from at runtime. */
+const OUTCOMES = [
+  "admitted",
+  "duplicate-id",
+  "replayed-body",
+  "admitted-reread",
+  "ping",
+  "filtered",
+  "owner-not-served",
+  "departure",
+  "refused",
+  "rate-limited",
+] as const;
+
+/**
+ * The closed set of webhook outcome events, `hub.webhook.<outcome>` for
+ * each: the names `count` builds at runtime, so the telemetry gate
+ * (scripts/check-hub-telemetry.ts) can check every one against the schema.
+ */
+export const WEBHOOK_OUTCOME_EVENTS: readonly string[] = OUTCOMES.map(
+  (outcome) => `hub.webhook.${outcome}`,
+);
+
 /** What became of a delivery, as the answer and the telemetry name it. */
-type Outcomes =
-  | Admission
-  | "admitted-reread"
-  | "ping"
-  | "filtered"
-  | "owner-not-served"
-  | "departure"
-  | "refused"
-  | "rate-limited";
+type Outcomes = (typeof OUTCOMES)[number];
 
 function acknowledged(
   status: number,
@@ -294,6 +309,7 @@ async function verify(
   source: WebhookSource,
   context: UnitContext,
   request: HubRequest,
+  onVerified?: () => void,
 ): Promise<{ verified: Verified } | Refusal> {
   const refuse = (status: number, code: string, reason: string) => ({
     answer: refused(ports, context, source, status, code, reason),
@@ -307,6 +323,11 @@ async function verify(
     refuse,
   );
   if (unsigned !== null) return unsigned;
+  // The signature verified: the source is delivering. Everything a later
+  // refusal says (the rate slot, the parse, the delivery id) is about this
+  // delivery, not about the source being live, so the verified count a
+  // source's feed age reads is emitted here, before those checks.
+  onVerified?.();
   const slot = await ports.storage.run(
     context,
     DIRECTORY_PARTITION,
@@ -559,8 +580,9 @@ function intakeHandler(
     });
   return async (context, request) => {
     tally(context, METRIC.webhookReceived);
-    const checked = await verify(ports, intake, source, context, request);
-    if (!("answer" in checked)) tally(context, METRIC.webhookVerified);
+    const checked = await verify(ports, intake, source, context, request, () =>
+      tally(context, METRIC.webhookVerified),
+    );
     const answer =
       "answer" in checked
         ? checked.answer

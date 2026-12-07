@@ -19,16 +19,57 @@ export interface HealthRecord {
   readonly report: HealthReport;
 }
 
+/** An array whose every entry is an object: `null` and scalars fail doctor's reads. */
+const objectRows = (list: unknown): boolean =>
+  Array.isArray(list) &&
+  list.every((row) => typeof row === "object" && row !== null);
+
+/** The change-feed summary doctor reads: a held-calls mapping and two counts. */
+function isChangeSummary(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const { held, wakeups, cursorsExpired } = value as {
+    held?: unknown;
+    wakeups?: unknown;
+    cursorsExpired?: unknown;
+  };
+  return (
+    typeof held === "object" &&
+    held !== null &&
+    typeof wakeups === "number" &&
+    typeof cursorsExpired === "number"
+  );
+}
+
+/** A health report a reader can consume: a positive finite `at`, a string overall class, object rows and the change summary. */
+function isReportShape(report: unknown): boolean {
+  if (typeof report !== "object" || report === null) return false;
+  const held = report as {
+    at?: unknown;
+    class?: unknown;
+    jobs?: unknown;
+    thresholds?: unknown;
+    sinks?: unknown;
+    changes?: unknown;
+  };
+  const scalar =
+    typeof held.at === "number" &&
+    Number.isFinite(held.at) &&
+    held.at > 0 &&
+    typeof held.class === "string";
+  return (
+    scalar &&
+    objectRows(held.jobs) &&
+    objectRows(held.thresholds) &&
+    objectRows(held.sinks) &&
+    isChangeSummary(held.changes)
+  );
+}
+
 function isHealthRecord(value: unknown): value is HealthRecord {
   if (typeof value !== "object" || value === null) return false;
-  const report = (value as { report?: unknown }).report;
+  const { pid, report } = value as { pid?: unknown; report?: unknown };
   return (
-    typeof report === "object" &&
-    report !== null &&
-    typeof (report as { at?: unknown }).at === "number" &&
-    Array.isArray((report as { jobs?: unknown }).jobs) &&
-    Array.isArray((report as { thresholds?: unknown }).thresholds) &&
-    Array.isArray((report as { sinks?: unknown }).sinks)
+    typeof pid === "number" && Number.isFinite(pid) && isReportShape(report)
   );
 }
 

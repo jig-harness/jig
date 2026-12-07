@@ -71,8 +71,9 @@ function walkDue(progress: unknown, cadenceMs: number): number | null {
 
 /**
  * When each walk is due, from its job's stored progress. A progress that
- * does not parse keeps the walk's last reading, `kept`, and is named in
- * `failures`, so the lateness row is never judged on nothing in silence.
+ * does not parse, or parses without a usable phase timestamp, keeps the
+ * walk's last reading, `kept`, and is named in `failures`, so the
+ * lateness row is never judged on nothing in silence.
  */
 function readWalks(
   sqlite: HubSqlite,
@@ -91,12 +92,21 @@ function readWalks(
       `the progress of ${job} does not parse`,
       (): unknown => JSON.parse(row.progress as string),
     );
-    if (progress.ok)
-      return { job, cadenceMs, dueAt: walkDue(progress.value, cadenceMs) };
-    failures.push({ part: "walks", reason: progress.failure.reason });
-    return (
-      kept.find((walk) => walk.job === job) ?? { job, cadenceMs, dueAt: null }
-    );
+    const lastRead = () =>
+      kept.find((walk) => walk.job === job) ?? { job, cadenceMs, dueAt: null };
+    if (!progress.ok) {
+      failures.push({ part: "walks", reason: progress.failure.reason });
+      return lastRead();
+    }
+    const dueAt = walkDue(progress.value, cadenceMs);
+    if (dueAt === null) {
+      failures.push({
+        part: "walks",
+        reason: `the progress of ${job} names no due time`,
+      });
+      return lastRead();
+    }
+    return { job, cadenceMs, dueAt };
   });
 }
 

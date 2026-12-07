@@ -306,7 +306,7 @@ interface ReadTrace {
 /** A read's arguments after its trace. */
 type TraceRest<T> = T extends [ReadTrace, ...infer Rest] ? Rest : never;
 
-/** Counts one target of a host's `read` by how it was served: from the copy, through, or a stale copy. */
+/** Counts one target of a host's `read` by how it was served: from the copy, through, or neither. */
 function countServed(
   ports: ReadPorts,
   context: UnitContext,
@@ -314,9 +314,15 @@ function countServed(
   answer: Outcome<ReadResult>,
   trace: ReadTrace,
 ): void {
+  // Classified from the outcome, not from what the call attempted: a
+  // failed refresh answers from a retained copy or none, and an answer
+  // that holds no copy served none, so neither reads as through or from
+  // the copy.
   const served: ReadServed = trace.through
     ? "through"
-    : answer.ok && answer.value.failure === undefined
+    : answer.ok &&
+        answer.value.failure === undefined &&
+        answer.value.copy !== null
       ? "copy"
       : "stale";
   ports.observability.metric(context, {
@@ -471,10 +477,12 @@ export function hostWorldReader(
           ...refreshFailed({ code: "rate-limited" }),
           cause: "read-through-budget",
         });
-      trace.through = true;
+      // The read went through only when the upstream answered: a failed
+      // refresh that returns a retained copy must not count as through.
       if (target.inventory && target.queue !== undefined) {
         const inventory = await readQueue(ports, reader, unit, target.queue);
         if (!inventory.ok) return inventory;
+        trace.through = true;
         return currentCopy(unit, inventory.value);
       }
       const answer = await reader.read(unit, {
@@ -493,6 +501,7 @@ export function hostWorldReader(
         ...(latest === undefined ? {} : { held: latest }),
       });
       if (!answer.ok) return currentCopy(unit, refreshFailed(answer.failure));
+      trace.through = true;
       const saved = await persistWorldRead(
         ports,
         unit,

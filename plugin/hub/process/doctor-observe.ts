@@ -95,10 +95,17 @@ function sinkCheck(
   sink: SinkName,
   set: boolean,
   report: HealthReport | null,
+  running: boolean,
 ): DoctorCheck {
   const id = `hub:${sink}`;
   const { what, setting, act } = SINK_WORDS[sink];
   if (!set) return check(id, "skip", `no ${setting} is set`);
+  // The record's sink results name the settings the hub ran with, so when
+  // it is not running they may not be these settings: a sink replaced since
+  // the last run has not been sent to yet.
+  const stale = running
+    ? ""
+    : " (from the hub's last run; start the hub to send to the settings as they are now)";
   const state = report?.sinks.find((one) => one.sink === sink && one.set);
   if (state?.lastAttemptAt == null)
     return check(
@@ -112,12 +119,12 @@ function sinkCheck(
     ? check(
         id,
         "pass",
-        `${what} took the hub's last ${act} at ${isoFromMs(state.lastAttemptAt)}`,
+        `${what} took the hub's last ${act} at ${isoFromMs(state.lastAttemptAt)}${stale}`,
       )
     : check(
         id,
         "fail",
-        `the last ${act} to ${what} failed (${state.lastCode}) at ${isoFromMs(state.lastAttemptAt)}${never}`,
+        `the last ${act} to ${what} failed (${state.lastCode}) at ${isoFromMs(state.lastAttemptAt)}${never}${stale}`,
         `check ${setting} in the settings file and that ${what} is reachable from the hub`,
       );
 }
@@ -220,8 +227,8 @@ export function observeDoctorChecks(
     settings.webhookSources.linear !== null;
   return [
     healthCheck(report, running, now),
-    sinkCheck("collector", observability.collector !== null, report),
-    sinkCheck("monitor", observability.monitor !== null, report),
+    sinkCheck("collector", observability.collector !== null, report, running),
+    sinkCheck("monitor", observability.monitor !== null, report, running),
     progressCheck(
       "hub:sweep",
       "the reconciliation sweep",

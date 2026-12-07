@@ -8,10 +8,11 @@
  * runs wrote.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main as checkEvents } from "../../../modules/M11-process-observability/reference/event-schema-lint/check-events.ts";
+import { readYaml } from "../../../lib/workflows.ts";
 import { currentMs } from "../../shared/time.ts";
 import type { TelemetryRecord } from "../process/observability.ts";
 import { hubSinks } from "../process/sinks.ts";
@@ -31,11 +32,20 @@ const TELEMETRY = join(import.meta.dir, "..", "telemetry");
 const TOKEN = `ghp_${"Q7rT9xLm2Vb4Nc8Zp1Kd6Wf3Hs5Jy0Ae"}`;
 const COMMENT = "please do not export this comment text";
 
-/** The metric ids the registry declares. */
-export function declaredMetrics(text: string): string[] {
-  return [...text.matchAll(/^\s*-\s*id:\s*([^\s#]+)/gm)].flatMap((match) =>
-    match[1] === undefined ? [] : [match[1]],
-  );
+/**
+ * The metric ids the registry declares, read as the YAML parser reads the
+ * file: a quoted `id` or one under a bare list marker is an id here too,
+ * so a declaration in any accepted form is held to the coverage.
+ */
+export function declaredMetrics(path: string): string[] {
+  const file = readYaml(path);
+  if ("error" in file) throw new Error(file.error);
+  const metrics = (file.doc as { metrics?: unknown }).metrics;
+  if (!Array.isArray(metrics)) return [];
+  return metrics.flatMap((one) => {
+    const id = (one as { id?: unknown }).id;
+    return typeof id === "string" ? [id] : [];
+  });
 }
 
 /** The declared metrics no run emitted. */
@@ -75,9 +85,7 @@ beforeAll(async () => {
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 test("every metric the registry declares is emitted by some run", () => {
-  const declared = declaredMetrics(
-    readFileSync(join(TELEMETRY, "metrics-registry.yaml"), "utf8"),
-  );
+  const declared = declaredMetrics(join(TELEMETRY, "metrics-registry.yaml"));
   expect(declared.length).toBeGreaterThan(0);
   expect(unemitted(declared, rec.metrics)).toEqual([]);
   // What the runs emitted is declared too, so the registry is the whole set.
@@ -87,12 +95,25 @@ test("every metric the registry declares is emitted by some run", () => {
 });
 
 test("a metric declared but never emitted fails the coverage", () => {
-  const declared = declaredMetrics(
-    readFileSync(join(TELEMETRY, "metrics-registry.yaml"), "utf8"),
-  );
+  const declared = declaredMetrics(join(TELEMETRY, "metrics-registry.yaml"));
   expect(unemitted([...declared, "hub_never_emitted"], rec.metrics)).toEqual([
     "hub_never_emitted",
   ]);
+});
+
+test("a declaration in any form the YAML parser accepts is held to the coverage", () => {
+  const fixture = join(scratch, "quoted-registry.yaml");
+  writeFileSync(
+    fixture,
+    [
+      "metrics:",
+      '  - "id": hub_quoted_id',
+      "    description: a quoted key and value",
+      "    source: plugin/hub/core/webhooks.ts",
+      "    owner: hub",
+    ].join("\n"),
+  );
+  expect(declaredMetrics(fixture)).toEqual(["hub_quoted_id"]);
 });
 
 test("the events the runs emitted pass M11's event-schema lint", () => {

@@ -5,7 +5,8 @@
 //      declared metric names the source that wires it;
 //   2. the event schema reads as M11's event-schema lint reads one, and
 //      every event name the hub's source emits (`name: "hub.…"` outside its
-//      tests) is declared in it;
+//      tests, plus the closed set the webhook outcomes build at runtime,
+//      `WEBHOOK_OUTCOME_EVENTS`) is declared in it;
 //   3. the cadence registry reads as M11's heartbeat classifier reads one,
 //      and declares exactly the jobs the hub runs (JOB_NAMES).
 //
@@ -26,6 +27,7 @@ import {
 } from "../modules/M11-process-observability/reference/heartbeat/classify-heartbeat.ts";
 import { main as checkMetrics } from "../modules/M11-process-observability/reference/no-dark-instruments/check-metrics-wired.ts";
 import { JOB_NAMES } from "../plugin/hub/process/jobs.ts";
+import { WEBHOOK_OUTCOME_EVENTS } from "../plugin/hub/core/webhooks.ts";
 
 const TELEMETRY = "plugin/hub/telemetry";
 const HUB = "plugin/hub";
@@ -72,9 +74,15 @@ function eventsCheck(root: string): number {
   }
   if (parsed !== 0) return parsed;
   const declared = declaredEvents(readFileSync(schema, "utf8"));
-  const missing = [...emittedEventNames(root)].filter(
-    ([name]) => !declared.has(name),
-  );
+  // The webhook outcomes build their event names at runtime
+  // (`hub.webhook.${outcome}`), so no source scan can see them: their
+  // closed set is checked against the schema by name.
+  const missing = [
+    ...emittedEventNames(root),
+    ...WEBHOOK_OUTCOME_EVENTS.map(
+      (name) => [name, `${HUB}/core/webhooks.ts`] as const,
+    ),
+  ].filter(([name]) => !declared.has(name));
   for (const [name, file] of missing)
     console.log(
       `${file}: emits ${name}, which ${TELEMETRY}/event-schema.yaml does not declare`,
