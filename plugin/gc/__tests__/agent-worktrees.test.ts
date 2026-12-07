@@ -791,12 +791,12 @@ process.exit(content === "generated" ? 0 : 1);
     });
   }, 60_000);
 
-  test("an empty HEAD reflog leaves the tree's times as the idle evidence", () => {
+  test("an empty HEAD reflog retains its observed write time as idle evidence", () => {
     const f = setup();
     idle(f);
     f.command(["git", "reflog", "expire", "--expire=all", "HEAD"], f.tree);
     expect(line(gc(f, []))).toMatchObject({
-      outcome: "would-collect",
+      outcome: "refused",
       reason: expect.stringContaining("HEAD reflog has no entries"),
     });
   }, 60_000);

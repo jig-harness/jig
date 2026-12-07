@@ -183,7 +183,7 @@ export function classifyWorktree(
   return facts.emptyHeadReflog
     ? {
         ...proof,
-        reason: `${proof.reason}; HEAD reflog has no entries, so idleness uses the worktree’s own times`,
+        reason: `${proof.reason}; HEAD reflog has no entries, so its observed write time and the worktree’s own times guard idleness`,
       }
     : proof;
 }

@@ -497,7 +497,9 @@ export async function holderOf(
  * branch's log. The reflog's file timestamp is the observed write time: its
  * entry's committer timestamp may be deliberately backdated.
  */
-function headReflogTime(admin: string): Outcome<number | null> {
+type HeadReflogTime = { mtimeMs: number; empty: boolean } | null;
+
+function headReflogTime(admin: string): Outcome<HeadReflogTime> {
   const reading = attempt("unreadable", "Cannot read the HEAD reflog", () => {
     const path = join(admin, "logs", "HEAD");
     let descriptor: number;
@@ -513,10 +515,11 @@ function headReflogTime(admin: string): Outcome<number | null> {
     try {
       const reflog = readReflogTail(descriptor, path);
       if (!reflog.ok) return reflog;
-      if (reflog.value.entry === null) return ok(null);
+      if (reflog.value.entry === null)
+        return ok({ mtimeMs: reflog.value.mtimeMs, empty: true });
       const parsed = parseReflogTimestamp(reflog.value.entry);
       if (!parsed.ok) return parsed;
-      return ok(reflog.value.mtimeMs);
+      return ok({ mtimeMs: reflog.value.mtimeMs, empty: false });
     } finally {
       closeSync(descriptor);
     }
@@ -638,8 +641,8 @@ export function worktreeActivity(
   const headTime = headReflogTime(admin);
   if (!headTime.ok) return headTime;
   return ok({
-    idleMs: currentMs() - Math.max(newest, headTime.value ?? 0),
-    emptyHeadReflog: headTime.value === null,
+    idleMs: currentMs() - Math.max(newest, headTime.value?.mtimeMs ?? 0),
+    emptyHeadReflog: headTime.value?.empty ?? true,
   });
 }
 /** Confirm an empty loose log represents the actual ref store before using tree-only times. */
@@ -659,9 +662,9 @@ export async function verifiedWorktreeActivity(
   // The ref-store query ran Git. Read HEAD again in case a log appeared.
   const headTime = headReflogTime(admin);
   if (!headTime.ok) return headTime;
-  if (headTime.value === null) return idle;
+  if (headTime.value === null || headTime.value.empty) return idle;
   return ok({
-    idleMs: Math.min(idle.value.idleMs, currentMs() - headTime.value),
+    idleMs: Math.min(idle.value.idleMs, currentMs() - headTime.value.mtimeMs),
     emptyHeadReflog: false,
   });
 }
