@@ -1,10 +1,11 @@
+import { claimFromRefusal } from "../../../skills/do-item/scripts/lib/claim.ts";
 import { ready, closed } from "./served-pull.ts";
 /** Queue facts expanded into the next nodes a served or factory walk visits. */
 import type { PoolIssue } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
 import { sharedView, type ServedView } from "./served-reads.ts";
 import type { Tracker } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
 import type { PickupReads } from "../pickup-reads.ts";
-import type { ServedOptions } from "./served.ts";
+import type { ServedOptions, ServedPolicy } from "./served.ts";
 import type { pullBlockers } from "./served-pull.ts";
 
 /** A served item in progress, as the claim dispatch monitors. */
@@ -71,6 +72,23 @@ export function personView(
   return sharedView(options.views, tracker, identity, options, cache);
 }
 
+/** Use the claim's canonical state mapping, including per-type tracker states. */
+export function servedStartRefusal(
+  issue: PoolIssue,
+  tracker: Pick<Tracker, "stateName">,
+  policy: ServedPolicy,
+): string | null {
+  return (
+    claimFromRefusal(
+      tracker,
+      issue.identifier,
+      issue.state.name,
+      policy.claimFrom ?? null,
+      issue.nativeType ?? null,
+    )?.reason ?? null
+  );
+}
+
 /** Direct factory roots retain the states the bounded assignment read admitted. */
 export function readyForWalk(
   issue: PoolIssue,
@@ -78,6 +96,7 @@ export function readyForWalk(
   options: ServedOptions,
 ): boolean {
   const blocked = tracker.stateName("blocked", issue.nativeType ?? null);
+  if (servedStartRefusal(issue, tracker, options) !== null) return false;
   if (ready(issue, blocked)) return true;
   if (closed(issue) || isBlocked(issue, blocked)) return false;
   return options.factory?.eligible?.has(issue.identifier) === true;

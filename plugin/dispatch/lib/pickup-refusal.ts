@@ -117,3 +117,22 @@ export function waitsOf(row: {
   if (until !== null) return { waitsUntil: until, waitsFor: wait };
   return wait.condition === undefined ? {} : { waitsFor: wait };
 }
+
+/**
+ * Recover the state from the claim's refusal text, including old results
+ * whose closing report quotes it without recording an issue timestamp.
+ */
+export function refusedStartState(reason: string, key: string): string | null {
+  const opening = `${key} is in `;
+  const start = reason.indexOf(opening);
+  if (start < 0) return null;
+  const from = start + opening.length;
+  const end = reason.indexOf(
+    "; do_item.claim_from lets work start only from ",
+    from,
+  );
+  if (end < 0) return null;
+  return reason
+    .slice(from, end)
+    .replace(/(?: \([a-z_, ]+\)|, which maps to no canonical state)$/, "");
+}

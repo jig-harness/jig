@@ -1,13 +1,16 @@
 /**
  * The claim's start states beside the dispatcher's: `do_item.claim_from`
  * limits every claim, `dispatch.states` the items the dispatcher picks up,
- * and `dispatch.pool.states` the states of its ready pool.
+ * and `dispatch.pool.states` the states of its ready pool. A served queue
+ * considers the tracker's not-started states before applying the claim rule.
  * Each is a repository's own choice, so a difference is not an error; but a
  * dispatched pickup in a state the claim refuses is launched only to be
  * refused, and a claim that allows a state the dispatcher never picks up
  * from is easy to miss, so a difference is reported.
  */
-import type { Finding } from "./schema.ts";
+import { DEFAULT_DISPATCH_STATES } from "../../../../dispatch/lib/section.ts";
+import { SERVED_OPEN_STATES } from "../../../../dispatch/lib/sources/served-reads.ts";
+import { at, type Finding } from "./schema.ts";
 
 type Config = Record<string, unknown>;
 
@@ -31,10 +34,13 @@ function listAt(
     : null;
 }
 
-/** A warning when both lists are set and name different states. */
+/** A warning when the claim and the effective dispatch states differ. */
 export function claimFromFindings(config: Config): Finding[] {
   const claimFrom = listAt(config, "do_item", "claim_from");
-  const dispatch = listAt(config, "dispatch", "states");
+  const dispatch =
+    at(config, "dispatch.states") == null
+      ? DEFAULT_DISPATCH_STATES
+      : listAt(config, "dispatch", "states");
   if (claimFrom === null || dispatch === null) return [];
   const refused = dispatch.filter((s) => !claimFrom.includes(s));
   const unused = claimFrom.filter((s) => !dispatch.includes(s));
@@ -56,6 +62,23 @@ export function claimFromFindings(config: Config): Finding[] {
       id: "rule:do_item.claim_from",
       severity: "warning",
       message: `do_item.claim_from and dispatch.states differ: ${parts.join("; ")}`,
+    },
+  ];
+}
+
+/** A warning when claim policy narrows the states that served queues consider. */
+export function servedClaimFindings(config: Config): Finding[] {
+  const claimFrom = listAt(config, "do_item", "claim_from");
+  if (claimFrom === null) return [];
+  const refused = SERVED_OPEN_STATES.filter(
+    (state) => !claimFrom.includes(state),
+  );
+  if (refused.length === 0) return [];
+  return [
+    {
+      id: "rule:dispatch.served.claim_from",
+      severity: "warning",
+      message: `do_item.claim_from excludes ${refused.join(", ")} from served pickups.`,
     },
   ];
 }

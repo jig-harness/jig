@@ -2145,6 +2145,9 @@ report. In such a pass:
   rest of the batch is launched again without them. A preflight refusal
   with no `updatedAt` (the item could not be read) and a `claim_from`
   refusal record plain `failed`.
+  For a `claim_from` refusal, set the closing report cause to `refused` and
+  quote the claim's reason in `concluded` so the dispatcher can keep the
+  item quiet without offering a release.
 - **Never pick on the person's behalf** to finish unattended: a question
   the pass cannot settle from the repository's rules is the person's.
 - **The pass has a deadline** (`dispatch.pickup_deadline`, 3 hours by

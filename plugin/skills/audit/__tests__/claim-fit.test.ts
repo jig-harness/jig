@@ -4,14 +4,28 @@ import {
   claimFromFindings,
   poolClaimFindings,
 } from "../scripts/lib/claim-fit.ts";
+import { skillValidation } from "../scripts/lib/section-validation.ts";
+
+const servedClaimFindings = (config: Record<string, unknown>) =>
+  skillValidation(config, ".config/jig.yaml", import.meta.dir).filter(
+    ({ id }) => id === "rule:dispatch.served.claim_from",
+  );
 
 describe("claimFromFindings", () => {
-  it("says nothing unless both lists are set", () => {
+  it("says nothing without a claim restriction or when it matches the default", () => {
     expect(claimFromFindings({})).toEqual([]);
     expect(claimFromFindings({ do_item: { claim_from: ["todo"] } })).toEqual(
       [],
     );
     expect(claimFromFindings({ dispatch: { states: ["todo"] } })).toEqual([]);
+  });
+
+  it("compares the claim with the default dispatch state when states are unset", () => {
+    const [finding] = claimFromFindings({
+      do_item: { claim_from: ["backlog"] },
+    });
+    expect(finding?.message).toContain("picks up from todo");
+    expect(finding?.message).toContain("allows backlog");
   });
 
   it("says nothing when they name the same states", () => {
@@ -35,6 +49,29 @@ describe("claimFromFindings", () => {
     });
     expect(finding?.message).toContain("picks up from backlog");
     expect(finding?.message).toContain("allows in_review");
+  });
+});
+
+describe("servedClaimFindings", () => {
+  it("says nothing when claims allow all served states or have no restriction", () => {
+    expect(servedClaimFindings({})).toEqual([]);
+    expect(
+      servedClaimFindings({
+        do_item: { claim_from: ["triage", "backlog", "todo"] },
+        dispatch: { states: ["todo"] },
+      }),
+    ).toEqual([]);
+  });
+
+  it("reports excluded served states even without dispatch.states", () => {
+    expect(servedClaimFindings({ do_item: { claim_from: ["todo"] } })).toEqual([
+      {
+        id: "rule:dispatch.served.claim_from",
+        severity: "warning",
+        message:
+          "do_item.claim_from excludes triage, backlog from served pickups.",
+      },
+    ]);
   });
 });
 

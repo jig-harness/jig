@@ -3,7 +3,7 @@ import type {
   PoolIssue,
   Tracker,
 } from "../../skills/do-item/scripts/lib/tracker/port.ts";
-import { readServedPickups } from "../lib/sources/served.ts";
+import { freshServedPickup, readServedPickups } from "../lib/sources/served.ts";
 import { parkedOnPerson } from "../lib/sources/served-epics.ts";
 import { readPickups } from "../lib/sources/tracker.ts";
 import type { DispatchSection } from "../lib/types.ts";
@@ -53,6 +53,47 @@ function fake() {
   return { tracker, cache, calls };
 }
 describe("served pickups", () => {
+  it("only offers served leaves in claim_from, including inherited assignments", async () => {
+    const f = fake();
+    const backlog = { id: "b", name: "Backlog", type: "backlog" } as const;
+    const triage = { id: "t", name: "Triage", type: "triage" } as const;
+    const parent = { ...issue("#7", ["epic"]), state: backlog };
+    const child = issue("#8", [], null);
+    const roots = [
+      { ...issue("#2"), state: triage },
+      { ...issue("#3"), state: backlog },
+      issue("#4"),
+      parent,
+    ];
+    const stateNames = new Map([
+      ["todo", "Todo"],
+      ["backlog", "Backlog"],
+      ["triage", "Triage"],
+    ]);
+    f.tracker.stateName = ((state: string) =>
+      stateNames.get(state) ?? null) as Tracker["stateName"];
+    f.tracker.assignedIssues = async (_, states) =>
+      states.includes("in_progress") ? [] : roots;
+    f.tracker.openChildren = async (key) => (key === "#7" ? [child] : []);
+    f.tracker.poolIssue = async (key) =>
+      [child, ...roots].find((item) => item.identifier === key) ?? null;
+    const policy = { claimFrom: ["todo"] as const };
+    const read = await readPickups(
+      () => f.tracker,
+      { identity: null } as DispatchSection,
+      undefined,
+      { people, cache: f.cache, nowMs: 1, headroom: true, ...policy },
+    );
+    expect(read.wanted.map((item) => item.key).sort()).toEqual(["#4", "#8"]);
+    expect(read.wanted.find((item) => item.key === "#8")?.ancestorEpic).toBe(
+      "#7",
+    );
+    expect(read.unplaced.map((item) => item.target)).not.toContain("#3");
+    expect(
+      await freshServedPickup(f.tracker, "#3", "alex", undefined, policy),
+    ).toContain("do_item.claim_from");
+  });
+
   it.each([
     { isEpic: true, hasOpenChildren: false },
     { isEpic: false, hasOpenChildren: false, hasChildren: true },
