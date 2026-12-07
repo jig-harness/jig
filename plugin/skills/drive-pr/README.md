@@ -917,7 +917,10 @@ mechanical state rather than on anyone's judgement:
   those conflict, the pass parks the question again and quotes the note.
   With any item still waiting
   nothing is unparked. If the pull request conflicts with its base, the
-  re-arm attempts conflict repair within its budget. Successful repair lets
+  re-arm attempts conflict repair within its budget; `jig dispatch` starts
+  that re-arm once per head of the pull request, never because its base
+  moved, and not at all while the round ceiling or divergence park waits,
+  since the drive would park again before repairing anything. Successful repair lets
   the next gate park on unanswered questions; a remaining conflict stops
   [`PR_CONFLICTING`](../../protocol/drive-exits.md), including when repair fails, is disabled or has
   spent its budget, or the base cannot be read. Otherwise the drive stops [`HITL_PARKED`](../../protocol/drive-exits.md) again; at the `wide` level,

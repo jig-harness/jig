@@ -29,7 +29,8 @@
  * | stopped `HITL_PARKED` (`8`), every parked item answered | re-armable |
  * | stopped `QUOTA_PARKED` (`16`), `NOT_SETTLED` (`4`), including a spent poll budget | re-armable (`NOT_SETTLED` re-arms that stop the same way on one head back off, then are a person's: `repeated-ends.ts`) |
  * | stopped `WORKTREE_UNCLEAN` (`12`), head known and not yet recovered | stale: settle original tree once per head |
- * | stopped `HITL_PARKED`, an item unanswered, the pull request conflicting with its base | stale |
+ * | stopped `HITL_PARKED`, a circuit park (`round-ceiling`, `divergence-stop`) unanswered, conflicting with its base or not | parked |
+ * | stopped `HITL_PARKED`, an item unanswered, the pull request conflicting with its base | stale, once per head |
  * | stopped `HITL_PARKED`, an item unanswered | parked |
  * | stopped `SINGLE_INSTANCE_LOCK` (`11`), `DRIVE_HELD_BY_OTHER_WORKTREE` (`13`) | refused |
  * | stopped `REVIEW_SKIPPED` (`22`) | needs-person, naming the skip |
@@ -56,14 +57,18 @@
  *
  * A parked ledger is read beside its pull request's mergeability too: a
  * pull request waiting on a person must not also wait on a merge of its
- * base. Conflicting, it is re-driven like a stop on a conflict, once for each
- * pair of its head and its base branch's head: the drive's first gate
- * reports the conflict before the park, its conflict-resolve round merges
- * the base if repair succeeds, then the drive parks on unanswered questions.
- * A re-drive that leaves it parked or stopped `PR_CONFLICTING` at the same
- * pair hands it back to a person (`settleConflictStops`): a conflict the
- * drive could not resolve, such as two requirements that contradict each
- * other, is that person's decision too.
+ * base. Conflicting, it is re-driven once for its head: the drive's first
+ * gate reports the conflict before the park, its conflict-resolve round
+ * merges the base if repair succeeds, then the drive parks on unanswered
+ * questions. A move of its base alone is no new change. A re-drive that
+ * leaves it parked at the same head hands it back to a person until its
+ * head moves (`settleConflictStops`): a conflict the drive could not
+ * resolve, such as two requirements that contradict each other, is that
+ * person's decision too. A park that waits on a circuit park
+ * (`round-ceiling`, `divergence-stop`) is not re-driven at all, conflicting
+ * or not: the driver refuses every round past the circuit breaker before
+ * its conflict-resolve round, so a re-drive could only park again. A
+ * person's answer that drives on, or an explicit re-arm, re-arms it.
  *
  * A stall, an unreadable check-runs listing (`CHECK_RUNS_UNREADABLE`), a
  * status probe read failure or a CI stop without a diagnosis on the current
@@ -128,6 +133,10 @@ import {
   stallPassesNote,
 } from "../../../skills/drive-pr/scripts/lib/state/events.ts";
 import { ledgerTree } from "../stall-tree.ts";
+import {
+  DIVERGENCE_PARK,
+  ROUND_CEILING_PARK,
+} from "../../../skills/drive-pr/scripts/lib/driver/circuit-park.ts";
 import { exitClass as stopClass } from "../../../skills/drive-pr/scripts/lib/status/exit-classes.ts";
 import { infraStopClass } from "../infra-backoff.ts";
 import {
@@ -524,6 +533,8 @@ function parkClass(park: ParkReading | undefined, forge: PrFacts): Classified {
   if (park.waiting.length === 0) return answeredParkClass(park);
   const disputes = park.disputed ?? [];
   const waiting = `waiting on ${park.waiting.join(", ")}${disputes.length === 0 ? "" : `; disputed answers to ${disputes.join(", ")}`}`;
+  const circuit = waitingCircuitPark(park);
+  if (circuit !== null) return circuitParkClass(circuit, waiting, forge);
   return (
     parkConflictClass(waiting, forge) ?? {
       class: "parked",
@@ -532,24 +543,73 @@ function parkClass(park: ParkReading | undefined, forge: PrFacts): Classified {
   );
 }
 
+/** The circuit parks (`round-ceiling`, `divergence-stop`), which the driver re-parks before any pass, the conflict-resolve round included. */
+const CIRCUIT_PARKS: ReadonlySet<string> = new Set([
+  ROUND_CEILING_PARK,
+  DIVERGENCE_PARK,
+]);
+
+/** The unanswered circuit park a parked ledger waits on, or `null`. */
+function waitingCircuitPark(
+  park: Exclude<ParkReading, { unreadable: string }>,
+): string | null {
+  const keys =
+    park.parks?.map((p) => p.key) ??
+    park.waiting.map((w) => w.slice(w.indexOf(" ") + 1));
+  return keys.find((key) => CIRCUIT_PARKS.has(key)) ?? null;
+}
+
 /**
- * A park whose pull request conflicts with its base: `stale`, keyed on the
- * pair of its head and its base branch's head, so the drive merges the base
- * if repair succeeds, then parks; `unplaced` while that pair cannot be told; `null` while
- * the forge does not report it conflicting, mergeability still computing
- * included, so the park stands.
+ * A park that waits on a circuit park: `parked`, whether or not its pull
+ * request conflicts with its base. The driver refuses every round past the
+ * circuit breaker before its conflict-resolve round runs, so a re-drive
+ * could only park again; the conflict is settled once a person answers.
+ */
+function circuitParkClass(
+  key: string,
+  waiting: string,
+  forge: PrFacts,
+): Classified {
+  const conflict =
+    forge.mergeable === "CONFLICTING"
+      ? `; its pull request conflicts with its base, which the drive settles once the ${key} park is answered`
+      : "";
+  return {
+    class: "parked",
+    why: `stopped ${DRIVE_EXIT.HITL_PARKED} (parked), ${waiting}: a person answers the ${key} park, and nothing re-drives it before then${conflict}`,
+  };
+}
+
+/**
+ * A park whose pull request conflicts with its base: `stale`, once for its
+ * head, so the drive merges the base if repair succeeds, then parks. A move
+ * of its base alone is no new change: a re-drive that leaves it parked at
+ * the same head is a person's until its head moves. `unplaced` while its
+ * head cannot be told; `null` while the forge does not report it
+ * conflicting, mergeability still computing included, so the park stands.
  */
 function parkConflictClass(waiting: string, forge: PrFacts): Classified | null {
   if (forge.mergeable !== "CONFLICTING") return null;
-  const pair = conflictPair(forge);
-  if ("unread" in pair)
+  const facts = readFacts(forge);
+  if ("unread" in facts)
     return undecided(
-      `stopped ${DRIVE_EXIT.HITL_PARKED} (parked), ${waiting}, and conflicting with its base, but ${pair.unread}, so the change a re-drive would act on cannot be told`,
+      `stopped ${DRIVE_EXIT.HITL_PARKED} (parked), ${waiting}, and conflicting with its base, but ${facts.unread}, so the change a re-drive would act on cannot be told`,
     );
-  return conflictRedrive(
-    `parked ${waiting}, and conflicting with its base`,
-    pair,
-  );
+  const cause = `parked ${waiting}, and conflicting with its base`;
+  // The pair of heads it conflicts at counts as re-driven too, so a re-drive that stops `9` there is a person's, as a stop on a conflict is.
+  const pair = conflictPair(forge);
+  return {
+    class: "stale",
+    why: `${cause}: re-drive on any account, once for head ${short(facts.head)}`,
+    stale: {
+      cause,
+      change: `head ${facts.head}, parked on a conflict`,
+      conflictStop: true,
+      ...("unread" in pair
+        ? {}
+        : { earlier: [`head ${pair.facts.head}, base ${pair.base.oid}`] }),
+    },
+  };
 }
 
 /** The evidence a report prints for one ledger. */
