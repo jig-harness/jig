@@ -988,12 +988,11 @@ stops a model. A team that runs passes unattended should know which:
   same login as the person, or holding the person's tracker credential, can
   therefore post a comment those scripts would trust, and one holding the
   dispatcher's own login or tracker credential, shared or dedicated, can write
-  that record. Only the instructions prohibit those actions. To compensate,
-  the dispatcher checks which pull requests qualify for delegated merge in
-  shadow mode, which records what it would do before delegation is enabled. Once enabled, delegated merges use only the
-  [dedicated merge identity](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md),
-  which no pass holds. Revisit this boundary when a pass can use an identity
-  distinct from the person's. A pickup applies the same author rule when
+  that record. Only the instructions prohibit those actions. Delegated-merge
+  admission does not compensate for this risk: it does not authenticate these
+  comments, and the App credential is readable by a pass running as the host
+  user. Revisit this boundary only when a pass has an identity that cannot act
+  as the person, the dispatcher or the merge App. A pickup applies the same author rule when
   reusing a Scout Findings comment. The `list_comments.ts` script
   reports each comment's author login and the tracker's association for them
   (a workspace member's is `MEMBER` on Linear and Jira), and
@@ -1043,12 +1042,10 @@ stops a model. A team that runs passes unattended should know which:
   person's login can commit a trailer that counts. Only the repository's
   instructions reserve the decision to loosen a check for the person
   (`modules/M1-gates-enforcement-ladder/reference/ratchet/ratchet.ts`).
-  To compensate for the shared login, the dispatcher checks which pull
-  requests qualify for delegated merge in shadow mode before delegation is
-  enabled. Once enabled, delegated merges use only the
-  [dedicated merge identity](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md),
-  which no pass holds. Revisit this boundary when a pass can use an identity
-  distinct from the person's.
+  Delegated-merge admission does not compensate for this risk: it neither
+  authenticates the trailer nor prevents the pass from supplying one. Revisit
+  this boundary only when the ratchet verifies a person's authorization from
+  evidence a pass cannot create or alter.
 - **The installed copy.** The scheduled jobs run whichever plugin copy the
   agent tool reports installed, with no check that it matches a released
   version (`runtime/launcher.ts`).

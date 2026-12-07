@@ -32,11 +32,12 @@ A drive pass runs with no person at its terminal, usually signed in as the
 person who armed the drive and, on a host that opted in, with its
 permission prompts off. The
 [mechanism map](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
-records the risks of a shared login. Scripts can trust comments a pass
-posts under the person's login, and the ratchet can accept a trailer from
-the pass that loosens a check. Both risks are accepted. For each boundary below,
-one pull request adds a hook, permission rule or separate credential, or
-records any risk that stays.
+records every boundary held only by instructions, including the risks of a
+shared login. Scripts can trust comments a pass posts under the person's
+login, and the ratchet can accept a trailer from the pass that loosens a
+check. Both risks are accepted. For each boundary the map lists, one pull
+request adds a hook, permission rule or separate credential, or records any
+risk that stays.
 
 - **The push and the merge**: inside a drive pass, a push that does not go
   through `plugin/skills/drive-pr/scripts/guarded-push.ts` and every merge
@@ -73,9 +74,11 @@ sent from their own session (`jig send`, through the operator) is outside
 this item: no pass runs there. It waits on nothing, and delegated merge
 (item 9) waits on it.
 
-Done when the map records what enforces each boundary above or what risk
-remains accepted, and a raw `git push` or a merge command from a pass is
-refused.
+Done when each boundary `plugin/MECHANISMS.md` lists as instruction-only for
+an unattended pass is enforced by a mechanism or recorded there as an
+accepted risk, and the map says which: a park answer a pass posts under the
+person's login is not taken as the person's, and a raw `git push` or a merge
+command from a pass is refused.
 
 ### 33. The dispatcher: a tick that starts the execution line's stages
 
