@@ -693,7 +693,14 @@ describe("buildLine", () => {
               unlabeled: 0,
               states: [],
               commands: [{ target: "PR #4", command: "drive", note: "" }],
-              held: [{ target: "PR #6", stage: "rearm", reason: "hold label" }],
+              held: [
+                { target: "PR #6", stage: "rearm", reason: "hold label" },
+                {
+                  target: "PR #8",
+                  stage: "followup",
+                  reason: "follow-up held: merged with the hold label on",
+                },
+              ],
               writes: [],
             },
             serialized: {
@@ -743,6 +750,12 @@ describe("buildLine", () => {
       group: "reported",
     });
     expect(byTarget.get("PR #6")).toMatchObject({ group: "held", hold: null });
+    // A merged pull request's hold is a follow-up held, never an open pull request under Held.
+    expect(byTarget.get("PR #8")).toMatchObject({
+      source: "merged",
+      group: "followup-held",
+      why: "follow-up held: merged with the hold label on",
+    });
     expect(byTarget.get("PR #7")).toMatchObject({
       group: "held",
       hold: {

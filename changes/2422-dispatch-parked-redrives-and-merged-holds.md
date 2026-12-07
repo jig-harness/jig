@@ -12,3 +12,9 @@ release: patch
   answers the park or re-arms the drive. A drive parked on an ordinary
   question whose pull request conflicts is re-driven once per head of the
   pull request, so a base that keeps moving no longer re-launches it.
+- A hold label left on a pull request when it merges no longer stands its
+  follow-up down without a word. The line and the dashboard's "What is
+  coming" list it in a group of its own, "Follow-up held (merged)", with a
+  reason that names the merge, apart from the open pull requests a hold keeps
+  off. `jig ask followup@…` says the follow-up waits on a person releasing the
+  hold (`jig send followup@<owner>/<name> <PR> release`).

@@ -2279,7 +2279,12 @@ no state label that promises the dispatcher will act (`jig:stale`, or a
 removes `jig:parked`, `jig:stale` and an unbacked `jig:driving`. A hold never
 keeps a pull request from being ready to merge; the CI hold label
 (`ci.hold_label`) does, since under it the required checks fail on
-purpose.
+purpose. A hold still on a pull request when it merges, whether set before
+the merge or after it, stands its follow-up down until a person releases it
+(`jig send followup@<owner>/<name> <PR> release`): the line and the
+dashboard list it as a follow-up held, naming the merge, apart from the open
+pull requests a hold keeps off, and `jig ask` says the follow-up waits on
+that release.
 
 The same projection has one output on the tracker where the repository
 names `issue_tracker.states.blocked`: each item the pull request links goes

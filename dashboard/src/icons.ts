@@ -210,6 +210,7 @@ export const QUEUE_KIND_ICONS = {
 export const GROUP_ICONS = {
   starts: is(Play, "starts"),
   held: is(Pause, "held"),
+  "followup-held": is(CirclePause, "follow-up held"),
   reported: is(Flag, "reported"),
   never: is(Ban, "never"),
 } satisfies Record<QueueGroup, IconWord>;

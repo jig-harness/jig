@@ -172,6 +172,7 @@ function needFacts(n: LineNeed, clock: Clock): string[] {
 const GROUP_LABEL: Record<LineQueued["group"], string> = {
   starts: "Queued",
   held: "Held back",
+  "followup-held": "Follow-up held",
   reported: "Reported, not started",
   never: "Refused, will not start",
 };
