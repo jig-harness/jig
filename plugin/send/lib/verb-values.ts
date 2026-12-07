@@ -85,6 +85,20 @@ export const SEND_VERBS = {
     meaning:
       "Ask the dispatcher of the host that owns the repository to start one steward pass on its next tick, whatever the judgment backlog holds: a request kept on that host, refused, with the rule named, while a steward pass holds the repository or the host's hourly steward budget is spent",
   },
+  retest: {
+    stations: ["account"],
+    person: true,
+    args: "",
+    meaning:
+      "Ask the local dispatcher's next tick to run the provider account's credential command without waiting for its automatic retry time. This makes no model call",
+  },
+  clear: {
+    stations: ["account"],
+    person: true,
+    args: "",
+    meaning:
+      "Ask the local dispatcher's next tick to clear the provider account's credential need and credential wall",
+  },
   pause: {
     stations: ["drive"],
     person: false,

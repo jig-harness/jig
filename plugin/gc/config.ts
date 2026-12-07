@@ -12,17 +12,19 @@ import {
   regenerablePaths,
 } from "./regenerable-paths.ts";
 import type { KindName } from "./types.ts";
+import { parseVerifiedFiles } from "./verified-files.ts";
 import { DEFAULT_ARCHIVE_MAX_BYTES } from "./legacy-archive.ts";
 
 const REPOSITORY_KINDS = ["worktrees", "tool-state", "scratch"] as const;
 /** The kinds that belong to the machine, not to a repository. */
-const MACHINE_KINDS = ["receipts", "orca-terminals"] as const;
+const MACHINE_KINDS = ["receipts", "orca-terminals", "dispatch-state"] as const;
 export interface Declaration {
   kinds: Exclude<KindName, (typeof MACHINE_KINDS)[number]>[];
   worktree_roots: string[];
   scratch_prefixes: string[];
   /** Literal paths relative to a worktree; absent on older machine records. */
   regenerable_paths?: string[];
+  verified_files?: Readonly<Record<string, string>>;
 }
 export interface RepositoryEntry {
   path: string;
@@ -42,6 +44,8 @@ export interface MachineConfig {
   min_free_bytes: number;
   /** The most the one-time archive of one worktree's ignored content may hold; 0 archives nothing. */
   archive_max_bytes: number;
+  /** The machine's trusted installation roots; a verifier must resolve beneath one. */
+  verifier_roots: string[];
   /**
    * Orca's command, for a run no Orca terminal started (the scheduler's),
    * and the hours a run tab must be idle before the `orca-terminals` kind
@@ -119,7 +123,13 @@ export function parseDeclaration(
   if (!gc.ok) return gc;
   const known = keys(
     gc.value,
-    ["kinds", "worktree_roots", "scratch_prefixes", "regenerable_paths"],
+    [
+      "kinds",
+      "worktree_roots",
+      "scratch_prefixes",
+      "regenerable_paths",
+      "verified_files",
+    ],
     "gc",
   );
   if (!known.ok) return known;
@@ -141,7 +151,10 @@ export function parseDeclaration(
   if (!scratch_prefixes.ok) return scratch_prefixes;
   const regenerable = regenerablePaths(gc.value.regenerable_paths);
   if (!regenerable.ok) return regenerable;
+  const verified = parseVerifiedFiles(gc.value.verified_files);
+  if (!verified.ok) return verified;
   return ok({
+    ...(verified.value === undefined ? {} : { verified_files: verified.value }),
     regenerable_paths: regenerable.value,
     kinds: kinds.value as Declaration["kinds"],
     worktree_roots: worktree_roots.value,
@@ -257,6 +270,41 @@ function schedule(
     archive_max_bytes: archive_max_bytes.value,
   });
 }
+/** Trusted installation roots: absolute, normalized, and never the filesystem root. */
+function verifierRoots(value: unknown): Configured<string[]> {
+  const roots = list(value ?? [], "gc.verifier_roots");
+  if (!roots.ok) return roots;
+  const root = resolve("/", "..");
+  if (
+    roots.value.some(
+      (path) => !isAbsolute(path) || resolve(path) !== path || path === root,
+    )
+  )
+    return refused(
+      "gc.verifier_roots must be normalized absolute directories below the filesystem root",
+    );
+  return roots;
+}
+/** The machine's schedule, limits and trusted roots, with their defaults. */
+function collectionPolicy(
+  gc: Record<string, unknown>,
+): Configured<
+  Pick<
+    MachineConfig,
+    | "receipts_days"
+    | "hour"
+    | "collect_day"
+    | "min_free_bytes"
+    | "archive_max_bytes"
+    | "verifier_roots"
+  >
+> {
+  const times = schedule(gc);
+  if (!times.ok) return times;
+  const roots = verifierRoots(gc.verifier_roots);
+  if (!roots.ok) return roots;
+  return ok({ ...times.value, verifier_roots: roots.value });
+}
 export function parseMachine(value: unknown): Configured<MachineConfig> {
   const read = value === undefined ? ok(empty()) : mapping(value, "machine gc");
   if (!read.ok) return read;
@@ -273,6 +321,7 @@ export function parseMachine(value: unknown): Configured<MachineConfig> {
       "collect_day",
       "min_free_bytes",
       "archive_max_bytes",
+      "verifier_roots",
       "orca",
     ],
     "machine gc",
@@ -288,18 +337,14 @@ export function parseMachine(value: unknown): Configured<MachineConfig> {
   if (!orca.ok) return orca;
   const disabled = kindList(gc.disabled ?? [], true);
   if (!disabled.ok) return disabled;
-  const times = schedule(gc);
-  if (!times.ok) return times;
+  const policy = collectionPolicy(gc);
+  if (!policy.ok) return policy;
   return ok({
     repositories: repositories.value,
     disabled: disabled.value,
     idle_days: idle_days.value,
-    receipts_days: times.value.receipts_days,
     receipts: gc.receipts === true,
-    hour: times.value.hour,
-    collect_day: times.value.collect_day,
-    min_free_bytes: times.value.min_free_bytes,
-    archive_max_bytes: times.value.archive_max_bytes,
+    ...policy.value,
     ...(orca.value === undefined ? {} : { orca: orca.value }),
   });
 }

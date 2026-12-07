@@ -38,6 +38,8 @@ export const OPEN_CHECK_POLL_MS = 15_000;
 const OPEN_CHECK_GRACE_MS = 240_000;
 /** The longest `Retry-After` the check waits out. */
 const OPEN_CHECK_MAX_WAIT_SEC = 60;
+/** Replan a changed notice within the writer's existing deadline. */
+const OPEN_CHECK_MAX_REPLANS = 3;
 
 /**
  * The writer of one issue's check: it ends within `settleMs` and the grace,
@@ -202,7 +204,14 @@ export function openComment(missing: string[], move: boolean): string {
   return `${marker}\n${found} It has ${missing.map(lack).join(", ")}. Whoever triages it gives it each one.${next}`;
 }
 
-class IssueChanged extends Error {}
+class IssueChanged extends Error {
+  readonly reading: Reading;
+
+  constructor(reading: Reading) {
+    super("issue changed since it was read");
+    this.reading = reading;
+  }
+}
 
 /** One paced write, sent only while the issue still lacks what was found. */
 async function writeIfUnchanged(
@@ -216,7 +225,7 @@ async function writeIfUnchanged(
   await opts.writer.write(`${what} ${opts.key}`, async (signal) => {
     const now = await readOnce(tracker, kept, opts);
     if (now.outcome !== "incomplete" || now.missing.join() !== missing.join())
-      throw new IssueChanged("issue changed since it was read");
+      throw new IssueChanged(now);
     return send(signal);
   });
 }
@@ -251,9 +260,40 @@ async function act(
   return "moved";
 }
 
-const changed = (err: unknown): boolean =>
-  err instanceof IssueChanged ||
-  (err instanceof WriteRefused && err.cause instanceof IssueChanged);
+/** Carry the write guard's current reading back to the caller. */
+async function guardedAct(
+  tracker: Tracker,
+  kept: ReadonlySet<string>,
+  missing: string[],
+  opts: OpenCheckOptions,
+): Promise<OpenOutcome | Reading> {
+  try {
+    return await act(tracker, kept, missing, opts);
+  } catch (err) {
+    const cause = err instanceof WriteRefused ? err.cause : err;
+    if (cause instanceof IssueChanged) return cause.reading;
+    throw err;
+  }
+}
+
+/** If the write guard finds different gaps, use those before writing again. */
+async function actOnCurrentGaps(
+  tracker: Tracker,
+  kept: ReadonlySet<string>,
+  opts: OpenCheckOptions,
+  report: OpenCheckReport,
+): Promise<void> {
+  for (let replans = 0; replans <= OPEN_CHECK_MAX_REPLANS; replans++) {
+    const result = await guardedAct(tracker, kept, report.missing, opts);
+    if (typeof result === "string") {
+      report.outcome = result;
+      return;
+    }
+    report.missing = result.missing;
+    report.outcome = "changed";
+    if (result.outcome !== "incomplete") return;
+  }
+}
 
 /** Check one issue; a read that fails throws, a refused write is reported. */
 export async function openCheck(
@@ -280,11 +320,10 @@ export async function openCheck(
   report.outcome = reading.outcome;
   if (reading.outcome !== "incomplete" || !opts.apply) return report;
   try {
-    report.outcome = await act(tracker, kept, reading.missing, opts);
+    await actOnCurrentGaps(tracker, kept, opts, report);
   } catch (err) {
-    if (changed(err)) report.outcome = "changed";
-    else if (err instanceof WriteRefused) report.stopped = err.message;
-    else throw err;
+    if (!(err instanceof WriteRefused)) throw err;
+    report.stopped = err.message;
   }
   return report;
 }

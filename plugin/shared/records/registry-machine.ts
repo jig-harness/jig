@@ -18,7 +18,7 @@ const STATE_DIR = "~/.local/state/jig/drive-pr/<clone>/";
 const DRIVE_DB_FILE = "~/.local/state/jig/drive-pr/state.sqlite";
 const DISPATCH_DIR = "~/.local/state/jig/dispatch/";
 /** The dispatcher's database schema version (`dispatch/lib/state.ts`'s `SCHEMA_VERSION`). */
-const DISPATCH_DB = 60;
+const DISPATCH_DB = 64;
 /** The drive's database schema version (`skills/drive-pr/scripts/lib/state/db.ts`'s `DRIVE_DB_VERSION`). */
 const DRIVE_DB = 11;
 const REFLECT = "skills/reflect/scripts/";
@@ -360,6 +360,22 @@ export const DISPATCHER: RecordKind[] = [
   ),
   plain(
     "machine",
+    "dispatch-slot-reservation",
+    "dispatch/lib/act-reservations.ts",
+    `${DISPATCH_DIR}reservations/<uuid>.json`,
+    0,
+    "An admitted launch's account slot while its workspace opens outside the act lock. Every tick's admission counts it until the open is over; one whose writer is gone holds nothing.",
+  ),
+  plain(
+    "machine",
+    "dispatch-act-mark",
+    "dispatch/lib/act-marks.ts",
+    `${DISPATCH_DIR}acted/<16 hex>`,
+    0,
+    "The run id of the tick that last acted on a repository. A tick that lent the repository's observe locks leaves it once another tick's id is there.",
+  ),
+  plain(
+    "machine",
     "dispatch-wake",
     "shared/wake.ts",
     `${DISPATCH_DIR}wake/<digest>/pending/<request>, waiter, started, last-run.log`,
@@ -465,7 +481,7 @@ export const MACHINE: RecordKind[] = [
     owner: "hub/host/report.ts",
     at: `${DISPATCH_DIR}hub-report.sqlite`,
     table: "report_state",
-    version: 1,
+    version: 2,
     meaning:
       "The dispatcher's active incarnation, its last replication revision, the hub's last acknowledged revision and the approved scope used to prepare the report queue.",
   },
@@ -475,9 +491,49 @@ export const MACHINE: RecordKind[] = [
     owner: "hub/host/report.ts",
     at: `${DISPATCH_DIR}hub-report.sqlite`,
     table: "report_records",
-    version: 1,
+    version: 2,
     meaning:
-      "The latest scoped body and replication revision for each local record the host reports to the hub. An unacknowledged revision stays available to resend, and the retained records support backfill.",
+      "The latest scoped body and replication revision for each local record the host reports to the hub. An unacknowledged revision stays available to resend, except a receipt's, which goes back to waiting; the retained records support backfill.",
+  },
+  {
+    name: "hub-host-report-receipt",
+    medium: "machine",
+    owner: "hub/host/report-receipts.ts",
+    at: `${DISPATCH_DIR}hub-report.sqlite`,
+    table: "report_receipts",
+    version: 2,
+    meaning:
+      "A tick receipt's scoped body waiting for a replication revision. The newest waiting receipts are numbered once every numbered record is acknowledged, and a receipt older than the hub's receipt retention is dropped unsent.",
+  },
+  {
+    name: "hub-host-report-rejected-receipt",
+    medium: "machine",
+    owner: "hub/host/report-receipts.ts",
+    at: `${DISPATCH_DIR}hub-report.sqlite`,
+    table: "report_rejected_receipts",
+    version: 3,
+    meaning:
+      "The run id of a tick receipt file too large for any report page, so the same unchanged file is not read and rejected again; the run-wide shape a released copy writes and reads alone, superseded by the per-repository row below.",
+  },
+  {
+    name: "hub-host-report-rejected-receipt-repo",
+    medium: "machine",
+    owner: "hub/host/report-receipts.ts",
+    at: `${DISPATCH_DIR}hub-report.sqlite`,
+    table: "report_rejected_receipt_repos",
+    version: 4,
+    meaning:
+      "A rejected receipt per repository and run — a row the byte bound dropped, a body too large for a page — so a file another repository's row still holds is read again while it can change and replays the dropped row once the hub loses its state; dropped with the receipt retention.",
+  },
+  {
+    name: "hub-host-report-pending-drop",
+    medium: "machine",
+    owner: "hub/host/report-bound.ts",
+    at: `${DISPATCH_DIR}hub-report.sqlite`,
+    table: "report_pending_drop",
+    version: 5,
+    meaning:
+      "The receipts the outbox's byte bound dropped unsent, counted from their deletion until the receipt file of the run the count was handed to is written and the next report clears it, so a drain or tick stopped in between still reports what it dropped.",
   },
   {
     name: "hub-host-report-observation",

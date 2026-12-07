@@ -23,7 +23,10 @@ import { checkedTracker } from "../../do-item/scripts/lib/tracker/facets/complet
 import { resolveFacets } from "../../do-item/scripts/lib/tracker/facets/config.ts";
 import type { NewIssue } from "../../do-item/scripts/lib/tracker/port.ts";
 import { parseCatalog } from "../../drive-pr/scripts/lib/change-areas-catalog.ts";
-import type { Taxonomy } from "../../file-issue/scripts/lib/taxonomy.ts";
+import type {
+  LabelFlag,
+  Taxonomy,
+} from "../../file-issue/scripts/lib/taxonomy.ts";
 import { fileDeferred } from "../scripts/file-deferred.ts";
 import {
   type CatalogSource,
@@ -112,7 +115,7 @@ function fakeForge(
 }
 
 /** The GitHub adapter over a fake transport, every filing checked against `tax`. */
-function checkedGitHub(tax: Taxonomy) {
+function checkedGitHub(tax: Taxonomy, ...extraLabels: string[]) {
   let next = 40;
   const { t } = gitHub(
     (c) => {
@@ -134,6 +137,7 @@ function checkedGitHub(tax: Taxonomy) {
           "pr-followup",
           "repo:web",
           "repo:api",
+          ...extraLabels,
           ...JIG_TAXONOMY.types,
           ...JIG_TAXONOMY.sizes,
           ...["urgent", "high", "medium", "low"].map((p) => `priority: ${p}`),
@@ -256,6 +260,45 @@ describe("file-deferred.ts fills a required group from the catalog", () => {
     expect(catalogReads).toBe(0);
   });
 
+  test("fills an unmet choice of the followup label from the thread's file", async () => {
+    const forge = fakeForge(bodyWith(thread(1)), { [thread(1)]: "web/app.ts" });
+    const choosing: Taxonomy = {
+      ...taxonomy(false),
+      flags: [
+        {
+          id: "pr-followup",
+          requires: [],
+          requiresOneOf: ["frontend", "backend"],
+          requiresCategory: [],
+        },
+        {
+          id: "frontend",
+          requires: [],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+      ],
+    };
+    const catalog: CatalogSource = {
+      catalog: parseCatalog({
+        areas: {
+          web: { paths: ["web/**"], tracker: { flags: ["Frontend"] } },
+        },
+      }),
+    };
+    const { tracker, asked } = checkedGitHub(choosing, "frontend");
+    const r = await fileDeferred(forge, tracker, "42", {
+      label: "pr-followup",
+      facets: FACETS,
+      taxonomy: choosing,
+      catalog: () => catalog,
+    });
+    expect(r.why).toBeNull();
+    expect(r.forPerson).toEqual([]);
+    expect(asked.map((i) => i.labels)).toEqual([["pr-followup", "frontend"]]);
+    expect(forge.pathReads).toBe(1);
+  });
+
   test("without the derived label the filing check refuses the finding", async () => {
     const { tracker } = checkedGitHub(taxonomy());
     await expect(
@@ -348,6 +391,7 @@ describe("a required category", () => {
         required: true,
         notRequiredOn: ["epic"],
         requires: [],
+        requiresOneOf: [],
         fieldOnly: false,
       },
     ],
@@ -429,9 +473,461 @@ describe("a required category", () => {
     });
   });
 
+  const withFlag: Taxonomy = {
+    ...areas,
+    categories: areas.categories.map((c) => ({ ...c, requires: ["frontend"] })),
+    flags: [
+      {
+        id: "pr-followup",
+        requires: [],
+        requiresOneOf: [],
+        requiresCategory: [],
+      },
+      { id: "frontend", requires: [], requiresOneOf: [], requiresCategory: [] },
+    ],
+  };
+  const flaggedCatalog: CatalogSource = {
+    catalog: parseCatalog({
+      areas: {
+        web: {
+          paths: ["web/**"],
+          tracker: { labels: ["Area:UI"], flags: ["Frontend"] },
+        },
+      },
+    }),
+  };
+  const flaggedLabels = (tax: Taxonomy) =>
+    entryLabels("pr-followup", { path: "web/a.ts" }, tax, () => flaggedCatalog);
+
+  test("satisfies a category prerequisite from the area's tracker flags", () => {
+    expect(flaggedLabels(withFlag)).toEqual({
+      labels: ["pr-followup", "area:ui", "frontend"],
+    });
+  });
+
+  test("reconsiders a required group after adding a flag that exempts it", () => {
+    const exempted: Taxonomy = {
+      ...withFlag,
+      groups: withFlag.groups.map((g) =>
+        g.id === "repo"
+          ? { ...g, required: true, notRequiredOn: ["frontend"] }
+          : g,
+      ),
+    };
+    expect(flaggedLabels(exempted)).toEqual({
+      labels: ["pr-followup", "area:ui", "frontend"],
+    });
+  });
+
+  test("explains an added flag's unmet category prerequisite", () => {
+    const constrained: Taxonomy = {
+      ...withFlag,
+      categories: [
+        ...withFlag.categories,
+        {
+          id: "team",
+          prefix: "team:",
+          labels: ["team:ui"],
+          open: null,
+          max: null,
+          recommended: false,
+          required: false,
+          notRequiredOn: [],
+          fieldOnly: false,
+          requires: [],
+          requiresOneOf: [],
+        },
+      ],
+      flags: withFlag.flags.map((f) =>
+        f.id === "frontend" ? { ...f, requiresCategory: ["team"] } : f,
+      ),
+    };
+    expect(flaggedLabels(constrained)).toEqual({
+      why: "'frontend' requires at least one label of category 'team' (team:…) beside it",
+    });
+  });
+
   test("leaves the entry to a person where no area carries one, naming it", () => {
     expect(labelsFor("docs/a.md")).toEqual({
       why: "it lacks an area label: no area covering docs/a.md (docs) carries one",
     });
+  });
+});
+
+describe("a projected flag that lifts or requires", () => {
+  const lifted = (tax: Taxonomy, catalog: CatalogSource) =>
+    entryLabels("pr-followup", { path: "web/a.ts" }, tax, () => catalog);
+
+  const areaCategory = {
+    id: "area",
+    prefix: "area:",
+    labels: ["area:ui", "area:server"],
+    open: null,
+    max: null,
+    recommended: false,
+    required: true,
+    notRequiredOn: [],
+    requires: [],
+    requiresOneOf: [],
+    fieldOnly: false,
+  };
+
+  test("files a projected flag for a family the areas carry no label of, whose requirement the flag lifts", () => {
+    const exempted: Taxonomy = {
+      ...taxonomy(),
+      groups: taxonomy().groups.map((g) =>
+        g.id === "repo"
+          ? { ...g, required: true, notRequiredOn: ["frontend"] }
+          : g,
+      ),
+      flags: [
+        {
+          id: "frontend",
+          requires: [],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+      ],
+    };
+    const catalog: CatalogSource = {
+      catalog: parseCatalog({
+        areas: {
+          web: { paths: ["web/**"], tracker: { flags: ["Frontend"] } },
+        },
+      }),
+    };
+    expect(lifted(exempted, catalog)).toEqual({
+      labels: ["pr-followup", "frontend"],
+    });
+  });
+
+  test("derives, with a required flag, the other flag its own requires names and the areas carry", () => {
+    const chained: Taxonomy = {
+      ...taxonomy(false),
+      categories: [{ ...areaCategory, requires: ["frontend"] }],
+      flags: [
+        {
+          id: "pr-followup",
+          requires: [],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+        {
+          id: "frontend",
+          requires: ["design"],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+        { id: "design", requires: [], requiresOneOf: [], requiresCategory: [] },
+      ],
+    };
+    const catalog: CatalogSource = {
+      catalog: parseCatalog({
+        areas: {
+          web: {
+            paths: ["web/**"],
+            tracker: { labels: ["Area:UI"], flags: ["Frontend", "Design"] },
+          },
+        },
+      }),
+    };
+    expect(lifted(chained, catalog)).toEqual({
+      labels: ["pr-followup", "area:ui", "frontend", "design"],
+    });
+  });
+
+  test("derives, with a required flag, a label of the category its requires_category names", () => {
+    const flagged: Taxonomy = {
+      ...taxonomy(false),
+      categories: [
+        { ...areaCategory, requires: ["frontend"] },
+        {
+          id: "team",
+          prefix: "team:",
+          labels: ["team:ui"],
+          open: null,
+          max: null,
+          recommended: false,
+          required: false,
+          notRequiredOn: [],
+          requires: [],
+          requiresOneOf: [],
+          fieldOnly: false,
+        },
+      ],
+      flags: [
+        {
+          id: "pr-followup",
+          requires: [],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+        {
+          id: "frontend",
+          requires: [],
+          requiresOneOf: [],
+          requiresCategory: ["team"],
+        },
+      ],
+    };
+    const catalog: CatalogSource = {
+      catalog: parseCatalog({
+        areas: {
+          web: {
+            paths: ["web/**"],
+            tracker: { labels: ["Area:UI", "team:ui"], flags: ["Frontend"] },
+          },
+        },
+      }),
+    };
+    expect(lifted(flagged, catalog)).toEqual({
+      labels: ["pr-followup", "area:ui", "frontend", "team:ui"],
+    });
+  });
+
+  test("reports a prerequisite the entry's own labels leave unmet, with no family missing", () => {
+    const constraining: Taxonomy = {
+      ...taxonomy(false),
+      flags: [
+        {
+          id: "pr-followup",
+          requires: ["frontend"],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+        {
+          id: "frontend",
+          requires: [],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+      ],
+    };
+    expect(
+      entryLabels("pr-followup", { path: "web/a.ts" }, constraining, () => {
+        throw new Error("the catalog is not read");
+      }),
+    ).toEqual({ why: "'pr-followup' requires 'frontend' beside it" });
+  });
+
+  test("returns the entry's own labels when no family is missing and each prerequisite is met", () => {
+    const constraining: Taxonomy = {
+      ...taxonomy(false),
+      flags: [
+        {
+          id: "pr-followup",
+          requires: ["frontend"],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+        {
+          id: "frontend",
+          requires: [],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+      ],
+    };
+    expect(
+      entryLabels(
+        "pr-followup",
+        { path: "web/a.ts" },
+        constraining,
+        () => {
+          throw new Error("the catalog is not read");
+        },
+        ["frontend"],
+      ),
+    ).toEqual({ labels: ["pr-followup", "frontend"] });
+  });
+  test("derives projected alternatives and reuses a type facet or labels already present", () => {
+    const base = taxonomy(false);
+    const constrained: Taxonomy = {
+      ...base,
+      types: ["bug", "chore"],
+      categories: [
+        {
+          ...areaCategory,
+          requiresOneOf: ["bug", "repo:web", "frontend", "fallback"],
+        },
+      ],
+      flags: [
+        {
+          id: "fallback",
+          requires: [],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+        {
+          id: "frontend",
+          requires: [],
+          requiresOneOf: ["chore", "design"],
+          requiresCategory: [],
+        },
+        { id: "design", requires: [], requiresOneOf: [], requiresCategory: [] },
+      ],
+    };
+    const lookup = (flags: string[], type: string, present: string[] = []) =>
+      entryLabels(
+        "pr-followup",
+        { path: "web/a.ts" },
+        constrained,
+        () => ({
+          catalog: parseCatalog({
+            areas: {
+              web: {
+                paths: ["web/**"],
+                tracker: { labels: ["Area:UI"], flags },
+              },
+            },
+          }),
+        }),
+        present,
+        type,
+      );
+
+    expect(lookup([], "bug")).toEqual({ labels: ["pr-followup", "area:ui"] });
+    expect(lookup(["Frontend"], "chore")).toEqual({
+      labels: ["pr-followup", "area:ui", "frontend"],
+    });
+    expect(lookup(["Frontend", "Design"], "feature")).toEqual({
+      labels: ["pr-followup", "area:ui", "frontend", "design"],
+    });
+    expect(lookup(["Frontend"], "feature", ["design"])).toEqual({
+      labels: ["pr-followup", "design", "area:ui", "frontend"],
+    });
+    expect(lookup(["Frontend", "Fallback"], "feature")).toEqual({
+      labels: ["pr-followup", "area:ui", "fallback"],
+    });
+    expect(lookup(["repo:web", "Fallback"], "feature", ["repo:api"])).toEqual({
+      labels: ["pr-followup", "repo:api", "area:ui", "fallback"],
+    });
+    expect(lookup([], "chore")).toHaveProperty(
+      "why",
+      expect.stringContaining("requires one of"),
+    );
+    expect(lookup(["Frontend"], "feature")).toEqual({
+      why: "'frontend' requires one of 'chore', 'design' beside it",
+    });
+  });
+
+  test("fills an unmet choice of the entry's own labels, whatever families are missing", () => {
+    const choosing = (flags: LabelFlag[], required: boolean): Taxonomy => ({
+      ...taxonomy(required),
+      flags: [
+        {
+          id: "pr-followup",
+          requires: [],
+          requiresOneOf: ["frontend", "backend"],
+          requiresCategory: [],
+        },
+        ...flags,
+      ],
+    });
+    const catalog = (flags: string[]): CatalogSource => ({
+      catalog: parseCatalog({
+        areas: {
+          web: { paths: ["web/**"], tracker: { labels: ["repo:web"], flags } },
+        },
+      }),
+    });
+    const blank: LabelFlag = {
+      id: "frontend",
+      requires: [],
+      requiresOneOf: [],
+      requiresCategory: [],
+    };
+    // No family missing: the choice is filled straight from the areas.
+    expect(
+      entryLabels(
+        "pr-followup",
+        { path: "web/a.ts" },
+        choosing([blank], false),
+        () => catalog(["Frontend"]),
+      ),
+    ).toEqual({ labels: ["pr-followup", "frontend"] });
+    // A family missing beside it: filling it carries the choice too.
+    expect(
+      entryLabels(
+        "pr-followup",
+        { path: "web/a.ts" },
+        choosing([blank], true),
+        () => catalog(["Frontend"]),
+      ),
+    ).toEqual({ labels: ["pr-followup", "repo:web", "frontend"] });
+    // An area carrying no alternative leaves the choice to a person, and
+    // the labels that settle as they stand still read no catalog.
+    expect(
+      entryLabels(
+        "pr-followup",
+        { path: "web/a.ts" },
+        choosing([blank], false),
+        () => catalog([]),
+      ),
+    ).toEqual({
+      why: "'pr-followup' requires one of 'frontend', 'backend' beside it",
+    });
+    expect(
+      entryLabels(
+        "pr-followup",
+        { path: "web/a.ts" },
+        choosing([blank], false),
+        () => {
+          throw new Error("the catalog is not read");
+        },
+        ["backend"],
+      ),
+    ).toEqual({ labels: ["pr-followup", "backend"] });
+  });
+
+  test("bounds the search for a label combination and says so when it stops", () => {
+    const depth = 18;
+    const step = (id: string, i: number): LabelFlag => ({
+      id,
+      requires: [],
+      requiresOneOf: i === depth ? ["nowhere"] : [`f${i + 1}`, `b${i + 1}`],
+      requiresCategory: [],
+    });
+    const bounded: Taxonomy = {
+      ...taxonomy(false),
+      categories: [{ ...areaCategory, requiresOneOf: ["nowhere"] }],
+      flags: [
+        step("pr-followup", 0),
+        ...Array.from({ length: depth }, (_, i) => step(`f${i + 1}`, i + 1)),
+        ...Array.from({ length: depth }, (_, i) => step(`b${i + 1}`, i + 1)),
+      ],
+    };
+    const catalog: CatalogSource = {
+      catalog: parseCatalog({
+        areas: {
+          web: {
+            paths: ["web/**"],
+            tracker: {
+              labels: ["area:ui"],
+              flags: [
+                ...Array.from({ length: depth }, (_, i) => `F${i + 1}`),
+                ...Array.from({ length: depth }, (_, i) => `B${i + 1}`),
+              ],
+            },
+          },
+        },
+      }),
+    };
+    // Every combination the areas can file leaves the area label's choice
+    // unmet, so a full search would try them all before reporting it.
+    const result = entryLabels(
+      "pr-followup",
+      { path: "web/a.ts" },
+      bounded,
+      () => catalog,
+    );
+    expect(result).toHaveProperty(
+      "why",
+      expect.stringContaining("requires one of"),
+    );
+    expect(result).toHaveProperty(
+      "why",
+      expect.stringContaining("stopped at its bound"),
+    );
   });
 });

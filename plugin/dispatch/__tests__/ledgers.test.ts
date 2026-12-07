@@ -1,6 +1,7 @@
 /** dispatch: each row of the ledger-to-class table, first match wins. */
 import { describe, expect, it } from "bun:test";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
+import { readsBaseHead } from "../lib/sources/ledger-stop-evidence.ts";
 import {
   checkedCoordinationListing,
   classifyLedger,
@@ -115,6 +116,24 @@ describe("classifyLedger", () => {
         mergeable: "MERGEABLE",
       }).why,
     ).not.toContain("conflicts");
+  });
+
+  it("keeps an unanswered liveness scan with a person even when the PR conflicts", () => {
+    const ledger = stoppedLedger(7, DRIVE_EXIT.INDETERMINATE);
+    ledger.driver.probe = {
+      code: DRIVE_EXIT.INDETERMINATE,
+      state: "LIVENESS_READ_FAILED",
+      reason: "pid 123 (fixture-worker): environ read failed (EACCES)",
+      failure: "read",
+    };
+    const forge = { head: "a".repeat(40), mergeable: "CONFLICTING" };
+    expect(classifyLedger(ledger, NOW, WINDOW, undefined, forge)).toMatchObject(
+      {
+        class: "needs-person",
+        why: expect.stringContaining(ledger.driver.probe.reason),
+      },
+    );
+    expect(readsBaseHead(ledger, forge.mergeable)).toBe(false);
   });
 
   it("hands off a diagnosed CI failure and only re-drives a different head", () => {
@@ -271,6 +290,33 @@ describe("classifyLedger", () => {
     expect(classifyLedger(ledger, NOW, WINDOW, undefined, forge).class).toBe(
       "stale",
     );
+  });
+
+  it("names the CI hold deadlock and offers a re-arm on a fixed build", () => {
+    const ledger = stoppedLedger(7, 14);
+    const head = "c".repeat(40);
+    ledger.lastCountedHead = head;
+    ledger.events = [
+      {
+        at: new Date(NOW).toISOString(),
+        round: 3,
+        kind: "stop",
+        cause: "14",
+        finish: { state: "CI_HOLD_DEADLOCK", reason: "CI hold deadlock" },
+      },
+    ];
+    const forge = { head, mergeable: "MERGEABLE" };
+    const placed = classifyLedger(ledger, NOW, WINDOW, undefined, forge);
+    expect(placed.class).toBe("needs-person");
+    expect(placed.why).toContain("CI hold deadlock");
+    expect(placed.why).toContain("Re-arm on a build with the fix");
+    expect(placed.why).toContain("push the local commits");
+    expect(
+      classifyLedger(ledger, NOW, WINDOW, undefined, {
+        ...forge,
+        head: "d".repeat(40),
+      }).class,
+    ).toBe("stale");
   });
 
   it("names how a stall's passes finished in the why the steward reads", () => {

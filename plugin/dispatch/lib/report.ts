@@ -271,6 +271,11 @@ function unavailableServices(receipt: TickReceipt): string[] {
     (source) =>
       `${source.system} did not answer (${source.class}), so it was not asked again this tick: ${source.reason}`,
   );
+  const failed = receipt.hubReportFailure;
+  if (failed !== undefined)
+    sources.unshift(
+      `hub report failed (${failed.code}), so it is sent again next tick: ${failed.reason}`,
+    );
   if (receipt.hub === undefined) return sources;
   const { since, code } = receipt.hub;
   return [
@@ -295,6 +300,9 @@ export function formatReceipt(receipt: TickReceipt, path: string): string {
           `--apply withheld, nothing was started: ${receipt.applyWithheld}`,
           "",
         ]),
+    ...(receipt.credentialChecks ?? []).map(
+      ({ account, outcome }) => `  ${account}: credential check ${outcome}`,
+    ),
     ...(receipt.signInFallbacks ?? []).map(
       ({ account, failure }) =>
         `  ${account}: sign-in probe gave no answer (${failure}); using the account identity and startup breaker`,

@@ -153,7 +153,7 @@ level, which the level itself answers.
    sets the native issue type itself; then the issue type the adapter
    resolves for the destination. Changing the type facet through labels or a
    field leaves the native type as it is, so an epic keeps meeting a
-   `requires` naming the epic label when its label-backed type changes.
+   `requires` or `requires_one_of` naming the epic label when its label-backed type changes.
 
    For a Jira filing draft, the check uses the selected issue type’s create
    screen to determine which custom-field facets it requires. Exit `0`:
@@ -165,7 +165,10 @@ level, which the level itself answers.
 
 2. **Only taxonomy labels.** A label the taxonomy lacks is a change to the
    taxonomy, not to this issue: say so and leave it off. Never create a
-   label in the tracker from here.
+   label in the tracker from here. A value an open category defines whose
+   label the tracker does not carry yet is a person's step, not a taxonomy
+   change: the `--check-tracker` refusal names it, so name it to the user
+   and stop, and file once they have created it in the tracker.
    A label of a category the taxonomy marks `field_only: true` is a value
    the tracker keeps in a field it reads as labels but never writes (a Jira
    field behind `issue_tracker.jira.field_labels`, such as Fix versions as
@@ -214,7 +217,7 @@ A failing lint ends the run: report its problems; no issue can be labelled
 against a taxonomy that does not hold. Then read the taxonomy file itself
 (the path `issue_tracker.taxonomy` names, else `label-taxonomy.yaml`): each
 family's labels, each flag's `apply_when` and `do_not_apply_when`, and the
-`requires` rules are what the later steps choose by. The roles say which
+`requires` and `requires_one_of` rules are what the later steps choose by. The roles say which
 label is the human-in-the-loop flag (`hitl`), the operator-step flag
 (`manual_ops`), the epic flag, the review follow-up flag, and the prefix of
 a recurring pattern's label.
@@ -358,7 +361,8 @@ Then complete the issue, in both cases:
   issue its `not_required_on` exempts;
 - a label of every **recommended category** that fits, within its `max`;
 - the **flags** whose condition holds, scoped as rule 3 says, with what
-  each `requires` beside it;
+  each label in `requires` and at least one label in `requires_one_of`
+  beside it, when those rules are set;
 - the `hitl` label when a person must decide, with a facet of each category
   its `requires_category` names (otherwise a facet only when certain, as
   rule 5 says); the `manual_ops` label when a step outside the code is needed
@@ -563,7 +567,7 @@ the size, which `get_issue.ts` keeps beside the facets and the validator
 refuses as a second input, with `--type`, `--priority` and `--size`, and
 with `--native-type` the native type it will have after the change (its `nativeType`
 unless the plan sets the native issue type, then the adapter's resolved destination), so an issue typed as an epic
-(`issue_tracker.labels.epic_types`) meets a `requires` naming the epic
+(`issue_tracker.labels.epic_types`) meets a prerequisite naming the epic
 label) and against what the issue describes, deriving as in
 [File, step 6](#6-derive-the-labels). A missing priority is asked for, as
 when filing. Keep each
@@ -644,7 +648,9 @@ To check one issue, including that it carries a label of every required
 group and category, add `--issue "<KEY>"` to `check` (and
 `--settle <seconds>` for one just filed, and `--yes` to write). It takes
 neither `--position` nor `--retired-from`, and does not look for retired
-labels. It exits `1` on a store problem even without `--yes`, a failed read
+labels. If a read before a write finds different gaps on an issue still
+eligible for triage, the check retries with the current gaps. It exits `1`
+on a store problem even without `--yes`, a failed read
 or a refused write, and `2` on a usage error.
 
 Exit `0`: it ran (read every line: what it lists is the result, and a

@@ -38,6 +38,8 @@ export interface Report {
     | "LEASE_HELD";
   reason: string;
   pushed: boolean;
+  /** Outcome of ensuring the CI hold before the push. */
+  ciHoldOutcome?: string;
   stamped: boolean;
   headSynced: boolean;
   items: ItemResult[];

@@ -14,6 +14,8 @@ import type { FailureClass, QuotaHold } from "../../shared/outbound/failure.ts";
 import type { BoardRead } from "./board.ts";
 import type { SerialReport } from "./contention.ts";
 import type { LabelConfig } from "./labels.ts";
+import type { PickupClass } from "./pickup-types.ts";
+export type { PickupClass } from "./pickup-types.ts";
 import type { StandingAnswer } from "./routine-questions.ts";
 
 /** The records a tick reads, by who owns them. */
@@ -45,6 +47,9 @@ export interface DispatchSection {
   stalledScope: StalledScope;
   /** Whether a stalled pickup whose tree holds its unshipped work is relaunched once in that tree to push and record it (`stalled_relaunch`): `finish-once`, or `never`. */
   stalledRelaunch: StalledRelaunch;
+  redBaseFailures?: number;
+  redBaseWindowMs?: number;
+  redBaseResumeAt?: string;
   /** The re-drives per change the repository asks for (`dispatch.redrive`), before the host's `redrive_max` caps them; absent, one of each. */
   redrive?: import("./redrive-config.ts").RedriveCounts;
   /** What a pickup with no priority does (`missing_priority`): `hold`, absent included, keeps it off the line's starts until it has one; `start` starts it ranked after every low-priority item. */
@@ -111,6 +116,7 @@ export interface RepoTarget {
   /** `owner/name` on the forge. */
   slug: string;
   defaultBranch: string;
+  defaultHead?: string;
 }
 
 /** An item the factory identity claimed (in its in-progress state), watched for stalls and double claims. */
@@ -186,22 +192,6 @@ export interface WantedItem {
 export type { LedgerClass } from "../../shared/pr-labels/projection.ts";
 import type { LedgerClass } from "../../shared/pr-labels/projection.ts";
 
-/** How a pickup that needs nothing reads: the repository's start rules refused its claim, its claimed item is idle but not yet stalled, or a served person started the item themselves. */
-export type PickupClass =
-  | "pickup-ended"
-  | "pickup-refused"
-  | "claimed-idle"
-  | "claimed-unread"
-  | "claimed"
-  | "claimed-by-person"
-  | "claimed-pr-open"
-  /** A claimed item with no running session that an open pull request's drive carries, in whatever state it is (`carried-pr.ts`). */
-  | "claimed-carried"
-  /** A claimed item with no running session that a merged pull request links: its follow-up settles it (`carried-pr.ts`). */
-  | "claimed-merged"
-  /** Under the host's `priorities.enforce`: a pickup whose priority lane is out of rotation (`priorities-order.ts`). */
-  | "lane-paused";
-
 /** How a merged pull request whose follow-up needs nothing reads: done, or held by a run a person started. */
 export type FollowupClass = "followup-done" | "followup-held";
 
@@ -227,11 +217,10 @@ export interface WaitingPark {
 
 /**
  * Why a drive's stop no longer settles its pull request: `cause` in words, for
- * the report and the outcome log; `change` names the state that made it so,
- * for which a re-drive is launched once: for a converged drive its head and
- * whether it conflicts, for a stop on a conflict (`conflictStop`: stopped `9`,
- * or parked on a pull request that conflicts) its head and its base branch's
- * head.
+ * the report and the outcome log; `change` names the state that made it so, for
+ * which a re-drive is launched once: for a converged drive its head and whether
+ * it conflicts, for a stop on a conflict (`conflictStop`: stopped `9`, or
+ * parked on a pull request that conflicts) its head and its base branch's head.
  */
 export interface StaleCause {
   cause: string;
@@ -249,7 +238,8 @@ export interface StaleCause {
    * a spent CI-repair budget (`21`), a pass deadline with its restarts
    * spent (`15`), checks still failing on the infrastructure through their
    * re-runs (`23`, `ci-infra`), or a check-runs listing cut short (`25`,
-   * `check-runs`) or a status probe read failure (`1`, `probe-read`). Re-driven
+   * `check-runs`), a status probe read failure (`1`, `probe-read`), or an
+   * unanswered tool permission (`26`, `permission-required`). Re-driven
    * once per head commit, a `ci-infra` stop once per
    * stop after its backoff; a re-drive that leaves the same stop standing is
    * a person's. The forge's rate limit for the drive's credential spent past
@@ -263,6 +253,7 @@ export interface StaleCause {
     | "ci-infra"
     | "check-runs"
     | "probe-read"
+    | "permission-required"
     | "forge-limit";
   /** When the re-drive may start: a `ci-infra` stop's backoff end (`infra-backoff.ts`), a `forge-limit` stop's reset (`forge-limit-redrive.ts`). */
   notBefore?: string;
@@ -273,7 +264,7 @@ export interface StaleCause {
    */
   recovery?: true;
   /**
-   * For a stall, check-runs listing stop or pass deadline that left work in
+   * For a stall, check-runs listing stop, permission stop or pass deadline that left work in
    * its tree: that tree, as the ledger names it
    * (`wt-<key>`), and whether it is on this host. The re-drive runs there,
    * never in a fresh tree, which would not carry the work.
@@ -419,6 +410,8 @@ export interface Unplaced {
 /** What a notification is about. */
 export type NotifyCause =
   | "double-claim"
+  | "no-allowed-provider"
+  | "red-base"
   | "busy-holder"
   | "stalled"
   | "waiting"
@@ -775,6 +768,7 @@ export type RepoPhase =
  * projects its labels and reports its shared records.
  */
 export type ApplyStage =
+  | "merge"
   | "steward"
   | "rearm"
   | "pickup"
@@ -822,6 +816,10 @@ export interface EndRunOutcome {
 }
 
 export interface RepoReport {
+  /** Why ordinary pickups and relaunches are held at this repository. */
+  redBase?: string;
+  /** Why the rest of its act was left to another tick: one that took it, or launched for it, while this tick's launch ran outside the act lock (`act-yield.ts`). */
+  left?: string;
   /** The steward on this tick: what it did, and for a pass the judgment backlog or a person's request started or did not start, why (`trigger`). */
   steward?: {
     status: string;
@@ -887,10 +885,12 @@ export interface RepoReport {
   board?: BoardRead;
   /** The shared records' part: which host owns the repository, and each read and write this tick made. */
   shared?: SharedReport;
+  /** Where an enrolled host's hub did not serve a part of the forge's read (`hub-world.ts`): the part read on the forge instead, the failure's code and why. */
+  hubNotServed?: import("./hub-forge.ts").HubNotServed[];
   /** The ranking of declared priorities on the owner host (`tick-priorities.ts`), or why it could not be made; dispatch's selection reads it only under the host's `priorities.enforce`, which orders the pickups by it. */
   priorities?:
     | import("./tick-priorities.ts").PrioritiesReport
-    | { failed: string };
+    | { failed: string; policyInvalid?: true };
   /** The scheduled progress review's part, on the owner host when the machine file enables `progress_review` (`progress-review-tick.ts`). */
   progressReview?: import("./progress-review-tick.ts").ProgressReviewPart;
   /** Targets that need nothing from the tick, by class: a pull request's ledger class, a pickup's, or a follow-up's. */
@@ -899,6 +899,8 @@ export interface RepoReport {
     /** `answered-hold`: a need a person answered with the hold option, kept off Needs you for its facts (`station-answers.ts`). */
     class: LedgerClass | PickupClass | FollowupClass | "answered-hold";
     why: string;
+    /** The need and its counted answer when a person chose to hide the card. */
+    hidden?: import("./answered-holds.ts").HiddenAction;
     /** A notice whose cause this tick could not settle. Keep its delivery records. */
     standingNoticeKey?: string;
     /** For `claimed-carried`: the pull request that carries the item, and its drive's state. */
@@ -923,12 +925,11 @@ export interface LabelWrite {
   add: string[];
   remove: string[];
   /**
-   * `written`: the forge took the change; `failed`: it refused it (a label
-   * that does not exist, no permission), reported and tried again at the
-   * next tick; `would`: a run without `--apply`, for a repository the
-   * machine file does not list, or on a host that does not own it, writes
-   * nothing; `waits`: the tick's time
-   * was spent.
+   * `written`: the forge took the change; `failed`: it refused it (a label that
+   * does not exist, no permission), reported and tried again at the next tick;
+   * `would`: a run without `--apply`, for a repository the machine file does
+   * not list, or on a host that does not own it, writes nothing; `waits`: the
+   * tick's time was spent.
    */
   outcome: "written" | "failed" | "would" | "waits";
   detail: string;

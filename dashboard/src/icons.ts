@@ -75,6 +75,7 @@ import {
   Stamp,
   StickyNote,
   Tag,
+  Terminal,
   Timer,
   TimerOff,
   TriangleAlert,
@@ -248,6 +249,7 @@ export const ACCOUNT_ICONS = {
 export const CAUSE_ICONS = {
   parked: is(CirclePause, "parked"),
   stalled: is(TimerOff, "stalled"),
+  "red-base": is(GitBranch, "red base"),
   "busy-holder": is(FolderOpen, "Inspect the holding worktree"),
   "needs-person": is(UserRound, "needs-person"),
   "stopped-unknown": is(CircleHelp, "stopped-unknown"),
@@ -265,9 +267,11 @@ export const CAUSE_ICONS = {
   "calls-failing": is(ServerCrash, "calls failing"),
   "probe-floor": is(Timer, "probe floor"),
   "account-sign-in": is(KeyRound, "sign-in refused"),
+  "account-credential-command": is(Terminal, "credential command failed"),
   "account-startup": is(TriangleAlert, "repeated startup failures"),
   "account-credit": is(Coins, "credit spent"),
   "state-storage": is(HardDrive, "Jig state storage"),
+  "no-allowed-provider": is(ShieldBan, "no allowed provider account"),
 } satisfies Record<NeedCause, IconWord>;
 
 export const EVERYONE_ICONS = {

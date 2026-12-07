@@ -84,6 +84,7 @@ record.
 | `call.options[].keep` | string[] | sometimes | What the option keeps as it is. |
 | `call.options[].rightWhen` | string | sometimes | When the option is the right one. |
 | `call.options[].obligation` | string | sometimes | What choosing the option obliges someone to do afterwards. |
+| `call.options[].next` | string | sometimes | For a decision a dispatched pickup pass framed, what the dispatcher does when a person chooses the option: `pass` starts another pass on the item, handed the option; `hold` holds the item, so no pass starts until a person releases the hold; `person` holds it the same way, for a person who takes the next step. An option that names none is `pass`; a reader that meets another value holds the item. |
 | `call.options[].reversible` | boolean | sometimes | Whether what the option does can be undone. A card asks for a second step before it commits a pick of an option marked `false`. |
 | `call.recommended` | string | always | The id of the option the decision recommends: the option `approve` chooses. |
 | `call.why` | string | always | Why the decision recommends that option. |
@@ -197,7 +198,7 @@ human-in-the-loop registry) asks a person to decide.
 
 | Act | Meaning |
 | --- | --- |
-| `Merge` | Merge the pull request: only a person merges. |
+| `Merge` | Merge the pull request when it waits for a person. |
 | `Decide` | Choose among the options the decision frames. |
 | `Authorize` | Allow, or refuse, what only a person may allow; refusing is an option of the decision's own. |
 | `Reply` | Answer a person's review thread. |
@@ -248,6 +249,16 @@ person chooses once. Each set ends with `hold`, which does nothing and
 hides the need until its facts change. An answer naming **Leave it to me**,
 the name `hold` had before, still chooses it.
 
+To bring a hidden card back with its original decision, use
+`jig send <address> answer <key> --choose 'Bring this card back' --dry-run`.
+Run it on the dispatching host as the login that hid the card. The dry run
+identifies the hold and prints a command bound to the decision digest. Send
+that command to withdraw your hold on the next tick. The card stays hidden
+if another person still has a hold answer. To act on the decision directly,
+choose one of its original options in the same way.
+`jig ask <address>` shows the hidden card and its commands. The dashboard's
+hidden-card list offers the same dry runs.
+
 <!-- protocol:generated source=plugin/shared/decisions/station.ts#STATION_KEYS -->
 
 | Key | Class | Options | Meaning |
@@ -256,7 +267,7 @@ the name `hold` had before, still chooses it.
 | `release` | `release` | `gates`, `inspect`, `tag` | An untagged release, or the untagged releases of a repository that share a remedy, answered on one tracker item. It recommends re-running the failed gates unless a re-run was already requested (then it recommends investigating), or no failed gate is left to re-run: the version's follow-up recorded that every required check passed or that the version is outside automatic tagging, the repository disables re-runs (`changelog.release.rerun_failed_gates: 0`), or it leaves the tag to a person (then it recommends a person's tag). In both cases it offers only the other two options. |
 | `pickup` | `pickup-recovery` | `release`, `hold` | A pickup that stalled, stopped on a question it did not frame, or ended without moving its item on. |
 | `checkout` | `checkout-recovery` | `detach`, `hold` | A launch that waits because a checkout the workspace runtime does not list holds its branch and is in use. |
-| `drive` | `drive-recovery` | `rearm`, `hold` | A drive that stopped and handed its pull request to a person. |
+| `drive` | `drive-recovery` | `rearm`, `inspect`, `hold` | A drive that stopped or a takeover that could not read its holder. An unanswered liveness read offers investigation and hold, with a recovery command for once the read succeeds. Other stops offer rearm and hold. |
 | `launch` | `launch-recovery` | `clear`, `hold` | A pending launch record that no tick launches again, or one of unknown process that holds a drive. |
 
 <!-- /protocol:generated -->

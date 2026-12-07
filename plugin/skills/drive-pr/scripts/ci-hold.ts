@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { failFinalCiRead } from "./lib/driver/failure-kind.ts";
 import { parseCiHoldArgs } from "./lib/ci-hold-args.ts";
-import { waitOnUnobserved } from "./lib/ci-hold-unobserved.ts";
+import { resolveUnobservedHold } from "./lib/ci-hold-unobserved.ts";
 import { refuseRace, releaseHeldLabel } from "./lib/ci-hold-release.ts";
 
 /**
@@ -32,7 +32,6 @@ import {
   mayMutateHold,
   mutationProven,
   ownsHeldTransition,
-  reportsConflict,
 } from "./lib/ci-hold.ts";
 import { finalReady } from "./lib/ci-hold-final-ready.ts";
 import { type CiPolicy, ciPolicy, holdLabelPolicy } from "./lib/ci-policy.ts";
@@ -350,35 +349,26 @@ async function ensure(pr: string, expectedPushHead: string): Promise<number> {
     persisted.eventId === latest?.id
       ? persisted.checkRunWatermark
       : 0;
+  const strictAfter =
+    persisted?.phase === "released" && persisted.source === "external";
   const observed = completedHoldPrecondition(
     runs,
     policy.requiredChecks,
     head,
     latest,
     watermark,
-    persisted?.phase === "released" && persisted.source === "external",
+    strictAfter,
     policy.requiredApps,
   );
-  // GitHub runs no `pull_request` workflow while the PR conflicts with its
-  // base, so these checks cannot complete until a push clears the conflict.
-  // That push goes ahead unheld, and its head runs full CI.
-  if (
-    !observed &&
-    reportsConflict(await ghCall(["pr", "view", pr, "--json", "mergeable"]))
-  ) {
-    console.error("ci-hold: the PR conflicts with its base; pushing unheld");
-    process.stdout.write("conflicting\n");
-    return 0;
-  }
-  if (!observed) {
-    return waitOnUnobserved(
-      pr,
-      head,
-      policy.requiredChecks,
+  if (!observed)
+    return resolveUnobservedHold(pr, head, {
+      required: policy.requiredChecks,
+      apps: policy.requiredApps,
       runs,
-      latest?.event === "unlabeled",
-    );
-  }
+      latest,
+      watermark,
+      strictAfter,
+    });
   // Refresh immediately before the mutation while the PR-wide mutation fence
   // is held. A same-login human action through another client remains an API
   // limitation; any observable intervening transition is refused below.

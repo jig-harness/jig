@@ -513,17 +513,21 @@ export function answerDecision(item: ParkedItem): ParkedDecision | undefined {
   return "decision" in read ? read.decision : undefined;
 }
 
+/** Chronological order of answers, breaking ties identically across readers. */
+export function answerOrder(a: PendingAnswer, b: PendingAnswer): number {
+  return (
+    parseMs(a.at) - parseMs(b.at) ||
+    a.url.localeCompare(b.url) ||
+    (a.bodyHash ?? "").localeCompare(b.bodyHash ?? "")
+  );
+}
+
 /** Each person's last word, with deterministic ordering across readers. */
 export function latestAnswers(
   answers: readonly PendingAnswer[],
 ): PendingAnswer[] {
   const latest = new Map<string, PendingAnswer>();
-  for (const answer of [...answers].sort(
-    (a, b) =>
-      parseMs(a.at) - parseMs(b.at) ||
-      a.url.localeCompare(b.url) ||
-      (a.bodyHash ?? "").localeCompare(b.bodyHash ?? ""),
-  ))
+  for (const answer of [...answers].sort(answerOrder))
     latest.set(answer.author.toLowerCase(), answer);
   return [...latest.values()].sort((a, b) =>
     a.author.toLowerCase().localeCompare(b.author.toLowerCase()),

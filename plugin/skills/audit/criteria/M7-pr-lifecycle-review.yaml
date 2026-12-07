@@ -14,10 +14,12 @@ criteria:
       The PR lifecycle is written down once — open as a draft (or Ready, where
       the repository declares that no reviewer reviews drafts), self-review,
       review, resolve threads, Ready (by a human or an adopted review driver),
-      human merges — and referenced by the instructions.
+      a person merges by default (any delegation is narrow, bound to the exact
+      reviewed and checked head, under a policy the PR cannot change) — and
+      referenced by the instructions.
     observe:
       - "a pr-lifecycle doc states the draft -> review -> resolve loop (Ready inside it) -> merge, or, where the repository declares that no reviewer reviews drafts, the Ready-at-open review -> resolve -> merge loop"
-      - "it names merging as a human-only step and says who marks Ready"
+      - "it names a person as the default merger, states any delegated class with its dedicated identity, protected policy and exact-head binding (with none, merging is human-only), and says who marks Ready"
 
   - id: self-review-before-request
     level: lite
@@ -163,13 +165,17 @@ criteria:
     level: strict
     requires: mechanical
     statement: >-
-      Merging is mechanically reserved to humans — branch protection requires
-      a human actor and green required checks. (Who may mark Ready is a
+      Merging is mechanically reserved to humans, except for a delegation the
+      repository declares — a dedicated identity, a policy the pull request
+      cannot change and a merge bound to the exact reviewed and checked head —
+      and branch protection requires green required checks and review on every
+      path. (Who may mark Ready is a
       convention, scored under hitl-registry-published: GitHub and GitLab let
       any writer take the draft-to-Ready transition.)
     observe:
       - "branch protection requires required checks + review before merge"
-      - "automation cannot self-merge (no bot bypass of the human merge step)"
+      - "automation cannot merge outside a declared delegation: no bot or app can merge by bypassing branch protection, and without a delegation only a human can merge"
+      - "a declared delegation is read from the default branch, uses a dedicated identity with no protection bypass, pins the reviewed and checked head, and never admits a pull request or linked item carrying the hitl label"
 
   - id: pr-shape-policy-declared
     level: standard
@@ -198,7 +204,8 @@ criteria:
     level: strict
     requires: convention
     statement: >-
-      The human-only decision classes (merge, promote a reviewer to blocking,
+      The human-only decision classes (merge, by default where a narrow
+      delegation is declared; promote a reviewer to blocking,
       expand scope, overrule a human, and mark Ready unless delegated to a
       review driver; where the repository runs a post-merge stage or closes
       epics on a verdict, also picking the next item and reopening on a
@@ -206,7 +213,7 @@ criteria:
       one registry, which reserves parking an autonomous run to its classes,
       and a hitl label revokes autonomous merge.
     observe:
-      - "a HITL decision registry enumerates the human-only decisions with a trigger each"
+      - "a HITL decision registry enumerates the human-only decisions with a trigger each, the merge row naming any delegation the repository approved"
       - "the registry has a row reserving parking (an autonomous run stopping for a person) to the registry's classes, each park carrying its class and a framed decision"
       - "the registry requires a framed Authorize decision to offer refusal as an option"
       - "a hitl label is defined and revokes autonomous merge for the linked PR"

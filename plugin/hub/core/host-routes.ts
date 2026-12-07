@@ -19,8 +19,10 @@ import {
   asObject,
   CREDENTIAL_MS,
   DRIVE_POLLS_CAPABILITY,
+  LINE_PART_CAPABILITY,
   readHello,
   readReport,
+  REPORT_BUSY_CODE,
   REPORT_BYTES,
   ROTATE_MS,
   VERSION_SKEW_MS,
@@ -31,9 +33,10 @@ import { codedResponse } from "./routes.ts";
 import type { HubRequest, HubResponse, RequestHandler } from "./serving.ts";
 import type { UnitContext } from "./unit.ts";
 
-type HostPorts = Pick<HubPorts, "storage">;
+type HostPorts = Pick<HubPorts, "storage" | "observability">;
 type Answer = Promise<Outcome<HubResponse>>;
 const AUTH_FAILURE = "a live host credential is required";
+const REPORT_RETRY_MS = 250;
 
 function bodyOf(request: HubRequest): Record<string, unknown> | null {
   const value = attempt(
@@ -111,6 +114,7 @@ async function hello({
     capabilities: [
       "report-v1",
       DRIVE_POLLS_CAPABILITY,
+      LINE_PART_CAPABILITY,
       ...(readWorld ? ["read-v1"] : []),
       ...(changes ? ["changes-v1"] : []),
     ],
@@ -175,15 +179,26 @@ async function report({
     },
   );
   if (!saved.ok) return saved;
-  return saved.value.stale
-    ? ok(
-        codedResponse(
-          409,
-          "stale-report",
-          "a newer revision is already stored",
-        ),
-      )
-    : ok(hostJson({ acknowledgement: saved.value.acknowledgement }));
+  if (saved.value.stale && saved.value.reason === "incomplete-line")
+    return ok(
+      codedResponse(
+        400,
+        "incomplete-line",
+        "the line manifest does not match a complete JSON line",
+      ),
+    );
+  if (saved.value.stale)
+    return ok(
+      codedResponse(409, "stale-report", "a newer revision is already stored"),
+    );
+  for (const line of saved.value.skipped ?? [])
+    ports.observability.event(context, {
+      name: "hub.report.line-skipped",
+      at: request.receivedAt,
+      code: "line-too-large",
+      fields: { host: auth.host, ...line },
+    });
+  return ok(hostJson({ acknowledgement: saved.value.acknowledgement }));
 }
 
 async function authenticate(
@@ -191,23 +206,29 @@ async function authenticate(
   context: UnitContext,
   bearer: string,
   now: number,
+  pendingOnBusy = false,
 ) {
   const run = directory(ports.storage, context);
   const input = { hash: await hashText(bearer), now };
   const presented = await run(authenticateHost, input);
-  return presented.ok && presented.value?.kind === "pending"
-    ? run(promoteHostCredential, input)
-    : presented;
+  if (!presented.ok || presented.value?.kind !== "pending") return presented;
+  const promoted = await run(promoteHostCredential, input);
+  return pendingOnBusy && !promoted.ok && promoted.failure.code === "busy"
+    ? presented
+    : promoted;
 }
 
 /**
  * A host call behind the host credential; `watch` lets the watch
  * credential call it too, which every call but `changes` refuses.
+ * `pendingOnBusy` lets only that call use an authenticated pending credential
+ * when its promotion cannot write; the other calls still require promotion.
  */
 function wrapHost(
   options: HostOptions,
   handler: (input: AuthContext) => Answer,
   watch = false,
+  pendingOnBusy = false,
 ): RequestHandler {
   return async (context, request) => {
     if (request.method !== "POST")
@@ -226,10 +247,18 @@ function wrapHost(
       context,
       bearer,
       request.receivedAt,
+      pendingOnBusy,
     );
     if (!auth.ok) return auth;
     const kind = auth.value?.kind;
-    if (!auth.value || !(kind === "host" || (watch && kind === "watch")))
+    if (
+      !auth.value ||
+      !(
+        kind === "host" ||
+        (watch && kind === "watch") ||
+        (pendingOnBusy && kind === "pending")
+      )
+    )
       return ok(codedResponse(401, "invalid-credential", AUTH_FAILURE));
     const body = bodyOf(request);
     if (!body)
@@ -278,19 +307,39 @@ function wrapJoin(
 export function hostRoutes(
   options: HostOptions,
 ): ReadonlyMap<string, RequestHandler> {
+  const reportRoute = wrapHost(options, report);
   const routes = new Map([
     ["join", wrapJoin(options, startJoin)],
     ["join-status", wrapJoin(options, pollJoin)],
     ["join-redeem", wrapJoin(options, useJoin)],
     ["hello", wrapHost(options, hello)],
-    ["report", wrapHost(options, report)],
+    [
+      "report",
+      async (context, request) => {
+        const answer = await reportRoute(context, request);
+        // A write conflict calls for a report retry and leaves other host calls available.
+        return !answer.ok && answer.failure.code === "busy"
+          ? ok(
+              codedResponse(
+                409,
+                REPORT_BUSY_CODE,
+                "the hub could not acquire the database write lock",
+                REPORT_RETRY_MS,
+              ),
+            )
+          : answer;
+      },
+    ],
   ]);
   const { readWorld, changes } = options;
   if (readWorld)
     routes.set(
       "read",
-      wrapHost(options, ({ context, auth, body }) =>
-        readWorld(context, auth, body),
+      wrapHost(
+        options,
+        ({ context, auth, body }) => readWorld(context, auth, body),
+        false,
+        true,
       ),
     );
   if (changes)

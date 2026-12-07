@@ -18,6 +18,18 @@
 /** The value of a decision record's `schema` field: the record's form and version. */
 export const PARKED_DECISION_SCHEMA = "parked-decision/v1";
 
+/**
+ * What the dispatcher does when a person chooses an option of a decision a
+ * dispatched pickup pass framed: `pass` starts another pass on the item, handed the
+ * option; `hold` holds the item, so no pass starts until a person releases
+ * the hold; `person` holds it the same way, for a person who takes the next
+ * step. An option that names none is `pass`.
+ */
+export const OPTION_NEXT_STEPS = ["pass", "hold", "person"] as const;
+
+/** One of `OPTION_NEXT_STEPS`. */
+export type OptionNext = (typeof OPTION_NEXT_STEPS)[number];
+
 /** A value of one of the tables, with what it means to a reader that meets it. */
 export interface DecisionValue {
   readonly meaning: string;
@@ -112,6 +124,12 @@ export const PARKED_DECISION_FIELDS = {
     type: "string",
     carried: "sometimes",
     meaning: "What choosing the option obliges someone to do afterwards.",
+  },
+  "call.options[].next": {
+    type: "string",
+    carried: "sometimes",
+    meaning:
+      "For a decision a dispatched pickup pass framed, what the dispatcher does when a person chooses the option: `pass` starts another pass on the item, handed the option; `hold` holds the item, so no pass starts until a person releases the hold; `person` holds it the same way, for a person who takes the next step. An option that names none is `pass`; a reader that meets another value holds the item.",
   },
   "call.options[].reversible": {
     type: "boolean",

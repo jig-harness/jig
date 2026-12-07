@@ -27,7 +27,10 @@ interface Listed {
   number: number;
   author?: { login: string; is_bot?: boolean };
   labels?: unknown;
-  closingIssuesReferences?: { pageInfo: { hasNextPage: boolean }; nodes: unknown[] };
+  closingIssuesReferences?: {
+    pageInfo: { hasNextPage: boolean };
+    nodes: unknown[];
+  };
   [key: string]: unknown;
 }
 
@@ -188,7 +191,8 @@ export function replyParkedThread(dir: string, args: string[]): void {
     process.exit(1);
   }
   const { json } = files(dir);
-  const resolved = existsSync(join(dir, "resolved-threads")) &&
+  const resolved =
+    existsSync(join(dir, "resolved-threads")) &&
     readFileSync(join(dir, "resolved-threads"), "utf8")
       .split("\n")
       .includes(id);
@@ -234,18 +238,30 @@ export function repositoryQuery(
   const first = Number(arg("first"));
   const after = arg("after") === "" ? 0 : Number(arg("after"));
   const query = arg("query");
-  const closingLimit = Number(/closingIssuesReferences\(first: (\d+)\)/.exec(query)?.[1]);
+  const closingLimit = Number(
+    /closingIssuesReferences\(first: (\d+)\)/.exec(query)?.[1],
+  );
   const all = json("prs-open.json") as Listed[];
-  const nodes = all.slice(after, after + first).map((p) => {
+  const single = query.includes("query DispatchOpenPull");
+  const selected = single
+    ? all.filter((p) => p.number === Number(arg("number")))
+    : all.slice(after, after + first);
+  const nodes = selected.map((p) => {
     const closing = p.closingIssuesReferences;
     return {
       ...p,
-      ...(closing === undefined ? {} : {
-        closingIssuesReferences: {
-          pageInfo: { hasNextPage: closing.pageInfo.hasNextPage || closing.nodes.length > closingLimit },
-          nodes: closing.nodes.slice(0, closingLimit),
-        },
-      }),
+      ...(closing === undefined
+        ? {}
+        : {
+            closingIssuesReferences: {
+              pageInfo: {
+                hasNextPage:
+                  closing.pageInfo.hasNextPage ||
+                  closing.nodes.length > closingLimit,
+              },
+              nodes: closing.nodes.slice(0, closingLimit),
+            },
+          }),
       author:
         p.author === undefined
           ? null
@@ -263,6 +279,17 @@ export function repositoryQuery(
         : {}),
     };
   });
+  if (single) {
+    return {
+      data: {
+        rateLimit: { cost: 1, remaining: 4990 },
+        repository: {
+          pullRequest:
+            nodes.length === 0 ? null : { ...nodes[0], state: "OPEN" },
+        },
+      },
+    };
+  }
   const more = after + first < all.length;
   const file = has("jig.yaml")
     ? {

@@ -25,15 +25,17 @@ import {
   releaseEnded,
   settleAgents,
 } from "./actions/pickup-hold.ts";
+import { settleRedBases } from "./red-base.ts";
 import { planFailureNotices } from "./failure-notices.ts";
 import { readOutcomes, settleFollowups } from "./followup-outcomes.ts";
 import { readReleases, reconcileReleases } from "./followup-releases.ts";
 import { observePrRead, readIdle, updateIdle } from "./idle.ts";
-import { continuationScopeKeys } from "./station-answer-store.ts";
+import { keptApartKeys } from "./station-answer-store.ts";
 import { type ReadRecord, settledEnds } from "./launches.ts";
+import { keepOwedFollowups } from "./followup-window.ts";
 import { holdBack, type PlanInput, planTick } from "./plan.ts";
 import type { SessionsReport } from "./runtime/port.ts";
-import { deadlineOf, type TickContext } from "./tick-context.ts";
+import { allRecords, deadlineOf, type TickContext } from "./tick-context.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import type { RepoReport } from "./types.ts";
 import { judgesOrders, orderByStewardRecords } from "./steward-orders.ts";
@@ -44,9 +46,21 @@ import { readPickupTree, type TreeReader } from "./pickup-tree.ts";
 import { type CarrierInput, carrierInput } from "./carried-pr.ts";
 import { branchPattern } from "./section.ts";
 import type { PrLinkText } from "./work-links.ts";
-import { preparePriorities } from "./tick-priorities.ts";
+import {
+  holdInvalidPolicyPickups,
+  notStarted,
+  preparePriorities,
+  snapshotItems,
+  type PrioritiesTickInput,
+} from "./tick-priorities.ts";
+import { parkOffObjective } from "./parked-priority.ts";
 import { epicsSourceOf } from "./progress-review-epics.ts";
 import { rearmLockNeeds } from "./rearm-lock-needs.ts";
+import { addProviderNeed } from "./provider-allow.ts";
+import { stewardReady } from "./actions/steward.ts";
+import { stateRoot } from "../receipts.ts";
+import { stationContextOf } from "./line-station.ts";
+import type { ServedStage } from "./account-stages.ts";
 
 /** Put the steward's recorded queue order on the tracked pickups, where this host owns the repository. */
 function orderTracked(
@@ -110,6 +124,9 @@ function observedInput(
     slug: repo.slug,
     values: opened.values,
     root: repo.path,
+    ...(observation.pickupBaseHead === undefined
+      ? {}
+      : { baseHead: observation.pickupBaseHead }),
     section,
     pickups: tracked.pickups,
     claimed: tracked.claimed,
@@ -127,15 +144,14 @@ function observedInput(
   };
 }
 
-/** On the owner host, read the priorities ranking's inputs for the tick to rank once every repository is planned. */
-function preparePrioritiesOf(
+/** The inputs shared by the parked-drive policy and the pickup ranking. */
+function prioritiesInput(
   context: TickContext,
   observation: RepoObservation,
-): void {
+): PrioritiesTickInput {
   const { opened, tracked } = observation;
   const { repo, report } = opened;
-  if (!opened.owner) return;
-  const prepared = preparePriorities(report, {
+  return {
     slug: repo.slug,
     path: repo.path,
     defaultBranch: repo.defaultBranch,
@@ -145,13 +161,10 @@ function preparePrioritiesOf(
     trackerComplete: tracked.claimed !== null && tracked.partial !== true,
     nowMs: context.nowMs,
     enforce: context.options.machine?.priorities?.enforce === true,
+    configValues: opened.values,
     epics: epicsSourceOf(opened.values, tracked.tracker),
     ...deadlineField(context),
-  });
-  if (prepared !== null) {
-    context.priorities ??= [];
-    context.priorities.push(prepared);
-  }
+  };
 }
 
 /** Plan the failure notices and rearm lock needs, held back with every other action. */
@@ -199,27 +212,87 @@ function planFailing(
 }
 
 /** Plan one observed repository into its report. */
-export function planObserved(
+export async function planObserved(
   context: TickContext,
   observation: RepoObservation,
-): void {
+): Promise<void> {
   const { opened, forge } = observation;
   const { repo, report } = opened;
   orderTracked(context, observation);
+  const priorities = prioritiesInput(context, observation);
+  const prepared =
+    opened.owner || priorities.enforce
+      ? preparePriorities(report, priorities)
+      : null;
+  if (prepared !== null && priorities.enforce)
+    await parkOffObjective(context, observation, prepared);
   const onlyLabeled = observation.labels?.onlyLabeled === true;
-  planRepo(
-    context,
-    repo.slug,
-    report,
-    observedInput(context, observation, onlyLabeled),
-  );
+  const input = observedInput(context, observation, onlyLabeled);
+  planRepo(context, repo.slug, report, input);
+  holdInvalidPolicyPickups(report, priorities.enforce === true);
+  await planProviderNeed(context, observation);
+  // The merges planned other than done stay in view past the look-back.
+  if (forge.ok && input.section.followupCommand !== null)
+    keepOwedFollowups(
+      { slug: repo.slug, since: report.followupSince as string },
+      forge.merged,
+      report.quiet,
+      forge.mergedOutOfScope,
+    );
   if (onlyLabeled) report.inScope = [...forge.inScope];
   // Weigh overlap after the priorities ranking so its tiers preserve that rank.
   context.overlaps ??= [];
   context.overlaps.push({ observation });
-  preparePrioritiesOf(context, observation);
+  if (opened.owner && prepared !== null) {
+    prepared.snapshot.items = snapshotItems(
+      { ...priorities, unplaced: report.unplaced },
+      notStarted(report),
+    );
+    context.priorities ??= [];
+    context.priorities.push(prepared);
+  }
   planFailing(context, observation, onlyLabeled);
   report.planned = true;
+}
+
+/** A single repository need, regardless of how many launches the list blocks. */
+async function planProviderNeed(
+  context: TickContext,
+  observation: RepoObservation,
+): Promise<void> {
+  const { repo, section, report, stages } = observation.opened;
+  const machine = context.options.machine;
+  if (machine == null) return;
+  const ready = new Set<ServedStage>();
+  for (const { stage, release } of report.actions) {
+    if (stage === "followup" && release !== undefined) continue;
+    if (
+      (stage === "pickup" || stage === "rearm" || stage === "followup") &&
+      stages.has(stage)
+    )
+      ready.add(stage);
+  }
+  if (
+    context.apply === null &&
+    (await stewardReady(
+      {
+        machine,
+        records: allRecords(context),
+        root: stateRoot(),
+        startedAt: context.startedMs,
+      },
+      observation,
+      stationContextOf(repo.slug, context.lineInputs.get(report.path)),
+    ))
+  )
+    ready.add("steward");
+  addProviderNeed(
+    report,
+    machine.accounts,
+    repo.slug,
+    section.allowedProviders,
+    [...ready],
+  );
 }
 
 /**
@@ -360,8 +433,20 @@ function planRepo(
   const records = settleRecords(context, repo, input.sessions, nowMs);
   // A follow-up that ended keeps its outcome past its record.
   settleFollowups(records);
+  const redBase = settleRedBases(
+    repo,
+    records,
+    input.section,
+    input.baseHead,
+    context.apply !== null,
+  );
   const plan = planTick({
     ...input,
+    ...(redBase.head === undefined ? {} : { baseHead: redBase.head }),
+    redBaseClusters: redBase.clusters,
+    ...(redBase.problem === undefined
+      ? {}
+      : { redBaseProblem: redBase.problem }),
     outcomes: readOutcomes(repo),
     releases: reconcileReleases(
       readReleases(
@@ -374,10 +459,11 @@ function planRepo(
     retried: settledEnds(),
     rerunsHeld: context.rerunsHeld ?? null,
     idleSince: readIdle(repo),
-    scopedItems: continuationScopeKeys(repo),
+    scopedItems: keptApartKeys(repo),
     nowMs,
   });
   report.actions.push(...plan.actions);
+  if (plan.redBase !== undefined) report.redBase = plan.redBase;
   if (plan.moves.length > 0) report.prOpenMoves = plan.moves;
   report.running.push(...plan.running);
   const nudges = readNudges(repo);

@@ -54,7 +54,7 @@ export function batchRecordFields(
   };
 }
 
-/** The actions that may join a batch: a member of a continuation's scope launches apart, so its session is handed the answer. */
+/** The actions that may join a batch: an item a continuation's scope names, or one with an untaken answer of its own, launches apart, so its session is handed the answer meant for it. */
 function apart(actions: Action[], scoped?: ReadonlySet<string>): Action[] {
   return scoped === undefined
     ? actions

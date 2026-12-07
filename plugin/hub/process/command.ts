@@ -30,6 +30,7 @@ import {
 } from "./container.ts";
 import { prepareHostPathsReporting } from "./host-paths.ts";
 import { withServeLock } from "./instance.ts";
+import { runningUid } from "./account.ts";
 import {
   buildImage,
   type InstallRecord,
@@ -77,7 +78,7 @@ async function serveHere(
   }
   const started = await startHub({
     settings: settings.value,
-    identity: { uid: userInfo().uid },
+    identity: { uid: runningUid() },
     stop,
   });
   if (!started.ok) {

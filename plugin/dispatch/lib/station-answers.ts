@@ -42,24 +42,31 @@ import {
   type ShownAnswer,
 } from "../../shared/decision-card.ts";
 import {
+  RESTORE_CARD_OPTION,
   stationOptionId,
+  withRestoreCardOption,
   type StationOptionId,
 } from "../../shared/decisions/station.ts";
 import { optionNameMatches } from "../../shared/decisions/answer-normalize.ts";
 import { readSentAnswer } from "../../shared/decisions/answer-record.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import {
+  answerOrder,
   type CommentLike,
   disputedAnswers,
-  latestAnswers,
   parseAnswerComment,
 } from "../../skills/drive-pr/scripts/lib/answer-forms.ts";
 import type { ParkedItem } from "../../skills/drive-pr/scripts/lib/state/park-frame.ts";
 import type { PendingAnswer } from "../../skills/drive-pr/scripts/lib/state/pass-handoff.ts";
 import type { LineDecision, NeedCause } from "./dashboard-contract.ts";
 import { type StationContext, stationDecision } from "./line-station.ts";
-import { setPersonPickupHold } from "./person-pickup-holds.ts";
-import { parsePickupPr } from "./pickup-condition.ts";
+import {
+  holdPickupForPerson,
+  holdPickupFromAnswer,
+  pickupHeldWhy,
+  pickupHoldOf,
+  pickupWaitPr,
+} from "./pickup-answer-holds.ts";
 import { isTakenNeed, owedTags, takenDecision } from "./release-groups.ts";
 import type { TrackerConversation } from "./tracker-answers.ts";
 import {
@@ -95,6 +102,7 @@ interface AnswerReading {
   state?: AnswerState;
   /** The answer every person agrees on, a structured one naming the current digest; absent when none counts. */
   counted?: PendingAnswer;
+  withdrawn?: true;
 }
 
 /** The parked item the shared reader and `jig send` read a station's decision as. */
@@ -121,13 +129,28 @@ function answerOf(
   decision: LineDecision,
   c: CommentLike,
 ): PendingAnswer | null {
-  const answer = parseAnswerComment(
-    stationItem(decision),
-    c,
-    "conversation",
-    decision.answer?.framedBy === "dispatcher",
-  );
+  const item = stationItem(decision);
+  const dispatcher = decision.answer?.framedBy === "dispatcher";
+  const canRestore =
+    dispatcher &&
+    item.decision?.call.options.some((option) => option.id === "hold") === true;
+  if (canRestore && item.decision !== undefined)
+    item.decision = withRestoreCardOption(item.decision);
+  const answer = parseAnswerComment(item, c, "conversation", dispatcher);
   if (answer === null) return null;
+  // A withdrawal for older facts must not replace this author's current vote.
+  if (
+    canRestore &&
+    answer.stale === true &&
+    answer.digest !== undefined &&
+    parseAnswerComment(
+      { ...item, digest: answer.digest },
+      c,
+      "conversation",
+      dispatcher,
+    )?.choice?.option === RESTORE_CARD_OPTION
+  )
+    return null;
   // A structured answer acts only when it names the framing it answers.
   return answer.choice !== undefined && answer.digest !== decision.digest
     ? { ...answer, stale: true as const }
@@ -187,6 +210,38 @@ function currentReleaseAnswers(
   return decision.key === "release" && current.length > 0 ? current : answers;
 }
 
+/** Fold each person's latest answer, letting them withdraw their own current hold. */
+function activeStationAnswers(
+  decision: LineDecision,
+  parsed: PendingAnswer[],
+): { answers: PendingAnswer[]; withdrawn?: true } {
+  const active = new Map<string, PendingAnswer>();
+  let withdrawn: true | undefined;
+  for (const answer of parsed.sort(answerOrder)) {
+    const author = answer.author.toLowerCase();
+    if (
+      decision.answer?.framedBy === "dispatcher" &&
+      answer.choice?.option === RESTORE_CARD_OPTION
+    ) {
+      const prior = active.get(author);
+      if (
+        answer.stale !== true &&
+        prior?.stale !== true &&
+        stationOptionId(prior?.choice?.option ?? "") === "hold"
+      ) {
+        active.delete(author);
+        withdrawn = true;
+      }
+    } else active.set(author, answer);
+  }
+  return {
+    answers: [...active.values()].sort((a, b) =>
+      a.author.toLowerCase().localeCompare(b.author.toLowerCase()),
+    ),
+    ...(withdrawn ? { withdrawn } : {}),
+  };
+}
+
 /** The answers `comments` and the dispatcher's `own` give `decision`: each person's latest. */
 function readStationAnswers(
   decision: LineDecision,
@@ -199,8 +254,9 @@ function readStationAnswers(
       ? []
       : own.comments.map((c) => ownAnswerOf(decision, c, own.name))),
   ].filter((a) => a !== null);
-  const answers = currentReleaseAnswers(decision, latestAnswers(parsed));
-  if (answers.length === 0) return { answers };
+  const reading = activeStationAnswers(decision, parsed);
+  const answers = currentReleaseAnswers(decision, reading.answers);
+  if (answers.length === 0) return reading;
   if (answers.some((a) => a.stale === true)) return { answers, state: "stale" };
   if (disputedAnswers(answers)) return { answers, state: "disputed" };
   const [first] = answers;
@@ -230,11 +286,8 @@ export function countsAsSent(
     url: "",
     body,
   };
-  const { counted } = readStationAnswers(decision, [], {
-    name: login,
-    comments: [comment],
-  });
-  return counted?.choice?.option === option;
+  const answer = ownAnswerOf(decision, comment, login);
+  return answer?.stale !== true && answer?.choice?.option === option;
 }
 
 /**
@@ -388,7 +441,14 @@ const DISPATCHER_STEPS: Readonly<
       return notHere("the release's failed gates cannot be retried here");
     return tags.length === 1 ? rerun(only) : rerunEach(tags, rerun);
   },
-  inspect: () => Promise.resolve(ok("a person took the release investigation")),
+  inspect: (_action, _ports, pr) =>
+    Promise.resolve(
+      ok(
+        pr === null
+          ? "a person took the release investigation"
+          : "a person took the drive investigation",
+      ),
+    ),
   tag: () => Promise.resolve(ok("a person took the manual tagging step")),
   rerun: (action, ports) => followupStep(action, ports, false),
   done: (action, ports) => followupStep(action, ports, true),
@@ -456,52 +516,6 @@ async function sessionStep(
     : ports.continueBatch(action.target, record);
 }
 
-function pickupWaitPr(
-  decision: LineDecision,
-  answer: PendingAnswer,
-): string | undefined {
-  if (
-    decision.answer?.station !== "pickup" ||
-    decision.answer.framedBy !== "session"
-  )
-    return undefined;
-  return /^wait for (?:pr )?(#[1-9]\d*) to merge$/i.exec(
-    answer.choice?.option ?? "",
-  )?.[1];
-}
-
-function holdPickupFromAnswer(
-  row: AnswerRow,
-  action: Action,
-  answer: PendingAnswer,
-  pr: string,
-  root: string | undefined,
-): Outcome<string, "refused"> {
-  const number = parsePickupPr(pr);
-  const resumeRecord = evidenceText(action, "record");
-  if (number === null || resumeRecord === null)
-    return refused(
-      "the conditional hold needs a valid pull request and a pickup record",
-    );
-  if (answer.choice?.note !== undefined)
-    return refused("answer without a note to place this conditional hold");
-  const held = setPersonPickupHold(
-    row.repo,
-    action.target,
-    {
-      by: answer.author,
-      title: evidenceText(action, "title") ?? action.target,
-      url: evidenceText(action, "url"),
-      condition: { kind: "pr-merged", pr: number },
-      resumeRecord,
-    },
-    root,
-  );
-  return held.ok
-    ? ok(`held ${action.target} until PR #${number} merges`)
-    : held;
-}
-
 /** What the next session is handed for a counted answer, for a step that starts one. */
 function carriedOf(
   decision: LineDecision,
@@ -553,7 +567,8 @@ function carryOf(
   if (
     step === undefined ||
     !STARTS_SESSION.has(step) ||
-    pickupWaitPr(decision, counted) !== undefined
+    pickupWaitPr(decision, counted) !== undefined ||
+    pickupHoldOf(decision, counted) !== undefined
   )
     return null;
   const carried = carriedOf(decision, counted);
@@ -572,6 +587,7 @@ function carryOf(
 /** The step the counted answer takes, run. */
 async function stepOutcome(
   action: Action & { cause: NeedCause },
+  decision: LineDecision,
   step: ReturnType<typeof stepOf>,
   waitPr: string | undefined,
   run: { counted: PendingAnswer; row: AnswerRow; ports: StationPorts },
@@ -580,6 +596,9 @@ async function stepOutcome(
   const { counted, row, ports } = run;
   if (waitPr !== undefined)
     return holdPickupFromAnswer(row, action, counted, waitPr, root);
+  const hold = pickupHoldOf(decision, counted);
+  if (hold !== undefined)
+    return holdPickupForPerson(row, action, counted, hold, { ports, root });
   if (step === undefined)
     return refused(
       `${counted.choice?.option ?? ""} is not an option the dispatcher carries out`,
@@ -601,6 +620,13 @@ function stepRead(outcome: Outcome<string | BatchContinuation, StepFailure>): {
     : { detail: value.detail, continued: value };
 }
 
+/** The dispatcher's steps that leave the work to a person, so the answer reads `held`. */
+const HANDS_OFF: ReadonlySet<ReturnType<typeof stepOf>> = new Set([
+  "hold",
+  "inspect",
+  "tag",
+]);
+
 /** Run the counted answer's step once, and keep how it ended. */
 async function act(
   action: Action & { cause: NeedCause },
@@ -615,6 +641,7 @@ async function act(
   const waitPr = pickupWaitPr(decision, counted);
   const outcome = await stepOutcome(
     action,
+    decision,
     step,
     waitPr,
     { counted, row, ports },
@@ -623,9 +650,8 @@ async function act(
   const { detail, continued } = stepRead(outcome);
   const handedOff =
     waitPr !== undefined ||
-    step === "hold" ||
-    step === "inspect" ||
-    step === "tag";
+    pickupHoldOf(decision, counted) !== undefined ||
+    HANDS_OFF.has(step);
   if (!outcome.ok && outcome.failure.code === "waiting") {
     unclaimAnswer(row, root);
     return {
@@ -799,7 +825,7 @@ function ownOnly(
   own: TrackerConversation["own"],
   item: string,
 ): string | null {
-  if (read.answers.length > 0) return null;
+  if (read.answers.length > 0 || read.withdrawn) return null;
   if (readStationAnswers(decision, own.comments, null).answers.length === 0)
     return null;
   return `the only answer on ${item} is by ${own.name}, the user the dispatcher's own tracker credential acts as, whose comments the tick counts only with the record jig send writes; answer with jig send, answer on the tracker as another user, or give the dispatcher a tracker user of its own`;
@@ -891,17 +917,34 @@ export async function settleStationAnswers(
       target: action.target,
       class: "answered-hold",
       why: answeredHoldWhy(action),
+      ...hiddenCard(action),
     });
+}
+
+/** Only a plain hide answer gives an actionable hidden card. */
+function hiddenCard(
+  action: Action,
+): Pick<RepoReport["quiet"][number], "hidden"> {
+  const acted = action.answered?.acted;
+  if (acted?.outcome !== "held" || stationOptionId(acted.option) !== "hold")
+    return {};
+  const answer = action.answered?.answers.find(
+    (entry) => `${entry.url} ${entry.at}` === acted.answer,
+  );
+  if (answer === undefined) return {};
+  const { author, at, note } = answer;
+  return {
+    hidden: {
+      action,
+      heldBy: { author, at, ...(note === undefined ? {} : { note }) },
+    },
+  };
 }
 
 /** Why an answered need sits among the report's quiet entries. */
 function answeredHoldWhy(action: Action): string {
-  const acted = action.answered?.acted;
-  if (
-    acted?.detail != null &&
-    /^held .+ until PR #\d+ merges$/.test(acted.detail)
-  )
-    return `${acted.author} chose ${acted.option}; ${acted.detail}, and the pickup resumes when it merges`;
+  const held = pickupHeldWhy(action.answered?.acted);
+  if (held !== null) return held;
   if (action.cause !== "release-owed")
     return `${action.answered?.acted?.author ?? "a person"} chose I'll handle it — hide this card for this ${action.cause ?? "need"}; nothing is done and the work stays where it is; it returns when its facts change`;
   const unread = action.answered?.unread;

@@ -56,6 +56,7 @@ import { readLogin } from "../ask/lib/forge.ts";
 import { machineFile } from "../ask/lib/local.ts";
 import { reading } from "../ask/lib/reading.ts";
 import { planAnswerRequest } from "./lib/answer.ts";
+import { planAccountRequest } from "./lib/account.ts";
 import { openTrackerHere, planTrackerAnswer } from "./lib/answer-tracker.ts";
 import { planAssign } from "./lib/assign.ts";
 import { planPickupHold } from "./lib/pickup-hold.ts";
@@ -93,7 +94,7 @@ export const sendCommand = command(
   object({
     words: multiple(
       argument(string({ metavar: "WORD" }), {
-        description: message`The address (station@owner/name#key, or the address and its key as two words: drive@jig 456; a steward address names its repository alone: steward@owner/name), then the verb and its arguments. The verbs: assign (pickup); drive, rearm, answer <key> <text>, answer --all --approve, pause, resume <hold-push|pause|stop>, stop, hold-push (drive); answer <key> --approve|--choose <option> (drive, followup, pickup); hold, release (drive, followup, pickup); start (steward).`,
+        description: message`The address (station@owner/name#key, or the address and its key as two words: drive@jig 456; a steward address names its repository alone: steward@owner/name; a local provider account uses account@host#name), then the verb and its arguments. The verbs: assign (pickup); drive, rearm, answer <key> <text>, answer --all --approve, pause, resume <hold-push|pause|stop>, stop, hold-push (drive); answer <key> --approve|--choose <option> (drive, followup, pickup); hold, release (drive, followup, pickup); start (steward); retest, clear (account).`,
       }),
     ),
     approve: option("--approve", {
@@ -131,7 +132,7 @@ export const sendCommand = command(
     }),
     as: optional(
       option("--as", string({ metavar: "LOGIN" }), {
-        description: message`Refuse unless this machine writes as LOGIN: the forge login, or for tracker item commands the tracker's user.`,
+        description: message`Refuse unless this machine writes as LOGIN: the forge login, the tracker user for item commands, or the local user for an account command.`,
       }),
     ),
   }),
@@ -251,6 +252,9 @@ async function planFor(
   const ctx = contextFor(resolved, r, login.value);
   const writesAs = `${login.value}, the login the forge client here is signed in as`;
   switch (request.verb) {
+    case "retest":
+    case "clear":
+      return refused("account requests use a local host address");
     case "drive":
     case "rearm":
     case "withdraw-rearm":
@@ -368,6 +372,15 @@ export async function sendMain(args: SendArguments): Promise<number> {
   const condition = pickupConditionOf(args, written.value.station, request);
   const refusedHere = standing(request);
   if (refusedHere !== null) return refusal(refusedHere);
+  if (request.verb === "retest" || request.verb === "clear") {
+    const planned = planAccountRequest(
+      written.value.key,
+      request.verb,
+      args.as,
+    );
+    if (!planned.ok) return refusal(planned.failure.reason);
+    return sendPlan(planned.value, null, args.dryRun);
+  }
   const strict = () =>
     resolveAddress(
       text,
@@ -396,7 +409,7 @@ export async function sendMain(args: SendArguments): Promise<number> {
 /** Print `plan`, then, unless this is a dry run, write it and say what was sent. */
 async function sendPlan(
   plan: Plan,
-  resolved: ResolvedAddress,
+  resolved: ResolvedAddress | null,
   dryRun: boolean,
 ): Promise<number> {
   console.log(renderPlan(plan, dryRun));
@@ -410,7 +423,11 @@ async function sendPlan(
   const part = typeof sent === "string" ? null : sent;
   // What was posted is read whether or not the rest was: wake its reader either way.
   console.log(
-    renderSent(plan, part?.sent ?? (sent as string), wake(resolved, plan)),
+    renderSent(
+      plan,
+      part?.sent ?? (sent as string),
+      resolved === null ? null : wake(resolved, plan),
+    ),
   );
   if (part === null) return SEND_EXIT.SENT;
   console.error(

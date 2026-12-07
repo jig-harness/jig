@@ -58,6 +58,7 @@ are listed in the Jig Protocol's [Addresses chapter](../../protocol/addresses.md
 | what happens after a merge, the follow-up | `followup` | the merged pull request's number |
 | a tracker item, an issue to pick up | `pickup` | the item's key as the tracker writes it; on GitHub Issues the number alone |
 | a repository's steward, a steward pass | `steward` | none: the address is `steward@<owner>/<name>` alone, and `jig ask` does not take it |
+| a provider account | `account` | the account's name, at the literal host `host` |
 
 - **The repository** is `owner/name` in full when the person gave it or the
   conversation already settled it. Its short name works where the
@@ -278,6 +279,7 @@ are not proof that full CI passed.
 | approve every parked question it may approve at once | `jig send drive@<owner>/<name> <PR> answer --all --approve --dry-run` |
 | approve a failed follow-up's decision (the key `jig ask --waiting` shows; a pickup's need is answered through `pickup@` and its item, a stopped drive's through `drive@`) | `jig send followup@<owner>/<name> <PR> answer <key> --approve --dry-run` |
 | choose one option of a need's decision | `jig send followup@<owner>/<name> <PR> answer <key> --choose '<option>' --dry-run` |
+| bring back a card hidden by an answer (use the address and key from `jig ask`) | `jig send <address> answer <key> --choose 'Bring this card back' --dry-run` |
 | pause a drive | `jig send drive@<owner>/<name> <PR> pause --dry-run` |
 | hold a drive's pushes | `jig send drive@<owner>/<name> <PR> hold-push --dry-run` |
 | withdraw a pause | `jig send drive@<owner>/<name> <PR> resume pause --dry-run` |
@@ -302,8 +304,11 @@ hold-push` or `resume stop`. The mailbox verbs (`pause`, `hold-push`,
 elsewhere `send` refuses and names that host.
 
 `rearm` requests the dispatcher's next tick to re-arm a stopped drive on an
-admitted account in its existing worktree. It refuses a running drive, a
-person's recorded stop and a missing local tree. An exit `12` recovery gets
+admitted account in its existing worktree. A drive its ledger records
+running counts as stopped once this host shows its driver gone and no
+launch holds it. It refuses a running drive (saying it may be dead where
+this host cannot show its driver's run ended), a person's recorded stop and
+a missing local tree. An exit `12` recovery gets
 one automatic attempt per head; its repeated stop names `rearm` for the
 person's next attempt after inspecting the handoff.
 

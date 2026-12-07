@@ -93,6 +93,7 @@ import {
   entryLabels,
   type FindingFile,
   unfilledGroups,
+  unmetChoice,
 } from "./lib/deferred-labels.ts";
 import {
   type DeferredEntry,
@@ -572,7 +573,9 @@ export async function fileDeferred(
 /**
  * What each entry is filed as, or why a person files it. The review threads'
  * files are read once, and the catalog once, the first time an entry needs a
- * label derived; a repository whose taxonomy requires no other group reads
+ * label derived — a required group its label leaves unfilled, or a choice of
+ * the label's own the areas may supply; a repository whose taxonomy requires
+ * no other group and whose followup label carries no unmet choice reads
  * neither.
  */
 function planner(
@@ -599,9 +602,11 @@ function planner(
     const facets = entryFacets(entry, opts.facets);
     if ("why" in facets) return facets;
     let file: FindingFile = { none: "it is a summary finding" };
+    const entryType = facets.type ?? entry.type;
     if (
-      unfilledGroups(opts.label, taxonomy).length > 0 &&
-      entry.fingerprint === undefined
+      entry.fingerprint === undefined &&
+      (unfilledGroups(opts.label, taxonomy).length > 0 ||
+        (taxonomy !== null && unmetChoice([opts.label], taxonomy, entryType)))
     ) {
       paths ??= forge.threadPaths(pr);
       const path = (await paths).get(entry.source);
@@ -618,7 +623,7 @@ function planner(
       taxonomy,
       readCatalog,
       [],
-      facets.type ?? entry.type,
+      entryType,
     );
     if ("why" in labels) return labels;
     return {

@@ -45,6 +45,7 @@ const ACTS: Record<NeedCause, PersonAct> = {
   "release-owed": "answer",
   "double-claim": "choose the session that keeps the item",
   stalled: "look at the stalled pickup",
+  "red-base": "fix the base branch, or acknowledge its commit",
   "nudge-unanswered": "answer the waiting session",
   "pickup-question":
     "settle the pickup's question, then return the item to the dispatch states",
@@ -53,12 +54,14 @@ const ACTS: Record<NeedCause, PersonAct> = {
   "epic-plan": "re-run the epic's planner or remove its plan",
   "tracker-unreachable": "authorize the account's tracker credential",
   "account-sign-in": "sign in to the account again",
+  "account-credential-command": "investigate the account's credential command",
   "account-startup": "investigate the account's startup failures",
   "account-credit": "add credit with the provider, then clear the park",
   "low-quota": "inspect the quota spending",
   "calls-failing": "inspect the failing caller",
   "probe-floor": "inspect the quota spending",
   "state-storage": "inspect Jig state storage",
+  "no-allowed-provider": "configure an allowed provider account",
 };
 
 export function personAct(cause: NeedCause): PersonAct {
@@ -68,7 +71,7 @@ export function personAct(cause: NeedCause): PersonAct {
 /** One address that waits on a person. */
 export interface WaitingEntry {
   people: string[];
-  /** A station address, or a host-wide target that has no station address. */
+  /** A station address, or a target that has no station address: a host-wide need, or a repository's red-base pause. */
   address: string | null;
   target: string;
   act: PersonAct;
@@ -134,8 +137,19 @@ function shared(need: LineNeed): Omit<WaitingEntry, "address" | "questions"> {
 
 /** A need as an address, or the host target for a host-wide need. */
 function entryOf(need: LineNeed): WaitingEntry | null {
-  if (need.repo === HOST_NEED_REPO)
-    return { address: null, ...shared(need), questions: [] };
+  const host = need.repo === HOST_NEED_REPO;
+  const questions = [
+    ...(need.question ? [need.question] : []),
+    ...need.decisions.map((d) =>
+      !host && d.decision === undefined
+        ? (d.question ?? d.lines.join("\n"))
+        : d.lines.join("\n"),
+    ),
+  ].filter((q) => q.length > 0);
+  // A red-base pause is a repository-level need: no pickup item carries it,
+  // and the act that clears it names the base branch, not a station.
+  if (host || need.cause === "red-base" || need.cause === "no-allowed-provider")
+    return { address: null, ...shared(need), questions };
   const station = stationOf(need);
   const key =
     station === "pickup"
@@ -147,14 +161,7 @@ function entryOf(need: LineNeed): WaitingEntry | null {
   return {
     address: formatAddress({ station, repo: need.repo, key }),
     ...shared(need),
-    questions: [
-      ...(need.question ? [need.question] : []),
-      ...need.decisions.map((d) =>
-        d.decision === undefined
-          ? (d.question ?? d.lines.join("\n"))
-          : d.lines.join("\n"),
-      ),
-    ].filter((q) => q.length > 0),
+    questions,
   };
 }
 

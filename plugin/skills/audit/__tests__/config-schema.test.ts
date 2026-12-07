@@ -73,6 +73,7 @@ import {
 } from "../../drive-pr/scripts/lib/state/churn.ts";
 import { DEFAULT_HOTSPOT_MIN_MERGES } from "../../resolve-conflicts/scripts/lib/classify.ts";
 import { SKILL_NAME_PATTERN } from "../../../shared/ci-status.ts";
+import { DEFAULT_START_POLICY } from "../../../shared/priorities/start-policy.ts";
 import { DEFAULT_REMOTE } from "../../../shared/consumer.ts";
 import {
   BOARD_CONFIG_KEYS,
@@ -166,6 +167,11 @@ import {
 } from "../../../dispatch/lib/load-config.ts";
 const schema = loadSchema();
 const field = (path: string) => schema.fields.find((f) => f.path === path);
+const priorityDefaults = {
+  "priorities.start_policy.unallocated": DEFAULT_START_POLICY.unallocated,
+  "priorities.start_policy.hold_bug_other": DEFAULT_START_POLICY.holdOtherBugs,
+  "priorities.start_policy.objective_bugs": DEFAULT_START_POLICY.objectiveBugs,
+};
 const under = (prefix: string) =>
   schema.fields
     .filter((f) => f.path.startsWith(`${prefix}.`))
@@ -380,6 +386,32 @@ describe("the reading skills", () => {
     expect(field("do_item.post_merge_state")?.values).toEqual([
       ...POST_MERGE_STATES,
     ]);
+    expect(field("ci.repair_skill")?.pattern).toBe(SKILL_NAME_PATTERN.source);
+    expect(field("drive.pass_args")?.items).toEqual({
+      type: "string",
+      pattern: PASS_ARG_PATTERN.source,
+    });
+    expect(field("pull_requests.issue_link")?.values).toEqual([...ISSUE_LINKS]);
+    expect(field("pull_requests.title_format")?.values).toEqual([
+      ...TITLE_FORMATS,
+    ]);
+    expect(field("issue_tracker.states")?.keys).toEqual([...CANONICAL_STATES]);
+    expect(field("issue_tracker.adapter")?.values).toEqual(knownAdapters());
+    expect(field("reflection.store")?.values).toEqual([...STORE_KINDS]);
+    expect(field("reflection.mode")?.values).toEqual([...MODES]);
+    expect(field("changelog.format")?.values).toEqual([...FORMAT_IDS]);
+    expect(field("followup.off")?.items).toEqual({
+      type: "enum",
+      values: [...ARM_IDS],
+    });
+    expect(field("followup.authority")?.keys).toEqual([...ACT_IDS]);
+    expect(field("followup.authority")?.values_type).toEqual({
+      type: "enum",
+      values: [...LEVELS],
+    });
+  });
+
+  test("accept the same model names as the drive", () => {
     const passModelPattern = field("drive.pass_model")?.pattern;
     expect(passModelPattern).toBeDefined();
     const schemaPassModel = new RegExp(passModelPattern as string);
@@ -439,29 +471,6 @@ describe("the reading skills", () => {
     // A supplementary-plane letter is an ordinary model character too.
     expect(schemaPassModel.test("\u{10400}-model")).toBe(true);
     expect(PASS_MODEL_PATTERN.test("\u{10400}-model")).toBe(true);
-    expect(field("ci.repair_skill")?.pattern).toBe(SKILL_NAME_PATTERN.source);
-    expect(field("drive.pass_args")?.items).toEqual({
-      type: "string",
-      pattern: PASS_ARG_PATTERN.source,
-    });
-    expect(field("pull_requests.issue_link")?.values).toEqual([...ISSUE_LINKS]);
-    expect(field("pull_requests.title_format")?.values).toEqual([
-      ...TITLE_FORMATS,
-    ]);
-    expect(field("issue_tracker.states")?.keys).toEqual([...CANONICAL_STATES]);
-    expect(field("issue_tracker.adapter")?.values).toEqual(knownAdapters());
-    expect(field("reflection.store")?.values).toEqual([...STORE_KINDS]);
-    expect(field("reflection.mode")?.values).toEqual([...MODES]);
-    expect(field("changelog.format")?.values).toEqual([...FORMAT_IDS]);
-    expect(field("followup.off")?.items).toEqual({
-      type: "enum",
-      values: [...ARM_IDS],
-    });
-    expect(field("followup.authority")?.keys).toEqual([...ACT_IDS]);
-    expect(field("followup.authority")?.values_type).toEqual({
-      type: "enum",
-      values: [...LEVELS],
-    });
   });
 
   test("type a repository arm's keys as the follow-up reads them", () => {
@@ -578,8 +587,8 @@ describe("the reading skills", () => {
   });
 
   test("use the defaults the schema lists", () => {
-    const policy = parsePrPolicy({});
-    const statusPolling = readStatusPolling({});
+    const policy = parsePrPolicy({}),
+      statusPolling = readStatusPolling({});
     const dispatch = dispatchSection({});
     if (!dispatch.ok) throw new Error(dispatch.failure.reason);
     const withPool = dispatchSection({
@@ -593,6 +602,7 @@ describe("the reading skills", () => {
         .map((f) => [f.path, f.default]),
     );
     expect(defaults).toEqual({
+      ...priorityDefaults,
       "pull_requests.stacking": policy.stacking,
       "pull_requests.mark_ready": policy.markReady,
       "pull_requests.branch_name": policy.branchName,
@@ -882,7 +892,10 @@ describe("the reading skills", () => {
   });
 
   test("read the fields the schema lists in their strict maps", () => {
-    expect(under("pull_requests").sort()).toEqual([...KNOWN_KEYS].sort());
+    const pullRequestKeys = new Set(
+      under("pull_requests").map((key) => key.split(".")[0]),
+    );
+    expect([...pullRequestKeys].sort()).toEqual([...KNOWN_KEYS].sort());
     expect(under("issue_tracker.labels").sort()).toEqual(
       [...LABEL_KEYS].sort(),
     );

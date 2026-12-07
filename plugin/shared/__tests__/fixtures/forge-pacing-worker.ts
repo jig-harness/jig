@@ -1,5 +1,6 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { claimForgeSlot } from "../../outbound/forge-pacing.ts";
+import { sqliteContention } from "../../records/db.ts";
 import { currentMs } from "../../time.ts";
 import { systemClock } from "../../clock.ts";
 
@@ -12,10 +13,7 @@ if (!existsSync(gate)) process.exit(3);
 let result = claimForgeSlot(owner, Number(nowText), path);
 while (
   !result.ok &&
-  typeof result.failure.cause === "object" &&
-  result.failure.cause !== null &&
-  "code" in result.failure.cause &&
-  result.failure.cause.code === "SQLITE_BUSY" &&
+  sqliteContention(result.failure.cause) &&
   currentMs() < deadline
 ) {
   await systemClock.sleep(5);

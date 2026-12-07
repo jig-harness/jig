@@ -130,11 +130,15 @@ function recordedWord(n: LineNeed, tracker: Tracker): string {
   if (n.cause === "epic-plan") return "epic plan cannot place its children";
   if (n.cause === "tracker-unreachable")
     return `${itemWords(tracker).name ?? "issues"} unreachable`;
-  if (n.cause === "account-sign-in") return "sign-in refused";
-  if (n.cause === "account-startup") return "repeated startup failures";
-  if (n.cause === "account-credit") return "credit spent";
-  return n.cause;
+  return accountCauseWords[n.cause] ?? n.cause;
 }
+
+const accountCauseWords: Partial<Record<LineNeed["cause"], string>> = {
+  "account-sign-in": "sign-in refused",
+  "account-credential-command": "credential command failed",
+  "account-startup": "repeated startup failures",
+  "account-credit": "credit spent",
+};
 
 /** What a work item's card with no link says. */
 function noLinkOf(n: LineNeed, tracker: Tracker): string | null {
@@ -142,6 +146,7 @@ function noLinkOf(n: LineNeed, tracker: Tracker): string | null {
     n.url !== null ||
     n.repo === "host" ||
     n.cause === "state-storage" ||
+    n.cause === "no-allowed-provider" ||
     n.cause === "tracker-unreachable"
   )
     return null;
@@ -234,6 +239,16 @@ function recommendationLine(
 
 /** The destination the station's reader names, checked against its link. */
 function sendFor(n: LineNeed, rows: DecisionRow[]): NeedView["send"] {
+  if (
+    n.repo === "host" &&
+    (n.cause === "account-credential-command" ||
+      n.cause === "account-sign-in") &&
+    n.decisions.length > 0
+  )
+    return {
+      absent:
+        "Use the account command shown on this card from the dispatcher host.",
+    };
   const answer = n.decisions[0]?.answer;
   return sendTargetOf({
     repo: n.repo,

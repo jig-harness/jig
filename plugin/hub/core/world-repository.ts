@@ -3,7 +3,10 @@
  * pull requests: what the dispatcher's observe phase reads of the
  * repository itself (its name and default branch), its open GitHub issues
  * for a queue kept on GitHub Issues, and its recent merges, whose comments
- * carry the follow-up markers. Each read here is a conditional REST read
+ * carry the follow-up markers, with the earliest merge time that listing
+ * covers (`mergesSince`), each merge's time (`recentMergeTimes`) and whether
+ * the listing stopped at its page cap (`mergesCapped`), all null with it.
+ * Each read here is a conditional REST read
  * through the governed outbound port; an answer GitHub gives as
  * `304 Not Modified` costs no request of the primary rate limit.
  *
@@ -15,7 +18,7 @@
  * | --- | --- | --- |
  * | The repository (`GET /repos/{r}`) | 1 | 0 |
  * | Its open issues and pull requests, 100 a page | 1 a page, at most 3 | 0 |
- * | Its recently updated closed pull requests, through the retention boundary | 1 a page, at most 3 | 0 |
+ * | Its recently updated closed pull requests, through the retention boundary | 1 a page, at most 10 | 0 |
  * | One GitHub issue (`GET /repos/{r}/issues/{n}`) | 1 | 0 |
  */
 import { ok } from "../../shared/outcome.ts";
@@ -38,6 +41,15 @@ import {
 /** How many pages of open issues a repository read lists before it stops holding them. */
 const ISSUE_PAGES = 3;
 
+/**
+ * How many pages of recently updated closed pull requests a repository read
+ * lists: 1,000 updated inside the retention, enough for a repository merging
+ * several hundred a week. The listing stops at the retention's start, so a
+ * quieter repository reads only the pages it needs; past the cap it holds
+ * what it read as a partial listing (`mergesCapped`).
+ */
+export const MERGE_PAGES = 10;
+
 /** The REST reads a repository read goes through, from the world reader. */
 export interface RepositoryReads {
   rest(
@@ -52,7 +64,11 @@ export interface RepositoryReads {
     wrapper?: string,
     most?: number,
     stopAfter?: (item: unknown) => boolean,
-  ): Promise<OutboundOutcome<{ items: unknown[]; notModified: boolean }>>;
+    /** Past `most` pages, answer the items read so far as `capped` rather than fail `too-costly`. */
+    partial?: boolean,
+  ): Promise<
+    OutboundOutcome<{ items: unknown[]; notModified: boolean; capped: boolean }>
+  >;
 }
 
 const invalid = (reason: string) => ({
@@ -148,6 +164,31 @@ async function openIssues(
   });
 }
 
+/** Whether a listed pull request was updated before `since`, where the closed listing stops. */
+const updatedBefore = (since: number) => (item: unknown) => {
+  const updatedAt = sourceVersion(record(item)?.updated_at);
+  return updatedAt !== null && updatedAt < since;
+};
+
+/**
+ * The earliest merge time a closed listing of `items` covers: the
+ * retention's start `since`, or for a `capped` one just after the earliest
+ * update it lists, since a pull request merged later was updated later too;
+ * null when a capped listing names no update time.
+ */
+function coveredFrom(
+  items: readonly unknown[],
+  capped: boolean,
+  since: number,
+): number | null {
+  if (!capped) return since;
+  const times = items.flatMap((item) => {
+    const updatedAt = sourceVersion(record(item)?.updated_at);
+    return updatedAt === null ? [] : [updatedAt];
+  });
+  return times.length === 0 ? null : Math.max(since, Math.min(...times) + 1);
+}
+
 /**
  * The pull requests merged among the recently updated closed ones, and
  * merged inside the closed-work retention (`RETENTION.closedWorkFacts`): a
@@ -155,7 +196,13 @@ async function openIssues(
  * (and the follow-up markers in them) are held, and the `recentMerges`
  * fact listing them. A merge older than the retention is left out: the
  * trimming job would delete its target again, and each sweep would
- * re-create and re-read it.
+ * re-create and re-read it. Every pull request merged at or after the
+ * retention's start is listed (one merged later was updated later too), so
+ * `repositoryExtras` keeps that start beside the list as `mergesSince`. A
+ * listing that reaches `MERGE_PAGES` first is kept as far as it read
+ * (`capped`): every pull request merged after the last listed one's update
+ * time was updated after it too, so it covers the merges from just after
+ * that time (`from`).
  */
 async function recentMerges(
   reads: RepositoryReads,
@@ -169,17 +216,48 @@ async function recentMerges(
     repository,
     `/repos/${repository}/pulls?state=closed&sort=updated&direction=desc&per_page=100`,
     undefined,
-    ISSUE_PAGES,
-    (item) => {
-      const pull = record(item);
-      const updatedAt = sourceVersion(pull?.updated_at);
-      return updatedAt !== null && updatedAt < since;
-    },
+    MERGE_PAGES,
+    updatedBefore(since),
+    true,
   );
   if (!answer.ok) return answer;
+  const { items, capped, notModified } = answer.value;
+  const merges = mergeWrites(items, since);
+  if (!merges.ok) return merges;
+  const from = coveredFrom(items, capped, since);
+  if (from === null)
+    return invalid("the hub's closed pull request page lacks its update times");
+  const { writes, numbers, times } = merges.value;
+  return ok({
+    fact: {
+      fact: "recentMerges",
+      value: numbers.sort((a, b) => a - b),
+      version,
+    },
+    times,
+    capped,
+    from,
+    writes,
+    notModified,
+  });
+}
+
+/**
+ * A write for each pull request of a closed listing merged since `since`,
+ * marked to be read when first discovered, with its number and merge time.
+ */
+function mergeWrites(
+  items: readonly unknown[],
+  since: number,
+): OutboundOutcome<{
+  writes: TargetWrite[];
+  numbers: number[];
+  times: Record<string, number>;
+}> {
   const writes: TargetWrite[] = [];
   const numbers: number[] = [];
-  for (const item of answer.value.items) {
+  const times: Record<string, number> = {};
+  for (const item of items) {
     const pull = record(item);
     const number = pull?.number;
     const mergedAt = sourceVersion(pull?.merged_at);
@@ -195,21 +273,20 @@ async function recentMerges(
       return invalid("the hub's closed pull request page lacks a version");
     writes.push({ ...write, markOnHeadChange: "discovered" });
     numbers.push(number);
+    times[String(number)] = mergedAt;
   }
-  return ok({
-    fact: {
-      fact: "recentMerges",
-      value: numbers.sort((a, b) => a - b),
-      version,
-    },
-    writes,
-    notModified: answer.value.notModified,
-  });
+  return ok({ writes, numbers, times });
 }
 
 /** One listing of a repository read: its fact and the writes of what it lists. */
 type Listing = OutboundOutcome<{
   fact: FactWrite;
+  /** The merge listing's merge times, by pull request number. */
+  times?: Record<string, number>;
+  /** Whether the merge listing stopped at its page cap. */
+  capped?: boolean;
+  /** The earliest merge time the merge listing covers. */
+  from?: number;
   writes: TargetWrite[];
   notModified: boolean;
 }>;
@@ -264,8 +341,38 @@ export async function repositoryExtras(
     version,
   );
   if (!merges.ok) return merges;
+  // The earliest merge time the listing covers, each merge's time and
+  // whether the listing is partial, written with it: a reader whose window
+  // starts earlier reads the forge's listing instead, and one whose window
+  // starts later skips the merges before it, which the trimming job may
+  // already have removed.
+  const listed = merges.value.fact.value !== null;
+  const covered: FactWrite[] = [
+    {
+      fact: "mergesSince",
+      value: listed
+        ? (merges.value.from ?? version - RETENTION.closedWorkFacts)
+        : null,
+      version,
+    },
+    {
+      fact: "recentMergeTimes",
+      value: listed ? (merges.value.times ?? {}) : null,
+      version,
+    },
+    {
+      fact: "mergesCapped",
+      value: listed ? (merges.value.capped ?? false) : null,
+      version,
+    },
+  ];
   return ok({
-    facts: [...own.value.facts, issues.value.fact, merges.value.fact],
+    facts: [
+      ...own.value.facts,
+      issues.value.fact,
+      merges.value.fact,
+      ...covered,
+    ],
     writes: [...issues.value.writes, ...merges.value.writes],
     notModified:
       own.value.notModified &&

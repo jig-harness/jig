@@ -42,9 +42,8 @@ the 402, 429 and 401 policies are built (`plugin/dispatch/lib/provider-spend.ts`
 and so is the read of an OpenCode Go account's [usage windows](#usage-windows)
 before each launch (`plugin/dispatch/lib/usage-windows.ts`,
 `plugin/shared/outbound/opencode-go-usage.ts`).
-The rest is not built yet: the allow list's reach over the measurement's replays
-and the repository need when no allowed account exists, redirect
-refusal (see [the routing environment](#the-routing-environment)) and a
+The rest is not built yet: the allow list's reach over the measurement's replays,
+redirect refusal (see [the routing environment](#the-routing-environment)) and a
 minimum length beyond 8 characters are not enforced; the
 per-run ceiling is not handed to the harness as its own limit, and a pass
 over it raises no need; Codex's provider refusals inside a drive's pass are
@@ -53,8 +52,7 @@ refusing a route whose model the account's `models` lacks is not enforced.
 OpenCode keeps its sessions in a database. Jig reads usage and refusals
 from the events an OpenCode launch prints. A refusal read from a drive's
 events parks the account when the drive exits with a failure. Jig does not
-read the usage windows of a flat-rate plan other than OpenCode Go, and the
-session's content stays in the account's database until the idle sweep.
+read the usage windows of a flat-rate plan other than OpenCode Go.
 For metered OpenCode passes, Jig settles costs reported by completed steps
 and estimates unpriced usage when configured model rates cover it. When
 usage may be incomplete or some usage cannot be priced, the ledger marks
@@ -243,8 +241,13 @@ Every pass runs with `--standalone --archived` so it spawns a private
 server honoring that launch's environment and pin rather than attaching to
 a shared background service. Every other `OPENCODE_…` variable the host
 sets (its configuration file, directory, inline configuration or logins) is
-removed with OpenCode's session markers, so the pin is the only
-configuration a launch adds.
+removed with OpenCode's session markers. Headless launches also supply
+definite tool permissions and disable web search in the inline settings,
+and deny the tools that would ask for input (`websearch`, `webfetch`,
+`question`) in the account's global policy file, the layer that outranks a
+repository's or inline configuration's rules.
+The [configuration reference](../plugin/CONFIGURATION.md#provider-accounts)
+describes the tools available to a pass.
 
 **Where OpenCode keeps its state.** OpenCode reads its configuration,
 logins, sessions and caches from the XDG base directories, so a launch puts
@@ -260,9 +263,14 @@ only as a legacy pre-migration fallback. The pass's other programs read
 their XDG directories there too, so the launch points `gh` (`GH_CONFIG_DIR`),
 `mise` (`MISE_CONFIG_DIR`, `MISE_DATA_DIR`, `MISE_STATE_DIR`,
 `MISE_CACHE_DIR`) and, where the host keeps its global Git configuration
-only in its XDG file, `git` (`GIT_CONFIG_GLOBAL`) back at the host's; Git's
-default ignore and attributes files under the host's XDG directory are not
-read in the pass. `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` is set so the
+only in its XDG file, `git` (`GIT_CONFIG_GLOBAL`) back at the host's.
+Before each launch the wrapper copies Git's default ignore and attributes
+files (`git/ignore`, `git/attributes`) from the host's XDG configuration
+directory into the account's, and removes a copy the host no longer has, so
+the pass's Git honours them while the rest of the host's XDG configuration
+stays out of the pass; a host that names its own files in
+`core.excludesFile` or `core.attributesFile` keeps them, since Git then
+reads those. `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` is set so the
 host's `~/.claude/CLAUDE.md` (still read via `global.home`) never leaks to
 the provider; in OpenCode 2.x this skips all `CLAUDE.md` files (including
 repository `CLAUDE.md` files where no `AGENTS.md` sits beside them), while
@@ -376,7 +384,12 @@ The contract of the command:
   whatever the pass printed. Once the launch's exit is recorded, with its
   cost read and its redacted copy kept, the wrapper removes every entry of
   those stores that carries one of the launch's session ids, leaving other
-  sessions on the account alone. A wrapper that dies before that step
+  sessions on the account alone. A harness that keeps every session in one
+  database (OpenCode's `opencode.db`) names the command that deletes one
+  session's rows (`opencode session delete --standalone <id>`, which also
+  deletes its child sessions); the wrapper runs it for each of the launch's
+  sessions in the account's environment, with no credential, under a
+  deadline of 15 seconds a session and 60 seconds in all. A wrapper that dies before that step
   leaves its sessions behind, unredacted, since no other process holds the
   credential to mask them; each tick removes the whole of the session stores
   of every provider account no launch record holds a stage on
@@ -626,9 +639,10 @@ dispatch:
 - **A refused launch.** The launch does not start and nothing is reserved. Its
   receipt and the dashboard line give the reason `provider-not-allowed`, naming
   the provider and the repository, as any other hold does. It raises no need
-  per launch. Planned, not built: a repository that has work ready and no
-  account on the host that its list allows raises one need for the
-  repository, which clears when the list or the accounts change.
+  per launch. When the repository has work ready and no account on the host
+  that its list allows, the dispatcher shows one repository need alongside
+  the launch refusals in the dashboard. The need names the allowed providers
+  and clears when the list or the host's accounts change to admit an account.
 
 ### The harness profile of a stage
 

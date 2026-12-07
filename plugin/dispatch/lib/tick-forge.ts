@@ -4,13 +4,14 @@ import type { PickupArms } from "./pickup-arms.ts";
  * their labels where the repository turns dispatch labels on), read with
  * their comments in the repository's query (`forge-batch.ts`) or, where it
  * did not read, listed on their own, and their ledgers; and the merges
- * with their follow-up markers, read through the shared records
- * (`shared/records/shared.ts`). Every pull request's comments are read
- * once for the tick and shared between its ledger, its park answers and
- * its claims (`tick-comments.ts`); a merge whose `updatedAt` has not moved
- * since the markers were last read is not read again (`merge-reads.ts`),
- * and the comments of the merges that are read are read in one query where
- * there are several. Under
+ * (listed on the forge, or where the tick's reads answer them otherwise,
+ * `ForgeReads.merged`, there) with their follow-up markers, read through
+ * the shared records (`shared/records/shared.ts`). Every pull request's
+ * comments are read once for the tick and shared between its ledger, its
+ * park answers and its claims (`tick-comments.ts`); a merge whose
+ * `updatedAt` has not moved since the markers were last read is not read
+ * again (`merge-reads.ts`), and the comments of the merges that are read
+ * are read in one query where there are several. Under
  * `only_labeled`, a pull request that carries no label of the set is never
  * read for a ledger, and a merge that carries none wants no follow-up; the
  * scope itself is decided once, by `decideScope`.
@@ -24,6 +25,7 @@ import type { PickupArms } from "./pickup-arms.ts";
  * listing fails, and the comment listings the tick's reads refuse
  * (`tick-reads.ts`) read as failed listings.
  */
+import type { TickReads } from "./tick-reads.ts";
 import type { SharedRecords } from "../../shared/records/shared.ts";
 import { adoptionNote, adoptionOf } from "./adopt.ts";
 import { readMarkers } from "./followup-marker.ts";
@@ -56,7 +58,8 @@ import {
   lastForgeReading,
   readFailureOf,
 } from "./read-failures.ts";
-import type { Failure } from "../../shared/outcome.ts";
+import { ok, type Failure, type Outcome } from "../../shared/outcome.ts";
+import { type FollowupWindow, followupWindow } from "./followup-window.ts";
 import type {
   DispatchSection,
   MarkedPr,
@@ -64,7 +67,7 @@ import type {
   RepoReport,
   RepoTarget,
 } from "./types.ts";
-import { currentMs } from "../../shared/time.ts";
+import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 
 /** What the forge gave one repository's tick. */
 export interface ForgeRead {
@@ -85,6 +88,8 @@ export interface ForgeRead {
   created: Map<number, string>;
   drives: Awaited<ReturnType<typeof readDrives>>;
   merged: MarkedPr[];
+  /** Under `only_labeled`, the merges the tick listed that carry no label of the set. */
+  mergedOutOfScope?: number[];
   login: string | null;
   /** What links each open pull request to its items (`work-links.ts`), where the repository's query read them all; absent when it did not. */
   linkTexts?: PrLinkText[];
@@ -92,6 +97,7 @@ export interface ForgeRead {
 
 /** What the forge's part of a tick reads through beside the forge itself: the repository's query, the tick's comment listings, the login read once per repository per tick, and the pool its listings run through. */
 export interface ForgeReads {
+  baseHead?: TickReads["baseHead"];
   repository(path: string): Promise<RepositoryOutcome>;
   pullRequestComments(
     slug: string,
@@ -102,6 +108,15 @@ export interface ForgeReads {
   pool: Pool;
   /** The tick's bound, which no listing starts after; absent for a tick no launcher bounds. */
   bound?: TickBound;
+  /**
+   * The pull requests merged since the follow-up window's start, where
+   * something other than the forge's merged listing answers them (the hub's
+   * copy, `hub-forge.ts`); absent, they are listed on the forge.
+   */
+  merged?: (
+    window: FollowupWindow,
+    read: MergedRead,
+  ) => Promise<Outcome<MergedPr[], "unreadable">>;
 }
 
 /**
@@ -212,6 +227,7 @@ export async function readForge(
     prefetch(reads.comments, repo.slug, toRead);
     const unlabeled = out.open.length - toRead.length;
     const adoption = adoptionOf(section, out.login);
+    const readHead = reads.baseHead?.(repo.slug);
     out.drives = await readDrives(
       repo.slug,
       out.login,
@@ -224,6 +240,13 @@ export async function readForge(
         admit: (read) => reads.pool.run(read),
         bound: reads.bound,
         pickupArms,
+        baseHead:
+          readHead === undefined
+            ? undefined
+            : (branch) =>
+                branch === repo.defaultBranch && repo.defaultHead !== undefined
+                  ? Promise.resolve({ oid: repo.defaultHead })
+                  : readHead(branch),
         reviewer: {
           cwd: repo.path,
           ...(section.reviewerFailures === undefined
@@ -236,27 +259,31 @@ export async function readForge(
       repo.slug,
       out.open.map((p) => p.number),
     );
-    const since = report.followupSince as string;
+    const window = followupWindow(
+      repo.slug,
+      report.followupSince as string,
+      nowMs,
+    );
     out.read = new Set(toRead.map((p) => p.number));
     const observedMs = currentMs();
     const merges =
       section.followupCommand === null
         ? null
-        : await reads.pool.run(() =>
-            heldRead(reads.bound, "the merged pull requests were listed", () =>
-              mergedSince(repo.slug, since, read),
-            ),
-          );
+        : await listMerges(reads, repo.slug, window, read);
     if (merges !== null && !merges.ok) {
       unread(merges.failure.reason, merges.failure);
       return out;
     }
     const listed = merges === null ? [] : merges.value;
     remember(listed);
+    const labelled = managed(listed);
+    out.mergedOutOfScope = listed
+      .filter((p) => !labelled.includes(p))
+      .map((p) => p.number);
     const marked = await withMarkers(
       shared(out.login),
       repo.slug,
-      managed(listed),
+      labelled,
       nowMs,
       out.login,
       (pr) => {
@@ -272,7 +299,7 @@ export async function readForge(
     const detail = `${out.open.length} open pull request(s)${queryNote(queried)}, ${out.drives.length} with a drive ledger${labelNote(labels, unlabeled)}${adoptionNote(adoption, out.drives)}; ${
       section.followupCommand === null
         ? "no dispatch.followup_command, and the follow-up stage is off on this host: no follow-ups"
-        : `${out.merged.length} merged since ${since} (${marked.kept} unchanged since a tick read their markers, not read again${commentsNote(marked.queried)})`
+        : `${mergedNote(out.merged, window)} (${marked.kept} unchanged since a tick read their markers, not read again${commentsNote(marked.queried)})`
     }`;
     report.records.push({
       record: "forge",
@@ -289,6 +316,74 @@ export async function readForge(
     });
   }
   return out;
+}
+
+/** What a merged listing reads beside each pull request: its labels and description, where the repository turns dispatch labels on. */
+export type MergedRead = Parameters<typeof mergedSince>[2];
+
+/** The merges `window` looks at, as the tick's reads answer them (`ForgeReads.merged`), else listed on the forge. */
+function listMerges(
+  reads: ForgeReads,
+  slug: string,
+  window: FollowupWindow,
+  read: MergedRead,
+) {
+  if (reads.merged !== undefined) return reads.merged(window, read);
+  return listedInWindow(reads, slug, window, read);
+}
+
+/** The merges `window` looks at, listed on the forge: those since its start, and the owed ones from before it. */
+async function listedInWindow(
+  reads: Pick<ForgeReads, "pool" | "bound">,
+  slug: string,
+  window: FollowupWindow,
+  read: MergedRead,
+): Promise<Outcome<MergedPr[], "unreadable">> {
+  const [listed, owed] = await Promise.all([
+    reads.pool.run(() =>
+      heldRead(reads.bound, "the merged pull requests were listed", () =>
+        mergedSince(slug, window.start, read),
+      ),
+    ),
+    listOwed(reads, slug, window, read),
+  ]);
+  if (!listed.ok) return listed;
+  if (!owed.ok) return owed;
+  return ok(
+    [...listed.value, ...owed.value].sort((a, b) => a.number - b.number),
+  );
+}
+
+/**
+ * The merges `window` owes from before its start, listed a merge day at a
+ * time: a listing holds at most the forge's result cap, which one listing
+ * across every day since the oldest owed merge could pass.
+ */
+export async function listOwed(
+  reads: Pick<ForgeReads, "pool" | "bound">,
+  slug: string,
+  window: FollowupWindow,
+  read: MergedRead,
+): Promise<Outcome<MergedPr[], "unreadable">> {
+  const days = new Set(
+    [...window.owed.values()].map((at) => isoFromMs(parseMs(at)).slice(0, 10)),
+  );
+  const listings = await Promise.all(
+    [...days].map((day) => {
+      const from = `${day}T00:00:00.000Z`;
+      return reads.pool.run(() =>
+        heldRead(reads.bound, "the owed merged pull requests were listed", () =>
+          mergedSince(slug, from, read, isoFromMs(parseMs(from) + DAY_MS)),
+        ),
+      );
+    }),
+  );
+  const owed: MergedPr[] = [];
+  for (const listed of listings) {
+    if (!listed.ok) return listed;
+    owed.push(...listed.value.filter((pr) => window.owed.has(pr.number)));
+  }
+  return ok(owed);
 }
 
 /** What the query read of one open pull request that links it to its items. */
@@ -351,7 +446,7 @@ function queryNote(queried: RepositoryOutcome): string {
     return ` (the repository query did not read, so each was read on its own: ${queried.failure.reason})`;
   const { pages, cost, overflow, pageSize, mode, source } = queried.value;
   if (source === "hub")
-    return ` (from the hub's copy${overflow.length === 0 ? "" : `; ${overflow.length} whose comments it does not hold, listed on their own`})`;
+    return ` (from the hub's copy${pages === 0 ? "" : `; ${pages} pull request(s) the copy holds too large, in part or out of date read on their own on the forge, ${cost} point(s)`}${overflow.length === 0 ? "" : `; ${overflow.length} whose comments it does not hold, listed on their own`})`;
   const own =
     mode === "state"
       ? "; comments revalidated separately"
@@ -370,10 +465,26 @@ function commentsNote(queried: CommentsOutcome | null): string {
   if (queried === null) return "";
   if (!queried.ok)
     return `; the comments query did not read, so each was listed on its own: ${queried.failure.reason}`;
-  const { pages, cost, overflow } = queried.value;
+  const { pages, cost, overflow, source } = queried.value;
   const own =
     overflow.length === 0 ? "" : `, ${overflow.length} listed on their own`;
+  if (source === "hub")
+    return `; the others' comments from the hub's copy${own}`;
   return `; the others' comments read in one query: ${pages} page(s), ${cost} point(s)${own}`;
+}
+
+/** The owed merges from before the window's start, where there are any. */
+/** How many of the merges read are since the window's start, and how many are owed ones from before it. */
+function mergedNote(
+  merged: readonly { mergedAt: string }[],
+  window: FollowupWindow,
+): string {
+  const startMs = parseMs(window.start);
+  const owed = merged.filter((pr) => parseMs(pr.mergedAt) < startMs).length;
+  const recent = `${merged.length - owed} merged since ${window.start}`;
+  return owed === 0
+    ? recent
+    : `${recent} and ${owed} from before it whose follow-up this host still owes`;
 }
 
 function labelNote(labels: LabelConfig | null, unlabeled: number): string {
@@ -382,6 +493,9 @@ function labelNote(labels: LabelConfig | null, unlabeled: number): string {
     ? ` (dispatch labels on, only labelled pull requests: ${unlabeled} carry no label of the set and are not read)`
     : " (dispatch labels on)";
 }
+
+/** The length of a UTC day. */
+const DAY_MS = 86_400_000;
 
 /** How many merges' markers to read make one query cheaper than a listing each. */
 const QUERY_FROM = 2;

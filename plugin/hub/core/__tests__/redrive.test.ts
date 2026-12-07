@@ -2,29 +2,34 @@
  * The redrive job (`redrive.ts`): a delivery refused with 429 is admitted
  * later, when the job asks GitHub to send it again; a delivery that
  * succeeded or that the hub admitted is never asked for; the log is read
- * page by page back to 3 days, and on a later run back to the mark; a
+ * page by page within the sweep interval, and on a later run back to the mark; a
  * refusal of one delivery is passed, while a retryable failure or a
  * refused credential resumes without asking again; a page that cannot be
  * read by waiting ends the run with the mark where it was; a delivery at
- * the cap is recorded as given up; and with no App the job does nothing.
+ * the cap is recorded as given up; with no App the job does nothing; and
+ * a database lock met outside a storage call fails the run `busy`, retried
+ * by the next run, never a defect.
  */
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ok } from "../../../shared/outcome.ts";
-import {
-  type FailureClass,
-  outboundFailure,
-} from "../../../shared/outbound/failure.ts";
-import { isoFromMs } from "../../../shared/time.ts";
-import type { OutboundAnswer, OutboundRequest } from "../outbound.ts";
-import type { OutboundOutcome } from "../outbound.ts";
+import type { FailureClass } from "../../../shared/outbound/failure.ts";
+import { runJob } from "../jobs.ts";
+import type { MetricSample } from "../observability.ts";
+import { DIRECTORY_PARTITION } from "../partitions.ts";
+import type { OutboundRequest } from "../outbound.ts";
 import {
   FIRST_PAGE,
-  GITHUB_KEEPS_DELIVERIES_MS,
   MARK_MARGIN_MS,
   REDRIVE_JOB,
   redriveHandler,
 } from "../redrive.ts";
 import type { UnitContext } from "../unit.ts";
+import { context, entry, fakeGithub } from "./redrive-fakes.ts";
+import { SWEEP_MS } from "../world-sweep.ts";
 import { DELIVERIES_PER_SECOND } from "../webhooks.ts";
 import {
   githubHeaders,
@@ -35,147 +40,169 @@ import {
 let harness: IntakeHarness;
 afterEach(() => harness.close());
 
-function context(): UnitContext {
-  return {
-    unit: "job:redrive",
-    signal: new AbortController().signal,
-    deadlineAt: Number.MAX_SAFE_INTEGER,
-  };
-}
-
-/** A delivery log entry, as GitHub lists one. */
-function entry(
-  id: number,
-  guid: string,
-  status: string,
-  at: number,
-  redelivery = false,
-) {
-  return {
-    id,
-    guid,
-    delivered_at: isoFromMs(at),
-    redelivery,
-    status,
-    status_code: status === "OK" ? 202 : 429,
-    event: "push",
-  };
-}
-
-/** The App's delivery log as pages (or the class a page fails as), and what each redelivery request does: nothing, or fail as a class. */
-function fakeGithub(
-  pages: Record<
-    string,
-    { entries: unknown; next: string | null } | { fails: FailureClass }
-  >,
-  onRedeliver: (id: number) => Promise<FailureClass | undefined> = async () =>
-    undefined,
-) {
-  const asked: OutboundRequest[] = [];
-  return {
-    asked,
-    posts: () =>
-      asked
-        .filter((request) => request.method === "POST")
-        .map((request) => request.path),
-    call: async (
-      _context: UnitContext,
-      request: OutboundRequest,
-    ): Promise<OutboundOutcome<OutboundAnswer>> => {
-      asked.push(request);
-      if (request.method === "POST") {
-        const id = Number(
-          /deliveries\/(\d+)\/attempts/.exec(request.path)?.[1],
-        );
-        const failure = await onRedeliver(id);
-        if (failure !== undefined)
-          return {
-            ok: false,
-            failure: outboundFailure(failure, `GitHub refused ${id}`),
-          };
-        return ok({ status: 202, body: {}, notModified: false });
-      }
-      const page = pages[request.path] ?? { entries: [], next: null };
-      if ("fails" in page)
-        return {
-          ok: false,
-          failure: outboundFailure(page.fails, `GitHub failed ${request.path}`),
-        };
-      return ok({
-        status: 200,
-        body: page.entries,
-        notModified: false,
-        next: page.next,
-      });
+test("redrive asks only for deliveries of served installations", async () => {
+  harness = intakeHarness();
+  const at = harness.ports.clock.now();
+  const forge = fakeGithub({
+    [FIRST_PAGE]: {
+      entries: [
+        { ...entry(3, "missing", "Failed", at), installation_id: null },
+        { ...entry(2, "outside", "Failed", at), installation_id: 22 },
+        { ...entry(1, "allowed", "Failed", at), installation_id: 11 },
+      ],
+      next: null,
+    },
+  });
+  const ports = {
+    ...harness.ports,
+    outbound: {
+      call: (unit: UnitContext, request: OutboundRequest) => {
+        if (request.path.startsWith("/app/installations/"))
+          return Promise.resolve(
+            ok({
+              status: 200,
+              body: {
+                account: {
+                  login: request.path.endsWith("/11") ? "Allowed" : "outside",
+                },
+              },
+              notModified: false,
+            }),
+          );
+        return forge.call(unit, request);
+      },
     },
   };
-}
+  const run = redriveHandler(ports, {
+    configured: true,
+    githubOwners: ["allowed"],
+  });
+  expect(await run(context(), { job: REDRIVE_JOB, dueAt: at })).toEqual(
+    ok(undefined),
+  );
+  expect(forge.posts()).toEqual(["/app/hook/deliveries/1/attempts"]);
+});
 
-test("a delivery refused with 429 is admitted later through the redrive job", async () => {
+test("enabling owner filtering rereads legacy pending deliveries with installation metadata", async () => {
   harness = intakeHarness();
-  const payload = (n: number) => ({
-    after: `sha-${n}`,
+  const ports = harness.ports;
+  const at = ports.clock.now();
+  const seeded = await runJob(
+    ports,
+    {
+      job: REDRIVE_JOB,
+      partition: DIRECTORY_PARTITION,
+      timeoutMs: 1_000,
+      leaseMs: 1_000,
+    },
+    async () =>
+      ok({
+        progress: {
+          next: null,
+          since: 0,
+          reached: at,
+          seen: {},
+          holdFrom: null,
+          pending: [[1, "allowed", at]],
+        },
+        done: false,
+        yield: true,
+      }),
+  );
+  expect(seeded.ok).toBe(true);
+  const forge = fakeGithub({
+    [FIRST_PAGE]: {
+      entries: [{ ...entry(1, "allowed", "Failed", at), installation_id: 11 }],
+      next: null,
+    },
+    "/app/installations/11": {
+      entries: { account: { login: "allowed" } },
+      next: null,
+    },
+  });
+  const run = redriveHandler(
+    { ...ports, outbound: forge },
+    {
+      configured: true,
+      githubOwners: ["allowed"],
+    },
+  );
+  expect(await run(context(), { job: REDRIVE_JOB, dueAt: at })).toEqual(
+    ok(undefined),
+  );
+  expect(forge.posts()).toEqual(["/app/hook/deliveries/1/attempts"]);
+});
+
+test("the next redrive admits the deliveries refused in a same-second burst across two pages", async () => {
+  harness = intakeHarness();
+  const payload = (guid: string) => ({
+    after: `sha-${guid}`,
     repository: { full_name: "acme/widgets" },
   });
-  for (let n = 0; n < DELIVERIES_PER_SECOND; n++)
-    expect((await harness.github(payload(n), `g-${n}`)).status).toBe(202);
-  // The 101st in the second is refused, as GitHub's log then records it.
-  const refusedBody = new TextEncoder().encode(JSON.stringify(payload(999)));
-  const refusedHeaders = await githubHeaders(
-    refusedBody,
-    "g-refused",
-    "github-secret",
-  );
-  expect(
-    (await harness.send("github", refusedBody, refusedHeaders)).status,
-  ).toBe(429);
+  const burst = DELIVERIES_PER_SECOND + 4;
   const at = harness.ports.clock.now();
+  const deliveries = [];
+  const refused = new Map<string, string>();
+  for (let n = 0; n < burst; n++) {
+    const guid = `g-${n}`;
+    const id = (3_800_000_000_000_000_001n + BigInt(n)).toString();
+    const response = await harness.github(payload(guid), guid);
+    const limited = n >= DELIVERIES_PER_SECOND;
+    expect(response.status).toBe(limited ? 429 : 202);
+    if (limited) refused.set(id, guid);
+    // The hub admitted g-1 even though GitHub saw the attempt fail.
+    const status = limited
+      ? "Invalid HTTP Response: 429"
+      : n === 1
+        ? "Timed out"
+        : "OK";
+    deliveries.unshift({ ...entry(n, guid, status, at), id });
+  }
+  for (const guid of refused.values())
+    expect(
+      harness
+        .rows("admitted_deliveries")
+        .some((row) => row.delivery_id === guid),
+    ).toBe(false);
+
   harness.ports.advance(10 * 60 * 1000);
+  const second = "/app/hook/deliveries?per_page=100&cursor=2";
+  const redelivered: string[] = [];
   const github = fakeGithub(
     {
       [FIRST_PAGE]: {
-        entries: [
-          entry(3, "g-refused", "Invalid HTTP Response: 429", at),
-          entry(2, "g-0", "OK", at),
-          // Admitted, though GitHub saw the attempt fail: never asked for.
-          entry(1, "g-1", "Timed out", at),
-        ],
-        next: null,
+        entries: deliveries.slice(0, 100),
+        next: second,
       },
+      [second]: { entries: deliveries.slice(100), next: null },
     },
-    // GitHub sends the same delivery again, under its own id.
-    async () => {
-      await harness.send("github", refusedBody, refusedHeaders);
+    async (id) => {
+      const guid = refused.get(id);
+      if (guid === undefined) return "not-found";
+      expect((await harness.github(payload(guid), guid)).status).toBe(202);
+      redelivered.push(guid);
+      return undefined;
     },
   );
-  const handler = redriveHandler(
-    { ...harness.ports, outbound: github },
-    { configured: true },
-  );
-  expect(await handler(context(), { job: REDRIVE_JOB, dueAt: 0 })).toEqual(
-    ok(undefined),
-  );
+  const expected = [...refused].reverse();
+  expect(await runRedrive(github)).toEqual(ok(undefined));
   expect(
     github.asked
-      .filter((request) => request.method === "POST")
+      .filter((request) => request.method === "GET")
       .map((request) => request.path),
-  ).toEqual(["/app/hook/deliveries/3/attempts"]);
-  expect(
-    harness
-      .rows("webhook_deliveries")
-      .some((row) => row.delivery_id === "g-refused"),
-  ).toBe(true);
-  expect(
-    harness
-      .rows("admitted_deliveries")
-      .some((row) => row.delivery_id === "g-refused"),
-  ).toBe(true);
+  ).toEqual([FIRST_PAGE, second]);
+  expect(github.posts()).toEqual(
+    expected.map(([id]) => `/app/hook/deliveries/${id}/attempts`),
+  );
+  expect(redelivered).toEqual(expected.map(([, guid]) => guid));
+  expect(harness.rows("webhook_deliveries")).toHaveLength(burst);
+  expect(harness.rows("admitted_deliveries")).toHaveLength(burst);
 });
 
-test("the log is read page by page, once a run per GUID, back to 3 days", async () => {
+test("the log is read page by page, once a run per GUID, within the sweep interval", async () => {
   harness = intakeHarness();
   const now = harness.ports.clock.now();
-  const old = now - GITHUB_KEEPS_DELIVERIES_MS - 1;
+  const old = now - 24 * 60 * 60_000;
   const github = fakeGithub({
     [FIRST_PAGE]: {
       entries: [
@@ -236,10 +263,123 @@ function runRedrive(github: ReturnType<typeof fakeGithub>, holder?: string) {
   )(context(), { job: REDRIVE_JOB, dueAt: 0 });
 }
 
+test("the first scan skips day-old failures and counts the ones on its boundary page", async () => {
+  harness = intakeHarness();
+  const now = harness.ports.clock.now();
+  const github = fakeGithub({
+    [FIRST_PAGE]: {
+      entries: [
+        entry(100, "fresh", "Invalid HTTP Response: 429", now - 60_000),
+        ...Array.from({ length: 99 }, (_, i) =>
+          entry(99 - i, `old-${i}`, "Timed out", now - 24 * 60 * 60_000),
+        ),
+      ],
+      next: "/app/hook/deliveries?per_page=100&cursor=older",
+    },
+  });
+  expect(await runRedrive(github)).toEqual(ok(undefined));
+  expect(github.posts()).toEqual(["/app/hook/deliveries/100/attempts"]);
+  expect(harness.events).toContainEqual(
+    expect.objectContaining({
+      name: "hub.webhook.redrive-expired",
+      fields: { count: 99 },
+    }),
+  );
+});
+
+test("a run caps requests newest first and a fresh refusal leads the next run", async () => {
+  harness = intakeHarness();
+  const now = harness.ports.clock.now();
+  const samples: MetricSample[] = [];
+  harness.ports.observability.metric = (_context, sample) => {
+    samples.push(sample);
+    return ok(undefined);
+  };
+  const backlog = Array.from({ length: 81 }, (_, i) =>
+    entry(81 - i, `failed-${i}`, "Timed out", now - 1000 - i),
+  );
+  const retry = entry(82, "failed-80", "Timed out", now - 100, true);
+  const first = fakeGithub({
+    [FIRST_PAGE]: {
+      entries: [retry, ...backlog],
+      next: null,
+    },
+  });
+  expect(await runRedrive(first)).toEqual(ok(undefined));
+  expect(first.posts()).toEqual(
+    backlog.slice(0, 80).map(({ id }) => `/app/hook/deliveries/${id}/attempts`),
+  );
+  expect(samples.at(-1)).toMatchObject({
+    name: "hub_webhook_redrive_pending",
+    value: 1,
+    labels: { source: "github" },
+  });
+  harness.ports.advance(10 * 60_000);
+  const next = fakeGithub({
+    [FIRST_PAGE]: {
+      entries: [
+        entry(83, "fresh", "Invalid HTTP Response: 429", now + 9 * 60_000),
+        retry,
+        ...backlog,
+      ],
+      next: null,
+    },
+  });
+  expect(await runRedrive(next)).toEqual(ok(undefined));
+  expect(next.posts()).toEqual([
+    "/app/hook/deliveries/83/attempts",
+    "/app/hook/deliveries/82/attempts",
+  ]);
+  expect(samples.at(-1)?.value).toBe(0);
+});
+
+test("an aged original stays expired even when its retry is recent", async () => {
+  harness = intakeHarness();
+  const now = harness.ports.clock.now();
+  const ticks = (BigInt(now - 24 * 60 * 60_000) * 10_000n + 122192928000000000n)
+    .toString(16)
+    .padStart(15, "0");
+  const guid = `${ticks.slice(7)}-${ticks.slice(3, 7)}-1${ticks.slice(0, 3)}-8000-000000000000`;
+  const github = fakeGithub({
+    [FIRST_PAGE]: {
+      entries: [entry(1, guid, "Timed out", now - 60_000, true)],
+      next: null,
+    },
+  });
+  expect(await runRedrive(github)).toEqual(ok(undefined));
+  expect(github.posts()).toEqual([]);
+  expect(harness.events).toContainEqual(
+    expect.objectContaining({
+      name: "hub.webhook.redrive-expired",
+      fields: { count: 1 },
+    }),
+  );
+});
+
+test("a run that redrove its oldest allowed delivery stops at the next sweep boundary", async () => {
+  harness = intakeHarness();
+  const now = harness.ports.clock.now();
+  const oldest = entry(1, "oldest-allowed", "Timed out", now - SWEEP_MS);
+  const first = fakeGithub({
+    [FIRST_PAGE]: { entries: [oldest], next: null },
+  });
+  expect(await runRedrive(first)).toEqual(ok(undefined));
+  expect(first.posts()).toEqual(["/app/hook/deliveries/1/attempts"]);
+  harness.ports.advance(10 * 60_000);
+  const next = fakeGithub({
+    [FIRST_PAGE]: {
+      entries: [oldest],
+      next: "/app/hook/deliveries?per_page=100&cursor=older",
+    },
+  });
+  expect(await runRedrive(next)).toEqual(ok(undefined));
+  expect(next.asked.map((request) => request.path)).toEqual([FIRST_PAGE]);
+});
+
 test("a delivery GitHub refuses is recorded and passed; a rate limit fails the step, and the next run does not ask again", async () => {
   harness = intakeHarness();
   const now = harness.ports.clock.now();
-  const failures: Record<number, FailureClass> = { 3: "not-found" };
+  const failures: Record<string, FailureClass> = { 3: "not-found" };
   const github = fakeGithub(
     {
       [FIRST_PAGE]: {
@@ -265,7 +405,7 @@ test("a delivery GitHub refuses is recorded and passed; a rate limit fails the s
       (event) => event.name === "hub.webhook.redelivery-refused",
     ),
   ).toMatchObject({ code: "not-found", fields: { delivery: "g-a" } });
-  // The failed run's lease lapses; the next resumes from its progress.
+  // The new scan reprioritizes fresh failures and skips settled attempts.
   delete failures[2];
   harness.ports.advance(10 * 60 * 1000);
   expect(await runRedrive(github, "run-2")).toEqual(ok(undefined));
@@ -287,14 +427,13 @@ test("a later run reads back only to the mark less the margin, and a delivery re
       next: second,
     },
     [second]: {
-      entries: [entry(4, "g-old", "Timed out", now - 60 * 60 * 1000)],
+      entries: [entry(4, "g-old", "Timed out", now - 40 * 60_000)],
       next: null,
     },
   });
   expect(await runRedrive(github)).toEqual(ok(undefined));
   expect(github.posts()).toEqual(["/app/hook/deliveries/4/attempts"]);
-  // The mark held g-old's attempt: the next run reads both pages again,
-  // and finds it redelivered 3 times, all failed.
+  // GitHub now shows three fresh retry attempts, all failed.
   harness.ports.advance(10 * 60 * 1000);
   const later = harness.ports.clock.now();
   const capped = fakeGithub({
@@ -307,7 +446,7 @@ test("a later run reads back only to the mark less the margin, and a delivery re
       next: second,
     },
     [second]: {
-      entries: [entry(4, "g-old", "Timed out", now - 60 * 60 * 1000)],
+      entries: [entry(4, "g-old", "Timed out", now - 40 * 60_000)],
       next: null,
     },
   });
@@ -326,9 +465,8 @@ test("a later run reads back only to the mark less the margin, and a delivery re
     FIRST_PAGE,
     second,
   ]);
-  // Nothing is asked for now: the mark is the newest delivery, and the
-  // next run stops at the first page reaching past it less the margin.
-  harness.ports.advance(10 * 60 * 1000);
+  // The old delivery has aged out, and the mark bounds the quiet scan.
+  harness.ports.advance(SWEEP_MS);
   const quiet = fakeGithub({
     [FIRST_PAGE]: {
       entries: [entry(10, "g-x", "OK", later - MARK_MARGIN_MS - 5000)],
@@ -354,7 +492,12 @@ test("a page that is not a list or has unreadable entries is recorded and ends t
   harness.ports.advance(10 * 60 * 1000);
   const partly = fakeGithub({
     [FIRST_PAGE]: {
-      entries: [{ id: "x" }, entry(1, "g-a", "OK", now)],
+      entries: [
+        { id: "x" },
+        { ...entry(2, "g-b", "OK", now), guid: null },
+        { ...entry(3, "g-c", "OK", now), delivered_at: "unknown" },
+        entry(1, "g-a", "OK", now),
+      ],
       next: null,
     },
   });
@@ -365,7 +508,11 @@ test("a page that is not a list or has unreadable entries is recorded and ends t
       .at(-1),
   ).toMatchObject({
     code: "invalid",
-    fields: { reason: expect.stringContaining("unreadable") },
+    fields: {
+      reason: expect.stringMatching(
+        /3 unreadable delivery entries.*id must be an exact positive integer.*guid must be a non-empty string.*delivered_at must be a timestamp/,
+      ),
+    },
   });
 });
 
@@ -396,7 +543,7 @@ test("a page that fails other than by waiting is recorded; the run asks for what
       next: second,
     },
     [second]: {
-      entries: [entry(4, "g-old", "Timed out", now - 60 * 60 * 1000)],
+      entries: [entry(4, "g-old", "Timed out", now - 40 * 60_000)],
       next: null,
     },
   });
@@ -404,32 +551,65 @@ test("a page that fails other than by waiting is recorded; the run asks for what
   expect(whole.posts()).toEqual(["/app/hook/deliveries/4/attempts"]);
 });
 
-test("a page that fails by waiting fails the step, and the next run resumes on it", async () => {
+test.each(["server-fault", "rate-limited", "too-costly"] as const)(
+  "an older page failing %s leaves the mark in place but fresh failures still get redriven",
+  async (fault) => {
+    harness = intakeHarness();
+    const now = harness.ports.clock.now();
+    const second = "/app/hook/deliveries?per_page=100&cursor=2";
+    const pages: Parameters<typeof fakeGithub>[0] = {
+      [FIRST_PAGE]: {
+        entries: [entry(5, "g-new", "Invalid HTTP Response: 429", now - 1000)],
+        next: second,
+      },
+      [second]: { fails: fault },
+    };
+    const github = fakeGithub(pages);
+    const first = await runRedrive(github, "run-1");
+    expect(first.ok ? null : first.failure.code).toBe(fault);
+    expect(github.posts()).toEqual(["/app/hook/deliveries/5/attempts"]);
+    expect(harness.rows("redrive_marks")).toEqual([]);
+    pages[second] = {
+      entries: [entry(4, "g-old", "Timed out", now - 40 * 60_000)],
+      next: null,
+    };
+    harness.ports.advance(10 * 60 * 1000);
+    expect(await runRedrive(github, "run-2")).toEqual(ok(undefined));
+    expect(github.asked.map((request) => request.path)).toEqual([
+      FIRST_PAGE,
+      second,
+      "/app/hook/deliveries/5/attempts",
+      FIRST_PAGE,
+      second,
+      "/app/hook/deliveries/4/attempts",
+    ]);
+  },
+);
+
+test("the scan deadline reserves time to redrive failures already read", async () => {
   harness = intakeHarness();
   const now = harness.ports.clock.now();
-  const second = "/app/hook/deliveries?per_page=100&cursor=2";
-  const pages: Parameters<typeof fakeGithub>[0] = {
+  const github = fakeGithub({
     [FIRST_PAGE]: {
-      entries: [entry(5, "g-new", "OK", now - 1000)],
-      next: second,
+      entries: [entry(5, "fresh", "Invalid HTTP Response: 429", now - 1000)],
+      next: "/app/hook/deliveries?per_page=100&cursor=older",
     },
-    [second]: { fails: "server-fault" },
+  });
+  const slow = {
+    ...github,
+    async call(context: UnitContext, request: OutboundRequest) {
+      const result = await github.call(context, request);
+      if (request.method === "GET")
+        harness.ports.advance(context.deadlineAt - now);
+      return result;
+    },
   };
-  const github = fakeGithub(pages);
-  const first = await runRedrive(github, "run-1");
-  expect(first.ok ? null : first.failure.code).toBe("server-fault");
-  pages[second] = {
-    entries: [entry(4, "g-old", "Timed out", now - 60 * 60 * 1000)],
-    next: null,
-  };
-  harness.ports.advance(10 * 60 * 1000);
-  expect(await runRedrive(github, "run-2")).toEqual(ok(undefined));
+  expect(await runRedrive(slow)).toEqual(ok(undefined));
   expect(github.asked.map((request) => request.path)).toEqual([
     FIRST_PAGE,
-    second,
-    second,
-    "/app/hook/deliveries/4/attempts",
+    "/app/hook/deliveries/5/attempts",
   ]);
+  expect(harness.rows("redrive_marks")).toEqual([]);
 });
 
 test("an unauthorized redelivery request fails the step, and a later run with a working credential redelivers the 429-refused delivery", async () => {
@@ -484,4 +664,77 @@ test("an unauthorized redelivery request fails the step, and a later run with a 
       .rows("admitted_deliveries")
       .some((row) => row.delivery_id === "g-refused"),
   ).toBe(true);
+});
+
+/**
+ * A database another connection holds the write lock of, as a store beside
+ * the hub's (the outbound budget) is under load: `meet` asks for its lock
+ * and meets `SQLITE_BUSY`, thrown as the driver throws it, until `free`.
+ */
+function lockedStore() {
+  const dir = mkdtempSync(join(tmpdir(), "hub-redrive-busy-"));
+  const file = join(dir, "beside.sqlite");
+  const holder = new Database(file, { create: true });
+  holder.run("PRAGMA journal_mode = WAL");
+  holder.run("CREATE TABLE t (x)");
+  const asker = new Database(file);
+  asker.run("PRAGMA busy_timeout = 0");
+  holder.run("BEGIN IMMEDIATE");
+  let locked = true;
+  return {
+    meet: () => {
+      asker.run("BEGIN IMMEDIATE");
+      asker.run("ROLLBACK");
+    },
+    free: () => {
+      if (locked) holder.run("ROLLBACK");
+      locked = false;
+    },
+    close: () => {
+      if (locked) holder.run("ROLLBACK");
+      asker.close();
+      holder.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test("a lock met outside a storage call fails the run busy, reports no defect, and the next run retries it", async () => {
+  harness = intakeHarness();
+  const store = lockedStore();
+  try {
+    const now = harness.ports.clock.now();
+    const github = fakeGithub({
+      [FIRST_PAGE]: {
+        entries: [entry(4, "g-a", "Timed out", now - 1000)],
+        next: null,
+      },
+    });
+    const call = github.call;
+    const meeting = {
+      ...github,
+      call: (unitContext: UnitContext, request: OutboundRequest) => {
+        // The transport's own store meets the lock before the request leaves.
+        store.meet();
+        return call(unitContext, request);
+      },
+    };
+    const first = await runRedrive(meeting, "run-1");
+    expect(first.ok).toBe(false);
+    if (first.ok) return;
+    expect(first.failure.code).toBe("busy");
+    expect(first.failure.reason).toContain("database is locked");
+    expect(harness.ports.defects).toEqual([]);
+    expect(github.asked).toEqual([]);
+
+    // Once the lock is gone and the failed run's lease has lapsed, the next
+    // run does the work.
+    store.free();
+    harness.ports.advance(5 * 60 * 1000 + 1);
+    expect(await runRedrive(meeting, "run-2")).toEqual(ok(undefined));
+    expect(github.posts()).toEqual(["/app/hook/deliveries/4/attempts"]);
+    expect(harness.ports.defects).toEqual([]);
+  } finally {
+    store.close();
+  }
 });

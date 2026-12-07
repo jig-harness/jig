@@ -67,12 +67,15 @@ export const PERSON_ACTS = [
   "authorize the account's tracker credential",
   "sign in to the account again",
   "investigate the account's startup failures",
+  "investigate the account's credential command",
   "add credit with the provider, then clear the park",
   "inspect the quota spending",
   "inspect Jig state storage",
+  "configure an allowed provider account",
   "inspect the failing caller",
   "settle the launch that holds the drive",
   "release the pickup hold",
+  "fix the base branch, or acknowledge its commit",
 ] as const;
 export type PersonAct = (typeof PERSON_ACTS)[number];
 
@@ -106,12 +109,15 @@ const ACT_OF_PERSON: Record<PersonAct, NeedAct> = {
   "authorize the account's tracker credential": "Authorize",
   "sign in to the account again": "Do",
   "investigate the account's startup failures": "Investigate",
+  "investigate the account's credential command": "Investigate",
   "add credit with the provider, then clear the park": "Do",
   "inspect the quota spending": "Investigate",
   "inspect Jig state storage": "Investigate",
+  "configure an allowed provider account": "Do",
   "inspect the failing caller": "Investigate",
   "settle the launch that holds the drive": "Investigate",
   "release the pickup hold": "Authorize",
+  "fix the base branch, or acknowledge its commit": "Investigate",
 };
 
 /** What a station waits on: nothing, something that settles by itself, or a person's act. */

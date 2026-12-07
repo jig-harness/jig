@@ -22,6 +22,9 @@ const lint = (path: string, env: Record<string, string> = {}) =>
 // Each bad fixture breaks exactly one invariant: it fails with one problem,
 // and that problem is the one the fixture is named for.
 const cases: [string, number, string][] = [
+  ["bad/flag-requires-one-of-self.yaml", 1, "requires itself"],
+  ["bad/flag-requires-one-of-empty.yaml", 1, "empty 'requires_one_of:'"],
+  ["bad/category-requires-one-of-empty.yaml", 1, "empty 'requires_one_of:'"],
   ["bad/duplicate-id.yaml", 1, "duplicate label id 'has-migration'"],
   ["bad/duplicate-types-key.yaml", 1, "duplicate top-level key"],
   ["bad/empty-statuses.yaml", 1, "'statuses:' is empty"],
@@ -295,4 +298,36 @@ test("a requires may name any label of the file, a closed category label include
   expect(
     taxonomy?.flags.find((f) => f.id === "hitl")?.requiresCategory,
   ).toEqual(["hitl-stakeholder"]);
+});
+
+test("reads one-of prerequisites on flags and categories", () => {
+  const path = fixture("good/requires-one-of.yaml");
+  expectSpawnExit(lint(path), 0);
+  const { taxonomy } = lintTaxonomyText(readFileSync(path, "utf8"));
+  expect(taxonomy?.flags[0]?.requiresOneOf).toEqual(["feature", "chore"]);
+  expect(taxonomy?.categories[0]?.requiresOneOf).toEqual(["feature", "chore"]);
+});
+
+test.each([
+  ["[unknown]", "which is not"],
+  ["['area:api']", "one of its own labels"],
+  ["['field:choice']", "field-only category"],
+  ["[feature, '']", "not a text or a list of non-empty texts"],
+  ["{feature: true}", "not a text or a list of non-empty texts"],
+  ["[]", "empty 'requires_one_of:'"],
+  ["''", "empty 'requires_one_of:'"],
+])("rejects a category's invalid one-of prerequisite %s", (choices, error) => {
+  const yaml = readFileSync(fixture("good/requires-one-of.yaml"), "utf8");
+  const category = yaml.lastIndexOf("requires_one_of:");
+  const { problems } = lintTaxonomyText(
+    yaml.slice(0, category) +
+      `requires_one_of: ${choices}
+  - id: field
+    prefix: 'field:'
+    labels: [{ id: choice }]
+    field_only: true
+`,
+  );
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toContain(error);
 });

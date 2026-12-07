@@ -36,6 +36,7 @@ import {
   readGitHubRepositoryPermission,
   repositoryAuthorTrust,
 } from "../../shared/trusted-authors.ts";
+import { baseHeads, type ReadBaseHead } from "./sources/base-heads.ts";
 import { coalesce } from "../../shared/outbound/coalesce.ts";
 import { ghCacheDir } from "../../shared/gh-conditional.ts";
 import { OutboundError } from "../../shared/outbound/failure.ts";
@@ -109,6 +110,7 @@ export type RepositoryOutcome = Outcome<RepositoryRead, "unreadable">;
 export type CommentsOutcome = Outcome<CommentsRead, "unreadable">;
 
 export interface TickReads {
+  baseHead?: (slug: string) => ReadBaseHead;
   /** The query of the checkout at `path`, read once per tick; the open pull requests' comments it read in full fill `comments`. */
   repository(path: string): Promise<RepositoryOutcome>;
   /** Drop the query of the checkout at `path` and the comments it seeded, so the next read of it queries the forge again. */
@@ -337,7 +339,15 @@ export function tickReads(
     written: (repo, pr) => forgetMergeRead(repo, pr),
   });
   const repositories = new Map<string, Promise<RepositoryOutcome>>();
+  const heads = new Map<string, ReadBaseHead>();
   return {
+    baseHead(slug) {
+      const known = heads.get(slug);
+      if (known !== undefined) return known;
+      const readHead = baseHeads(slug, (read) => reads.run(read), bound);
+      heads.set(slug, readHead);
+      return readHead;
+    },
     repository: (path) =>
       coalesce(repositories, path, () =>
         reads.run(() =>

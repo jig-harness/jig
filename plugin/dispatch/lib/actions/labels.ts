@@ -59,8 +59,10 @@ import {
 } from "./label-create.ts";
 import { liveDrive, type ReadyReading } from "../readiness.ts";
 import type { LabelFacts } from "../../../shared/pr-labels/projection.ts";
+import { blockedRearmWhy } from "../rearm-binding.ts";
 import type {
   DrivenPr,
+  Evidence,
   LabelCommand,
   LabelReport,
   LabelWrite,
@@ -128,10 +130,7 @@ function commandsOf(
     out.push({
       target,
       command: "rearm",
-      note:
-        typeof drive?.evidence.rearmExpired === "string"
-          ? drive.evidence.rearmExpired
-          : "a request for this drive stop, consumed on launch or retired when it expires",
+      note: rearmNote(drive?.evidence),
     });
   if (hasCommand(config, labels, "hold"))
     out.push({ target, command: "hold", note: HOLD_NOTE });
@@ -421,4 +420,13 @@ export async function writeLabels(
     mode.book?.ran(of, `${describe(change)} was refused: ${why}`);
   }
   return out;
+}
+
+/** What a person's rearm label stands for now: a wait, an expiry, or a request for the drive's stop. */
+function rearmNote(evidence: Evidence | undefined): string {
+  if (typeof evidence?.rearmBlocked === "string")
+    return blockedRearmWhy(evidence.rearmBlocked);
+  return typeof evidence?.rearmExpired === "string"
+    ? evidence.rearmExpired
+    : "a request for this drive stop, consumed on launch or retired when it expires";
 }

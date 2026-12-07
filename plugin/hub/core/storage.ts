@@ -16,13 +16,14 @@ import type { Outcome } from "../../shared/outcome.ts";
 import type { UnitContext } from "./unit.ts";
 
 /**
- * How a storage call fails: the store could not be reached or opened
- * (`unavailable`), the unit's signal stopped the call (`aborted`), or the
- * store refused the operation (`refused`: an operation it does not hold,
- * or input that breaks a constraint). A change whose condition did not
+ * How a storage call fails: a database lock prevented it (`busy`), the
+ * store could not otherwise answer (`unavailable`), the unit's signal
+ * stopped the call (`aborted`), or the store refused the operation
+ * (`refused`: an operation it does not hold, or input that breaks a
+ * constraint). A change whose condition did not
  * hold is no failure: the operation's result says it was not applied.
  */
-export type StorageFailureCode = "unavailable" | "aborted" | "refused";
+export type StorageFailureCode = "busy" | "unavailable" | "aborted" | "refused";
 
 /** Whether an operation reads or changes the tables. */
 export type OperationKind = "read" | "change";
@@ -92,4 +93,13 @@ export interface StoragePort {
     partition: string,
     steps: Steps,
   ): Promise<Outcome<BatchResults<Steps>, StorageFailureCode>>;
+  /**
+   * What a throw from outside a storage call is, when the platform's
+   * database (or a store beside it) threw it: `busy` for a lock it could
+   * not take, `unavailable` when it could not otherwise answer, `null` for
+   * anything else, which stays a defect. A job's run reads it, so a lock
+   * met in a step's own work is retried as a storage call's would be.
+   * Absent where the platform cannot tell.
+   */
+  readonly thrownClass?: (thrown: unknown) => "busy" | "unavailable" | null;
 }

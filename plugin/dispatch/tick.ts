@@ -29,10 +29,10 @@
  * timer's sweep waits; a repository another tick still holds after it is
  * left to that tick, and said on the receipt), then the act lock (`tick.lock`, the file
  * every earlier version took for its whole tick), waited for within
- * `ACT_LOCK_WAIT_MS`. A repository's observe lock is kept until its act
- * part is done, so a tick for one repository (a wake-up) reads and acts on
- * it while a sweep reads or acts on the others, and no two ticks act at
- * once. Everything the act phase depends on beyond the observation is read
+ * `ACT_LOCK_WAIT_MS`, and given up around each slow open and launch call
+ * (lib/act-yield.ts, lib/tick-act-lock.ts). A repository's observe locks are
+ * kept until its own launches and close are done, so a wake-up acts on its
+ * repository while a sweep acts on others. Whatever acting depends on is read
  * again under the act lock: the launch records, from which the apply state
  * (slots, the opens' allowance, the account turn, the rotation cursor and
  * the deadline) is built, and each target just before its launch.
@@ -112,6 +112,7 @@ import { processRuntime } from "./lib/runtime/process.ts";
 import { orcaRuntime } from "./lib/runtime/orca.ts";
 import { withRescueComments } from "./lib/runtime/rescue-comment.ts";
 import type { SessionRuntime } from "./lib/runtime/port.ts";
+import { readActInputs } from "./lib/tick-act-inputs.ts";
 import { signInFallbackReport } from "./lib/actions/account-sign-in.ts";
 import { retireStaleWeightsRecords } from "./lib/actions/notify.ts";
 import { standingWeightsKeys } from "./lib/failure-notices.ts";
@@ -133,6 +134,7 @@ import {
   waitForLock,
 } from "./lib/tick-locks.ts";
 import { copyLog, recordTickHealth, writeTickLine } from "./lib/tick-line.ts";
+import { actLocks, waitForActLock } from "./lib/tick-act-lock.ts";
 import { rerunsHeld } from "./lib/rerun-gate.ts";
 import { fillBudgets, tickReads } from "./lib/tick-reads.ts";
 import {
@@ -178,7 +180,6 @@ import {
   type TickReceipt,
   takeObserveLock,
   takeRepositoryLock,
-  takeTickLock,
   writeReceipt,
 } from "./receipts.ts";
 import { currentIso, currentMs, isoOf } from "../shared/time.ts";
@@ -194,8 +195,6 @@ type Held = Exclude<Lock, { heldBy: string }>;
 
 /** How long the act phase waits for another tick's act lock: past it, the tick ends as one that found the lock held. */
 const ACT_LOCK_WAIT_MS = 120_000;
-/** How often the act phase looks at the act lock again while it waits. */
-const ACT_LOCK_POLL_MS = 250;
 /**
  * How long the timer's sweep waits for a repository another tick holds (a
  * woken tick, say) before leaving it to that tick: with wake-ups arriving
@@ -430,21 +429,6 @@ async function observeAll(
   return out;
 }
 
-/** The act lock, waited for within `waitMs`; who holds it when the wait ran out. */
-async function waitForActLock(
-  waitMs: number,
-  context: TickContext,
-): Promise<Lock> {
-  const deadline = currentMs() + waitMs;
-  for (;;) {
-    const lock = takeTickLock();
-    if (!("heldBy" in lock) || currentMs() >= deadline) return lock;
-    // Another tick acts meanwhile, one of an earlier version perhaps, which takes no observe lock.
-    context.actWaited = true;
-    await Bun.sleep(ACT_LOCK_POLL_MS);
-  }
-}
-
 /**
  * The act phase's start, under the act lock: this machine's launch records
  * read again, their follow-up outcomes settled, and the apply state built
@@ -468,7 +452,7 @@ async function startAct(started: StartedTick): Promise<void> {
     logDefect("the follow-up outcomes", receipt.defect, error);
   }
   // Read again under the lock, so retirement, planning and admission share one reading of the host.
-  Object.assign(context, readHostInputs(options));
+  await readActInputs(context, receipt);
   const attempt = applyState(
     options,
     runtime,
@@ -553,8 +537,10 @@ async function actAll(
   started: StartedTick,
   observe: ObservedAll,
   locks: Map<string, Held>,
+  act: ReturnType<typeof actLocks>,
 ): Promise<void> {
   await startAct(started);
+  await act.attach(started.context);
   const { receipt, context } = started;
   const { apply, options } = context;
   const order = options.repos;
@@ -605,8 +591,10 @@ async function actAll(
     await planProjectedOverlap(context, observation);
   }
   // The launches wait until every repository is gathered, so none holds the tick's time against another's.
-  await applyInTurns(context.pending, apply?.tick ?? 0, hostTurns(host, apply));
-  // A repository's observe lock is kept until its launches and close are done.
+  // A repository's observe locks are kept until its own launches and close are done.
+  await act.launch(context, acted, () =>
+    applyInTurns(context.pending, apply?.tick ?? 0, hostTurns(host, apply)),
+  );
   for (const path of acted) {
     locks.get(path)?.release();
     locks.delete(path);
@@ -690,7 +678,7 @@ async function closeTick(
   );
   if (costs.unavailable === true) receipt.outboundUnavailable = true;
   else Object.assign(receipt, ledgerFindings(costs, context.startedMs));
-  await context.hub?.report();
+  await context.hub?.report(receipt);
   const hubStatus = context.hub?.status();
   if (hubStatus !== undefined) receipt.hub = hubStatus;
   // The dashboard's copy is written here, so it carries the final hub status; the receipt file adds `close`.
@@ -772,10 +760,11 @@ async function actAndClose(
   observe: ObservedAll,
   locks: Map<string, Held>,
   timer: PhaseTimer<TickPhase>,
+  act: ReturnType<typeof actLocks>,
 ): Promise<{ receipt: TickReceipt; path: string }> {
   const { receipt, context } = started;
   try {
-    await timer.time("act", () => actAll(started, observe, locks));
+    await timer.time("act", () => actAll(started, observe, locks, act));
     copyAppliedLoad(receipt, context.apply);
     await timer.time("close", () => closeTick(started, timer));
   } catch (error) {
@@ -985,13 +974,21 @@ async function underLocks(
       return { held: act.heldBy };
     }
     tick.acting = true;
+    const bound = actLocks({
+      act,
+      context: started.context,
+      runId,
+      receipt: started.receipt,
+      locks,
+      observed: observe.observed,
+    });
     try {
-      const closed = await actAndClose(started, observe, locks, timer);
+      const closed = await actAndClose(started, observe, locks, timer, bound);
       acted.started = started;
       acted.observe = observe;
       return closed;
     } finally {
-      act.release();
+      bound.yielder.release();
     }
   } finally {
     for (const lock of locks.values()) lock.release();

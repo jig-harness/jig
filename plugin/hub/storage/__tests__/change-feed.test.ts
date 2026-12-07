@@ -3,9 +3,15 @@
  * and change wait port: a held call answers within its hold when nothing
  * moved, an applied delivery, a re-validation and a sweep each bump the
  * target and wake the call held for it, a host's 33rd held call is
- * refused, and the watch credential reaches `changes` and nothing else.
+ * refused, the watch credential reaches `changes` and nothing else, and a
+ * call that meets another writer's lock waits for it to take its hold, or
+ * is told to try again shortly when the lock outlasts that wait.
  */
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ok, type Outcome } from "../../../shared/outcome.ts";
 import { currentMs } from "../../../shared/time.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
@@ -19,7 +25,7 @@ import {
   takeChangeHold,
 } from "../../core/change-operations.ts";
 import { signalingStorage } from "../../core/change-wait.ts";
-import { hostChanges } from "../../core/changes.ts";
+import { CHANGES_RETRY_MS, hostChanges } from "../../core/changes.ts";
 import {
   generateIdentity,
   hashText,
@@ -32,12 +38,15 @@ import {
   redeemJoin,
 } from "../../core/host-operations.ts";
 import { hostRoutes } from "../../core/host-routes.ts";
+import { CHANGES_BUSY_CODE } from "../../core/host-wire.ts";
 import {
   DIRECTORY_PARTITION,
   hostPartition,
   repositoryPartition,
 } from "../../core/partitions.ts";
+import type { HubEvent } from "../../core/observability.ts";
 import type { HubPorts } from "../../core/ports.ts";
+import type { UnitContext } from "../../core/unit.ts";
 import { codedResponse } from "../../core/routes.ts";
 import type { HubResponse } from "../../core/serving.ts";
 import { runUnit } from "../../core/unit.ts";
@@ -84,7 +93,7 @@ interface Answer {
 }
 
 /** The host protocol's change feed over `ports`, with one host enrolled. */
-async function feed(base: HubPorts, heldCalls?: number) {
+async function feed(base: HubPorts, heldCalls?: number, holdTakeMs?: number) {
   // A re-check longer than any test waits: only a bump's signal wakes a call in time.
   const changes = processChanges(base, 60_000);
   const ports: HubPorts = {
@@ -102,6 +111,7 @@ async function feed(base: HubPorts, heldCalls?: number) {
       ports,
       identity,
       ...(heldCalls === undefined ? {} : { heldCalls }),
+      ...(holdTakeMs === undefined ? {} : { holdTakeMs }),
     }),
   });
   const credential = randomToken();
@@ -203,6 +213,52 @@ function store() {
   return { ...fakePorts(START), storage: createStorage(sqlite.db, sqlite) };
 }
 
+/**
+ * The store over a database file on the host calls' fail-fast connection
+ * (no busy timeout), with a second connection that can hold its write lock
+ * as the worker's and intake's writes do.
+ */
+function contendedStore() {
+  const dir = mkdtempSync(join(tmpdir(), "hub-change-feed-"));
+  const file = join(dir, "hub.sqlite");
+  const opened = openHubSqlite(file, 0);
+  if (!opened.ok) throw new Error(opened.failure.reason);
+  const sqlite = opened.value;
+  const writer = new Database(file);
+  const base = fakePorts(START);
+  const events: HubEvent[] = [];
+  let locked = false;
+  const unlock = () => {
+    if (locked) writer.run("ROLLBACK");
+    locked = false;
+  };
+  closers.push(() => {
+    unlock();
+    writer.close();
+    sqlite.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return {
+    ports: {
+      ...base,
+      storage: createStorage(sqlite.db, sqlite),
+      observability: {
+        ...base.observability,
+        event: (context: UnitContext, event: HubEvent) => {
+          events.push(event);
+          return base.observability.event(context, event);
+        },
+      },
+    },
+    events,
+    lock: () => {
+      writer.run("BEGIN IMMEDIATE");
+      locked = true;
+    },
+    unlock,
+  };
+}
+
 const pullTarget = (pull: number, kinds?: string[]) => ({
   kind: "pull",
   repository: REPOSITORY,
@@ -239,6 +295,76 @@ test("a call with nothing moved returns within its hold, with the same cursor", 
     status: 200,
     body: { cursor: held, changes: [] },
   });
+});
+
+test("a call that meets another writer's lock waits for it, takes its hold and answers as usual", async () => {
+  const store = contendedStore();
+  const { call, cursor } = await feed(store.ports);
+  const held = await cursor({ scope: true });
+  store.lock();
+  // The lock is held for less than the call's wait for it.
+  const unlocking = setTimeout(store.unlock, 200);
+  try {
+    const answer = await within(
+      call("changes", { scope: true, cursor: held, holdMs: 0 }),
+      5_000,
+    );
+    expect(answer).toEqual({
+      status: 200,
+      body: { cursor: held, changes: [] },
+    });
+  } finally {
+    clearTimeout(unlocking);
+    store.unlock();
+  }
+});
+
+test("a call whose wait the lock outlasts is told to try again shortly, with a code", async () => {
+  const store = contendedStore();
+  const { call, cursor } = await feed(store.ports, undefined, 100);
+  const held = await cursor({ scope: true });
+  store.lock();
+  try {
+    const answer = await within(
+      call("changes", { scope: true, cursor: held, holdMs: 0 }),
+      5_000,
+    );
+    expect(answer.status).toBe(409);
+    expect(answer.body.error?.code).toBe(CHANGES_BUSY_CODE);
+    // Well inside the minute a host rests after a failed call.
+    expect(answer.body.error?.retryMs).toBe(CHANGES_RETRY_MS);
+    expect(CHANGES_RETRY_MS).toBeLessThan(60_000);
+  } finally {
+    store.unlock();
+  }
+  // Once the lock is gone, the same cursor is served.
+  expect(
+    await call("changes", { scope: true, cursor: held, holdMs: 0 }),
+  ).toEqual({ status: 200, body: { cursor: held, changes: [] } });
+});
+
+test("a release that cannot get the lock is reported, and the call still answers", async () => {
+  const store = contendedStore();
+  const { ports, call, cursor } = await feed(store.ports);
+  const held = await cursor({ scope: true });
+  const answering = call("changes", { scope: true, cursor: held, holdMs: 300 });
+  await holding(ports, 1);
+  store.lock();
+  try {
+    expect(await within(answering, 5_000)).toEqual({
+      status: 200,
+      body: { cursor: held, changes: [] },
+    });
+    expect(
+      store.events.filter(
+        (event) => event.name === "hub.changes.release-failed",
+      ),
+    ).toMatchObject([
+      { code: "busy", fields: { partition: hostPartition("host") } },
+    ]);
+  } finally {
+    store.unlock();
+  }
 });
 
 function pullPayload(at: number, action: string, labels: string[] = []) {
@@ -561,10 +687,43 @@ test("a host holds its scope call and 31 watch calls, and its 33rd held call is 
     capabilities: [
       "report-v1",
       "report-drive-polls-v1",
+      "report-line-parts-v1",
       "read-v1",
       "changes-v1",
     ],
   });
+});
+
+test("a split line over the part limit is acknowledged and reported", async () => {
+  const store = contendedStore();
+  const { call } = await feed(store.ports);
+  const answer = await call("report", {
+    incarnation: "test",
+    records: [
+      {
+        repository: REPOSITORY,
+        kind: "line-part",
+        key: "latest",
+        generation: 1,
+        revision: 18,
+        body: { count: 17 },
+      },
+    ],
+  });
+  expect(answer.status).toBe(200);
+  expect(
+    store.events.filter((event) => event.name === "hub.report.line-skipped"),
+  ).toMatchObject([
+    {
+      code: "line-too-large",
+      fields: {
+        host: "host",
+        repository: REPOSITORY,
+        generation: 1,
+        parts: 17,
+      },
+    },
+  ]);
 });
 
 test("a held call whose unit stops frees its slot", async () => {

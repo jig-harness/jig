@@ -8,13 +8,16 @@
  * (fixtures.ts); the hub is a local server that signs its answers as a
  * real one does.
  */
-import { afterEach, describe, expect, it } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { Database } from "bun:sqlite";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { currentIso, currentMs } from "../../shared/time.ts";
+import { reportHostTick } from "../../hub/host/report.ts";
+import { currentIso, currentMs, isoFromMs } from "../../shared/time.ts";
 import type { HubReadTarget } from "../lib/hub-tick.ts";
 import { cloneReadSeconds, hubWorldView } from "../lib/hub-world.ts";
+import { pickupReads } from "../lib/pickup-reads.ts";
 import type { WorldView } from "../lib/world-view.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
@@ -22,30 +25,23 @@ import {
   ledgerComment,
   mergedPr,
   openPr,
+  runningLedger,
   SLUG,
   stoppedLedger,
+  TICK_CONFIG,
+  TICK_STAGES,
   type World,
   world,
 } from "./fixtures.ts";
 import {
   fromCopy,
   heldCopy,
+  holdHubCredentials,
   publishConfig,
   signedHub,
 } from "./hub-copy-fixture.ts";
 import { account, dispatchState, machineFile } from "./launch-fixtures.ts";
 import { withOrigin } from "./pickup-fixtures.ts";
-
-const CONFIG = `issue_tracker:
-  adapter: github
-  github:
-    repository: ${SLUG}
-dispatch:
-  identity: factory-bot
-  followup_command: /followup
-`;
-
-const STAGES = ["rearm", "pickup", "followup"];
 
 let current: World | null = null;
 const recentMergeAt = currentIso();
@@ -58,13 +54,8 @@ afterEach(() => {
 function fixture(): World {
   const w = world();
   current = w;
-  w.setConfig(CONFIG);
-  const running = stoppedLedger(7, undefined);
-  running.driver = {
-    ...running.driver,
-    state: "running",
-    heartbeat: currentIso(),
-  };
+  w.setConfig(TICK_CONFIG);
+  const running = runningLedger(7);
   w.setPrs("open", [openPr(7, "feature/7"), openPr(8, "feature/8")]);
   w.setComments(7, [ledgerComment(701, running)]);
   w.setComments(8, [ledgerComment(801, stoppedLedger(8, undefined))]);
@@ -73,7 +64,7 @@ function fixture(): World {
   w.setIssues([assignedIssue(12, "factory-bot", [])]);
   w.setAssigner(12, "maintainer", "WRITE");
   withOrigin(w);
-  publishConfig(w, CONFIG);
+  publishConfig(w, TICK_CONFIG);
   return w;
 }
 
@@ -99,23 +90,163 @@ function enroll(w: World, url: string, fingerprint: string): void {
     w,
     [account(w, "a", "a@example.com")],
     { hub: { url, fingerprint } },
-    STAGES,
+    TICK_STAGES,
   );
-  const hub = join(dispatchState(w), "hub");
-  mkdirSync(hub, { recursive: true, mode: 0o700 });
+  holdHubCredentials(w, url, fingerprint);
+}
+
+/** Stage `count` unacknowledged records, 500 to a report page. */
+async function seedReportPages(w: World, count: number): Promise<void> {
+  const root = dispatchState(w);
+  const staged = await reportHostTick(
+    root,
+    {
+      knownIncarnation: false,
+      acknowledgement: 0,
+      repositories: [SLUG],
+      capabilities: ["report-v1"],
+    },
+    async () => null,
+  );
+  expect(staged.ok).toBe(true);
+  const db = new Database(join(root, "hub-report.sqlite"));
+  try {
+    const insert = db.query(`INSERT INTO report_records
+      (repository, kind, key, generation, revision, body, observed_at)
+      VALUES (?, 'line', ?, 0, ?, ?, ?)`);
+    db.transaction(() => {
+      db.run("DELETE FROM report_records");
+      for (let revision = 1; revision <= count; revision++)
+        insert.run(
+          SLUG.toLowerCase(),
+          `seed-${revision}`,
+          revision,
+          JSON.stringify({ seed: revision }),
+          currentMs(),
+        );
+      db.query("UPDATE report_state SET revision = ?, acknowledgement = 0").run(
+        count,
+      );
+    })();
+  } finally {
+    db.close();
+  }
+}
+
+/** What one enrolled tick's report did, as `reportTicks` prints it. */
+interface ReportTick {
+  /** Each report page's call deadline, in milliseconds. */
+  pages: number[];
+  status: TickReceipt["hub"];
+  hubReport?: TickReceipt["hubReport"];
+  hubReportFailure?: TickReceipt["hubReportFailure"];
+  retryRecord: boolean;
+  hellos: number;
+}
+
+/**
+ * Run `ticks` enrolled ticks' report phases in one child whose hub calls are
+ * faked: a hello takes 100 ms and a report call runs `report`, a function
+ * body over `body` and `options` that advances the fake clock `now` and
+ * returns the call's result (`acknowledge(body)` acknowledges the page).
+ * `seed` unacknowledged records wait in the outbox first. `breakObservations`
+ * puts a directory where the observations database would open, so the tick
+ * cannot stage what it observed, and each tick observes once before it
+ * reports.
+ */
+async function reportTicks(
+  w: World,
+  report: string,
+  {
+    seed = 1_001,
+    ticks = 1,
+    breakObservations = false,
+    failHello = false,
+  }: {
+    seed?: number;
+    ticks?: number;
+    breakObservations?: boolean;
+    failHello?: boolean;
+  } = {},
+): Promise<ReportTick[]> {
+  const entry = join(w.root, "report-ticks.ts");
+  const client = resolve(import.meta.dir, "../../hub/host/client.ts");
+  const hubTick = resolve(import.meta.dir, "../lib/hub-tick.ts");
+  const machineConfig = resolve(import.meta.dir, "../lib/machine-config.ts");
+  const receipts = resolve(import.meta.dir, "../receipts.ts");
+  const fingerprint = "f".repeat(64);
   writeFileSync(
-    join(hub, "credentials.json"),
-    JSON.stringify({
-      schema: "hub-credentials/v1",
-      host: "fictional-test-host",
-      credential: "h".repeat(43),
-      watchCredential: "w".repeat(43),
-      expiresAt: currentMs() + 60_000,
-      fingerprint,
-      url,
-    }),
-    { mode: 0o600 },
+    entry,
+    `import { spyOn, mock } from "bun:test";
+import { existsSync${breakObservations ? ", mkdirSync, rmSync" : ""} } from "node:fs";
+import { join } from "node:path";
+const client = ${JSON.stringify(client)};
+const real = await import(client);
+let now = 0;
+let pages = [];
+let hellos = 0;
+const fingerprint = ${JSON.stringify(fingerprint)};
+const acknowledge = (body) => ({ ok: true, value: { fingerprint, body: {
+  acknowledgement: body.records.at(-1)?.revision ?? 0,
+} } });
+mock.module(client, () => ({
+  ...real,
+  callHub: async (_target, call, body, options) => {
+    if (call === "hello") {
+      hellos++;
+      ${failHello ? 'return { ok: false, failure: { code: "unreachable" } };' : ""}
+      now += 100;
+      return { ok: true, value: { fingerprint, body: {
+        knownIncarnation: true,
+        acknowledgement: 0,
+        repositories: [${JSON.stringify(SLUG)}],
+        capabilities: ["report-v1"],
+      } } };
+    }
+    if (call === "report") {
+      pages.push(options.timeoutMs);
+      ${report}
+    }
+    throw new Error("unexpected hub call: " + call);
+  },
+}));
+spyOn(performance, "now").mockImplementation(() => now);
+const { beginHubTick } = await import(${JSON.stringify(hubTick)});
+const { readMachineConfig } = await import(${JSON.stringify(machineConfig)});
+const { stateRoot } = await import(${JSON.stringify(receipts)});
+const machine = readMachineConfig();
+if (!machine.ok) throw new Error(machine.failure.reason);
+${breakObservations ? 'const brokenObservations = join(stateRoot(), "hub-report-observations.sqlite"); rmSync(brokenObservations, { force: true }); mkdirSync(brokenObservations);' : ""}
+const results = [];
+for (let index = 0; index < ${ticks}; index++) {
+  pages = [];
+  const tick = await beginHubTick(machine.value);
+  if (!tick) throw new Error("the enrolled tick is absent");
+  ${breakObservations ? "await tick.observe(async () => 1);" : ""}
+  const receipt = {};
+  await tick.report(receipt);
+  results.push({
+    pages,
+    status: tick.status(),
+    hubReport: receipt.hubReport,
+    hubReportFailure: receipt.hubReportFailure,
+    retryRecord: existsSync(join(stateRoot(), "hub-retry-" + fingerprint + ".json")),
+    hellos,
+  });
+}
+console.log(JSON.stringify(results));
+`,
   );
+  try {
+    enroll(w, "http://127.0.0.1:1", fingerprint);
+    await seedReportPages(w, seed);
+    const result = await w.dispatch([], entry);
+    expectSpawnExit(result, 0);
+    return JSON.parse(result.stdout) as ReportTick[];
+  } finally {
+    w.close();
+    current = null;
+  }
 }
 
 /** One tick of the fixture's world, as its receipt. */
@@ -132,7 +263,7 @@ async function tick(w: World): Promise<TickReceipt> {
 /** The plan a tick over the fixture makes with no hub. */
 async function directPlan() {
   const w = fixture();
-  machineFile(w, [account(w, "a", "a@example.com")], {}, STAGES);
+  machineFile(w, [account(w, "a", "a@example.com")], {}, TICK_STAGES);
   const receipt = await tick(w);
   w.close();
   current = null;
@@ -140,6 +271,180 @@ async function directPlan() {
 }
 
 describe("an enrolled tick's world view", () => {
+  it("resends the same report page after the hub's signed write-conflict delay", async () => {
+    const w = fixture();
+    const attempts: { page: unknown; at: number }[] = [];
+    const retryMs = 250;
+    const hub = signedHub(fromCopy(heldCopy(w)), [SLUG], (page) => {
+      attempts.push({ page, at: performance.now() });
+      if (attempts.length === 1)
+        return {
+          status: 409,
+          body: { error: { code: "report-busy", retryMs } },
+        };
+      const { records } = page as { records: { revision: number }[] };
+      return {
+        status: 200,
+        body: { acknowledgement: records.at(-1)?.revision ?? 0 },
+      };
+    });
+    try {
+      enroll(w, hub.server.url.origin, hub.fingerprint);
+      const receipt = await tick(w);
+      expect(attempts.length).toBeGreaterThanOrEqual(2);
+      expect(attempts[1]?.page).toEqual(attempts[0]?.page);
+      expect(
+        (attempts[1]?.at ?? 0) - (attempts[0]?.at ?? 0),
+      ).toBeGreaterThanOrEqual(retryMs);
+      expect(receipt.hub).toBeUndefined();
+    } finally {
+      await hub.server.stop(true);
+    }
+  }, 90_000);
+
+  it("defers the next report page when a successful answer spends the tick budget", async () => {
+    const w = fixture();
+    const [result] = await reportTicks(
+      w,
+      "now += options.timeoutMs; return acknowledge(body);",
+    );
+    expect(result?.pages).toEqual([2_000, 2_000]);
+    expect(result?.status).toBeUndefined();
+  }, 90_000);
+
+  it("stops a backlog's drain before a page's deadline would be cut short, deferring it without marking the hub", async () => {
+    const w = fixture();
+    // Each page is answered in 1.5 s: the window after hello holds three
+    // full calls, and then less than one.
+    const [result] = await reportTicks(
+      w,
+      "now += 1_500; return acknowledge(body);",
+      { seed: 5_000 },
+    );
+    expect(result?.pages).toEqual([2_000, 2_000, 2_000]);
+    expect(result?.status).toBeUndefined();
+    expect(result?.retryRecord).toBe(false);
+    expect(result?.hubReport?.deferred).toBe(true);
+    expect(result?.hubReport?.acknowledged.records).toBe(1_500);
+    expect(result?.hubReport?.waiting).toBeGreaterThanOrEqual(3_500);
+    expect(result?.hubReportFailure).toBeUndefined();
+  }, 90_000);
+
+  it("records a report page that times out inside its full deadline on the report alone, leaving the next tick's hub reads enabled", async () => {
+    const w = fixture();
+    const [first, second] = await reportTicks(
+      w,
+      `now += options.timeoutMs;
+    return { ok: false, failure: { code: "unreachable", reason: "the hub did not answer in time" } };`,
+      { ticks: 2 },
+    );
+    expect(first?.pages).toEqual([2_000]);
+    expect(first?.status).toBeUndefined();
+    expect(first?.retryRecord).toBe(false);
+    expect(first?.hubReportFailure).toEqual({
+      code: "unreachable",
+      reason: "the hub did not answer in time",
+    });
+    expect(first?.hubReport?.deferred).toBeUndefined();
+    // The next tick says hello and reports again instead of staying local.
+    expect(second?.hellos).toBe(2);
+    expect(second?.pages).toEqual([2_000]);
+  }, 90_000);
+
+  it("measures the queued report when hello fails", async () => {
+    const [offline] = await reportTicks(
+      fixture(),
+      "return acknowledge(body);",
+      {
+        failHello: true,
+      },
+    );
+    expect(offline?.hellos).toBe(1);
+    expect(offline?.status?.code).toBe("unreachable");
+    expect(offline?.pages).toEqual([]);
+    expect(offline?.hubReport).toMatchObject({
+      acknowledgement: 0,
+      waiting: 1_001,
+      deferred: true,
+    });
+  }, 90_000);
+
+  it("records a failure staging the tick's observations on the receipt, without holding the hub off the next tick", async () => {
+    const w = fixture();
+    // The observations database cannot open, so the tick cannot stage what
+    // it observed: a local fault, not the hub's.
+    const [first, second] = await reportTicks(w, "return acknowledge(body);", {
+      ticks: 2,
+      breakObservations: true,
+    });
+    expect(first?.status).toBeUndefined();
+    expect(first?.retryRecord).toBe(false);
+    expect(first?.hubReportFailure?.code).toBeString();
+    expect(first?.hubReportFailure?.reason).toBeString();
+    // The next tick says hello and reports again instead of staying local.
+    expect(second?.hellos).toBe(2);
+    expect(second?.status).toBeUndefined();
+    expect(second?.retryRecord).toBe(false);
+  }, 90_000);
+
+  it("leaves local budget contention out of the hub status and counts it in the ledger", async () => {
+    const w = fixture();
+    const hub = fakeHub(w, "serve");
+    const entry = join(w.root, "local-budget.ts");
+    const ledger = resolve(import.meta.dir, "../../shared/outbound/ledger.ts");
+    const hubTick = resolve(import.meta.dir, "../lib/hub-tick.ts");
+    const machineConfig = resolve(import.meta.dir, "../lib/machine-config.ts");
+    writeFileSync(
+      entry,
+      `import { Database } from "bun:sqlite";
+import { currentLedgerPath, ledgerReport, withLedgerPath } from ${JSON.stringify(ledger)};
+const { beginHubTick } = await import(${JSON.stringify(hubTick)});
+const { readMachineConfig } = await import(${JSON.stringify(machineConfig)});
+const machine = readMachineConfig();
+if (!machine.ok) throw new Error(machine.failure.reason);
+await withLedgerPath(${JSON.stringify(join(w.root, "local-budget.sqlite"))}, async () => {
+  const tick = await beginHubTick(machine.value);
+  if (!tick) throw new Error("the enrolled tick is absent");
+  if (tick.status() !== undefined) throw new Error(JSON.stringify(tick.status()));
+  const writer = new Database(currentLedgerPath());
+  writer.run("BEGIN IMMEDIATE");
+  let read;
+  try {
+    read = await tick.read([{ kind: "repo", repository: ${JSON.stringify(SLUG)} }], 0);
+  } finally {
+    writer.close();
+  }
+  let rows;
+  const deadline = performance.now() + 2_000;
+  do {
+    rows = ledgerReport().rows.filter((row) => row.operation === "read");
+    if (rows.length > 0) break;
+    await Bun.sleep(10);
+  } while (performance.now() < deadline);
+  console.log(JSON.stringify({ read, status: tick.status(), rows }));
+});
+`,
+    );
+    try {
+      enroll(w, hub.server.url.origin, hub.fingerprint);
+      const result = await w.dispatch([], entry);
+      expectSpawnExit(result, 0);
+      const { read, status, rows } = JSON.parse(result.stdout);
+      expect(status).toBeUndefined();
+      expect(read).toBeNull();
+      expect(hub.requests).not.toContain("/v1/read");
+      expect(rows).toEqual([
+        expect.objectContaining({
+          requests: 0,
+          cost: 0,
+          failures: { "local-contention": 1 },
+        }),
+      ]);
+    } finally {
+      await hub.server.stop(true);
+    }
+  }, 90_000);
+
   it("plans through the hub what a direct tick plans, reading the repository's facts from it", async () => {
     const direct = await directPlan();
     expect(direct.map(([stage, target]) => `${stage} ${target}`)).toEqual([
@@ -233,6 +538,67 @@ describe("the hub's world view", () => {
     expect(b).toMatchObject({
       ok: true,
       value: { value: { slug: "owner/b" } },
+    });
+  });
+
+  it("asks for the merges of the tick's own follow-up window, however long after the tick started it asks", async () => {
+    const day = 24 * 60 * 60_000;
+    // The tick started an hour before the hub is asked, and one merge is
+    // inside its 7-day look-back only as the tick counts it.
+    const tickMs = currentMs() - 60 * 60_000;
+    const mergedMs = tickMs - 7 * day + 30 * 60_000;
+    const asked: HubReadTarget[] = [];
+    const held = (value: unknown) => ({ value, confirmedAt: 1 });
+    const hub = {
+      read: async (targets: readonly HubReadTarget[]) => {
+        asked.push(...targets);
+        return targets.map((target) =>
+          target.kind !== "repo"
+            ? null
+            : {
+                target: "repo",
+                open: false,
+                confirmedAt: currentMs(),
+                facts: {
+                  slug: held(target.repository),
+                  defaultBranch: held("main"),
+                  openPulls: held([]),
+                  recentMerges: held([4]),
+                  mergesSince: held(tickMs - 30 * day),
+                  recentMergeTimes: held({ "4": mergedMs }),
+                },
+              },
+        );
+      },
+    };
+    const owed = spyOn(pickupReads, "read").mockImplementation(
+      <T>() => ({ v: 1, from: "2000-01-01T00:00:00.000Z", merges: {} }) as T,
+    );
+    try {
+      const view = hubWorldView(
+        { gatherQueues: async () => undefined } as unknown as WorldView,
+        hub,
+        [],
+        () => null,
+        { reads: {} as never },
+      );
+      await view.gatherQueues(
+        [
+          {
+            repo: { slug: "owner/a", path: "/a", defaultBranch: "main" },
+            section: { followupCommand: "followup {pr}" },
+            report: { followupSince: isoFromMs(tickMs - 30 * day) },
+          },
+        ] as never,
+        { nowMs: tickMs } as never,
+      );
+    } finally {
+      owed.mockRestore();
+    }
+    expect(asked).toContainEqual({
+      kind: "pull",
+      repository: "owner/a",
+      pull: 4,
     });
   });
 

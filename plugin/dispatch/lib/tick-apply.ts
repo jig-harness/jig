@@ -12,11 +12,14 @@
  * the deadline and the preflight's answers (preflight.ts), is built here
  * once per tick.
  */
+import { applyDelegatedMerge } from "./tick-merge.ts";
 import { standingWeightsKeys } from "./failure-notices.ts";
 import { serialUndecided } from "./serial-pickups.ts";
 import type { Contention } from "./contention.ts";
 import { passTimeoutSeconds } from "../../skills/drive-pr/scripts/lib/driver/settings.ts";
 import { hostCodexOptIn, lastAccount, slotTable } from "./accounts.ts";
+import { readRotationCursors } from "./account-cursor.ts";
+import { stateDb } from "./state.ts";
 import { driversOf, type HostDrivers } from "./host-drivers.ts";
 import {
   type ApplyState,
@@ -24,10 +27,12 @@ import {
   type FreshDrive,
 } from "./actions/drive.ts";
 import { applyFollowups } from "./actions/followup.ts";
+import { withToolFailureRearm } from "./drive-report-need.ts";
 import type { CloseTabs } from "./followup-run-tabs.ts";
 import { applyNotices } from "./actions/notify.ts";
 import { noticeOutlets } from "./notify-config.ts";
 import { retireRearmRequests } from "./actions/retire-rearm.ts";
+import { releaseRedBaseReservations } from "./actions/red-base-pending.ts";
 import { applyPickups, type PickupContext } from "./actions/pickup.ts";
 import { planOverlap } from "./overlap-plan.ts";
 import { newPreflight, trackerTargetOf } from "./preflight.ts";
@@ -142,6 +147,7 @@ export function applyState(
     ),
     weights,
     last: lastAccount(records),
+    rotationCursors: readRotationCursors(stateDb()),
     passDeadlineSec: passTimeoutSeconds(),
     codexOptIn: hostCodexOptIn(),
     ...(drivers === undefined ? {} : { drivers }),
@@ -194,9 +200,20 @@ export async function actObserved(
   // it meets the same unreadable-serialization boundary; its other records
   // (follow-ups, needs, facets, causes, re-arms) do not launch pickups.
   const undecided = serialUndecided(observation);
+  if (report.redBase !== undefined)
+    await hooks.guard("pickup", async () =>
+      releaseRedBaseReservations(
+        apply,
+        repo.slug,
+        report,
+        section,
+        observation.tracked.pickups,
+      ),
+    );
   await hooks.guard("steward", () =>
     applyStewardRecords(apply, observation, undecided),
   );
+  await hooks.guard("merge", () => applyDelegatedMerge(context, observation));
   const book = bookOf(context, repo.slug, report);
   await endOwnClaims(ctx, report, {
     claims,
@@ -457,7 +474,17 @@ async function applyStages(
   const fresh = () => readSessions(runtime, repo, join);
   const labels = section.labels.enabled ? section.labels : null;
   const drive = (): FreshDrive => ({
-    read: (pr, steward) => freshDriveReading(inputs, labels, pr, steward),
+    read: async (pr, steward) => {
+      const read = await freshDriveReading(inputs, labels, pr, steward);
+      return read.ok && read.value !== null
+        ? ok(
+            withToolFailureRearm(
+              read.value,
+              apply.records.filter((r) => r.record.repo === repo.slug),
+            ),
+          )
+        : read;
+    },
     held: (pr) => hasCommand(section.labels, pr.labels, "hold"),
     stewardRedrive:
       inputs.stewardRedrive &&

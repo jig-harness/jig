@@ -48,6 +48,7 @@ export interface Standing {
 const NEED_LABEL: Record<LineNeed["cause"], string> = {
   parked: "Parked: waiting on a decision",
   stalled: "Stalled: the drive stopped",
+  "red-base": "Red base: ordinary pickups paused",
   "needs-person": "Needs a person",
   "busy-holder": "Inspect the holding worktree",
   "stopped-unknown": "Stopped, cause unknown",
@@ -65,9 +66,11 @@ const NEED_LABEL: Record<LineNeed["cause"], string> = {
   "calls-failing": "A caller's calls all fail",
   "probe-floor": "Probe interval raised to its floor",
   "account-sign-in": "An account needs to sign in again",
+  "account-credential-command": "An account's credential command failed",
   "account-startup": "An account repeatedly failed to start",
   "account-credit": "An account has no credit left",
   "state-storage": "Jig state storage needs attention",
+  "no-allowed-provider": "no allowed provider account",
 };
 
 const KIND_TONE: Record<StandingKind, StandingTone> = {

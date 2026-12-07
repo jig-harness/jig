@@ -651,6 +651,10 @@ const DRIVER_ONLY_EXIT_NAMES: ReadonlyArray<{
   { constantName: "WORKTREE_UNCLEAN_EXIT", stateName: "WORKTREE_UNCLEAN" },
   { constantName: "STALLED_EXIT", stateName: "STALLED" },
   { constantName: "PASS_DEADLINE_EXIT", stateName: "PASS_DEADLINE" },
+  {
+    constantName: "PASS_PERMISSION_REQUIRED_EXIT",
+    stateName: "PASS_PERMISSION_REQUIRED",
+  },
   { constantName: "QUOTA_PARKED_EXIT", stateName: "QUOTA_PARKED" },
   { constantName: "MAILBOX_STOPPED_EXIT", stateName: "MAILBOX_STOPPED" },
   {
@@ -1241,25 +1245,12 @@ export function buildReservedExitCodes(
   return new Set([...currentValues, ...retiredValues]);
 }
 
-/** Every driver-only exit code. The invariant this scan enforces ("a
- * driver-only exit is always returned via its named constant") applies to
- * every one of them identically, and a future bare `return` of any of these
- * values bypasses its named constant exactly as silently as a bare `6`
- * bypasses `MAX_ROUNDS_EXIT`. This section's header names the residual
- * this still leaves open on any of them.
- *
- * DERIVED from `TERMINAL_STATES` via `DRIVER_ONLY_EXIT_NAMES` above and the
- * same `driverOnlyExitCode` read `drive.ts`'s own constants use — never an
- * independent literal set for the CURRENT values. A hard-coded set still
- * needs a matching edit for an add/remove of a driver-only exit (as with any
- * array), but a *renumber* in `TERMINAL_STATES` — the exported constant
- * following automatically via `driverOnlyExitCode` — leaves it holding the
- * stale value, so a new bare `return` of the NEW code bypasses its constant
- * undetected while a bare return of the OLD, now-unused code can be
- * misreported. Deriving the CURRENT half from `TERMINAL_STATES` closes that
- * false-positive direction; it does not, by itself, close the opposite one —
- * a renumber's own OLD value needs {@link RETIRED_RESERVED_EXIT_CODES} above
- * to stay caught. */
+/**
+ * Exit codes that must be returned through named constants. Read current
+ * driver-only codes through the same accessor as the dispatcher. When a
+ * code changes, retain the old value in {@link RETIRED_RESERVED_EXIT_CODES}
+ * so a stale literal still fails the scan.
+ */
 const BARE_LITERAL_EXIT_CODES = buildReservedExitCodes(
   DRIVER_ONLY_EXIT_NAMES.map(({ stateName }) => driverOnlyExitCode(stateName)),
 );

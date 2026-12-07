@@ -27,7 +27,7 @@
  * | a claim from another host, or an unreadable process table | unknown |
  * | a legacy claim whose process is gone, or a claim from before this host last restarted, and no exit | died, with why |
  * | a headless claim with no confirmed cleanup after wrapper death | unknown, holding its slot |
- * | a pickup's headless claim of that kind whose wrapper, supervisor and child are all judged gone here | died (`launch-recovery.ts`) |
+ * | a pickup's headless claim of that kind whose wrapper, supervisor and child are all judged gone here, or a drive's (its cleanup unconfirmed too) with no live driver or process left in its workspace | died (`launch-recovery.ts`, `launch-drive-gone.ts`) |
  * | no claim | pending |
  *
  * Pending, alive and unknown records hold their stage and account slot. Clear a record that cannot be retried with `jig dispatch clear`.
@@ -53,6 +53,7 @@ import {
   isHarnessName,
 } from "../../shared/agent-harness/index.ts";
 import { ordinalAnchors } from "./account-ordinal.ts";
+import { persistRotationCursors } from "./account-cursor.ts";
 import { relaunchAnchors } from "./pickup-relaunch.ts";
 import {
   stampStarter,
@@ -106,7 +107,8 @@ import {
 } from "./launch-keep.ts";
 import { latestPickups } from "./launch-pickups.ts";
 import { removeUnwritten, unwrittenOf } from "./unwritten-result.ts";
-import { latestDeaths, witnessedState } from "./launch-recovery.ts";
+import { latestDeaths, witnessedState, witnessed } from "./launch-recovery.ts";
+import { hostWitness, witnessDriveDeaths } from "./launch-drive-gone.ts";
 import { rowResult } from "./launch-result.ts";
 import { isDrive } from "./launch-kind.ts";
 import type { SessionResult } from "./session-result-types.ts";
@@ -122,7 +124,7 @@ export type LaunchAction =
   | "followup"
   | "steward";
 
-export { isDrive, isInteractive } from "./launch-kind.ts";
+export { holds, isDrive, isInteractive } from "./launch-kind.ts";
 
 /**
  * A pickup's or follow-up pass's own answer, recorded through `jig dispatch
@@ -760,6 +762,7 @@ export async function readLaunches(
   root = stateRoot(),
   here: HostIdentity = thisHost(),
   db: Database = stateDb(root),
+  witness = hostWitness,
 ): Promise<{
   records: ReadRecord[];
   unreadable: string[];
@@ -783,16 +786,7 @@ export async function readLaunches(
       ...answerOf(row, record, root),
     });
   }
-  return { records, unreadable };
-}
-
-/** The states that hold their stage and their account's slot. */
-export function holds(state: LaunchState): boolean {
-  return (
-    state.kind === "pending" ||
-    state.kind === "alive" ||
-    state.kind === "unknown"
-  );
+  return { records: await witnessDriveDeaths(records, witness), unreadable };
 }
 
 /**
@@ -838,7 +832,7 @@ function finishedAt(record: LaunchRecord, state: LaunchState): number | null {
   return state.kind === "died" ? parseMs(record.createdAt) : null;
 }
 
-/** Remove the rows of ended or died records older than the retention, in one transaction. */
+/** Remove the rows of ended or died records older than the retention, saving each equal-weight rotation cursor in the same transaction. */
 export function pruneLaunches(
   records: ReadRecord[],
   nowMs: number,
@@ -878,6 +872,7 @@ export function pruneLaunches(
     "INSERT OR REPLACE INTO process_worktree_completions (id, record, claim, exit) VALUES (?, ?, ?, ?)",
   );
   inTransaction(db, () => {
+    persistRotationCursors(db, records);
     for (const { record, state } of removed) {
       if (
         record.workspace !== null &&
@@ -951,6 +946,7 @@ export async function inspectRow(
   id: string,
   root = stateRoot(),
   timeoutSec = 5,
+  witness = hostWitness,
 ): Promise<InspectedRow | null> {
   const row = launchRow(id, root);
   if (row === null) return null;
@@ -959,7 +955,8 @@ export async function inspectRow(
   const state = stateOf(row, rows, thisHost());
   return {
     record,
-    state: record === null ? state : witnessedState(state, record, root),
+    state:
+      record === null ? state : await witnessed(state, record, root, witness),
     claim: row.claim,
     exit: row.exit,
   };

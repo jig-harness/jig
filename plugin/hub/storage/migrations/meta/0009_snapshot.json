@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "7fb5d20c-fcbe-41eb-b9e7-d32e364474c5",
+  "id": "0c5930c9-f1c3-4ee0-b267-20f43f61b712",
   "prevId": "a20a3c05-e8bb-4d11-b546-42a2a0a1373c",
   "tables": {
     "admitted_deliveries": {
@@ -700,6 +700,12 @@
           "columns": ["partition", "kind", "reported_at"],
           "isUnique": false,
           "where": "\"hub_reports\".\"body\" is not null"
+        },
+        "hub_reports_receipt_time": {
+          "name": "hub_reports_receipt_time",
+          "columns": ["partition", "reported_at"],
+          "isUnique": false,
+          "where": "\"hub_reports\".\"kind\" = 'receipt'"
         }
       },
       "foreignKeys": {},
@@ -1005,10 +1011,11 @@
           "columns": ["partition", "applied_at"],
           "isUnique": false
         },
-        "webhook_bodies_size": {
-          "name": "webhook_bodies_size",
-          "columns": ["partition", "size"],
-          "isUnique": false
+        "webhook_bodies_pending_size": {
+          "name": "webhook_bodies_pending_size",
+          "columns": ["partition", "applied_at", "size"],
+          "isUnique": false,
+          "where": "\"webhook_bodies\".\"applied_at\" is null"
         },
         "webhook_bodies_bodiless": {
           "name": "webhook_bodies_bodiless",
@@ -1439,6 +1446,14 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "read_retry_delay": {
+          "name": "read_retry_delay",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
         }
       },
       "indexes": {

@@ -36,13 +36,14 @@
  * 6. **Admit and acknowledge**: one statement admits the delivery,
  *    ignoring a delivery id or a body the partition already holds, and
  *    the answer goes back at once; the apply job is asked to run soon. A
- *    body that would take its partition past `BODY_BUDGET` is not kept:
+ *    body that would take its partition past `BODY_BUDGET` in pending bodies is not kept:
  *    the delivery is admitted by id, marked for an authoritative re-read
  *    and counted as `admitted-reread`; the re-read is the apply job's
  *    (`APPLY_JOB`).
  *
  * Nothing is kept in memory between deliveries.
  */
+import { githubDeliveryOwner } from "./github-owners.ts";
 import { ok, type Outcome } from "../../shared/outcome.ts";
 import type { Field } from "./observability.ts";
 import { DIRECTORY_PARTITION } from "./partitions.ts";
@@ -76,7 +77,7 @@ import { bodyHash, signedBy } from "./webhook-signature.ts";
 export const WEBHOOK_BODY_LIMIT = 25 * 1024 * 1024;
 /** The most deliveries a second one source may send. */
 export const DELIVERIES_PER_SECOND = 100;
-/** The bytes of delivery bodies one partition holds at most: 100 MiB. */
+/** The bytes of unapplied delivery bodies one partition holds at most: 100 MiB. */
 const BODY_BUDGET = 100 * 1024 * 1024;
 /** How far a Linear delivery's own timestamp may be from the clock. */
 const LINEAR_TIMESTAMP_SKEW_MS = 60_000;
@@ -115,6 +116,7 @@ export interface WebhookIntake {
   ): Promise<Outcome<readonly string[], string>>;
   /** The Linear teams whose issues the hub serves, by key in upper case (`ENG`). */
   readonly linearQueues: readonly string[];
+  readonly githubOwners?: readonly string[];
   /** The bytes of bodies one partition holds at most; `BODY_BUDGET` when absent. */
   readonly bodyBudget?: number;
 }
@@ -125,6 +127,7 @@ type Outcomes =
   | "admitted-reread"
   | "ping"
   | "filtered"
+  | "owner-not-served"
   | "departure"
   | "refused"
   | "rate-limited";
@@ -376,6 +379,19 @@ async function admitGithub(
     count(ports, context, "github", "ping");
     return ok(acknowledged(200, "ping", deliveryId));
   }
+  if (intake.githubOwners !== undefined) {
+    const owner = await githubDeliveryOwner(
+      ports.outbound,
+      context,
+      intake.githubOwners,
+      payload.installation,
+    );
+    if (!owner.ok) return unavailable(ports, context, "github", owner.failure);
+    if (owner.value !== "served") {
+      count(ports, context, "github", "owner-not-served", owner.value);
+      return ok(acknowledged(200, "owner-not-served", deliveryId));
+    }
+  }
   const partition = githubPartition(payload);
   const admitted = await ports.storage.run(context, partition, admitDelivery, {
     ...(await deliveryInput(
@@ -389,7 +405,14 @@ async function admitGithub(
   });
   if (!admitted.ok)
     return unavailable(ports, context, "github", admitted.failure);
-  const { admission, reread } = admitted.value;
+  const { admission, reread, heldBodyBytes } = admitted.value;
+  if (heldBodyBytes !== null)
+    ports.observability.metric(context, {
+      name: "hub_webhook_held_body_bytes",
+      value: heldBodyBytes,
+      at: ports.clock.now(),
+      labels: { source: "github", partition },
+    });
   // The repository's row first, then the directory's index: a stop
   // between them leaves a delivery admitted but not indexed, which fails
   // its acknowledgement, so the redrive asks for it again and its second

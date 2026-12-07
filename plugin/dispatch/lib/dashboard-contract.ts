@@ -130,6 +130,7 @@ export type NeedCause =
   | "epic-plan"
   | "tracker-unreachable"
   | "account-sign-in"
+  | "account-credential-command"
   | "account-startup"
   | "account-credit"
   | "low-quota"
@@ -176,6 +177,18 @@ export interface LineNeed {
   heldSince?: string | null;
 }
 
+/** A person hid this need. Older snapshots can read the note alone. */
+export interface LineAnsweredHold {
+  repo: string;
+  target: string;
+  why: string;
+  need?: LineNeed;
+  heldBy?: Pick<
+    import("../../shared/decision-card.ts").ShownAnswer,
+    "author" | "at" | "note"
+  >;
+}
+
 /** An account's wall as the newest tick read it. */
 export interface LineWall {
   /** When it lifts. */
@@ -188,9 +201,10 @@ export interface LineWall {
 export interface LineUsageWindow {
   /** `rolling` (five hours), `weekly` or `monthly`. */
   name: string;
-  /** `rate-limited` once the window is spent. */
+  /** `rate-limited` once the window is spent, or `reset` after the stored window ends. */
   status: string;
-  percent: number;
+  /** Null when the cached utilization expired. */
+  percent: number | null;
   resetsAt: string;
 }
 
@@ -390,6 +404,8 @@ export interface LineRepo {
   path: string;
   /** The stages the machine file enables for it. */
   stages: string[];
+  /** The resolved repository pickup policy and where each value came from. */
+  prioritiesStartPolicy?: import("../../shared/priorities/start-policy.ts").StartPolicy;
   /** Its configured tracker (`issue_tracker.adapter`: `github`, `linear`, `jira`, …; GitHub when the configuration names none); `null` when its tracker configuration does not read; absent from a line written before it was kept, and when the tick could not open the repository. */
   tracker?: { adapter: string; repository?: string } | null;
   /** Why nothing could be dispatched for it at the newest tick that tried; `null` when it was read. Beside an earlier tick's `runId` when that tick's part of the line was kept because this one could not identify the repository. */
@@ -608,7 +624,7 @@ export interface LineSnapshot {
   driversUnread?: string;
   needs: LineNeed[];
   /** Decisions answered with hold, still visible until their facts change; absent in older snapshots. */
-  answeredHolds?: Array<{ repo: string; target: string; why: string }>;
+  answeredHolds?: LineAnsweredHold[];
   /** What left the line recently, newest first, and the answers that did not settle their need (`need-leaves.ts`); absent from a line written before leaves were kept. */
   settled?: LineSettled[];
   /** Claimed items no session holds that an open pull request carries while its drive is live (`driving`) or converged, and so not asked about as stalled pickups; absent in older snapshots. */

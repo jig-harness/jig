@@ -60,6 +60,9 @@ const KEYS = [
   "stalled_after",
   "stalled_scope",
   "stalled_relaunch",
+  "red_base_failures",
+  "red_base_window",
+  "red_base_resume_at",
   "missing_priority",
   "blocked_after",
   "drive_rounds_flat",
@@ -498,6 +501,44 @@ function missingPriority(value: unknown): Checked<MissingPriority> {
     : invalid("dispatch.missing_priority must be hold or start");
 }
 
+function redBaseSettings(
+  section: Record<string, unknown>,
+): Checked<
+  Pick<
+    DispatchSection,
+    "redBaseFailures" | "redBaseWindowMs" | "redBaseResumeAt"
+  >
+> {
+  const redBaseFailures = section.red_base_failures ?? 3;
+  if (
+    typeof redBaseFailures !== "number" ||
+    !Number.isSafeInteger(redBaseFailures) ||
+    redBaseFailures < 2
+  )
+    return invalid(
+      "dispatch.red_base_failures must be a whole number of at least two",
+    );
+  const redBaseWindow = wait(
+    section.red_base_window,
+    "red_base_window",
+    60 * 60_000,
+  );
+  if (!redBaseWindow.ok) return redBaseWindow;
+  const resumeAt = section.red_base_resume_at ?? undefined;
+  if (
+    resumeAt !== undefined &&
+    (typeof resumeAt !== "string" || !/^[0-9a-f]{40}$/.test(resumeAt))
+  )
+    return invalid(
+      "dispatch.red_base_resume_at must be a full lowercase commit hash",
+    );
+  return ok({
+    redBaseFailures,
+    redBaseWindowMs: redBaseWindow.value,
+    ...(resumeAt === undefined ? {} : { redBaseResumeAt: resumeAt }),
+  });
+}
+
 /** The section's waits and expectations, and where and how often notices go. */
 function timings(section: Record<string, unknown>): Checked<Timings> {
   const stalledAfterMs = wait(section.stalled_after, "stalled_after");
@@ -506,6 +547,8 @@ function timings(section: Record<string, unknown>): Checked<Timings> {
   if (!scope.ok) return scope;
   const relaunch = stalledRelaunch(section.stalled_relaunch);
   if (!relaunch.ok) return relaunch;
+  const redBase = redBaseSettings(section);
+  if (!redBase.ok) return redBase;
   const blockedAfterMs = wait(section.blocked_after, "blocked_after");
   if (!blockedAfterMs.ok) return blockedAfterMs;
   const driveRoundsFlat = rounds(section.drive_rounds_flat);
@@ -546,6 +589,7 @@ function timings(section: Record<string, unknown>): Checked<Timings> {
     stalledAfterMs: stalledAfterMs.value,
     stalledScope: scope.value,
     stalledRelaunch: relaunch.value,
+    ...redBase.value,
     blockedAfterMs: blockedAfterMs.value,
     driveRoundsFlat: driveRoundsFlat.value,
     pickupWithinMs: pickupWithinMs.value,

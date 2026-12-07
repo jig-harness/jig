@@ -125,6 +125,10 @@ export interface RestRequest extends GitHubCall {
 export interface GraphQLRequest extends GitHubCall {
   query: string;
   variables?: Record<string, unknown>;
+  /** The caller treats the first failed read as its answer. */
+  once?: boolean;
+  /** Final write precondition, after credential and budget admission. */
+  beforeSend?: () => OutboundFailure | null;
 }
 
 /** A REST answer that succeeded. */
@@ -154,6 +158,7 @@ interface Sending {
   unit: "requests" | "points";
   held: ValidatedBody | null;
   call: GitHubCall;
+  beforeSend?: GraphQLRequest["beforeSend"];
 }
 
 /** What one attempt received. */
@@ -631,6 +636,19 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
     const admitted = admit(sending);
     if ("refused" in admitted) return local(admitted.refused);
     const { governed, sentAt } = admitted;
+    let stopped: OutboundFailure | null | undefined;
+    try {
+      stopped = spent(sending) ?? sending.beforeSend?.();
+    } catch (error) {
+      governed?.release(sentAt);
+      throw new Defect("GitHub request precondition failed before sending", {
+        cause: error,
+      });
+    }
+    if (stopped != null) {
+      governed?.release(sentAt);
+      return local(stopped);
+    }
     const sent = await send(sending, ready.token);
     if (sent.ok) return settle(sending, began, sent.value, governed, sentAt);
     const failure = sent.failure;
@@ -730,7 +748,7 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
     );
   }
 
-  /** A GraphQL request: the answer's `data`, or the closed-class failure it met. A query is sent again as a read; a mutation never. */
+  /** A GraphQL request: the answer's `data`, or the closed-class failure it met. Only a query can be retried, if the caller allows it. */
   async function graphql(request: GraphQLRequest): Promise<Called<unknown>> {
     // A document that holds a mutation or a subscription is never sent
     // again; one is taken for a read only when the scan finds neither.
@@ -752,8 +770,9 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
         unit: "points",
         held: null,
         call: request,
+        beforeSend: request.beforeSend,
       },
-      !mutation,
+      !mutation && request.once !== true,
     );
     if (!answered.ok) return answered;
     try {

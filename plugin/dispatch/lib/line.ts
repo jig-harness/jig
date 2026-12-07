@@ -125,6 +125,11 @@ export interface LineInput extends LedgerFindings {
   recentTicksMs: number[];
 }
 
+const STEER_NEEDS: ReadonlySet<NeedCause> = new Set([
+  "nudge-unanswered",
+  "no-allowed-provider",
+]);
+
 /** The stage a cause is about. */
 function needStage(cause: NeedCause): LineNeed["stage"] {
   if (
@@ -133,9 +138,10 @@ function needStage(cause: NeedCause): LineNeed["stage"] {
     cause === "release-owed"
   )
     return "followup";
-  if (cause === "nudge-unanswered") return "steer";
+  if (STEER_NEEDS.has(cause)) return "steer";
   if (
     cause === "stalled" ||
+    cause === "red-base" ||
     cause === "double-claim" ||
     cause === "pickup-question" ||
     cause === "pickup-ended" ||
@@ -444,62 +450,74 @@ function heldSinceOf(action: Action): { heldSince?: string } {
   return heldSince === null ? {} : { heldSince };
 }
 
+function needOf(
+  view: RepoView,
+  action: Action & { cause: NeedCause },
+  nowIso: string,
+  previous: LineNeed[],
+): LineNeed {
+  const pr = prNumber(action.target);
+  const item =
+    pr === null && action.cause !== "no-allowed-provider"
+      ? action.target
+      : null;
+  const { act, decisions } = needDecisions(view, action, pr);
+  const notification = aggregateNotification(
+    view.report.notifications.filter((n) => n.key === action.notice?.key),
+  );
+  const at =
+    action.notice === undefined
+      ? undefined
+      : view.stored.notified.get(action.notice.key);
+  return {
+    cause: action.cause,
+    act,
+    stage: stageOfNeed(action),
+    repo: view.slug,
+    target: action.target,
+    pr,
+    item,
+    url: view.url(action.target, action.evidence),
+    title: view.title(action.target, action.evidence),
+    ...view.linksOf(pr, item),
+    workspace: needWorkspace(
+      view.report,
+      action.target,
+      needStage(action.cause),
+      view.input?.sessions,
+      view.records,
+      action,
+    ),
+    since:
+      text(action.evidence, "heldSince") ??
+      text(action.evidence, "heartbeat") ??
+      text(action.evidence, "idleSince") ??
+      at ??
+      sightedSince(previous, view.slug, action, nowIso),
+    reason: action.reason,
+    question:
+      text(action.evidence, "stewardAsk") ?? text(action.evidence, "question"),
+    ...concludedOf(action),
+    decisions,
+    notified: notifiedOf(notification, at),
+    workspaces: workspacesOf(view, action),
+    stuckRecord:
+      text(action.evidence, "stuck") === null
+        ? null
+        : text(action.evidence, "record"),
+    ...coveredItems(action.evidence),
+    ...heldSinceOf(action),
+  };
+}
+
 function needsOf(
   view: RepoView,
   nowIso: string,
   previous: LineNeed[],
 ): LineNeed[] {
-  const planned = view.report.actions.filter(isNeed).map((action): LineNeed => {
-    const pr = prNumber(action.target);
-    const { act, decisions } = needDecisions(view, action, pr);
-    const notification = aggregateNotification(
-      view.report.notifications.filter((n) => n.key === action.notice?.key),
-    );
-    const at =
-      action.notice === undefined
-        ? undefined
-        : view.stored.notified.get(action.notice.key);
-    return {
-      cause: action.cause,
-      act,
-      stage: stageOfNeed(action),
-      repo: view.slug,
-      target: action.target,
-      pr,
-      item: pr === null ? action.target : null,
-      url: view.url(action.target, action.evidence),
-      title: view.title(action.target, action.evidence),
-      ...view.linksOf(pr, pr === null ? action.target : null),
-      workspace: needWorkspace(
-        view.report,
-        action.target,
-        needStage(action.cause),
-        view.input?.sessions,
-        view.records,
-        action,
-      ),
-      since:
-        text(action.evidence, "heldSince") ??
-        text(action.evidence, "heartbeat") ??
-        text(action.evidence, "idleSince") ??
-        at ??
-        sightedSince(previous, view.slug, action, nowIso),
-      reason: action.reason,
-      question:
-        text(action.evidence, "stewardAsk") ??
-        text(action.evidence, "question"),
-      ...concludedOf(action),
-      decisions,
-      notified: notifiedOf(notification, at),
-      workspaces: workspacesOf(view, action),
-      stuckRecord:
-        text(action.evidence, "stuck") === null
-          ? null
-          : text(action.evidence, "record"),
-      ...coveredItems(action.evidence),
-      ...heldSinceOf(action),
-    };
-  });
+  const planned = view.report.actions
+    .filter(isNeed)
+    .map((action) => needOf(view, action, nowIso, previous));
   const refused = view.report.unplaced.flatMap((u): LineNeed[] => {
     const cause = unplacedNeedCause(u);
     if (cause === null) return [];
@@ -538,6 +556,14 @@ function needsOf(
   ];
 }
 
+function repositoryStartPolicy(
+  priorities: RepoReport["priorities"],
+): Pick<LineRepo, "prioritiesStartPolicy"> {
+  return priorities === undefined || "failed" in priorities
+    ? {}
+    : { prioritiesStartPolicy: priorities.policy };
+}
+
 function repoOf(
   report: RepoReport,
   machine: MachineConfig,
@@ -548,6 +574,7 @@ function repoOf(
     slug: report.slug,
     path: report.path,
     stages: entry?.stages ?? [],
+    ...repositoryStartPolicy(report.priorities),
     ...(input?.tracker === undefined ? {} : { tracker: input.tracker }),
     refused: report.refused,
     ...(report.refused === null || report.refusedStep === undefined
@@ -771,16 +798,25 @@ export function buildLine(input: LineInput): LineSnapshot {
         input.finishedAt,
       ),
     ],
-    answeredHolds: input.reports.flatMap((r) =>
-      r.slug === null
-        ? []
-        : r.quiet
-            .filter((q) => q.class === "answered-hold")
-            .map((q) => ({
-              repo: r.slug as string,
-              target: q.target,
-              why: q.why,
-            })),
+    answeredHolds: views.flatMap((view) =>
+      view.report.quiet
+        .filter((entry) => entry.class === "answered-hold")
+        .map(({ target, why, hidden }) => ({
+          repo: view.slug,
+          target,
+          why,
+          ...(hidden === undefined || !isNeed(hidden.action)
+            ? {}
+            : {
+                need: needOf(
+                  view,
+                  hidden.action,
+                  input.finishedAt,
+                  input.previousNeeds ?? [],
+                ),
+                heldBy: hidden.heldBy,
+              }),
+        })),
     ),
     carried: input.reports.flatMap((r) =>
       r.slug === null

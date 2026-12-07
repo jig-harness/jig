@@ -1,8 +1,22 @@
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import {
+  failedToReleaseRead,
+  noteUnreadable,
+  targetUnavailable,
+} from "./world-sweep-retry.ts";
+import {
+  failed,
+  ok,
+  type Failure,
+  type Outcome,
+} from "../../shared/outcome.ts";
 import { listHosts } from "./host-operations.ts";
 import { MARKED_JOB } from "./world-marked.ts";
-import { readJob } from "./operations.ts";
-import { runJob, type StepResult } from "./jobs.ts";
+import { readJobProgress, runJob, type StepResult } from "./jobs.ts";
+import {
+  sweepHandler,
+  SWEEP_MS,
+  type ReconciliationOptions,
+} from "./world-sweep.ts";
 import {
   DIRECTORY_PARTITION,
   hostPartition,
@@ -15,11 +29,8 @@ import {
   clearDriveReports,
   listTargets,
   noteDriveReports,
-  queueTarget,
   readDriveReports,
 } from "./world-operations.ts";
-import { stepWorldInventory } from "./world-inventory.ts";
-import { withWorldReadLease } from "./world-read-lease.ts";
 import type { WorldReader } from "./world-reader.ts";
 import {
   ACTIVE_INTERVAL_MS,
@@ -30,10 +41,13 @@ import {
 
 export const ACTIVE_JOB = "world:active";
 export const SWEEP_JOB = "world:sweep";
-export const SWEEP_MS = 60 * 60_000;
-const SWEEP_DEADLINE_MS = 15 * 60_000;
+export { SWEEP_MS, type ReconciliationOptions };
 const CHUNK_MS = 30_000;
 const CHUNK_SIZE = 50;
+// A target read gets this long, and starts only while the chunk still has
+// that and the time to release the read lease and save the checkpoint.
+const READ_MS = 20_000;
+const SETTLE_MS = 3_000;
 const POLL_MS = 2_000;
 
 export async function scheduleWorldJobs(
@@ -83,21 +97,8 @@ type Repositories = Walk & {
   /** Null before reading the repository's inventory, then a pull-request cursor. */
   readonly after: string | null;
 };
-type Teams = {
-  readonly phase: "teams";
-  readonly startedAt: number;
-  readonly team: number;
-  readonly missed: boolean;
-};
-type Progress = Idle | Reports | DriveSnapshot | Repositories | Teams;
+type Progress = Idle | Reports | DriveSnapshot | Repositories;
 type Move = Outcome<StepResult<Progress>>;
-
-export interface ReconciliationOptions {
-  readonly github: boolean;
-  readonly queues: readonly string[];
-  /** Repository partitions already known from the world view or webhook intake. */
-  readonly repositories: (context: UnitContext) => Outcome<readonly string[]>;
-}
 
 function nextRepositories(walk: Walk): Repositories {
   return {
@@ -114,7 +115,6 @@ async function startWalk(
   ports: WorldJobPorts,
   context: UnitContext,
   options: ReconciliationOptions,
-  active: boolean,
 ): Promise<Move> {
   const at = ports.clock.now();
   const hosts = await ports.storage.run(
@@ -127,32 +127,27 @@ async function startWalk(
   const live = hosts.value
     .filter((host) => host.revokedAt === null && host.expiresAt > at)
     .map(({ host, scope }) => ({ host, repositories: scope.repositories }));
-  const known = options.github ? options.repositories(context) : ok([]);
+  const known = options.repositories(context);
   if (!known.ok) return known;
   const walk = {
     startedAt: at,
     missed: false,
-    repositories: options.github
-      ? [
-          ...new Set([
-            ...known.value,
-            ...live.flatMap((host) => host.repositories),
-          ]),
-        ].sort((left, right) => left.localeCompare(right))
-      : [],
+    repositories: [
+      ...new Set([
+        ...known.value,
+        ...live.flatMap((host) => host.repositories),
+      ]),
+    ].sort((left, right) => left.localeCompare(right)),
   };
   return ok({
-    progress:
-      active && options.github
-        ? {
-            ...walk,
-            phase: "reports",
-            hosts: live,
-            host: 0,
-            cursor: null,
-            drives: {},
-          }
-        : nextRepositories(walk),
+    progress: {
+      ...walk,
+      phase: "reports",
+      hosts: live,
+      host: 0,
+      cursor: null,
+      drives: {},
+    },
     done: false,
   });
 }
@@ -267,115 +262,54 @@ async function projectDrives(
     : cleared;
 }
 
-function idle(startedAt: number, active: boolean): Idle {
+function idle(startedAt: number): Idle {
   return {
     phase: "idle",
-    nextAt: startedAt + (active ? ACTIVE_INTERVAL_MS : SWEEP_MS),
+    nextAt: startedAt + ACTIVE_INTERVAL_MS,
   };
 }
 
-function finish(startedAt: number, active: boolean, missed: boolean): Move {
-  return ok({
-    progress: idle(startedAt, active),
-    done: !missed,
-    retainProgress: !missed,
-    yield: missed,
-  });
+/** End the walk; the handler reports the targets it could not confirm. */
+function finish(startedAt: number): Move {
+  return ok({ progress: idle(startedAt), done: true, retainProgress: true });
 }
 
-const RESOURCE_FAILURES = new Set([
-  "not-found",
-  "unauthorized",
-  "invalid",
-  "unreachable",
-  "server-fault",
-  "too-costly",
-]);
-
-/** Leave the failed resource unconfirmed while the rest of the sweep proceeds. */
-function unavailable(
+/**
+ * A target read that ran out of its own time is left for the next walk. A
+ * read that could not release its lease still fails the run, since it
+ * leaves the target leased and no other report carries that.
+ */
+function unconfirmed(
   ports: WorldJobPorts,
   context: UnitContext,
-  target: string,
-  code: string,
+  label: string,
+  failure: Failure,
 ): boolean {
-  if (!RESOURCE_FAILURES.has(code)) return false;
-  ports.observability.event(context, {
-    name: "hub.world.target-unreadable",
-    at: ports.clock.now(),
-    code,
-    fields: { target },
-  });
+  if (failedToReleaseRead(failure)) return false;
+  if (failure.code !== "deadline-passed")
+    return targetUnavailable(ports, context, label, failure.code);
+  noteUnreadable(ports, context, label, failure.code);
   return true;
 }
 
-/** A pull's cursor advances after its successful write. A timeout redoes at most that pull. */
 async function readRepositories(
   ports: WorldJobPorts,
   reader: WorldReader,
   context: UnitContext,
   progress: Repositories,
-  active: boolean,
 ): Promise<Move> {
   const name = progress.repositories[progress.repository];
-  if (name === undefined)
-    return active
-      ? finish(progress.startedAt, true, progress.missed)
-      : ok({
-          progress: {
-            phase: "teams",
-            startedAt: progress.startedAt,
-            team: 0,
-            missed: progress.missed,
-          },
-          done: false,
-        });
+  if (name === undefined) return finish(progress.startedAt);
+  const budget = context.deadlineAt - ports.clock.now() - SETTLE_MS;
+  if (budget < READ_MS) return ok({ progress, done: false, yield: true });
   const partition = repositoryPartition(name);
-  return progress.after === null && !active
-    ? discoverPulls(ports, reader, context, progress, partition)
-    : readPull(ports, reader, context, progress, partition, active);
-}
-
-async function discoverPulls(
-  ports: WorldJobPorts,
-  reader: WorldReader,
-  context: UnitContext,
-  progress: Repositories,
-  partition: string,
-): Promise<Move> {
-  const pulled = await refreshWorld(
-    ports,
-    reader,
-    context,
-    partition,
-    "repo",
-    "repo",
-    true,
-  );
-  if (!pulled.ok)
-    return unavailable(ports, context, partition, pulled.failure.code)
-      ? ok({ progress: { ...progress, after: "", missed: true }, done: false })
-      : pulled;
-  return pulled.value
-    ? ok({ progress: { ...progress, after: "" }, done: false })
-    : ok({ progress, done: false, yield: true });
-}
-
-async function readPull(
-  ports: WorldJobPorts,
-  reader: WorldReader,
-  context: UnitContext,
-  progress: Repositories,
-  partition: string,
-  active: boolean,
-): Promise<Move> {
   const page = await ports.storage.run(context, partition, listTargets, {
     kind: "pull",
     after: progress.after ?? "",
     limit: 1,
     openOnly: true,
     activeSince: Math.max(1, progress.startedAt - ACTIVE_REPORT_MS),
-    activeOnly: active,
+    activeOnly: true,
   });
   if (!page.ok) return page;
   const target = page.value[0];
@@ -388,6 +322,10 @@ async function readPull(
       },
       done: false,
     });
+  // Listing and taking the read lease also consume the chunk. Do not start a
+  // bounded read unless its settlement window still fits after both.
+  if (context.deadlineAt - ports.clock.now() - SETTLE_MS < READ_MS)
+    return ok({ progress, done: false, yield: true });
   const read = await refreshWorld(
     ports,
     reader,
@@ -395,15 +333,16 @@ async function readPull(
     partition,
     target.target,
     target.kind,
-    !active,
-    active,
+    false,
+    true,
+    READ_MS,
   );
   if (!read.ok)
-    return unavailable(
+    return unconfirmed(
       ports,
       context,
       `${partition}/${target.target}`,
-      read.failure.code,
+      read.failure,
     )
       ? ok({
           progress: { ...progress, after: target.target, missed: true },
@@ -414,41 +353,6 @@ async function readPull(
   return ok({ progress: { ...progress, after: target.target }, done: false });
 }
 
-async function readTeam(
-  ports: WorldJobPorts,
-  reader: WorldReader,
-  context: UnitContext,
-  progress: Teams,
-  queues: readonly string[],
-): Promise<Move> {
-  const queue = queues[progress.team];
-  if (queue === undefined)
-    return finish(progress.startedAt, false, progress.missed);
-  const page = await withWorldReadLease(
-    ports,
-    context,
-    DIRECTORY_PARTITION,
-    queueTarget(queue),
-    (unit): Promise<Outcome<{ readonly done: boolean }>> =>
-      stepWorldInventory(ports, reader, unit, queue, progress.startedAt),
-  );
-  if (!page.ok)
-    return unavailable(ports, context, queue, page.failure.code)
-      ? ok({
-          progress: { ...progress, team: progress.team + 1, missed: true },
-          done: false,
-          yield: true,
-        })
-      : page;
-  if (!page.value.taken || !page.value.value.done)
-    return ok({ progress, done: false, yield: true });
-  return ok({
-    progress: { ...progress, team: progress.team + 1 },
-    done: false,
-    yield: true,
-  });
-}
-
 /** Run or resume one bounded reconciliation chunk. Each completed target is checkpointed. */
 export function reconciliationHandler(
   ports: WorldJobPorts,
@@ -456,21 +360,21 @@ export function reconciliationHandler(
   options: ReconciliationOptions,
   active: boolean,
 ): JobHandler {
+  if (!active) return sweepHandler(ports, reader, options);
   return async (context, run) => {
-    if (!options.github && (active || options.queues.length === 0))
-      return ok(undefined);
-    const held = await ports.storage.run(
+    if (!options.github) return ok(undefined);
+    const held = await readJobProgress<Progress>(
+      ports,
       context,
       DIRECTORY_PARTITION,
-      readJob,
-      { job: run.job },
+      run.job,
     );
     if (!held.ok) return held;
-    const checkpoint = held.value?.progress as Progress | null | undefined;
+    const checkpoint = held.value;
     const now = ports.clock.now();
     if (checkpoint?.phase === "idle" && now < checkpoint.nextAt)
       return ok(undefined);
-    const limit = active ? ACTIVE_INTERVAL_MS : SWEEP_DEADLINE_MS;
+    const limit = ACTIVE_INTERVAL_MS;
     const allowance =
       checkpoint && checkpoint.phase !== "idle"
         ? checkpoint.startedAt + limit - now
@@ -488,26 +392,20 @@ export function reconciliationHandler(
       },
       async (unit, progress) => {
         if (progress === null || progress.phase === "idle")
-          return startWalk(ports, unit, options, active);
+          return startWalk(ports, unit, options);
         if (ports.clock.now() >= progress.startedAt + limit) {
           stale = true;
-          return ok({
-            progress: idle(progress.startedAt, active),
-            done: false,
-            yield: true,
-          });
+          return finish(progress.startedAt);
         }
         const moved =
           progress.phase === "reports"
             ? await noteReports(ports, unit, progress)
             : progress.phase === "drive-snapshot"
               ? await projectDrives(ports, unit, progress)
-              : progress.phase === "repositories"
-                ? await readRepositories(ports, reader, unit, progress, active)
-                : await readTeam(ports, reader, unit, progress, options.queues);
-        if (!moved.ok || moved.value.done) return moved;
-        if (moved.value.progress.phase === "idle") {
-          stale = true;
+              : await readRepositories(ports, reader, unit, progress);
+        if (!moved.ok) return moved;
+        if (moved.value.done) {
+          stale ||= progress.missed;
           return moved;
         }
         steps += 1;

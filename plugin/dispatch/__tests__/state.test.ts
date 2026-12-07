@@ -9,7 +9,8 @@
  */
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -24,8 +25,18 @@ import {
   closeDatabase,
   minimumReader,
   openDatabase,
+  openKnownColumns,
+  openReader,
 } from "../../shared/records/db.ts";
-import { MIGRATIONS, SCHEMA_VERSION, statePath } from "../lib/state.ts";
+import {
+  closeStateDb,
+  EQUIVALENT_HISTORIES,
+  MIGRATIONS,
+  readOnlyStateDb,
+  SCHEMA_VERSION,
+  stateDb,
+  statePath,
+} from "../lib/state.ts";
 import { SLUG, type World, world } from "./fixtures.ts";
 import {
   claimed,
@@ -222,6 +233,359 @@ describe("the state database", () => {
     const reopened = openDatabase(older);
     expect(reopened.ok).toBe(true);
     closeDatabase(path);
+  });
+
+  it("upgrades a v0.378.2 (migration 62) database with account_rotation_cursors forward cleanly", () => {
+    const released62 = {
+      additive: true,
+      sql: `CREATE TABLE account_rotation_cursors (
+      repo TEXT NOT NULL,
+      stage TEXT NOT NULL,
+      account TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      record_id TEXT NOT NULL,
+      PRIMARY KEY (repo, stage)
+    );`,
+    } as const;
+    const expectedDigest =
+      "cd7daaf79f5197b827047a9008996ec44b6dc98f8e9254547a8c11a9dd35b133";
+    const digestOf = (step: { sql: string; additive: boolean }) =>
+      createHash("sha256")
+        .update(JSON.stringify([step.sql, step.additive]))
+        .digest("hex");
+
+    expect(digestOf(released62)).toBe(expectedDigest);
+
+    const w = fixture();
+    const path = statePath(dispatchState(w));
+    mkdirSync(dirname(path), { recursive: true });
+    cleanups.push(() => closeDatabase(path));
+
+    const legacy = openDatabase({
+      path,
+      migrations: [...MIGRATIONS.slice(0, 61), released62],
+    });
+    expect(legacy).toMatchObject({ ok: true });
+    if (!legacy.ok) return;
+    legacy.value
+      .query(
+        "INSERT INTO account_rotation_cursors (repo, stage, account, created_at, record_id) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(SLUG, "pickup", "acct-a", "2026-12-01T00:00:00.000Z", "rec-1");
+    legacy.value
+      .query("INSERT INTO pickup_reads (key, value) VALUES (?, ?)")
+      .run("versioned:k", "1");
+    legacy.value
+      .query(
+        "INSERT INTO steward_runs (id, repo, hash, at_ms, digest, submitted) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run("run-1", SLUG, "h", 1_000, "{}", 0);
+    expect(
+      legacy.value
+        .query("SELECT digest FROM db_migrations WHERE version = 62")
+        .get(),
+    ).toEqual({ digest: expectedDigest });
+    closeDatabase(path);
+
+    const upgraded = openDatabase({ path, migrations: MIGRATIONS });
+    expect(upgraded).toMatchObject({ ok: true });
+    if (!upgraded.ok) return;
+    expect(MIGRATIONS[61]).toBeDefined();
+    expect(digestOf(MIGRATIONS[61] as (typeof MIGRATIONS)[number])).toBe(
+      expectedDigest,
+    );
+    expect(upgraded.value.query("PRAGMA user_version").get()).toEqual({
+      user_version: SCHEMA_VERSION,
+    });
+    expect(
+      upgraded.value
+        .query("SELECT digest FROM db_migrations WHERE version = 62")
+        .get(),
+    ).toEqual({ digest: expectedDigest });
+    expect(
+      upgraded.value
+        .query(
+          "SELECT repo, stage, account, created_at, record_id FROM account_rotation_cursors",
+        )
+        .all(),
+    ).toEqual([
+      {
+        repo: SLUG,
+        stage: "pickup",
+        account: "acct-a",
+        created_at: "2026-12-01T00:00:00.000Z",
+        record_id: "rec-1",
+      },
+    ]);
+    const stewardColumns = (
+      upgraded.value
+        .query("SELECT name FROM pragma_table_info('steward_runs')")
+        .all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(stewardColumns).toEqual(
+      expect.arrayContaining([
+        "digest_sha256",
+        "digest_bytes",
+        "trimmed_at_ms",
+      ]),
+    );
+    const pickupRead = upgraded.value
+      .query("SELECT key, used_at_ms FROM pickup_reads WHERE key = ?")
+      .get("versioned:k") as { key: string; used_at_ms: number | null } | null;
+    expect(pickupRead?.used_at_ms).toBeGreaterThan(0);
+    expect(
+      upgraded.value
+        .query(
+          "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'pickup_reads_used_at_ms'",
+        )
+        .get(),
+    ).toEqual({ name: "pickup_reads_used_at_ms" });
+    closeDatabase(path);
+  });
+
+  it("accepts a v0.379.0-v0.380.0 (version 64) database while preserving db_migrations for in-flight processes and future upgrades", () => {
+    const v379Migrations = [
+      ...MIGRATIONS.slice(0, 61),
+      MIGRATIONS[62] as (typeof MIGRATIONS)[number],
+      MIGRATIONS[63] as (typeof MIGRATIONS)[number],
+      MIGRATIONS[61] as (typeof MIGRATIONS)[number],
+    ];
+    const digestOf = (step: { sql: string; additive: boolean }) =>
+      createHash("sha256")
+        .update(JSON.stringify([step.sql, step.additive]))
+        .digest("hex");
+    const v379Tail = [62, 63, 64].map((version) => ({
+      version,
+      digest: digestOf(
+        v379Migrations[version - 1] as (typeof MIGRATIONS)[number],
+      ),
+    }));
+
+    const w = fixture();
+    const state = dispatchState(w);
+    const path = statePath(state);
+    mkdirSync(dirname(path), { recursive: true });
+    cleanups.push(() => closeStateDb(state));
+
+    const created = openDatabase({ path, migrations: v379Migrations });
+    expect(created).toMatchObject({ ok: true });
+    if (!created.ok) return;
+    created.value
+      .query(
+        "INSERT INTO account_rotation_cursors (repo, stage, account, created_at, record_id) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(SLUG, "pickup", "acct-b", "2026-12-07T00:00:00.000Z", "rec-2");
+    created.value
+      .query(
+        "INSERT INTO pickup_reads (key, value, used_at_ms) VALUES (?, ?, ?)",
+      )
+      .run("versioned:k", "1", 123_456);
+    created.value
+      .query(
+        "INSERT INTO steward_runs (id, repo, hash, at_ms, digest, submitted, digest_sha256, digest_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run("run-2", SLUG, "h", 2_000, "{}", 1, "abc", 2);
+    created.value
+      .query(
+        "INSERT INTO launches (id, repo, action, created_at, record) VALUES (?, ?, 'drive', ?, '{}')",
+      )
+      .run("launch-1", SLUG, "2026-12-07T00:00:00.000Z");
+    created.value.run("PRAGMA wal_checkpoint(TRUNCATE)");
+    closeDatabase(path);
+
+    const beforeBytes = readFileSync(path);
+
+    // Read-only open accepts the verified v0.379.0 history without mutating the file.
+    const ro = readOnlyStateDb(state);
+    expect(ro).toMatchObject({ ok: true });
+    if (!ro.ok || ro.value === null) return;
+    expect(ro.value.version).toBe(SCHEMA_VERSION);
+    expect(ro.value.behind).toBe(false);
+    expect(
+      ro.value.db
+        .query(
+          "SELECT version, digest FROM db_migrations WHERE version >= 62 ORDER BY version",
+        )
+        .all(),
+    ).toEqual(v379Tail);
+    ro.value.db.close();
+    expect(readFileSync(path).equals(beforeBytes)).toBe(true);
+
+    // Reader, known-columns, and writable opens accept the database and preserve rows 62..64.
+    const spec = {
+      path,
+      migrations: MIGRATIONS,
+      equivalentHistories: EQUIVALENT_HISTORIES,
+    };
+    const readerDb = openReader(spec);
+    expect(readerDb).toMatchObject({ ok: true });
+    if (!readerDb.ok) return;
+    expect(
+      readerDb.value
+        .query(
+          "SELECT version, digest FROM db_migrations WHERE version >= 62 ORDER BY version",
+        )
+        .all(),
+    ).toEqual(v379Tail);
+    closeDatabase(path);
+
+    const known = openKnownColumns(spec, {
+      launches: ["id", "exit"],
+      account_rotation_cursors: ["repo", "stage"],
+    });
+    expect(known).toMatchObject({ ok: true });
+    if (!known.ok) return;
+    closeDatabase(path);
+
+    const db = stateDb(state);
+    db.query("UPDATE pickup_reads SET value = ? WHERE key = ?").run(
+      "2",
+      "versioned:k",
+    );
+    expect(db.query("PRAGMA user_version").get()).toEqual({
+      user_version: SCHEMA_VERSION,
+    });
+    expect(
+      db
+        .query(
+          "SELECT version, digest FROM db_migrations WHERE version >= 62 ORDER BY version",
+        )
+        .all(),
+    ).toEqual(v379Tail);
+    expect(
+      db
+        .query(
+          "SELECT repo, stage, account, created_at, record_id FROM account_rotation_cursors",
+        )
+        .all(),
+    ).toEqual([
+      {
+        repo: SLUG,
+        stage: "pickup",
+        account: "acct-b",
+        created_at: "2026-12-07T00:00:00.000Z",
+        record_id: "rec-2",
+      },
+    ]);
+    closeStateDb(state);
+
+    // An in-flight v0.379.0 process still opens and records a stage exit via openKnownColumns.
+    const legacyWrapper = openKnownColumns(
+      { path, migrations: v379Migrations },
+      { launches: ["id", "exit"] },
+    );
+    expect(legacyWrapper).toMatchObject({ ok: true });
+    if (!legacyWrapper.ok) return;
+    legacyWrapper.value
+      .query("UPDATE launches SET exit = ? WHERE id = ?")
+      .run('{"code":0}', "launch-1");
+    closeDatabase(path);
+
+    // Forward migration to a future non-additive step 65 preserves 62..64 and keeps both
+    // in-flight v0.379.0 and current-release wrappers compatible via openKnownColumns.
+    const step65 = {
+      additive: false,
+      sql: "CREATE TABLE future_step_65 (id INTEGER PRIMARY KEY);",
+    } as const;
+    const futureSpec = {
+      path,
+      migrations: [...MIGRATIONS, step65],
+      equivalentHistories: EQUIVALENT_HISTORIES,
+    };
+    const migrated65 = openDatabase(futureSpec);
+    expect(migrated65).toMatchObject({ ok: true });
+    if (!migrated65.ok) return;
+    expect(migrated65.value.query("PRAGMA user_version").get()).toEqual({
+      user_version: SCHEMA_VERSION + 1,
+    });
+    expect(
+      migrated65.value
+        .query(
+          "SELECT version, digest FROM db_migrations WHERE version >= 62 ORDER BY version",
+        )
+        .all(),
+    ).toEqual([...v379Tail, { version: 65, digest: digestOf(step65) }]);
+    closeDatabase(path);
+
+    const v379After65 = openKnownColumns(
+      { path, migrations: v379Migrations },
+      { launches: ["id", "exit"] },
+    );
+    expect(v379After65).toMatchObject({ ok: true });
+    closeDatabase(path);
+
+    const currentAfter65 = openKnownColumns(spec, {
+      launches: ["id", "exit"],
+    });
+    expect(currentAfter65).toMatchObject({ ok: true });
+    closeDatabase(path);
+  });
+
+  it("still refuses partial, tampered, or structurally incomplete v0.379.0 histories", () => {
+    const v379Migrations = [
+      ...MIGRATIONS.slice(0, 61),
+      MIGRATIONS[62] as (typeof MIGRATIONS)[number],
+      MIGRATIONS[63] as (typeof MIGRATIONS)[number],
+      MIGRATIONS[61] as (typeof MIGRATIONS)[number],
+    ];
+    const cases: Array<{
+      name: string;
+      steps: readonly (typeof MIGRATIONS)[number][];
+      corrupt?: (db: Database) => void;
+    }> = [
+      { name: "partial at 62", steps: v379Migrations.slice(0, 62) },
+      { name: "partial at 63", steps: v379Migrations.slice(0, 63) },
+      {
+        name: "missing cursor table",
+        steps: v379Migrations,
+        corrupt: (db) => db.run("DROP TABLE account_rotation_cursors"),
+      },
+      {
+        name: "missing retention index",
+        steps: v379Migrations,
+        corrupt: (db) => db.run("DROP INDEX pickup_reads_used_at_ms"),
+      },
+      {
+        name: "unknown digest at 62",
+        steps: v379Migrations,
+        corrupt: (db) =>
+          db.run("UPDATE db_migrations SET digest = '0000' WHERE version = 62"),
+      },
+    ];
+
+    for (const entry of cases) {
+      const w = fixture();
+      const state = dispatchState(w);
+      const path = statePath(state);
+      mkdirSync(dirname(path), { recursive: true });
+      cleanups.push(() => closeStateDb(state));
+
+      const seeded = openDatabase({ path, migrations: entry.steps });
+      expect(seeded, entry.name).toMatchObject({ ok: true });
+      if (!seeded.ok) continue;
+      entry.corrupt?.(seeded.value);
+      seeded.value.run("PRAGMA wal_checkpoint(TRUNCATE)");
+      closeDatabase(path);
+
+      const beforeBytes = readFileSync(path);
+      const spec = {
+        path,
+        migrations: MIGRATIONS,
+        equivalentHistories: EQUIVALENT_HISTORIES,
+      };
+      for (const result of [
+        readOnlyStateDb(state),
+        openReader(spec),
+        openKnownColumns(spec, { launches: ["id"] }),
+        openDatabase(spec),
+      ]) {
+        expect(result, entry.name).toMatchObject({
+          ok: false,
+          failure: { code: "migration-history" },
+        });
+      }
+      expect(readFileSync(path).equals(beforeBytes), entry.name).toBe(true);
+    }
   });
 });
 

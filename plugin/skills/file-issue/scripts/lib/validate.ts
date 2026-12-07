@@ -11,7 +11,8 @@
  *   - more than one label of a group, or none of a required group (unless
  *     the issue carries a flag the group's `not_required_on` lists);
  *   - none of a required category, with the same exemption;
- *   - a category's or flag's `requires` unmet (a facet without its umbrella);
+ *   - a category's or flag's `requires` or `requires_one_of` unmet (a facet
+ *     without its umbrella, a choice the set carries none of);
  *   - a flag's `requires_category` unmet (a flag without any of its facets).
  * Warnings (the label set may be written):
  *   - more labels of a category than its `max`;
@@ -25,7 +26,9 @@
  * the type a taxonomy type, the size a label of the `size` group, the
  * priority 1 (urgent) to 4 (low), each required (no size on an issue the
  * size group's `not_required_on` exempts); a type or size label among the
- * labels is an error, since the tracker writes those facets itself.
+ * labels is an error, since the tracker writes those facets themselves, and
+ * a `requires` or `requires_one_of` naming the issue's type or size is met
+ * by that facet.
  *
  * Given the issue's own tracker type, an issue whose type the repository
  * reads as an epic (`issue_tracker.labels.epic_types`) is checked as if it
@@ -324,6 +327,24 @@ function fieldOnlyLabels(parsed: ParsedLabels, categories: LabelCategory[]) {
   };
 }
 
+/** An unmet choice is reported independently of any all-of prerequisites. */
+function oneOfError(
+  found: string[],
+  choices: string[],
+  present: ReadonlySet<string>,
+): string[] {
+  if (
+    !found.length ||
+    !choices.length ||
+    choices.some((label) => present.has(label))
+  )
+    return [];
+  const many = found.length > 1;
+  return [
+    `${quoted(found)} require${many ? "" : "s"} one of ${quoted(choices)} beside ${many ? "them" : "it"}`,
+  ];
+}
+
 /** A category's `requires` and `required` (errors), `max` and `recommended` (warnings). */
 function categoryChecks(
   category: LabelCategory,
@@ -339,6 +360,11 @@ function categoryChecks(
       `${found.join(", ")} require${many ? "" : "s"} ${quoted(missing)} beside ${many ? "them" : "it"} (category '${category.id}')`,
     );
   }
+  errors.push(
+    ...oneOfError(found, category.requiresOneOf, present).map(
+      (error) => `${error} (category '${category.id}')`,
+    ),
+  );
   if (category.max !== null && found.length > category.max)
     warnings.push(
       `${found.length} labels of category '${category.id}', more than its recommended ${category.max}`,
@@ -383,6 +409,7 @@ function flagErrors(
       const errors = missing.length
         ? [`'${flag.id}' requires ${quoted(missing)} beside it`]
         : [];
+      errors.push(...oneOfError([flag.id], flag.requiresOneOf, present));
       for (const id of flag.requiresCategory)
         if (!of(parsed.categories, id).length) {
           const prefix = taxonomy.categories.find((c) => c.id === id)?.prefix;
@@ -392,6 +419,26 @@ function flagErrors(
         }
       return errors;
     });
+}
+
+/** The unmet prerequisites of labels already chosen for a filing. */
+export function labelPrerequisiteErrors(
+  labels: string[],
+  taxonomy: Taxonomy,
+  type?: string,
+): string[] {
+  const parsed = parse(labels, taxonomy, []);
+  const present = new Set(labels);
+  if (type !== undefined) present.add(type);
+  return [
+    ...taxonomy.categories.flatMap((category) => {
+      const found = of(parsed.categories, category.id);
+      return found.length === 0
+        ? []
+        : categoryChecks(category, found, present).errors;
+    }),
+    ...flagErrors(parsed, taxonomy, present),
+  ];
 }
 
 /**
@@ -432,9 +479,12 @@ export function validateLabels(
   const warnings: string[] = [];
   const parsed = parse(labels, taxonomy, errors);
   const present = presentLabels(labels, typed);
-  // The type facet stands for the type's own id, so a group not required on
-  // that type is lifted whether or not the tracker marks the issue as an epic.
+  // The type and size facets stand for their own labels — the tracker writes
+  // each itself, so a label input may not carry one — meeting a prerequisite
+  // that names it and lifting a group not required on that type whether or
+  // not the tracker marks the issue as an epic.
   if (facets?.type) present.add(facets.type);
+  if (facets?.size) present.add(facets.size);
   const missing: string[] = [];
   if (facets === undefined) {
     errors.push(...typeErrors(parsed, taxonomy));

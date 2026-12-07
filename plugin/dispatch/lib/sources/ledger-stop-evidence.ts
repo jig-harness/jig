@@ -2,7 +2,7 @@ import type { lastStopEvent } from "../../../skills/drive-pr/scripts/lib/state/e
 import type { Ledger } from "../../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import type { Evidence, StaleCause } from "../types.ts";
-import { stoppedOnProbeRead } from "./ledger-probe.ts";
+import { stoppedOnLivenessRead, stoppedOnProbeRead } from "./ledger-probe.ts";
 import type { PrFacts } from "./ledgers.ts";
 
 /** Read the base head for conflict stops and other stops that owe conflict recovery. */
@@ -19,8 +19,28 @@ export function readsBaseHead(
     (exit === DRIVE_EXIT.INDETERMINATE &&
       ledger.driver.personStop === undefined &&
       !stoppedOnProbeRead(ledger) &&
+      !stoppedOnLivenessRead(ledger) &&
       mergeable === "CONFLICTING")
   );
+}
+
+/** Whether the conflicting pull request still has a head the parked drive recorded. */
+function parkedHeadEvidence(ledger: Ledger, forge: PrFacts): Evidence {
+  const { head, mergeable } = forge;
+  if (
+    ledger.driver.state !== "stopped" ||
+    ledger.driver.exit !== DRIVE_EXIT.HITL_PARKED ||
+    mergeable !== "CONFLICTING" ||
+    head === null
+  )
+    return {};
+  return [
+    ledger.attemptsHead,
+    ledger.lastCountedHead,
+    ledger.verifiedSha,
+  ].includes(head)
+    ? { parkedHead: head }
+    : {};
 }
 
 /** What a stop's evidence adds: the heads and the mergeability a ledger whose stop the forge's read places (`CONVERGED`, a conflict, a mechanical stop) was read beside, and the head a `NOT_SETTLED` stop's repeated re-arms are counted on (`repeated-ends.ts`). */
@@ -48,16 +68,19 @@ export function stopEvidence(
   if (
     ledger.driver.exit === undefined ||
     ledger.driver.exit === DRIVE_EXIT.WORKTREE_UNCLEAN ||
-    ledger.driver.exit === DRIVE_EXIT.NOT_SETTLED
+    ledger.driver.exit === DRIVE_EXIT.NOT_SETTLED ||
+    (ledger.driver.exit === DRIVE_EXIT.INDETERMINATE && baseRead === undefined)
   )
     return read;
-  return baseRead === undefined ? {} : { ...baseRead, ...read };
+  return baseRead === undefined
+    ? {}
+    : { ...baseRead, ...read, ...parkedHeadEvidence(ledger, forge) };
 }
 
 /**
  * Whether a mechanical stop's re-drive must run in the tree it stopped in: a
  * stall, listing or status probe read stop that left work there or never
- * measured it, and a pass deadline whose stop measured work left.
+ * measured it, and a pass deadline or permission stop that measured work left.
  */
 export function boundToTree(
   kind: NonNullable<StaleCause["mechanicalStop"]>,
@@ -67,5 +90,9 @@ export function boundToTree(
   const own = last === undefined || last.cause === String(exit);
   if (kind === "stall" || kind === "check-runs" || kind === "probe-read")
     return own && last?.leftWork !== false;
-  return kind === "deadline" && own && last?.leftWork === true;
+  return (
+    (kind === "deadline" || kind === "permission-required") &&
+    own &&
+    last?.leftWork === true
+  );
 }

@@ -118,7 +118,9 @@ account decides whether the session runs in Claude Code or Codex.
 
 What only a person can settle reaches their phone, once: a parked decision
 with its question framed, a failed follow-up, an item claimed and then left
-alone. The dispatcher never merges and never answers a parked question. It
+alone. The dispatcher merges only where a repository opted into
+[delegated merge](ROADMAP.md#9-delegated-merge-pull_requestsmerge-auto-on-converged),
+and never answers a parked question. It
 never restarts a drive a person stopped.
 
 An agent inspects work the rules leave waiting, as soon as work no earlier

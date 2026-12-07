@@ -594,6 +594,18 @@ throw new Error("the OpenCode wrapper did not finish: " + readProcessStartupLog(
         expect(
           existsSync(join(configDir, "config/opencode/opencode.json")),
         ).toBe(true);
+        const pin = JSON.parse(
+          readFileSync(
+            join(configDir, "config/opencode/opencode.json"),
+            "utf8",
+          ),
+        );
+        for (const tool of ["websearch", "webfetch", "question"])
+          expect(pin.policies).toContainEqual({
+            action: "tool.use",
+            resource: `${tool}:*`,
+            effect: "deny",
+          });
         expect(
           existsSync(
             join(configDir, "config/opencode/skills/do-item/SKILL.md"),

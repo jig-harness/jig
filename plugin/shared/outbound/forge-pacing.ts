@@ -1,9 +1,12 @@
 /** Space governed sends across processes without reserving a queue of future slots. */
 import { systemClock, type Clock } from "../clock.ts";
-import { errnoCode } from "../errors.ts";
 import { currentMs } from "../time.ts";
 import { attempt, type Outcome } from "../outcome.ts";
-import { inTransaction, openTransientDatabase } from "../records/db.ts";
+import {
+  inTransaction,
+  openTransientDatabase,
+  sqliteContention,
+} from "../records/db.ts";
 import { defaultLedgerPath } from "./ledger.ts";
 import { BUDGET_MIGRATIONS } from "./schema.ts";
 import { outboundFailure, type OutboundFailure } from "./failure.ts";
@@ -80,8 +83,7 @@ export async function paceForge(
       );
     const claimed = deps.claim(owner, deps.now());
     if (!claimed.ok) {
-      const cause = claimed.failure.cause as { code?: unknown } | undefined;
-      if (cause?.code === "SQLITE_BUSY") {
+      if (sqliteContention(claimed.failure.cause)) {
         await deps.sleep(Math.min(25, remaining), signal);
         continue;
       }
@@ -117,9 +119,10 @@ export async function admitPaced<A>(
   governance: { owner: string; admit(): A },
   deadlineAt: number,
   signal: AbortSignal | undefined,
+  deps: PacingDeps = { ...systemClock, claim: claimForgeSlot },
 ): Promise<A | { failure: OutboundFailure }> {
   for (;;) {
-    const paced = await paceForge(governance.owner, deadlineAt, signal);
+    const paced = await paceForge(governance.owner, deadlineAt, signal, deps);
     if (paced !== null) return { failure: paced };
     const failure = endedFailure(
       deadlineAt,
@@ -130,7 +133,7 @@ export async function admitPaced<A>(
     try {
       return governance.admit();
     } catch (error) {
-      if (errnoCode(error) !== "SQLITE_BUSY") throw error;
+      if (!sqliteContention(error)) throw error;
     }
   }
 }

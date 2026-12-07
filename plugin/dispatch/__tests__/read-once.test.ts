@@ -59,6 +59,12 @@ import {
 } from "./launch-fixtures.ts";
 import { applyTick, orcaCalls } from "./pickup-fixtures.ts";
 
+/** The follow-up stage's start and the merge times, inside the 7-day look-back so later ticks still see the merges. */
+const STAGE_START = isoFromMs(currentMs() - 48 * 60 * 60 * 1000);
+const MERGED_AT = isoFromMs(currentMs() - 12 * 60 * 60 * 1000);
+const MERGED_AT_1H = isoFromMs(currentMs() - 11 * 60 * 60 * 1000);
+const MERGED_AT_2H = isoFromMs(currentMs() - 10 * 60 * 60 * 1000);
+
 const CONFIG = `issue_tracker:
   adapter: github
   github:
@@ -94,7 +100,7 @@ async function report(
   const r = await w.dispatch([
     ...repos.flatMap((p) => ["--repo", p]),
     "--followup-since",
-    "2026-10-30T00:00:00Z",
+    STAGE_START,
     "--json",
   ]);
   expectSpawnExit(r, exit);
@@ -126,7 +132,7 @@ const commentBatches = (w: World) =>
 /** PR #9 merged, its `updatedAt` as given, carrying a person's follow-up marked done. */
 function settledMerge(w: World, updatedAt: string): void {
   w.setPrs("merged", [
-    { ...mergedPr(9, "feature/9-done", "2026-10-31T12:00:00Z"), updatedAt },
+    { ...mergedPr(9, "feature/9-done", MERGED_AT), updatedAt },
   ]);
   w.setComments(9, [forgeComment(901, manualMarker(true, POST))]);
 }
@@ -195,7 +201,7 @@ describe("one tick lists each pull request's comments once", () => {
 describe("a merge whose updatedAt has not moved", () => {
   it("rechecks a trusted marker, and a new marker on it is seen at the next tick", async () => {
     const w = fixture();
-    settledMerge(w, "2026-10-31T13:00:00Z");
+    settledMerge(w, MERGED_AT_1H);
     const first = await report(w);
     expect(first.repos[0]?.quiet).toContainEqual(
       expect.objectContaining({ target: "PR #9", class: "followup-done" }),
@@ -221,8 +227,8 @@ describe("a merge whose updatedAt has not moved", () => {
     ]);
     w.setPrs("merged", [
       {
-        ...mergedPr(9, "feature/9-done", "2026-10-31T12:00:00Z"),
-        updatedAt: "2026-10-31T14:00:00Z",
+        ...mergedPr(9, "feature/9-done", MERGED_AT),
+        updatedAt: MERGED_AT_2H,
       },
     ]);
     const third = await report(w);
@@ -237,7 +243,7 @@ describe("a merge whose updatedAt has not moved", () => {
 
   it("marks the pull request unreadable when one of two trusted markers does not read", async () => {
     const w = fixture();
-    w.setPrs("merged", [mergedPr(9, "feature/9-done", "2026-10-31T12:00:00Z")]);
+    w.setPrs("merged", [mergedPr(9, "feature/9-done", MERGED_AT)]);
     w.setComments(9, [
       forgeComment(901, manualMarker(true, POST)),
       forgeComment(902, manualMarker(false, POST).replace('"v":2', '"v":99')),
@@ -254,7 +260,7 @@ describe("a merge whose updatedAt has not moved", () => {
 
   it("is read every tick when the listing gives no updatedAt", async () => {
     const w = fixture();
-    w.setPrs("merged", [mergedPr(9, "feature/9-done", "2026-10-31T12:00:00Z")]);
+    w.setPrs("merged", [mergedPr(9, "feature/9-done", MERGED_AT)]);
     w.setComments(9, [forgeComment(901, manualMarker(true, POST))]);
     await report(w);
     resetCalls(w);
@@ -267,7 +273,7 @@ describe("a merge whose updatedAt has not moved", () => {
     // Listed as open first (its comments read then), merged by the time the
     // merged listing is read: those comments predate the newer updatedAt.
     w.setPrs("open", [openPr(9, "feature/9-done")]);
-    settledMerge(w, "2026-10-31T13:00:00Z");
+    settledMerge(w, MERGED_AT_1H);
     await report(w);
     // The open listing reads PR #9's comments every tick, so the count of
     // merges kept unchanged is what shows whether the first tick kept them.
@@ -284,8 +290,8 @@ describe("a merge whose updatedAt has not moved", () => {
     const w = fixture();
     w.setPrs("merged", [
       {
-        ...mergedPr(9, "feature/9-done", "2026-10-31T12:00:00Z"),
-        updatedAt: "2026-10-31T13:00:00Z",
+        ...mergedPr(9, "feature/9-done", MERGED_AT),
+        updatedAt: MERGED_AT_1H,
       },
     ]);
     w.setComments(9, []);
@@ -293,7 +299,7 @@ describe("a merge whose updatedAt has not moved", () => {
     mkdirSync(ws, { recursive: true });
     w.setWorkspaces([{ branch: "feature/9-done", linkedPR: 9, path: ws }]);
     machineFile(w, [account(w, "a", "a@example.com")], {}, ["followup"], {
-      followup_since: "2026-10-30T00:00:00Z",
+      followup_since: STAGE_START,
     });
     const launched = await applyTick(w, false);
     expect(launched.repos[0]?.launches).toEqual([
@@ -336,7 +342,7 @@ describe("a merge whose drive launches on this host all ended", () => {
 
   it("rechecks trusted launch claims, and a new claim on it is seen at the next tick", async () => {
     const w = fixture();
-    settledMerge(w, "2026-10-31T13:00:00Z");
+    settledMerge(w, MERGED_AT_1H);
     // A re-arm of this host's on PR #9 that ended, with no claim of its own on the pull request: its end is never settled.
     const id = "20261106T120000Z-aaaaaaaa";
     earlierRecord(w, {
@@ -375,8 +381,8 @@ describe("a merge whose drive launches on this host all ended", () => {
     ]);
     w.setPrs("merged", [
       {
-        ...mergedPr(9, "feature/9-done", "2026-10-31T12:00:00Z"),
-        updatedAt: "2026-10-31T14:00:00Z",
+        ...mergedPr(9, "feature/9-done", MERGED_AT),
+        updatedAt: MERGED_AT_2H,
       },
     ]);
     const third = await report(w);
@@ -524,7 +530,7 @@ describe("launch claim observations outside the open and merged listings", () =>
 
 describe("a kept merge read", () => {
   const kept: MergeRead = {
-    updatedAt: "2026-10-31T13:00:00Z",
+    updatedAt: MERGED_AT_1H,
     readAtMs: 1_000_000,
     login: "dispatcher",
     markers: [],
@@ -537,12 +543,7 @@ describe("a kept merge read", () => {
       [],
     );
     expect(
-      keptMarkers(
-        kept,
-        { updatedAt: "2026-10-31T14:00:00Z" },
-        1_000_001,
-        "dispatcher",
-      ),
+      keptMarkers(kept, { updatedAt: MERGED_AT_2H }, 1_000_001, "dispatcher"),
     ).toBeNull();
     expect(keptMarkers(kept, {}, 1_000_001, "dispatcher")).toBeNull();
     expect(
@@ -632,7 +633,7 @@ describe("a kept merge read", () => {
       const marker = {
         id: 1,
         login: "a",
-        createdAt: "2026-10-31T13:00:00Z",
+        createdAt: MERGED_AT_1H,
         trusted: true,
       };
       const put = (pr: number, markers: unknown) =>

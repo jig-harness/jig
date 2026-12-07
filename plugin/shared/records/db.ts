@@ -69,7 +69,7 @@ import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname } from "node:path";
-import { swallow } from "../errors.ts";
+import { errnoCode, swallow } from "../errors.ts";
 import { failed, ok, type Outcome } from "../outcome.ts";
 import {
   baselineMigrations,
@@ -83,6 +83,22 @@ import { currentIso } from "../time.ts";
 /** How long a write waits for another connection's transaction to end. */
 const BUSY_MS = 10_000;
 
+/**
+ * Whether SQLite reported contention — `SQLITE_BUSY` or `SQLITE_LOCKED`, in
+ * the base or an extended form (`SQLITE_BUSY_RECOVERY` while another
+ * connection recovers the write-ahead log) — rather than a defect in the
+ * database or its caller. A claim that opens with no wait of its own retries
+ * these asynchronously, and the budget store throws them for a nonblocking
+ * write's caller to catch the same way.
+ */
+export function sqliteContention(error: unknown): boolean {
+  const code = errnoCode(error);
+  return (
+    code?.startsWith("SQLITE_BUSY") === true ||
+    code?.startsWith("SQLITE_LOCKED") === true
+  );
+}
+
 /** One step of a schema: the SQL that moves it one version forward. */
 export interface Migration {
   readonly sql: string;
@@ -94,10 +110,26 @@ export interface Migration {
   readonly additive: boolean;
 }
 
+/**
+ * An already-released ordering of a contiguous migration range whose completed
+ * schema equals the canonical migration history. A database carrying that exact
+ * completed sequence is verified structurally and accepted with its recorded
+ * `db_migrations` rows preserved, so already-running processes of that release
+ * stay compatible across upgrades.
+ */
+export interface EquivalentMigrationHistory {
+  /** 1-based version of the first migration in the range. */
+  readonly fromVersion: number;
+  /** The migrations in the exact order that release recorded them. */
+  readonly migrations: readonly Migration[];
+}
+
 /** A component's database: where it lives and its schema. */
 export interface DatabaseSpec {
   readonly path: string;
   readonly migrations: readonly Migration[];
+  /** Released migration-order variants whose completed range matches the canonical schema. */
+  readonly equivalentHistories?: readonly EquivalentMigrationHistory[];
   /** Maximum time SQLite may wait for a lock while opening or migrating this database. */
   readonly busyMs?: number;
 }

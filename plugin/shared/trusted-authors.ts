@@ -17,6 +17,20 @@ export function isTrustedTrackerAssociation(association: string): boolean {
   return TRUSTED_TRACKER_ASSOCIATIONS.has(association);
 }
 
+/** Associations the hub's copy weighs; not proof of repository write access. */
+export const TRUSTED_ASSOCIATIONS = TRUSTED_TRACKER_ASSOCIATIONS;
+
+/**
+ * Whether `login` names a bot account: GitHub appends `[bot]` to an App's
+ * login. A bot's `author_association` is `NONE` for every reader, so a rule
+ * that trusts associations alone reads a bot's comment as untrusted; one that
+ * has to judge an author without knowing its own identity asks this beside the
+ * association.
+ */
+export function isBotAuthor(login: string | null | undefined): boolean {
+  return typeof login === "string" && login.endsWith("[bot]");
+}
+
 /**
  * GitHub computes author association server-side. It describes the author's
  * relationship to the repository or organization and can include readers.

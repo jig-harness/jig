@@ -14,6 +14,7 @@ import {
 import { canonicalPath, cloneCheckouts, primaryCheckout } from "./checkout.ts";
 import { orcaCommand } from "../shared/orca.ts";
 import { baseDeclaration } from "./git.ts";
+import { dispatchStateKind } from "./kinds/dispatch-state.ts";
 import { orcaTerminalsKind } from "./kinds/orca-terminals.ts";
 import { receiptsKind } from "./kinds/receipts.ts";
 import { stateRoot } from "./receipts.ts";
@@ -21,6 +22,10 @@ import { scratchKind } from "./kinds/scratch.ts";
 import { toolStateKind } from "./kinds/tool-state.ts";
 import { worktreesKind } from "./kinds/worktrees.ts";
 import type { CollectionKind, KindName } from "./types.ts";
+import {
+  confirmedVerifiedFiles,
+  type VerifiedFiles,
+} from "./verified-files.ts";
 
 function finding(
   repository: string,
@@ -50,6 +55,7 @@ function repositoryKinds(
   machine: MachineConfig,
   collecting: boolean,
   policy?: { remote: string; base: string },
+  verifiedFiles?: VerifiedFiles,
 ): CollectionKind[] {
   return declaration.kinds
     .filter((name) => !machine.disabled.includes(name))
@@ -76,6 +82,8 @@ function repositoryKinds(
         machineOrca(machine),
         { root: stateRoot(), maxBytes: machine.archive_max_bytes },
         declaration.regenerable_paths,
+        verifiedFiles,
+        machine.verifier_roots,
       );
     });
 }
@@ -133,23 +141,48 @@ async function confirmedPlan(
         remote: entry.remote,
         base: entry.base_branch,
       },
+      confirmedVerifiedFiles(
+        current.value.declaration.verified_files,
+        entry.bounds.verified_files,
+      ),
     ),
   );
   return ok(kinds);
 }
-function checkoutPlan(
+async function checkoutPlan(
   entry: Entry,
   machine: MachineConfig,
-): Outcome<CollectionKind[]> {
+): Promise<Outcome<CollectionKind[]>> {
   const current = gcConfiguration(entry.path);
   if (!current.ok) return current;
+  const checkoutFiles = current.value.declaration.verified_files;
+  const installedFiles =
+    "bounds" in entry ? entry.bounds.verified_files : undefined;
+  let verified = confirmedVerifiedFiles(checkoutFiles, installedFiles);
+  let source = `${entry.path}/.config/jig.yaml (checkout; report only)`;
+  if ("bounds" in entry && verified.size > 0) {
+    const trusted = await baseDeclaration(entry);
+    // Keep paths protected even when the trusted source cannot be read.
+    const trustedFiles = trusted.ok
+      ? trusted.value.declaration.verified_files
+      : undefined;
+    source += trusted.ok
+      ? `; verified files from ${trusted.value.source}`
+      : `; verifier declarations unavailable (${trusted.failure.code})`;
+    verified = new Map([
+      ...confirmedVerifiedFiles(checkoutFiles),
+      ...confirmedVerifiedFiles(trustedFiles, installedFiles),
+    ]);
+  }
   return ok(
     repositoryKinds(
       entry.path,
       current.value.declaration,
-      `${entry.path}/.config/jig.yaml (checkout; report only)`,
+      source,
       machine,
       false,
+      undefined,
+      verified,
     ),
   );
 }
@@ -178,7 +211,7 @@ async function entryPlan(
     planned =
       options.collect && "bounds" in entry
         ? await confirmedPlan(entry, name, machine)
-        : checkoutPlan(entry, machine);
+        : await checkoutPlan(entry, machine);
   } catch (error) {
     log.error(
       "gc caught a failure planning a repository",
@@ -276,6 +309,8 @@ function machineKinds(machine: MachineConfig): CollectionKind[] {
     !machine.disabled.includes("orca-terminals")
   )
     kinds.push(orcaTerminalsKind(orca, machine.orca.terminal_idle_hours));
+  if (!machine.disabled.includes("dispatch-state"))
+    kinds.push(dispatchStateKind());
   return kinds;
 }
 /**
@@ -293,7 +328,9 @@ export async function collectionPlan(options: {
   const selected = options.repository ? resolve(options.repository) : undefined;
   // Machine kinds are machine-local: planning them must not fetch any base.
   const chosen =
-    options.kind === "receipts" || options.kind === "orca-terminals"
+    options.kind === "receipts" ||
+    options.kind === "orca-terminals" ||
+    options.kind === "dispatch-state"
       ? []
       : selected
         ? await selection(selected, options.collect, machine)

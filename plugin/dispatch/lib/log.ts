@@ -124,10 +124,20 @@ export interface EndedRow extends ReportFields {
   url?: string;
   /** For a run that left no report: the path of its transcript's copy on the host, until the copy is removed (`transcript-copy.ts`). */
   transcript?: string;
+  /** The OpenCode diagnostic's path on the host while it is retained. */
+  diagnostic?: string;
 }
 
 /** One cause the tick observed. */
 export interface EventRow {
+  /** Durable record of a delegated merge and its outstanding audit work. */
+  mergeAttempt?: {
+    pr: number;
+    head: string;
+    app: string;
+    audit: string;
+    label: string | null;
+  };
   kind: "event";
   key: string;
   at: string;
@@ -361,6 +371,10 @@ const DRIVE_EXITS: ReadonlyMap<number, [OutcomeClass, string]> = new Map([
   [DRIVE_EXIT.PR_CONFLICTING, ["gates failed", "conflicting with its base"]],
   [DRIVE_EXIT.WORKTREE_UNCLEAN, ["gates failed", "worktree unclean"]],
   [DRIVE_EXIT.PASS_DEADLINE, ["gates failed", "pass deadline"]],
+  [
+    DRIVE_EXIT.PASS_PERMISSION_REQUIRED,
+    ["tool failed", "unanswered tool permission"],
+  ],
   [DRIVE_EXIT.CI_REPAIR_SPENT, ["gates failed", "CI repair unresolved"]],
   [
     DRIVE_EXIT.CI_INFRA_PERSISTED,
@@ -604,6 +618,7 @@ const REDRIVEN: ReadonlyMap<string, string> = new Map([
   ["ci-infra", "a drive whose checks kept failing on the infrastructure"],
   ["check-runs", "a drive whose check-runs listing could not be read"],
   ["probe-read", "a drive whose status probe could not read the forge"],
+  ["permission-required", "a headless drive that stopped on a tool permission"],
   ["forge-limit", "a drive that stopped on the forge's rate limit"],
 ]);
 

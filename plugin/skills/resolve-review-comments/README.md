@@ -242,9 +242,10 @@ request's `## Deferred` section and the thread links that section.
 request closed without merging, groups those entries by the same batch key,
 files or appends through the tracker interface and replaces each entry with
 its issue's link. It derives required labels beyond size from the change-area
-catalog's areas covering the file the thread is on. An entry whose group it
-cannot derive with certainty stays in the section for a person, and the
-run's output names the group it lacks.
+catalog's areas covering the file the thread is on, using their declared
+tracker labels and flags. Added flags can exempt a required family. An entry
+with an underived family or an unmet label prerequisite stays in the section
+for a person, and the run names what it needs.
 
 A review bot's follow-up to a reply (a confirmation, or a chat
 acknowledgement with no outcome token and no finding) is transparent: it is

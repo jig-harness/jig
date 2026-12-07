@@ -114,7 +114,9 @@ export interface DeliveryKey {
  * A pull request or tracker issue whose facts moved, or whose write names
  * `moved` kinds, has its version bumped in the partition's change log in
  * the same transaction (`change-kinds.ts` says which kind each fact is);
- * `bumped` counts those bumps.
+ * `bumped` counts those bumps. When `applied` is nonempty,
+ * `heldBodyBytes` is the partition's unapplied body total after that
+ * transaction.
  */
 export const writeWorld = operation<
   {
@@ -130,6 +132,7 @@ export const writeWorld = operation<
     }[];
     readonly conflicts: readonly string[];
     readonly bumped: number;
+    readonly heldBodyBytes?: number;
   }
 >("writeWorld", "change");
 
@@ -187,6 +190,9 @@ export const completeDueRead = operation<
 >("completeDueRead", "change");
 
 /** The reason a pull request is held in part, or false after a complete read. */
+/** Whether the last complete forge listing held a possibly active drive ledger. */
+export const DRIVE_ACTIVITY = "driveLedgerMayBeActive";
+
 export const PULL_READ_INCOMPLETE = "pullReadIncomplete";
 
 /** One target as the re-validation and the sweep list it. */

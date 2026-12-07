@@ -412,27 +412,50 @@ test(
     expect(actual).not.toBeNull();
     const shim = join(cwd, "shim");
     mkdirSync(shim);
+    const registry = join(cwd, "registry");
+    mkdirSync(registry);
     const runnerPid = join(generation(), "runner.pid");
-    writeFileSync(join(cwd, "bunfig.toml"), 'preload = ["./runner.ts"]\n');
-    writeFileSync(
-      join(cwd, "runner.ts"),
-      'if (process.argv[2] === "_run") process.env.FGWAIT_FIXTURE_RUNNER = "1";\n',
-    );
     const cancel = join(generation(), "cancel");
+    const heldProbe = join(cwd, "held-probe");
+    const resolveCaller = byPlatform(
+      "the Windows probe reaches the shim through one more process",
+      { windows: "true", posix: "false" },
+    );
     writeFakeProgram(
       join(shim, native),
       `#!/usr/bin/env bun
     const fs = require("node:fs");
-    if (process.env.FGWAIT_FIXTURE_RUNNER === "1" &&
-        fs.existsSync(${JSON.stringify(runnerPid)}) &&
-        !fs.existsSync(${JSON.stringify(cancel)})) process.exit(1);
-    const result = Bun.spawnSync([${JSON.stringify(actual)}, ...process.argv.slice(2)], {stdio:["ignore","inherit","inherit"]});
+    const args = process.argv.slice(2);
+    const native = ${JSON.stringify(actual)};
+    let caller = process.ppid;
+    if (${resolveCaller} && fs.existsSync(${JSON.stringify(runnerPid)}) &&
+        !fs.existsSync(${JSON.stringify(cancel)})) {
+      // The fake executable is the direct child of the probe's caller.
+      const lookup = Bun.spawnSync([native, "-NoProfile", "-Command",
+        "(Get-CimInstance Win32_Process -Filter 'ProcessId = " + process.ppid + "').ParentProcessId"]);
+      caller = Number.parseInt(lookup.stdout.toString(), 10);
+    }
+    if (fs.existsSync(${JSON.stringify(runnerPid)}) &&
+        caller === Number.parseInt(fs.readFileSync(${JSON.stringify(runnerPid)}, "utf8"), 10)) {
+      // A probe that is in flight when the launcher cancels can still complete
+      // after it, as a slow native enumeration can in the real runner. Bound
+      // the wait so a run that dies before cancelling leaves no orphan.
+      const until = Date.now() + 20000;
+      if (!fs.existsSync(${JSON.stringify(cancel)})) fs.writeFileSync(${JSON.stringify(heldProbe)}, "1");
+      while (
+        !fs.existsSync(${JSON.stringify(cancel)}) &&
+        Date.now() < until
+      ) Bun.sleepSync(5);
+      if (!fs.existsSync(${JSON.stringify(cancel)})) process.exit(1);
+    }
+    const result = Bun.spawnSync([native, ...args], {stdio:["ignore","inherit","inherit"]});
     process.exit(result.exitCode);`,
     );
     const launched = spawnScript(
       {
         ...hostEnv,
         ...PACING,
+        JIG_PROCESS_REGISTRY_DIR: registry,
         DRIVE_PR_FOREGROUND_WAIT_CANCEL_MS: "4000",
         DRIVE_PR_FOREGROUND_WAIT_KILL_GRACE_MS: "100",
         PATH: `${shim}${delimiter}${process.env.PATH}`,
@@ -454,6 +477,16 @@ test(
       started: true,
       startupSucceeded: false,
       note: "launch cancelled: the command was ended as it started",
+    });
+    expect(existsSync(heldProbe)).toBe(true);
+    const { resultFile } = JSON.parse(
+      readFileSync(join(generation(), "runner.identity.json"), "utf8"),
+    );
+    expect(JSON.parse(readFileSync(resultFile, "utf8"))).toEqual({
+      exitCode: 125,
+      treeWitnessed: true,
+      started: true,
+      startupSucceeded: false,
     });
   },
   T,

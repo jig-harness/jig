@@ -10,6 +10,7 @@ import type {
 import type { UnitContext } from "../unit.ts";
 import type { HeldTarget } from "../world-operations.ts";
 import { worldReader } from "../world-reader.ts";
+import { MERGE_PAGES } from "../world-repository.ts";
 import { repositoryAnswer } from "./fake-ports.ts";
 
 const linearId = "01234567-89ab-cdef-0123-456789abcdef";
@@ -101,6 +102,7 @@ test("a repository read publishes its open inventory and seeds each pull target"
 test("revalidates every REST resource and reads threads on every active pull refresh", async () => {
   const calls: OutboundRequest[] = [];
   let reviewState = "APPROVED";
+  let labels: typeof pull.labels = [];
   const reader = worldReader(
     {
       clock: { now: () => now },
@@ -114,7 +116,7 @@ test("revalidates every REST resource and reads threads on every active pull ref
             );
           let body: unknown = [];
           if (request.path.endsWith("/pulls/7")) body = pull;
-          if (request.path.includes("/labels?")) body = pull.labels;
+          if (request.path.includes("/labels?")) body = labels;
           if (request.path.includes("/check-runs?")) body = { check_runs: [] };
           if (request.path.includes("/reviews?"))
             body = [{ id: 8, state: reviewState, submitted_at: at }];
@@ -179,6 +181,22 @@ test("revalidates every REST resource and reads threads on every active pull ref
     calls.every((request) => request.method === "GET" && request.conditional),
   ).toBe(true);
   calls.length = 0;
+  labels = pull.labels;
+  const newlyActive = await reader.read(context, {
+    ...input,
+    active: false,
+    held,
+  });
+  expect(
+    newlyActive.ok &&
+      newlyActive.value.writes[0]?.facts.some(
+        (fact) => fact.fact === "reviewComments",
+      ),
+  ).toBe(true);
+  expect(
+    calls.some((request) => request.path.includes("/pulls/7/comments?")),
+  ).toBe(true);
+  calls.length = 0;
   await reader.read(context, { ...input, active: true, held });
   expect(calls.filter((request) => request.path === "/graphql")).toHaveLength(
     1,
@@ -188,6 +206,110 @@ test("revalidates every REST resource and reads threads on every active pull ref
   expect(calls.filter((request) => request.path === "/graphql")).toHaveLength(
     2,
   );
+});
+
+test("a trusted running ledger triggers active details even when its conversation is too large to keep", async () => {
+  const calls: OutboundRequest[] = [];
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          calls.push(request);
+          if (request.path === "/graphql") return detailsAnswer();
+          let body: unknown = [];
+          if (request.path.endsWith("/pulls/7")) body = { ...pull, labels: [] };
+          if (request.path.includes("/check-runs?")) body = { check_runs: [] };
+          if (request.path.includes("/issues/7/comments?")) {
+            body = Array.from({ length: 500 }, (_, id) => ({
+              id: id + 1,
+              body:
+                id === 0
+                  ? '<!-- drive-pr-ledger -->\n<!-- drive-pr-ledger-data\n{"driver":{"state":"running"}}\n-->'
+                  : "A conversation comment.",
+              updated_at: at,
+              author_association: "MEMBER",
+            }));
+          }
+          return ok({ body, status: 200, notModified: false });
+        },
+      },
+    },
+    [],
+  );
+  const answer = await reader.read(context, {
+    kind: "pull",
+    target: "pull:7",
+    partition,
+    active: false,
+  });
+  expect(answer).toMatchObject({
+    ok: true,
+    value: {
+      writes: [
+        {
+          facts: expect.arrayContaining([
+            expect.objectContaining({
+              fact: "driveLedgerMayBeActive",
+              value: true,
+            }),
+            expect.objectContaining({ fact: "commentsHeld", value: false }),
+            expect.objectContaining({ fact: "reviewComments" }),
+          ]),
+        },
+      ],
+    },
+  });
+  expect(
+    calls.some((request) => request.path.includes("/pulls/7/comments?")),
+  ).toBe(true);
+});
+
+test("a bot's running ledger triggers active details, an untrusted person's does not", async () => {
+  const runningLedger =
+    '<!-- drive-pr-ledger -->\n<!-- drive-pr-ledger-data\n{"driver":{"state":"running"}}\n-->';
+  const by = (login: string, association: string) => ({
+    id: 1,
+    body: runningLedger,
+    updated_at: at,
+    author_association: association,
+    user: { login },
+  });
+  let comments: unknown[] = [by("drive-bot[bot]", "NONE")];
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          if (request.path === "/graphql") return detailsAnswer();
+          let body: unknown = [];
+          if (request.path.endsWith("/pulls/7")) body = { ...pull, labels: [] };
+          if (request.path.includes("/check-runs?")) body = { check_runs: [] };
+          if (request.path.includes("/issues/7/comments?")) body = comments;
+          return ok({ body, status: 200, notModified: false });
+        },
+      },
+    },
+    [],
+  );
+  const activity = async () => {
+    const answer = await reader.read(context, {
+      kind: "pull",
+      target: "pull:7",
+      partition,
+      active: false,
+    });
+    expect(answer).toMatchObject({ ok: true });
+    if (!answer.ok) return null;
+    return answer.value.writes[0]?.facts.find(
+      (fact) => fact.fact === "driveLedgerMayBeActive",
+    )?.value;
+  };
+  // A bot's association is `NONE` for every reader, and a host may drive under
+  // a bot login; the host still identifies its canonical ledger as its own.
+  expect(await activity()).toBe(true);
+  comments = [by("outsider", "CONTRIBUTOR")];
+  expect(await activity()).toBe(false);
 });
 
 test("Linear inventory pages use the full served queue and preserve source versions", async () => {
@@ -465,6 +587,9 @@ test("a repository read keeps its name, default branch, open issues and recent m
     openPulls: [7],
     openIssues: [12],
     recentMerges: [5],
+    // Every merge since the closed-work retention's start is listed.
+    mergesSince: now - 7 * 24 * 60 * 60 * 1000,
+    recentMergeTimes: { "5": now },
     defaultBranch: "main",
     slug: "owner/project",
   });
@@ -738,6 +863,9 @@ test("a repository read whose closed or issue listing fails keeps its open pull 
     openPulls: [7],
     openIssues: [],
     recentMerges: null,
+    mergesSince: null,
+    recentMergeTimes: null,
+    mergesCapped: null,
   });
   failing = { path: "/issues?state=open", code: "server-fault" };
   expect(await facts()).toMatchObject({
@@ -750,5 +878,98 @@ test("a repository read whose closed or issue listing fails keeps its open pull 
   expect(await reader.read(context, input)).toMatchObject({
     ok: false,
     failure: { code: "rate-limited" },
+  });
+});
+
+/**
+ * A reader over a repository whose closed pull requests, all merged inside
+ * the retention and updated one a minute apart, fill `pages` pages of 100.
+ * `asked` counts the closed listing's pages it was asked for.
+ */
+function busyRepository(pages: number) {
+  const asked = { pages: 0 };
+  const updatedAt = (index: number) => now - (index + 1) * 60_000;
+  const closed = (page: number) =>
+    Array.from({ length: 100 }, (_, at) => {
+      const index = page * 100 + at;
+      const time = isoFromMs(updatedAt(index));
+      return {
+        ...pull,
+        number: 10_000 - index,
+        state: "closed",
+        merged_at: time,
+        updated_at: time,
+        created_at: time,
+        base: { ref: "main", sha: "b".repeat(40) },
+      };
+    });
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          if (!request.path.includes("/pulls?state=closed"))
+            return (
+              repositoryAnswer(request.path, { open: [pull], issues: [] }) ??
+              ok({ body: [], status: 200, notModified: false })
+            );
+          const page = Number(/[?&]page=(\d+)/u.exec(request.path)?.[1] ?? 0);
+          asked.pages++;
+          return ok({
+            body: closed(page),
+            status: 200,
+            notModified: false,
+            ...(page + 1 < pages
+              ? {
+                  next: `/repos/owner/project/pulls?state=closed&page=${page + 1}`,
+                }
+              : {}),
+          });
+        },
+      },
+    },
+    [],
+  );
+  const read = async () => {
+    const answer = await reader.read(context, {
+      kind: "repo",
+      target: "repo",
+      active: false,
+      partition,
+    });
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return {};
+    return Object.fromEntries(
+      (answer.value.writes[0]?.facts ?? []).map((fact) => [
+        fact.fact,
+        fact.value,
+      ]),
+    );
+  };
+  return { read, asked, updatedAt };
+}
+
+test("a repository read lists the merges of more than 300 closed pull requests updated inside the retention", async () => {
+  const { read, asked } = busyRepository(4);
+  const facts = await read();
+  expect(asked.pages).toBe(4);
+  expect((facts.recentMerges as number[] | null)?.length).toBe(400);
+  expect(Object.keys(facts.recentMergeTimes ?? {})).toHaveLength(400);
+  expect(facts).toMatchObject({
+    mergesSince: now - 7 * 24 * 60 * 60 * 1000,
+    mergesCapped: false,
+  });
+});
+
+test("a repository read past the merge listing's page cap holds the merges it read, covered from just after the last one", async () => {
+  const { read, asked, updatedAt } = busyRepository(MERGE_PAGES + 2);
+  const facts = await read();
+  const listed = MERGE_PAGES * 100;
+  expect(asked.pages).toBe(MERGE_PAGES);
+  expect((facts.recentMerges as number[] | null)?.length).toBe(listed);
+  expect(Object.keys(facts.recentMergeTimes ?? {})).toHaveLength(listed);
+  expect(facts).toMatchObject({
+    mergesSince: updatedAt(listed - 1) + 1,
+    mergesCapped: true,
   });
 });

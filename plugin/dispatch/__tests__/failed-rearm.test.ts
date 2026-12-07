@@ -10,7 +10,10 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import type { ClosingReport } from "../../shared/closing-report.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
+import { recordReport } from "../lib/closing-report-store.ts";
+import { readEnded, recordExit } from "../lib/launches.ts";
 import { readRows } from "../lib/log.ts";
 import { statePath } from "../lib/state.ts";
 import type { TickReceipt } from "../receipts.ts";
@@ -28,6 +31,7 @@ import {
   account,
   dispatchState,
   driveRuns,
+  earlierRecord,
   exitWritten,
   machineFile,
   waitFor,
@@ -70,13 +74,14 @@ async function tick(w: World): Promise<TickReceipt> {
 }
 
 /** A tick that re-arms PR #7, waited on until the re-arm's exit is recorded. */
-async function rearmed(w: World): Promise<void> {
+async function rearmed(w: World): Promise<TickReceipt> {
   const receipt = await tick(w);
   const launch = receipt.repos[0]?.launches?.[0];
   expect(launch).toMatchObject({ action: "rearm", outcome: "launched" });
   await waitFor("the re-arm's exit", () =>
     exitWritten(w, launch?.record ?? ""),
   );
+  return receipt;
 }
 
 /** Every notice's suppression record, as if it was sent two hours ago: past `renotify_after`. */
@@ -101,6 +106,64 @@ function readNotices(w: World, path: string | null | undefined): void {
 }
 
 describe("a failed re-arm", () => {
+  it("re-arms exit 1 when the launch that wrote the stop reported a tool failure", async () => {
+    const w = fixture(HEAD_SHA);
+    const exit = DRIVE_EXIT.INDETERMINATE;
+    const ledger = stoppedLedger(7, exit);
+    w.setComments(7, [ledgerComment(701, ledger)]);
+    const old = earlierRecord(w, { id: "earlier-tool-stop", account: "a" });
+    const ended = { at: ledger.driver.heartbeat, code: exit, signal: null };
+    recordExit(old.id, ended, dispatchState(w));
+    const report: ClosingReport = {
+      schema: "closing-report/v1",
+      concluded:
+        "A tool stopped the drive before the pull request was settled.",
+      suggested_next: { step: "Re-arm the drive.", owner: "line" },
+      cause: "tool-failed",
+      retry_safe: true,
+    };
+    recordReport(old.id, report, "driver", dispatchState(w));
+
+    const receipt = await rearmed(w);
+    expect(
+      receipt.repos[0]?.actions.filter((a) => a.target === "PR #7"),
+    ).toMatchObject([
+      { stage: "rearm", reason: expect.stringContaining("re-armable") },
+    ]);
+
+    const launched = receipt.repos[0]?.launches[0]?.record ?? "";
+    const last = readEnded(launched, dispatchState(w));
+    if (last?.state.kind !== "ended")
+      throw new Error("re-arm exit was missing");
+    const { at } = last.state.exit;
+    recordReport(launched, report, "driver", dispatchState(w));
+    w.setComments(7, [
+      ledgerComment(701, {
+        ...ledger,
+        generation: ledger.generation + 1,
+        driver: { ...ledger.driver, heartbeat: at },
+      }),
+    ]);
+
+    const repeated = await tick(w);
+    expect(repeated.repos[0]?.actions).toMatchObject([
+      {
+        stage: "notify",
+        cause: "needs-person",
+        reason: expect.stringContaining("automatic re-arm already ran"),
+      },
+    ]);
+    expect(repeated.repos[0]?.launches).toEqual([]);
+
+    w.setPrs("open", [openPr(7, HEAD, { headRefOid: BASE_SHA })]);
+    const planned = await w.dispatch(["--json"]);
+    expectSpawnExit(planned, 0);
+    const afterHeadChange = JSON.parse(planned.stdout) as TickReceipt;
+    expect(afterHeadChange.repos[0]?.actions).toMatchObject([
+      { stage: "rearm", reason: expect.stringContaining("re-armable") },
+    ]);
+  }, 120_000);
+
   it("of a pull request behind its branch is held, notified once with both heads and the recovery", async () => {
     const w = fixture(BASE_SHA);
     const probe = {

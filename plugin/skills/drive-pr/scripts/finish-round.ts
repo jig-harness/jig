@@ -200,6 +200,7 @@ import { listingPagesReadFrom } from "./lib/ci-proof.ts";
 import { DRIVE_EXIT } from "./lib/status/terminal-states.ts";
 import { writePassFinish } from "./lib/state/pass-finish.ts";
 import { resolveStateDir } from "./lib/state/store.ts";
+import { recordUnheldCiRepair } from "./lib/driver/ci-attempt-record.ts";
 import { holdParkReason, isUnheldOutcome } from "./lib/missing-required-run.ts";
 import { observedPush } from "./lib/push-failure.ts";
 import {
@@ -1329,21 +1330,16 @@ async function main(): Promise<number> {
     );
   }
 
+  report.ciHoldOutcome = holdRes.stdout.trim();
+
   // ── The push ─────────────────────────────────────────────────────────────
   //
-  // Undeadlined on purpose: $DRIVE_PR_PUSH_TIMEOUT is guarded-push.ts's own
-  // bound and it covers the pre-push hook, so it is measured in tens of
-  // minutes. Its stderr reaches the operator as it is written, its tail kept
-  // for a failed push's reason (`push-failure.ts`); its stdout is captured and
-  // re-emitted on stderr, because this script's stdout is a single-value
-  // channel (the report) and a child writing into it would make `--json`
-  // unparseable for the caller that most needs it.
+  // guarded-push.ts bounds the push and its pre-push hook. Keep its failure
+  // diagnostic and forward its stdout to stderr so the report stays valid JSON.
   const { res: pushRes, failure: pushFailure } = await observedPush(
     tsArgv(guardedPush, [pr, "--expect-head", report.head]),
   );
   if (pushRes.stdout !== "") process.stderr.write(pushRes.stdout);
-  // `disabled`, `conflicting`, `workflow-change`, `timed-out` and `adopted` pushed without
-  // a hold this push added: none rolls back.
   const unheld = isUnheldOutcome(holdRes.stdout);
   if (pushRes.code !== 0 && !unheld) {
     const rollback = await run(
@@ -1379,11 +1375,15 @@ async function main(): Promise<number> {
   }
   report.pushed = true;
 
-  // HEAD is re-read rather than trusted, because the push just spent real time
-  // in the pre-push hook and this tree is shared: a concurrent commit here
-  // would leave every `--pushed-sha` below naming a commit the PR does not
-  // have. Cheap, and the alternative is a whole batch refused one key at a
-  // time with a misleading reason.
+  // The push has landed, so a ledger event that could not be recorded is a
+  // gap in the drive's telemetry, never a reason to unwind it: the round
+  // still finishes, and the line a person reads says the record is owed.
+  if (!(await recordUnheldCiRepair(pr, report)))
+    console.error(
+      `finish-round: the unheld repair push landed on ${report.head}, but its CI repair event was not recorded in the drive ledger — record it with drive-state.ts record-event once the state store answers.`,
+    );
+
+  // A concurrent commit during the push would invalidate the stamps below.
   const afterRes = await git(["rev-parse", "HEAD"], {
     stderr: "pipe",
     timeoutSec: gitTimeoutSec,

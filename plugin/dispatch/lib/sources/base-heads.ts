@@ -9,6 +9,8 @@ import { readFailureOf, readFailureOfError } from "../read-failures.ts";
 import { failureText } from "../text.ts";
 
 /** What the head of a pull request's base branch read as; where it did not, the failed call's class. */
+export type ReadBaseHead = (branch: string | undefined) => Promise<BaseHead>;
+
 export type BaseHead =
   | { oid: string }
   | { unreadable: string; failure?: ReadFailure };
@@ -25,7 +27,7 @@ export function baseHeads(
   slug: string,
   admit: Admit,
   bound: TickBound | undefined,
-): (branch: string | undefined) => Promise<BaseHead> {
+): ReadBaseHead {
   const read = new Map<string, Promise<BaseHead>>();
   return (branch) => {
     if (branch === undefined || branch === "")

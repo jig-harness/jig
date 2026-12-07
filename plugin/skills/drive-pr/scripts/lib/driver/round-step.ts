@@ -150,10 +150,10 @@ async function gateRoundStatus(
     case 9: {
       const phase = await runConflictPhase(context, status, reasonLine);
       if (phase === "continue") return "continue";
-      // A conflict may be repaired in this drive.  Keep the probe only when
-      // the conflict branch actually terminates, so the stop event, ledger
-      // and closing report retain the same evidence as other terminal gates.
-      driverRuntime.stopProbe = terminalProbeStop(code, status, phase);
+      // A repair pass can record its own stop. Use the conflict probe only
+      // when the conflict itself ends the drive.
+      if (driverRuntime.stopProbe?.code !== phase)
+        driverRuntime.stopProbe = terminalProbeStop(code, status, phase);
       return phase;
     }
     // There is no `case 10`. It was `PR_IS_DRAFT`, terminal and un-re-armed
@@ -357,8 +357,9 @@ export async function runRoundIteration(
   // being handed; keying on the head moving would leave that round's PR a
   // draft forever.
   //
-  // `mark-ready.ts` is idempotent and durably once-only, so calling it after
-  // EVERY round is correct and costs one state read on all but the first.
+  // `mark-ready.ts` consults the durable record before attempting a
+  // transition. If the pass already marked the PR Ready, the helper only
+  // confirms that it is still open.
   //
   // ITS EXIT CODE IS HANDLED, not ignored, and the non-zero codes get
   // opposite treatment because they mean opposite things:

@@ -646,13 +646,10 @@ The palette is a dialog with `aria-activedescendant`, so a screen reader
 follows its choice. The rest of the visual design comes from the dashboard's
 design round ([Build order](#build-order)), which starts from these views.
 
-The page stays as it is in what it never does: it holds no merge button
-and opens no write route to the host. Merging is a person's act on the
-forge; the page gives the link and the pinned command, as it gives the
-answer lines a card's picks make. When
-[delegated merge](plan.md#9-delegated-merge-pull_requestsmerge-auto-on-converged)
-is built, it arms the forge's auto-merge on the same predicate, and a card
-it armed says so.
+The page gives the link and the pinned command for a person merging on
+the forge. [Delegated merge](../plugin/CONFIGURATION.md#delegated-merge)
+uses the dispatcher and requires a drive certificate on the current head.
+The board's readiness label remains a signal for people.
 
 ### Who reads it
 

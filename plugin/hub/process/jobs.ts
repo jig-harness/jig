@@ -33,7 +33,7 @@ import {
 import { APPLY_JOB } from "../core/webhooks.ts";
 import { sql } from "../../shared/vendor/drizzle.mjs";
 import { BACKUP_JOB, backupEnrollment } from "./backup.ts";
-import type { HubSqlite } from "./sqlite.ts";
+import { type HubSqlite, sqliteUnavailable } from "./sqlite.ts";
 
 /** A bounded page of the partitions with admitted bodies left to apply. */
 function applyPartitions(
@@ -51,7 +51,7 @@ function applyPartitions(
       .map((row) => row.partition);
     return ok(partitions);
   } catch (thrown) {
-    if (sqlite.classify(thrown) === "unavailable")
+    if (sqliteUnavailable(sqlite.classify(thrown)))
       return failed(
         "unavailable",
         "cannot list partitions with unapplied webhook bodies",
@@ -67,6 +67,7 @@ function applyPartitions(
 export interface JobSetup {
   /** Whether a GitHub App is configured, which the redrive reads its delivery log as. */
   readonly githubApp: boolean;
+  readonly githubOwners?: readonly string[];
   readonly linearQueues?: readonly string[];
   /** Whether inventory reads can sign in as the Linear application. */
   readonly linearRead?: boolean;
@@ -124,7 +125,7 @@ function listBatch(
     );
   } catch (thrown) {
     const message = thrown instanceof Error ? thrown.message : String(thrown);
-    if (sqlite.classify(thrown) === "unavailable")
+    if (sqliteUnavailable(sqlite.classify(thrown)))
       return failed(
         "unavailable",
         `cannot list partitions for trimming: ${message}`,
@@ -182,7 +183,7 @@ function worldRepositories(
         .map(({ partition }) => partition.slice("repo:".length)),
     );
   } catch (thrown) {
-    if (sqlite.classify(thrown) === "unavailable")
+    if (sqliteUnavailable(sqlite.classify(thrown)))
       return failed(
         "unavailable",
         "cannot list world-view repositories",
@@ -237,7 +238,15 @@ export function jobHandlers(
         applyPartitions(sqlite, context, after),
       ),
     ],
-    [REDRIVE_JOB, redriveHandler(ports, { configured: jobSetup.githubApp })],
+    [
+      REDRIVE_JOB,
+      redriveHandler(ports, {
+        configured: jobSetup.githubApp,
+        ...(jobSetup.githubOwners === undefined
+          ? {}
+          : { githubOwners: jobSetup.githubOwners }),
+      }),
+    ],
     [
       TRIM_JOB,
       trimmingHandler(ports, {

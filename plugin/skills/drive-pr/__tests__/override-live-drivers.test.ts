@@ -103,7 +103,21 @@ function driver(cwd: string, marker: string, pr = "161") {
 }
 async function ready(path: string, child: ReturnType<typeof driver>) {
   const deadline = Date.now() + 10000;
-  while (!existsSync(path)) {
+  for (;;) {
+    // The marker's existence is not readiness: the child publishes it with a
+    // plain `Bun.write`, so a reader that saw it appear can still catch the
+    // file empty or half-written. Wait for content that parses, polling
+    // within the deadline.
+    if (existsSync(path)) {
+      try {
+        return JSON.parse(readFileSync(path, "utf8")) as {
+          dir: string;
+          rounds: number;
+        };
+      } catch {
+        // still being written; the deadline below bounds the retry
+      }
+    }
     if (child.exitCode !== null)
       throw new Error(
         `driver exited before readiness: ${await childStderr(child)}`,
@@ -112,10 +126,6 @@ async function ready(path: string, child: ReturnType<typeof driver>) {
       throw new Error("driver readiness deadline expired");
     await Bun.sleep(10);
   }
-  return JSON.parse(readFileSync(path, "utf8")) as {
-    dir: string;
-    rounds: number;
-  };
 }
 
 test("live drivers in different repositories share a root without sharing state or locks", async () => {

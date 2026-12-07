@@ -28,11 +28,16 @@
  */
 import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import { redactExact } from "../../shared/credentials.ts";
-import { Defect } from "../../shared/errors.ts";
+import { Defect, swallow } from "../../shared/errors.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentIso } from "../../shared/time.ts";
 import { passEnvironment, providerPassEnvironment } from "./accounts.ts";
-import { type LaunchRecord, recordExit } from "./launches.ts";
+import {
+  isDrive,
+  isInteractive,
+  type LaunchRecord,
+  recordExit,
+} from "./launches.ts";
 import type { WrapperRefusal } from "./cancellation.ts";
 import type { StartupFailure } from "./session-startup.ts";
 import {
@@ -43,12 +48,16 @@ import {
 } from "./machine-config.ts";
 import { providerHold } from "./provider-account.ts";
 import {
-  credentialResolved,
   type HeldFailure,
   heldRefusal,
-  holdForCredential,
   resolveCredential,
+  type CredentialCode,
 } from "./provider-credential.ts";
+import {
+  credentialCommandRevision,
+  commandResolved,
+  holdForCredentialCommand,
+} from "./credential-state.ts";
 import { credentialEnvOf, withheldNames } from "./credential-env.ts";
 import {
   CREDENTIAL_HANDOFF,
@@ -66,6 +75,7 @@ import { giveBackLaunch } from "./provider-spend.ts";
 import {
   claimAccountDirectory,
   materializeProviderPinFiles,
+  mirrorHostFiles,
 } from "./provider-transcripts.ts";
 import { materializeProviderSkills } from "./provider-skills.ts";
 import { forgetEscapedForms } from "./transcript-copy.ts";
@@ -139,26 +149,65 @@ function admittedAccount(
   return same ? account : undefined;
 }
 
-/** A credential that did not resolve: a refused one holds the account, marked when its hold could not be written. */
+/** A failed command holds the account, marked when its hold could not be written. */
 function unresolved(
   account: MachineAccount,
-  failure: { code: "unauthorized" | "unreachable"; reason: string },
-  wallBackoffMs: number,
+  failure: { code: CredentialCode; reason: string },
 ): LaunchOutcome {
   const { code, reason } = failure;
-  return code === "unauthorized"
-    ? heldRefusal(
-        code,
-        reason,
-        holdForCredential(account, reason, wallBackoffMs),
-      )
-    : { ok: false, failure: { code, reason } };
+  if (code === "unreachable") return { ok: false, failure };
+  try {
+    holdForCredentialCommand(account, failure);
+    return heldRefusal(code, reason, true);
+  } catch (error) {
+    swallow(
+      error,
+      "the failed credential command's hold could not be recorded",
+    );
+    return heldRefusal(code, reason, false);
+  }
+}
+
+/**
+ * Before the stage starts, write what the account's harness reads from its
+ * profile: the provider-pin files (OpenCode 2.x's global policies), the
+ * host's files it copies (Git's default ignore and attributes files) and
+ * Jig's skill definitions. Why it could not, or `null`; the launch fails
+ * closed on any of them.
+ */
+function writeProfile(
+  name: string,
+  account: Pick<MachineAccount, "vendor" | "configDir">,
+  provider: string,
+  headless: boolean,
+): string | null {
+  const environment = harnessNamed(account.vendor)?.environment;
+  if (environment === undefined) return null;
+  const pinFiles = environment.providerPinFiles(provider, headless);
+  if (
+    pinFiles !== null &&
+    !materializeProviderPinFiles(account.configDir, pinFiles)
+  )
+    return `${name}'s provider pin files could not be written`;
+  const hostFiles = environment.hostFiles?.(process.env);
+  const mirrored =
+    hostFiles === undefined
+      ? null
+      : mirrorHostFiles(account.configDir, hostFiles);
+  if (mirrored !== null)
+    return `${name}'s copies of the host files its harness reads could not be written: ${mirrored}`;
+  if (environment.skillsDirectory === undefined) return null;
+  const skills = materializeProviderSkills(
+    account.configDir,
+    environment.skillsDirectory,
+  );
+  return skills.ok ? null : `${name}: ${skills.failure.reason}`;
 }
 
 /**
  * Resolve a provider launch's credential from the machine file `machine`
- * the wrapper read, before its stage starts. A refused credential holds the
- * account (`holdForCredential`); every failure starts nothing.
+ * the wrapper read, before its stage starts. A failed command holds the
+ * account. Every failure prevents the stage from starting.
  */
 async function resolveLaunchCredential(
   record: ProviderLaunchRecord,
@@ -172,15 +221,19 @@ async function resolveLaunchCredential(
       "changed",
       `${record.account} is no longer the provider account the launch was admitted on`,
     );
+  const revision = credentialCommandRevision(account);
   const value = await resolveCredential(
     machine.credentials,
     account.provider.credential,
     credentialEnvOf(machine),
     record.workspace?.path,
   );
-  if (!value.ok)
-    return unresolved(account, value.failure, machine.wallBackoffMs);
-  credentialResolved(account);
+  if (!value.ok) return unresolved(account, value.failure);
+  try {
+    commandResolved(account, undefined, revision);
+  } catch (error) {
+    swallow(error, "the resolved credential command could not be recorded");
+  }
   holdCredential(record.id, value.value);
   // Before the first stage writes a session there: only a directory Jig marks has its sessions removed.
   if (!claimAccountDirectory(account.configDir))
@@ -188,27 +241,13 @@ async function resolveLaunchCredential(
       "changed",
       `${record.account}'s provider directory cannot be claimed as Jig-owned`,
     );
-  // Materialize global provider-pin files (e.g. OpenCode 2.x XDG_CONFIG_HOME policies)
-  // before the stage starts; fail closed if any cannot be written.
-  const environment = harnessNamed(account.vendor)?.environment;
-  const pinFiles =
-    environment?.providerPinFiles(account.provider.provider) ?? null;
-  if (
-    pinFiles !== null &&
-    !materializeProviderPinFiles(account.configDir, pinFiles)
-  )
-    return failed(
-      "changed",
-      `${record.account}'s provider pin files could not be written`,
-    );
-  if (environment?.skillsDirectory !== undefined) {
-    const skills = materializeProviderSkills(
-      account.configDir,
-      environment.skillsDirectory,
-    );
-    if (!skills.ok)
-      return failed("changed", `${record.account}: ${skills.failure.reason}`);
-  }
+  const profile = writeProfile(
+    record.account,
+    account,
+    account.provider.provider,
+    !isInteractive(record),
+  );
+  if (profile !== null) return failed("changed", profile);
   // A plan whose usage windows are read is parked here when one is spent.
   return usageGate(account, value.value, {
     ...usage,
@@ -388,7 +427,14 @@ export function stageEnvironment(
     throw new Defect(
       `${record.id} is a provider account's launch and reached its stage with no resolved credential`,
     );
-  return providerPassEnvironment(base, record, record.provider, held, withheld);
+  return providerPassEnvironment(
+    base,
+    record,
+    record.provider,
+    held,
+    withheld,
+    !isDrive(record) && !isInteractive(record),
+  );
 }
 
 /** The exact secrets the stage of `record` must never print through: its resolved credential, where this process holds one. */

@@ -4,253 +4,40 @@
  * collected with git once every proof passes, and kept, with the branch it
  * holds named, while its pull request is open or it holds work no remote has.
  *
- * The forge repository is derived from the remote URL, so the fixture remote
- * is `fakeforge:acme/app.git`, served from a local bare clone through an SSH
- * command the repository configures; `gh` is a fake answering the pull
- * request the test sets, and `lsof` a fake reporting no process holding the
- * worktree, so the proof does not depend on what else the machine has mounted.
+ * The fixture these tests build on lives in `agent-worktree-fixture.ts`, with
+ * the verifier declarations the content-verifier tests share.
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
-  lstatSync,
-  lutimesSync,
+  linkSync,
   mkdirSync,
-  mkdtempSync,
-  readdirSync,
   readFileSync,
-  realpathSync,
   rmSync,
   symlinkSync,
-  utimesSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { shellQuote } from "../../shared/cli.ts";
 import { dump } from "../../shared/yaml.ts";
-import type { Receipt, ReceiptLine } from "../types.ts";
-import { FIXTURE_REMOTE, setupWorktreeFixture } from "./worktree-fixture.ts";
+import type { Receipt } from "../types.ts";
+import {
+  cleanupFixtures,
+  declareVerifier,
+  expectVerifiedFile,
+  type Fixture,
+  gc,
+  idle,
+  line,
+  recordingVerifier,
+  setup,
+} from "./agent-worktree-fixture.ts";
 
-const script = resolve(import.meta.dir, "../../jig.ts");
-const REMOTE = FIXTURE_REMOTE;
-const DAY_MS = 86_400_000;
-
-/** Every fixture root a test made, removed once the file's tests end. */
-const made: string[] = [];
-afterAll(() => {
-  for (const root of made) rmSync(root, { recursive: true, force: true });
-});
-
-function setup(regenerable_paths?: string[]) {
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "gc-agent-")));
-  made.push(root);
-  const { repo, user, bin, env, command } = setupWorktreeFixture(root);
-  // A declared root that does not hold the agent tool's worktrees.
-  const declaration = {
-    kinds: ["worktrees"],
-    worktree_roots: [join(root, "worktrees")],
-    scratch_prefixes: [],
-    ...(regenerable_paths === undefined ? {} : { regenerable_paths }),
-  };
-  mkdirSync(join(repo, ".config", "worktree-hooks"), { recursive: true });
-  writeFileSync(join(repo, ".config/jig.yaml"), dump({ gc: declaration }));
-  writeFileSync(
-    join(repo, ".gitignore"),
-    ".claude/\n.fallow/\ndist/\nprivate-note\n",
-  );
-  writeFileSync(
-    join(repo, ".config/worktree-hooks/remove"),
-    // With `commit-during-hook` present, the hook commits in the tree: a
-    // subagent's commit landing between the final proof and the removal.
-    `#!/bin/sh\necho "removing $(pwd)" > ${JSON.stringify(join(root, "hook-ran"))}\n[ -f ${JSON.stringify(join(root, "commit-during-hook"))} ] && git -c user.email=t@example.invalid -c user.name=T commit -q --allow-empty -m late\nexit 0\n`,
-  );
-  chmodSync(join(repo, ".config/worktree-hooks/remove"), 0o755);
-  command(["git", "add", "."]);
-  command(["git", "commit", "-m", "fixture"]);
-  command(["git", "remote", "add", "origin", REMOTE]);
-  command(["git", "push", "origin", "main"]);
-  command(["git", "fetch", "origin"]);
-  command([
-    "git",
-    "symbolic-ref",
-    "refs/remotes/origin/HEAD",
-    "refs/remotes/origin/main",
-  ]);
-  const tree = join(repo, ".claude", "worktrees", "agent-a1");
-  command(["git", "worktree", "add", "-b", "topic", tree]);
-  writeFileSync(join(tree, "change.txt"), "the subagent's change\n");
-  command(["git", "add", "change.txt"], tree);
-  command(["git", "commit", "-m", "change"], tree);
-  command(["git", "push", "origin", "topic"], tree);
-  /**
-   * The fake `gh`, answering a pull request in `state` at the tree's current
-   * head, by branch (`gh pr list`) and by commit (`gh api`, in the REST
-   * form); `NONE` answers no pull request either way.
-   */
-  const forge = (state: "MERGED" | "OPEN" | "NONE"): void => {
-    const head = command(["git", "-C", tree, "rev-parse", "HEAD"]);
-    const listed =
-      state === "NONE"
-        ? []
-        : [
-            {
-              state,
-              headRefOid: head,
-              headRepository: { name: "app" },
-              headRepositoryOwner: { login: "acme" },
-            },
-          ];
-    const rest =
-      state === "NONE"
-        ? []
-        : [
-            {
-              state: state === "OPEN" ? "open" : "closed",
-              merged_at: state === "MERGED" ? "2026-11-01T00:00:00Z" : null,
-              head: { sha: head },
-              number: 7,
-            },
-          ];
-    writeFakeProgram(
-      join(bin, "gh"),
-      `#!/usr/bin/env bun
-const rest = process.argv.includes("api");
-console.log(JSON.stringify(rest ? ${JSON.stringify(rest)} : ${JSON.stringify(listed)}));
-`,
-    );
-  };
-  forge("MERGED");
-  /**
-   * The fake `lsof`: it writes `warnings` to standard error, then ends with
-   * `end`, by default finding no holder.
-   */
-  const lsof = (warnings = "", end = "exit 1"): void => {
-    writeFakeProgram(
-      join(bin, "lsof"),
-      `#!/bin/sh\ncat >&2 <<'WARNINGS'\n${warnings}WARNINGS\n${end}\n`,
-    );
-  };
-  lsof();
-  /**
-   * A `git` on `PATH` in front of the real one, acting in the tree at one
-   * point of the collection: `scan` commits during the second tracked-state
-   * scan after the remove hook (the final one, before the identity
-   * comparison); `window` tries a commit right before `git worktree remove`,
-   * first staging a file when `stage` is set, and writes the attempt's exit
-   * code and error output to `window-commit`.
-   */
-  const gitAt = (point: "scan" | "window", stage = false): void => {
-    const real = Bun.which("git");
-    if (real === null) throw new Error("git is not on PATH");
-    writeFakeProgram(
-      join(bin, "git"),
-      `#!/usr/bin/env bun
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-const real = ${JSON.stringify(real)};
-const tree = ${JSON.stringify(tree)};
-const root = ${JSON.stringify(root)};
-const args = process.argv.slice(2);
-const at = args[args.indexOf("-C") + 1] ?? "";
-const run = (more, pipe = false) =>
-  Bun.spawnSync([real, "-c", "user.email=t@example.invalid", "-c", "user.name=T", ...more], {
-    cwd: tree,
-    stdio: ["ignore", pipe ? "pipe" : "inherit", pipe ? "pipe" : "inherit"],
-  });
-const hookRan = existsSync(root + "/hook-ran");
-if (${JSON.stringify(point)} === "scan" && hookRan && at.endsWith("agent-a1") && args.includes("ls-files") && args.includes("-v")) {
-  const counter = root + "/scans";
-  const seen = (existsSync(counter) ? Number(readFileSync(counter, "utf8")) : 0) + 1;
-  writeFileSync(counter, String(seen));
-  if (seen === 2) run(["commit", "-q", "--allow-empty", "-m", "late"]);
-}
-if (${JSON.stringify(point)} === "window" && args.includes("worktree") && args.includes("remove")) {
-  if (${JSON.stringify(stage)}) {
-    writeFileSync(tree + "/staged.txt", "staged in the window\\n");
-    run(["add", "staged.txt"]);
-  }
-  const tried = run(["commit", "-q", "--allow-empty", "-m", "window"], true);
-  writeFileSync(root + "/window-commit", tried.exitCode + "\\n" + tried.stderr.toString());
-}
-const result = Bun.spawnSync([real, ...args], { stdio: ["inherit", "inherit", "inherit"] });
-process.exit(result.exitCode ?? 1);
-`,
-    );
-  };
-  const machine = {
-    repositories: [
-      {
-        path: repo,
-        remote: "origin",
-        remote_url: REMOTE,
-        base_branch: "main",
-        bounds: {
-          ...declaration,
-          regenerable_paths: regenerable_paths ?? [".fallow"],
-        },
-      },
-    ],
-  };
-  mkdirSync(join(user, ".jig"));
-  writeFileSync(join(user, ".jig", "jig.yaml"), dump({ gc: machine }));
-  const state = join(user, ".local", "state", "jig", "gc");
-  mkdirSync(state, { recursive: true });
-  writeFileSync(
-    join(state, "marking-since"),
-    `${new Date(Date.now() - 30 * DAY_MS).toISOString()}\n`,
-  );
-  return { root, repo, tree, env, command, forge, lsof, gitAt };
-}
-
-/** Every entry of the worktree and its git directory, eight days old. */
-function idle(f: ReturnType<typeof setup>): void {
-  const then = new Date(Date.now() - 8 * DAY_MS);
-  const age = (path: string): void => {
-    if (lstatSync(path).isDirectory())
-      for (const entry of readdirSync(path)) age(join(path, entry));
-    if (lstatSync(path).isSymbolicLink()) lutimesSync(path, then, then);
-    else utimesSync(path, then, then);
-  };
-  age(f.tree);
-  age(join(f.repo, ".git", "worktrees", "agent-a1"));
-}
-
-function gc(f: ReturnType<typeof setup>, args: string[]) {
-  return Bun.spawnSync(
-    [
-      process.execPath,
-      "--no-env-file",
-      `--config=${join(dirname(script), "gc", "bunfig.toml")}`,
-      script,
-      "gc",
-      "--repo",
-      f.repo,
-      "--kind",
-      "worktrees",
-      "--json",
-      ...args,
-    ],
-    {
-      cwd: f.repo,
-      env: f.env,
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: 60_000,
-    },
-  );
-}
-
-/** The run's one receipt line; a collection that failed ends the run with exit 1. */
-function line(result: ReturnType<typeof gc>, exit = 0): ReceiptLine {
-  expectSpawnExit(result, exit);
-  const receipt = JSON.parse(result.stdout.toString()) as Receipt;
-  expect(receipt.resources).toHaveLength(1);
-  return receipt.resources[0] as ReceiptLine;
-}
+afterAll(cleanupFixtures);
 
 describe.skipIf(
   skipsOnWindows(
@@ -297,6 +84,367 @@ describe.skipIf(
     });
     expect(existsSync(f.tree)).toBe(false);
   }, 60_000);
+
+  test.skipIf(process.platform !== "linux")(
+    "a verified file is preserved, since a removal cannot exclude writers, and other files stay protected",
+    () => {
+      const f = setup(undefined, true);
+      writeFakeProgram(
+        f.verifier,
+        `#!${process.execPath}\nprocess.exit(await Bun.file(process.argv.at(-1)).text() === "generated" ? 0 : 1);\n`,
+      );
+      mkdirSync(join(f.tree, "output"));
+      writeFileSync(join(f.tree, "output/generated"), "generated");
+      idle(f);
+      const preserved = line(gc(f, []));
+      expect(preserved.outcome).toBe("finding");
+      expect(preserved.reason).toContain(
+        "verified file output/generated is preserved",
+      );
+      expect(preserved.reason).toContain("cannot exclude writers");
+      expect(preserved.details).toMatchObject({
+        setAside: [{ path: "output/generated", rule: "verified-file" }],
+        verifiedFiles: [{ path: "output/generated", outcome: "verified" }],
+      });
+      writeFileSync(join(f.tree, "output/note"), "local data");
+      idle(f);
+      expect(line(gc(f, ["--collect"])).outcome).toBe("finding");
+      expect(existsSync(join(f.tree, "output/generated"))).toBe(true);
+      expect(readFileSync(join(f.tree, "output/generated"), "utf8")).toBe(
+        "generated",
+      );
+    },
+    60_000,
+  );
+
+  test("a verifier outside the machine's trusted installation roots never runs", () => {
+    const f = setup(undefined, true);
+    const ran = join(f.root, "untrusted-verifier-ran");
+    recordingVerifier(f.verifier, ran);
+    writeFileSync(
+      join(f.user, ".jig", "jig.yaml"),
+      dump({
+        gc: {
+          ...f.machine,
+          verifier_roots: [join(f.root, "trusted-elsewhere")],
+        },
+      }),
+    );
+    expectVerifiedFile(f, "unavailable");
+    expect(existsSync(ran)).toBe(false);
+  }, 60_000);
+
+  test("a verifier with another hard link is refused, since a checkout can change it through the alias", () => {
+    const f = setup(undefined, true);
+    const ran = join(f.root, "linked-verifier-ran");
+    recordingVerifier(f.verifier, ran);
+    linkSync(f.verifier, join(f.root, "verifier-alias"));
+    expectVerifiedFile(f, "unavailable");
+    expect(existsSync(ran)).toBe(false);
+  }, 60_000);
+
+  test("a verifier writable by group or others is refused, since a checkout can change it through a link", () => {
+    const f = setup(undefined, true);
+    const ran = join(f.root, "writable-verifier-ran");
+    recordingVerifier(f.verifier, ran);
+    chmodSync(f.verifier, 0o777);
+    expectVerifiedFile(f, "unavailable");
+    expect(existsSync(ran)).toBe(false);
+  }, 60_000);
+
+  test("a verifier beneath a group-writable directory in the trusted chain is refused", () => {
+    const f = setup(undefined, true);
+    const install = join(f.root, "trusted-install");
+    const elsewhere = join(install, "verify-output");
+    const ran = join(f.root, "chain-verifier-ran");
+    mkdirSync(install, { recursive: true });
+    recordingVerifier(elsewhere, ran);
+    chmodSync(install, 0o777);
+    // The fetched base declaration names the verifier too, so only the
+    // protection of the directories above it can refuse it.
+    declareVerifier(f, elsewhere, {
+      message: "declare a verifier below a writable directory",
+    });
+    expectVerifiedFile(f, "unavailable");
+    expect(existsSync(ran)).toBe(false);
+  }, 60_000);
+
+  test("a verifier below a subdirectory of a group-writable trusted root is refused, since the root itself is on the chain", () => {
+    const f = setup(undefined, true);
+    const install = join(f.root, "trusted-install");
+    const subdirectory = join(install, "bin");
+    const elsewhere = join(subdirectory, "verify-output");
+    const ran = join(f.root, "nested-chain-verifier-ran");
+    mkdirSync(subdirectory, { recursive: true });
+    recordingVerifier(elsewhere, ran);
+    // The fetched base declaration names the verifier too, and the root's
+    // subdirectory keeps its own protection, so only the root check can
+    // refuse it.
+    declareVerifier(f, elsewhere, {
+      roots: [install],
+      message:
+        "declare a verifier below a writable root's protected subdirectory",
+    });
+    chmodSync(subdirectory, 0o755);
+    chmodSync(install, 0o777);
+    expectVerifiedFile(f, "unavailable");
+    expect(existsSync(ran)).toBe(false);
+  }, 60_000);
+
+  test.skipIf(process.platform !== "linux")(
+    "a verifier below a protected subdirectory of a protected trusted root still runs",
+    () => {
+      const f = setup(undefined, true);
+      const install = join(f.root, "trusted-install");
+      const subdirectory = join(install, "bin");
+      const elsewhere = join(subdirectory, "verify-output");
+      const ran = join(f.root, "nested-protected-verifier-ran");
+      mkdirSync(subdirectory, { recursive: true });
+      recordingVerifier(elsewhere, ran);
+      declareVerifier(f, elsewhere, {
+        roots: [install],
+        message:
+          "declare a verifier below a protected root's protected subdirectory",
+      });
+      chmodSync(subdirectory, 0o755);
+      chmodSync(install, 0o700);
+      expectVerifiedFile(f, "verified");
+      expect(existsSync(ran)).toBe(true);
+    },
+    60_000,
+  );
+
+  /**
+   * A protected trusted root at `shared/trusted-install`, whose parent
+   * `shared` carries `parentMode`, holding a recording verifier.
+   */
+  function verifierBelowParent(f: Fixture, parentMode: number, ran: string) {
+    const shared = join(f.root, "shared");
+    const install = join(shared, "trusted-install");
+    const elsewhere = join(install, "verify-output");
+    mkdirSync(install, { recursive: true });
+    recordingVerifier(elsewhere, ran);
+    // The fetched base declaration names the verifier too, and the root and
+    // everything below it keep their protection, so only the directories
+    // above the root can refuse it.
+    declareVerifier(f, elsewhere, {
+      roots: [install],
+      message: "declare a verifier below a protected root in a shared parent",
+    });
+    chmodSync(install, 0o700);
+    chmodSync(shared, parentMode);
+  }
+
+  test("a verifier below a protected trusted root whose parent others can write is refused, since the root can be swapped", () => {
+    const f = setup(undefined, true);
+    const ran = join(f.root, "parent-writable-verifier-ran");
+    verifierBelowParent(f, 0o777, ran);
+    expectVerifiedFile(f, "unavailable");
+    expect(existsSync(ran)).toBe(false);
+  }, 60_000);
+
+  test.skipIf(process.platform !== "linux")(
+    "a verifier below a protected trusted root whose writable parent is sticky still runs",
+    () => {
+      const f = setup(undefined, true);
+      const ran = join(f.root, "parent-sticky-verifier-ran");
+      verifierBelowParent(f, 0o1777, ran);
+      expectVerifiedFile(f, "verified");
+      expect(existsSync(ran)).toBe(true);
+    },
+    60_000,
+  );
+
+  test("on non-Linux platforms, a protected verifier is unavailable and keeps the worktree", () => {
+    const f = setup(["output"], true);
+    const ran = join(f.root, "non-linux-verifier-ran");
+    recordingVerifier(f.verifier, ran);
+    mkdirSync(join(f.tree, "output"));
+    writeFileSync(join(f.tree, "output/generated"), "generated");
+    idle(f);
+    const kept = line(gc(f, ["--collect"], "darwin"));
+    expect(kept).toMatchObject({
+      outcome: "finding",
+      reason: expect.stringContaining(
+        "ignored file output/generated failed content proof: unavailable",
+      ),
+      details: {
+        verifiedFiles: [{ path: "output/generated", outcome: "unavailable" }],
+      },
+    });
+    expect(existsSync(ran)).toBe(false);
+    expect(existsSync(f.tree)).toBe(true);
+    expect(readFileSync(join(f.tree, "output/generated"), "utf8")).toBe(
+      "generated",
+    );
+    // On Linux, the same protected verifier runs, proving only the platform
+    // boundary refused it above.
+    if (process.platform === "linux") {
+      expect(line(gc(f, []))).toMatchObject({
+        outcome: "finding",
+        details: {
+          verifiedFiles: [{ path: "output/generated", outcome: "verified" }],
+        },
+      });
+      expect(existsSync(ran)).toBe(true);
+    }
+  }, 60_000);
+
+  test.skipIf(process.platform !== "linux")(
+    "a verifier runs from a private copy, not the authorized pathname",
+    () => {
+      const f = setup(undefined, true);
+      const executedAt = join(f.root, "verifier-path");
+      writeFakeProgram(
+        f.verifier,
+        `#!/bin/sh\nprintf '%s' "$0" > ${JSON.stringify(executedAt)}\nexit 0\n`,
+      );
+      mkdirSync(join(f.tree, "output"));
+      writeFileSync(join(f.tree, "output/generated"), "generated");
+      idle(f);
+      expect(line(gc(f, []))).toMatchObject({
+        outcome: "finding",
+        details: {
+          verifiedFiles: [{ path: "output/generated", outcome: "verified" }],
+        },
+      });
+      const executed = readFileSync(executedAt, "utf8");
+      expect(executed).toContain("jig-gc-verify-");
+      expect(executed).not.toBe(f.verifier);
+    },
+    60_000,
+  );
+
+  test("a trusted root that holds the declared worktree roots never authorizes a verifier there", () => {
+    const f = setup(undefined, true);
+    const trees = join(f.root, "worktrees");
+    const elsewhere = join(trees, "other", "verify-output");
+    const ran = join(f.root, "worktree-verifier-ran");
+    mkdirSync(dirname(elsewhere), { recursive: true });
+    recordingVerifier(elsewhere, ran);
+    // The fetched base declaration names the same verifier, so the pair is
+    // confirmed; only the trusted root decides whether it may run.
+    declareVerifier(f, elsewhere, {
+      roots: [trees],
+      worktreeRoots: [trees],
+      message: "declare the verifier under a worktree root",
+    });
+    expectVerifiedFile(f, "unavailable");
+    expect(existsSync(ran)).toBe(false);
+  }, 60_000);
+
+  test("a trusted root that holds a linked checkout outside every declared or derived root never authorizes a verifier there", () => {
+    const f = setup(undefined, true);
+    const outside = join(f.root, "linked-outside");
+    const elsewhere = join(outside, "verify-output");
+    const ran = join(f.root, "outside-verifier-ran");
+    f.command(["git", "worktree", "add", "-b", "outside", outside]);
+    recordingVerifier(elsewhere, ran);
+    // The fetched base declaration names the same verifier, so the pair is
+    // confirmed; the linked checkout lies outside every declared or derived
+    // root, so only the inventory can name it for exclusion.
+    declareVerifier(f, elsewhere, {
+      roots: [f.root],
+      message: "declare the verifier in a linked checkout outside the roots",
+    });
+    expectVerifiedFile(f, "unavailable");
+    expect(existsSync(ran)).toBe(false);
+  }, 60_000);
+
+  test("a trusted root that holds another repository's checkout never authorizes a verifier there", () => {
+    const f = setup(undefined, true);
+    const other = join(f.root, "other-checkout");
+    const elsewhere = join(other, "verify-output");
+    const ran = join(f.root, "other-checkout-verifier-ran");
+    mkdirSync(other);
+    f.command(["git", "init", "--initial-branch=main", other], other);
+    recordingVerifier(elsewhere, ran);
+    // The fetched base declaration names the same verifier, so the pair is
+    // confirmed; the checkout belongs to no installed repository, so only
+    // the executable's own ancestry can tell it is checkout content.
+    declareVerifier(f, elsewhere, {
+      roots: [f.root],
+      message: "declare a verifier in another repository's checkout",
+    });
+    expectVerifiedFile(f, "unavailable");
+    expect(existsSync(ran)).toBe(false);
+  }, 60_000);
+
+  test.skipIf(process.platform !== "linux")(
+    "report keeps a rejected file, verifier error, or non-regular replacement",
+    () => {
+      const f = setup(undefined, true);
+      mkdirSync(join(f.tree, "output"));
+      const candidate = join(f.tree, "output/generated");
+      writeFileSync(candidate, "locally authored");
+      const kept = (outcome: string) => {
+        idle(f);
+        expect(line(gc(f, []))).toMatchObject({
+          outcome: "finding",
+          details: { verifiedFiles: [{ path: "output/generated", outcome }] },
+        });
+      };
+      writeFakeProgram(f.verifier, "#!/bin/sh\nexit 1\n");
+      kept("rejected");
+      writeFakeProgram(f.verifier, "#!/bin/sh\nexit 2\n");
+      kept("verifier-error");
+      rmSync(candidate);
+      mkdirSync(candidate);
+      kept("not-a-regular-file");
+      rmSync(candidate, { recursive: true });
+      symlinkSync(join(f.tree, "change.txt"), candidate);
+      kept("not-a-regular-file");
+    },
+    60_000,
+  );
+
+  test.skipIf(process.platform !== "linux")(
+    "report keeps an ignored file when its verifier exceeds the deadline",
+    () => {
+      const f = setup(undefined, true);
+      mkdirSync(join(f.tree, "output"));
+      writeFileSync(join(f.tree, "output/generated"), "generated");
+      writeFakeProgram(
+        f.verifier,
+        `#!${process.execPath}\nsetInterval(() => {}, 1_000);\n`,
+      );
+      idle(f);
+      expect(line(gc(f, []))).toMatchObject({
+        outcome: "finding",
+        details: {
+          verifiedFiles: [{ path: "output/generated", outcome: "timed-out" }],
+        },
+      });
+    },
+    60_000,
+  );
+
+  test.skipIf(process.platform !== "linux")(
+    "report keeps a file that changes while its earlier bytes are being verified",
+    () => {
+      const f = setup(undefined, true);
+      mkdirSync(join(f.tree, "output"));
+      const candidate = join(f.tree, "output/generated");
+      writeFileSync(candidate, "generated");
+      writeFakeProgram(
+        f.verifier,
+        `#!${process.execPath}
+const content = await Bun.file(process.argv.at(-1)).text();
+await Bun.write(${JSON.stringify(candidate)}, "new local data");
+process.exit(content === "generated" ? 0 : 1);
+`,
+      );
+      idle(f);
+      expect(line(gc(f, []))).toMatchObject({
+        outcome: "finding",
+        details: {
+          verifiedFiles: [{ path: "output/generated", outcome: "changed" }],
+        },
+      });
+      expect(readFileSync(candidate, "utf8")).toBe("new local data");
+    },
+    60_000,
+  );
 
   test("an undeclared ignored note beside a declared output keeps the worktree", () => {
     const f = setup(["dist"]);
@@ -390,6 +538,65 @@ describe.skipIf(
     expect(f.command(["git", "-C", f.tree, "log", "-1", "--format=%s"])).toBe(
       "late",
     );
+  }, 60_000);
+
+  test("a covered file absent at every check keeps the worktree, since it can appear before the removal", () => {
+    const f = setup(["output"], true);
+    writeFakeProgram(f.verifier, "#!/bin/sh\nexit 0\n");
+    mkdirSync(join(f.tree, "output"));
+    idle(f);
+    const kept = line(gc(f, ["--collect"]));
+    expect(kept.outcome).toBe("finding");
+    expect(kept.reason).toContain("the declaration covers output/generated");
+    expect(kept.reason).toContain("cannot exclude writers");
+    expect(existsSync(f.tree)).toBe(true);
+  }, 60_000);
+
+  test("a trusted root that holds the primary checkout never authorizes a verifier there", () => {
+    const f = setup(undefined, true);
+    const elsewhere = join(f.repo, "output", "verify-output");
+    const ran = join(f.root, "checkout-verifier-ran");
+    mkdirSync(dirname(elsewhere), { recursive: true });
+    recordingVerifier(elsewhere, ran);
+    // The fetched base declaration names the same verifier, so the pair is
+    // confirmed; only the trusted root decides whether it may run.
+    declareVerifier(f, elsewhere, {
+      roots: [f.repo],
+      message: "declare a verifier in the primary checkout",
+    });
+    expectVerifiedFile(f, "unavailable");
+    expect(existsSync(ran)).toBe(false);
+  }, 60_000);
+
+  test("a report never runs a verifier chosen only by the checkout", () => {
+    const f = setup(["output"], true);
+    const unconfirmed = join(f.root, "unconfirmed-verifier");
+    const ran = join(f.root, "unconfirmed-ran");
+    writeFakeProgram(unconfirmed, `#!/bin/sh\ntouch "${ran}"\n`);
+    writeFileSync(
+      join(f.repo, ".config/jig.yaml"),
+      dump({
+        gc: {
+          kinds: ["worktrees"],
+          regenerable_paths: ["output"],
+          verified_files: { "output/generated": unconfirmed },
+        },
+      }),
+    );
+    mkdirSync(join(f.tree, "output"));
+    writeFileSync(join(f.tree, "output/generated"), "local data");
+    idle(f);
+    const report = gc(f, []);
+    expectSpawnExit(report, 0);
+    const receipt = JSON.parse(report.stdout.toString()) as Receipt;
+    expect(receipt.resources).toContainEqual(
+      expect.objectContaining({
+        resource: f.tree,
+        outcome: "finding",
+        reason: expect.stringContaining("output/generated"),
+      }),
+    );
+    expect(existsSync(ran)).toBe(false);
   }, 60_000);
 
   test("a detached one that gains a commit during the final tracked-state scan is kept, the commit with it", () => {

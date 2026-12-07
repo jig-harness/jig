@@ -3,8 +3,9 @@
  * answers as a real hub does (`signedHub`), and the copy a hub would hold of
  * a world's fake forge (`heldCopy`), built from the same files the world's
  * `gh` answers from (fixtures.ts): its open and merged pull requests as the
- * listing gives them, each one's comments as their listing gives them, its
- * unresolved review threads (`threads-<pr>`). The copy holds each as
+ * listing gives them (the merges with the closed-work retention's start
+ * their listing covers), each one's comments as their listing gives them,
+ * its unresolved review threads (`threads-<pr>`). The copy holds each as
  * GitHub's REST resources give it (`plugin/hub/core/world-facts.ts`), so a
  * tick through the hub takes apart the same facts as a direct one.
  */
@@ -12,14 +13,18 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { currentMs } from "../../shared/time.ts";
+import { packHostRead } from "../../hub/core/host-read-size.ts";
+import { CLOSED_WORK_MS } from "../../shared/closed-work.ts";
+import { currentMs, parseMs } from "../../shared/time.ts";
 import {
   KEY_HEADER,
   NONCE_HEADER,
   SIGNATURE_HEADER,
   signedBody,
 } from "../../hub/core/host-wire.ts";
+import { writeHubCredentials } from "../../hub/host/credentials.ts";
 import { SLUG, type World } from "./fixtures.ts";
+import { dispatchState } from "./launch-fixtures.ts";
 
 /**
  * Commit `yaml` as the checkout's `.config/jig.yaml` and push it to the
@@ -54,6 +59,32 @@ export function publishConfig(w: World, yaml: string): void {
   );
   git("push", "-q", "origin", "HEAD:main");
   git("config", "remote.origin.gh-resolved", SLUG);
+}
+
+/**
+ * Hold the fixture host's hub credentials for the hub at `url`, where the
+ * tick's dispatch state reads them, written as a host writes them
+ * (`writeHubCredentials`). The machine file that names the hub is each
+ * test's own: its accounts, stages and repositories are what the test
+ * enrolls.
+ */
+export function holdHubCredentials(
+  w: World,
+  url: string,
+  fingerprint: string,
+): void {
+  const held = writeHubCredentials(
+    {
+      host: "fictional-test-host",
+      credential: "h".repeat(43),
+      watchCredential: "w".repeat(43),
+      expiresAt: currentMs() + 60_000,
+      url,
+      fingerprint,
+    },
+    join(dispatchState(w), "hub", "credentials.json"),
+  );
+  if (!held.ok) throw new Error(held.failure.reason);
 }
 
 /** One target of the copy as `read` answers it. */
@@ -264,7 +295,21 @@ export function heldCopy(w: World, at = currentMs()): Copy {
       ),
       openIssues: held([], at),
       recentMerges: held(
-        merged.map((p) => p.number).sort((a, b) => a - b),
+        merged
+          .filter((p) => parseMs(p.mergedAt ?? "") >= at - CLOSED_WORK_MS)
+          .map((p) => p.number)
+          .sort((a, b) => a - b),
+        at,
+      ),
+      // The listing covers every merge since the closed-work retention's
+      // start, which the hub's trimming would have removed before it.
+      mergesSince: held(at - CLOSED_WORK_MS, at),
+      recentMergeTimes: held(
+        Object.fromEntries(
+          merged
+            .filter((p) => parseMs(p.mergedAt ?? "") >= at - CLOSED_WORK_MS)
+            .map((p) => [String(p.number), parseMs(p.mergedAt ?? "")]),
+        ),
         at,
       ),
     },
@@ -285,8 +330,23 @@ export function heldCopy(w: World, at = currentMs()): Copy {
 type ReadTarget = { kind: string; repository: string; pull?: number };
 type Copies = Array<CopyTarget | null> | null;
 
+/** A `failures` entry of a read's answer: the target's index, its code and why its copy is stale. */
+export interface HubReadFailure {
+  index: number;
+  code: string;
+  cause?: string;
+}
+
+/** An answer whose copies come with `failures` entries, as a hub's refresh that did not finish gives them. */
+export interface FailingCopies {
+  targets: Array<CopyTarget | null>;
+  failures: HubReadFailure[];
+}
+
 /** How a fake hub answers a read. Null for the whole call simulates a refusal. */
-export type ReadAnswer = (targets: ReadTarget[]) => Copies | Promise<Copies>;
+export type ReadAnswer = (
+  targets: ReadTarget[],
+) => Copies | FailingCopies | Promise<Copies | FailingCopies>;
 
 /** A `read` answered from `copy`. */
 export const fromCopy =
@@ -302,16 +362,23 @@ export const fromCopy =
  * A hub that signs its answers: `hello` serves reads for the fixture's
  * repository, `read` answers as `answer` says (a failed call as a hub
  * stopping would), `report` acknowledges. `requests` lists the paths it was
- * called on, `reads` the targets of each `read`.
+ * called on, `reads` the targets of each `read` and `bounds` its
+ * `notOlderThan`.
  */
-export function signedHub(answer: ReadAnswer, repositories = [SLUG]) {
+export function signedHub(
+  answer: ReadAnswer,
+  repositories = [SLUG],
+  report?: (page: unknown) => { status: number; body: unknown },
+) {
   const identity = generateKeyPairSync("ed25519");
   const key = identity.publicKey.export({ type: "spki", format: "der" });
   const fingerprint = createHash("sha256").update(key).digest("hex");
   const requests: string[] = [];
   const reads: ReadTarget[][] = [];
-  const signed = (request: Request, status: number, value: unknown) => {
-    const body = JSON.stringify(value);
+  const bounds: number[] = [];
+  const copyOnly: boolean[] = [];
+  const answerBytes: number[] = [];
+  const signed = (request: Request, status: number, body: string) => {
     const nonce = request.headers.get(NONCE_HEADER) ?? "";
     return new Response(body, {
       status,
@@ -332,32 +399,73 @@ export function signedHub(answer: ReadAnswer, repositories = [SLUG]) {
       const path = new URL(request.url).pathname;
       requests.push(path);
       if (path === "/v1/hello")
-        return signed(request, 200, {
-          repositories,
-          capabilities: ["report-v1", "read-v1"],
-          knownIncarnation: false,
-          acknowledgement: 0,
-        });
+        return signed(
+          request,
+          200,
+          JSON.stringify({
+            repositories,
+            capabilities: ["report-v1", "read-v1"],
+            knownIncarnation: false,
+            acknowledgement: 0,
+          }),
+        );
       if (path === "/v1/read") {
         const body = (await request.json()) as {
           targets: ReadTarget[];
+          notOlderThan: number;
+          copyOnly?: boolean;
         };
         reads.push(body.targets);
-        const targets = await answer(body.targets);
-        return targets === null
-          ? signed(request, 503, {
-              error: { code: "unavailable", reason: "the hub is stopping" },
-            })
-          : signed(request, 200, { targets });
+        bounds.push(body.notOlderThan);
+        copyOnly.push(body.copyOnly === true);
+        const answered = await answer(body.targets);
+        const targets = Array.isArray(answered) ? answered : answered?.targets;
+        const failures =
+          answered !== null && !Array.isArray(answered)
+            ? { failures: answered.failures }
+            : {};
+        const wire = packHostRead(targets ?? [], failures);
+        answerBytes.push(Buffer.byteLength(wire));
+        return answered === null
+          ? signed(
+              request,
+              503,
+              JSON.stringify({
+                error: { code: "unavailable", reason: "the hub is stopping" },
+              }),
+            )
+          : signed(request, 200, wire);
       }
       // A report is acknowledged up to its last record.
       const page = (await request.json()) as {
         records?: { revision: number }[];
       };
-      return signed(request, 200, {
-        acknowledgement: page.records?.at(-1)?.revision ?? 0,
-      });
+      if (report !== undefined) {
+        const reply = report(page);
+        return signed(
+          request,
+          reply.status,
+          typeof reply.body === "string"
+            ? reply.body
+            : JSON.stringify(reply.body),
+        );
+      }
+      return signed(
+        request,
+        200,
+        JSON.stringify({
+          acknowledgement: page.records?.at(-1)?.revision ?? 0,
+        }),
+      );
     },
   });
-  return { server, fingerprint, requests, reads };
+  return {
+    server,
+    fingerprint,
+    requests,
+    reads,
+    bounds,
+    copyOnly,
+    answerBytes,
+  };
 }

@@ -5,7 +5,11 @@ import { normalizeAnswerText } from "./answer-normalize.ts";
 import { redact } from "../redact.ts";
 import { ANSWER_TEXT_MAX } from "./answer-limits.ts";
 import { answerTextFault } from "./answer-text.ts";
-import { DECISION_LIMITS, PARKED_DECISION_SCHEMA } from "./decision-values.ts";
+import {
+  DECISION_LIMITS,
+  OPTION_NEXT_STEPS,
+  PARKED_DECISION_SCHEMA,
+} from "./decision-values.ts";
 import {
   fieldLists,
   PARKED_CALL_FIELDS,
@@ -137,6 +141,11 @@ function checkOption(
   if ("keep" in option) c.texts(option.keep, `${p}.keep`, 0);
   for (const key of ["tag", "rightWhen", "obligation"])
     c.optionalText(option, key, p);
+  if (
+    "next" in option &&
+    !(OPTION_NEXT_STEPS as readonly unknown[]).includes(option.next)
+  )
+    c.fail(`${p}.next`, `must be one of ${OPTION_NEXT_STEPS.join(", ")}`);
   if ("reversible" in option && typeof option.reversible !== "boolean")
     c.fail(`${p}.reversible`, "must be a boolean");
 }

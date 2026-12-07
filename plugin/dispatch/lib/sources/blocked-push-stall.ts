@@ -1,10 +1,11 @@
 /**
- * A stall whose passes all failed to push, read from its ledger: the
+ * A stall whose passes all failed or waited before pushing, read from its ledger: the
  * drive's last `stop` event records the `finish-round.ts` state every
  * stalled pass ended on (`finish`), and when that is `PUSH_FAILED` the stop
  * is a person's, never a mechanical re-drive. What refused the push (a
  * pre-push gate the base branch breaks, the remote) refuses a re-drive's
  * push too, so a re-drive would only spend another stall's passes on it.
+ * A CI-hold deadlock also needs intervention to get the repair pushed.
  */
 import type { Ledger } from "../../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import {
@@ -12,6 +13,11 @@ import {
   withoutMentions,
 } from "../../../skills/drive-pr/scripts/lib/state/events.ts";
 import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
+import {
+  CI_HOLD_DEADLOCK,
+  CI_HOLD_DEADLOCK_REASON,
+  CI_HOLD_DEADLOCK_NEXT,
+} from "../../../skills/drive-pr/scripts/lib/state/round-finish.ts";
 import type { LedgerClass } from "../types.ts";
 import { conflictNote } from "./ledger-probe.ts";
 
@@ -28,14 +34,15 @@ const PUSH_HEAD_QUOTED = 100;
  * were counted on, since a push to it is what a person's fix looks like: the
  * stall is then re-driven once for that head like any other.
  */
-export function pushFailedStallClass(
+export function blockedPushStallClass(
   ledger: Ledger,
   exit: number,
   forge: { head: string | null; mergeable: unknown },
 ): { class: LedgerClass; why: string } | null {
   if (exit !== DRIVE_EXIT.STALLED) return null;
   const finish = stopFinish(ledger.events, exit);
-  if (finish?.state !== "PUSH_FAILED") return null;
+  if (finish?.state !== "PUSH_FAILED" && finish?.state !== CI_HOLD_DEADLOCK)
+    return null;
   const stalledOn = ledger.lastCountedHead;
   if (
     forge.head !== null &&
@@ -44,6 +51,11 @@ export function pushFailedStallClass(
     forge.head !== stalledOn
   )
     return null;
+  if (finish.state === CI_HOLD_DEADLOCK)
+    return {
+      class: "needs-person",
+      why: `stopped ${exit} (${CI_HOLD_DEADLOCK_REASON}). ${CI_HOLD_DEADLOCK_NEXT}${conflictNote(forge.mergeable)}`,
+    };
   const reason = withoutMentions(finish.reason.replace(/\s+/g, " ").trim());
   const quoted =
     reason.length > PUSH_REASON_QUOTED

@@ -99,6 +99,7 @@ import {
 import type { Ownership } from "./converged-ci.ts";
 import { stopOnLimit } from "./forge-limit-wait.ts";
 import { stopFinalCi } from "./failure-stop.ts";
+import { refuseDamaged, refuseUnwitnessedClone } from "./ledger-admission.ts";
 import { afterHandoff, writeStoppedHandoff } from "./ledger-handoff.ts";
 
 export { afterHandoff };
@@ -210,6 +211,7 @@ export async function ledgerTakeover(
       `drive.ts --take-over: PR #${pr}'s drive ledger: ${snapshot}; refusing to take over blind.`,
     );
   const ledger = readLedger(pr, snapshot);
+  refuseUnwitnessedClone(pr, ledger, id.clone);
   if (ledger === null || ledger.driver.state !== "running")
     return { kind: "none" };
   if (!otherCloneDriving(ledger, id))
@@ -344,6 +346,7 @@ export async function armLedger(
     );
   const ledger = readLedger(pr, snapshot);
   refuseDamaged(pr, ledger, snapshot);
+  refuseUnwitnessedClone(pr, ledger, id.clone);
   const refusal = refuseBesideAnotherClone(
     pr,
     ledger,
@@ -429,31 +432,6 @@ function continuation(
     `ledger: another clone's claim (comment ${rival.id}, ${rival.claim.actor}) is past this clone's recorded position ${position}; arbitrating the drive by a claim.`,
   );
   return null;
-}
-
-/**
- * A ledger that cannot be read is not an absent one: it may name a running
- * driver, and a start without it would drive beside that driver with none of
- * the recorded round or parked state. A readable ledger posted after the
- * damaged one does not settle that: a lost creation race leaves exactly that
- * duplicate, and its state may differ from what the damaged one recorded.
- */
-function refuseDamaged(
-  pr: string,
-  ledger: Ledger | null,
-  snapshot: LedgerSnapshot,
-): void {
-  const readableId = snapshot.canonical?.comment.id ?? Number.POSITIVE_INFINITY;
-  if (!snapshot.malformed.some((c) => c.id < readableId)) return;
-  const what =
-    ledger === null
-      ? "holds no ledger this drive can read"
-      : "holds a ledger this drive cannot read ahead of the one it can";
-  fail(
-    1,
-    `drive.ts: PR #${pr}'s drive ledger ${what}; not starting the drive, since whether another clone drives it is unknown.`,
-    "Delete the damaged ledger comment and re-arm, or set DRIVE_PR_LEDGER=off to drive without the ledger.",
-  );
 }
 
 /** Report what is ignored, and refuse a version this code does not read. */
@@ -876,10 +854,23 @@ export function ledgerSettlement(
       return code;
     }
     settled = true;
-    if (driver !== null && held.length === 0) {
+    if (
+      driver !== null &&
+      held.length === 0 &&
+      !driverRuntime.retainedPassStop
+    ) {
       console.error(
         `ledger: PR #${pr}'s ledger is left naming this driver running: its locks are retained, so its pass may still act.`,
       );
+      return code;
+    }
+    if (driverRuntime.retainedPassStop) {
+      // Keep the liveness fault as the stop even if projecting it meets a forge limit.
+      const { written } = await writeStop(code, 2);
+      if (!written)
+        console.error(
+          `ledger: PR #${pr}'s scan stop could not be published. Re-arm with drive.ts from the original clone once its process check clears.`,
+        );
       return code;
     }
     if (code !== DRIVE_EXIT.CONVERGED || driver === null) {
@@ -930,7 +921,8 @@ export function ledgerSettlement(
     limit: ForgeLimit,
   ): Promise<StopWrite> => {
     const priorReset = parseMs(driverRuntime.stopLimitedUntil ?? "");
-    if (priorReset >= limit.until) return { written: false, limit };
+    if (driverRuntime.retainedPassStop || priorReset >= limit.until)
+      return { written: false, limit };
     const limited = stopOnLimit(
       pr,
       limit,

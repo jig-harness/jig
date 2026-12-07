@@ -254,7 +254,9 @@ rotation.
    it fires, which item carries it (`scope`) and when it applies
    (`apply_when`). Declare any other single-select family (a size, a
    repository) as a group and any prefixed family as a category, with the
-   umbrella each facet `requires`. Add the [label-taxonomy lint](../../plugin/skills/file-issue/scripts/check-label-taxonomy.ts)
+   umbrella each facet `requires`. When several label choices qualify, use
+   `requires_one_of` on a category or flag to require at least one of them
+   alongside every label in `requires`. Add the [label-taxonomy lint](../../plugin/skills/file-issue/scripts/check-label-taxonomy.ts)
    as a CI gate so the taxonomy can't drift into folksonomy, check every
    copy of its key sets elsewhere against it, and have every filing path run
    the [label validator](../../plugin/skills/file-issue/scripts/validate-labels.ts) before it writes an issue.
@@ -341,7 +343,7 @@ practice:
 | [`templates/ISSUE-TEMPLATES.md`](templates/ISSUE-TEMPLATES.md) | Tool-independent epic and sub-issue skeletons carrying the taxonomy, priority and category, and a tactical plan |
 | [`templates/phase-formula.yaml`](templates/phase-formula.yaml) | The formula schema: a work class's phases, with the required ones marked |
 | [`templates/MEMORY-TIERS.md`](templates/MEMORY-TIERS.md) | The what / how / in-session tiers and the private → promoted → git-tracked flow |
-| [label-taxonomy lint](../../plugin/skills/file-issue/scripts/check-label-taxonomy.ts) | The taxonomy's invariants as a gate: closed lists, no flag that fires nothing, every flag scoped and conditioned, and every group, category and `requires` well formed; with its self-test in the skill |
+| [label-taxonomy lint](../../plugin/skills/file-issue/scripts/check-label-taxonomy.ts) | The taxonomy's invariants as a gate: closed lists, no flag that fires nothing, every flag scoped and conditioned, and every group, category and prerequisite well formed; with its self-test in the skill |
 | [label validator](../../plugin/skills/file-issue/scripts/validate-labels.ts) | One issue's labels against the taxonomy: one type, one label per group, every facet beside its umbrella, nothing undefined |
 | [`reference/required-phases/`](reference/required-phases/) | The close-time gate: an item may not reach a done state with a required phase unrecorded |
 | [`mappings.md`](mappings.md) | Issue trackers, persistent-memory homes, CI providers |

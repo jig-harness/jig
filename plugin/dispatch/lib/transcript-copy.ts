@@ -39,14 +39,18 @@ import { join } from "node:path";
 import { claudeCode } from "../../shared/agent-harness/claude-code.ts";
 import { harnessOrDefault } from "../../shared/agent-harness/index.ts";
 import { isMapping } from "../../shared/config-layers.ts";
-import { isCredentialKey, maskCredentials } from "../../shared/credentials.ts";
+import {
+  isCredentialKey,
+  maskCredentials,
+  redactExact,
+} from "../../shared/credentials.ts";
 import {
   heldCredential,
   holdsCredentialOf,
   OMITTED_LINE_TEXT,
 } from "./provider-held.ts";
 import { swallow } from "../../shared/errors.ts";
-import { redactStrings } from "../../shared/redact.ts";
+import { redact, redactStrings } from "../../shared/redact.ts";
 import { LAUNCH_RECORD_ID } from "../../shared/records/launch-claims.ts";
 import { currentIso, parseMs } from "../../shared/time.ts";
 import {
@@ -328,6 +332,29 @@ function stringLeaksDecoded(
   return false;
 }
 
+/** Mask a diagnostic field before bounding it. Drop fields with residual encoded secrets. */
+export function redactDiagnosticText(
+  text: string | null,
+  secrets: readonly string[],
+  limit: number,
+): string | null {
+  if (text === null) return null;
+  const exact = replaceSecrets(
+    redactExact(text, "<redacted>", secrets),
+    secrets,
+  );
+  const masked = redact(maskCredentials(exact, "<redacted>"));
+  if (
+    stringLeaksDecoded(masked, secrets, 0) ||
+    walkLayers(
+      masked,
+      (layer) => maskCredentials(layer, "<redacted>") !== layer,
+    )
+  )
+    return "<redacted>";
+  return masked.slice(0, limit);
+}
+
 /** Whether a decoded object property names a credential whose value is still live. */
 function isLiveCredentialField(
   key: string,
@@ -484,7 +511,7 @@ function boundedEnd(lines: string[]): { text: string; dropped: boolean } {
 }
 
 /** Write `body` to `path` through a temporary file, readable only by its owner. */
-function writePrivate(path: string, body: string): void {
+export function writePrivate(path: string, body: string): void {
   const temporary = `${path}.${process.pid}.tmp`;
   writeFileSync(temporary, body, { mode: 0o600 });
   renameSync(temporary, path);
@@ -623,8 +650,9 @@ function forgetCopy(root: string, id: string): void {
     "UPDATE launches SET exit = json_remove(exit, '$.context') WHERE id = ? AND json_valid(exit) AND json_type(exit, '$.context') IS NOT NULL",
   ).run(id);
   const row = storedEndedRow(db, id);
-  if (row === null || !("transcript" in row)) return;
+  if (row === null || !("transcript" in row || "diagnostic" in row)) return;
   delete row.transcript;
+  delete row.diagnostic;
   db.query(
     "UPDATE log SET seq = (SELECT MAX(seq) + 1 FROM log), row = ? WHERE key = ?",
   ).run(JSON.stringify(row), `ended ${id}`);
@@ -669,8 +697,8 @@ export function pruneTranscriptCopies(
       const id = entry.name;
       if (!entry.isDirectory() || !LAUNCH_RECORD_ID.test(id)) return true;
       if (!copyDue(root, id, nowMs, days, applied)) return true;
-      rmSync(runDir(root, id), { recursive: true, force: true });
       forgetCopy(root, id);
+      rmSync(runDir(root, id), { recursive: true, force: true });
       removed.push(id);
       return removed.length < PRUNE_ENTRIES;
     });

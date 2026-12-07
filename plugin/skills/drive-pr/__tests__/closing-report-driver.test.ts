@@ -151,6 +151,63 @@ describe("the driver's closing report", () => {
     expect(plain.concluded).not.toContain("usage-limit scan");
   });
 
+  test("preserves a person-owned next step, for a probe failure and a Ready transition failure", () => {
+    for (const probe of [
+      { state: "INDETERMINATE", reason: "the probe's helper failed" },
+      {
+        state: "READY_FAILURE_CI_HOLD",
+        reason: "the CI hold could not be released",
+      },
+    ]) {
+      driverRuntime.stopProbe = {
+        code: DRIVE_EXIT.INDETERMINATE,
+        failure: "tool",
+        ...probe,
+      };
+      try {
+        const report = composeDriverReport({
+          pr: "42",
+          code: DRIVE_EXIT.INDETERMINATE,
+          state: null,
+          round: null,
+        });
+        expect(report.cause).toBe("tool-failed");
+        expect(report.suggested_next?.owner).toBe("person");
+        expect(report.suggested_next?.step).not.toContain("re-drives");
+        expect(report.retry_safe).toBeUndefined();
+      } finally {
+        driverRuntime.stopProbe = null;
+      }
+    }
+  });
+
+  test("advertises the line re-drive only for a retry-safe tool failure", () => {
+    driverRuntime.stopProbe = {
+      code: DRIVE_EXIT.INDETERMINATE,
+      state: "FINAL_CI_FAILURE",
+      reason: "read CI retry policy: the setting could not be read",
+      failure: "tool",
+      retrySafe: true,
+    };
+    try {
+      const report = composeDriverReport({
+        pr: "42",
+        code: DRIVE_EXIT.INDETERMINATE,
+        state: null,
+        round: null,
+      });
+      expect(checkClosingReport(report)).toEqual([]);
+      expect(report.cause).toBe("tool-failed");
+      expect(report.retry_safe).toBe(true);
+      expect(report.suggested_next).toEqual({
+        step: "The line re-drives this retry-safe tool failure once for the current head.",
+        owner: "line",
+      });
+    } finally {
+      driverRuntime.stopProbe = null;
+    }
+  });
+
   test("takes the cause and the next step from the registry's entry for the exit", () => {
     const report = composeDriverReport({
       pr: "42",
