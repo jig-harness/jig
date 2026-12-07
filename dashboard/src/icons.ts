@@ -35,6 +35,7 @@ import {
   Copy,
   CopyX,
   Cpu,
+  FileCog,
   Flag,
   FolderOpen,
   Gauge,
@@ -272,6 +273,7 @@ export const CAUSE_ICONS = {
   "account-startup": is(TriangleAlert, "repeated startup failures"),
   "account-credit": is(Coins, "credit spent"),
   "state-storage": is(HardDrive, "Jig state storage"),
+  "dispatch-local-settings": is(FileCog, "host-local dispatch settings"),
   "no-allowed-provider": is(ShieldBan, "no allowed provider account"),
 } satisfies Record<NeedCause, IconWord>;
 

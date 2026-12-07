@@ -24,6 +24,7 @@
  *
  * Best effort: nothing here keeps the exit from being recorded.
  */
+import { listedProviderModel } from "./provider-account.ts";
 import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import { swallow } from "../../shared/errors.ts";
 import { settlePass } from "../../shared/outbound/provider-budget.ts";
@@ -110,12 +111,7 @@ function pricedUsage(
   provider: ProviderAccount | undefined,
 ): PassUsage | null {
   if (usage === null || usage.model !== null || resolved == null) return usage;
-  const base = resolved.split("#")[0] ?? resolved;
-  const prefix = `${provider?.provider ?? ""}/`;
-  const bare = base.startsWith(prefix) ? base.slice(prefix.length) : base;
-  const listed = [resolved, base, bare].find((name) =>
-    provider?.models?.some((entry) => entry.id === name),
-  );
+  const listed = provider && listedProviderModel(provider, resolved);
   return { ...usage, model: listed ?? resolved };
 }
 

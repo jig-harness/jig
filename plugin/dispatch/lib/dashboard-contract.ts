@@ -136,7 +136,8 @@ export type NeedCause =
   | "low-quota"
   | "calls-failing"
   | "probe-floor"
-  | "state-storage";
+  | "state-storage"
+  | "dispatch-local-settings";
 
 /** One thing the line waits on a person for. */
 export interface LineNeed {
@@ -598,6 +599,8 @@ export interface LineLoad {
 export interface LineSnapshot {
   /** Sources of live machine settings used by this tick. */
   localSources?: Record<string, string>;
+  /** Effective values of the settings listed in localSources. */
+  localValues?: Record<string, unknown>;
   /** Where the priorities enforcement setting came from, when the local file supplied it. */
   prioritiesEnforceReason?: string;
   version: 1;

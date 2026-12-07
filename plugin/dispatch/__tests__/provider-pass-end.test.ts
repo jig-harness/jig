@@ -12,8 +12,9 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { closeDatabase } from "../../shared/records/db.ts";
 import { ok } from "../../shared/outcome.ts";
@@ -32,7 +33,11 @@ import { accountStartupNeeds } from "../lib/account-startup.ts";
 import { admitRearm, type LaunchKind, slotTable } from "../lib/accounts.ts";
 import { writeRecord, type LaunchRecord } from "../lib/launches.ts";
 import { providerDriveAccountAvailable } from "../lib/drive-wall.ts";
-import type { MachineAccount, MachineConfig } from "../lib/machine-config.ts";
+import {
+  readMachineConfig,
+  type MachineAccount,
+  type MachineConfig,
+} from "../lib/machine-config.ts";
 import {
   providerIdentity,
   setProviderAdmissionHold,
@@ -575,6 +580,73 @@ describe("pricing a pass whose usage names no model", () => {
 });
 
 describe("a provider's refusal of a pass", () => {
+  const localIt = process.platform === "win32" ? it.skip : it;
+  for (const [status, kind] of [
+    [402, "too-costly"],
+    [429, "rate-limited"],
+  ] as const) {
+    localIt(
+      `keeps flat-rate settlement and ${kind} parking with an invalid local file`,
+      () => {
+        const flat = account("prepaid", "flat-rate");
+        const root = mkdtempSync(join(homedir(), ".jig-provider-end-state-"));
+        roots.push(root);
+        const file = join(root, "dispatch.yaml");
+        writeFileSync(
+          file,
+          `credential_command: [credential-client]
+wall_backoff: 3h
+accounts:
+  - name: ${flat.name}
+    kind: provider
+    harness: claude-code
+    provider: openrouter
+    base_url: https://openrouter.ai/api
+    config_dir: ${flat.configDir}
+    credential: op://Jig/${flat.name}/credential
+    billing: flat-rate
+`,
+        );
+        writeFileSync(
+          join(root, "dispatch.local.yaml"),
+          "accounts: {prepaid: {billing: pay-per-token}}",
+          { mode: 0o600 },
+        );
+        const record = launchOn(flat);
+        transcript(flat);
+        expect(
+          settleProviderEnd(
+            record,
+            {
+              code: 1,
+              refusal: { class: kind, status, resetAtMs: null, evidence: kind },
+            },
+            { readMachine: () => readMachineConfig(file), root },
+          ),
+        ).toEqual({
+          refused: true,
+          parked: true,
+        });
+        expect(launchPass(record.id)).toMatchObject({
+          source: "flat",
+          costMicros: 0,
+        });
+        const wall = accountWall(flat, currentMs(), root);
+        expect(wall).toMatchObject({ refusal: kind });
+        if (wall?.since === undefined)
+          throw new Error("expected a provider refusal wall with a start time");
+        const since = parseMs(wall.since);
+        expect(wall.resetAt).toBe(
+          isoFromMs(
+            status === 402
+              ? nextDayStartMs(since, "UTC")
+              : since + 3 * 3_600_000,
+          ),
+        );
+      },
+    );
+  }
+
   it("parks an OpenCode drive after its retained error event reports a refusal", () => {
     const metered = account("opencode-drive", "pay-per-token");
     const root = temp("provider-end-state-");
