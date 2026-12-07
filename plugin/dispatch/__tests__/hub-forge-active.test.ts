@@ -14,7 +14,7 @@ import {
   readHubPulls,
   STALE_ON_FORGE,
 } from "../lib/hub-forge.ts";
-import type { HubHeld, HubReadSlot } from "../lib/hub-tick.ts";
+import { type HubHeld, readSlots } from "../lib/hub-tick.ts";
 import type { TickReads } from "../lib/tick-reads.ts";
 import type { ForgeRequest } from "../lib/world-view.ts";
 import {
@@ -118,11 +118,23 @@ function untrusted(copy: Copy, pulls: readonly number[], at: number): void {
 /** The forge part `copy` serves at `now`, through a hub answering from it, with no forge read made. */
 async function served(copy: Copy, now: number) {
   const repo = copy.get("repo") as unknown as HubHeld;
+  // The answer is parsed as the tick parses the hub's, so `active` reaches
+  // the bound check only through it.
   const hub = {
-    read: async (targets: readonly { kind: string; pull?: number }[]) =>
-      targets.map(
-        (target) =>
-          (copy.get(`pull:${target.pull}`) ?? null) as unknown as HubReadSlot,
+    read: async (
+      targets: readonly { kind: string; pull?: number }[],
+      notOlderThan: number,
+    ) =>
+      readSlots(
+        JSON.parse(
+          JSON.stringify({
+            targets: targets.map(
+              (target) => copy.get(`pull:${target.pull}`) ?? null,
+            ),
+          }),
+        ),
+        targets.length,
+        notOlderThan,
       ),
   };
   const pulls = await readHubPulls(hub, SLUG, repo, now);

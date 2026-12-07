@@ -177,7 +177,12 @@ function targetNames(targets: readonly HubReadTarget[]): string[] {
   );
 }
 
-function readSlots(
+/**
+ * The slots of a read's answer `body` naming `count` targets: each held copy
+ * confirmed since `notOlderThan`, null for one not held or older, and the
+ * deferred and oversized markers as given; null when the body does not read.
+ */
+export function readSlots(
   body: unknown,
   count: number,
   notOlderThan: number,

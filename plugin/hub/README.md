@@ -44,8 +44,8 @@ a repository, `{kind: "pull", repository, pull}` for a pull request,
 Linear issue `id` is its universally unique identifier (UUID).
 An optional `activeNotOlderThan` sets a stricter confirmation time for
 pull requests the hub sees as active: open, with the `drive` label or a
-drive a host reported in the last 20 minutes. Each pull request's copy says
-whether it is in `active`, and a refresh of an active one always reads its
+drive a host reported in the last 20 minutes. Each pull request's copy
+carries an `active` flag, and a refresh of an active one always reads its
 review threads and review comments too. The dispatcher checks the
 timestamps against its own view of which drives may run or be armed, read
 from the drive ledger in the copy's comments; where the copy does not hold
