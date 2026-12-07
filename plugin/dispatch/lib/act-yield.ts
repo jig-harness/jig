@@ -1,0 +1,269 @@
+/**
+ * The act lock's short critical sections. A tick decides under the act lock
+ * (`tick.lock`): which launches its accounts, opens and the host's load
+ * admit, and the records and reservations that hold what it admitted. The
+ * runtime calls that can run for minutes, a workspace's open (up to
+ * `workspace_timeout`) and a launch, run outside it, so another tick acts
+ * meanwhile instead of waiting out `ACT_LOCK_WAIT_MS` and ending as held.
+ *
+ * Before the act lock is given up, what the slow call acts for is on disk:
+ * a launch's record before its `launch` call (`callLaunch`), and the slot
+ * of a launch admitted ahead of its open as a reservation
+ * (`act-reservations.ts`). A tick that holds the act lock meanwhile counts
+ * both. Once the call is over the tick takes the act lock again, removes
+ * its reservation and reads the launch records and reservations other
+ * ticks wrote meanwhile (`refreshApply`): their slots and their load are
+ * counted against this tick's own admission, and a reservation since gone
+ * gives its slot back. A reservation that cannot be written keeps the open
+ * under the act lock, as every open ran before.
+ *
+ * While its launch's call runs, the tick also lends the observe locks of
+ * the repositories still waiting for their turn (`TickLending`), so a tick
+ * for one of them reads and acts on it rather than finding it held. The
+ * tick takes each back before the act lock; a repository another tick holds
+ * then, or one another tick launched for meanwhile, is left to that tick
+ * for the rest of this one.
+ */
+import { randomUUID } from "node:crypto";
+import { Defect } from "../../shared/outcome.ts";
+import { currentMs } from "../../shared/time.ts";
+import type { Lock } from "../receipts.ts";
+import { holdingRecords, sharesSlot, slotsOf, type Slots } from "./accounts.ts";
+import {
+  liveReservations,
+  type Reservation,
+  reserveSlot,
+  unreserveSlot,
+} from "./act-reservations.ts";
+import type { LoadKind } from "./dashboard-contract.ts";
+import { holds } from "./launch-kind.ts";
+import { type LaunchRecord, readLaunches } from "./launches.ts";
+import { shiftOutstanding } from "./load.ts";
+import type { ApplyState } from "./actions/launch.ts";
+
+/** The launch admitted on an account whose record is not written yet: what a reservation holds while its workspace opens. */
+export interface Admitting {
+  account: string;
+  kind: LoadKind;
+  repo: string;
+  target: string;
+}
+
+/** What a slow call is made for: the repository, and whether it opens the admitted launch's workspace. */
+export interface YieldScope {
+  /** The repository's forge slug, whose observe locks are not lent. */
+  slug: string;
+  open: boolean;
+}
+
+/** The observe locks a tick lends while its slow call runs. */
+export interface TickLending {
+  /** Give up the locks of the repositories waiting for their turn, but `slug`'s; each one's slug and its retake. */
+  lend(slug: string): Lent[];
+  /** The rest of a repository's act is left to the tick that took it, for `why`. */
+  leave(slug: string, why: string): void;
+}
+
+/** A repository's observe locks, lent: its retake answers who holds one, or `null` once all are taken again. */
+export interface Lent {
+  slug: string;
+  retake(): string | null;
+}
+
+/** How a tick gives up and takes back its act lock. */
+export interface ActYieldDeps {
+  /** The act lock as the tick took it. */
+  held: { release(): void };
+  take: () => Lock;
+  /** The tick's run id, which its reservations carry. */
+  run: string;
+  root: string;
+  /** Until when the act lock is waited for again (epoch ms). */
+  deadlineMs: number;
+  aborted: () => boolean;
+  lending?: TickLending;
+}
+
+/** How often the act lock is looked at again while the tick waits for it. */
+const RETAKE_POLL_MS = 250;
+
+/** The act lock, given up around a slow call and taken back after it. */
+export interface ActYield {
+  outside<T>(
+    state: ApplyState,
+    scope: YieldScope,
+    slow: () => Promise<T>,
+  ): Promise<T>;
+  /** Give up the act lock the tick holds now. */
+  release(): void;
+  /** Why the act lock could not be taken back, once it could not; the tick acts on nothing after it. */
+  lost(): Defect | null;
+  /** Whether the tick lends observe locks now: only while its launches run in turns. */
+  lend(on: boolean): void;
+}
+
+/** Run `slow` outside the act lock where the tick gives it up; under it otherwise. */
+export function slowly<T>(
+  state: ApplyState,
+  scope: YieldScope,
+  slow: () => Promise<T>,
+): Promise<T> {
+  return state.actYield === undefined
+    ? slow()
+    : state.actYield.outside(state, scope, slow);
+}
+
+export function actYield(deps: ActYieldDeps): ActYield {
+  let held: { release(): void } | null = deps.held;
+  let lost: Defect | null = null;
+  let lending = false;
+  const retakeAct = async (): Promise<void> => {
+    for (;;) {
+      const lock = deps.take();
+      if (!("heldBy" in lock)) {
+        held = lock;
+        return;
+      }
+      if (currentMs() >= deps.deadlineMs || deps.aborted()) {
+        lost = new Defect(
+          `the act lock could not be taken again after a launch's runtime call: ${lock.heldBy}`,
+        );
+        return;
+      }
+      await Bun.sleep(RETAKE_POLL_MS);
+    }
+  };
+  return {
+    release: () => {
+      held?.release();
+      held = null;
+    },
+    lost: () => lost,
+    lend: (on) => {
+      lending = on;
+    },
+    async outside(state, scope, slow) {
+      if (lost !== null) throw lost;
+      // Nested, or a tick that does not hold the lock now: nothing to give up.
+      if (held === null) return slow();
+      let reservation: Reservation | null = null;
+      if (scope.open && state.admitting !== undefined) {
+        reservation = { id: randomUUID(), run: deps.run, ...state.admitting };
+        // A slot no other tick could count keeps the open under the act lock.
+        if (!reserveSlot(deps.root, reservation).ok) return slow();
+      }
+      const lent =
+        lending && deps.lending !== undefined
+          ? deps.lending.lend(scope.slug)
+          : [];
+      held.release();
+      held = null;
+      try {
+        return await slow();
+      } finally {
+        // The observe locks first, then the act lock: the order every tick takes them in.
+        const back = lent.filter((l) => {
+          const holder = l.retake();
+          if (holder === null) return true;
+          deps.lending?.leave(
+            l.slug,
+            `another tick took it while this tick's launch ran outside the act lock (${holder})`,
+          );
+          return false;
+        });
+        await retakeAct();
+        if (reservation !== null) unreserveSlot(deps.root, reservation.id);
+        if (scope.open) delete state.admitting;
+        if (lost === null) {
+          const changed = await refreshApply(state, deps.run, deps.root);
+          for (const l of back)
+            if (changed.has(l.slug))
+              deps.lending?.leave(
+                l.slug,
+                "another tick launched for it while this tick's launch ran outside the act lock",
+              );
+        }
+        // Without the act lock nothing more is decided: a throw here replaces the call's answer.
+        // biome-ignore lint/correctness/noUnsafeFinally: a lost act lock must stop the tick
+        if (lost !== null) throw lost;
+      }
+    },
+  };
+}
+
+/** The kind of launch a record's slot reserves load for. */
+function kindOf(record: LaunchRecord): LoadKind {
+  if (record.action === "steward") return "steward";
+  if (record.action === "pickup" || record.action === "followup")
+    return record.action;
+  return "drive";
+}
+
+/** Count (`1`) or give back (`-1`) another tick's reserved slot on its account. */
+function shiftReserved(
+  state: ApplyState,
+  reservation: Reservation,
+  sign: 1 | -1,
+): void {
+  const slots = state.table.find((s) => s.account.name === reservation.account);
+  if (slots !== undefined) slots.held = Math.max(0, slots.held + sign);
+  if (state.load !== undefined)
+    shiftOutstanding(state.load, reservation.kind, sign);
+}
+
+/** Count a holding record another tick wrote on the slot of its account. */
+function countRecord(state: ApplyState, record: LaunchRecord): void {
+  const slots: Slots | undefined = slotsOf(state.table, record);
+  if (
+    slots !== undefined &&
+    !sharesSlot(
+      state.table.map((s) => s.account),
+      holdingRecords(state.records),
+      record,
+    )
+  )
+    slots.held += 1;
+  if (state.load !== undefined) shiftOutstanding(state.load, kindOf(record), 1);
+}
+
+/**
+ * The launch records and reservations other ticks wrote while this one
+ * waited outside the act lock, folded into its apply state: a new holding
+ * record and a new reservation take their slot and their load, a
+ * reservation since gone gives its back. A record that does not read
+ * stops this tick's launches, since no slot can be told free. Returns the
+ * repositories (slugs) another tick launched or reserved for.
+ */
+export async function refreshApply(
+  state: ApplyState,
+  run: string,
+  root: string,
+): Promise<Set<string>> {
+  const changed = new Set<string>();
+  const read = await readLaunches(root);
+  if (read.unreadable.length > 0)
+    state.halted ??= `${read.unreadable.length} launch record(s) do not read since this tick began, so no slot can be told free`;
+  const known = new Set(state.records.map((r) => r.record.id));
+  for (const fresh of read.records) {
+    if (known.has(fresh.record.id)) continue;
+    state.records.push(fresh);
+    changed.add(fresh.record.repo);
+    if (holds(fresh.state)) countRecord(state, fresh.record);
+  }
+  state.foreign ??= new Map();
+  const foreign = state.foreign;
+  const live = liveReservations(root).filter((r) => r.run !== run);
+  const ids = new Set(live.map((r) => r.id));
+  for (const [id, reservation] of foreign)
+    if (!ids.has(id)) {
+      foreign.delete(id);
+      shiftReserved(state, reservation, -1);
+    }
+  for (const reservation of live) {
+    if (foreign.has(reservation.id)) continue;
+    foreign.set(reservation.id, reservation);
+    shiftReserved(state, reservation, 1);
+    changed.add(reservation.repo);
+  }
+  return changed;
+}

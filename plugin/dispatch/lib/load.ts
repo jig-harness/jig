@@ -601,6 +601,23 @@ export function holdsBefore(
   return `the host's load holds it: ${refused.detail}`;
 }
 
+/**
+ * Count (`sign` 1) or give back (`sign` -1) a launch another tick admitted
+ * while this one waited outside the act lock (`act-yield.ts`): its memory
+ * among the earlier launches' reservations, and its account slot.
+ */
+export function shiftOutstanding(
+  state: LoadState,
+  kind: LoadKind,
+  sign: 1 | -1,
+): void {
+  state.outstandingBytes = Math.max(
+    0,
+    state.outstandingBytes + sign * reservation(state, kind),
+  );
+  state.accounts.held = Math.max(0, state.accounts.held + sign);
+}
+
 /** The gauges with outstanding reservations at the start of the tick, and the holds it recorded. */
 export function loadReport(state: LoadState): LineLoad {
   const read = gauges({ ...state, spentBytes: 0, spentSlots: 0 }, true);

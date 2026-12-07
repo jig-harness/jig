@@ -817,6 +817,8 @@ export interface EndRunOutcome {
 export interface RepoReport {
   /** Why ordinary pickups and relaunches are held at this repository. */
   redBase?: string;
+  /** Why the rest of its act was left to another tick: one that took it, or launched for it, while this tick's launch ran outside the act lock (`act-yield.ts`). */
+  left?: string;
   /** The steward on this tick: what it did, and for a pass the judgment backlog or a person's request started or did not start, why (`trigger`). */
   steward?: {
     status: string;
