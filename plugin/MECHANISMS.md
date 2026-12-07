@@ -1040,6 +1040,12 @@ stops a model. A team that runs passes unattended should know which:
 - **The installed copy.** The scheduled jobs run whichever plugin copy the
   agent tool reports installed, with no check that it matches a released
   version (`runtime/launcher.ts`).
-- **The site's sync record.** In Jig, `website/content-sync.yaml` is written
-  by `scripts/website-sync.ts --advance` by instruction; no check stops a
-  hand edit.
+- **The site's sync record.** Jig's gates check that
+  `website/content-sync.yaml` has exactly a full commit hash and a calendar
+  date. The update script checks that the commit is on the first-parent
+  history of `origin/main` and is an ancestor of the target, and that the date
+  is between the commit date and today. A plausible hand edit passes those
+  checks. The record changes through a pull request a person merges, where
+  the new public commit is visible in the diff. A false advance can skip
+  content updates, which a later update review or a reader of the site can
+  spot. Jig accepts that risk.

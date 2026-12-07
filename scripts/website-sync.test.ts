@@ -12,6 +12,7 @@ import {
   LEAKY_GIT_ENV,
   spawnSync,
 } from "../plugin/shared/guarded-git-spawn.ts";
+import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import type { Catalog } from "./change-areas.ts";
 import {
   NotAncestor,
@@ -22,7 +23,6 @@ import {
   kindOf,
   parseLog,
   plan,
-  readRecord,
 } from "./website-sync.ts";
 
 const safeEnv = Object.fromEntries(
@@ -75,7 +75,13 @@ function scratch(name: string) {
   const root = join(temp, name);
   mkdirSync(root);
   const git = (...args: string[]) => {
-    const result = spawnSync("git", ["-C", root, ...args], { env: safeEnv });
+    const result = spawnSync("git", ["-C", root, ...args], {
+      env: {
+        ...safeEnv,
+        GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
+        GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
+      },
+    });
     if (result.status !== 0) throw new Error(result.stderr.toString());
     return result.stdout.toString().trim();
   };
@@ -267,7 +273,10 @@ test("advance records a descendant and refuses anything else", () => {
   const { root, git, commit, base } = scratch("advance");
   const next = commit("docs: more (#2)", { "README.md": "three\n" });
   expect(advance(root, "main", "2026-02-02")).toBe(next);
-  expect(readRecord(root)).toEqual({ commit: next, date: "2026-02-02" });
+  expect(plan(root, "main")).toMatchObject({
+    base: next,
+    baseDate: "2026-02-02",
+  });
   expect(readFileSync(join(root, RECORD), "utf8")).toStartWith("# ");
   expect(plan(root, "main").commits).toEqual([]);
   // Back to a commit before the record: not a descendant.
@@ -279,7 +288,7 @@ test("advance records a descendant and refuses anything else", () => {
   const side = commit("docs: elsewhere", { "README.md": "side\n" });
   expect(() => plan(root, "side")).toThrow(NotOnMain);
   expect(() => advance(root, side, "2026-02-03")).toThrow(NotOnMain);
-  expect(readRecord(root).commit).toBe(next);
+  expect(plan(root, "main").base).toBe(next);
 });
 
 test("a record naming a commit off main is refused", () => {
@@ -288,8 +297,13 @@ test("a record naming a commit off main is refused", () => {
   const side = commit("docs: elsewhere", { "README.md": "side\n" });
   git("checkout", "-q", "main");
   commit("docs: on main", { "README.md": "main\n" });
-  writeFileSync(join(root, RECORD), `commit: ${side}\n`);
-  expect(() => plan(root, "main")).toThrow(NotOnMain);
+  assertCliRefuses(
+    root,
+    "main",
+    `commit: ${side}\ndate: "2026-01-01"\n`,
+    1,
+    /commit.*first-parent/,
+  );
 });
 
 test("a record merged into main as a second parent is refused when advancing too", () => {
@@ -310,9 +324,9 @@ test("a record merged into main as a second parent is refused when advancing too
     "side",
   );
   git("update-ref", "refs/remotes/origin/main", "refs/heads/main");
-  writeFileSync(join(root, RECORD), `commit: ${side}\n`);
+  writeFileSync(join(root, RECORD), `commit: ${side}\ndate: "2026-01-01"\n`);
   expect(() => advance(root, "main", "2026-02-02")).toThrow(NotOnMain);
-  expect(readRecord(root).commit).toBe(side);
+  expect(readFileSync(join(root, RECORD), "utf8")).toContain(side);
 });
 
 test("a commit that changed the record and the site is an earlier update", () => {
@@ -353,9 +367,59 @@ test("a catalog without the site area is an error, never an empty review", () =>
 test("a missing or malformed record is an error, never an empty plan", () => {
   const { root } = scratch("malformed");
   writeFileSync(join(root, RECORD), 'date: "2026-01-01"\n');
-  expect(() => plan(root, "main")).toThrow("no `commit`");
-  writeFileSync(join(root, RECORD), "commit: abc123\n");
-  expect(() => plan(root, "main")).toThrow("not a full commit hash");
+  expect(() => plan(root, "main")).toThrow("commit is required");
+  assertCliRefuses(root, "main", "commit: abc123\n", 2, /commit.*40-character/);
   rmSync(join(root, RECORD));
   expect(() => plan(root, "main")).toThrow();
 });
+
+test.each([
+  ["missing date", "", /date.*required/, 2],
+  ["malformed date", 'date: "2026-1-01"\n', /date.*YYYY-MM-DD/, 2],
+  ["impossible date", 'date: "2026-02-30"\n', /date.*YYYY-MM-DD/, 2],
+  ["extra key", 'date: "2026-01-01"\nextra: true\n', /unexpected.*extra/, 2],
+  ["future date", 'date: "9999-01-01"\n', /date.*later than today/, 1],
+  [
+    "date before commit",
+    'date: "2025-12-31"\n',
+    /date.*earlier than.*commit/,
+    1,
+  ],
+] as const)(
+  "listing and advancing refuse a record with %s",
+  (name, fields, rule, code) => {
+    const { root, base } = scratch(name);
+    assertCliRefuses(root, base, `commit: ${base}\n${fields}`, code, rule);
+  },
+);
+
+function assertCliRefuses(
+  root: string,
+  target: string,
+  bytes: string,
+  code: number,
+  rule: RegExp,
+): void {
+  const path = join(root, RECORD);
+  writeFileSync(path, bytes);
+  for (const args of [[], ["--advance", target]]) {
+    const source = `
+      import { cli } from ${JSON.stringify(join(import.meta.dir, "../lib/cli.ts"))};
+      import { main } from ${JSON.stringify(join(import.meta.dir, "website-sync.ts"))};
+      cli(() => main(${JSON.stringify(root)}, ${JSON.stringify(args)}));
+    `;
+    const result = Bun.spawnSync(
+      [process.execPath, "--no-env-file", "-e", source],
+      {
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expectSpawnExit(result, code);
+    const stderr = result.stderr.toString();
+    expect(stderr).toContain(RECORD);
+    expect(stderr).toMatch(rule);
+    expect(result.stdout.toString()).toBe("");
+    expect(readFileSync(path, "utf8")).toBe(bytes);
+  }
+}

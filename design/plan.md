@@ -77,9 +77,10 @@ request per boundary, in this order:
   (`plugin/runtime/launcher.ts`) confirms that the plugin copy matches a
   released version, for example by a digest the release records, and
   refuses with a named reason in the job's receipt otherwise.
-- **The site's sync record**: in Jig, the gates fail a change to
-  `website/content-sync.yaml` that `scripts/website-sync.ts --advance` did
-  not make.
+- **The site's sync record**: Jig's gates validate the shape of
+  `website/content-sync.yaml`. The update script also checks the commit's
+  history and the date when it reads the record. The instruction to write
+  it through the update script is an accepted risk.
 
 How each boundary is held is part of its work. A boundary no mechanism can
 hold stays, and the map records it as an accepted risk. A person's command
