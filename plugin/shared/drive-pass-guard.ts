@@ -109,7 +109,11 @@ function commandWordsFromValues(values: string[]): string[] {
     if (!PREFIXES.has(programName(value))) break;
     index = prefixCommandEnd(values, index);
   }
-  return unwrapGovernedCommand(values.slice(index));
+  // A governed wrapper can expose another prefix (for example
+  // `bun shared/command.ts -- env git push`). Normalize that argv too.
+  const sliced = values.slice(index);
+  const unwrapped = unwrapGovernedCommand(sliced);
+  return unwrapped === sliced ? unwrapped : commandWordsFromValues(unwrapped);
 }
 
 /** Skip options understood by command prefixes before their wrapped program. */
@@ -271,6 +275,7 @@ function nestedCommandWords(values: string[]): string[][] {
     values,
     ...compoundCommandWords(values),
     ...dollarSubstitutionWords(values),
+    ...processSubstitutionWords(values),
     ...envSplitStringWords(values),
   ];
 }
@@ -294,9 +299,54 @@ function compoundCommandWords(values: string[]): string[][] {
 }
 
 function dollarSubstitutionWords(values: string[]): string[][] {
-  return Array.from(values.join(" ").matchAll(/\$\(([^)]*)\)/g), (match) =>
-    words(match[1] ?? ""),
-  );
+  return substitutionWords(values.join(" "), ["$("]);
+}
+
+/** Return every executable substitution, including nested substitutions. */
+function substitutionWords(text: string, openers: string[]): string[][] {
+  const commands: string[][] = [];
+  for (let index = 0; index < text.length; index++) {
+    const skipped = skippedShellTextEnd(text, index);
+    if (skipped !== index) {
+      index = skipped - 1;
+      continue;
+    }
+    const opener = openers.find((candidate) =>
+      text.startsWith(candidate, index),
+    );
+    if (opener === undefined) continue;
+    const end = matchingParenthesis(text, index + opener.length);
+    if (end === null) continue;
+    commands.push(words(text.slice(index + opener.length, end)));
+  }
+  return commands;
+}
+
+function matchingParenthesis(text: string, start: number): number | null {
+  let depth = 1;
+  for (let index = start; index < text.length; index++) {
+    const skipped = skippedShellTextEnd(text, index);
+    if (skipped !== index) {
+      index = skipped - 1;
+      continue;
+    }
+    const current = text[index] ?? "";
+    if (current === "(") depth++;
+    if (current === ")" && --depth === 0) return index;
+  }
+  return null;
+}
+
+/** Skip text that cannot begin a substitution in the shell grammar we read. */
+function skippedShellTextEnd(text: string, index: number): number {
+  if (text[index] === "\\") return index + 2;
+  if (text[index] !== "'") return index;
+  const closing = text.indexOf("'", index + 1);
+  return closing < 0 ? text.length : closing + 1;
+}
+
+function processSubstitutionWords(values: string[]): string[][] {
+  return substitutionWords(values.join(" "), ["<(", ">("]);
 }
 
 function envSplitStringWords(values: string[]): string[][] {
@@ -310,7 +360,12 @@ function envSplitStringWords(values: string[]): string[][] {
         value.startsWith("--split-string=")),
   );
   const payload = splitStringPayload(values, option);
-  return payload === null ? [] : [words(payload)];
+  if (payload === null) return [];
+  const payloadEnd =
+    values[option] === "-S" || values[option] === "--split-string"
+      ? option + 2
+      : option + 1;
+  return [[...words(payload), ...values.slice(payloadEnd)]];
 }
 
 function splitStringPayload(values: string[], option: number): string | null {

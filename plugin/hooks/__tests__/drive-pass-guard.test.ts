@@ -154,6 +154,11 @@ test.each([
   "sudo -u user git push origin HEAD",
   "bun shared/command.ts --cwd /tmp git push origin HEAD",
   "env -S 'git push origin HEAD'",
+  "env -S git push origin HEAD",
+  "bun shared/command.ts -- env git push origin HEAD",
+  'echo "$(printf \'%s\' \\"$(git push origin HEAD)\\")"',
+  "cat <(git push origin HEAD)",
+  "cat >(git push origin HEAD)",
 ])(
   "a drive pass refuses a push hidden behind syntax or a wrapper (%s)",
   (command) =>
