@@ -618,7 +618,13 @@ export async function explainHolder(
   const pr = holder?.diag?.pr ?? "";
   if (!isDigits(pr)) return;
   const read = await doctorRowFor(pr);
-  if ("failure" in read || read.row === null) {
+  if ("failure" in read) {
+    console.error(
+      `Its doctor verdict could not be read (drives.ts --doctor): ${read.failure}.`,
+    );
+    return;
+  }
+  if (read.row === null) {
     console.error("Its doctor verdict could not be read (drives.ts --doctor).");
     return;
   }
