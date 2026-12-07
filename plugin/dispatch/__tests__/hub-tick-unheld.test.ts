@@ -51,6 +51,50 @@ describe("the reasons a hub read leaves a target unheld", () => {
     });
   });
 
+  it("names a background read the hub could not schedule, and keeps the promise where the mark held", () => {
+    const reasons = unheldReasons(
+      {
+        targets: [
+          copy("pull:1", at - 1),
+          copy("pull:2", at - 1),
+          copy("pull:3", at - 1),
+          copy("pull:4", at - 1),
+        ],
+        failures: [
+          {
+            index: 0,
+            code: "unreachable",
+            cause: "refresh-late",
+            marked: false,
+          },
+          {
+            index: 1,
+            code: "rate-limited",
+            cause: "read-through-budget",
+            marked: false,
+          },
+          { index: 2, code: "unreachable", cause: "refresh-late" },
+          {
+            index: 3,
+            code: "unreachable",
+            cause: "refresh-late",
+            marked: "no",
+          },
+        ],
+      },
+      [1, 2, 3, 4].map(pull),
+      at,
+    );
+    const stale = `its copy was confirmed at ${isoFromMs(at - 1)}, outside the bound`;
+    const scheduled = `${stale}; its refresh did not finish inside the call, so the hub reads it in the background`;
+    expect(Object.fromEntries(reasons)).toEqual({
+      "pull:1": `${stale}; its refresh did not finish inside the call, and the hub could not schedule a background read of it`,
+      "pull:2": `${stale}; the hub's read-through allowance for the minute is spent, and the hub could not schedule a background read of it`,
+      "pull:3": scheduled,
+      "pull:4": scheduled,
+    });
+  });
+
   it("ignores malformed failure entries and names a failure without a cause by its code", () => {
     const reasons = unheldReasons(
       {

@@ -211,12 +211,28 @@ const CAUSES: Readonly<Record<string, string>> = {
   "refresh-in-flight": "another read of it is in flight",
 };
 
+/** What the entry's `cause` says when its `marked: false` says the background read was never scheduled. */
+const UNMARKED_CAUSES: Readonly<Record<string, string>> = {
+  "refresh-late":
+    "its refresh did not finish inside the call, and the hub could not schedule a background read of it",
+  "read-through-budget":
+    "the hub's read-through allowance for the minute is spent, and the hub could not schedule a background read of it",
+};
+
+/** One `failures` entry of a read's answer, as the tick reads it. */
+interface FailureNote {
+  code: string;
+  cause?: string;
+  /** False when the hub's mark scheduling the background read failed. */
+  marked?: false;
+}
+
 /** The `failures` entries of a read's answer by target index, malformed ones left out. */
 function failuresOf(
   body: Record<string, unknown>,
   count: number,
-): Map<number, { code: string; cause?: string }> {
-  const failures = new Map<number, { code: string; cause?: string }>();
+): Map<number, FailureNote> {
+  const failures = new Map<number, FailureNote>();
   if (!Array.isArray(body.failures)) return failures;
   for (const entry of body.failures as unknown[]) {
     if (
@@ -229,6 +245,7 @@ function failuresOf(
     failures.set(entry.index, {
       code: entry.code,
       ...(typeof entry.cause === "string" ? { cause: entry.cause } : {}),
+      ...(entry.marked === false ? { marked: false as const } : {}),
     });
   }
   return failures;
@@ -265,7 +282,7 @@ export function unheldReasons(
 /** Why one answer `slot`, with its `failures` entry, is unheld; null for one answered fresh, deferred or oversized. */
 function unheldReason(
   slot: unknown,
-  failure: { code: string; cause?: string } | undefined,
+  failure: FailureNote | undefined,
   notOlderThan: number,
 ): string | null {
   if (typeof slot === "string") return null;
@@ -278,9 +295,13 @@ function unheldReason(
       ? "the hub holds no copy of it"
       : `its copy was confirmed at ${isoFromMs(held)}, outside the bound`;
   if (failure === undefined) return copy;
-  const why =
-    CAUSES[failure.cause ?? ""] ?? `its refresh failed (${failure.code})`;
-  return `${copy}; ${why}`;
+  return `${copy}; ${failureText(failure)}`;
+}
+
+/** What a `failures` entry says of its copy's refresh: its cause, unless its mark failed, else its code. */
+function failureText({ code, cause = "", marked }: FailureNote): string {
+  const unmarked = marked === false ? UNMARKED_CAUSES[cause] : undefined;
+  return unmarked ?? CAUSES[cause] ?? `its refresh failed (${code})`;
 }
 
 /** Keep in `unheld`, by repository and target, why the answer `body` left each of `targets` unheld; forget a reason a target answered fresh. */
