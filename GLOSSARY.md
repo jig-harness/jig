@@ -1175,6 +1175,22 @@ make, use the entry's term instead.
   a report-only run included: the kinds it evaluated, each resource with its
   outcome (collected with its proof and size, would be collected, refused
   with its reason, unverified) and the exit status.
+- <a id="recovery-transaction"></a>**Recovery transaction** — the
+  journaled way a collector would remove a *worktree* without losing bytes
+  written to it after its files were checked: it records what it is about to
+  do, moves the whole directory into a private place on the same filesystem,
+  and only then retires the worktree's registration. A collector that stops
+  part-way reads the record when it starts again and, where the paths and the
+  registration allow, finishes retiring the registration or puts the tree
+  back. Otherwise, as when the old path is occupied or the backend cannot be
+  reached, it keeps what survives for a person to reconcile
+  ([resource GC design](design/resource-gc.md#proposed-recovery-for-worktrees-with-verified-files)).
+- <a id="writer-boundary"></a>**Writer boundary** — a limit the operating
+  system enforces, not one tools agree to honour, that keeps a process still
+  writing into a moved *worktree* from creating a second tree at the old
+  path. It must outlast a collector crash and hold until no old writer can
+  reach either place; where a backend cannot set one up, the worktree is
+  kept ([resource GC design](design/resource-gc.md#proposed-recovery-for-worktrees-with-verified-files)).
 - **Machine-local store** — a folder outside every *worktree*, one per clone
   and at a path the user can move, where tools keep what the worktrees of one
   machine share: locks, *leases*, a review loop's records, a working copy of
@@ -3581,10 +3597,15 @@ make, use the entry's term instead.
   then dropped.
   See [computed ranking](design/priorities-and-overview.md#computed-ranking-proposes-a-shortlist).
 - **Weights file** — a host's own file, `$JIG_HOME/weights.local.yaml`, never
-  committed, that sets each *priority lane*'s weight and each subscription
-  account's share of new launches. The *dispatcher* reads it on every *tick*,
-  so a change takes effect without a pull request or a restart; a missing
-  file or entry means the defaults.
+  committed, that sets each *priority lane*'s weight, each subscription
+  account's share of new launches, and host-local *repository start policy*
+  overrides. The *dispatcher* reads it on every *tick*, so a change takes
+  effect without a pull request or a restart; a missing file or entry means
+  the defaults.
+- **Repository start policy** — a repository's constraints on starting
+  unallocated work and selected bug work when a host enables priorities
+  enforcement. It lives in the repository configuration and a host can
+  override its individual settings in the *weights file*.
   See [lanes and their weights](design/priorities-and-overview.md#lanes-and-their-weights).
 - **Person profile** — one person's own preferences on a host, planned to
   hold their time zone, their routine with its timed override, and how chat

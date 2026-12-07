@@ -53,6 +53,7 @@ import {
   isHarnessName,
 } from "../../shared/agent-harness/index.ts";
 import { ordinalAnchors } from "./account-ordinal.ts";
+import { persistRotationCursors } from "./account-cursor.ts";
 import { relaunchAnchors } from "./pickup-relaunch.ts";
 import {
   stampStarter,
@@ -831,7 +832,7 @@ function finishedAt(record: LaunchRecord, state: LaunchState): number | null {
   return state.kind === "died" ? parseMs(record.createdAt) : null;
 }
 
-/** Remove the rows of ended or died records older than the retention, in one transaction. */
+/** Remove the rows of ended or died records older than the retention, saving each equal-weight rotation cursor in the same transaction. */
 export function pruneLaunches(
   records: ReadRecord[],
   nowMs: number,
@@ -871,6 +872,7 @@ export function pruneLaunches(
     "INSERT OR REPLACE INTO process_worktree_completions (id, record, claim, exit) VALUES (?, ?, ?, ?)",
   );
   inTransaction(db, () => {
+    persistRotationCursors(db, records);
     for (const { record, state } of removed) {
       if (
         record.workspace !== null &&

@@ -125,6 +125,11 @@ export interface LineInput extends LedgerFindings {
   recentTicksMs: number[];
 }
 
+const STEER_NEEDS: ReadonlySet<NeedCause> = new Set([
+  "nudge-unanswered",
+  "no-allowed-provider",
+]);
+
 /** The stage a cause is about. */
 function needStage(cause: NeedCause): LineNeed["stage"] {
   if (
@@ -133,7 +138,7 @@ function needStage(cause: NeedCause): LineNeed["stage"] {
     cause === "release-owed"
   )
     return "followup";
-  if (cause === "nudge-unanswered") return "steer";
+  if (STEER_NEEDS.has(cause)) return "steer";
   if (
     cause === "stalled" ||
     cause === "red-base" ||
@@ -452,6 +457,10 @@ function needOf(
   previous: LineNeed[],
 ): LineNeed {
   const pr = prNumber(action.target);
+  const item =
+    pr === null && action.cause !== "no-allowed-provider"
+      ? action.target
+      : null;
   const { act, decisions } = needDecisions(view, action, pr);
   const notification = aggregateNotification(
     view.report.notifications.filter((n) => n.key === action.notice?.key),
@@ -467,10 +476,10 @@ function needOf(
     repo: view.slug,
     target: action.target,
     pr,
-    item: pr === null ? action.target : null,
+    item,
     url: view.url(action.target, action.evidence),
     title: view.title(action.target, action.evidence),
-    ...view.linksOf(pr, pr === null ? action.target : null),
+    ...view.linksOf(pr, item),
     workspace: needWorkspace(
       view.report,
       action.target,
@@ -547,6 +556,14 @@ function needsOf(
   ];
 }
 
+function repositoryStartPolicy(
+  priorities: RepoReport["priorities"],
+): Pick<LineRepo, "prioritiesStartPolicy"> {
+  return priorities === undefined || "failed" in priorities
+    ? {}
+    : { prioritiesStartPolicy: priorities.policy };
+}
+
 function repoOf(
   report: RepoReport,
   machine: MachineConfig,
@@ -557,6 +574,7 @@ function repoOf(
     slug: report.slug,
     path: report.path,
     stages: entry?.stages ?? [],
+    ...repositoryStartPolicy(report.priorities),
     ...(input?.tracker === undefined ? {} : { tracker: input.tracker }),
     refused: report.refused,
     ...(report.refused === null || report.refusedStep === undefined

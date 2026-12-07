@@ -23,6 +23,7 @@ import {
 import { asObject } from "../core/host-wire.ts";
 import {
   clearDriveReports,
+  DRIVE_ACTIVITY,
   type HeldTarget,
   listTargets,
   noteDriveReports,
@@ -133,7 +134,15 @@ const listTargetsImpl = implement(
   ) => {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > MOST)
       return refuse(listTargets.name, `limit must be 1 to ${MOST}`);
-    const active = sql<number>`(${worldTargets.open} = 1 and (${worldTargets.driveLabel} = 1 or coalesce(${worldTargets.reportedAt}, 0) >= ${activeSince}))`;
+    const ledgerActive = sql`exists (
+      select 1 from ${worldFacts}
+      where ${worldFacts.partition} = ${worldTargets.partition}
+        and ${worldFacts.target} = ${worldTargets.target}
+        and ${worldFacts.fact} = ${DRIVE_ACTIVITY}
+        and ${worldFacts.droppedAt} is null
+        and ${worldFacts.value} = 'true'
+    )`;
+    const active = sql<number>`(${worldTargets.open} = 1 and (${worldTargets.driveLabel} = 1 or coalesce(${worldTargets.reportedAt}, 0) >= ${activeSince} or ${ledgerActive}))`;
     const held = sql`exists (
       select 1 from ${worldFacts}
       where ${worldFacts.partition} = ${worldTargets.partition}
@@ -519,7 +528,14 @@ const readWorldTargetsImpl = implement(
         }
         return targets.flatMap((target) => {
           const found = held.get(target);
-          return found === undefined ? [] : [found];
+          if (found === undefined) return [];
+          return [
+            found.open &&
+            found.active === false &&
+            found.facts[DRIVE_ACTIVITY]?.value === true
+              ? { ...found, active: true }
+              : found,
+          ];
         });
       },
     });

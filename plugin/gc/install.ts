@@ -1,4 +1,5 @@
 import {
+  existsSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -28,6 +29,7 @@ import {
   snapshotScheduler,
   updateJob,
 } from "../runtime/scheduler.ts";
+import { statePath as dispatchStatePath } from "../dispatch/lib/state.ts";
 import { gcJobSpec } from "./job-spec.ts";
 import { stopped } from "./runner.ts";
 
@@ -102,8 +104,8 @@ export async function install(options: InstallOptions): Promise<number> {
 
 /**
  * The machine entry after this install or removal. Machine-wide removal
- * withdraws every machine kind's authority, the terminal kind's included:
- * reinstalling a repository must not revive it.
+ * withdraws every machine kind's authority, the terminal and dispatch-state
+ * kinds' included: reinstalling a repository must not revive them.
  */
 function nextMachineConfig(
   options: InstallOptions,
@@ -115,14 +117,27 @@ function nextMachineConfig(
     repositories,
     ...(options.machine ? { receipts: false } : {}),
   };
-  if (options.machine) delete next.orca;
+  if (options.machine) {
+    delete next.orca;
+    if (!next.disabled.includes("dispatch-state"))
+      next.disabled = [...next.disabled, "dispatch-state"];
+  }
   return next;
 }
 
 function machineHasNoEntries(machine: MachineConfig): boolean {
   const terminals =
     machine.orca !== undefined && !machine.disabled.includes("orca-terminals");
-  return machine.repositories.length === 0 && !machine.receipts && !terminals;
+  // A host that dispatches keeps a job for its state database's retention.
+  const dispatchState =
+    !machine.disabled.includes("dispatch-state") &&
+    existsSync(dispatchStatePath());
+  return (
+    machine.repositories.length === 0 &&
+    !machine.receipts &&
+    !terminals &&
+    !dispatchState
+  );
 }
 
 function printJobPreview(

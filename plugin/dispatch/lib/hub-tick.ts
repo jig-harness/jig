@@ -120,12 +120,18 @@ export interface HubTick {
     continuation?: boolean,
   ): Promise<HubReadSlot[] | null>;
   /**
-   * Why the last `read` naming `target` (`pull:<n>`, `issue:<n>` or `repo`)
-   * of `repository` left it without a copy inside its bound, or answered it
-   * stale: the copy the hub holds and the cause its answer gave
-   * (`unheldReasons`). Undefined for a target answered fresh or never asked.
+   * Why the last `read` of `part` (the open pull requests' and the
+   * repository's reads by default) naming `target` (`pull:<n>`, `issue:<n>`
+   * or `repo`) of `repository` left it without a copy inside its bound, or
+   * answered it stale: the copy the hub holds and the cause its answer gave
+   * (`unheldReasons`). Undefined for a target answered fresh or never asked
+   * in that part: a merges read never answers for an open-pull read.
    */
-  unheld?(repository: string, target: string): string | undefined;
+  unheld?(
+    repository: string,
+    target: string,
+    part?: "merges",
+  ): string | undefined;
   /**
    * Send the host's report queue, and put how it moved on `receipt`. A drain
    * the tick's send window cuts short is deferred, and a failed report or a
@@ -211,12 +217,28 @@ const CAUSES: Readonly<Record<string, string>> = {
   "refresh-in-flight": "another read of it is in flight",
 };
 
+/** What the entry's `cause` says when its `marked: false` says the background read was never scheduled. */
+const UNMARKED_CAUSES: Readonly<Record<string, string>> = {
+  "refresh-late":
+    "its refresh did not finish inside the call, and the hub could not schedule a background read of it",
+  "read-through-budget":
+    "the hub's read-through allowance for the minute is spent, and the hub could not schedule a background read of it",
+};
+
+/** One `failures` entry of a read's answer, as the tick reads it. */
+interface FailureNote {
+  code: string;
+  cause?: string;
+  /** False when the hub's mark scheduling the background read failed. */
+  marked?: false;
+}
+
 /** The `failures` entries of a read's answer by target index, malformed ones left out. */
 function failuresOf(
   body: Record<string, unknown>,
   count: number,
-): Map<number, { code: string; cause?: string }> {
-  const failures = new Map<number, { code: string; cause?: string }>();
+): Map<number, FailureNote> {
+  const failures = new Map<number, FailureNote>();
   if (!Array.isArray(body.failures)) return failures;
   for (const entry of body.failures as unknown[]) {
     if (
@@ -229,6 +251,7 @@ function failuresOf(
     failures.set(entry.index, {
       code: entry.code,
       ...(typeof entry.cause === "string" ? { cause: entry.cause } : {}),
+      ...(entry.marked === false ? { marked: false as const } : {}),
     });
   }
   return failures;
@@ -265,7 +288,7 @@ export function unheldReasons(
 /** Why one answer `slot`, with its `failures` entry, is unheld; null for one answered fresh, deferred or oversized. */
 function unheldReason(
   slot: unknown,
-  failure: { code: string; cause?: string } | undefined,
+  failure: FailureNote | undefined,
   notOlderThan: number,
 ): string | null {
   if (typeof slot === "string") return null;
@@ -278,26 +301,63 @@ function unheldReason(
       ? "the hub holds no copy of it"
       : `its copy was confirmed at ${isoFromMs(held)}, outside the bound`;
   if (failure === undefined) return copy;
-  const why =
-    CAUSES[failure.cause ?? ""] ?? `its refresh failed (${failure.code})`;
-  return `${copy}; ${why}`;
+  return `${copy}; ${failureText(failure)}`;
 }
 
-/** Keep in `unheld`, by repository and target, why the answer `body` left each of `targets` unheld; forget a reason a target answered fresh. */
-function rememberUnheld(
-  unheld: Map<string, string>,
-  repository: string,
-  targets: readonly HubReadTarget[],
-  body: unknown,
-  notOlderThan: number,
-): void {
-  const reasons = unheldReasons(body, targets, notOlderThan);
-  for (const name of targetNames(targets)) {
-    const reason = reasons.get(name);
-    const key = `${repository.toLowerCase()} ${name}`;
-    if (reason === undefined) unheld.delete(key);
-    else unheld.set(key, reason);
-  }
+/** What a `failures` entry says of its copy's refresh: its cause, unless its mark failed, else its code. */
+function failureText({ code, cause = "", marked }: FailureNote): string {
+  const unmarked = marked === false ? UNMARKED_CAUSES[cause] : undefined;
+  return unmarked ?? CAUSES[cause] ?? `its refresh failed (${code})`;
+}
+
+/**
+ * Why each target a tick's reads left unheld, by read part, repository and
+ * target. Each part keeps its own reasons, so the merges' reads and the open
+ * pull requests' reads, which run concurrently and may name the same pull
+ * request, never overwrite or forget each other's, whichever finishes first.
+ */
+export function unheldBook() {
+  const reasons = new Map<string, string>();
+  const key = (
+    part: "merges" | undefined,
+    repository: string,
+    target: string,
+  ) => `${part ?? "open"} ${repository.toLowerCase()} ${target}`;
+  return {
+    /** Keep why the answer `body` left each of `targets` unheld; forget a reason a target answered fresh. */
+    remember(
+      repository: string,
+      targets: readonly HubReadTarget[],
+      body: unknown,
+      notOlderThan: number,
+      part: "merges" | undefined,
+    ): void {
+      const found = unheldReasons(body, targets, notOlderThan);
+      for (const name of targetNames(targets)) {
+        const reason = found.get(name);
+        const at = key(part, repository, name);
+        if (reason === undefined) reasons.delete(at);
+        else reasons.set(at, reason);
+      }
+    },
+    /** Name `reason`, a failed read's, for each of `targets`. */
+    failed(
+      repository: string,
+      targets: readonly HubReadTarget[],
+      reason: string,
+      part: "merges" | undefined,
+    ): void {
+      for (const name of targetNames(targets))
+        reasons.set(key(part, repository, name), reason);
+    },
+    get(
+      repository: string,
+      target: string,
+      part?: "merges",
+    ): string | undefined {
+      return reasons.get(key(part, repository, target));
+    },
+  };
 }
 
 function validRevision(value: unknown): value is number {
@@ -440,8 +500,27 @@ export async function beginHubTick(
     read: () => Promise.resolve(null),
     unheld: () => undefined,
     report: async (receipt) => {
-      if (receipt !== undefined && stagingFailure !== undefined)
+      const reported = await reportHostTick(
+        root,
+        { offlineRepositories: scope.repositories },
+        undefined,
+        receipt === undefined
+          ? undefined
+          : (counts) => {
+              receipt.hubReport = counts;
+            },
+        { reportedBy: receipt?.runId },
+      );
+      if (!reported.ok) {
+        const { code, reason, cause } = reported.failure;
+        console.error(
+          `jig dispatch: hub report failed: ${reason}`,
+          ...(cause === undefined ? [] : [cause]),
+        );
+        if (receipt !== undefined) receipt.hubReportFailure = { code, reason };
+      } else if (receipt !== undefined && stagingFailure !== undefined) {
         receipt.hubReportFailure = stagingFailure;
+      }
     },
   };
   if (failure !== undefined && currentMs() < failure.retryAt) return local;
@@ -535,9 +614,7 @@ export async function beginHubTick(
       elapsedMs: Math.ceil(performance.now() - began),
       reason,
     });
-    if (part === undefined)
-      for (const target of targetNames(targets))
-        unheld.set(`${repository.toLowerCase()} ${target}`, reason);
+    unheld.failed(repository, targets, reason, part);
     return null;
   }
 
@@ -556,8 +633,8 @@ export async function beginHubTick(
     return slots;
   }
 
-  // Why each target a read left unheld was, by repository and target.
-  const unheld = new Map<string, string>();
+  // Why each target a read left unheld was, by read part, repository and target.
+  const unheld = unheldBook();
   // Each round has an elapsed-time deadline per repository. The
   // clone and the direct reads between them do not spend this budget.
   const readDeadlines = new Map<string, number>();
@@ -631,13 +708,7 @@ export async function beginHubTick(
     );
     if (!answer.ok)
       return noteReadFailure(repository, targets, began, answer.failure, part);
-    rememberUnheld(
-      unheld,
-      repository,
-      targets,
-      answer.value.body,
-      notOlderThan,
-    );
+    unheld.remember(repository, targets, answer.value.body, notOlderThan, part);
     return recordSlots(
       readSlots(answer.value.body, targets.length, notOlderThan),
       part,
@@ -698,8 +769,7 @@ export async function beginHubTick(
     status,
     observe,
     read,
-    unheld: (repository, target) =>
-      unheld.get(`${repository.toLowerCase()} ${target}`),
+    unheld: unheld.get,
     async report(receipt) {
       const measured = (counts: HubReportCounts) => {
         if (receipt !== undefined) receipt.hubReport = counts;

@@ -11,7 +11,7 @@ import {
 } from "./forge.ts";
 import { type EventRow, insertRow } from "./log.ts";
 import type { MergeAdmission } from "./merge-policy.ts";
-import { pickupReads } from "./pickup-reads.ts";
+import { MERGE_JOURNAL_KEY_PREFIX, pickupReads } from "./pickup-reads.ts";
 import { ended, secondsLeft, type TickBound } from "./sources/bounded.ts";
 import { stateDb } from "./state.ts";
 import type { TickComments } from "./tick-comments.ts";
@@ -36,7 +36,7 @@ interface Attempt {
 }
 
 function prefix(slug: string): string {
-  return `delegated-merge:${slug.toLowerCase()}:`;
+  return `${MERGE_JOURNAL_KEY_PREFIX}:${slug.toLowerCase()}:`;
 }
 
 function attemptPrefix(
@@ -158,7 +158,7 @@ function recordMergeIntent(
   return save(slug, attempt, "intent") ? attempt : null;
 }
 
-const VERIFICATION_KEY = "delegated-merge-verification";
+const VERIFICATION_KEY = `${MERGE_JOURNAL_KEY_PREFIX}-verification`;
 
 interface PendingVerification {
   slug: string;
@@ -277,7 +277,7 @@ interface PendingIntent {
 type SettlementKind = "reconcile" | "audit";
 
 function cadencePrefix(kind: SettlementKind): string {
-  return `delegated-merge-cadence:${kind}:`;
+  return `${MERGE_JOURNAL_KEY_PREFIX}-cadence:${kind}:`;
 }
 
 function cadenceKey(
@@ -616,7 +616,7 @@ export async function settleMergeJournal(
   // Advance before the remote read so an unreadable oldest row cannot block later rows.
   for (const merged of [tick % 2 === 0, tick % 2 !== 0]) {
     const kind: SettlementKind = merged ? "audit" : "reconcile";
-    const cursor = `delegated-merge-cursor:${slug}:${kind}`;
+    const cursor = `${MERGE_JOURNAL_KEY_PREFIX}-cursor:${slug}:${kind}`;
     const after = pickupReads.get<string>(cursor) ?? "";
     for (const { key, attempt } of pending(slug, merged, after, nowMs)) {
       if (ended(io.bound)) return;

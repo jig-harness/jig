@@ -19,6 +19,7 @@ import {
 import { unrecordedDrivers, type HostDrivers } from "../host-drivers.ts";
 import { serves, type ServedStage } from "../account-stages.ts";
 import type { ReadRecord } from "../launches.ts";
+import type { RotationCursors } from "../account-cursor.ts";
 import type { AllowList } from "../provider-allow.ts";
 import type { Action, LaunchOutcome } from "../types.ts";
 
@@ -34,6 +35,8 @@ export interface AdmissionState {
   codexOptIn: CodexOptIn;
   passDeadlineSec: number;
   drivers?: HostDrivers;
+  /** Scoped cursors saved by launch-history pruning, when the tick loaded them. */
+  rotationCursors?: RotationCursors;
 }
 
 /**
@@ -152,6 +155,7 @@ export function admission(
       { kind: "pass", deadlineSec: pickupDeadlineSec, codex, stage, ...scope },
       excluded,
       state.records,
+      state.rotationCursors,
     );
   // A follow-up is a headless pass, admitted as a drive's pass is: under the pass deadline it runs under.
   if (action.takeover === undefined || takeoverMoves(state, action))
@@ -167,6 +171,7 @@ export function admission(
       },
       excluded,
       state.records,
+      state.rotationCursors,
     );
   const replaced = state.records.find((r) => r.record.id === action.takeover);
   return replaced === undefined

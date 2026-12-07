@@ -44,12 +44,13 @@ a repository, `{kind: "pull", repository, pull}` for a pull request,
 Linear issue `id` is its universally unique identifier (UUID).
 An optional `activeNotOlderThan` sets a stricter confirmation time for
 pull requests the hub sees as active: open, with the `drive` label or a
-drive a host reported in the last 20 minutes. Each pull request's copy
+drive a host reported in the last 20 minutes, or a possibly active drive
+ledger in the forge conversation. Each pull request's copy
 carries an `active` flag, and a refresh of an active one always reads its
 review threads and review comments too. The dispatcher checks the
 timestamps against its own view of which drives may run or be armed, read
 from the drive ledger in the copy's comments; where the copy does not hold
-a pull request's comments, it takes the hub's `active` instead.
+a complete trusted conversation, it uses the active bound.
 
 The answer gives `targets` in the same order, with `null` for an
 unavailable copy. The signed JSON body fits within 1 MiB of UTF-8. A
@@ -71,7 +72,10 @@ time), `refresh-in-flight` (another read of the target holds it) or
 `read-through-budget` (the allowance is spent). A late or unbudgeted pull
 request, GitHub issue or repository is marked to be read in the
 background, without the call's deadline, so the host's next read finds it
-confirmed; the dispatcher names the cause on its receipt. A contended store returns a retryable `unavailable` response if
+confirmed; when that mark fails, the entry carries `marked: false`. The
+dispatcher names the cause on its receipt, and says that nothing scheduled a
+background read when the mark failed; an earlier successful mark can still be
+pending. A contended store returns a retryable `unavailable` response if
 the request cannot complete. When a credential's upstream budget stops a refresh,
 that entry carries its `resetAt` in epoch milliseconds, and the answer
 includes the latest reset time across the requested targets.
@@ -484,11 +488,11 @@ The hub can ask GitHub to redeliver its App's own failed webhooks. Every
 ten minutes it refreshes the delivery log and works newest first, within
 the reconciliation sweep's interval. A slow log scan leaves half the run's
 time for the redelivery requests it already found, and the next run goes on
-from the older pages it did not reach, once it has read down to the original
-attempt of each delivery left waiting above them. The hub determines the age from the
+from the older pages it did not reach once its fresh scan overlaps the
+checkpoint. The checkpoint keeps the attempts read in that contiguous span. The hub determines the age from the
 original attempt or a time-based delivery ID, and remembers it, with the
 requests made, for each delivery it asks for. A retried delivery, or one
-an earlier run left, waits until the current run's scan reads its original
+an earlier run left, waits until the scan and its checkpoint cover its original
 attempt, so that earlier redeliveries, whoever asked for them, count
 toward the limit of three. Each run can send
 up to 80 redelivery requests at one REST request each. On the regular schedule that is up to
@@ -498,7 +502,8 @@ reads are charged separately through the same governed transport.
 The `hub_webhook_redrive_pending` sample reports the number of eligible
 deliveries waiting in the scan, including any left for the next run.
 The `hub.webhook.redrive-expired` event counts failed, unadmitted deliveries
-observed in the scan that were older than the sweep interval. The hub
+observed in the scan that were older than the sweep interval and had an
+attempt newer than the one the hub last asked to redeliver, if any. The hub
 stops reading at the window boundary, so that count covers the failures it
 saw, including those on the boundary page.
 

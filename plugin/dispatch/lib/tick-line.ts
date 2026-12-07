@@ -227,16 +227,17 @@ function accountsOf(
     wallUnrecorded: slots.wallUnrecorded,
     notAdmitted:
       refused.find((r) => r.account === slots.account.name)?.reason ?? null,
-    ...usagePart(slots.account),
+    ...usagePart(slots.account, nowMs),
   }));
 }
 
 /** An account's usage windows as last read, for a plan whose windows are read; nothing otherwise. */
 function usagePart(
   account: MachineAccount,
+  nowMs: number,
 ): { usage: LineUsage } | Record<never, never> {
   try {
-    const usage = lineUsage(account);
+    const usage = lineUsage(account, undefined, nowMs);
     return usage === null ? {} : { usage };
   } catch (error) {
     swallow(error, `the usage windows of ${account.name} were not read`);

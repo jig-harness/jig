@@ -24,6 +24,25 @@ export function readsBaseHead(
   );
 }
 
+/** Whether the conflicting pull request still has a head the parked drive recorded. */
+function parkedHeadEvidence(ledger: Ledger, forge: PrFacts): Evidence {
+  const { head, mergeable } = forge;
+  if (
+    ledger.driver.state !== "stopped" ||
+    ledger.driver.exit !== DRIVE_EXIT.HITL_PARKED ||
+    mergeable !== "CONFLICTING" ||
+    head === null
+  )
+    return {};
+  return [
+    ledger.attemptsHead,
+    ledger.lastCountedHead,
+    ledger.verifiedSha,
+  ].includes(head)
+    ? { parkedHead: head }
+    : {};
+}
+
 /** What a stop's evidence adds: the heads and the mergeability a ledger whose stop the forge's read places (`CONVERGED`, a conflict, a mechanical stop) was read beside, and the head a `NOT_SETTLED` stop's repeated re-arms are counted on (`repeated-ends.ts`). */
 export function stopEvidence(
   ledger: Ledger,
@@ -53,7 +72,9 @@ export function stopEvidence(
     (ledger.driver.exit === DRIVE_EXIT.INDETERMINATE && baseRead === undefined)
   )
     return read;
-  return baseRead === undefined ? {} : { ...baseRead, ...read };
+  return baseRead === undefined
+    ? {}
+    : { ...baseRead, ...read, ...parkedHeadEvidence(ledger, forge) };
 }
 
 /**

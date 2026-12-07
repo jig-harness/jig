@@ -404,6 +404,115 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.380.1] - 2026-12-07
+
+### Fixed
+
+- A Hub keeps the previous repository line when a split report contains malformed needs, decisions or failed reads, or exceeds the assembly limit. It reports a line over the limit as a `hub.report.line-skipped` event and discards its parts.
+- Restore the dispatcher state database's migration 62 (`account_rotation_cursors`) ahead of the two state-retention migrations added in `v0.379.0`, and accept databases already created or upgraded by `v0.379.0` through `v0.380.0` once their live schema is verified while preserving their recorded `db_migrations` rows so already-running processes of those releases remain compatible across upgrades.
+
+## [0.380.0] - 2026-12-07
+
+### Added
+
+- The dispatcher shows one dashboard need when a repository has work ready
+  and its provider allow list admits no account on the host. The need names
+  the allowed providers and clears when an account is admitted.
+
+### Fixed
+
+- During a hub outage, the dispatcher stages observations for the last approved repositories, expires old report records, and records the queue counts on its tick receipt. Reporting resumes against the hub's current scope and acknowledgement when it reconnects.
+- Receipt pages whose replies were lost now count toward the outbox byte bound, restored repositories stage their missing receipt rows, and upgrades during an outage preserve unknown line-splitting support so oversized dashboard lines remain queued.
+- Count a dispatch dashboard failure even when the tick was already waiting for a tracker rate limit to reset, and record the wait on the tick's receipt so its failure ledger and its reader name the same cause.
+- Keep hub fallback receipts and log reasons in a stable order across concurrent page reads, for open pulls and merges alike.
+
+## [0.379.1] - 2026-12-07
+
+### Fixed
+
+- An enrolled dispatcher tick serves an open pull request from the hub's copy
+  even when its head carries more than 100 check runs and status contexts, or
+  it has more than 100 review threads. The hub reads them all, so the tick
+  now counts the latest run of each check name in each suite — as the query
+  does — and every status context of the head and every unresolved thread.
+  Before, such a pull request was read again on the forge, which reads only
+  the first 100 checks and threads. Past five such pull requests, the tick read the whole repository on
+  the forge on every tick. A copy the hub could only read in part is still
+  read on the forge.
+
+## [0.379.0] - 2026-12-07
+
+### Added
+
+- `jig gc` has a machine kind, `dispatch-state`, that bounds the dispatcher's state database. A steward run's digest is cut once a newer run of the same repository replaced it and its own pass no longer runs: it keeps its backlog, remit and refused orders and, whole, each entry its own records name, and the run keeps when it ran, whether it submitted, its records and the SHA-256 and length of the whole digest. Cached pickup reads no tick has read or written for seven days are removed; entries from before use-time tracking begin their window when collection first finds them, and the delegated merge's journal is never removed by age. The file is compacted after removal and keeps a reclaim resource while free pages remain. `gc.disabled` turns the kind off; a machine with a dispatcher's state database keeps its gc job for it. Each table's retention is listed in [RECORDS.md](plugin/RECORDS.md#how-long-the-dispatch-state-database-keeps-its-rows).
+
+### Fixed
+
+- A tick receipt no longer says the hub reads a stale copy in the background
+  when the hub could not schedule that read. The hub's read answer now marks
+  such a target's `failures` entry with `marked: false`, and the dispatcher
+  names the unscheduled read in the target's reason instead.
+- A tick's receipt no longer mixes the hub's merge reads into the reasons it
+  gives for open pull requests read on the forge. The two reads run together
+  and can name the same pull request; each now keeps its own reasons,
+  whichever finishes first.
+- The dispatcher's state database no longer grows without bound: on a busy host it reached half a gigabyte in three weeks, almost all of it steward digests and cached reads that were never removed, and slowed every reader of the file, the dispatch dashboard's snapshot included.
+
+## [0.378.2] - 2026-12-07
+
+### Fixed
+
+- A dispatching host's ticks no longer wait behind one tick's slow workspace open or launch. `jig dispatch` holds its act lock (`tick.lock`) only while it decides what to launch and writes what holds it; a workspace's open and a launch's runtime call run outside it, so a woken tick for another repository acts meanwhile instead of ending as held after two minutes. A launch admitted before its workspace opens holds its account slot through a reservation every tick counts, and is given back when the open fails or the tick ends, so `max_per_account`, `followup_concurrency` and the host's load, its validation forecast included, stay enforced across ticks. A tick that cannot read another's reservation launches nothing more, and a tick that cannot mark the repositories it acts on stops before it acts. A repository's observe locks are given up once its own launches and close are done, and are lent to other ticks while another repository's launch runs; a repository another tick acted on meanwhile is left to that tick. **Consumer action:** none.
+
+## [0.378.1] - 2026-12-07
+
+### Fixed
+
+- Resume interrupted webhook delivery scans from a checkpoint that remembers the attempts already covered.
+- Apply the active freshness bound to pull requests with possible running drives, including when their comment listing exceeds the hub's copy limit.
+- Show elapsed OpenCode Go usage windows as reset in the budget command, dispatch line and dashboard while preserving the readings for active windows.
+
+## [0.378.0] - 2026-12-07
+
+Repositories can focus enforced pickup starts on their objectives.
+
+### Added
+
+- Configure a repository's unallocated starts and bug lane independently, with host-local overrides and reasons for held work.
+- Keep conflicting off-objective pull requests parked when the repository policy holds their work and only the base changes.
+
+## [0.377.7] - 2026-12-07
+
+### Fixed
+
+- An enrolled dispatcher tick no longer reads a whole repository's open pull
+  requests on the forge because the hub's copy holds one of them only in part
+  or out of date (its checks or threads past a page of the query, a read held
+  at its limits, a mergeability read for an earlier head). Such a pull request
+  is read on its own on the forge, with its comments, and the rest come from
+  the copy, up to the same five pull requests as those without a copy inside
+  their bound; past five together, the whole repository is read on the forge
+  as before. The receipt's `hubNotServed` names each one.
+- The hub's copy of a pull request is no longer refused for its checks because
+  a check or status kept for an earlier head lacks its link or suite: only the
+  current head's are read. A check or status the copy holds that does not read
+  at all is now reported as `malformed` rather than as a copy held in part.
+
+## [0.377.6] - 2026-12-07
+
+### Fixed
+
+- A drive takeover diagnoses and recovers ledgers only for its own pull
+  request. This avoids spending the helper deadline on unrelated diagnoses.
+  A failed doctor read reports the helper's exit code, deadline status and
+  first lines of standard error.
+
+## [0.377.5] - 2026-12-07
+
+### Fixed
+
+- Equal-weight dispatcher accounts take turns within each repository and stage. Launches elsewhere and pruning old launch records no longer starve accounts restricted to particular stages or providers. **Consumer action:** none.
+
 ## [0.377.4] - 2026-12-07
 
 ### Fixed
@@ -13537,7 +13646,17 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.377.4...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.380.1...HEAD
+[0.380.1]: https://github.com/jig-harness/jig/compare/v0.380.0...v0.380.1
+[0.380.0]: https://github.com/jig-harness/jig/compare/v0.379.1...v0.380.0
+[0.379.1]: https://github.com/jig-harness/jig/compare/v0.379.0...v0.379.1
+[0.379.0]: https://github.com/jig-harness/jig/compare/v0.378.2...v0.379.0
+[0.378.2]: https://github.com/jig-harness/jig/compare/v0.378.1...v0.378.2
+[0.378.1]: https://github.com/jig-harness/jig/compare/v0.378.0...v0.378.1
+[0.378.0]: https://github.com/jig-harness/jig/compare/v0.377.7...v0.378.0
+[0.377.7]: https://github.com/jig-harness/jig/compare/v0.377.6...v0.377.7
+[0.377.6]: https://github.com/jig-harness/jig/compare/v0.377.5...v0.377.6
+[0.377.5]: https://github.com/jig-harness/jig/compare/v0.377.4...v0.377.5
 [0.377.4]: https://github.com/jig-harness/jig/compare/v0.377.3...v0.377.4
 [0.377.3]: https://github.com/jig-harness/jig/compare/v0.377.2...v0.377.3
 [0.377.2]: https://github.com/jig-harness/jig/compare/v0.377.1...v0.377.2

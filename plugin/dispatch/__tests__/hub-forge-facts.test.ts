@@ -10,6 +10,7 @@
 import { describe, expect, it } from "bun:test";
 import { listedPullRequest, restComment } from "../lib/forge-batch.ts";
 import { listedOpen } from "../lib/forge.ts";
+import { PULL_READ_INCOMPLETE } from "../../hub/core/world-operations.ts";
 import { mayBeActive } from "../lib/hub-forge.ts";
 import {
   heldComments,
@@ -224,6 +225,67 @@ describe("an open pull request from the hub's copy", () => {
     ).toBe("not-held");
   });
 
+  it("reads only its head's checks and statuses, so ones an earlier head kept without their links do not stop it", () => {
+    const earlier = "c".repeat(40);
+    const legacy = held({
+      "check:5": { name: "ci", status: "completed", head: earlier },
+      "check:6": { name: "ci", status: "completed", head: earlier },
+      "status:old": { state: "failure", head: earlier },
+    });
+    expect(served(legacy).statusCheckRollup).toEqual(
+      served(held()).statusCheckRollup,
+    );
+    // The same facts kept for the head itself hold its checks only in part.
+    for (const [why, extra] of [
+      [
+        "a check without its link",
+        { "check:5": { name: "x", head: HEAD, suite: "1" } },
+      ],
+      [
+        "a check without its suite",
+        { "check:5": { name: "x", head: HEAD, url: null } },
+      ],
+      [
+        "a status without its link",
+        { "status:old": { state: "failure", head: HEAD } },
+      ],
+    ] as const) {
+      const node = heldOpenPull(held(extra), SLUG);
+      expect([why, node.ok ? "served" : node.failure]).toEqual([
+        why,
+        {
+          code: "not-held",
+          reason: "the copy of PR #7 holds its checks only in part",
+        },
+      ]);
+    }
+  });
+
+  it("does not treat a check or status without a head as a superseded fact", () => {
+    for (const extra of [
+      { "check:12": { name: "ci", head: null } },
+      { "status:old": { state: "failure", head: null } },
+    ])
+      expect(refusal(held(extra))).toBe("not-held");
+  });
+
+  it("is malformed when a check or status it holds does not read", () => {
+    for (const copy of [
+      held({ "check:12": "a run" }),
+      held({ "status:lint": 5 }),
+      // Whatever else the copy lacks.
+      held({ "check:12": "a run", mergeableHead: "d".repeat(40) }, ["closing"]),
+      held({ "status:lint": 5, [PULL_READ_INCOMPLETE]: "page limit" }),
+      held({ "check:12": "a run" }, ["headRef"]),
+    ]) {
+      const node = heldOpenPull(copy, SLUG);
+      expect(node.ok ? "served" : node.failure).toEqual({
+        code: "malformed",
+        reason: "a check or status of PR #7 does not read",
+      });
+    }
+  });
+
   it("is not served when the copy holds it only in part", () => {
     const partial: Array<[string, HubHeld]> = [
       [
@@ -235,26 +297,179 @@ describe("an open pull request from the hub's copy", () => {
       ["no mergeability", held({}, ["mergeable"])],
       ["no update time", held({}, ["updatedAt"])],
       ["no head repository", held({}, ["headRepo"])],
-      [
-        "more checks than a page of the query",
-        held(
-          Object.fromEntries(
-            Array.from({ length: 100 }, (_, i) => [
-              `check:${100 + i}`,
-              {
-                name: `job ${i}`,
-                head: HEAD,
-                url: null,
-                suite: "2",
-                conclusion: "success",
-              },
-            ]),
-          ),
-        ),
-      ],
     ];
     for (const [why, copy] of partial)
       expect([why, refusal(copy)]).toEqual([why, "not-held"]);
+  });
+
+  it("serves every check on its head past one page of the query, as a direct read of them all lists them", () => {
+    // 150 jobs beside the copy's own check and status, one failing past the first hundred.
+    const jobs = Array.from({ length: 150 }, (_, i) => ({
+      name: `job ${i}`,
+      url: `https://ci.example/job/${i}`,
+      conclusion: i === 120 ? "failure" : "success",
+    }));
+    const checks = Object.fromEntries(
+      jobs.map((job, i) => [
+        `check:${1000 + i}`,
+        { ...job, status: "completed", head: HEAD, suite: "3" },
+      ]),
+    );
+    const fromQuery = listedPullRequest({
+      ...queried,
+      headRef: {
+        target: {
+          statusCheckRollup: {
+            contexts: {
+              pageInfo: { hasNextPage: false },
+              nodes: [
+                ...queried.headRef.target.statusCheckRollup.contexts.nodes,
+                ...jobs.map((job) => ({
+                  __typename: "CheckRun",
+                  name: job.name,
+                  detailsUrl: job.url,
+                  conclusion: job.conclusion.toUpperCase(),
+                })),
+              ],
+            },
+          },
+        },
+      },
+    });
+    if (!fromQuery.ok) throw new Error(fromQuery.failure.reason);
+    for (const hold of [{}, { [PULL_READ_INCOMPLETE]: false }]) {
+      const node = served(held({ ...checks, ...hold }));
+      expect(node.statusCheckRollup).toHaveLength(152);
+      const listed = listedOpen([node], READ);
+      expect(listed.ok && listed.value[0]).toMatchObject({
+        failingChecks: true,
+        checksState: "FAILURE:1,SUCCESS:151",
+        checkRollup: expect.any(String),
+      });
+      expect(listed).toEqual(listedOpen([fromQuery.value], READ));
+    }
+  });
+
+  it("serves every status context on its head past one page of the query, as a direct read of them all lists them", () => {
+    // 120 statuses beside the copy's own check and status, one failing past the first hundred.
+    const contexts = Array.from({ length: 120 }, (_, i) => ({
+      context: `status ${i}`,
+      url: `https://lint.example/status/${i}`,
+      state: i === 110 ? "failure" : "success",
+    }));
+    const statuses = Object.fromEntries(
+      contexts.map((status) => [
+        `status:${status.context}`,
+        { state: status.state, head: HEAD, url: status.url },
+      ]),
+    );
+    const fromQuery = listedPullRequest({
+      ...queried,
+      headRef: {
+        target: {
+          statusCheckRollup: {
+            contexts: {
+              pageInfo: { hasNextPage: false },
+              nodes: [
+                ...queried.headRef.target.statusCheckRollup.contexts.nodes,
+                ...contexts.map((status) => ({
+                  __typename: "StatusContext",
+                  context: status.context,
+                  targetUrl: status.url,
+                  state: status.state.toUpperCase(),
+                })),
+              ],
+            },
+          },
+        },
+      },
+    });
+    if (!fromQuery.ok) throw new Error(fromQuery.failure.reason);
+    for (const hold of [{}, { [PULL_READ_INCOMPLETE]: false }]) {
+      const node = served(held({ ...statuses, ...hold }));
+      expect(node.statusCheckRollup).toHaveLength(122);
+      const listed = listedOpen([node], READ);
+      expect(listed.ok && listed.value[0]).toMatchObject({
+        failingChecks: true,
+        checksState: "FAILURE:1,SUCCESS:121",
+      });
+      expect(listed).toEqual(listedOpen([fromQuery.value], READ));
+    }
+  });
+
+  it("counts every unresolved thread of its inventory past one page of the query", () => {
+    const threads = Object.fromEntries(
+      Array.from({ length: 120 }, (_, i) => [
+        `thread:L${i}`,
+        { resolved: i < 100 },
+      ]),
+    );
+    // T1 and the twenty past the first hundred.
+    for (const hold of [{}, { [PULL_READ_INCOMPLETE]: false }])
+      expect(served(held({ ...threads, ...hold })).unresolvedThreads).toBe(21);
+  });
+
+  it("is not served past one page of the query when the hub held its read at its limits or the copy lacks what the query reads, and is malformed when a fact does not read", () => {
+    const run = (i: number) => ({
+      name: `job ${i}`,
+      status: "completed",
+      conclusion: "success",
+      head: HEAD,
+      url: `https://ci.example/job/${i}`,
+      suite: "3",
+    });
+    const checks = Object.fromEntries(
+      Array.from({ length: 120 }, (_, i) => [`check:${1000 + i}`, run(i)]),
+    );
+    const threads = Object.fromEntries(
+      Array.from({ length: 120 }, (_, i) => [
+        `thread:L${i}`,
+        { resolved: false },
+      ]),
+    );
+    const twin = { ...run(0), suite: null };
+    for (const [why, copy, code] of [
+      [
+        "a read held at its limits",
+        held({ ...checks, [PULL_READ_INCOMPLETE]: "fact cap" }),
+        "not-held",
+      ],
+      [
+        "threads held at its limits",
+        held({ ...threads, [PULL_READ_INCOMPLETE]: "page cap" }),
+        "not-held",
+      ],
+      ["no thread inventory", held(threads, ["threadInventory"]), "not-held"],
+      [
+        "a check on its head without its link",
+        held({
+          ...checks,
+          "check:2000": { name: "x", head: HEAD, suite: "3" },
+        }),
+        "not-held",
+      ],
+      [
+        "a status on its head without its link",
+        held({ ...checks, "status:old": { state: "failure", head: HEAD } }),
+        "not-held",
+      ],
+      [
+        "two suiteless checks of one name",
+        held({ ...checks, "check:2000": twin, "check:2001": twin }),
+        "not-held",
+      ],
+      [
+        "a check that does not read",
+        held({ ...checks, "check:2000": 5 }),
+        "malformed",
+      ],
+      [
+        "a thread that does not read",
+        held({ ...threads, "thread:X": "open" }),
+        "malformed",
+      ],
+    ] as const)
+      expect([why, refusal(copy)]).toEqual([why, code]);
   });
 
   it("is not served when the copy closed or merged it, though the repository still lists it open", () => {
@@ -385,6 +600,13 @@ describe("a pull request's comments from the hub's copy", () => {
 describe("a pull request whose drive may run", () => {
   const running = stoppedLedger(7, undefined);
   running.driver = { ...running.driver, state: "running" };
+  const body = (text: string) => ({
+    id: 1,
+    body: text,
+    user: { login: "maintainer" },
+    author_association: "MEMBER",
+    updated_at: AT,
+  });
   it("is one whose ledger runs, is held elsewhere, or whose comments are not held", () => {
     expect(mayBeActive([ledgerComment(1, running)], null)).toBe(true);
     expect(mayBeActive([ledgerComment(1, stoppedLedger(7, 11))], null)).toBe(
@@ -395,5 +617,26 @@ describe("a pull request whose drive may run", () => {
       mayBeActive([ledgerComment(1, stoppedLedger(7, undefined))], null),
     ).toBe(false);
     expect(mayBeActive([], null)).toBe(false);
+  });
+
+  it("is one whose ledger does not read: a damaged body or a version this reader does not know", () => {
+    const ledgerData = (data: string) =>
+      `<!-- drive-pr-ledger -->\n<!-- drive-pr-ledger-data\n${data}\n-->`;
+    // A damaged body is an unreadable drive, not evidence that none runs.
+    expect(
+      mayBeActive([body(ledgerData('{"driver":{"state":"stopped"}}'))], null),
+    ).toBe(true);
+    expect(
+      mayBeActive(
+        [
+          body(
+            ledgerData('{"ledgerVersion":999,"driver":{"state":"stopped"}}'),
+          ),
+        ],
+        null,
+      ),
+    ).toBe(true);
+    // A comment that opens no ledger marker leaves nothing that could run.
+    expect(mayBeActive([body("A conversation comment.")], null)).toBe(false);
   });
 });

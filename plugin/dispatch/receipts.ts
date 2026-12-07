@@ -138,6 +138,8 @@ export interface TickReceipt {
   logCopyFailed?: string;
   /** Why the dashboard's line was not written: it keeps showing the tick before. */
   lineFailed?: string;
+  /** The tick's unhealthy exit was solely every read refused before a rate limit's reset, so its failure row stands as it is (`lib/tick-settle.ts`); the dashboard write that follows it is the cause that counts. */
+  quotaWait?: boolean;
   /** The repositories another tick held the observe lock of, so this tick neither read nor acted on them. */
   busy?: { path: string; heldBy: string }[];
   /** The hub has not answered successfully since this time. The tick reads directly. */
@@ -816,7 +818,7 @@ function takeLockAt(path: string): Lock {
 }
 
 /**
- * The act lock, `tick.lock`: one tick acts per machine. It is the file every
+ * The act lock, `tick.lock`: one tick decides per machine. It is the file every
  * earlier version took for its whole tick, so a tick of an older version and
  * one of this version never act at once. Returns its release, or the holder.
  */

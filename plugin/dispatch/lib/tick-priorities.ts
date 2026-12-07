@@ -41,6 +41,11 @@ import {
   readLaneWeights,
   weightsFilePath,
 } from "../../shared/priorities/weights.ts";
+import {
+  DEFAULT_START_POLICY,
+  readStartPolicy,
+  type StartPolicy,
+} from "../../shared/priorities/start-policy.ts";
 import { classify } from "../../shared/priorities/classify.ts";
 import {
   effectiveRecords,
@@ -83,6 +88,7 @@ export interface PrioritiesReport {
   local?: LocalPrioritiesPart;
   weights: { source: string; problems: string[] };
   ranking: RankerOutput;
+  policy: StartPolicy;
   /** Under the host's `priorities.enforce`: the order the pickups start in, and the pickups the ranking held back. */
   enforced?: EnforcedOrder;
 }
@@ -110,6 +116,7 @@ export interface PrioritiesTickInput {
   /** The tick's deadline (epoch milliseconds); the record read stops there. */
   deadlineMs?: number;
   env?: Record<string, string | undefined>;
+  configValues?: Record<string, unknown>;
   stateRoot?: string;
   /** Whether the host's `priorities.enforce` orders the pickups by the ranking. */
   enforce?: boolean;
@@ -124,6 +131,9 @@ export interface PreparedPriorities {
   read: PrioritiesRecordRead;
   trackerComplete: boolean;
   weights: LaneWeights;
+  hostWeights: LaneWeights;
+  policy: StartPolicy;
+  objectiveBugs: boolean;
   snapshot: TrackerSnapshot;
   records: RankerInput["records"];
   allocationBlocked: string | null;
@@ -152,12 +162,35 @@ export function preparePriorities(
       read.blocked,
     );
     const part = localPart(local, effective);
+    const policy = readStartPolicy(
+      input.path,
+      input.slug,
+      input.env,
+      input.configValues,
+    );
+    if (!policy.ok && input.enforce === true) {
+      report.priorities = {
+        failed: policy.failure.reason,
+        policyInvalid: true,
+      };
+      return null;
+    }
+    const resolved = policy.ok ? policy.value : DEFAULT_START_POLICY;
+    const hostWeights = readLaneWeights(weightsFilePath(input.env));
+    const weights = { ...hostWeights, weights: { ...hostWeights.weights } };
+    if (!policy.ok)
+      weights.problems = [...weights.problems, policy.failure.reason];
+    if (input.enforce === true && resolved.holdOtherBugs)
+      weights.weights["bug-other"] = 0;
     return {
       report,
       slug: input.slug,
       read,
       trackerComplete: input.trackerComplete,
-      weights: readLaneWeights(weightsFilePath(input.env)),
+      weights,
+      hostWeights,
+      policy: resolved,
+      objectiveBugs: input.enforce === true && resolved.objectiveBugs,
       snapshot: {
         readAt: currentIso(),
         items: snapshotItems(input, notStarted(report)),
@@ -172,6 +205,38 @@ export function preparePriorities(
     report.priorities = failedPart(error, input.enforce === true);
     return null;
   }
+}
+
+/** Fail closed after planning when the repository's start policy was invalid. */
+export function holdInvalidPolicyPickups(
+  report: RepoReport,
+  enforce: boolean,
+): void {
+  const part = report.priorities;
+  if (
+    !enforce ||
+    part === undefined ||
+    !("failed" in part) ||
+    part.policyInvalid !== true
+  )
+    return;
+  holdNewPickups(report, `invalid priorities start policy: ${part.failed}`);
+}
+
+function holdNewPickups(report: RepoReport, why: string): void {
+  const pickups = report.actions.filter(
+    (a) => a.stage === "pickup" && a.relaunch === undefined,
+  );
+  report.actions = report.actions.filter(
+    (a) => a.stage !== "pickup" || a.relaunch !== undefined,
+  );
+  for (const action of pickups)
+    for (const target of membersOf(action))
+      report.quiet.push({
+        target,
+        class: "lane-paused",
+        why,
+      });
 }
 
 /** The report's part for the individual file; `null` when there is none. */
@@ -189,11 +254,25 @@ function localPart(
   };
 }
 
+function rankingFailure(
+  p: PreparedPriorities,
+  error: unknown,
+  enforce: boolean,
+): void {
+  if (enforce && (p.policy.unallocated !== "start" || p.policy.holdOtherBugs)) {
+    const why = `the priorities ranking failed, so new pickups wait for the repository's start policy to be evaluated: ${failureText(error)}`;
+    p.report.priorities = { failed: why };
+    holdNewPickups(p.report, why);
+    return;
+  }
+  p.report.priorities = failedPart(error, enforce);
+}
+
 /**
  * Rank every prepared repository in one transaction: open the week, record
  * the host's lane transitions once from the union of their ready lanes, then
  * rank each. A failure is reported on the repositories' own parts, never
- * thrown, and never touches the plan: an enforced order reaches a
+ * thrown. A configured restriction holds new pickups on failure. An order reaches a
  * repository's actions only once the transaction has committed.
  */
 export function rankPriorities(
@@ -223,18 +302,18 @@ export function rankPriorities(
         nowMs,
         whole,
       );
-      walk = { weights: first.weights, week, epochs };
+      walk = { weights: first.hostWeights, week, epochs };
       for (const p of prepared)
         try {
           const ranked = rankOne(db, p, { epochs, week }, nowMs, enforce);
           p.report.priorities = ranked.part;
           if (ranked.order !== null) orders.push([p, ranked.order]);
         } catch (error) {
-          p.report.priorities = failedPart(error, enforce);
+          rankingFailure(p, error, enforce);
         }
     });
   } catch (error) {
-    for (const p of prepared) p.report.priorities = failedPart(error, enforce);
+    for (const p of prepared) rankingFailure(p, error, enforce);
     return null;
   }
   for (const [p, order] of orders) applyOrder(p.report, order);
@@ -287,6 +366,7 @@ function rankOne(
     records: p.records,
     allocationBlocked: p.allocationBlocked,
     weights: p.weights,
+    objectiveBugs: enforce && p.policy.objectiveBugs,
     // Enforced, the ranking places every pickup the tick read, so none waits behind the report's depth.
     capacity: {
       starts: enforce
@@ -296,10 +376,21 @@ function rankOne(
     ...host,
   };
   const output = rank(rankerInput);
-  const classes = classesOf(p.snapshot.items, p.records, p.allocationBlocked);
+  const classes = classesOf(
+    p.snapshot.items,
+    p.records,
+    p.allocationBlocked,
+    enforce && p.policy.objectiveBugs,
+  );
   saveRanking(db, p.slug, rankerInput, output, classes, nowMs);
   const enforced = enforce
-    ? enforcePickupOrder(p.report.actions, output, classes)
+    ? enforcePickupOrder(
+        p.report.actions,
+        output,
+        classes,
+        p.policy.unallocated,
+        p.snapshot.items,
+      )
     : null;
   const part: PrioritiesReport = {
     ...(enforced === null ? {} : { enforced: enforced.order }),
@@ -312,6 +403,7 @@ function rankOne(
     ...(p.local === undefined ? {} : { local: p.local }),
     weights: { source: p.weights.source, problems: p.weights.problems },
     ranking: output,
+    policy: p.policy,
   };
   return { part, order: enforced };
 }
@@ -325,7 +417,7 @@ function failedPart(error: unknown, enforce = false): { failed: string } {
 }
 
 /** The tick's pickups as snapshot items, each excluded where the plan left it unplaced. */
-function snapshotItems(
+export function snapshotItems(
   input: Pick<PrioritiesTickInput, "pickups" | "unplaced" | "scope">,
   held: ReadonlyMap<string, string> = new Map(),
 ): SnapshotItem[] {
@@ -376,7 +468,7 @@ function snapshotItems(
  * person. A pickup the plan starts, alone or in a batch, has no entry: only
  * work the dispatcher may start now takes a place in the ranking.
  */
-function notStarted(report: RepoReport): Map<string, string> {
+export function notStarted(report: RepoReport): Map<string, string> {
   const starts = new Set(
     report.actions
       .filter((a) => a.stage === "pickup")
@@ -433,9 +525,10 @@ function classesOf(
   items: SnapshotItem[],
   records: RankerInput["records"],
   blocked: string | null,
+  objectiveBugs: boolean,
 ): Record<string, ItemClass> {
   const out: Record<string, ItemClass> = {};
-  for (const c of classify(items, records, blocked))
+  for (const c of classify(items, records, blocked, objectiveBugs))
     out[c.item.key] = {
       lane: c.lane,
       objective: c.placement?.objective ?? null,
