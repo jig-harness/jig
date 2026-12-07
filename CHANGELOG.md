@@ -404,6 +404,23 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.381.1] - 2026-12-07
+
+### Fixed
+
+- A host could stage split-line parts on the hub without bound: parts of
+  generations it never completed with a manifest stayed stored, and the hub
+  read every one back when it assembled the line. The hub now holds at most
+  one generation's parts and bytes (16 parts, 16 MiB) of unpublished parts
+  per repository line, refuses the generation of a part past either bound,
+  and reclaims a staged part 6 hours after accepting it, when the line is
+  next written and in the hourly trimming run. A manifest whose parts are
+  missing or do not match is now acknowledged and named in the report
+  answer's `refused` list instead of answered `400 incomplete-line`, which
+  had stopped the host's report queue for good; the host drops a refused
+  generation and stages the line again on its next tick, and does the same
+  for a split line whose report answer never arrived.
+
 ## [0.381.0] - 2026-12-07
 
 ### Added
@@ -13673,7 +13690,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.381.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.381.1...HEAD
+[0.381.1]: https://github.com/jig-harness/jig/compare/v0.381.0...v0.381.1
 [0.381.0]: https://github.com/jig-harness/jig/compare/v0.380.2...v0.381.0
 [0.380.2]: https://github.com/jig-harness/jig/compare/v0.380.1...v0.380.2
 [0.380.1]: https://github.com/jig-harness/jig/compare/v0.380.0...v0.380.1
