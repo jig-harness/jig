@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import type { DoctorCheck } from "../../runtime/component.ts";
 import { SLUG, type World, world } from "./fixtures.ts";
@@ -51,6 +51,7 @@ function withLocalSettings(contents: string) {
       const { checks } = JSON.parse(result.stdout) as { checks: DoctorCheck[] };
       return {
         result,
+        checks,
         check: checks.find((check) => check.id === "dispatch:machine-file"),
       };
     },
@@ -94,6 +95,40 @@ load: {enforce: true, load_per_core: 1.5}
     expect(
       snapshot.load?.gauges.find((gauge) => gauge.gauge === "processors")?.line,
     ).toContain(`load.load_per_core from ${run.source}`);
+  },
+  60_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "doctor and the line show the repository start policy's winning source",
+  async () => {
+    const run = withLocalSettings("priorities: {enforce: true}\n");
+    fixture?.setConfig(
+      "priorities: {start_policy: {unallocated: start, objective_bugs: true}}\n",
+    );
+    const weights = join(dirname(run.source), "weights.local.yaml");
+    writeFileSync(weights, `repositories:\n  ${SLUG}: {unallocated: hold}\n`);
+    const { checks } = await run.doctor();
+    const policy = checks.find(
+      (check) => check.id === `dispatch:priorities-start-policy:${SLUG}`,
+    );
+    expect(policy?.status).toBe("pass");
+    expect(policy?.detail).toContain(`unallocated hold from ${weights}`);
+    expect(policy?.detail).toContain(
+      "objective bugs true from .config/jig.yaml",
+    );
+    expectSpawnExit(await run.dispatch(["--json"]), 0);
+    const line = await run.dispatch(["line", "--json"]);
+    expectSpawnExit(line, 0);
+    const snapshot = JSON.parse(line.stdout).value.line as LineSnapshot;
+    expect(snapshot.repos[0]?.prioritiesStartPolicy).toMatchObject({
+      unallocated: "hold",
+      objectiveBugs: true,
+      sources: {
+        unallocated: weights,
+        objectiveBugs: ".config/jig.yaml",
+      },
+    });
   },
   60_000,
 );

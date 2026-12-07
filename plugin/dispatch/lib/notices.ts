@@ -233,6 +233,23 @@ export function parkNotice(slug: string, pr: DrivenPr): Notice {
   };
 }
 
+function parkConflict(pr: DrivenPr): { key: string; lines: string[] } {
+  const { headSha, baseSha, mergeable, prioritiesPark } = pr.evidence;
+  if (prioritiesPark === true)
+    return {
+      key: `, priorities hold ${headSha ?? "unknown"}`,
+      lines: [`It conflicts with its base and is ${pr.why}.`, ""],
+    };
+  if (mergeable !== "CONFLICTING") return { key: "", lines: [] };
+  return {
+    key: `, conflicting head ${headSha ?? "unknown"}, base ${baseSha ?? "unknown"}`,
+    lines: [
+      `It also conflicts with its base, which the dispatcher's re-drive did not resolve: ${pr.why}. Merge its base in, or settle the conflict on the pull request if it needs a decision (see the drive's handoff).`,
+      "",
+    ],
+  };
+}
+
 /** A park's key and text. */
 function parkText(slug: string, pr: DrivenPr): Notice {
   const waiting = pr.waiting ?? [];
@@ -265,21 +282,14 @@ function parkText(slug: string, pr: DrivenPr): Notice {
     pr.evidence.rearm === true
       ? `, refused rearm request ${String(pr.evidence.rearmRequestId ?? "unknown")}`
       : "";
-  // A park is read beside its base only while its pull request conflicts.
-  const conflict =
-    pr.evidence.mergeable === "CONFLICTING"
-      ? [
-          `It also conflicts with its base, which the dispatcher's re-drive did not resolve: ${pr.why}. Merge its base in, or settle the conflict on the pull request if it needs a decision (see the drive's handoff).`,
-          "",
-        ]
-      : [];
+  const conflict = parkConflict(pr);
   return notice(
-    `${slug} PR #${pr.number} parked, ledger generation ${generation(pr)}: ${keys}${disputeKey}${staleKey}${rearmRefusal}${conflict.length === 0 ? "" : `, conflicting head ${pr.evidence.headSha ?? "unknown"}, base ${pr.evidence.baseSha ?? "unknown"}`}`,
+    `${slug} PR #${pr.number} parked, ledger generation ${generation(pr)}: ${keys}${disputeKey}${staleKey}${rearmRefusal}${conflict.key}`,
     [
       `PR #${pr.number} (${pr.title}) is parked: ${waiting.length === 1 ? "one decision waits" : `${waiting.length} decisions wait`} for a person.`,
       ...(pr.evidence.rearm === true ? [`${pr.why}.`] : []),
       "",
-      ...conflict,
+      ...conflict.lines,
       ...waiting.flatMap((p) => [
         ...(p.person === undefined ? [] : [`Waiting on @${p.person}:`]),
         ...((p.disputed ?? []).length === 0
