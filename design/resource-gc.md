@@ -311,8 +311,9 @@ enforcement from workspace creation, including processes started by hooks.
 Keep existing unmanaged worktrees and worktrees on backends without these
 capabilities.
 
-**Recover interrupted removals.** Write and sync the intent before the
-rename. Sync both parent directories before marking the move durable.
+**Recover interrupted removals.** Write and sync the intent and the directory
+that names it before the rename. Sync both parent directories before marking
+the move durable.
 Record the identity of the source and verify it at the destination under
 the reservation. Only then may the backend retire its registration. After
 a restart, reconcile each unfinished intent against the paths and the
