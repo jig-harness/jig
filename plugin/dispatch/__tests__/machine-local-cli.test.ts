@@ -110,7 +110,7 @@ test.skipIf(process.platform === "win32")(
     writeFileSync(weights, `repositories:\n  ${SLUG}: {unallocated: hold}\n`);
     const { checks } = await run.doctor();
     const policy = checks.find(
-      (check) => check.id === "dispatch:priorities-start-policy",
+      (check) => check.id === `dispatch:priorities-start-policy:${SLUG}`,
     );
     expect(policy?.status).toBe("pass");
     expect(policy?.detail).toContain(`unallocated hold from ${weights}`);

@@ -664,10 +664,14 @@ describe("filtered and per-repository starts", () => {
       h,
       `repositories:\n  ${SLUG}:\n    unallocated:\n      types: [bug]\n      priority: high\n`,
     );
-    const bugs = [wanted("#30", null), wanted("#31", null)];
+    const bugs = [
+      wanted("#30", null),
+      wanted("#31", null),
+      wanted("#32", null),
+    ];
     for (const [i, bug] of bugs.entries())
       if (bug.queueIssue) {
-        bug.queueIssue.type = "Bug";
+        bug.queueIssue.type = i === 1 ? "Feature" : "Bug";
         bug.queueIssue.assignee = null;
         bug.queueIssue.priority = i === 0 ? 3 : 2;
       }
@@ -692,11 +696,17 @@ describe("filtered and per-repository starts", () => {
     expect(p).not.toBeNull();
     if (!p) return;
     rankPriorities([p], NOW, true, true);
-    expect(targets(r)).toEqual(["#31"]);
+    expect(targets(r)).toEqual(["#32"]);
     expect(r.quiet).toContainEqual(
       expect.objectContaining({
         target: "#30",
         why: expect.stringContaining("priority"),
+      }),
+    );
+    expect(r.quiet).toContainEqual(
+      expect.objectContaining({
+        target: "#31",
+        why: expect.stringContaining("type or labels"),
       }),
     );
   });

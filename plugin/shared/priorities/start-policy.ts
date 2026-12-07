@@ -140,7 +140,9 @@ export function readStartPolicy(
 ): Outcome<StartPolicy, "invalid"> {
   const values = configValues ?? layeredConfig(root, env).values;
   const priorities = values.priorities;
-  const repo = isMapping(priorities) ? priorities.start_policy : undefined;
+  if (priorities !== undefined && !isMapping(priorities))
+    return failed("invalid", "priorities: must be a mapping");
+  const repo = priorities?.start_policy;
   const sources = { ...DEFAULT_START_POLICY.sources } as StartPolicy["sources"];
   const result: StartPolicy = { ...DEFAULT_START_POLICY, sources };
   const apply = (raw: unknown, source: string): Outcome<true, "invalid"> => {
@@ -183,7 +185,12 @@ export function readStartPolicy(
       error,
     );
   }
-  if (!isMapping(doc) || doc.repositories === undefined) return ok(result);
+  // An absent file and a blank file carry no override.  Any other top-level
+  // shape is a malformed weights file, rather than a silent default.
+  if (raw.trim() === "") return ok(result);
+  if (!isMapping(doc))
+    return failed("invalid", `${file}: weights file must be a mapping`);
+  if (doc.repositories === undefined) return ok(result);
   if (!isMapping(doc.repositories))
     return failed("invalid", `${file}: repositories must be a mapping`);
   const override = apply(doc.repositories[slug], file);

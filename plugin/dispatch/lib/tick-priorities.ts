@@ -180,7 +180,8 @@ export function preparePriorities(
     const weights = { ...hostWeights, weights: { ...hostWeights.weights } };
     if (!policy.ok)
       weights.problems = [...weights.problems, policy.failure.reason];
-    if (resolved.holdOtherBugs) weights.weights["bug-other"] = 0;
+    if (input.enforce === true && resolved.holdOtherBugs)
+      weights.weights["bug-other"] = 0;
     return {
       report,
       slug: input.slug,
@@ -189,7 +190,7 @@ export function preparePriorities(
       weights,
       hostWeights,
       policy: resolved,
-      objectiveBugs: resolved.objectiveBugs,
+      objectiveBugs: input.enforce === true && resolved.objectiveBugs,
       snapshot: {
         readAt: currentIso(),
         items: snapshotItems(input, notStarted(report)),
@@ -365,7 +366,7 @@ function rankOne(
     records: p.records,
     allocationBlocked: p.allocationBlocked,
     weights: p.weights,
-    objectiveBugs: p.objectiveBugs,
+    objectiveBugs: enforce && p.policy.objectiveBugs,
     // Enforced, the ranking places every pickup the tick read, so none waits behind the report's depth.
     capacity: {
       starts: enforce
@@ -379,7 +380,7 @@ function rankOne(
     p.snapshot.items,
     p.records,
     p.allocationBlocked,
-    p.objectiveBugs,
+    enforce && p.policy.objectiveBugs,
   );
   saveRanking(db, p.slug, rankerInput, output, classes, nowMs);
   const enforced = enforce

@@ -25,12 +25,13 @@ export async function startPolicyChecks(
         continue;
       }
       const { slug, defaultBranch } = target.value;
+      const policyId = `${id}:${slug}`;
       const where = `${slug}@${defaultBranch}:.config/jig.yaml`;
       const file = await defaultBranchConfig(target.value);
       const config = file.ok ? readSection(file.value, where) : file;
       if (!config.ok) {
         checks.push({
-          id,
+          id: policyId,
           status: "warn",
           detail: `${slug}: ${config.failure.reason}`,
         });
@@ -40,12 +41,12 @@ export async function startPolicyChecks(
       checks.push(
         policy.ok
           ? {
-              id,
+              id: policyId,
               status: "pass",
               detail: `${slug}: ${startPolicySummary(policy.value)}`,
             }
           : {
-              id,
+              id: policyId,
               status: "fail",
               detail: `${slug}: ${policy.failure.reason}`,
               fix: "Correct the repository's priorities start policy in the named file.",

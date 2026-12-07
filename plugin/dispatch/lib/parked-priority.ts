@@ -119,13 +119,17 @@ async function holdReason(
       items.value,
       prepared.records,
       prepared.allocationBlocked,
-      prepared.objectiveBugs,
+      prepared.policy.objectiveBugs,
     )[0];
     if (item === undefined || canRedrive(item)) return ok(null);
     const why =
-      item.lane === "bug-other" && prepared.policy.holdOtherBugs
-        ? "repository policy pauses bug-other"
-        : policyReason(prepared.policy.unallocated, item.item);
+      item.lane === "bug-other"
+        ? prepared.policy.holdOtherBugs
+          ? "repository policy pauses bug-other"
+          : null
+        : item.lane === "unallocated"
+          ? policyReason(prepared.policy.unallocated, item.item)
+          : null;
     if (why === null) return ok(null);
     reasons.push(`${key}: ${why}`);
   }

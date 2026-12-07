@@ -98,13 +98,17 @@ export function enforcePickupOrder(
     const lane = classes[target]?.lane;
     if (lane !== undefined && isWeightedLane(lane) && pausedLanes.has(lane))
       return { target, lane, why: `its lane ${lane} ${PAUSED}` };
-    if (lane !== "unallocated" || policy === "start") return null;
+    // A classification that was excluded (or could not be read at all) has
+    // not established that the pickup may bypass a restrictive policy.
+    const unallocated =
+      lane === undefined || lane === "excluded" || lane === "unallocated";
+    if (!unallocated || policy === "start") return null;
     const item = byKey.get(target);
     const why =
       item === undefined
         ? "unallocated policy cannot evaluate the item"
         : policyReason(policy, item);
-    return why === null ? null : { target, lane, why };
+    return why === null ? null : { target, lane: "unallocated", why };
   };
   const placed: Placed[] = [];
   const withheld: EnforcedOrder["withheld"] = [];

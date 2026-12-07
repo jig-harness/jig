@@ -3876,6 +3876,12 @@ no GitHub admission window and no dashboard quota view.
 
 ### Repository start policy
 
+When priorities enforcement is active, a restrictive repository start policy
+holds fresh pickups whenever ranking cannot be evaluated. An unreadable
+weights file therefore holds every fresh pickup, including Urgent and
+High-bug work; an invalid `lanes` entry instead takes only its affected
+weighted lane out of rotation.
+
 With the host's `priorities.enforce: true`, a repository can constrain its
 pickup starts in `.config/jig.yaml`:
 
