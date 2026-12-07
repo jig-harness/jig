@@ -28,6 +28,7 @@ export interface WorktreeEvidence {
   /** Why `held` is null: what made the holder reading unknown. */
   heldUnknown?: string;
   idleMs: number | null;
+  emptyHeadReflog?: boolean;
   /**
    * A workspace runtime manages the worktree and its registry showed no agent
    * in it (`orcaLiveness`), so collection runs through the runtime rather
@@ -178,5 +179,11 @@ export function classifyWorktree(
     return unknown("pull request inventory could not be verified");
   if (facts.requests.some((request) => request.state === "OPEN"))
     return live("branch has an open pull request");
-  return holderGuard(facts, guardMs) ?? lifecycle(facts);
+  const proof = holderGuard(facts, guardMs) ?? lifecycle(facts);
+  return facts.emptyHeadReflog
+    ? {
+        ...proof,
+        reason: `${proof.reason}; HEAD reflog has no entries, so idleness uses the worktree’s own times`,
+      }
+    : proof;
 }

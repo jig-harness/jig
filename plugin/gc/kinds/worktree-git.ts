@@ -1,10 +1,19 @@
 /** Bounded Git and forge observations; no checkout-provided commands run. */
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import {
+  constants,
+  lstatSync,
+  openSync,
+  fstatSync,
+  readSync,
+  closeSync,
+  readdirSync,
+  realpathSync,
+} from "node:fs";
 import { join } from "node:path";
 import { isMapping } from "../../shared/config-layers.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { readTimeoutEnv, run, type RunResult } from "../../shared/proc.ts";
-import { gcGit as git, gitEnvironment } from "../git.ts";
+import { gcGit as git, gitEnvironment, refStore } from "../git.ts";
 import type { WorktreeRequest } from "./worktree-evidence.ts";
 import { currentMs } from "../../shared/time.ts";
 
@@ -482,16 +491,79 @@ export async function holderOf(
   );
 }
 
+/** Read the latest HEAD entry directly. Git's reflog walk can fall back to the branch's log. */
+function headReflogTime(admin: string): Outcome<number | null> {
+  const reading = attempt("unreadable", "Cannot read the HEAD reflog", () => {
+    let descriptor: number;
+    try {
+      descriptor = openSync(
+        join(admin, "logs", "HEAD"),
+        constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0),
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return ok(null);
+      return failed("unreadable", "Cannot open the HEAD reflog", error);
+    }
+    try {
+      const entry = readReflogTail(descriptor);
+      if (!entry.ok) return entry;
+      if (entry.value === null) return ok(null);
+      return parseReflogTimestamp(entry.value);
+    } finally {
+      closeSync(descriptor);
+    }
+  });
+  return reading.ok ? reading.value : reading;
+}
+
+function readReflogTail(descriptor: number): Outcome<string | null> {
+  const file = fstatSync(descriptor);
+  if (!file.isFile())
+    return failed("unreadable", "HEAD reflog is not a regular file");
+  if (file.size === 0) return ok(null);
+  // Bound the read and fail closed if the final entry does not fit.
+  const tail = Buffer.alloc(Math.min(file.size, 64 * 1024));
+  const start = file.size - tail.length;
+  const read = readSync(descriptor, tail, 0, tail.length, start);
+  if (
+    read !== tail.length ||
+    tail.at(-1) !== 10 ||
+    fstatSync(descriptor).size !== file.size
+  )
+    return failed(
+      "unreadable",
+      "HEAD reflog changed or has an incomplete entry",
+    );
+  const previous = tail.subarray(0, -1).lastIndexOf(10);
+  if (previous < 0 && start !== 0)
+    return failed(
+      "unreadable",
+      "Latest HEAD reflog entry exceeds the read limit",
+    );
+  return ok(tail.toString("utf8", previous + 1, tail.length - 1));
+}
+
+function parseReflogTimestamp(entry: string): Outcome<number> {
+  const header = entry.split("\t", 1)[0] ?? "";
+  const match = /<[^>]*> ([0-9]+) [+-][0-9]{4}$/.exec(header);
+  const milliseconds = Number(match?.[1]) * 1000;
+  return Number.isSafeInteger(milliseconds)
+    ? ok(milliseconds)
+    : failed("malformed", "Cannot read the latest HEAD reflog timestamp");
+}
+
 /**
- * How long ago anything in the worktree, or its `HEAD` log, last changed.
+ * How long ago anything in the worktree, or HEAD itself, last changed.
  * The walk is bounded by `deadline`, checked per entry, and fails
  * `timed-out` once it passes.
  */
+type WorktreeActivity = { idleMs: number; emptyHeadReflog: boolean };
+
 export function worktreeActivity(
   path: string,
   admin: string,
   deadline = currentMs() + 30_000,
-): Outcome<number, "timed-out"> {
+): Outcome<WorktreeActivity> {
   let newest = 0;
   const late = () =>
     failed("timed-out", "Worktree activity scan exceeded its deadline");
@@ -508,12 +580,36 @@ export function worktreeActivity(
     return true;
   };
   if (!walk(path)) return late();
-  try {
-    newest = Math.max(newest, lstatSync(join(admin, "logs", "HEAD")).mtimeMs);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  return ok(currentMs() - newest);
+  // Sample HEAD after walking so moves during the walk are reflected in the age.
+  const headTime = headReflogTime(admin);
+  if (!headTime.ok) return headTime;
+  return ok({
+    idleMs: currentMs() - Math.max(newest, headTime.value ?? 0),
+    emptyHeadReflog: headTime.value === null,
+  });
+}
+/** Confirm an empty loose log represents the actual ref store before using tree-only times. */
+export async function verifiedWorktreeActivity(
+  path: string,
+  admin: string,
+): Promise<Outcome<WorktreeActivity>> {
+  const idle = worktreeActivity(path, admin);
+  if (!idle.ok || !idle.value.emptyHeadReflog) return idle;
+  const store = await refStore(path);
+  if (!store.ok) return store;
+  if (store.value !== "files")
+    return failed(
+      "unreadable",
+      `Cannot read the worktree HEAD reflog from git's ${store.value} ref store`,
+    );
+  // The ref-store query ran Git. Read HEAD again in case a log appeared.
+  const headTime = headReflogTime(admin);
+  if (!headTime.ok) return headTime;
+  if (headTime.value === null) return idle;
+  return ok({
+    idleMs: Math.min(idle.value.idleMs, currentMs() - headTime.value),
+    emptyHeadReflog: false,
+  });
 }
 export async function aheadOfBase(
   root: string,
