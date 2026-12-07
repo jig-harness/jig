@@ -215,6 +215,18 @@ export function recordPassUsage(
   }
 }
 
+/** A row's subagent roles as written: each role's token count; `null` for any other value. */
+function rolesOf(value: unknown): Record<string, number> | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return null;
+  const roles: Record<string, number> = {};
+  for (const [role, tokens] of Object.entries(value)) {
+    if (typeof tokens !== "number") return null;
+    roles[role] = tokens;
+  }
+  return roles;
+}
+
 /** The row recorded for a launch; `null` when none is. */
 export function passUsageOf(
   launch: string,
@@ -241,8 +253,7 @@ export function passUsageOf(
     cacheReadTokens: row.cache_read_tokens,
     outputTokens: row.output_tokens,
     subagentTokens: row.subagent_tokens,
-    subagentRoles:
-      roles === null ? null : (JSON.parse(roles) as Record<string, number>),
+    subagentRoles: roles === null ? null : rolesOf(JSON.parse(roles)),
     billing: row.billing,
     costMicros: row.cost_micros,
     durationMs: row.duration_ms,

@@ -206,8 +206,8 @@ function subagentRole(path: string): string | null {
       /^[\w.:@/-]+$/.test(role)
       ? role
       : null;
-  } catch {
-    // No metadata, or none that reads: the subagent's role is unknown.
+  } catch (error) {
+    swallow(error, "a subagent's metadata names no role that reads");
     return null;
   }
 }
