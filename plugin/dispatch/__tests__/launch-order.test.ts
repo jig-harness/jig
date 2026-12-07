@@ -4,7 +4,7 @@ import { rotated, type ApplyState } from "../lib/actions/launch.ts";
 
 const noOp = async () => undefined;
 
-it("alternates launch groups globally while retaining repository rotation within each", async () => {
+it("alternates launch groups globally while retaining repository rotation within each, closing each repository after its own last group", async () => {
   for (const tick of [0, 1]) {
     const seen: string[] = [];
     const repos = ["first", "second"].map((repo) => ({
@@ -14,14 +14,22 @@ it("alternates launch groups globally while retaining repository rotation within
       finish: async () => {
         seen.push(`${repo}:finish`);
       },
+      done: () => {
+        seen.push(`${repo}:done`);
+      },
     }));
     await applyInTurns(repos, tick);
-    const groups =
+    const [lead, last] =
       tick === 0 ? ["drives", "background"] : ["background", "drives"];
     expect(seen).toEqual([
-      ...groups.flatMap((group) => [`first:${group}`, `second:${group}`]),
+      `first:${lead}`,
+      `second:${lead}`,
+      `first:${last}`,
       "first:finish",
+      "first:done",
+      `second:${last}`,
       "second:finish",
+      "second:done",
     ]);
   }
 });
