@@ -95,7 +95,14 @@ function subagentUsage(
     byRole.set(role, (byRole.get(role) ?? 0) + tokensOf(used));
     tokens += tokensOf(used);
   }
-  return { tokens, byRole: Object.fromEntries(byRole) };
+  // Role names come from harness metadata and may be any string, including
+  // `__proto__`; an ordinary object would treat that as a prototype mutation.
+  const roles: Record<string, number> = Object.create(null) as Record<
+    string,
+    number
+  >;
+  for (const [role, value] of byRole) roles[role] = value;
+  return { tokens, byRole: roles };
 }
 
 type Harness = NonNullable<ReturnType<typeof harnessNamed>>;

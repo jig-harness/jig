@@ -26,25 +26,27 @@ import type { HarnessUsage, NotSupplied } from "./port.ts";
 
 type Line = Record<string, unknown>;
 
-function lines(text: string): Line[] {
+function lines(text: string): Line[] | null {
   const out: Line[] = [];
   for (const raw of text.split("\n")) {
     if (raw.trim() === "") continue;
     try {
       const value: unknown = JSON.parse(raw);
-      if (typeof value === "object" && value !== null && !Array.isArray(value))
-        out.push(value as Line);
+      if (typeof value !== "object" || value === null || Array.isArray(value))
+        return null;
+      out.push(value as Line);
     } catch {
-      // A torn line where the program was still writing: nothing to count.
+      // A torn transcript must not make the rest look complete.
+      return null;
     }
   }
   return out;
 }
 
-function count(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0
+function count(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
     ? value
-    : 0;
+    : null;
 }
 
 function mapping(value: unknown): Line | null {
@@ -89,6 +91,14 @@ function claudeRequest(record: Line): { key: string; request: Request } | null {
   const uncached = count(usage.input_tokens);
   const cacheWrite = count(usage.cache_creation_input_tokens);
   const cacheRead = count(usage.cache_read_input_tokens);
+  const output = count(usage.output_tokens);
+  if (
+    uncached === null ||
+    cacheWrite === null ||
+    cacheRead === null ||
+    output === null
+  )
+    return null;
   return {
     key,
     request: {
@@ -96,7 +106,7 @@ function claudeRequest(record: Line): { key: string; request: Request } | null {
       uncached,
       cacheWrite,
       cacheRead,
-      output: count(usage.output_tokens),
+      output,
       model: modelOf(message),
       cost: typeof cost === "number" && Number.isFinite(cost) ? cost : null,
     },
@@ -120,7 +130,10 @@ export function claudeCodeUsage(
   text: string,
 ): Outcome<HarnessUsage, NotSupplied> {
   const requests = new Map<string, Request>();
-  for (const record of lines(text)) {
+  const transcript = lines(text);
+  if (transcript === null)
+    return failed("not-supplied", "the transcript is malformed or incomplete");
+  for (const record of transcript) {
     const read = claudeRequest(record);
     if (read !== null) requests.set(read.key, read.request);
   }
@@ -156,7 +169,10 @@ export function codexUsage(text: string): Outcome<HarnessUsage, NotSupplied> {
   let session: { input: number; cached: number; output: number } | null = null;
   let model: string | null = null;
   let counted = false;
-  for (const record of lines(text)) {
+  const transcript = lines(text);
+  if (transcript === null)
+    return failed("not-supplied", "the transcript is malformed or incomplete");
+  for (const record of transcript) {
     const payload = mapping(record.payload);
     if (record.type === "session_meta" && session !== null) {
       input += session.input;
@@ -170,16 +186,22 @@ export function codexUsage(text: string): Outcome<HarnessUsage, NotSupplied> {
     if (record.type !== "event_msg" || payload?.type !== "token_count")
       continue;
     const total = mapping(mapping(payload.info)?.total_token_usage);
-    if (total !== null)
+    if (total !== null) {
+      const totalInput = count(total.input_tokens);
+      const totalCached = count(total.cached_input_tokens);
+      const totalOutput = count(total.output_tokens);
+      if (totalInput === null || totalCached === null || totalOutput === null)
+        return failed(
+          "not-supplied",
+          "the transcript has invalid token counts",
+        );
       session = {
-        input: count(total.input_tokens),
+        input: totalInput,
         // The cached input is part of the input, never more than it.
-        cached: Math.min(
-          count(total.cached_input_tokens),
-          count(total.input_tokens),
-        ),
-        output: count(total.output_tokens),
+        cached: Math.min(totalCached, totalInput),
+        output: totalOutput,
       };
+    }
   }
   if (session !== null) {
     input += session.input;

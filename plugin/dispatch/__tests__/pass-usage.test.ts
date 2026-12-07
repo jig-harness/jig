@@ -476,17 +476,20 @@ describe("a pass-usage row", () => {
     claudeTranscripts(configDir, [
       {
         id: "c1",
-        role: "constructor",
-        usage: { input_tokens: 3, output_tokens: 4 },
+        role: "__proto__",
+        usage: {
+          input_tokens: 3,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 0,
+          output_tokens: 4,
+        },
       },
     ]);
     const root = temp("pass-usage-state-");
     const record = subscriptionLaunch("claude", configDir, SESSION);
     settleProviderEnd(record, { code: 0, output: "" }, { root });
-    expect(passUsageOf(record.id, root)).toMatchObject({
-      subagentTokens: 7,
-      subagentRoles: { constructor: 7 },
-    });
+    expect(passUsageOf(record.id, root)?.subagentTokens).toBe(7);
+    expect(passUsageOf(record.id, root)?.subagentRoles?.["__proto__"]).toBe(7);
   });
 
   it("classes how a pass ended", () => {
