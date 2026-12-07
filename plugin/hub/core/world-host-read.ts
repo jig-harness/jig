@@ -290,6 +290,34 @@ export function hostWorldReader(
   reader: WorldReader,
   storageFailure?: (thrown: unknown) => "busy" | "unavailable" | null,
 ) {
+  const load = (context: UnitContext, partition: string, targets: string[]) =>
+    ports.storage.run(context, partition, readWorldTargets, {
+      targets,
+      activeSince: Math.max(0, ports.clock.now() - ACTIVE_REPORT_MS),
+    });
+
+  function loadPartitions(context: UnitContext, parsed: readonly ReadTarget[]) {
+    const groups = new Map<string, Set<string>>();
+    for (const { partition, target } of parsed) {
+      let group = groups.get(partition);
+      if (group === undefined) {
+        group = new Set();
+        groups.set(partition, group);
+      }
+      group.add(target);
+    }
+    return new Map(
+      Array.from(groups, ([partition, targets]) => [
+        partition,
+        load(context, partition, [...targets]).then((result) =>
+          result.ok
+            ? ok(new Map(result.value.map((held) => [held.target, held])))
+            : result,
+        ),
+      ]),
+    );
+  }
+
   /** One target's answer; a late or unbudgeted refresh marks it for the background. */
   async function one(
     ...args: Parameters<typeof readOne>
@@ -309,13 +337,11 @@ export function hostWorldReader(
     activeNotOlderThan: number,
     refreshUntil: number,
     copyOnly: boolean,
+    initial: Outcome<HeldTarget | undefined>,
   ): Promise<Outcome<ReadResult>> {
     const { partition } = target;
-    const load = (unit: UnitContext) =>
-      ports.storage.run(unit, partition, readWorldTargets, {
-        targets: [target.target],
-        activeSince: Math.max(0, ports.clock.now() - ACTIVE_REPORT_MS),
-      });
+    const reload = (unit: UnitContext) =>
+      load(unit, partition, [target.target]);
     const copied = (held: HeldTarget | undefined) => ({
       copy: visible(target, held),
     });
@@ -323,7 +349,7 @@ export function hostWorldReader(
       unit: UnitContext,
       status: ReadStatus = {},
     ): Promise<Outcome<ReadResult>> => {
-      const current = await load(unit);
+      const current = await reload(unit);
       return current.ok
         ? ok({ ...copied(current.value[0]), ...status })
         : current;
@@ -340,12 +366,11 @@ export function hostWorldReader(
         fields: { target: target.target, partition },
       });
     };
-    const first = await load(context);
-    if (!first.ok) {
-      observeFailure(first.failure.code);
-      return first;
+    if (!initial.ok) {
+      observeFailure(initial.failure.code);
+      return initial;
     }
-    const held = first.value[0];
+    const held = initial.value;
     if (copyOnly || pullReadHold(held) !== null || fresh(held))
       return ok(copied(held));
 
@@ -374,7 +399,7 @@ export function hostWorldReader(
     if (ports.clock.now() >= refreshUntil) return stale("refresh-late");
 
     const refresh = async (unit: UnitContext): Promise<Outcome<ReadResult>> => {
-      const current = await load(unit);
+      const current = await reload(unit);
       if (!current.ok) return current;
       const latest = current.value[0];
       lastHeld = latest;
@@ -526,10 +551,12 @@ export function hostWorldReader(
       context.deadlineAt - REPLY_MARGIN_MS,
       ports.clock.now() + REFRESH_MS,
     );
+    const partitions = loadPartitions(context, parsed);
     return readResponse(
       await Promise.all(
-        parsed.map((target) =>
-          one(
+        parsed.map(async (target) => {
+          const loaded = await partitions.get(target.partition);
+          return one(
             context,
             auth.host,
             target,
@@ -537,8 +564,11 @@ export function hostWorldReader(
             activeNotOlderThan,
             refreshUntil,
             copyOnly,
-          ),
-        ),
+            loaded === undefined || loaded.ok
+              ? ok(loaded?.value.get(target.target))
+              : loaded,
+          );
+        }),
       ),
     );
   };
