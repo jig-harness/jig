@@ -117,17 +117,46 @@ function preservingUse(
   );
 }
 
-/** Whether a member access is written, updated or deleted rather than read. */
+/**
+ * Whether a member access is written: it stands in a target position of an
+ * assignment, an update or a delete. A target position is reached through
+ * the pattern nodes a destructuring assignment nests it in, not through the
+ * member's immediate parent alone, so `({ name: event.name } = …)` writes
+ * the member just as `event.name = …` does.
+ */
 function memberIsWritten(
   member: AstNode,
   ancestors: readonly AstNode[],
 ): boolean {
-  const grand = ancestors[ancestors.length - 2];
-  if (grand === undefined) return false;
-  if (grand.type === "AssignmentExpression") return grand.left === member;
-  if (grand.type === "UpdateExpression") return true;
+  let target: AstNode = member;
+  for (let at = ancestors.length - 2; at >= 0; at--) {
+    const parent = ancestors[at];
+    if (parent === undefined) return false;
+    if (parent.type === "AssignmentExpression") return parent.left === target;
+    if (parent.type === "ForInStatement" || parent.type === "ForOfStatement")
+      return parent.left === target;
+    if (parent.type === "UpdateExpression") return parent.argument === target;
+    if (
+      parent.type === "UnaryExpression" &&
+      String(parent.operator) === "delete"
+    )
+      return parent.argument === target;
+    if (!isPatternStep(parent, target)) return false;
+    target = parent;
+  }
+  return false;
+}
+
+/** Whether a destructuring pattern node wraps `target` as one of its
+ * elements, so the write check can walk out through it. */
+function isPatternStep(parent: AstNode, target: AstNode): boolean {
+  if (parent.type === "Property") return parent.value === target;
+  if (parent.type === "AssignmentPattern") return parent.left === target;
+  if (parent.type === "RestElement") return parent.argument === target;
   return (
-    grand.type === "UnaryExpression" && String(grand.operator) === "delete"
+    parent.type === "ObjectPattern" ||
+    parent.type === "ArrayPattern" ||
+    parent.type === "ParenthesizedExpression"
   );
 }
 

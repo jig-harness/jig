@@ -15,17 +15,24 @@
 //      `["event"](...)` are the same member). Properties resolve in
 //      source order, so a later spread or computed key that may define
 //      `name` counts against an earlier one, and a computed key the parser
-//      cannot read statically is refused rather than skipped. An emission's
-//      event value must be an object literal written at the site, or forward
-//      through a channel the inventory can prove unchanged: the port's own
-//      `event` member, the telemetry message channel's payload, or a
-//      `HubEvent`-typed parameter of a function whose every call site in the
-//      file passes a value this rule accepts. A forwarding body that can
-//      write, rebind, return or hand the event to a call this check cannot
-//      read does not preserve it, so it is refused; a computed member call
-//      this check cannot resolve, given an event-shaped value, is refused
-//      too. A constant binding is not proof — it can be written or escaped
-//      after its initializer — so it is refused. A runtime family
+//      cannot read statically is refused rather than skipped. An event is
+//      recognised by its role, never by its spelling: a construction or an
+//      emission through the port that builds its name at runtime must name a
+//      registered family, so no textual prefix decides whether a name needs
+//      a declaration. An emission's event value must be an object literal
+//      written at the site, or forward through a channel the inventory can
+//      prove unchanged: the port's own `event` member, the telemetry message
+//      channel's payload, or a `HubEvent`-typed parameter of a function whose
+//      own body preserves the event and whose every call site in the file
+//      passes a value this rule accepts. A forwarding body that can write,
+//      rebind, return or hand the event to a call this check cannot read does
+//      not preserve it, so it is refused — a member access counts as written
+//      whenever it stands in an assignment target, a destructuring pattern
+//      included, not only as the direct left side of an assignment; a
+//      computed member call this check cannot resolve, given an event-shaped
+//      value, is refused too. A constant binding is not proof — it can be
+//      written or escaped after its initializer — so it is refused. A runtime
+//      family
 //      (`WEBHOOK_OUTCOME_EVENTS` for `hub.webhook.${outcome}`) exempts a
 //      template only where its expressions are bound to the closed set's
 //      type as declared in the module that defines it — imported from there,
@@ -422,7 +429,10 @@ function inventoryLiteral(
       );
     return;
   }
-  if (!resolution.text.startsWith("hub.")) return;
+  // An event construction is a hub event by its shape, so its name is the
+  // inventory's to read or refuse whatever it spells. Any other literal
+  // carries one only when it is written in the hub namespace.
+  if (!construction && !resolution.text.startsWith("hub.")) return;
   if (resolution.kind === "literal") {
     names.set(resolution.text, rel);
     return;
@@ -660,7 +670,8 @@ function forwardedCallsInventoried(
 
 /** An event value the inventory accepts: an object literal, the telemetry
  * message channel's payload, or another forwarding parameter that passes
- * the same proof. */
+ * every part of the same proof — its own body leaves the event unchanged,
+ * and its callers in this file pass inventoried events in turn. */
 function inventoriedValue(
   value: AstNode,
   ancestors: readonly AstNode[],
@@ -677,7 +688,15 @@ function inventoriedValue(
     );
     if (parameter === null) return false;
     if (parameter.annotation !== `: ${EVENT_PARAMETER_TYPE}`) return false;
-    return forwardedCallsInventoried(parameter, site, depth + 1);
+    const proof: ForwardingContext = {
+      source: site.source,
+      program: site.program,
+      isEventCall: callsEvent,
+    };
+    return (
+      preservesParameter(parameter, proof, depth) &&
+      forwardedCallsInventoried(parameter, site, depth + 1)
+    );
   }
   return isMessagePayload(value, ancestors, site);
 }
@@ -817,9 +836,10 @@ function messageChannel(
 
 /**
  * Reads the object literal an emission passes: its final name must
- * resolve, and a hub event name it carries statically or through a
- * bound runtime family is registered. Returns whether the emission
- * stands.
+ * resolve, and it is registered — an emission through the port is a hub
+ * event whatever its name spells, so no prefix decides whether the name
+ * needs a declaration. A template is registered through its runtime
+ * family or refused. Returns whether the emission stands.
  */
 function readEmissionLiteral(object: AstNode, site: EmissionSite): boolean {
   const resolution = finalName(object, site.source);
@@ -831,7 +851,6 @@ function readEmissionLiteral(object: AstNode, site: EmissionSite): boolean {
     );
     return false;
   }
-  if (!resolution.text.startsWith("hub.")) return true;
   if (resolution.kind === "literal") {
     site.names.set(resolution.text, site.rel);
     return true;

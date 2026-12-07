@@ -302,6 +302,50 @@ test("a forwarding body that can change or replace the event it was handed fails
   ).toBe(0);
 });
 
+test("an event construction whose name a template builds is refused whatever its literal prefix", () => {
+  expect(
+    checkHubTelemetry(
+      copy(
+        `const prefix = "hub";\nport.event(unit, { name: \`\${prefix}.undeclared\`, at: 1, fields: {} });\n`,
+      ),
+    ),
+  ).toBe(1);
+  expect(
+    checkHubTelemetry(
+      copy(
+        `const prefix = "other";\nconst events = [{ name: \`\${prefix}.thing\`, at: 1, fields: {} }];\n`,
+      ),
+    ),
+  ).toBe(1);
+});
+
+test("a forwarding hop that mutates the event it forwards is refused, even when its own callers pass an inventoried literal", () => {
+  expect(
+    checkHubTelemetry(
+      copy(
+        `function forward(event: HubEvent) {\n  port.event(unit, event);\n}\nfunction outer(event: HubEvent) {\n  event.name = "hub.webhook.admitted";\n  forward(event);\n}\nouter({ name: "hub.webhook.ping", at: 1, fields: {} });\n`,
+      ),
+    ),
+  ).toBe(1);
+  expect(
+    checkHubTelemetry(
+      copy(
+        `function forward(event: HubEvent) {\n  port.event(unit, event);\n}\nfunction outer(event: HubEvent) {\n  Object.assign(event, { name: "hub.webhook.admitted" });\n  forward(event);\n}\nouter({ name: "hub.webhook.ping", at: 1, fields: {} });\n`,
+      ),
+    ),
+  ).toBe(1);
+});
+
+test("a forwarding body that writes the event through a destructuring assignment fails", () => {
+  expect(
+    checkHubTelemetry(
+      copy(
+        `function forward(event: HubEvent) {\n  ({ name: event.name } = { name: "hub.webhook.admitted" });\n  port.event(unit, event);\n}\nforward({ name: "hub.webhook.ping", at: 1, fields: {} });\n`,
+      ),
+    ),
+  ).toBe(1);
+});
+
 test("a job the hub runs that the cadence registry does not declare fails, and a registry that does not read cannot be checked", () => {
   const dir = copy();
   const path = registry(dir, "scheduled-jobs.yaml");
