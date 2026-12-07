@@ -6,8 +6,9 @@
  * bounded by the sweep interval.
  *
  * A new run reads from the first page even when the previous run stopped,
- * and once it reads past what that run read, it goes on from the older page
- * that run did not. The checkpoint (`redrive-checkpoint.ts`) keeps the
+ * and once it reads past what that run read, and past the original of each
+ * delivery it left waiting there, it goes on from the older page that run
+ * did not. The checkpoint (`redrive-checkpoint.ts`) keeps the
  * failures not yet asked for and, until the delivery ages out, what was
  * asked of each: a lagging delivery log causes no duplicate request, and
  * the original time holds when a scan reads only some of a delivery's
@@ -34,6 +35,7 @@ import type { HubPorts } from "./ports.ts";
 import {
   type Ask,
   type Asked,
+  coverOriginals,
   mergeSeen,
   onward,
   own,
@@ -248,23 +250,23 @@ async function fresh(
   // Legacy progress records nothing asked and may hold a days-old queue.
   const previous = stored?.asked === undefined ? null : stored;
   const since = reachedAt === null ? cutoff : reachedAt - MARK_MARGIN_MS;
+  const carried =
+    previous === null
+      ? {}
+      : unfinishedWork(previous.carried, previous.seen, previous.pending);
+  const asked = Object.fromEntries(
+    Object.entries(previous?.asked ?? {}).filter(([, [, at]]) => at >= cutoff),
+  );
   return ok({
     next: FIRST_PAGE,
     since: Math.min(since, previous?.since ?? cutoff),
     reached: null,
     oldest: null,
-    resume: olderPages(previous, cutoff),
+    resume: coverOriginals(olderPages(previous, cutoff), carried, asked),
     seen: {},
-    carried:
-      previous === null
-        ? {}
-        : unfinishedWork(previous.carried, previous.seen, previous.pending),
+    carried,
     pending: [],
-    asked: Object.fromEntries(
-      Object.entries(previous?.asked ?? {}).filter(
-        ([, [, at]]) => at >= cutoff,
-      ),
-    ),
+    asked,
     requested: 0,
     expired: 0,
   });

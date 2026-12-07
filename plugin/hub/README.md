@@ -479,7 +479,8 @@ The hub can ask GitHub to redeliver its App's own failed webhooks. Every
 ten minutes it refreshes the delivery log and works newest first, within
 the reconciliation sweep's interval. A slow log scan leaves half the run's
 time for the redelivery requests it already found, and the next run goes on
-from the older pages it did not reach. The hub determines the age from the
+from the older pages it did not reach, once it has read down to the original
+attempt of each delivery left waiting above them. The hub determines the age from the
 original attempt or a time-based delivery ID, and remembers it, with the
 requests made, for each delivery it asks for. A retried delivery, or one
 an earlier run left, waits until the current run's scan reads its original
