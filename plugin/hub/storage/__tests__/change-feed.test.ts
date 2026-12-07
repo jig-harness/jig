@@ -694,6 +694,38 @@ test("a host holds its scope call and 31 watch calls, and its 33rd held call is 
   });
 });
 
+test("a split line over the part limit is acknowledged and reported", async () => {
+  const store = contendedStore();
+  const { call } = await feed(store.ports);
+  const answer = await call("report", {
+    incarnation: "test",
+    records: [
+      {
+        repository: REPOSITORY,
+        kind: "line-part",
+        key: "latest",
+        generation: 1,
+        revision: 18,
+        body: { count: 17 },
+      },
+    ],
+  });
+  expect(answer.status).toBe(200);
+  expect(
+    store.events.filter((event) => event.name === "hub.report.line-skipped"),
+  ).toMatchObject([
+    {
+      code: "line-too-large",
+      fields: {
+        host: "host",
+        repository: REPOSITORY,
+        generation: 1,
+        parts: 17,
+      },
+    },
+  ]);
+});
+
 test("a held call whose unit stops frees its slot", async () => {
   const { call, cursor } = await feed(store(), 1);
   const held = await cursor({ scope: true });
