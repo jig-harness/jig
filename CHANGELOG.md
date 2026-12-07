@@ -404,6 +404,15 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.377.6] - 2026-12-07
+
+### Fixed
+
+- A drive takeover diagnoses and recovers ledgers only for its own pull
+  request. This avoids spending the helper deadline on unrelated diagnoses.
+  A failed doctor read reports the helper's exit code, deadline status and
+  first lines of standard error.
+
 ## [0.377.5] - 2026-12-07
 
 ### Fixed
@@ -13543,7 +13552,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.377.5...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.377.6...HEAD
+[0.377.6]: https://github.com/jig-harness/jig/compare/v0.377.5...v0.377.6
 [0.377.5]: https://github.com/jig-harness/jig/compare/v0.377.4...v0.377.5
 [0.377.4]: https://github.com/jig-harness/jig/compare/v0.377.3...v0.377.4
 [0.377.3]: https://github.com/jig-harness/jig/compare/v0.377.2...v0.377.3
