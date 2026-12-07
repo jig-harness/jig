@@ -350,6 +350,53 @@ describe("an open pull request from the hub's copy", () => {
     }
   });
 
+  it("serves every status context on its head past one page of the query, as a direct read of them all lists them", () => {
+    // 120 statuses beside the copy's own check and status, one failing past the first hundred.
+    const contexts = Array.from({ length: 120 }, (_, i) => ({
+      context: `status ${i}`,
+      url: `https://lint.example/status/${i}`,
+      state: i === 110 ? "failure" : "success",
+    }));
+    const statuses = Object.fromEntries(
+      contexts.map((status) => [
+        `status:${status.context}`,
+        { state: status.state, head: HEAD, url: status.url },
+      ]),
+    );
+    const fromQuery = listedPullRequest({
+      ...queried,
+      headRef: {
+        target: {
+          statusCheckRollup: {
+            contexts: {
+              pageInfo: { hasNextPage: false },
+              nodes: [
+                ...queried.headRef.target.statusCheckRollup.contexts.nodes,
+                ...contexts.map((status) => ({
+                  __typename: "StatusContext",
+                  context: status.context,
+                  targetUrl: status.url,
+                  state: status.state.toUpperCase(),
+                })),
+              ],
+            },
+          },
+        },
+      },
+    });
+    if (!fromQuery.ok) throw new Error(fromQuery.failure.reason);
+    for (const hold of [{}, { [PULL_READ_INCOMPLETE]: false }]) {
+      const node = served(held({ ...statuses, ...hold }));
+      expect(node.statusCheckRollup).toHaveLength(122);
+      const listed = listedOpen([node], READ);
+      expect(listed.ok && listed.value[0]).toMatchObject({
+        failingChecks: true,
+        checksState: "FAILURE:1,SUCCESS:121",
+      });
+      expect(listed).toEqual(listedOpen([fromQuery.value], READ));
+    }
+  });
+
   it("counts every unresolved thread of its inventory past one page of the query", () => {
     const threads = Object.fromEntries(
       Array.from({ length: 120 }, (_, i) => [
