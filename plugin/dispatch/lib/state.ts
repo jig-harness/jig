@@ -44,7 +44,7 @@
  *
  * The database is opened through the shared `shared/records/db.ts`, in WAL
  * mode, so `jig dispatch dashboard` and `jig dispatch log` read while a tick
- * writes. Ticks act one at a time, under the act lock; a tick's observe
+ * writes. Ticks decide one at a time, under the act lock; a tick's observe
  * phase writes only rows of the repositories it holds the observe lock of,
  * and the wrapper's claim and exit and a session's result are single
  * statements, all of which SQLite's own write lock orders, each waiting for

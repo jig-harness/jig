@@ -73,12 +73,16 @@ under the machine's one **act lock**, the tick reads this machine's launch
 records again and gives each repository a **turn** in rotated order, one
 after another: its plan and its outcome rows. The turns queue the launches
 and the labels; once every repository has had its turn, the launches run
-across all of them, one launch group at a time, and then each repository's
-finish step writes its labels. A launch changes what the next may admit (an
+across all of them, one launch group at a time, and each repository's
+finish step writes its labels once its own launches of the last group are
+done. A launch changes what the next may admit (an
 account's slots, the tick's allowances of workspace opens (the launches'
 and the follow-ups' own lane's), the account whose
-turn is next), so acts never overlap, and the admission order is the one the
-tick would take with no observe phase in front of it. Last, the tick closes: it settles what the
+turn is next), so no two ticks decide at once, and the admission order is the one the
+tick would take with no observe phase in front of it. The act lock is held
+only while the tick decides and writes what holds its decisions: a
+workspace's open and a launch's runtime call, which can run for minutes,
+run outside it (see **The act lock's critical sections** below). Last, the tick closes: it settles what the
 repositories it did not read still owe, copies the outcome log, writes the
 dashboard's line and writes its receipt. Once it has given up every lock, an
 applying tick refreshes the conflict rates of one repository it starts
@@ -135,8 +139,8 @@ flowchart TD
   end
   LOOP --> act
   act --> LOOP
-  LOOP -->|every repository planned| X[apply across all repositories, one launch group at a time:<br/>end own claims, then the rearm, pickup and follow-up stages,<br/>then each repository's finish: steer, notify, state labels]
-  X -->|all launches and closes done: give up the observe locks| CL[close: log rows for repositories not read, prune records]
+  LOOP -->|every repository planned| X[apply across all repositories, one launch group at a time:<br/>end own claims, then the rearm, pickup and follow-up stages,<br/>each repository's finish after its last group: steer, notify, state labels,<br/>then its observe locks given up; each open and launch call outside the act lock]
+  X -->|all launches and closes done| CL[close: log rows for repositories not read, prune records]
   CL --> E[copy the outcome log to month files, write the line,<br/>write the receipt, prune receipts, release the act lock]
   E --> RR[every lock given up: refresh the conflict rates that are due,<br/>at most once a day each, under a deadline]
 ```
@@ -176,14 +180,54 @@ lock, so a wait ends when the holder's act phase does; two sweeps waiting
 for each other's repositories each stop at their bound. Its one exception to
 taking no observe lock is the close, which tries the observe locks of the
 repositories it did not read, without waiting, to log their ended records,
-and leaves any it cannot take to the tick that holds it. A repository's observe lock is kept until every repository's launches
-and closes are done, so no tick acts on a repository from reads made before
-another tick acted on it; then the locks are given up together, and a
-wake-up for any repository that arrives before then finds it busy and
-retries. A single-repository tick (the
+and leaves any it cannot take to the tick that holds it. A repository's observe lock is kept until its own launches
+and close are done, so no tick acts on a repository from reads made before
+another tick acted on it; a repository with nothing to launch gives its
+locks up as the launches begin, and every other gives them up after its
+finish step, not after every repository's. A
+wake-up for a repository that arrives before then finds it busy and
+retries, unless the lock is lent (below). A single-repository tick (the
 Orca plugin's wake-up, or `jig send`'s) therefore reads and acts on its
 repository while a sweep reads or acts on the others, and waits only for
-the sweep's act phase, never for its reads.
+the sweep's short decisions under the act lock, never for its reads or its
+launches.
+
+**The act lock's critical sections.** The act lock is held while a tick
+reads the launch records and the host's gauges, advances the rotation
+cursor, admits each launch on an account, within the opens' allowances,
+the host's load and `priorities.enforce`'s order, writes the record or
+reservation that holds what it admitted, and writes its host-wide state,
+log and dashboard line. It is given up around the two runtime calls that
+can run for minutes (`act-yield.ts`): a workspace's open, bounded by
+`workspace_timeout`, and a launch's `launch` call. Before it is given up,
+what the call acts for is on disk: a launch's record is written before its
+`launch` call (see Launch records), and a launch admitted before its
+workspace opens holds its account's slot as a **reservation**, a file
+under `reservations/` naming the tick, the account and the kind of
+launch, which every tick's admission counts against the account's slots
+and the host's load. A reservation that cannot be written keeps the open
+under the act lock. Once the call is over, the tick takes the act lock
+back (waiting as long as its deadline allows; a tick that cannot is
+stopped as a defect, and acts on nothing more), removes its reservation
+before it writes the launch's record or gives the launch up, and reads the
+launch records and reservations other ticks wrote meanwhile: their slots
+and load count against what it admits next, and a reservation since gone
+gives its slot back. A tick holding the act lock therefore sees, for every
+launch admitted on another tick, either its reservation or its record, so
+`max_per_account`, the host's load and the opens' allowances hold across
+ticks. A reservation whose writer is gone (it died, or ran before the host
+restarted) holds nothing. A launch whose answer is lost, or that throws
+after it was sent, keeps its record pending and is replayed as before.
+
+While the call runs, the tick also lends the observe locks of the
+repositories still waiting for their turn (not the calling repository's,
+nor another checkout of it), so a wake-up for one of them reads and acts on
+it. It takes them back before the act lock, in the order every tick takes
+its locks; a repository another tick holds then, or one another tick wrote
+a launch record or reservation for meanwhile, is left to that tick for the
+rest of this one, and its report says so (`left`). A tick for the same
+repository as the call still finds it held, so two ticks never launch for
+one pull request or item.
 
 The act lock is the file `tick.lock`, which every earlier version of the
 tick took for its whole run. A host whose timer and wake-ups run different
@@ -1621,9 +1665,9 @@ workspace tool puts on its own open (`OPEN_LIMIT_MS` in
 open's start of its agent, and the calls around them), read from that
 constant rather than restated, so the two cannot drift apart; a shorter
 setting can cut off an open the tool itself would let finish. A tick
-opening a workspace holds the act lock for as long as the open runs; a tick
-that finds it held meanwhile reads its repositories and waits for it, up to
-two minutes. A launch whose answer is lost
+opening a workspace gives up the act lock while the open runs, its
+admitted slot held by a reservation, so another tick acts meanwhile (see
+The act lock's critical sections). A launch whose answer is lost
 is retried only by calling `launch` again with the same key, never as a
 fresh one, and its launch record, written before the call, holds its
 stage and slot meanwhile (see Launch records). An adapter that cannot keep
@@ -2392,7 +2436,7 @@ them. The outcome log also keeps a text
 copy, one file per month (`log-<year>-<month>.jsonl`), the archive that
 outlives any change to the database's schema.
 
-One tick acts at a time, under the act lock; what a tick's observe phase
+One tick decides at a time, under the act lock; what a tick's observe phase
 writes is keyed by its own repository, which no other tick reads or acts on
 meanwhile. The wrapper's claim and exit and a session's result are single
 writes that SQLite's own write lock orders against a tick's. The database runs in write-ahead logging mode,

@@ -29,10 +29,10 @@
  * timer's sweep waits; a repository another tick still holds after it is
  * left to that tick, and said on the receipt), then the act lock (`tick.lock`, the file
  * every earlier version took for its whole tick), waited for within
- * `ACT_LOCK_WAIT_MS`. A repository's observe lock is kept until its act
- * part is done, so a tick for one repository (a wake-up) reads and acts on
- * it while a sweep reads or acts on the others, and no two ticks act at
- * once. Everything the act phase depends on beyond the observation is read
+ * `ACT_LOCK_WAIT_MS`, and given up around each slow open and launch call
+ * (lib/act-yield.ts, lib/tick-act-lock.ts). A repository's observe locks are
+ * kept until its own launches and close are done, so a wake-up acts on its
+ * repository while a sweep acts on others. Whatever acting depends on is read
  * again under the act lock: the launch records, from which the apply state
  * (slots, the opens' allowance, the account turn, the rotation cursor and
  * the deadline) is built, and each target just before its launch.
