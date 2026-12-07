@@ -35,7 +35,7 @@ import { type ReadRecord, settledEnds } from "./launches.ts";
 import { keepOwedFollowups } from "./followup-window.ts";
 import { holdBack, type PlanInput, planTick } from "./plan.ts";
 import type { SessionsReport } from "./runtime/port.ts";
-import { deadlineOf, type TickContext } from "./tick-context.ts";
+import { allRecords, deadlineOf, type TickContext } from "./tick-context.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import type { RepoReport } from "./types.ts";
 import { judgesOrders, orderByStewardRecords } from "./steward-orders.ts";
@@ -56,6 +56,11 @@ import {
 import { parkOffObjective } from "./parked-priority.ts";
 import { epicsSourceOf } from "./progress-review-epics.ts";
 import { rearmLockNeeds } from "./rearm-lock-needs.ts";
+import { addProviderNeed } from "./provider-allow.ts";
+import { stewardReady } from "./actions/steward.ts";
+import { stateRoot } from "../receipts.ts";
+import { stationContextOf } from "./line-station.ts";
+import type { ServedStage } from "./account-stages.ts";
 
 /** Put the steward's recorded queue order on the tracked pickups, where this host owns the repository. */
 function orderTracked(
@@ -225,6 +230,7 @@ export async function planObserved(
   const input = observedInput(context, observation, onlyLabeled);
   planRepo(context, repo.slug, report, input);
   holdInvalidPolicyPickups(report, priorities.enforce === true);
+  await planProviderNeed(context, observation);
   // The merges planned other than done stay in view past the look-back.
   if (forge.ok && input.section.followupCommand !== null)
     keepOwedFollowups(
@@ -247,6 +253,46 @@ export async function planObserved(
   }
   planFailing(context, observation, onlyLabeled);
   report.planned = true;
+}
+
+/** A single repository need, regardless of how many launches the list blocks. */
+async function planProviderNeed(
+  context: TickContext,
+  observation: RepoObservation,
+): Promise<void> {
+  const { repo, section, report, stages } = observation.opened;
+  const machine = context.options.machine;
+  if (machine == null) return;
+  const ready = new Set<ServedStage>();
+  for (const { stage, release } of report.actions) {
+    if (stage === "followup" && release !== undefined) continue;
+    if (
+      (stage === "pickup" || stage === "rearm" || stage === "followup") &&
+      stages.has(stage)
+    )
+      ready.add(stage);
+  }
+  if (
+    context.apply === null &&
+    (await stewardReady(
+      {
+        machine,
+        records: allRecords(context),
+        root: stateRoot(),
+        startedAt: context.startedMs,
+      },
+      observation,
+      stationContextOf(repo.slug, context.lineInputs.get(report.path)),
+    ))
+  )
+    ready.add("steward");
+  addProviderNeed(
+    report,
+    machine.accounts,
+    repo.slug,
+    section.allowedProviders,
+    [...ready],
+  );
 }
 
 /**

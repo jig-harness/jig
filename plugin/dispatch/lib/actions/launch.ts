@@ -148,12 +148,14 @@ const LAUNCH_CALLS = 4;
 const PREPARATION_CALLS = 2;
 
 /** The identity checks admission may make: one per account, since each failed check moves on to the next. */
-function admissionChecks(state: ApplyState): number {
+function admissionChecks(state: Pick<ApplyState, "machine">): number {
   return Math.max(1, state.machine.accounts.length);
 }
 
 /** What the tick has left for reads that still leaves a runtime launch its preparation and its room; `null` for a tick that keeps no start. */
-export function readRoomMs(state: ApplyState): number | null {
+export function readRoomMs(
+  state: Pick<ApplyState, "startedAt" | "machine">,
+): number | null {
   const left = timeLeftMs(state);
   return left === null
     ? null
