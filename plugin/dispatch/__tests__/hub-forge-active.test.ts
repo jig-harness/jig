@@ -3,6 +3,8 @@
  * to (`lib/hub-forge.ts`). A pull request whose drive may run or be armed is
  * held to the active bound, as is one whose comments are capped or untrusted.
  * A complete trusted listing with no running drive can use the background bound.
+ * A copy holding more checks than one page of the repository query is served
+ * whole, with no read on the forge.
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
@@ -108,6 +110,29 @@ function untrusted(copy: Copy, pulls: readonly number[], at: number): void {
         version: at,
         copiedAt: at,
         confirmedAt: at,
+      };
+  }
+}
+
+/** Give each of `pulls` `count` passing check runs on its head, past one page of the repository query. */
+function manyChecks(copy: Copy, pulls: readonly number[], count: number): void {
+  for (const pull of pulls) {
+    const facts = copy.get(`pull:${pull}`)?.facts;
+    if (facts === undefined) throw new Error(`no copy of PR #${pull}`);
+    const head = (facts.head as { value: unknown }).value;
+    for (let i = 0; i < count; i++)
+      facts[`check:${5000 + i}`] = {
+        value: {
+          name: `job ${i}`,
+          status: "completed",
+          conclusion: "success",
+          head,
+          url: `https://ci.example/${pull}/${i}`,
+          suite: "9",
+        },
+        version: 0,
+        copiedAt: 0,
+        confirmedAt: 0,
       };
   }
 }
@@ -225,5 +250,29 @@ describe("the bound an enrolled tick holds an open pull request's copy to", () =
     expect(answer.failure.reason).toContain(
       "outside the active bound of a pull request whose drive may run or be armed",
     );
+  });
+});
+
+describe("open pull requests whose copies hold more than one page of the repository query", () => {
+  it("are served from the copy, every check with them, with no pull request and no repository read on the forge", async () => {
+    const now = currentMs();
+    const pulls = Array.from({ length: STALE_ON_FORGE + 1 }, (_, at) => at + 1);
+    const copy = copyOf(pulls.length);
+    confirm(copy, pulls, now, MINUTE_MS, false);
+    manyChecks(copy, pulls, 150);
+    const { answer, report, forge } = await served(copy, now);
+    expect(answer.ok ? "served" : answer.failure.reason).toBe("served");
+    if (!answer.ok) return;
+    expect(report.hubNotServed).toBeUndefined();
+    expect(forge).toEqual([]);
+    const read = await answer.value.repository("/unused");
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    expect(read.value.source).toBe("hub");
+    expect(read.value.open).toHaveLength(pulls.length);
+    for (const pr of read.value.open)
+      expect(
+        (pr as { statusCheckRollup?: unknown[] }).statusCheckRollup?.length,
+      ).toBe(150);
   });
 });

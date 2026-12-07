@@ -47,9 +47,9 @@
  * the middle of it. An open pull request the copy holds too large for an
  * answer (`oversized`), or holds no copy of inside its bound (absent, or
  * confirmed too long ago because its refresh did not finish inside the call),
- * or holds only in part or out of date (`heldOpenPull`'s `not-held`: its
- * checks or threads past a page of the query, a read held at its limits, a
- * mergeability read for an earlier head), is read on its own on the forge,
+ * or holds only in part or out of date (`heldOpenPull`'s `not-held`: a read
+ * held at its limits, a check on its head kept without its link, no thread
+ * inventory, a mergeability read for an earlier head), is read on its own on the forge,
  * one GraphQL request each, and the others come from the copy; its comments
  * and confirmation time are not used. Past `STALE_ON_FORGE` of those not
  * too large for an answer, the whole repository's forge part goes to the forge, which one
@@ -392,7 +392,9 @@ function onTheirOwn(
       "not-held",
       `${unheld.length} open pull requests the hub's copy does not serve, more than ${STALE_ON_FORGE} read on their own; PR #${first}: ${stale.get(first)}`,
     );
-  return ok([...copies.oversized, ...unheld]);
+  // Keep the reads in pull-number order across concurrent page reads, so the
+  // first failed read names the same pull whichever page answered first.
+  return ok([...copies.oversized.toSorted((a, b) => a - b), ...unheld]);
 }
 
 /**
@@ -589,8 +591,10 @@ export async function readHubMerges(
     mergePages,
   );
   if (!copies.ok) return copies;
-  const [large] = copies.value.oversized;
-  const [missing] = copies.value.unheld;
+  // Keep the fallback's choice stable across concurrent page reads: the
+  // smallest pull number names the missing or oversized merge.
+  const large = copies.value.oversized.toSorted((a, b) => a - b)[0];
+  const [missing] = [...copies.value.unheld].sort(([a], [b]) => a - b);
   if (missing !== undefined)
     return failed(
       "not-held",
@@ -618,7 +622,10 @@ function heldMerges(
 ): Held<HeldMerges> {
   const merged: MergedPr[] = [];
   const listings = new Map<number, unknown[] | null>();
-  for (const [pull, held] of copies) {
+  // The copies arrive in concurrent page order; check them in pull-number
+  // order, so the fallback names the same merge whichever page answered first.
+  const ordered = [...copies].sort(([a], [b]) => a - b);
+  for (const [pull, held] of ordered) {
     if ((held.confirmedAt ?? 0) < now - FRESHNESS_BOUND_MS.background)
       return failed(
         "not-held",
@@ -792,20 +799,22 @@ function notedOnTheirOwn(
 ): void {
   if (oversized.length === 0 && stale.size === 0) return;
   report.hubNotServed ??= [];
-  for (const pull of oversized)
+  // Keep each fallback group in pull-number order across concurrent page reads.
+  const staleInOrder = [...stale].sort(([a], [b]) => a - b);
+  for (const pull of oversized.toSorted((a, b) => a - b))
     report.hubNotServed.push({
       part: "pull",
       code: "not-held",
       reason: "the hub's copy is too large for an answer",
       pull,
     });
-  for (const [pull, reason] of stale)
+  for (const [pull, reason] of staleInOrder)
     report.hubNotServed.push({ part: "pull", code: "not-held", reason, pull });
   log.info(
     "the hub's copy does not serve these pull requests, so each is read on its own on the forge",
     {
       repository: slug,
-      reasons: [...stale].map(([pull, why]) => `#${pull}: ${why}`).join("; "),
+      reasons: staleInOrder.map(([pull, why]) => `#${pull}: ${why}`).join("; "),
     },
   );
 }

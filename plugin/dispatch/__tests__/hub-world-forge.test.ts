@@ -356,6 +356,105 @@ describe("an enrolled tick's forge part", () => {
     ]);
   }, 120_000);
 
+  it("orders fallback receipts independently of which copy fits in the first page", async () => {
+    const fallbacks = async (order: number[]) => {
+      const confirmedAt = currentMs() - 2 * HOUR_MS;
+      const { receipt } = await hubTick((copy) => {
+        for (const number of [7, 8]) {
+          const pull = pullOf(copy, number);
+          pull.confirmedAt = confirmedAt;
+          pull.facts.large = { value: "🌊".repeat(140_000), confirmedAt };
+        }
+        const repo = copy.get("repo") as CopyTarget;
+        repo.facts.openPulls = { value: order, confirmedAt: repo.confirmedAt };
+        return fromCopy(copy);
+      });
+      return receipt.repos[0]?.hubNotServed?.map((entry) => entry.pull);
+    };
+    expect(await fallbacks([7, 8])).toEqual([7, 8]);
+    expect(await fallbacks([8, 7])).toEqual([7, 8]);
+  }, 120_000);
+
+  it("names the same failed read of the oversized pull requests whichever page answers first", async () => {
+    const fallback = async (order: number[]) => {
+      const confirmedAt = currentMs() - 2 * HOUR_MS;
+      const { receipt } = await hubTick(
+        (copy) => {
+          for (const number of [7, 8]) {
+            const pull = pullOf(copy, number);
+            pull.confirmedAt = confirmedAt;
+            pull.facts.large = { value: "🌊".repeat(270_000), confirmedAt };
+          }
+          const repo = copy.get("repo") as CopyTarget;
+          repo.facts.openPulls = {
+            value: order,
+            confirmedAt: repo.confirmedAt,
+          };
+          return fromCopy(copy);
+        },
+        (w) => {
+          w.failCall("number=7", "the forge refused the read of PR #7");
+          w.failCall("number=8", "the forge refused the read of PR #8");
+        },
+      );
+      return receipt.repos[0]?.hubNotServed;
+    };
+    const refused = async (order: number[]) => {
+      const entries = await fallback(order);
+      return entries?.find((entry) => entry.part === "forge")?.reason;
+    };
+    expect(await refused([7, 8])).toContain("PR #7");
+    expect(await refused([8, 7])).toContain("PR #7");
+  }, 120_000);
+
+  it("names the same merge in the merges fallback whichever page answers first", async () => {
+    const fallback = async (order: number[], degrade: (copy: Copy) => void) => {
+      const { receipt } = await hubTick((copy) => {
+        degrade(copy);
+        const repo = copy.get("repo") as CopyTarget;
+        repo.facts.recentMerges = {
+          value: order,
+          confirmedAt: repo.confirmedAt,
+        };
+        return fromCopy(copy);
+      });
+      return receipt.repos[0]?.hubNotServed?.find(
+        (entry) => entry.part === "merges",
+      )?.reason;
+    };
+    const oversized = (copy: Copy) => {
+      for (const number of [5, 6]) {
+        const pull = pullOf(copy, number);
+        pull.facts.large = {
+          value: "🌊".repeat(270_000),
+          confirmedAt: pull.confirmedAt,
+        };
+      }
+    };
+    const missing = (copy: Copy) => {
+      copy.delete("pull:5");
+      copy.delete("pull:6");
+    };
+    const stale = (copy: Copy) => {
+      for (const number of [5, 6])
+        pullOf(copy, number).confirmedAt = currentMs() - 2 * HOUR_MS;
+    };
+    for (const order of [
+      [5, 6],
+      [6, 5],
+    ]) {
+      expect(await fallback(order, oversized)).toBe(
+        "the hub's copy of merged PR #5 is too large for an answer",
+      );
+      expect(await fallback(order, missing)).toMatch(
+        /^the hub holds no copy of merged PR #5 inside its bound: /,
+      );
+      expect(await fallback(order, stale)).toBe(
+        "the hub holds no copy of merged PR #5 inside its bound",
+      );
+    }
+  }, 240_000);
+
   it("names on the receipt why the forge part is read on the forge when the hub holds the repository outside its bound", async () => {
     const direct = await directOutcome();
     const staleRepository = (copy: Copy): ReadAnswer => {
@@ -692,7 +791,7 @@ describe("an enrolled tick's forge part", () => {
       }),
       expect.objectContaining({
         pull: 9,
-        reason: "the copy of PR #9 holds more threads than a page of the query",
+        reason: "the copy of PR #9 holds no thread inventory",
       }),
       expect.objectContaining({
         pull: 10,
