@@ -1588,8 +1588,9 @@ external monitor for the stopped-host notice.
    merges after the last one it read. Up to 5 open pull requests the copy
    holds no copy of inside their bound (a read-through the hub could not
    finish inside the call marks its target for a background read), or holds
-   only in part or out of date (checks or threads past a page of the query,
-   a read held at its limits, a mergeability read for an earlier head), are read
+   only in part or out of date (a read held at its limits, a check on its
+   head kept without its link, no thread inventory, a mergeability read for
+   an earlier head), are read
    on their own on the forge and the rest from the copy; past that the
    repository's query reads the whole forge part. The receipt names each
    part the hub did not serve and why (`hubNotServed`).
