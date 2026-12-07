@@ -9,11 +9,15 @@ import {
   annotationOf,
   nearestParameter,
   treeNodes,
+  visibleBindings,
 } from "./hub-event-names.ts";
 
 /** A parameter, and the function that declares it. */
 export interface ForwardParameter {
   readonly fn: AstNode;
+  /** The function's own ancestors, root first. The proof resolves names in
+   * the scopes around the function, so the chain cannot start at it. */
+  readonly fnAncestors: readonly AstNode[];
   readonly index: number;
   readonly annotation: string | null;
 }
@@ -23,12 +27,18 @@ export const MAX_FORWARD_DEPTH = 8;
 
 /**
  * What the proof reads: the file's source and program, and how to tell a
- * call of the emission target from any other call.
+ * call of the emission target itself from any other call. The predicate is
+ * the caller's, and answers only for a call whose target is the port: a
+ * same-named member of anything else can change the event it is handed, which
+ * is what this proof refuses.
  */
 export interface ForwardingContext {
   readonly source: string;
   readonly program: unknown;
-  readonly isEventCall: (node: AstNode) => boolean;
+  readonly isEventCall: (
+    node: AstNode,
+    ancestors: readonly AstNode[],
+  ) => boolean;
 }
 
 /** The name a forwarding parameter was declared with. */
@@ -76,7 +86,10 @@ export function preservesParameter(
   const name = parameterName(parameter);
   if (name === "") return false;
   const declared = (parameter.fn.params as AstNode[])[parameter.index];
-  for (const { node, ancestors } of treeNodes(parameter.fn)) {
+  for (const { node, ancestors } of treeNodes(
+    parameter.fn,
+    parameter.fnAncestors,
+  )) {
     if (node.type !== "Identifier" || String(node.name) !== name) continue;
     if (node === declared || namesNoBinding(node, ancestors)) continue;
     const resolved = nearestParameter(name, ancestors, context.source);
@@ -108,10 +121,15 @@ function preservingUse(
   if (parent.type !== "CallExpression") return false;
   const index = (parent.arguments as AstNode[]).indexOf(node);
   if (index < 0) return false;
-  if (context.isEventCall(parent)) return index === 1;
+  if (context.isEventCall(parent, ancestors)) return index === 1;
   const callee = isNode(parent.callee) ? parent.callee : null;
   if (callee === null || callee.type !== "Identifier") return false;
-  const forwarded = localForwardParameter(String(callee.name), index, context);
+  const forwarded = localForwardParameter(
+    String(callee.name),
+    index,
+    ancestors,
+    context,
+  );
   return (
     forwarded !== null && preservesParameter(forwarded, context, depth + 1)
   );
@@ -160,39 +178,50 @@ function isPatternStep(parent: AstNode, target: AstNode): boolean {
   );
 }
 
-/** The parameter at `index` of the file-local function `name`, null when the
- * function is not a local declaration this proof can read. */
+/**
+ * The parameter at `index` of the file-local function `name` the call at
+ * `callAncestors` resolves to, null when the call names no function this proof
+ * can read. The name must resolve to exactly one binding the call can see: a
+ * shadowing declaration the call sees too, or a parameter holding a function
+ * the file did not write, makes the call's target unreadable, and no other
+ * binding's body proves anything about this call.
+ */
 function localForwardParameter(
   name: string,
   index: number,
+  callAncestors: readonly AstNode[],
   context: ForwardingContext,
 ): ForwardParameter | null {
-  for (const { node } of treeNodes(context.program)) {
-    const fn = declaredFunction(node, name);
-    if (fn === null) continue;
-    const parameter = ((fn.params as AstNode[] | undefined) ?? [])[index];
-    if (!isNode(parameter) || parameter.type !== "Identifier") return null;
-    return {
-      fn,
-      index,
-      annotation: annotationOf(parameter, context.source),
-    };
-  }
-  return null;
+  const visible = visibleBindings(name, callAncestors, context.program);
+  const binding = visible[0];
+  if (visible.length !== 1 || binding === undefined) return null;
+  const fn = declaredFunction(binding.node, binding.ancestors.at(-1));
+  if (fn === null) return null;
+  const parameter = ((fn.params as AstNode[] | undefined) ?? [])[index];
+  if (!isNode(parameter) || parameter.type !== "Identifier") return null;
+  return {
+    fn,
+    fnAncestors:
+      fn === binding.node
+        ? binding.ancestors
+        : [...binding.ancestors, binding.node],
+    index,
+    annotation: annotationOf(parameter, context.source),
+  };
 }
 
-/** The function a node binds to `name`, or null when it binds none. */
-function declaredFunction(node: AstNode, name: string): AstNode | null {
-  if (node.type === "FunctionDeclaration")
-    return isNode(node.id) && String(node.id.name) === name ? node : null;
-  if (node.type !== "VariableDeclarator" || !isNode(node.init)) return null;
-  if (
-    !isNode(node.id) ||
-    node.id.type !== "Identifier" ||
-    String(node.id.name) !== name
-  )
+/** The function a binding makes `name` name, or null when it binds no
+ * function this proof can read. A `let` or `var` can be assigned another
+ * function after its initializer, so only a `const` is read through it. */
+function declaredFunction(
+  binding: AstNode,
+  declaration: AstNode | undefined,
+): AstNode | null {
+  if (binding.type === "FunctionDeclaration") return binding;
+  if (declaration?.kind !== "const") return null;
+  if (binding.type !== "VariableDeclarator" || !isNode(binding.init))
     return null;
-  const init = node.init;
+  const init = binding.init;
   return init.type === "ArrowFunctionExpression" ||
     init.type === "FunctionExpression"
     ? init

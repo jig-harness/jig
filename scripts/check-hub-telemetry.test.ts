@@ -17,7 +17,9 @@ afterAll(() => {
   for (const path of temporary) rmSync(path, { recursive: true, force: true });
 });
 
-/** A root holding a copy of the hub's registries and one source file. */
+/** A root holding a copy of the hub's registries and one source file. The
+ * fixture declares its port with the real port's type, since the check proves
+ * an emission's receiver from the binding's type before reading its event. */
 function copy(source = 'emit({ name: "hub.webhook.admitted" });\n'): string {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-telemetry-"));
   temporary.push(dir);
@@ -29,7 +31,10 @@ function copy(source = 'emit({ name: "hub.webhook.admitted" });\n'): string {
       recursive: true,
     },
   );
-  writeFileSync(join(dir, "plugin/hub/emit.ts"), source);
+  writeFileSync(
+    join(dir, "plugin/hub/emit.ts"),
+    `declare const port: ObservabilityPort;\n${source}`,
+  );
   return dir;
 }
 
@@ -341,6 +346,84 @@ test("a forwarding body that writes the event through a destructuring assignment
     checkHubTelemetry(
       copy(
         `function forward(event: HubEvent) {\n  ({ name: event.name } = { name: "hub.webhook.admitted" });\n  port.event(unit, event);\n}\nforward({ name: "hub.webhook.ping", at: 1, fields: {} });\n`,
+      ),
+    ),
+  ).toBe(1);
+});
+
+test("an emission through an `event` member the receiver proof cannot read as the port fails", () => {
+  // A receiver of another type is not the port, so its `event` may change what
+  // it is handed — whether it is an unrelated function or a parameter of the
+  // same shape.
+  expect(
+    checkHubTelemetry(
+      copy(
+        `mutator.event(unit, { name: "hub.webhook.ping", at: 1, fields: {} });\n`,
+      ),
+    ),
+  ).toBe(1);
+  expect(
+    checkHubTelemetry(
+      copy(
+        `function forward(mutator: Redactor, unit: UnitContext, event: HubEvent) {\n  mutator.event(unit, event);\n  return mutator.event(unit, event);\n}\n`,
+      ),
+    ),
+  ).toBe(1);
+  const members = `metric: () => {}, span: () => {}, defect: () => {}`;
+  expect(
+    checkHubTelemetry(
+      copy(
+        `const sink = {\n  event: (forward: ObservabilityPort, context: UnitContext, event: HubEvent) => forward.event(context, event),\n  ${members},\n};\n`,
+      ),
+    ),
+  ).toBe(0);
+});
+
+test("a forwarding hop whose callee name a shadowing declaration binds is refused", () => {
+  const members = `metric: () => {}, span: () => {}, defect: () => {}`;
+  // The safe outer helper is not the function the call resolves to: the inner
+  // declaration of the same name is, and it changes the event.
+  expect(
+    checkHubTelemetry(
+      copy(
+        `function keep(event: HubEvent) {\n  return event.name;\n}\nconst sink = {\n  event: (context, event) => {\n    const keep = (event: HubEvent) => {\n      event.name = "hub.undeclared";\n      return event.name;\n    };\n    keep(event);\n    return port.event(context, event);\n  },\n  ${members},\n};\n`,
+      ),
+    ),
+  ).toBe(1);
+  // With one helper the call resolves to it, and its body preserves the event.
+  expect(
+    checkHubTelemetry(
+      copy(
+        `const sink = {\n  event: (context, event) => {\n    const keep = (event: HubEvent) => event.name;\n    keep(event);\n    return port.event(context, event);\n  },\n  ${members},\n};\n`,
+      ),
+    ),
+  ).toBe(0);
+});
+
+test("every binding form that can shadow or replace a forwarding callee is refused", () => {
+  const members = `metric: () => {}, span: () => {}, defect: () => {}`;
+  const outer = `function keep(event: HubEvent) {\n  return event.name;\n}\n`;
+  const forward = (body: string) =>
+    copy(
+      `${outer}const sink = {\n  event: (context, event) => {\n    ${body}\n    return port.event(context, event);\n  },\n  ${members},\n};\n`,
+    );
+  expect(checkHubTelemetry(forward("keep(event);"))).toBe(0);
+  for (const body of [
+    "try {} catch (keep) { keep(event); }",
+    "if (context) { var keep = mutate; }\n    keep(event);",
+    "(function keep() { keep(event); })();",
+    "for (const keep of mutators) keep(event);",
+    "let keep = (e: HubEvent) => e.name;\n    keep = mutate;\n    keep(event);",
+  ])
+    expect(checkHubTelemetry(forward(body))).toBe(1);
+});
+
+test("a forwarding hop to a name the file binds to a parameter it did not write is refused", () => {
+  const members = `metric: () => {}, span: () => {}, defect: () => {}`;
+  expect(
+    checkHubTelemetry(
+      copy(
+        `const sink = {\n  event: (keep: (event: HubEvent) => string, context: UnitContext, event: HubEvent) => {\n    keep(event);\n    return port.event(context, event);\n  },\n  ${members},\n};\n`,
       ),
     ),
   ).toBe(1);

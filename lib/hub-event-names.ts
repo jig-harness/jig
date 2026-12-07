@@ -312,6 +312,208 @@ function enclosingFunctions(ancestors: readonly AstNode[]): readonly AstNode[] {
   return found;
 }
 
+/** A name one of the file's own constructs binds, and what binds it. */
+export interface FileBinding {
+  readonly name: string;
+  /** The node that carries the binding: a parameter, a variable declarator, a
+   * function or class declaration, an import specifier, or — for a name a
+   * destructuring pattern binds — the pattern's own identifier. */
+  readonly node: AstNode;
+  /** The node's ancestors, root first. */
+  readonly ancestors: readonly AstNode[];
+}
+
+/** The identifier nodes a binding pattern names, however deeply nested. */
+function* patternNames(pattern: unknown): Generator<AstNode> {
+  if (!isNode(pattern)) return;
+  switch (pattern.type) {
+    case "Identifier":
+      yield pattern;
+      return;
+    case "ObjectPattern":
+      yield* objectPatternNames(pattern);
+      return;
+    case "ArrayPattern":
+      yield* arrayPatternNames(pattern);
+      return;
+    case "AssignmentPattern":
+      yield* patternNames(pattern.left);
+      return;
+    case "RestElement":
+      yield* patternNames(pattern.argument);
+      return;
+    case "TSParameterProperty":
+      yield* patternNames(pattern.parameter);
+      return;
+    default:
+      return;
+  }
+}
+
+/** The names an object pattern's entries bind. */
+function* objectPatternNames(pattern: AstNode): Generator<AstNode> {
+  for (const property of (pattern.properties as unknown[] | undefined) ?? []) {
+    if (!isNode(property)) continue;
+    yield* patternNames(
+      property.type === "Property" ? property.value : property.argument,
+    );
+  }
+}
+
+/** The names an array pattern's elements bind. */
+function* arrayPatternNames(pattern: AstNode): Generator<AstNode> {
+  for (const element of (pattern.elements as unknown[] | undefined) ?? [])
+    yield* patternNames(element);
+}
+
+/** The functions whose parameters bind names. */
+const FUNCTION_BODIES = new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+]);
+const DECLARATIONS = new Set(["FunctionDeclaration", "ClassDeclaration"]);
+const IMPORT_SPECIFIERS = new Set([
+  "ImportSpecifier",
+  "ImportDefaultSpecifier",
+  "ImportNamespaceSpecifier",
+]);
+
+/** Declarations that bind their name in the scope around them. */
+const NAMED_DECLARATIONS = new Set([
+  ...DECLARATIONS,
+  "TSEnumDeclaration",
+  "TSModuleDeclaration",
+  "TSImportEqualsDeclaration",
+]);
+/** Expressions whose own name binds inside them alone. */
+const NAMED_EXPRESSIONS = new Set(["FunctionExpression", "ClassExpression"]);
+
+/** The name a node declares for itself, and the ancestors it binds under. */
+function* ownNames(
+  node: AstNode,
+  ancestors: readonly AstNode[],
+): Generator<FileBinding> {
+  if (!isNode(node.id) || node.id.type !== "Identifier") return;
+  const name = String(node.id.name);
+  if (NAMED_DECLARATIONS.has(node.type)) yield { name, node, ancestors };
+  if (NAMED_EXPRESSIONS.has(node.type))
+    yield { name, node, ancestors: [...ancestors, node] };
+}
+
+/** The names a function's parameters or a catch clause's parameter bind. */
+function* parameterNames(
+  node: AstNode,
+  ancestors: readonly AstNode[],
+): Generator<FileBinding> {
+  const parameters = FUNCTION_BODIES.has(node.type)
+    ? ((node.params as unknown[] | undefined) ?? [])
+    : node.type === "CatchClause"
+      ? [node.param]
+      : [];
+  for (const parameter of parameters)
+    for (const name of patternNames(parameter))
+      yield {
+        name: String(name.name),
+        node: name,
+        ancestors: [...ancestors, node],
+      };
+}
+
+/** The names a variable declarator binds. A `var` binds into the enclosing
+ * function or module, whatever blocks it is written in. */
+function* declaratorNames(
+  node: AstNode,
+  ancestors: readonly AstNode[],
+): Generator<FileBinding> {
+  if (node.type !== "VariableDeclarator" || !isNode(node.id)) return;
+  const scoped =
+    ancestors.at(-1)?.kind === "var"
+      ? ancestors.filter(
+          (scope) =>
+            scope.type === "Program" || FUNCTION_BODIES.has(scope.type),
+        )
+      : ancestors;
+  if (node.id.type === "Identifier") {
+    yield { name: String(node.id.name), node, ancestors: scoped };
+    return;
+  }
+  for (const name of patternNames(node.id))
+    yield { name: String(name.name), node: name, ancestors: scoped };
+}
+
+/**
+ * Every name the file's own syntax binds, with what binds it: a parameter, a
+ * catch clause, a variable declarator (a destructuring pattern's entries
+ * included), a declaration or a named expression, or an import. A name used
+ * without any of these being declared is bound nowhere in the file.
+ */
+function fileBindings(program: unknown): readonly FileBinding[] {
+  const found: FileBinding[] = [];
+  for (const { node, ancestors } of treeNodes(program)) {
+    found.push(
+      ...parameterNames(node, ancestors),
+      ...ownNames(node, ancestors),
+      ...declaratorNames(node, ancestors),
+    );
+    if (IMPORT_SPECIFIERS.has(node.type) && isNode(node.local))
+      found.push({ name: String(node.local.name), node, ancestors });
+  }
+  return found;
+}
+
+/** The node kinds that open a scope a name binds into. */
+const SCOPES = new Set([
+  "Program",
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+  "ClassExpression",
+  "BlockStatement",
+  "StaticBlock",
+  "CatchClause",
+  "ForStatement",
+  "ForInStatement",
+  "ForOfStatement",
+  "SwitchStatement",
+]);
+
+/**
+ * Whether the site whose ancestors are `siteAncestors` can see this binding:
+ * every scope the declaration sits in must also enclose the site, so a
+ * declaration in a sibling or inner block, or in an unrelated function, is
+ * not the one the site resolves to. Hoisting is unaffected — a declaration
+ * later in the same scope still carries that same scope chain.
+ */
+function declaresInto(
+  binding: FileBinding,
+  siteAncestors: readonly AstNode[],
+): boolean {
+  let at = 0;
+  for (const scope of binding.ancestors) {
+    if (!SCOPES.has(scope.type)) continue;
+    while (at < siteAncestors.length && siteAncestors[at] !== scope) at++;
+    if (at === siteAncestors.length) return false;
+    at++;
+  }
+  return true;
+}
+
+/**
+ * Every binding of `name` the site can see, per `declaresInto`. More than one
+ * means the name is shadowed somewhere the site sees, so no caller may read
+ * the name as any one of them.
+ */
+export function visibleBindings(
+  name: string,
+  siteAncestors: readonly AstNode[],
+  program: unknown,
+): readonly FileBinding[] {
+  return fileBindings(program).filter(
+    (binding) => binding.name === name && declaresInto(binding, siteAncestors),
+  );
+}
+
 /**
  * The nearest enclosing function's parameter of this name — the binding a
  * template's expression or an emission's value resolves to — with the
@@ -324,6 +526,7 @@ export function nearestParameter(
   source: string,
 ): {
   readonly fn: AstNode;
+  readonly fnAncestors: readonly AstNode[];
   readonly index: number;
   readonly annotation: string | null;
 } | null {
@@ -336,6 +539,7 @@ export function nearestParameter(
         if (String(parameter.name) === name)
           return {
             fn,
+            fnAncestors: ancestors.slice(0, ancestors.indexOf(fn)),
             index,
             annotation: annotationOf(parameter, source),
           };

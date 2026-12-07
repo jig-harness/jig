@@ -69,6 +69,7 @@ import {
   MAX_FORWARD_DEPTH,
   preservesParameter,
 } from "../lib/forwarding-proof.ts";
+import { isPortReceiver } from "../lib/port-receiver.ts";
 import {
   annotationOf,
   finalName,
@@ -507,7 +508,8 @@ function inventoryTemplate(
  * The emission boundary: a call of the observability port's `event`. The
  * event argument must be an object literal whose final name the inventory
  * reads, or forward through a channel the inventory proves — anything
- * else is refused.
+ * else is refused, and so is a call on a receiver this check cannot prove is
+ * the port.
  */
 function checkEmission(
   node: AstNode,
@@ -519,7 +521,9 @@ function checkEmission(
   names: Map<string, string>,
   refusals: string[],
 ): void {
-  if (!callsEvent(node)) return;
+  const callee = isNode(node.callee) ? node.callee : null;
+  if (callee === null || callee.type !== "MemberExpression") return;
+  if (memberKey(callee) !== "event") return;
   const emitted = eventArgument(node);
   if (emitted === null) return;
   const site: EmissionSite = {
@@ -532,6 +536,11 @@ function checkEmission(
     names,
     refusals,
   };
+  const receiver = isNode(callee.object) ? callee.object : null;
+  if (receiver === null || !isPortReceiver(receiver, ancestors, site)) {
+    refuseEmission(site, UNPROVEN_RECEIVER);
+    return;
+  }
   if (emitted.type === "ObjectExpression") {
     literalArgument(emitted, site);
     return;
@@ -578,13 +587,33 @@ const FORWARD_MUTABLE =
   "spread it, or pass it unchanged to the port or a local function that " +
   "preserves it in turn";
 
-/** Whether a call expression reads as the observability port's `event`:
- * the member's key resolves to `event`, whether written as `.event` or a
- * statically computed `["event"]`. */
-function callsEvent(node: AstNode): boolean {
+/** Why an emission through a receiver the check cannot prove is the port is
+ * refused: any other `event` member belongs to a function that may change the
+ * event it is handed. */
+const UNPROVEN_RECEIVER =
+  "calls a member named `event` on a receiver this check cannot prove is the " +
+  "observability port; its `event` member may change the event it is handed. " +
+  "Prove the receiver: the ports struct's `observability` member, or a " +
+  "parameter or constant typed as the port, or one a file-local function " +
+  "declared to return it builds";
+
+/** Whether a call expression calls the observability port's own `event`: a
+ * member named `event` on a receiver proven to be the port
+ * (lib/port-receiver.ts). */
+function callsPortEvent(
+  node: AstNode,
+  ancestors: readonly AstNode[],
+  program: unknown,
+  source: string,
+): boolean {
   const callee = isNode(node.callee) ? node.callee : null;
   if (callee === null || callee.type !== "MemberExpression") return false;
-  return memberKey(callee) === "event";
+  if (memberKey(callee) !== "event") return false;
+  const receiver = isNode(callee.object) ? callee.object : null;
+  return (
+    receiver !== null &&
+    isPortReceiver(receiver, ancestors, { program, source })
+  );
 }
 
 /** The event argument a call passes, null when it passes none. */
@@ -626,7 +655,8 @@ function identifierArgument(emitted: AstNode, site: EmissionSite): void {
   const proof: ForwardingContext = {
     source: site.source,
     program: site.program,
-    isEventCall: callsEvent,
+    isEventCall: (node, ancestors) =>
+      callsPortEvent(node, ancestors, site.program, site.source),
   };
   if (insidePortForward(site.ancestors)) {
     if (!preservesParameter(parameter, proof, 0))
@@ -691,7 +721,8 @@ function inventoriedValue(
     const proof: ForwardingContext = {
       source: site.source,
       program: site.program,
-      isEventCall: callsEvent,
+      isEventCall: (node, ancestors) =>
+        callsPortEvent(node, ancestors, site.program, site.source),
     };
     return (
       preservesParameter(parameter, proof, depth) &&
