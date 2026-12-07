@@ -51,7 +51,8 @@ import {
   settlePendingDrop,
   stampPendingDrop,
 } from "./report-bound.ts";
-import { REPORT_DATABASE, reclaimFreedSpace } from "./report-health.ts";
+import { reclaimFreedSpace } from "../../shared/records/reclaim.ts";
+import { REPORT_DATABASE } from "./report-health.ts";
 import {
   anyReceiptRejected,
   expireReceipts,
@@ -922,7 +923,10 @@ export async function reportHostTick(
         // before the write leaves the loss to a later receipt.
         if (measured !== undefined && reportedBy !== undefined)
           stampPendingDrop(outbox, reportedBy);
-        reclaimFreedSpace(outbox);
+        reclaimFreedSpace(
+          outbox,
+          "the outbox keeps its free pages until a later report",
+        );
         return drained(moved);
       },
       { root, name: "hub-report", waitMs: 0 },

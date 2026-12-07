@@ -43,6 +43,7 @@ const KINDS = [
   "scratch",
   "receipts",
   "orca-terminals",
+  "dispatch-state",
 ] as const satisfies readonly KindName[];
 
 /** A day's receipts (`2026-10-31`) or one run's id, as `receiptPaths` names them. */

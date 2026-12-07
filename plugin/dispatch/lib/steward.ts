@@ -147,7 +147,12 @@ type Membership = {
   ) => boolean;
 };
 
-/** Whether the digest a pass was handed holds what its record acts on. */
+/**
+ * Whether the digest a pass was handed holds what its record acts on.
+ * Retention keeps only the fields these checks read in a superseded run's
+ * digest (`trimmedDigest` in `state-retention.ts`): a check that reads
+ * another field adds it there.
+ */
 const MEMBERSHIP: Membership = {
   rearm: (record, digest) => {
     return digest.drives.some(
@@ -366,17 +371,31 @@ export function keepStewardRun(
   at: number,
   root = stateRoot(),
 ): void {
+  const text = JSON.stringify(digest);
+  const whole = digestFingerprint(text);
   stateDb(root)
     .query(
-      "INSERT INTO steward_runs (id, repo, hash, at_ms, digest) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO steward_runs (id, repo, hash, at_ms, digest, digest_sha256, digest_bytes) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .run(
       id,
       digest.repo,
       backlogHash(digest.backlog ?? []),
       at,
-      JSON.stringify(digest),
+      text,
+      whole.sha256,
+      whole.bytes,
     );
+}
+/** A whole digest's SHA-256 and length in bytes, which its run keeps after retention cuts the digest. */
+export function digestFingerprint(text: string): {
+  sha256: string;
+  bytes: number;
+} {
+  return {
+    sha256: createHash("sha256").update(text).digest("hex"),
+    bytes: Buffer.byteLength(text),
+  };
 }
 /** Take back a run whose pass never started, so its backlog members stay unjudged. */
 export function forgetStewardRun(id: string, root = stateRoot()): void {
@@ -523,7 +542,7 @@ export function readStewardDigest(
     : failed("unreadable", "the steward run has no valid digest");
 }
 
-function isStewardDigest(value: unknown): value is StewardDigest {
+export function isStewardDigest(value: unknown): value is StewardDigest {
   return (
     isMapping(value) &&
     value.version === 1 &&
