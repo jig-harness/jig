@@ -57,7 +57,14 @@ export async function withWorldReadLease<T, Code extends string>(
             { primary: answer.failure.cause, release: released.failure },
           );
     if (!released.ok) {
-      if (!deferRelease) return released;
+      // Keep the release failure identifiable to callers which must not
+      // treat a stranded lease as ordinary contention.
+      if (!deferRelease)
+        return failed(
+          released.failure.code,
+          `the read completed but failed to release its read lease: ${released.failure.reason}`,
+          { release: released.failure },
+        );
       // The completed read is usable. The lease expires at its deadline.
       deferRelease(released.failure);
     }

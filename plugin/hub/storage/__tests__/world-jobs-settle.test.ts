@@ -409,6 +409,45 @@ test("re-validation yields before a read could overrun its 30-second chunk", asy
   }
 });
 
+test("re-validation rechecks its settlement budget after listing a target", async () => {
+  const { close, context, ports, put } = fixture();
+  try {
+    const drive = { driveLabel: { value: true, version: START } };
+    expect((await put(REPOSITORY, [pull(1, drive)])).ok).toBe(true);
+    const reads: string[] = [];
+    const delayed = {
+      ...ports,
+      storage: {
+        ...ports.storage,
+        run: (async (unit, partition, op, input) => {
+          const result = await ports.storage.run(unit, partition, op, input);
+          if (op === listTargets) ports.advance(20_000);
+          return result;
+        }) as typeof ports.storage.run,
+      },
+    };
+    const reader: WorldReader = {
+      read: async (_unit, input) => {
+        reads.push(input.target);
+        return ok({ writes: [], notModified: true });
+      },
+      inventory: async () => ok({ writes: [], next: null }),
+    };
+    const active = reconciliationHandler(
+      delayed,
+      reader,
+      setup([REPOSITORY]),
+      true,
+    );
+    expect(
+      await active(context(), { job: ACTIVE_JOB, dueAt: ports.clock.now() }),
+    ).toEqual(ok(undefined));
+    expect(reads).toEqual([]);
+  } finally {
+    close();
+  }
+});
+
 test("re-validation leaves a read that ran out of its own time for the next walk, unless its lease stayed held", async () => {
   const { close, context, events, job, ports, put } = fixture();
   try {

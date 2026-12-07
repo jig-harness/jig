@@ -322,6 +322,10 @@ async function readRepositories(
       },
       done: false,
     });
+  // Listing and taking the read lease also consume the chunk. Do not start a
+  // bounded read unless its settlement window still fits after both.
+  if (context.deadlineAt - ports.clock.now() - SETTLE_MS < READ_MS)
+    return ok({ progress, done: false, yield: true });
   const read = await refreshWorld(
     ports,
     reader,

@@ -457,8 +457,16 @@ function pauseWalk(walk: Walk): StepResult<Progress> {
   return { progress: walk, done: false, yield: true };
 }
 
-function contended(failure: Failure): boolean {
-  return failure.code === "busy" && !failedToReleaseRead(failure);
+function contended(ports: WorldJobPorts, failure: Failure): boolean {
+  if (failure.code === "busy") return !failedToReleaseRead(failure);
+  // `readWithin` turns a store throw into a Defect outcome before it reaches
+  // this boundary. Recover the storage classification from that cause so a
+  // locked read yields the checkpoint just like a returned busy failure.
+  return (
+    failure.code === "defect" &&
+    failure.cause instanceof Defect &&
+    ports.storage.thrownClass?.(failure.cause.cause) === "busy"
+  );
 }
 
 /**
@@ -484,7 +492,7 @@ async function turnOrPause(
     const message = thrown instanceof Error ? thrown.message : String(thrown);
     stepped = failed("busy", message, thrown);
   }
-  if (stepped.ok || !contended(stepped.failure)) return stepped;
+  if (stepped.ok || !contended(ports, stepped.failure)) return stepped;
   noteContended(ports, context, "walk", stepped.failure);
   return ok(pauseWalk(walk));
 }
