@@ -69,6 +69,9 @@ describe("the merges' pages", () => {
     const mergedAt = isoFromMs(now - hour);
     const firstMerge = 100;
     const mergeCount = 350;
+    // Slow enough that 35 pages at eight wide need more time than one call's
+    // window, so a page queued behind the pool must keep its own budget.
+    const mergePageMs = 450;
     const makePull = (number: number) => ({
       ...openPr(number, `feature/${number}`),
       baseRefOid: "b".repeat(40),
@@ -112,7 +115,7 @@ describe("the merges' pages", () => {
       peakMerges = Math.max(peakMerges, activeMerges);
       overlapped ||= openInFlight;
       try {
-        await Bun.sleep(30);
+        await Bun.sleep(mergePageMs);
         return serve(targets);
       } finally {
         activeMerges--;
