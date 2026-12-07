@@ -475,6 +475,7 @@ the file modes are not.
 | A delivery's body | Until it is applied, then 24 hours | Each partition budgets 100 MiB for bodies awaiting application. A new body that would exceed that budget is admitted by id and marked for an authoritative re-read. Applying a delivery frees budget immediately. An unapplied delivery keeps its rows, and a delivery's row stays as long as its body |
 | Bodies and validators of conditional reads | 24 hours since last use, as the drive's read cache keeps them | A validator older than that rarely matches |
 | World-view facts of closed work | 7 days after the work closed | The dashboard's recent-closed view, and the 7 days every host looks back for merges that want a follow-up, so the copy's listing can cover that look-back |
+| A split line's part whose generation was never published | 6 hours after the hub accepted it, reclaimed when the line is next written and by the trimming job | A host sends a generation within a few ticks; one it abandoned would otherwise hold the line's staging quota. A host whose generation expired stages the line again |
 | Host tick receipts | 7 days after the hub accepted them | The dashboard's recent receipts and a full week of acceptance measurements |
 | A host's outbox of records waiting for the hub (`hub-report.sqlite` on the host) | Tick receipts 7 days after the tick, the hub's receipt retention; other records 30 days after they were observed | The host's own cutoff is a separate policy from the hub's: the hub keeps a receipt 7 days after it accepts it, so a late receipt would stay longer, but the host does not send a receipt observed more than 7 days ago. The outbox's receipts are also bounded in bytes: over 256 MiB of live pages, it drops the oldest receipts the hub already acknowledged, then the oldest receipts still waiting, and the tick receipt's `hubReport.dropped` counts the receipts dropped unsent — a count a drain stopped before its receipt keeps in the outbox, naming the run whose receipt was handed it, until that run's receipt file is written and the next report clears it. Current-state records are never dropped for bytes, since staging writes them again from their source, so a host whose current-state records and database overhead alone exceed the bound stays above it: the tick warns and records the bytes still over as `hubReport.overbound`. A dropped or oversized receipt is remembered per repository and run, so a file whose one repository's row was dropped still takes an amendment to its surviving rows and, once the hub lost its state, replays the dropped row from its file |
 | Copies of host records, correspondence and comment text included | 30 days after their work closed; a retired incarnation's rows 7 days after its host's next incarnation first reports | As long as a dashboard shows closed work |
@@ -713,7 +714,13 @@ hub's identity key ([Reaching the hub](#reaching-the-hub-only-the-webhook-path-i
   split lines receives bounded parts and a final record describing them.
   The host keeps sending those parts across ticks until the hub acknowledges
   that record. The hub's storage reader returns the last complete line
-  while the parts arrive, then returns the new line with all its needs. A host logs an
+  while the parts arrive, then returns the new line with all its needs.
+  Per line (one repository of one host incarnation) the hub stages at most
+  one generation's worth of parts outside the published one, 16 parts and
+  16 MiB; it refuses the whole generation of a part past either bound, and
+  a final record its parts do not complete. A refused generation is
+  acknowledged, discarded and named in the answer's `refused` list, and the
+  host drops it and stages the line again on its next tick. A host logs an
   unsendable record's repository, kind and encoded size and sends the other
   records. Older hubs still receive lines that fit in a single report.
   The hub never asks a host for anything, since hosts accept no connection
