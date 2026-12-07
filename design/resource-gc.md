@@ -274,8 +274,11 @@ this design sweeps on every run of anything.
 
 ### Proposed recovery for worktrees with verified files
 
-A verifier establishes that particular bytes are generated. Collection also
-needs to preserve bytes that a writer changes or creates after that check.
+A verifier establishes that particular bytes are generated. At that original
+verification, before any writer can change the tree, capture a trusted inventory
+and content evidence, including paths that are absent. Collection also needs to
+preserve bytes that a writer changes or creates after that check; no later scan
+can replace this baseline.
 The current [removal guard](../plugin/gc/kinds/worktree-removal-admission.ts)
 keeps covered worktrees. It stays in force until both the Git and
 workspace-registry backends can meet the recovery contract below.
@@ -334,10 +337,9 @@ still consumes disk. Automatic cleanup requires positive proof that the
 backend has ended or fenced every writer, including inherited file and
 directory descriptors and writable mappings, and that exclusion continues
 through deletion. Process scans and elapsed retention time cannot supply
-that proof. After writer exclusion, compare the retained tree with the
-trusted inventory and content evidence captured before the remove hook,
-including paths that were absent, and run the trusted verifiers again.
-A later scan may detect changes but cannot replace that baseline. Keep the tree for recovery if any
+that proof. After writer exclusion, compare the retained tree with the trusted
+inventory and content evidence captured at the original verification, and run
+the trusted verifiers again. Keep the tree for recovery if any
 path was added, removed, replaced, or changed, or if any comparison or
 verification fails, times out, or is unavailable. Use object identity and
 change evidence as well as hashes so equal bytes alone cannot clear a
