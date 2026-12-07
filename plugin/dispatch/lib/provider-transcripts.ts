@@ -44,6 +44,7 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -138,6 +139,7 @@ function safePinTarget(root: string, rel: string): string | null {
 function writeAtomicPinFile(
   target: string,
   content: string | Uint8Array,
+  preserveExisting = false,
 ): void {
   const parent = dirname(target);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
@@ -147,9 +149,22 @@ function writeAtomicPinFile(
   );
   try {
     writeFileSync(tmp, content, { mode: 0o600 });
-    renameSync(tmp, target);
+    if (preserveExisting) {
+      linkSync(tmp, target);
+      rmSync(tmp);
+    } else {
+      renameSync(tmp, target);
+    }
   } catch (error) {
     rmSync(tmp, { force: true });
+    if (
+      preserveExisting &&
+      (error as NodeJS.ErrnoException).code === "EEXIST" &&
+      typeof content === "string" &&
+      lstatSync(target, { throwIfNoEntry: false })?.isFile() === true &&
+      readFileSync(target, "utf8") === content
+    )
+      return;
     throw error;
   }
 }
@@ -163,6 +178,7 @@ function writeAtomicPinFile(
 export function materializeProviderPinFiles(
   configDir: string,
   files: Readonly<Record<string, string>>,
+  preserveExisting = false,
 ): boolean {
   if (!owned(configDir)) return false;
   const root = resolve(configDir);
@@ -170,7 +186,7 @@ export function materializeProviderPinFiles(
     for (const [rel, content] of Object.entries(files)) {
       const target = safePinTarget(root, rel);
       if (target === null) return false;
-      writeAtomicPinFile(target, content);
+      writeAtomicPinFile(target, content, preserveExisting);
     }
     return true;
   } catch (error) {

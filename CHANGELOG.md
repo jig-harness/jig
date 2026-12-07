@@ -404,6 +404,33 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.381.0] - 2026-12-07
+
+### Added
+
+- Configure Anthropic Messages endpoints for Claude Code and OpenAI Responses endpoints for Codex in the machine file, including OpenScale. Each profile pins its endpoint hosts and requires its own entry in the repository's provider allow list. Compatible-profile accounts remain configured, not admitted until their harness request path can refuse cross-host redirects.
+
+## [0.380.2] - 2026-12-07
+
+### Fixed
+
+- `jig dispatch` no longer re-drives a drive parked on its round ceiling or
+  its divergence park (`round-ceiling`, `divergence-stop`) when its pull
+  request conflicts with its base. Each move of the base cost a launch, an
+  account slot and a `jig:parked`/`jig:driving` label flip for a drive that
+  waits on a person's call whether to drive on at all; at the ceiling it
+  parked again before any pass. It now stays parked until a person answers
+  the park or re-arms the drive, and a base that moves no longer sends a
+  new notice for a parked pull request. A drive parked on an ordinary
+  question whose pull request conflicts is re-driven once per head of the
+  pull request, so a base that keeps moving no longer re-launches it.
+- A hold label left on a pull request when it merges no longer stands its
+  follow-up down without a word. The line and the dashboard's "What is
+  coming" list it in a group of its own, "Follow-up held (merged)", with a
+  reason that names the merge, apart from the open pull requests a hold keeps
+  off. `jig ask followup@…` says the follow-up waits on a person releasing the
+  hold (`jig send followup@<owner>/<name> <PR> release`).
+
 ## [0.380.1] - 2026-12-07
 
 ### Fixed
@@ -13646,7 +13673,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.380.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.381.0...HEAD
+[0.381.0]: https://github.com/jig-harness/jig/compare/v0.380.2...v0.381.0
+[0.380.2]: https://github.com/jig-harness/jig/compare/v0.380.1...v0.380.2
 [0.380.1]: https://github.com/jig-harness/jig/compare/v0.380.0...v0.380.1
 [0.380.0]: https://github.com/jig-harness/jig/compare/v0.379.1...v0.380.0
 [0.379.1]: https://github.com/jig-harness/jig/compare/v0.379.0...v0.379.1

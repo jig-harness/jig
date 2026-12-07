@@ -1550,7 +1550,10 @@ make, use the entry's term instead.
   CI-repair budget or a pass deadline that recurred, once per head; a failure
   while the pull request conflicts with its base, once per pair of heads.
   So is a drive parked on a question for a person whose pull request comes
-  to conflict with its base: the re-drive attempts to merge the base, and
+  to conflict with its base, once per head of the pull request (a base that
+  moves is no new attempt), unless it waits on its round ceiling or its
+  divergence park, which ask a person whether to drive it on at all: the
+  re-drive attempts to merge the base, and
   parks again on the questions still open only when that repair succeeds;
   with repair disabled or spent, an unreadable base or a failed repair it
   stops as a conflicting pull request instead.
@@ -2664,6 +2667,14 @@ make, use the entry's term instead.
   day for credit that is spent
   ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#provider-accounts),
   [design/provider-accounts.md](design/provider-accounts.md)).
+- **Compatible provider profile** — a machine-file declaration that adds a
+  named provider route for an Anthropic Messages or OpenAI Responses
+  endpoint. It binds that protocol to its harness credential variable and a
+  list of allowed hosts; each account names an explicit base URL on one of
+  them. This is a protocol and host pin, not a *harness profile* or a
+  *transport profile*. A compatible-profile account is configured, not
+  admitted until its harness request path can refuse cross-host redirects
+  ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#compatible-provider-profiles)).
 - **Credential reference** — the name of a secret in a store, such as
   `op://Vault/item/field`, written in configuration where the secret itself
   would otherwise go. A command the host configures turns the reference
