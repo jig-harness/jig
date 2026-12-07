@@ -202,19 +202,19 @@ fields:
     default: start
     read_by: [dispatch]
     repository_only: true
-    since: next
+    since: 0.378.0
   priorities.start_policy.hold_bug_other:
     type: boolean
     default: false
     read_by: [dispatch]
     repository_only: true
-    since: next
+    since: 0.378.0
   priorities.start_policy.objective_bugs:
     type: boolean
     default: false
     read_by: [dispatch]
     repository_only: true
-    since: next
+    since: 0.378.0
 
   dispatch.identity:
     type: string
