@@ -6,6 +6,8 @@ import {
   LATEST_LINE_KEY,
   LINE_PART_CAPABILITY,
   LINE_PART_KIND,
+  LINE_PART_LIMIT,
+  LINE_PART_UNITS,
   REPORT_BYTES,
   type ReportRecord,
 } from "../core/host-wire.ts";
@@ -44,10 +46,6 @@ export function* lineRecords(line: LineSnapshot): Iterable<LineRecord> {
   }
 }
 
-// A UTF-16 code unit in serialized JSON takes at most three UTF-8 bytes
-// when wrapped as a JSON string. Leave room for the report and part fields.
-const PART_UNITS = Math.floor((REPORT_BYTES - 4096) / 3);
-
 /** Split serialized JSON without splitting a surrogate pair. The manifest
  * follows the parts so a hub can leave the prior line visible until then. */
 function lineParts(
@@ -62,7 +60,8 @@ function lineParts(
   const parts: LineRecord[] = [];
   let start = 0;
   while (start < json.length) {
-    let end = Math.min(start + PART_UNITS, json.length);
+    if (parts.length === LINE_PART_LIMIT) return null;
+    let end = Math.min(start + LINE_PART_UNITS, json.length);
     const last = json.charCodeAt(end - 1);
     if (end < json.length && last >= 0xd800 && last <= 0xdbff) end--;
     parts.push({
@@ -99,6 +98,13 @@ export function observedReportStager(
     outbox
       .query("DELETE FROM report_records WHERE kind = ?")
       .run(LINE_PART_KIND);
+  // An older host may have staged an oversized line that the hub now
+  // refuses. Remove the generation so it cannot block later revisions.
+  outbox
+    .query(`DELETE FROM report_records WHERE kind = ? AND
+    repository IN (SELECT repository FROM report_records WHERE
+      kind = ? AND key = ? AND json_extract(body, '$.count') > ?)`)
+    .run(LINE_PART_KIND, LINE_PART_KIND, LATEST_LINE_KEY, LINE_PART_LIMIT);
   const manifestRow = outbox.query<
     { revision: number; body: string },
     [string, string, string]

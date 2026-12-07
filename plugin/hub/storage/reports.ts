@@ -17,6 +17,8 @@ import {
   asObject,
   LATEST_LINE_KEY,
   LINE_PART_KIND,
+  LINE_PART_LIMIT,
+  LINE_PART_UNITS,
 } from "../core/host-wire.ts";
 import { sha256 } from "../core/sha256.ts";
 import { type HubDatabase, implement } from "./prepared.ts";
@@ -57,13 +59,41 @@ function lineBody(text: string | null | undefined) {
   return parsed.ok ? asObject(parsed.value) : null;
 }
 
+function arrayOf(value: unknown, matches: (entry: unknown) => boolean) {
+  return Array.isArray(value) && value.every(matches);
+}
+
+const string = (value: unknown) => typeof value === "string";
+const object = (value: unknown) => asObject(value) !== null;
+
+function isNeed(value: unknown) {
+  const need = asObject(value);
+  return (
+    need !== null &&
+    string(need.cause) &&
+    string(need.stage) &&
+    string(need.repo) &&
+    string(need.target) &&
+    string(need.since) &&
+    string(need.reason) &&
+    arrayOf(need.decisions, object) &&
+    arrayOf(need.workspaces, string)
+  );
+}
+
 function lineSnapshot(text: string) {
   const line = lineBody(text);
+  const repo = asObject(line?.repo);
   if (
     line === null ||
-    typeof line.runId !== "string" ||
-    !Array.isArray(line.needs) ||
-    asObject(line.repo) === null
+    !string(line.runId) ||
+    !arrayOf(line.needs, isNeed) ||
+    repo === null ||
+    !(string(repo.slug) || (repo.slug === null && string(repo.lastSlug))) ||
+    !string(repo.path) ||
+    !arrayOf(repo.stages, string) ||
+    !arrayOf(repo.failedReads, object) ||
+    !arrayOf(repo.notes, string)
   )
     return null;
   return line;
@@ -78,6 +108,7 @@ function assembleParts(manifest: LineRow, rows: readonly LineRow[]) {
     generation < 1 ||
     count !== revision - generation ||
     count < 1 ||
+    count > LINE_PART_LIMIT ||
     typeof digest !== "string" ||
     !/^[a-f0-9]{64}$/.test(digest)
   )
@@ -93,7 +124,11 @@ function assembleParts(manifest: LineRow, rows: readonly LineRow[]) {
   for (let index = 0; index < count; index++) {
     const row = chunks.get(`${generation}:${index}`);
     const piece = lineBody(row?.body)?.chunk;
-    if (row?.revision !== generation + index || typeof piece !== "string")
+    if (
+      row?.revision !== generation + index ||
+      typeof piece !== "string" ||
+      piece.length > LINE_PART_UNITS
+    )
       return null;
     parts.push(piece);
   }

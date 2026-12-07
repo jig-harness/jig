@@ -25,6 +25,7 @@ import {
   LATEST_LINE_KEY,
   LINE_PART_CAPABILITY,
   LINE_PART_KIND,
+  LINE_PART_LIMIT,
   readReport,
   REPORT_BYTES,
   REPORT_LIMIT,
@@ -359,39 +360,52 @@ test("reports a line whose needs exceed one page and switches the hub copy on it
       value: { runId: "large", needs },
     });
 
-    const storeParts = (digestText: string) =>
-      copy.store({
+    const storeParts = (chunk: string, digestText = chunk, count = 1) => {
+      const generation = acknowledgement + 1;
+      const header = { repository: REPO, kind: LINE_PART_KIND, generation };
+      return copy.store({
         incarnation: hostIncarnation(path),
         records: [
+          ...Array.from({ length: count }, (_, index) => ({
+            ...header,
+            key: `${generation}:${index}`,
+            revision: generation + index,
+            body: { chunk: index === 0 ? chunk : "" },
+          })),
           {
-            repository: REPO,
-            kind: LINE_PART_KIND,
-            key: `${acknowledgement + 1}:0`,
-            generation: acknowledgement + 1,
-            revision: acknowledgement + 1,
-            body: { chunk: "{}" },
-          },
-          {
-            repository: REPO,
-            kind: LINE_PART_KIND,
+            ...header,
             key: LATEST_LINE_KEY,
-            generation: acknowledgement + 1,
-            revision: acknowledgement + 2,
+            revision: generation + count,
             body: {
-              count: 1,
+              count,
               digest: createHash("sha256").update(digestText).digest("hex"),
             },
           },
         ],
       });
-    const corrupt = await storeParts("changed");
+    };
+    const previous = await copy.read();
+    if (!previous.ok || !previous.value)
+      throw new Error("expected a stored line");
+    const valid = JSON.stringify({
+      ...previous.value,
+      runId: "replacement",
+      needs: [],
+    });
+    const corrupt = await storeParts(valid, "changed");
     expect(corrupt).toEqual({
       ok: true,
       value: { stale: true, reason: "incomplete-line" },
     });
 
-    const malformed = await storeParts("{}");
+    const malformed = await storeParts(
+      JSON.stringify({ ...previous.value, needs: [null] }),
+    );
     expect(malformed).toEqual({
+      ok: true,
+      value: { stale: true, reason: "incomplete-line" },
+    });
+    expect(await storeParts(valid, valid, LINE_PART_LIMIT + 1)).toEqual({
       ok: true,
       value: { stale: true, reason: "incomplete-line" },
     });

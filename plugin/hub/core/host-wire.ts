@@ -163,6 +163,11 @@ export const DRIVE_POLLS_CAPABILITY = "report-drive-polls-v1";
 export const LINE_PART_KIND = "line-part";
 export const LINE_PART_CAPABILITY = "report-line-parts-v1";
 export const LATEST_LINE_KEY = "latest";
+// A serialized UTF-16 code unit needs at most three UTF-8 bytes when wrapped
+// as JSON. Leave room for the page and part fields. Assembly hashes at most
+// LINE_PART_LIMIT * LINE_PART_UNITS * 3 UTF-8 bytes.
+export const LINE_PART_UNITS = Math.floor((REPORT_BYTES - 4096) / 3);
+export const LINE_PART_LIMIT = 32;
 
 const REPORT_KINDS = new Set([
   "line",
