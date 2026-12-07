@@ -96,13 +96,80 @@ function programName(path: string): string {
 
 function commandWordsFromValues(values: string[]): string[] {
   let index = 0;
-  while (
-    index < values.length &&
-    (PREFIXES.has(programName(values[index] ?? "")) ||
-      /^[a-zA-Z_][a-zA-Z_0-9]*=/.test(values[index] ?? ""))
-  )
-    index++;
+  while (index < values.length) {
+    const value = values[index] ?? "";
+    if (/^[a-zA-Z_][a-zA-Z_0-9]*=/.test(value)) {
+      index++;
+      continue;
+    }
+    if (value === "!" || value === "{" || value === "(") {
+      index++;
+      continue;
+    }
+    if (!PREFIXES.has(programName(value))) break;
+    index = prefixCommandEnd(values, index);
+  }
   return unwrapGovernedCommand(values.slice(index));
+}
+
+/** Skip options understood by command prefixes before their wrapped program. */
+function prefixCommandEnd(values: string[], prefix: number): number {
+  const name = programName(values[prefix] ?? "");
+  const options =
+    name === "env"
+      ? ENV_OPTIONS_WITH_VALUE
+      : name === "sudo"
+        ? SUDO_OPTIONS_WITH_VALUE
+        : name === "exec"
+          ? EXEC_OPTIONS_WITH_VALUE
+          : EMPTY_OPTIONS;
+  return prefixOptionsEnd(values, prefix + 1, options, name === "env");
+}
+
+const EMPTY_OPTIONS = new Set<string>();
+const ENV_OPTIONS_WITH_VALUE = new Set([
+  "-u",
+  "--unset",
+  "-C",
+  "--chdir",
+  "-S",
+  "--split-string",
+]);
+const SUDO_OPTIONS_WITH_VALUE = new Set([
+  "-u",
+  "-g",
+  "-h",
+  "-p",
+  "-r",
+  "-t",
+  "-C",
+  "--user",
+  "--group",
+  "--host",
+  "--prompt",
+  "--role",
+  "--type",
+  "--close-from",
+]);
+const EXEC_OPTIONS_WITH_VALUE = new Set(["-a"]);
+
+function prefixOptionsEnd(
+  values: string[],
+  index: number,
+  optionsWithValue: Set<string>,
+  assignments: boolean,
+): number {
+  while (index < values.length) {
+    const value = values[index] ?? "";
+    if (value === "--") return index + 1;
+    if (assignments && /^[a-zA-Z_][a-zA-Z_0-9]*=/.test(value)) {
+      index++;
+      continue;
+    }
+    if (!value.startsWith("-")) return index;
+    index += optionsWithValue.has(value) ? 2 : 1;
+  }
+  return index;
 }
 
 function unwrapGovernedCommand(argv: string[]): string[] {
@@ -112,8 +179,17 @@ function unwrapGovernedCommand(argv: string[]): string[] {
   );
   if (script < 0 || !/(?:^|\/)shared\/command\.ts$/.test(argv[script] ?? ""))
     return argv;
-  const separator = argv.indexOf("--", script + 1);
-  return separator < 0 ? argv.slice(script + 1) : argv.slice(separator + 1);
+  return argv.slice(commandArgumentStart(argv, script + 1));
+}
+
+function commandArgumentStart(argv: string[], index: number): number {
+  while (index < argv.length) {
+    const value = argv[index] ?? "";
+    if (value === "--") return index + 1;
+    if (!value.startsWith("--")) return index;
+    index += value === "--env" ? 3 : 2;
+  }
+  return index;
 }
 
 function gitSubcommand(args: string[]): string[] {
@@ -202,7 +278,32 @@ function nestedCommandWords(values: string[]): string[][] {
           : values.slice(index),
       );
   }
+  for (const match of values.join(" ").matchAll(/\$\(([^)]*)\)/g))
+    candidates.push(words(match[1] ?? ""));
   return candidates;
+}
+
+function unquotedHereDocBodies(command: string): string[] {
+  const result: string[] = [];
+  const opener = /<<(-?)[ \t]*(['"]?)([\w.-]+)\2/g;
+  for (
+    let match = opener.exec(command);
+    match !== null;
+    match = opener.exec(command)
+  ) {
+    const [, stripTabs, quote, delimiter] = match;
+    if (quote) continue;
+    const bodyStart = command.indexOf("\n", match.index) + 1;
+    if (bodyStart === 0) continue;
+    const lines = command.slice(bodyStart).split("\n");
+    const body: string[] = [];
+    for (const line of lines) {
+      if ((stripTabs ? line.replace(/^\t+/, "") : line) === delimiter) break;
+      body.push(line);
+    }
+    result.push(body.join("\n"));
+  }
+  return result;
 }
 
 /** Why a pass command is refused, or null when no guarded action was found. */
@@ -216,6 +317,14 @@ export function refusalFor(
     for (const argv of nestedCommandWords(values)) {
       const refusal = refusalForArgv(commandWordsFromValues(argv));
       if (refusal !== null) return refusal;
+    }
+  }
+  for (const body of unquotedHereDocBodies(command)) {
+    for (const segment of segments(body)) {
+      for (const argv of nestedCommandWords(words(segment))) {
+        const refusal = refusalForArgv(commandWordsFromValues(argv));
+        if (refusal !== null) return refusal;
+      }
     }
   }
   return null;

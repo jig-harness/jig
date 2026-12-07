@@ -614,7 +614,16 @@ function unreadableLines(state: State, transcript: string): string {
 function main(): void {
   let payload: unknown;
   if (process.env[PASS_GUARD_ENV] === "1") {
-    payload = readPayload();
+    try {
+      payload = readPayload();
+    } catch (error) {
+      if (!(error instanceof CouldNotCheck)) throw error;
+      process.stderr.write(
+        `drive pass guard: refusing an unreadable hook payload — ${error.message}\n`,
+      );
+      process.exitCode = 2;
+      return;
+    }
     const refusal = refusalFromPayload(payload);
     if (refusal !== null) {
       console.error(refusal);
@@ -658,16 +667,9 @@ if (import.meta.main) {
     main();
   } catch (error) {
     if (!(error instanceof CouldNotCheck)) throw error;
-    if (process.env[PASS_GUARD_ENV] === "1") {
-      process.stderr.write(
-        `drive pass guard: refusing an unreadable hook payload — ${error.message}\n`,
-      );
-      process.exitCode = 2;
-    } else {
-      process.stderr.write(
-        `turn-budget guard: could not check — ${error.message}\n`,
-      );
-      process.exitCode = 1;
-    }
+    process.stderr.write(
+      `turn-budget guard: could not check — ${error.message}\n`,
+    );
+    process.exitCode = 1;
   }
 }

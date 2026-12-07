@@ -106,6 +106,9 @@ test.each([
 test.each([
   "if git push origin HEAD; then :; fi",
   'echo "$(git push origin HEAD)"',
+  "{ git push origin HEAD; }",
+  "! git push origin HEAD",
+  'echo "result: $(git push origin HEAD)"',
 ])("a drive pass refuses direct shell compound commands (%s)", (command) =>
   expect(refusalFor(command, pass)).toContain("refusing direct git push"),
 );
@@ -131,5 +134,22 @@ test("an explicit GET remains readable even with gh api fields", () => {
 test("an unrelated executable cannot claim the governed wrapper shape", () => {
   expect(
     refusalFor('helper "x/shared/command.ts" -- git push origin HEAD', pass),
+  ).toBeNull();
+});
+
+test.each([
+  "cat <<EOF\n$(git push origin HEAD)\nEOF",
+  "env -i git push origin HEAD",
+  "sudo -u user git push origin HEAD",
+  "bun shared/command.ts --cwd /tmp git push origin HEAD",
+])(
+  "a drive pass refuses a push hidden behind syntax or a wrapper (%s)",
+  (command) =>
+    expect(refusalFor(command, pass)).toContain("refusing direct git push"),
+);
+
+test("a quoted heredoc remains data", () => {
+  expect(
+    refusalFor("cat <<'EOF'\n$(git push origin HEAD)\nEOF", pass),
   ).toBeNull();
 });
