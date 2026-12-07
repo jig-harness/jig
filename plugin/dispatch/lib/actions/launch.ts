@@ -231,17 +231,8 @@ export async function openWithinBudget(
     };
   const spent = takeOpen(state, reserveNotice && "notices" in target, lane);
   if (spent !== null) return spent;
-  let opened: RuntimeReceipt;
-  try {
-    opened = await slowly(state, { slug: repo.slug, admitting }, () =>
-      state.runtime.openWorkspace(repo, target),
-    );
-  } catch (error) {
-    if (error instanceof Defect) throw error;
-    return {
-      refused: `the workspace could not be opened: ${failureText(error)}`,
-    };
-  }
+  const opened = await openOutside(state, repo, target, admitting);
+  if ("thrown" in opened) return { refused: opened.thrown };
   if (opened.ok && opened.workspace !== undefined)
     return {
       workspace: opened.workspace,
@@ -255,6 +246,25 @@ export async function openWithinBudget(
     ...(opened.busyHolder === undefined ? {} : { holder: opened.busyHolder }),
     ...detachedField(opened.detached),
   };
+}
+
+/** The runtime's open, outside the act lock with the admitted launch's slot reserved; a throw is a refusal, a lost act lock a defect. */
+async function openOutside(
+  state: ApplyState,
+  repo: RepoTarget,
+  target: ItemTarget | PullRequestTarget | NoticesTarget,
+  admitting: ApplyState["admitting"],
+): Promise<RuntimeReceipt | { thrown: string }> {
+  try {
+    return await slowly(state, { slug: repo.slug, admitting }, () =>
+      state.runtime.openWorkspace(repo, target),
+    );
+  } catch (error) {
+    if (error instanceof Defect) throw error;
+    return {
+      thrown: `the workspace could not be opened: ${failureText(error)}`,
+    };
+  }
 }
 
 function attemptOf(receipt: RuntimeReceipt): LaunchAttempt {

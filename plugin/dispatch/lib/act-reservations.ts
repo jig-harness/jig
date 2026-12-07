@@ -100,28 +100,16 @@ function writerGone(holder: unknown): boolean {
   return verdict.ok && verdict.value.state === "dead";
 }
 
+/** The fields a reservation names, each a string. */
+const FIELDS = ["id", "run", "account", "kind", "repo", "target"] as const;
+
 function parsed(text: string): (Reservation & { holder: unknown }) | null {
   const value: unknown = JSON.parse(text);
   if (typeof value !== "object" || value === null) return null;
   const v = value as Record<string, unknown>;
-  const { id, run, account, kind, repo, target } = v;
-  return typeof id === "string" &&
-    typeof run === "string" &&
-    typeof account === "string" &&
-    typeof kind === "string" &&
-    (LOAD_KINDS as readonly string[]).includes(kind) &&
-    typeof repo === "string" &&
-    typeof target === "string"
-    ? {
-        id,
-        run,
-        account,
-        kind: kind as LoadKind,
-        repo,
-        target,
-        holder: v.holder,
-      }
-    : null;
+  if (!FIELDS.every((field) => typeof v[field] === "string")) return null;
+  if (!(LOAD_KINDS as readonly unknown[]).includes(v.kind)) return null;
+  return { ...(v as unknown as Reservation), holder: v.holder };
 }
 
 /**
