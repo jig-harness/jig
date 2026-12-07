@@ -27,8 +27,12 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { errnoCode, swallow } from "../errors.ts";
-import { inTransaction, openDatabase } from "../records/db.ts";
+import { swallow } from "../errors.ts";
+import {
+  inTransaction,
+  openDatabase,
+  sqliteContention,
+} from "../records/db.ts";
 import {
   type BudgetGovernor,
   type BudgetRecord,
@@ -77,15 +81,6 @@ export function budgetPath(home = homedir()): string {
   return join(home, ".local", "state", "jig", "tracker", "budget.sqlite");
 }
 
-/** Whether the budget database is temporarily owned by another connection. */
-function budgetLocked(error: unknown): boolean {
-  const code = errnoCode(error);
-  return (
-    code?.startsWith("SQLITE_BUSY") === true ||
-    code?.startsWith("SQLITE_LOCKED") === true
-  );
-}
-
 /** The SQLite store at `path`; one that cannot be opened governs nothing. */
 export function sqliteBudgetStore(
   path = budgetPath(),
@@ -99,7 +94,7 @@ export function sqliteBudgetStore(
       migrations: BUDGET_MIGRATIONS,
       ...(busyMs === undefined ? {} : { busyMs }),
     });
-    if (!opened.ok && budgetLocked(opened.failure.cause)) {
+    if (!opened.ok && sqliteContention(opened.failure.cause)) {
       if (nonblocking) throw opened.failure.cause;
       swallow(opened.failure, "the tracker budget store is temporarily locked");
       return null;
@@ -140,7 +135,7 @@ export function sqliteBudgetStore(
           nonblocking ? 0 : busyMs,
         );
       } catch (error) {
-        if (nonblocking && budgetLocked(error)) throw error;
+        if (nonblocking && sqliteContention(error)) throw error;
         swallow(error, "write the tracker budget");
       }
     },
