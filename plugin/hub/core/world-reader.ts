@@ -1,7 +1,10 @@
 /** Authoritative reads for the hub's copy, through the governed outbound port. */
 import { ok } from "../../shared/outcome.ts";
 import { outboundFailure } from "../../shared/outbound/failure.ts";
-import { TRUSTED_ASSOCIATIONS } from "../../shared/trusted-authors.ts";
+import {
+  isBotAuthor,
+  TRUSTED_ASSOCIATIONS,
+} from "../../shared/trusted-authors.ts";
 import { ledgerBodyMayBeActive } from "../../skills/drive-pr/scripts/lib/state/ledger-activity.ts";
 import type { OutboundAnswer, OutboundOutcome } from "./outbound.ts";
 import { parsePartition } from "./partitions.ts";
@@ -92,6 +95,22 @@ const THREADS = `query HubWorldThreads($owner: String!, $repo: String!, $number:
 export function pullReadHold(held: HeldTarget | undefined): string | null {
   const reason = held?.facts[PULL_READ_INCOMPLETE]?.value;
   return typeof reason === "string" ? reason : null;
+}
+
+/**
+ * Whether a REST comment's author may carry drive-activity evidence: one whose
+ * association the forge vouches for, or a bot account. A bot's
+ * `author_association` is `NONE` for every reader, and the login a host drives
+ * under is commonly a bot, so judging by association alone would read that
+ * host's running ledger as idle. The host still identifies its canonical
+ * ledger with its own login, which the hub cannot see.
+ */
+function activityAuthor(comment: Record<string, unknown>): boolean {
+  const author = record(comment.user)?.login;
+  return (
+    TRUSTED_ASSOCIATIONS.has(String(comment.author_association)) ||
+    (typeof author === "string" && isBotAuthor(author))
+  );
 }
 
 const invalid = (reason: string) => ({
@@ -536,14 +555,14 @@ export function worldReader(
     reading: PullReading,
   ): Promise<OutboundOutcome<WorldReadAnswer>> {
     const { items } = reading.family;
-    // A ledger from an author the forge vouches for can tighten refreshes.
-    // The host still identifies its canonical ledger with its own login.
+    // A ledger from an author the forge vouches for, or a bot, can tighten
+    // refreshes: a bot's association reads as `NONE`, and a host driving under
+    // a bot login is the ordinary case.
     const ledgerActive = items.issueComments.some((row) => {
       const comment = record(row);
       return (
         typeof comment?.body === "string" &&
-        typeof comment.author_association === "string" &&
-        TRUSTED_ASSOCIATIONS.has(comment.author_association) &&
+        activityAuthor(comment) &&
         ledgerBodyMayBeActive(comment.body)
       );
     });

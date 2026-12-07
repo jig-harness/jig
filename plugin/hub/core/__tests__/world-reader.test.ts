@@ -265,6 +265,53 @@ test("a trusted running ledger triggers active details even when its conversatio
   ).toBe(true);
 });
 
+test("a bot's running ledger triggers active details, an untrusted person's does not", async () => {
+  const runningLedger =
+    '<!-- drive-pr-ledger -->\n<!-- drive-pr-ledger-data\n{"driver":{"state":"running"}}\n-->';
+  const by = (login: string, association: string) => ({
+    id: 1,
+    body: runningLedger,
+    updated_at: at,
+    author_association: association,
+    user: { login },
+  });
+  let comments: unknown[] = [by("drive-bot[bot]", "NONE")];
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          if (request.path === "/graphql") return detailsAnswer();
+          let body: unknown = [];
+          if (request.path.endsWith("/pulls/7")) body = { ...pull, labels: [] };
+          if (request.path.includes("/check-runs?")) body = { check_runs: [] };
+          if (request.path.includes("/issues/7/comments?")) body = comments;
+          return ok({ body, status: 200, notModified: false });
+        },
+      },
+    },
+    [],
+  );
+  const activity = async () => {
+    const answer = await reader.read(context, {
+      kind: "pull",
+      target: "pull:7",
+      partition,
+      active: false,
+    });
+    expect(answer).toMatchObject({ ok: true });
+    if (!answer.ok) return null;
+    return answer.value.writes[0]?.facts.find(
+      (fact) => fact.fact === "driveLedgerMayBeActive",
+    )?.value;
+  };
+  // A bot's association is `NONE` for every reader, and a host may drive under
+  // a bot login; the host still identifies its canonical ledger as its own.
+  expect(await activity()).toBe(true);
+  comments = [by("outsider", "CONTRIBUTOR")];
+  expect(await activity()).toBe(false);
+});
+
 test("Linear inventory pages use the full served queue and preserve source versions", async () => {
   const calls: OutboundRequest[] = [];
   const reader = worldReader(

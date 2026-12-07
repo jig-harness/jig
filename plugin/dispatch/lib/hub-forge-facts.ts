@@ -37,7 +37,10 @@ import { parseMs } from "../../shared/time.ts";
 import { PULL_READ_INCOMPLETE } from "../../hub/core/world-operations.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { TRUSTED_ASSOCIATIONS } from "../../shared/trusted-authors.ts";
+import {
+  isBotAuthor,
+  TRUSTED_ASSOCIATIONS,
+} from "../../shared/trusted-authors.ts";
 import type { HubHeld } from "./hub-tick.ts";
 import type { MergedPr } from "./types.ts";
 
@@ -82,7 +85,7 @@ function vouchedDifferently(comment: Record<string, unknown>): boolean {
   const author = text(comment.author);
   return (
     author !== null &&
-    !author.endsWith("[bot]") &&
+    !isBotAuthor(author) &&
     !TRUSTED_ASSOCIATIONS.has(text(comment.association) ?? "")
   );
 }

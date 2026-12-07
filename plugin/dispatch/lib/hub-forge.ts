@@ -298,17 +298,22 @@ export function readHubPulls(
 /**
  * Whether a pull request's drive may run or be armed, by its comments as
  * `login` trusts them: every ledger the observe phase could class `driven`,
- * `silent` or `refused` (`sources/ledgers.ts`), and one whose comments the
- * copy does not hold. Wider than those classes, never narrower.
+ * `silent`, `refused` or `unplaced` over a failed read (`sources/ledgers.ts`),
+ * and one whose comments the copy does not hold. Wider than those classes,
+ * never narrower.
  */
 export function mayBeActive(
   listing: readonly unknown[] | null,
   login: string | null,
 ): boolean {
   if (listing === null) return true;
-  return driveMayBeActive(
-    snapshotFromListing(listing, login).canonical?.parsed,
-  );
+  const snapshot = snapshotFromListing(listing, login);
+  const parsed = snapshot.canonical?.parsed;
+  // A ledger that does not read is an unreadable drive, not evidence that none
+  // runs: the observe phase classes a damaged or unknown-version ledger
+  // `unplaced` over a failed read.
+  if (parsed === undefined) return snapshot.malformed.length > 0;
+  return parsed.kind !== "ledger" || driveMayBeActive(parsed);
 }
 
 /** An incomplete or untrusted listing cannot establish that the drive is idle. */
