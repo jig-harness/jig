@@ -417,6 +417,10 @@ test(
     const runnerPid = join(generation(), "runner.pid");
     const cancel = join(generation(), "cancel");
     const heldProbe = join(cwd, "held-probe");
+    const resolveCaller = byPlatform(
+      "the Windows probe reaches the shim through one more process",
+      { windows: "true", posix: "false" },
+    );
     writeFakeProgram(
       join(shim, native),
       `#!/usr/bin/env bun
@@ -424,7 +428,7 @@ test(
     const args = process.argv.slice(2);
     const native = ${JSON.stringify(actual)};
     let caller = process.ppid;
-    if (process.platform === "win32" && fs.existsSync(${JSON.stringify(runnerPid)}) &&
+    if (${resolveCaller} && fs.existsSync(${JSON.stringify(runnerPid)}) &&
         !fs.existsSync(${JSON.stringify(cancel)})) {
       // The fake executable is the direct child of the probe's caller.
       const lookup = Bun.spawnSync([native, "-NoProfile", "-Command",
