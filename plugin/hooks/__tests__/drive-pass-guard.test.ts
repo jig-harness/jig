@@ -157,6 +157,7 @@ test.each([
   "env -S git push origin HEAD",
   "bun shared/command.ts -- env git push origin HEAD",
   'echo "$(printf \'%s\' \\"$(git push origin HEAD)\\")"',
+  'echo "$(true; git push origin HEAD)"',
   "cat <(git push origin HEAD)",
   "cat >(git push origin HEAD)",
 ])(
@@ -173,4 +174,10 @@ test("a quoted heredoc remains data", () => {
 
 test("a backtick inside single quotes remains data", () => {
   expect(refusalFor("echo '`git push origin HEAD`'", pass)).toBeNull();
+});
+
+test("a backtick inside double quotes remains executable", () => {
+  expect(refusalFor("echo \"'`git push origin HEAD`'\"", pass)).toContain(
+    "refusing direct git push",
+  );
 });

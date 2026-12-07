@@ -317,7 +317,9 @@ function substitutionWords(text: string, openers: string[]): string[][] {
     if (opener === undefined) continue;
     const end = matchingParenthesis(text, index + opener.length);
     if (end === null) continue;
-    commands.push(words(text.slice(index + opener.length, end)));
+    commands.push(
+      ...segments(text.slice(index + opener.length, end)).map(words),
+    );
   }
   return commands;
 }
@@ -416,9 +418,44 @@ function refusalInText(command: string): string | null {
 
 /** Extract command substitutions that remain active outside single quotes. */
 function backtickCommands(text: string): string[][] {
-  return Array.from(text.matchAll(/'[^']*'|\\[\s\S]|`([^`]*)`/g)).flatMap(
-    (match) => (match[1] === undefined ? [] : [words(match[1])]),
-  );
+  const commands: string[][] = [];
+  let quote: "'" | '"' | null = null;
+  for (let index = 0; index < text.length; index++) {
+    const quoted = quotedTextEnd(text, index, quote);
+    if (quoted !== null) {
+      ({ index, quote } = quoted);
+      continue;
+    }
+    const end = backtickEnd(text, index, quote);
+    if (end === null) continue;
+    commands.push(...segments(text.slice(index + 1, end)).map(words));
+    index = end;
+  }
+  return commands;
+}
+
+function quotedTextEnd(
+  text: string,
+  index: number,
+  quote: "'" | '"' | null,
+): { index: number; quote: "'" | '"' | null } | null {
+  const current = text[index] ?? "";
+  if (current === "\\" && quote !== "'") return { index: index + 1, quote };
+  if (current === "'" && quote !== '"')
+    return { index, quote: quote === "'" ? null : "'" };
+  if (current === '"' && quote !== "'")
+    return { index, quote: quote === '"' ? null : '"' };
+  return null;
+}
+
+function backtickEnd(
+  text: string,
+  index: number,
+  quote: "'" | '"' | null,
+): number | null {
+  if (text[index] !== "`" || quote === "'") return null;
+  const end = text.indexOf("`", index + 1);
+  return end < 0 ? null : end;
 }
 
 function refusalInUnquotedHereDocs(command: string): string | null {
