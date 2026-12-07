@@ -42,11 +42,10 @@ function pending(
   if (opened.value === null) return ok({ count: 0, bytes: 0 });
   const { db, behind } = opened.value;
   try {
-    if (behind)
-      return failed(
-        "unavailable",
-        "the dispatch state database predates this release; the next tick brings it forward",
-      );
+    // A schema before this release has no retention columns yet: nothing
+    // is past retention until a tick brings it forward, and a database a
+    // retired dispatcher left behind never fails gc.
+    if (behind) return ok({ count: 0, bytes: 0 });
     return attempt(
       "unavailable",
       "the dispatch state database could not be read",

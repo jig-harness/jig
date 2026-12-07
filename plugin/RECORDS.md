@@ -294,7 +294,7 @@ and compacts the file after a removal.
 | `log` | For good: the outcome log is never removed | Nothing |
 | `need_leaves` | A week | The tick |
 | `followup_outcomes`, `reflection_findings` | For good: small audit trails, a row per follow-up or finding | Nothing |
-| Every other table | Bounded by the module that writes it: a row per account, repository, item, need, hold, answer or notice, replaced as it changes or removed when it closes or ages out. Together they hold under 8 MiB on a host dispatching 14 repositories. `process_worktree_completions` goes when `jig gc` removes its worktree | The writing module, or `jig gc` |
+| Every other table | Bounded by the module that writes it: a row per account, repository, item, need, hold, answer or notice, replaced as it changes or removed when it closes or ages out. `process_worktree_completions` goes when `jig gc` removes its worktree | The writing module, or `jig gc` |
 
 ## In the working tree
 
