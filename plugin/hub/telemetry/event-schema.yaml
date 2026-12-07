@@ -75,6 +75,10 @@ event_types:
   - type: hub.schedule.unsaved
     required: [job]
 
+  # A host's report the hub acknowledged without storing a line from it.
+  - type: hub.report.line-skipped
+    required: [host, repository, generation, parts]
+
   # Health, the optional sinks, and what the hub drops or fails on.
   - type: hub.health.sources-unreadable
     required: [parts]
