@@ -753,6 +753,11 @@ export const MIGRATIONS: readonly Migration[] = [
   ACCOUNT_ROTATION_CURSORS_MIGRATION,
   STATE_RETENTION_COLUMNS_MIGRATION,
   STATE_RETENTION_INDEX_MIGRATION,
+  {
+    // What each dispatched pass used, one row per launch, written by its wrapper at the launch's end (`pass-usage.ts`).
+    additive: true,
+    sql: PASS_USAGE_SQL,
+  },
 ];
 
 /**
@@ -769,11 +774,6 @@ export const EQUIVALENT_HISTORIES: readonly EquivalentMigrationHistory[] = [
       STATE_RETENTION_INDEX_MIGRATION,
       ACCOUNT_ROTATION_CURSORS_MIGRATION,
     ],
-  },
-  {
-    // What each dispatched pass used, one row per launch, written by its wrapper at the launch's end (`pass-usage.ts`).
-    additive: true,
-    sql: PASS_USAGE_SQL,
   },
 ];
 
