@@ -6,6 +6,7 @@
  * repository's observe locks given up once its own launches and close are
  * done, rather than once every repository's are.
  */
+import { Defect } from "../../shared/outcome.ts";
 import { currentMs } from "../../shared/time.ts";
 import {
   type Lock,
@@ -186,8 +187,11 @@ export function actLocks(input: {
       if (ctx.apply === null) return;
       ctx.apply.actYield = yielder;
       // Under the act lock, so a tick that lent one of these sees this one acted on it.
-      for (const slug of new Set(slugOf.values()))
-        markActed(root, slug, input.runId);
+      for (const slug of new Set(slugOf.values())) {
+        const marked = markActed(root, slug, input.runId);
+        // Acting unmarked would let a tick that lent the repository act on it from stale observations.
+        if (!marked.ok) throw new Defect(marked.failure.reason);
+      }
       // Slots another tick reserved for a workspace still opening count from the start.
       await refreshApply(ctx.apply, input.runId, root);
     },

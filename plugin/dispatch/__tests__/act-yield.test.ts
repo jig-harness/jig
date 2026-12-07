@@ -25,7 +25,12 @@ import {
   reserveSlot,
   unreserveSlot,
 } from "../lib/act-reservations.ts";
-import type { ApplyState } from "../lib/actions/launch.ts";
+import {
+  type ApplyState,
+  openedFor,
+  openWithinBudget,
+} from "../lib/actions/launch.ts";
+import type { Slots } from "../lib/accounts.ts";
 import { laneCapWait } from "../lib/actions/followup-lane.ts";
 import { markActed } from "../lib/act-marks.ts";
 import type { PendingRepository } from "../lib/apply-order.ts";
@@ -34,7 +39,7 @@ import type { MachineAccount } from "../lib/machine-config.ts";
 import type { TickContext } from "../lib/tick-context.ts";
 import { actLocks } from "../lib/tick-act-lock.ts";
 import { REPOSITORY_LOCK_PREFIX } from "../lib/tick-locks.ts";
-import type { RepoReport } from "../lib/types.ts";
+import type { Action, RepoReport, RepoTarget } from "../lib/types.ts";
 import {
   type Lock,
   takeObserveLock,
@@ -366,6 +371,65 @@ describe("a reservation whose writer is gone", () => {
   });
 });
 
+describe("a workspace opened outside the act lock", () => {
+  it("starts nothing when the read after the open halted the tick's launches", async () => {
+    const root = tempRoot();
+    const state = applyOn(root);
+    const [slots] = state.table;
+    const outcome = await openedFor(
+      state,
+      { stage: "pickup", target: "#5" } as Action,
+      slots as Slots,
+      (async () => {
+        state.halted = "the slot reservations do not read";
+        return { workspace: { id: "ws-5", path: "/ws-5" } };
+      })(),
+    );
+    expect(outcome).toMatchObject({
+      outcome: {
+        outcome: "waits",
+        detail: "the slot reservations do not read",
+      },
+    });
+  });
+
+  it("holds the steward's admitted slot in a reservation, though its workspace is opened as a notices card", async () => {
+    const root = tempRoot();
+    const yielder = yieldOver(root);
+    const state = applyOn(root);
+    let during: string[] = [];
+    Object.assign(state, {
+      actYield: yielder,
+      admitting: {
+        account: "a",
+        kind: "steward",
+        repo: "o/a",
+        target: "the steward",
+      },
+      machine: { repositories: [] },
+      runtime: {
+        name: "process",
+        openWorkspace: async () => {
+          during = liveReservations(root).live.map((r) => r.target);
+          return { ok: true, workspace: { id: "ws", path: "/ws" } };
+        },
+      },
+    });
+    await openWithinBudget(
+      state,
+      { slug: "o/a" } as RepoTarget,
+      {
+        notices: "jig-dispatch-steward",
+        dispatched: { name: "steward", mark: "steward" },
+      },
+      false,
+      false,
+    );
+    expect(during).toEqual(["the steward"]);
+    yielder.release();
+  });
+});
+
 /** A tick's act phase over two repositories, `o/a` launching and `o/b` waiting for its turn, with their observe locks taken in `root`. */
 function twoRepositories(root: string) {
   const locks = new Map<string, Held>();
@@ -505,6 +569,16 @@ describe("the observe locks of a tick's act phase", () => {
     });
     expect(reportB.left).toContain("acted on it");
     bound.yielder.release();
+  });
+
+  it("stops a tick that cannot mark a repository before it acts, so a lender's mark never stands for it", async () => {
+    const root = tempRoot();
+    const { context, bound, locks } = twoRepositories(root);
+    // A file where the marks' directory belongs: no mark can be written.
+    writeFileSync(join(root, "acted"), "");
+    await expect(bound.attach(context)).rejects.toBeInstanceOf(Defect);
+    bound.yielder.release();
+    for (const lock of locks.values()) lock.release();
   });
 
   it("gives up a repository's observe locks once its close is done", async () => {

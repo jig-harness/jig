@@ -11,21 +11,31 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { swallow } from "../../shared/errors.ts";
+import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { failureText } from "./text.ts";
 
 function markFile(root: string, slug: string): string {
   const digest = createHash("sha256").update(slug).digest("hex");
   return join(root, "acted", digest.slice(0, 16));
 }
 
-/** Record that tick `run` acts on repository `slug`. A mark that cannot be written leaves the repository unlendable, never falsely unchanged. */
-export function markActed(root: string, slug: string, run: string): void {
+/** Record that tick `run` acts on repository `slug`. A failure leaves the earlier mark in place, so the caller must not act on the repository: the tick that wrote that mark would read it as unchanged. */
+export function markActed(
+  root: string,
+  slug: string,
+  run: string,
+): Outcome<void, "unwritten"> {
   const path = markFile(root, slug);
   try {
     mkdirSync(join(root, "acted"), { recursive: true, mode: 0o700 });
     writeFileSync(`${path}.${process.pid}.tmp`, run, { mode: 0o600 });
     renameSync(`${path}.${process.pid}.tmp`, path);
+    return ok(undefined);
   } catch (error) {
-    swallow(error, `the act mark of ${slug} could not be written`);
+    return failed(
+      "unwritten",
+      `the act mark of ${slug} could not be written: ${failureText(error)}`,
+    );
   }
 }
 

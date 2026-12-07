@@ -222,8 +222,9 @@ export async function openWithinBudget(
   lane = false,
   reserveNotice = true,
 ): Promise<Opened> {
-  // The launch admitted for this open; an open that does not run gives it up, and a notices card has none.
-  const admitting = "notices" in target ? undefined : state.admitting;
+  const notice = reserveNotice && "notices" in target;
+  // The launch admitted for this open, the steward's included; an open that does not run gives it up, and a notices card has none.
+  const admitting = notice ? undefined : state.admitting;
   delete state.admitting;
   const late = outOfTime(state) ?? openRoomWait(state);
   if (late !== null)
@@ -231,7 +232,7 @@ export async function openWithinBudget(
       waits: late,
       ...(lane ? { waitsOn: "tick-deadline" as const } : {}),
     };
-  const spent = takeOpen(state, reserveNotice && "notices" in target, lane);
+  const spent = takeOpen(state, notice, lane);
   if (spent !== null) return spent;
   const opened = await openOutside(state, repo, target, admitting);
   if ("thrown" in opened) return { refused: opened.thrown };
@@ -804,14 +805,15 @@ function withHeld(
     : `${heldDetail(held)}; otherwise ${why}`;
 }
 
-/** Opening a workspace can outlast the wall or the login the account was admitted under. */
+/** Opening a workspace can outlast the wall or the login the account was admitted under, and the read after it can halt the tick's launches. */
 async function changedWhileOpening(
   state: ApplyState,
   action: Action,
   slots: Slots,
 ): Promise<LaunchOutcome | null> {
-  refreshWalls(state.table, state.records, currentMs(), state.root);
   const name = slots.account.name;
+  if (state.halted !== undefined) return waits(action, state.halted, name);
+  refreshWalls(state.table, state.records, currentMs(), state.root);
   if (slots.wallUnrecorded)
     return waits(
       action,
