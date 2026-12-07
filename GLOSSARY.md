@@ -1176,13 +1176,15 @@ make, use the entry's term instead.
   outcome (collected with its proof and size, would be collected, refused
   with its reason, unverified) and the exit status.
 - <a id="recovery-transaction"></a>**Recovery transaction** — the
-  all-or-nothing way a collector would remove a *worktree* without losing
-  bytes written to it after its files were checked: it records what it is
-  about to do, moves the whole directory into a private place on the same
-  disk, and only then retires the worktree's registration. A collector that
-  stops part-way finds the record when it starts again and either finishes
-  the step or puts the tree back, keeping the data whenever it cannot tell
-  which ([resource GC design](design/resource-gc.md#proposed-recovery-for-worktrees-with-verified-files)).
+  journaled way a collector would remove a *worktree* without losing bytes
+  written to it after its files were checked: it records what it is about to
+  do, moves the whole directory into a private place on the same filesystem,
+  and only then retires the worktree's registration. A collector that stops
+  part-way reads the record when it starts again and, where the paths and the
+  registration allow, finishes retiring the registration or puts the tree
+  back. Otherwise, as when the old path is occupied or the backend cannot be
+  reached, it keeps what survives for a person to reconcile
+  ([resource GC design](design/resource-gc.md#proposed-recovery-for-worktrees-with-verified-files)).
 - <a id="writer-boundary"></a>**Writer boundary** — a limit the operating
   system enforces, not one tools agree to honour, that keeps a process still
   writing into a moved *worktree* from creating a second tree at the old
