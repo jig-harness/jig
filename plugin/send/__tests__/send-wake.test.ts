@@ -74,7 +74,12 @@ function answers(pid: number): boolean {
 function waiterPid(w: WakeWorld): number | null {
   const file = join(w.wake, "waiter");
   if (!existsSync(file)) return null;
-  return (JSON.parse(readFileSync(file, "utf8")) as { pid: number }).pid;
+  try {
+    return (JSON.parse(readFileSync(file, "utf8")) as { pid: number }).pid;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
 }
 
 const ADDRESS = `drive@${REPO}#12`;

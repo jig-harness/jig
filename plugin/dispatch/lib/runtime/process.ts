@@ -30,6 +30,7 @@ import {
 } from "../../../shared/orca-workspace/hooks.ts";
 import { parseGitWorktreeList } from "../../../shared/orca-workspace/git.ts";
 import { run } from "../../../shared/proc.ts";
+import { localProbe } from "./local-probe.ts";
 import { readLaunches, type ReadRecord } from "../launches.ts";
 import { failureText } from "../text.ts";
 import { verifyPullRequestWorkspace } from "./orca-pr-workspace.ts";
@@ -275,31 +276,7 @@ async function describeWorkspace(
   };
 }
 
-/**
- * The probe the cwd scan runs on this host, without blocking the event loop
- * every repository's observe shares. Messages stay untranslated: the scan
- * reads some of them as text.
- */
-export function localProbe(timeoutSec: number): AsyncProbeRun {
-  return async (argv, cwd, limitSec) => {
-    const result = await run(argv, {
-      timeoutSec: Math.min(timeoutSec, limitSec ?? timeoutSec),
-      env: { ...process.env, LC_ALL: "C", LANGUAGE: "" },
-      ...(cwd === undefined ? {} : { cwd }),
-    });
-    // A probe a signal ended part way through printed a part of the listing.
-    const killed =
-      result.spawnFailed ||
-      result.timedOut ||
-      result.bufferExceeded ||
-      result.signal !== undefined;
-    return {
-      status: killed ? -1 : result.code,
-      stdout: result.stdout,
-      stderr: result.stderr,
-    };
-  };
-}
+export { localProbe };
 
 /** `probe` is the process scan, replaceable where a test counts it. */
 export function processRuntime(

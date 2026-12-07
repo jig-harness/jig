@@ -335,6 +335,11 @@ run by hand, answer the park and re-arm. A round whose own commits change
 `.github/workflows/` pushes without the hold, so a repair it carries can
 start the check.
 
+After a hold release, a failed required check can let a repair push proceed
+without the hold, even when later label events reported skips for that
+check. A newer queued or running check still waits. The repair's new head
+runs full CI and needs successful required checks for verification.
+
 With ledger mirroring enabled, stopping requires a readable running ledger owned
 by the exact target acquisition and a writer that supports verified stop
 publication. The command publishes the person's stop and verifies it on the pull
@@ -486,8 +491,12 @@ On a machine enrolled in a [hub](../../hub/README.md), a drive waiting for
 its reviewer or for GitHub to show its push waits on the hub's change feed
 instead of polling: it reads GitHub only when the hub says the pull request
 moved, and then only what moved, or once the wait reaches
-`review.reviewer_poll_max_seconds`. When the hub does not answer, the drive
-polls one interval later and goes on polling as without a hub.
+`review.reviewer_poll_max_seconds`. Both reads respect GitHub quota. If
+quota defers the next poll past the deadline, the wait ends without a poll.
+After a hub failure, the drive falls back to timed polling for at least a
+minute and honors any longer hub retry time. If the hub rate-limits the
+drive, it waits for both the transport's fallback hold and any signed retry
+delay before reading the hub or GitHub again.
 
 ### The background time limit
 
@@ -603,6 +612,11 @@ the pickup ends.
 
 A tab outlives the session and shows the passes as they run, and the session that armed it ends without a drive running beside it. Once the drive ends with nothing for a person (converged, merged or closed, taken over, re-armable, stopped or paused by a person, or refused because another driver holds the pull request) the tab closes itself; a park or a failure keeps it open for you, and arming the pull request again closes that earlier tab if nothing is running in it. What the tab showed stays in the driver log, the ledger and the pass's session transcript. It is a fresh login shell of yours: `bun`, the agent's command (`claude` or `codex`) and the account or profile the drive uses come from that shell, not from the session. Since that shell does not inherit the session's `JIG_LAUNCH`, a dispatched session's tab carries its launch as `JIG_DISPATCHED_FROM`, which the driver hands to every pass, so a gate command that runs less in dispatched sessions (Jig's own `gates.dispatch_fast`) treats those passes as dispatched; a drive armed outside any dispatched session carries no launch record and keeps the full gates. The script waits for `drives.ts` to list the new drive (`DRIVE_PR_ARM_CONFIRM_SEC`, 45 seconds by default), and opens no tab while a drive already holds the pull request; under `auto`, a drive it does not see in time is started in the background instead, and one the tab did start meets the second on its lock ([the lock or lease refusal](../../protocol/drive-exits.md)). A Windows host opens no tab, since Orca's tab there can run `cmd.exe` or PowerShell and the command is quoted for a POSIX shell. `--mode` overrides the setting for one arm, `--pass-model` the pass model and `--pass-args` the extra pass arguments (both forwarded to `drive.ts`, so the driver log names them), and `--max-rounds`, `--keep-draft`, `--handoff-at`, `--rearm-budget` and `--past-ceiling` pass through to `drive.ts`. A failure answers with the same JSON, `status: failed` and its `reason`. The command is the pass command of the agent tool the session runs in: a Codex session arms Codex's, in a tab where it can open one and otherwise through its managed command tool (`exec_command`, then `write_stdin` with the returned session handle). If the host exposes no managed background tool, print the command and report the limitation. Keep the session alive while the driver runs if the host terminates children on session exit; use a terminal tab for a drive that must outlive it. `--pass-model` works for a registered harness. `--pass-args` remains Claude Code's and is refused for Codex. An OpenCode session arms OpenCode's pass command in the background, never in a tab, whose fresh shell would drop its provider account's pin, directories and key; its model follows the precedence above, and it takes no `--pass-args` words. A session of any other tool, or a human checkpoint the run has no clearance for, gets the command only.
 
+When a takeover checks the existing driver, it reads the doctor verdict and
+recovers stopped ledgers for that pull request alone. If the read fails, the
+driver reports the helper's exit code, whether its deadline fired and the
+first lines of standard error when present.
+
 ### Which working tree drives it
 
 Any working tree of the clone can drive a PR. Once it holds the tree's
@@ -705,7 +719,13 @@ recorded: the refusal that stops the round now. When every stalled pass's
 `finish-round.ts` ended on the same state (`CI_HOLD_WAIT`, say), the stop and
 its closing report name that state and its reason, and the report's cause
 follows from it (`environment` for `CI_HOLD_WAIT`) instead of `unknown`; the
-drive's ledger names them too. When they did not all end on one state, the stop
+drive's ledger names them too. If every pass waited for the hold, the
+local branch has commits ahead of the pull request head, and a required
+check has already failed on that head, the stop names the
+CI hold deadlock. The dispatcher directs you to re-arm on a build with the
+fix or push the local commits. A wait on checks that are merely queued or
+running stays an ordinary stall, so a re-drive finishes it once they
+complete. When they did not all end on one state, the stop
 names the last reasons they recorded instead and counts each pass that recorded none, and the
 ledger, the closing report and the dispatcher's account of the stall (which the
 steward reads) carry that tally. A failed push's reason says why it failed (a
@@ -714,6 +734,12 @@ last lines the push wrote, and a stall whose every push failed is handed to a
 person to fix that before re-arming, never re-driven onto it until a push
 moves the pull request's head. A short usage
 limit is slept through, as before.
+
+When a headless pass stops because it could not answer a tool request,
+the drive reports `PASS_PERMISSION_REQUIRED` with the account, tool and
+work left in the checkout. The dispatcher can re-drive that stop once per
+pull request head. If the pass left edits or unpushed commits, the re-drive
+uses the original checkout and tells the next pass what it inherits.
 
 The driver disables Claude Code's background tasks in its spawned passes
 with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`. A pass can still leave a
@@ -732,18 +758,34 @@ spent counts as a finished pass. If the process cannot be stopped, the drive kee
 its locks and stops with
 [`INDETERMINATE`](../../protocol/drive-exits.md), for a person to stop the
 process and re-arm. The environment check needs `/proc` (Linux). The driver
-retries unreadable environments for processes that could have started with
-or after the pass. If it still cannot inspect a possible descendant, it
-reports the program name and read error and keeps its locks. On other
-POSIX hosts the driver sees only the pass's process group, and on Windows
-it sees nothing. A successful pass that leaves
+retries unreadable environments for processes that could belong to the pass.
+An ancestry chain that reaches a live process older than the pass can rule
+out a candidate when that ancestor could not have adopted a pass descendant.
+So can a live ancestor started after the pass whose own environment is
+readable and well formed (`NAME=value` entries), lacks the pass token and is
+outside the pass's process group and cgroup (both known), such as a desktop app's service restarted
+during the pass whose sandboxed helpers cannot be read. A pass descendant's
+only adopters are the driver and the driver's own ancestors, so such an
+ancestor is not one, and what it starts inherits its environment.
+If the scan still cannot answer, the driver records a stopped ledger naming
+the failed read and keeps both locks. The dispatcher classifies it as a
+read failure. The doctor report shows the stop. Re-arm from the original
+clone after its process check clears. The recheck applies the same
+ancestry proof, so it clears such unrelated processes while they are still
+running. If the forge could not record the
+stop, run the driver directly from that clone after the same recheck.
+Use a Jig version that understands the retained-pass check in each clone
+that can drive the pull request. On other POSIX hosts the driver sees only
+the pass's process group. A successful pass that leaves
 uncommitted edits and this tree's unverified holds from the current round
 stops immediately with [`WORKTREE_UNCLEAN`](../../protocol/drive-exits.md), naming the unfinished
 held fixes. Validate, commit and push them, then re-arm in that tree. Other
 runtimes follow the same foreground completion rule. Codex's default Linux
 sandbox ends the processes a tool call started when the call returns, so as
 a conservative policy the foreground wait refuses to launch there, and a pass runs a long step through Codex's own command
-session instead.
+session instead. If foreground wait cannot record a started command, it
+cancels the command and checks that its process tree stopped. A reused process
+number does not count as evidence that the earlier launch is running.
 
 The same holds for other work nobody pushed: a pass that ended its turn after
 committing or after editing and still exited `0`, or a drive armed over
@@ -788,7 +830,23 @@ mechanical state rather than on anyone's judgement:
   fingerprint names a credential, not the account behind it. After the
   reset any account may re-arm; if the reset time was never known and you
   know the limit has lifted, add `--window-reopened`. Only a person passes it:
-  the skill forbids an agent to, as it does for `clear-lease`.
+  the skill forbids an agent to, as it does for `clear-lease`. A pass whose
+  account's sign-in was refused as it started (a review pass, or a conflict
+  or CI repair pass, which is then not charged to its repair budget) parks
+  the same way; its park names the refused sign-in, and any account may
+  re-arm once that account is signed in again.
+  If a provider account runs out of credit during a review, CI repair, or
+  conflict-resolution pass, the dispatcher parks that account and reports
+  the credit problem. It can re-arm the drive on another eligible account
+  or use the original account once its park lifts.
+  OpenCode provider rate limits, including the OpenCode Go allowance, use
+  the same quota handling when a review or repair pass fails. The drive
+  waits when the provider gives a reset within the sleep bound and parks
+  when the reset is unknown or farther away, or when the refusing repair has
+  no attempt left to use the reopened window. A refusal a pass recovered
+  from and then exited successfully is not a wall. A spent-credit refusal is
+  not overridden by a later rate limit in the same pass, and a repair pass
+  refused its credential at startup parks without spending its budget.
 - **Round budget spent ([`MAX_ROUNDS`](../../protocol/drive-exits.md)).** Read the handoff file for what keeps the review
   open first. A re-arm with `--rearm-budget` grants one more round budget:
   `drive.max_rounds` (or `--max-rounds`) more distinct heads, counting the

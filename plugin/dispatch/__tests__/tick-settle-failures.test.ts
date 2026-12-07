@@ -19,6 +19,7 @@ import { hostNoticeKeys } from "../lib/failure-notices.ts";
 import { ORCA_CARD, recordKey } from "../lib/notice-records.ts";
 import { closeStateDb, stateDb } from "../lib/state.ts";
 import type { TickContext } from "../lib/tick-context.ts";
+import { tickFailure } from "../lib/tick-failure.ts";
 import { finalizeTickFailure, settleFailures } from "../lib/tick-settle.ts";
 import type { TickReceipt } from "../receipts.ts";
 
@@ -315,6 +316,21 @@ describe("a repository whose read a failed call stopped", () => {
     });
   }
 
+  /** One all-refused tick of `/a`, unhealthy solely because every read was refused. */
+  function allRefusedTick(
+    root: string,
+    failure: Record<string, string>,
+  ): { context: TickContext; receipt: TickReceipt } {
+    const { context, receipt } = world(["/a"]);
+    (context as unknown as { apply: { root: string } }).apply.root = root;
+    const [repo] = receipt.repos;
+    if (repo === undefined) throw new Error("no repository");
+    repo.refused = "the repository lookup waits";
+    repo.refusedBy = failure as never;
+    receipt.exitStatus = 1;
+    return { context, receipt };
+  }
+
   /** Whether `settleOutcomes` fails the tick for each receipt, run where the ledger under `root` is the state's. */
   async function tickFails(
     root: string,
@@ -406,6 +422,95 @@ console.log(JSON.stringify(out));`,
     expect(other.receipt.failures?.escalated.map((e) => e.kind)).toContain(
       "repository",
     );
+  });
+
+  it("keeps an all-refused pre-reset rate limit out of the tick's own alert streak", () => {
+    const { root } = world(["/a"]);
+    for (let i = 0; i <= FAILURE_DEFAULTS.notifyAfter; i++) {
+      const { context, receipt } = allRefusedTick(root, {
+        class: "rate-limited",
+        until: new Date(Date.now() + 600_000).toISOString(),
+      });
+      settleFailures(receipt, context, true);
+      expect(context.tickSettledExit).toBeUndefined();
+      finalizeTickFailure(receipt, context);
+      expect(
+        readFailures(undefined, root).filter((r) => r.kind === "tick"),
+      ).toEqual([]);
+      expect(receipt.exitStatus).toBe(1);
+    }
+  });
+
+  it("counts a dashboard failure after a quota wait without clearing the streak", () => {
+    const { root } = world(["/a"]);
+    const failure = {
+      class: "rate-limited",
+      until: new Date(Date.now() + 600_000).toISOString(),
+    };
+    const first = allRefusedTick(root, { class: "unreachable" });
+    settleFailures(first.receipt, first.context, true);
+
+    const waiting = allRefusedTick(root, failure);
+    settleFailures(waiting.receipt, waiting.context, true);
+    finalizeTickFailure(waiting.receipt, waiting.context);
+    const count = () =>
+      readFailures(undefined, root).find((row) => row.kind === "tick")?.count;
+    expect(count()).toBe(1);
+
+    waiting.receipt.lineFailed = "disk full";
+    finalizeTickFailure(waiting.receipt, waiting.context);
+    finalizeTickFailure(waiting.receipt, waiting.context);
+    expect(count()).toBe(2);
+    expect(
+      readFailures(undefined, root).find((row) => row.kind === "tick")?.reason,
+    ).toContain("disk full");
+
+    const next = allRefusedTick(root, { class: "unreachable" });
+    settleFailures(next.receipt, next.context, true);
+    finalizeTickFailure(next.receipt, next.context);
+    expect(count()).toBe(3);
+  });
+
+  it("records the quota wait on the receipt, so its reader names the cause the ledger names", () => {
+    const { root } = world(["/a"]);
+    const waiting = allRefusedTick(root, {
+      class: "rate-limited",
+      until: new Date(Date.now() + 600_000).toISOString(),
+    });
+    settleFailures(waiting.receipt, waiting.context, true);
+    expect(waiting.receipt.quotaWait).toBe(true);
+    waiting.receipt.lineFailed = "disk full";
+    finalizeTickFailure(waiting.receipt, waiting.context);
+    const why = tickFailure(waiting.receipt);
+    expect(why).toContain("the dashboard line was not written: disk full");
+    expect(
+      readFailures(undefined, root).find((row) => row.kind === "tick")?.reason,
+    ).toBe(why);
+  });
+
+  it("counts the all-refused exit once the rate limit's reset has passed", () => {
+    const { root } = world(["/a"]);
+    const { context, receipt } = allRefusedTick(root, {
+      class: "rate-limited",
+      until: new Date(Date.now() - 1000).toISOString(),
+    });
+    settleFailures(receipt, context, true);
+    expect(
+      readFailures(undefined, root).find((r) => r.kind === "tick")?.count,
+    ).toBe(1);
+  });
+
+  it("counts another exit-1 cause over the same pre-reset reads", () => {
+    const { root } = world(["/a"]);
+    const { context, receipt } = allRefusedTick(root, {
+      class: "rate-limited",
+      until: new Date(Date.now() + 600_000).toISOString(),
+    });
+    receipt.lineFailed = "disk full";
+    settleFailures(receipt, context);
+    expect(
+      readFailures(undefined, root).find((r) => r.kind === "tick")?.count,
+    ).toBe(1);
   });
 });
 

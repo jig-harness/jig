@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  admitPaced,
   paceForge,
   claimForgeSlot,
   FORGE_SPACING_MS,
@@ -154,4 +155,53 @@ it("sends when the pacing storage is unavailable, as the budget's does", async (
     }),
   };
   expect(await paceForge("a", 2000, undefined, deps)).toBeNull();
+});
+
+it("retries a claim that met an extended busy code, as a concurrent open's WAL recovery does", async () => {
+  let attempts = 0;
+  const deps = {
+    now: () => 1000,
+    sleep: async () => undefined,
+    claim: () => {
+      attempts += 1;
+      return attempts === 1
+        ? {
+            ok: false as const,
+            failure: {
+              code: "unreachable" as const,
+              reason: "Cannot coordinate GitHub request starts",
+              cause: { code: "SQLITE_BUSY_RECOVERY" },
+            },
+          }
+        : { ok: true as const, value: 0 };
+    },
+  };
+  expect(await paceForge("a", 2000, undefined, deps)).toBeNull();
+  expect(attempts).toBe(2);
+});
+
+it("admits again after the store throws an extended busy code", async () => {
+  let attempts = 0;
+  const admitted = await admitPaced(
+    {
+      owner: "a",
+      admit: () => {
+        attempts += 1;
+        if (attempts === 1)
+          throw Object.assign(new Error("database is locked"), {
+            code: "SQLITE_BUSY_RECOVERY",
+          });
+        return "sent";
+      },
+    },
+    currentMs() + 10_000,
+    undefined,
+    {
+      now: () => currentMs(),
+      sleep: async () => undefined,
+      claim: () => ({ ok: true as const, value: 0 }),
+    },
+  );
+  expect(admitted).toBe("sent");
+  expect(attempts).toBe(2);
 });

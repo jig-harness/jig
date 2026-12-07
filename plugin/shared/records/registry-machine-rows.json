@@ -175,6 +175,18 @@
       "The last unresolved startup incident and the consecutive failure count for each account, keyed by vendor and configuration directory. The tick uses it to show one need for the account until it is seen working again."
     ],
     [
+      "dispatch-account-rotation-cursor",
+      "dispatch/lib/account-cursor.ts",
+      "account_rotation_cursors",
+      "The equal-weight rotation's last admitted account and launch for each repository and launching stage. Pruning saves the latest cursors in the transaction that removes their launch rows, so a quiet scope's turn survives retention."
+    ],
+    [
+      "dispatch-account-credential",
+      "dispatch/lib/credential-state.ts",
+      "account_credentials",
+      "One row per provider account for credential command failures, backoff, checks in progress and the pending retest or clear request. The tick reserves a check before resolving the reference. The row carries no credential value or command output."
+    ],
+    [
       "dispatch-person-pickup-hold",
       "dispatch/lib/person-pickup-holds.ts",
       "pickup_holds",
@@ -184,7 +196,7 @@
       "dispatch-pickup-read",
       "dispatch/lib/pickup-reads.ts",
       "pickup_reads",
-      "What a tick's reads keep for the next tick: an item's assignment, which a changed tracker timestamp invalidates, the page size a forge query read at, and the comments of parked review threads, until their pull request closes."
+      "What a tick's reads keep for the next tick: an item's assignment, which a changed tracker timestamp invalidates, the page size a forge query read at, and the comments of parked review threads, until their pull request closes, each with the time a tick last read or wrote it; `jig gc` removes entries unused for seven days, never the delegated merge's journal."
     ],
     [
       "dispatch-load-sample",
@@ -220,7 +232,7 @@
       "dispatch-steward-run",
       "dispatch/lib/steward.ts",
       "steward_runs",
-      "A steward pass the tick launched: the digest it was handed, its hash and when it started, and whether its one submission has been made."
+      "A steward pass the tick launched: the digest it was handed, its backlog hash, the whole digest's SHA-256 and length, when it started, and whether its one submission has been made. Once a newer run of the same repository replaced it and its pass no longer runs, `jig gc` cuts the digest to its backlog, remit, refused orders and the entries its own records name."
     ],
     [
       "dispatch-steward-record",
@@ -284,6 +296,13 @@
       "~/.local/state/jig/dispatch/runs/<record>/transcript.jsonl, copy.json",
       1,
       "The end of a run's vendor transcript, at most 2 MiB with credentials redacted, kept for a pickup's or a follow-up's run that left no closing report, and what was copied or why nothing was. The steward reads its excerpt to record the run's cause, and a person reads it from the path the run's outcome row names. It is removed seven days after the steward's cause is applied, and at the latest after the machine file's receipts_days."
+    ],
+    [
+      "dispatch-opencode-diagnostic",
+      "dispatch/lib/opencode-diagnostic.ts",
+      "~/.local/state/jig/dispatch/runs/<record>/opencode-diagnostic.json",
+      1,
+      "A bounded, redacted OpenCode launch summary, written before the account's raw session stores can be swept. It names the first session the launch printed and sums usage over the launch's finished steps. The operator reads its path in the dispatch log, and the steward can use it when the run left no report. It expires with the run's retained evidence."
     ],
     [
       "dispatch-conflict-rates",

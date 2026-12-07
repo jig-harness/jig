@@ -8,13 +8,18 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { processTable } from "../../../shared/process-table.ts";
 import {
   identityTargetsGone,
   signalIdentityTargets,
 } from "../../../shared/process-tree.ts";
+import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
+import {
+  byPlatform,
+  skipsOnWindows,
+} from "../../../../lib/test-helpers/windows-skip.ts";
 import { hostEnv } from "../../../../lib/test-helpers/host-env.ts";
 
 // A launch whose runner cannot be waited on: refused up front under Codex,
@@ -327,6 +332,214 @@ test(
     expectSpawnExit(lost, 21);
     expect(out(lost)).toContain("a".repeat(100));
     expect(out(lost)).toContain("runner was lost before it published a result");
+  },
+  T,
+);
+
+test.each([
+  ["1oops"],
+  ["0"],
+  ["-1"],
+  ["1e2"],
+  ["9007199254740991"],
+  ["missing"],
+])(
+  "wait rejects an invalid --max-sec value (%s) before reading launch state",
+  (value) => {
+    const args = value === "missing" ? [] : [value];
+    const refused = run("wait", "--max-sec", ...args);
+    expectSpawnExit(refused, 2);
+    expect(refused.stderr.toString()).toContain("--max-sec");
+  },
+  T,
+);
+
+test(
+  "wait and launch exclude a reused process number",
+  () => {
+    mkdirSync(generation(), { recursive: true });
+    for (const name of ["launcher.pid", "runner.pid", "cmd.pid"])
+      writeFileSync(
+        join(generation(), name),
+        `${process.pid}\nTue Jan 1 00:00:00 2000\n"Etc/UTC"\n`,
+      );
+    expectSpawnExit(run("wait", "--max-sec", "1"), 21);
+    expect(existsSync(join(generation(), "result.json"))).toBe(false);
+    expectSpawnExit(
+      run("launch", "--", ...bunCommand("console.log('fresh')")),
+      0,
+    );
+    expectSpawnExit(run("wait", "--max-sec", "5"), 0);
+  },
+  T,
+);
+
+test.skipIf(
+  skipsOnWindows(
+    "process-lifecycle",
+    "POSIX ps writes starts in the caller's timezone",
+  ),
+)(
+  "wait and launch recognize the same live generation from a different timezone",
+  async () => {
+    const launched = spawnScript(
+      { ...hostEnv, ...PACING, TZ: "Pacific/Honolulu" },
+      "launch",
+      "--",
+      ...bunCommand("setInterval(() => {}, 1000)"),
+    );
+    expectSpawnExit(launched, 0);
+    // Use this test process's native snapshots for cleanup, before asserting.
+    await track();
+    const env = { ...hostEnv, ...PACING, TZ: "Pacific/Kiritimati" };
+    expectSpawnExit(spawnScript(env, "wait", "--max-sec", "1"), 20);
+    expectSpawnExit(spawnScript(env, "launch", "--", ...bunCommand("")), 3);
+    const legacy = join(generation(), "launcher.pid");
+    writeFileSync(legacy, `${pidOf("launcher.pid")}\n`);
+    expectSpawnExit(spawnScript(env, "wait", "--max-sec", "1"), 20);
+  },
+  T,
+);
+
+test(
+  "the runner responds to launch cancellation while command snapshots are unavailable",
+  () => {
+    const native = byPlatform("native source of process identity", {
+      windows: "powershell.exe",
+      posix: "ps",
+    });
+    const actual = Bun.which(native);
+    expect(actual).not.toBeNull();
+    const shim = join(cwd, "shim");
+    mkdirSync(shim);
+    const registry = join(cwd, "registry");
+    mkdirSync(registry);
+    const runnerPid = join(generation(), "runner.pid");
+    const cancel = join(generation(), "cancel");
+    const heldProbe = join(cwd, "held-probe");
+    const resolveCaller = byPlatform(
+      "the Windows probe reaches the shim through one more process",
+      { windows: "true", posix: "false" },
+    );
+    writeFakeProgram(
+      join(shim, native),
+      `#!/usr/bin/env bun
+    const fs = require("node:fs");
+    const args = process.argv.slice(2);
+    const native = ${JSON.stringify(actual)};
+    let caller = process.ppid;
+    if (${resolveCaller} && fs.existsSync(${JSON.stringify(runnerPid)}) &&
+        !fs.existsSync(${JSON.stringify(cancel)})) {
+      // The fake executable is the direct child of the probe's caller.
+      const lookup = Bun.spawnSync([native, "-NoProfile", "-Command",
+        "(Get-CimInstance Win32_Process -Filter 'ProcessId = " + process.ppid + "').ParentProcessId"]);
+      caller = Number.parseInt(lookup.stdout.toString(), 10);
+    }
+    if (fs.existsSync(${JSON.stringify(runnerPid)}) &&
+        caller === Number.parseInt(fs.readFileSync(${JSON.stringify(runnerPid)}, "utf8"), 10)) {
+      // A probe that is in flight when the launcher cancels can still complete
+      // after it, as a slow native enumeration can in the real runner. Bound
+      // the wait so a run that dies before cancelling leaves no orphan.
+      const until = Date.now() + 20000;
+      if (!fs.existsSync(${JSON.stringify(cancel)})) fs.writeFileSync(${JSON.stringify(heldProbe)}, "1");
+      while (
+        !fs.existsSync(${JSON.stringify(cancel)}) &&
+        Date.now() < until
+      ) Bun.sleepSync(5);
+      if (!fs.existsSync(${JSON.stringify(cancel)})) process.exit(1);
+    }
+    const result = Bun.spawnSync([native, ...args], {stdio:["ignore","inherit","inherit"]});
+    process.exit(result.exitCode);`,
+    );
+    const launched = spawnScript(
+      {
+        ...hostEnv,
+        ...PACING,
+        JIG_PROCESS_REGISTRY_DIR: registry,
+        DRIVE_PR_FOREGROUND_WAIT_CANCEL_MS: "4000",
+        DRIVE_PR_FOREGROUND_WAIT_KILL_GRACE_MS: "100",
+        PATH: `${shim}${delimiter}${process.env.PATH}`,
+      },
+      "launch",
+      "--",
+      ...bunCommand(
+        'require("node:fs").writeFileSync("started", "1"); setInterval(() => {}, 1000)',
+      ),
+    );
+    expectSpawnExit(launched, 1);
+    expect(existsSync(join(cwd, "started"))).toBe(true);
+    const result = JSON.parse(
+      readFileSync(join(generation(), "result.json"), "utf8"),
+    );
+    expect(result).toMatchObject({
+      exitCode: 125,
+      treeWitnessed: true,
+      started: true,
+      startupSucceeded: false,
+      note: "launch cancelled: the command was ended as it started",
+    });
+    expect(existsSync(heldProbe)).toBe(true);
+    const { resultFile } = JSON.parse(
+      readFileSync(join(generation(), "runner.identity.json"), "utf8"),
+    );
+    expect(JSON.parse(readFileSync(resultFile, "utf8"))).toEqual({
+      exitCode: 125,
+      treeWitnessed: true,
+      started: true,
+      startupSucceeded: false,
+    });
+  },
+  T,
+);
+
+test.each([["runner.pid"], ["cmd.pid"]])(
+  "launch reports failure and ends its workload if %s cannot be published",
+  async (name) => {
+    writeFileSync(join(cwd, "bunfig.toml"), 'preload = ["./fault.ts"]\n');
+    writeFileSync(
+      join(cwd, "fault.ts"),
+      `
+      import { mock } from "bun:test";
+      import * as fs from "node:fs";
+      import { basename, dirname, join } from "node:path";
+      const rename = fs.renameSync;
+      mock.module("node:fs", () => ({
+        ...fs,
+        renameSync(from, to) {
+          if (basename(to) === ${JSON.stringify(name)}) {
+            const runner = JSON.parse(fs.readFileSync(join(dirname(to), "runner.identity.json"), "utf8"));
+            const targets = [{ pid: runner.pid, start: runner.start }];
+            if (basename(to) === "cmd.pid") {
+              const [pid, start] = fs.readFileSync(from, "utf8").trim().split("\\n");
+              targets.push({ pid: Number(pid), start });
+            }
+            fs.writeFileSync("failed-identities.json", JSON.stringify(targets));
+            throw new Error("pid publication failed");
+          }
+          rename(from, to);
+        },
+      }));
+    `,
+    );
+    const launched = spawnScript(
+      { ...hostEnv, ...PACING, DRIVE_PR_FOREGROUND_WAIT_TIMEOUT: "5" },
+      "launch",
+      "--",
+      ...bunCommand("setInterval(() => {}, 1000)"),
+    );
+    // The injected write still owns these identities; a later PID lookup
+    // could capture an unrelated process after the original has exited.
+    tracked = JSON.parse(
+      readFileSync(join(cwd, "failed-identities.json"), "utf8"),
+    );
+    expectSpawnExit(launched, 1);
+    expect(launched.stderr.toString()).toContain(`could not publish ${name}`);
+    const result = JSON.parse(
+      readFileSync(join(generation(), "result.json"), "utf8"),
+    );
+    expect(result.startupSucceeded).toBe(false);
+    expect(await identityTargetsGone(tracked)).toBe(true);
+    expectSpawnExit(run("wait", "--max-sec", "5"), 30);
   },
   T,
 );

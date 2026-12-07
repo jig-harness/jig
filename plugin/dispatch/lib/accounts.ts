@@ -8,9 +8,10 @@
  * record accounts for (`host-drivers.ts`): one a pickup armed, or one
  * started by hand, which bills the account all the same. A new launch needs a free slot, a positive readable
  * weight and no wall. Equal-weight eligible accounts take turns after the
- * most recent launch's account; unequal weights divide launches using the
- * sequence in weighted-turn.ts. Launch records carry both forms of progress
- * between ticks. A takeover uses the replaced record's account and slot,
+ * most recent launch in that repository and stage. Unequal weights divide
+ * launches using weighted-turn.ts. Launch records carry both forms of progress
+ * between ticks; pruning saves each equal-weight cursor before removing its
+ * record. A takeover uses the replaced record's account and slot,
  * while its weight remains positive and readable and no wall holds. With no
  * account available the action waits, naming every account's slots and weights.
  *
@@ -51,12 +52,19 @@
  * harness has no route to its provider, or any provider account while
  * `PROVIDER_ADMISSION_HOLD` names a reason, is never admitted
  * (`provider-account.ts`): it is reported as configured and not admitted.
+ * A provider account using its harness's default route is held if the
+ * account directory can route it outside the provider's allowed hosts.
  * A pay-per-token provider account takes a launch only while its day's
  * spend leaves room for the launch's reservation (`provider-spend.ts`),
  * checked after its wall and before its slots.
  */
 import { resolve } from "node:path";
 import type { AccountWeights } from "./local-weights.ts";
+import {
+  launchStage,
+  savedRotationAccount,
+  type RotationCursors,
+} from "./account-cursor.ts";
 import { weightedTurn } from "./weighted-turn.ts";
 import {
   isMapping,
@@ -183,11 +191,13 @@ export function providerPassEnvironment(
   launch: ProviderLaunch,
   credential: string | null,
   withheld: readonly string[],
+  headless = true,
 ): Record<string, string> {
   return withProviderVariables(
     passEnvironment(base, account, withheld),
     launch,
     credential,
+    headless,
   );
 }
 
@@ -537,7 +547,7 @@ function describeSlots(table: Slots[], launch: LaunchKind): string {
       const weight = `${s.account.name} weight ${s.weight.configured ?? "unreadable"} (effective ${effectiveAccountWeight(s, refused)})`;
       if (refused !== null) return `${weight} (${refused})`;
       const capped = capRefusal(s.spend);
-      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.wall === null ? "" : ` (walled until ${s.wall.resetAt})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}`;
+      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.account.maxPerAccountSource === undefined ? "" : ` (max_per_account from ${s.account.maxPerAccountSource})`}${s.wall === null ? "" : ` (walled until ${s.wall.resetAt})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}`;
     })
     .join(", ");
 }
@@ -547,6 +557,13 @@ function accountWeightBlock(slots: Slots): string | null {
   return slots.weight.configured === null || slots.weight.configured === 0
     ? `weight ${slots.weight.configured ?? "unreadable"}: ${slots.weight.reason}`
     : null;
+}
+
+/** A zero cap closes even a slot already reserved by this account. */
+function zeroCapBlock(slots: Slots): string | null {
+  if (slots.account.maxPerAccount !== 0) return null;
+  const source = slots.account.maxPerAccountSource;
+  return `${slots.account.name}: max_per_account is 0${source === undefined ? "" : ` (from ${source})`}`;
 }
 
 /** Whether an account still satisfies the local conditions on its reserved launch. */
@@ -573,6 +590,8 @@ export function replaySlotBlock(
   if (refused !== null) return `${slots.account.name}: ${refused}`;
   const weightBlock = accountWeightBlock(slots);
   if (weightBlock !== null) return `${slots.account.name}: ${weightBlock}`;
+  const zeroCap = zeroCapBlock(slots);
+  if (zeroCap !== null) return zeroCap;
   if (
     harnessNamed(record.vendor)?.capabilities.bypassOptIn === true &&
     !codex.on
@@ -598,7 +617,10 @@ function closed(slots: Slots, launch: LaunchKind): string | null {
   if (slots.wall !== null) return `walled until ${slots.wall.resetAt}`;
   const capped = capRefusal(slots.spend);
   if (capped !== null) return capped;
-  return slots.held >= slots.account.maxPerAccount ? "full" : null;
+  return (
+    zeroCapBlock(slots) ??
+    (slots.held >= slots.account.maxPerAccount ? "full" : null)
+  );
 }
 
 /** A slot can clear this wait only if it is the reason an eligible account is closed. */
@@ -615,13 +637,14 @@ export function hasFullAccount(
 
 export type Admission = { admitted: Slots } | { waits: string };
 
-/** A new launch follows weighted shares, or the turn after `last` when eligible weights are equal. */
+/** A new launch follows weighted shares or rotates within its repository and stage. */
 export function admitRearm(
   table: Slots[],
   last: string | null,
   launch: LaunchKind,
   excluded: ReadonlySet<string> = new Set(),
   records: readonly ReadRecord[] = [],
+  rotationCursors?: RotationCursors,
 ): Admission {
   const eligible = table.filter(
     (s) => !excluded.has(s.account.name) && closed(s, launch) === null,
@@ -637,7 +660,16 @@ export function admitRearm(
         records,
       ),
     };
-  const start = table.findIndex((s) => s.account.name === last) + 1;
+  const cursor =
+    launch.allowed === undefined
+      ? last
+      : lastAccount(
+          records,
+          launch.allowed.repo,
+          launch.stage,
+          rotationCursors,
+        );
+  const start = table.findIndex((s) => s.account.name === cursor) + 1;
   for (let i = 0; i < table.length; i++) {
     const slots = table[(start + i) % table.length] as Slots;
     if (!excluded.has(slots.account.name) && closed(slots, launch) === null)
@@ -754,6 +786,8 @@ export function admitTakeover(
   const closedSlot = takenSlotBlock(slots);
   if (closedSlot !== null) return { waits: closedSlot };
   // A record that no longer holds its slot gave it back: the takeover needs a free one.
+  const zeroCap = zeroCapBlock(slots);
+  if (zeroCap !== null) return { waits: zeroCap };
   if (!holds(replaced.state) && slots.held >= slots.account.maxPerAccount)
     return {
       waits: `no free slot on ${describeSlots([slots], launch)}`,
@@ -789,16 +823,31 @@ export function admitHostDriverTakeover(
   if (refusal !== null) return { waits: `${slots.account.name}: ${refusal}` };
   const closedSlot = takenSlotBlock(slots);
   if (closedSlot !== null) return { waits: closedSlot };
+  const zeroCap = zeroCapBlock(slots);
+  if (zeroCap !== null) return { waits: zeroCap };
   return { admitted: slots };
 }
 
-/** The most recent launch's account, where an equal-weight turn resumes. */
-export function lastAccount(records: ReadRecord[]): string | null {
+/** The most recent launch's account, optionally within a repository and stage, including cursors saved by pruning. */
+export function lastAccount(
+  records: readonly ReadRecord[],
+  repo?: string,
+  stage?: ServedStage,
+  rotationCursors?: RotationCursors,
+): string | null {
   let latest: ReadRecord | null = null;
-  for (const r of records)
+  for (const r of records) {
+    const record = r.record;
+    if (repo !== undefined && record.repo !== repo) continue;
+    if (stage !== undefined && launchStage(record) !== stage) continue;
     if (latest === null || r.record.createdAt >= latest.record.createdAt)
       latest = r;
-  return latest?.record.account ?? null;
+  }
+  return (
+    savedRotationAccount(rotationCursors, repo, stage, latest) ??
+    latest?.record.account ??
+    null
+  );
 }
 
 const RUN_TS = resolve(import.meta.dir, "../run.ts");

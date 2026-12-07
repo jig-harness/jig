@@ -44,6 +44,7 @@ import {
   type MachineConfig,
   readMachineConfig,
 } from "./machine-config.ts";
+import { credentialResolved } from "./provider-credential.ts";
 import type { ProviderAccount } from "./provider-account.ts";
 import { parkForRefusal, parkZone } from "./provider-park.ts";
 import { launchItem, spendOf } from "./provider-spend.ts";
@@ -95,7 +96,7 @@ type ProviderRun = Pick<
   | "timedOut"
   | "outputTruncated"
 > &
-  Partial<Pick<Ran, "signal">>;
+  Partial<Pick<Ran, "signal" | "started">>;
 
 /**
  * `usage` as the account's price list reads it: where the usage names no model,
@@ -153,8 +154,8 @@ function usageOf(record: ProviderRecord, ran: ProviderRun, root: string) {
   return read?.ok === true ? read.value : null;
 }
 
-/** Whether OpenCode may have left a model step unfinished. */
-function openCodeMayBeIncomplete(
+/** Whether a launch may have left a model step unfinished. Scale each drive by its pass completion report. */
+function providerPassIncomplete(
   record: ProviderRecord,
   ran: ProviderRun,
   drivePassesCompleted: boolean,
@@ -186,7 +187,7 @@ function costOf(
   if (
     record.vendor !== "opencode" ||
     billing === "flat-rate" ||
-    !openCodeMayBeIncomplete(record, ran, at.drivePassesCompleted)
+    !providerPassIncomplete(record, ran, at.drivePassesCompleted)
   )
     return { usage, cost };
 
@@ -272,14 +273,12 @@ function settleCost(
   sayOverCeiling(record, account, cost);
 }
 
-/** The provider's refusal a failed pass printed; a drive normally reads its own transcript, while OpenCode supplies the event stream to its wrapper. */
+/** The provider's refusal a failed pass printed; a drive normally records it itself, while this fallback preserves a refusal when that state write failed. */
 function ownPassRefusal(
-  record: LaunchRecord,
   ran: Pick<Ran, "code" | "output" | "errors" | "refusal">,
   nowMs: number,
 ) {
   if (ran.code === null || ran.code === 0) return null;
-  if (isDrive(record) && record.vendor !== "opencode") return null;
   if (ran.refusal !== undefined) return ran.refusal;
   return classifyProviderRefusal(
     `${ran.output ?? ""}\n${ran.errors ?? ""}`,
@@ -301,7 +300,7 @@ function parkOnRefusal(
   ran: Pick<Ran, "code" | "output" | "errors" | "refusal">,
   at: { nowMs: number; root: string },
 ): RefusalEnd {
-  const refusal = ownPassRefusal(record, ran, at.nowMs);
+  const refusal = ownPassRefusal(ran, at.nowMs);
   if (refusal === null) return { refused: false, parked: true };
   const parked = parkForRefusal(record, refusal, {
     zone: parkZone(account),
@@ -326,6 +325,7 @@ export function settleProviderEnd(
     readMachine?: () => ReturnType<typeof readMachineConfig>;
     root?: string;
     drivePassesCompleted?: boolean;
+    driveRefusalRecorded?: boolean;
   } = {},
 ): RefusalEnd {
   const provider = record.provider;
@@ -340,7 +340,29 @@ export function settleProviderEnd(
     const machine = read.ok ? read.value : null;
     const account = accountOf(record, machine);
     settleCost({ ...record, provider }, account, ran, at);
-    return parkOnRefusal(record, account, machine, ran, at);
+    if (options.driveRefusalRecorded === true)
+      return { refused: true, parked: true };
+    const end = parkOnRefusal(record, account, machine, ran, at);
+    if (
+      !end.refused &&
+      ran.code === 0 &&
+      !providerPassIncomplete(
+        { ...record, provider },
+        ran,
+        at.drivePassesCompleted,
+      )
+    ) {
+      credentialResolved(
+        {
+          name: record.account,
+          vendor: record.vendor,
+          configDir: record.configDir,
+        },
+        at.root,
+        ran.started ?? parseMs(record.createdAt),
+      );
+    }
+    return end;
   } catch (error) {
     swallow(error, "the provider launch's end was not settled");
     return { refused: false, parked: true };
@@ -356,13 +378,17 @@ export function removeProviderSessions(
   record: LaunchRecord,
   ran: Pick<Ran, "head">,
   root = stateRoot(),
+  release?: () => void,
 ): void {
-  if (record.provider === undefined) return;
+  if (record.provider === undefined) {
+    release?.();
+    return;
+  }
   const printed = printedSession(record, ran);
-  // A truncated round list still names the launch's own sessions.
-  const sessions = launchSessions(record, printed, root) ?? [
+  // A full round list keeps its retained sessions; the older ones it dropped stay for the idle sweep.
+  const sessions = launchSessions(record, printed, root, true) ?? [
     ...(typeof record.sessionId === "string" ? [record.sessionId] : []),
     ...(printed === null ? [] : [printed]),
   ];
-  removeLaunchTranscripts(record, sessions);
+  removeLaunchTranscripts(record, sessions, undefined, release);
 }

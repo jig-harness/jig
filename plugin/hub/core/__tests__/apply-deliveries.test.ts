@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { ok } from "../../../shared/outcome.ts";
 import { applyHandler } from "../apply-deliveries.ts";
+import type { MetricSample } from "../observability.ts";
 import { DIRECTORY_PARTITION, repositoryPartition } from "../partitions.ts";
 import { runUnit } from "../unit.ts";
 import { admitDelivery } from "../webhook-operations.ts";
@@ -123,6 +124,39 @@ test("a delivery applies its versioned facts and leaves confirmation unchanged",
   ]);
 });
 
+test("applying GitHub deliveries refreshes the pending body total", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const at = ports.clock.now();
+  const first = pull(at, true);
+  const second = pull(at + 1, false);
+  expect(
+    (await harness.github(first, "a", { event: "pull_request" })).status,
+  ).toBe(202);
+  ports.advance(1);
+  expect(
+    (await harness.github(second, "b", { event: "pull_request" })).status,
+  ).toBe(202);
+  const samples: MetricSample[] = [];
+  const emit = ports.observability.metric;
+  ports.observability.metric = (context, sample) => {
+    samples.push(sample);
+    return emit(context, sample);
+  };
+  expect(await apply()).toEqual(ok(undefined));
+  const held = samples.filter(
+    (sample) => sample.name === "hub_webhook_held_body_bytes",
+  );
+  expect(held.map((sample) => sample.value)).toEqual([
+    new TextEncoder().encode(JSON.stringify(second)).byteLength,
+    0,
+  ]);
+  expect(held.map((sample) => sample.labels)).toEqual([
+    { source: "github", partition: REPO },
+    { source: "github", partition: REPO },
+  ]);
+});
+
 test("a check and status addressed by head apply without marking the pull", async () => {
   harness = intakeHarness();
   const { ports } = harness;
@@ -179,7 +213,7 @@ test("a check and status addressed by head apply without marking the pull", asyn
             }),
           }),
           "status:ci": expect.objectContaining({
-            value: { state: "success", head: HEAD },
+            value: { state: "success", head: HEAD, url: null },
           }),
         }),
       }),
@@ -323,7 +357,13 @@ test("repositories from new and legacy webhooks share the same lowercase world v
           bodyBudget: 10_000,
         }),
     ),
-  ).toEqual(ok({ admission: "admitted", reread: false }));
+  ).toEqual(
+    ok({
+      admission: "admitted",
+      reread: false,
+      heldBodyBytes: new TextEncoder().encode(JSON.stringify(old)).byteLength,
+    }),
+  );
   expect(await apply([legacy])).toEqual(ok(undefined));
   expect(await world(REPO, ["pull:7"])).toEqual(
     ok([
@@ -477,6 +517,45 @@ test("an associated check cannot supply facts for an undiscovered head", async (
   expect(await due()).toEqual(ok({ target: "pull:7", kind: "pull" }));
 });
 
+test("a body a departure cleared before it was applied applies as nothing and is then let go", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const before = ports.clock.now();
+  expect((await harness.linear(issue(before, "ENG"), "initial")).status).toBe(
+    202,
+  );
+  ports.advance(2000);
+  expect(
+    (await harness.linear(issue(ports.clock.now(), "OUT"), "departure")).body
+      .outcome,
+  ).toBe("departure");
+  // The first delivery's body was cleared, and is still to apply.
+  expect(
+    harness
+      .rows("webhook_bodies")
+      .map((row) => [row.delivery_id, row.body, row.applied_at]),
+  ).toEqual([
+    [expect.any(String), null, null],
+    [expect.any(String), null, null],
+  ]);
+  expect(await apply()).toEqual(ok(undefined));
+  expect(await world(DIRECTORY_PARTITION, [issueTarget(ISSUE)])).toEqual(
+    ok([expect.objectContaining({ departed: true, facts: {} })]),
+  );
+  // Applied, so the trim lets the rows go; and no read is owed.
+  expect(
+    harness.rows("webhook_bodies").every((row) => row.applied_at !== null),
+  ).toBe(true);
+  ports.advance(60_000);
+  expect(
+    await runUnit(ports, { name: "test-due", timeoutMs: 1000 }, (context) =>
+      ports.storage.run(context, DIRECTORY_PARTITION, takeDueRead, {
+        now: ports.clock.now(),
+      }),
+    ),
+  ).toEqual(ok(null));
+});
+
 function comment(at: number, action: string, body: string) {
   return {
     action,
@@ -627,4 +706,51 @@ test("a transferred issue is closed by its delivery, without a read", async () =
     kind: "issue",
     open: false,
   });
+});
+
+test("a pull request opened or closed marks the repository's listings to be read, one edited does not", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const at = ports.clock.now();
+  const repoDue = () =>
+    harness
+      .rows("world_targets")
+      .some((row) => row.target === "repo" && row.read_due_at !== null);
+  await harness.github({ ...pull(at, false), action: "edited" }, "p1", {
+    event: "pull_request",
+  });
+  expect(await apply()).toEqual(ok(undefined));
+  expect(repoDue()).toBe(false);
+  for (const [action, id] of [
+    ["opened", "p2"],
+    ["closed", "p3"],
+    ["reopened", "p4"],
+  ] as const) {
+    harness.close();
+    harness = intakeHarness();
+    await harness.github(
+      { ...pull(harness.ports.clock.now(), false), action },
+      id,
+      { event: "pull_request" },
+    );
+    expect(await apply()).toEqual(ok(undefined));
+    expect([action, repoDue()]).toEqual([action, true]);
+  }
+});
+
+test("a pull request delivery whose body is not kept marks the repository's listings to be read", async () => {
+  harness = intakeHarness(["ENG"], undefined, 0);
+  const { ports } = harness;
+  const delivered = await harness.github(
+    { ...pull(ports.clock.now(), false), action: "opened" },
+    "p1",
+    { event: "pull_request" },
+  );
+  expect(delivered.body.outcome).toBe("admitted-reread");
+  expect(await apply()).toEqual(ok(undefined));
+  expect(
+    harness
+      .rows("world_targets")
+      .some((row) => row.target === "repo" && row.read_due_at !== null),
+  ).toBe(true);
 });

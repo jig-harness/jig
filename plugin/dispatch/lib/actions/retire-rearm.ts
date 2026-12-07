@@ -8,9 +8,9 @@ import { commandLabel, hasCommand, type LabelConfig } from "../labels.ts";
 import {
   latestRearmBinding,
   rearmBinding,
-  rearmableStop,
   writeRearmBinding,
 } from "../rearm-binding.ts";
+import { rearmStopOf } from "../sources/ledger-helpers.ts";
 import { rearmFailureNotice } from "../notices.ts";
 import { readFailureOf } from "../read-failures.ts";
 import type {
@@ -28,6 +28,18 @@ import {
 } from "../rearm-waits.ts";
 
 const REARM_WAIT_MS = 30 * 60_000;
+
+/** The wait of a request bound to a running ledger whose driver this host cannot show gone. */
+const RUNNING_BLOCK = "a running ledger whose driver is not shown gone";
+
+/** Whether the request ended a wait a person must hear of: a launch it asked for, a moved stop, or a running driver never shown gone. */
+function endsForPerson(evidence: Evidence): boolean {
+  return (
+    evidence.rearm === true ||
+    evidence.rearmMoved === true ||
+    typeof evidence.rearmBlocked === "string"
+  );
+}
 const LONG_CAPACITY_WAIT_MS = 4 * 60 * 60_000;
 
 /** Whether an observed structural blocker has outlasted the bound. */
@@ -117,6 +129,17 @@ function delivered(state: ApplyState, slug: string, pr: DrivenPr): boolean {
   );
 }
 
+/** Why a request waiting on a running ledger's driver ends: it outlasted the wait; `null` while it waits. */
+function blockedRetirement(
+  state: ApplyState,
+  slug: string,
+  pr: DrivenPr,
+): string | null {
+  return rearmBlockExpired(state, slug, pr, "stop", RUNNING_BLOCK)
+    ? `the rearm request waited 30 minutes for this host to show the running drive's driver gone: ${String(pr.evidence.rearmBlocked)}`
+    : null;
+}
+
 function retirementReason(
   state: ApplyState,
   slug: string,
@@ -124,6 +147,8 @@ function retirementReason(
   pr: DrivenPr,
 ): string | null {
   const { rearmExpired, rearmRequestId, rearm } = pr.evidence;
+  if (typeof pr.evidence.rearmBlocked === "string")
+    return blockedRetirement(state, slug, pr);
   if (typeof rearmExpired === "string") {
     const { rearmMovedTo, rearmMovedGeneration } = pr.evidence;
     if (
@@ -194,9 +219,7 @@ function endedBinding(
   return {
     requestId,
     reason,
-    ...(evidence.rearm === true || evidence.rearmMoved === true
-      ? { needsPerson: true as const }
-      : {}),
+    ...(endsForPerson(evidence) ? { needsPerson: true as const } : {}),
     ...moved,
     deadline: room,
   };
@@ -257,12 +280,17 @@ async function retire(
 }
 
 /** Only the label, request marker, and stopped ledger are needed for retirement. */
-async function readRequest(run: Retirement, pr: number, open: boolean) {
-  const { state, slug, label, login } = run;
+async function readRequest(
+  run: Retirement,
+  pr: number,
+  open: boolean,
+  tick: Evidence = {},
+) {
+  const { state, slug, label } = run;
   const source = `PR #${pr} rearm request`;
   const viewRoom = deadline(state);
   if (viewRoom === null) return null;
-  const view = await pullStateLabels(slug, pr, viewRoom.timeoutSec);
+  const view = await pullStateLabels(slug, pr, viewRoom.timeoutSec, open);
   if (!view.ok) {
     recordFault(run, source, view.failure);
     return null;
@@ -277,30 +305,60 @@ async function readRequest(run: Retirement, pr: number, open: boolean) {
     recordFault(run, source, comments.failure);
     return null;
   }
-  const snapshot = open ? snapshotFromListing(comments.value, login) : null;
-  const canonical = snapshot?.canonical;
-  if (
-    (canonical != null && canonical.parsed.kind !== "ledger") ||
-    (canonical == null && (snapshot?.malformed.length ?? 0) > 0)
-  ) {
+  const binding = readBinding(
+    run,
+    pr,
+    comments.value,
+    open,
+    view.value.head,
+    tick,
+  );
+  return binding === null ? null : { prState, evidence: binding };
+}
+
+/** Recheck the request against the live ledger stop or the head it asked to arm. */
+function readBinding(
+  run: Retirement,
+  pr: number,
+  comments: readonly unknown[],
+  open: boolean,
+  head: string | undefined,
+  tick: Evidence,
+): Evidence | null {
+  const { slug, label, login } = run;
+  const source = `PR #${pr} rearm request`;
+  const target = { repo: slug, number: pr };
+  if (!open) return rearmBinding(target, login, comments, label, null);
+  const { canonical, malformed } = snapshotFromListing(comments, login);
+  if (canonical === null && malformed.length === 0) {
+    if (head) return rearmBinding(target, login, comments, label, null, head);
+    recordFault(run, source, {
+      code: "unreadable",
+      reason: "the pull request head could not be read again",
+    });
+    return null;
+  }
+  if (canonical?.parsed.kind !== "ledger") {
     recordFault(run, source, {
       code: "unreadable",
       reason: "the drive ledger could not be read again",
     });
     return null;
   }
-  const stop =
-    canonical?.parsed.kind === "ledger" &&
-    rearmableStop(canonical.parsed.ledger)
-      ? {
-          comment: canonical.comment.id,
-          generation: canonical.parsed.ledger.generation,
-        }
-      : null;
-  return {
-    prState,
-    evidence: rearmBinding(target, login, comments.value, label, stop),
-  };
+  // The tick's own reading of the driver of a running ledger stands for this re-read.
+  const stop = rearmStopOf(
+    canonical.parsed.ledger,
+    canonical.comment.id,
+    tickPresence(tick),
+  );
+  return rearmBinding(target, login, comments, label, stop);
+}
+
+/** What the tick showed of a running ledger's driver, as its request evidence carries it; `null` when it read none. */
+function tickPresence(tick: Evidence): { gone: boolean; why: string } | null {
+  if (typeof tick.rearmBlocked === "string")
+    return { gone: false, why: tick.rearmBlocked };
+  return tick.rearm === true ? { gone: true, why: "" } : null;
 }
 
 async function retireClosed(run: Retirement): Promise<void> {
@@ -330,7 +388,7 @@ function noticeFailure(
   now: DrivenPr,
   why: string,
 ): void {
-  const ended = now.evidence.rearm === true || now.evidence.rearmMoved === true;
+  const ended = endsForPerson(now.evidence);
   const told = report.actions.some(
     (a) =>
       a.target === `PR #${now.number}` &&
@@ -356,7 +414,7 @@ export async function retireRearmRequests(
     if (!pr.labels?.includes(label)) continue;
     const why = retirementReason(state, slug, report, pr);
     if (why === null) continue;
-    const current = await readRequest(run, pr.number, true);
+    const current = await readRequest(run, pr.number, true, pr.evidence);
     if (
       current === null ||
       current.evidence.rearmRequestId !== pr.evidence.rearmRequestId

@@ -37,6 +37,7 @@ import {
   COPY_BYTES,
   keepTranscriptCopy,
   pruneTranscriptCopies,
+  redactDiagnosticText,
   readTranscriptCopy,
   runDir,
 } from "../lib/transcript-copy.ts";
@@ -98,6 +99,16 @@ function claudeTranscript(configDir: string, lines: unknown[]): void {
     `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`,
   );
 }
+
+it("redacts personal data from retained diagnostics", () => {
+  const diagnostic = redactDiagnosticText(
+    "request failed for alice@example.com on acct-0123456789abcdef",
+    [],
+    1_000,
+  );
+  expect(diagnostic).not.toContain("alice@example.com");
+  expect(diagnostic).not.toContain("acct-0123456789abcdef");
+});
 
 describe("a Codex pass's session id", () => {
   it("is read from the header the pass printed, and nothing else passes for one", () => {

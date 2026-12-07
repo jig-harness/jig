@@ -150,7 +150,12 @@ function admissionStatements(
         bytes: sql<number>`coalesce(sum(${webhookBodies.size}), 0)`,
       })
       .from(webhookBodies)
-      .where(eq(webhookBodies.partition, partition))
+      .where(
+        and(
+          eq(webhookBodies.partition, partition),
+          isNull(webhookBodies.appliedAt),
+        ),
+      )
       .prepare(),
   };
 }
@@ -174,24 +179,29 @@ function runAdmission(
   budget: number,
   departure: boolean,
   mustRead = false,
-): { admission: Admission; reread: boolean } {
+): { admission: Admission; reread: boolean; heldBodyBytes: number | null } {
   if (statements.admit.all().length === 0)
     return {
       admission:
         statements.held.all().length > 0 ? "duplicate-id" : "replayed-body",
       reread: false,
+      heldBodyBytes: null,
     };
   if (departure) {
     statements.none.run();
-    return { admission: "admitted", reread: false };
+    return { admission: "admitted", reread: false, heldBodyBytes: null };
   }
   const bytes = Number(statements.total.all()[0]?.bytes ?? 0);
   if (!mustRead && bytes + statements.size <= budget) {
     statements.keep.run();
-    return { admission: "admitted", reread: false };
+    return {
+      admission: "admitted",
+      reread: false,
+      heldBodyBytes: bytes + statements.size,
+    };
   }
   statements.reread.run();
-  return { admission: "admitted", reread: true };
+  return { admission: "admitted", reread: true, heldBodyBytes: bytes };
 }
 
 const admitDeliveryImpl = implement(admitDelivery, (db, partition, input) => {
@@ -216,7 +226,9 @@ const admitIssueDeliveryImpl = implement(
       eq(webhookBodies.issue, issue),
     );
     // The hub holds an issue while it keeps a body for it, or its world view
-    // holds it: not departed, with no departure still to apply.
+    // holds it, not departed. An admitted departure departs the copy at
+    // once, so one held again was brought back since, whether or not that
+    // departure is applied yet.
     const copied = db
       .select({ target: worldTargets.target })
       .from(worldTargets)
@@ -225,7 +237,6 @@ const admitIssueDeliveryImpl = implement(
           eq(worldTargets.partition, partition),
           eq(worldTargets.target, issueTarget(issue)),
           eq(worldTargets.departed, 0),
-          sql`not exists (select 1 from ${webhookBodies} inner join ${webhookDeliveries} on ${bodyOfDelivery} where ${ofIssue} and ${webhookBodies.appliedAt} is null and ${webhookDeliveries.departure} = 1)`,
         ),
       )
       .prepare();
@@ -317,7 +328,7 @@ const admitIssueDeliveryImpl = implement(
         const mustRead =
           mustOrder && revision !== undefined && revision === newest;
         const departure = place === "elsewhere" && !mustRead;
-        const admitted = runAdmission(
+        const { admission, reread } = runAdmission(
           departure ? leaving : staying,
           input.bodyBudget,
           departure,
@@ -325,12 +336,12 @@ const admitIssueDeliveryImpl = implement(
         );
         // Only a newly admitted departure can clear what is held now. A
         // duplicate or replayed old departure must not erase a later body.
-        if (departure && admitted.admission === "admitted") {
+        if (departure && admission === "admitted") {
           purge.run();
           const bumped = forget.run();
-          if (bumped > 0) return { ...admitted, departure, bumped };
+          if (bumped > 0) return { admission, reread, departure, bumped };
         }
-        return { ...admitted, departure };
+        return { admission, reread, departure };
       },
     });
   },
@@ -469,9 +480,10 @@ export const WEBHOOK_TRIMMABLE = {
     table: webhookDeliveries,
     partition: webhookDeliveries.partition,
     columns: { received_at: webhookDeliveries.receivedAt },
-    // Applying what is owed needs its delivery's event, so the row stays.
+    // Applying what is owed needs its delivery's event, and a kept body is
+    // read back with it, so the row stays while its body row owes or keeps.
     only: {
-      received_at: sql`not exists (select 1 from ${webhookBodies} where ${bodyOfDelivery} and ${owed})`,
+      received_at: sql`not exists (select 1 from ${webhookBodies} where ${bodyOfDelivery} and (${owed} or ${webhookBodies.body} is not null))`,
     },
   },
   webhook_bodies: {

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { isoFromMs } from "../../../shared/time.ts";
 import { failed, ok } from "../../../shared/outcome.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
 import {
@@ -16,12 +17,14 @@ import {
 import type { UnitContext } from "../../core/unit.ts";
 import {
   queueTarget,
+  readWorldTargets,
   writeWorld,
   type TargetWrite,
 } from "../../core/world-operations.ts";
 import { stepWorldInventory } from "../../core/world-inventory.ts";
 import { withWorldReadLease } from "../../core/world-read-lease.ts";
-import type { WorldReader } from "../../core/world-reader.ts";
+import { MARKED_JOB, markedHandler } from "../../core/world-marked.ts";
+import { worldReader, type WorldReader } from "../../core/world-reader.ts";
 import { ACTIVE_INTERVAL_MS } from "../../core/world-refresh.ts";
 import {
   ACTIVE_JOB,
@@ -86,10 +89,10 @@ const setup = {
   repositories: () => ok([REPOSITORY]),
 };
 
-test("a stopped sweep resumes at its last successful target across 50-target chunks", async () => {
+test("a stopped sweep resumes at its last completed pull batch", async () => {
   const { close, context, metrics, ports, put } = fixture();
   try {
-    const targets = Array.from({ length: 100 }, (_, index) =>
+    const targets = Array.from({ length: 220 }, (_, index) =>
       pull(index + 1, false),
     );
     expect((await put(targets)).ok).toBe(true);
@@ -114,18 +117,17 @@ test("a stopped sweep resumes at its last successful target across 50-target chu
     expect(interrupted.ok ? null : interrupted.failure.code).toBe("aborted");
     expect(reads).toEqual([
       "repo",
-      ...targets.slice(0, 7).map(({ target }) => target),
+      ...targets.slice(0, 8).map(({ target }) => target),
     ]);
 
     ports.advance(30_000);
     const first = await handler(context(), run);
     expect(first.ok).toBe(true);
-    expect(reads.slice(8)).toEqual(
-      targets.slice(6, 56).map(({ target }) => target),
-    );
+    expect(reads.at(9)).toBe("pull:005");
+    expect(reads).not.toContain("pull:220");
     expect((await handler(context(), run)).ok).toBe(true);
-    expect(reads.slice(58)).toEqual(
-      targets.slice(56).map(({ target }) => target),
+    expect(reads.slice(9)).toEqual(
+      targets.slice(4).map(({ target }) => target),
     );
     expect(metrics).toEqual([]);
     const done = await ports.storage.run(
@@ -198,7 +200,63 @@ test("dropped active and inactive changes are found on their own cadence and cou
   }
 });
 
-test("an unreachable target leaves the sweep stale while later targets are read", async () => {
+test("the sweep re-reads a merged pull request the copy still holds, one whose merge webhook was lost among them, so its copy stays inside its bound, and neither a closed unmerged one nor the active re-validation does", async () => {
+  const { close, context, ports, put } = fixture();
+  try {
+    const merged: TargetWrite = {
+      ...pull(2, false),
+      open: { value: false, version: START },
+      facts: [{ fact: "merged", value: true, version: START }],
+    };
+    // Closed and never merged: nothing a host reads.
+    const unmerged: TargetWrite = {
+      ...pull(3, false),
+      open: { value: false, version: START },
+      facts: [
+        { fact: "merged", value: false, version: START },
+        { fact: "mergedAt", value: null, version: START },
+      ],
+    };
+    // Merged while its merge webhook was lost: the copy keeps `merged: false`
+    // from when it was open, and the merge listing wrote its merge time.
+    const lost: TargetWrite = {
+      ...pull(4, false),
+      open: { value: false, version: START + 1 },
+      facts: [
+        { fact: "merged", value: false, version: START - 1 },
+        { fact: "mergedAt", value: isoFromMs(START), version: START + 1 },
+      ],
+    };
+    expect((await put([pull(1, false), merged, unmerged, lost])).ok).toBe(true);
+    const reads: string[] = [];
+    const reader: WorldReader = {
+      read: async (_context, input) => {
+        reads.push(input.target);
+        const write =
+          input.kind === "repo"
+            ? { target: input.target, kind: "repo" as const, facts: [] }
+            : ([merged, lost].find((one) => one.target === input.target) ??
+              pull(1, false));
+        return ok({ writes: [write], notModified: true });
+      },
+      inventory: async () => ok({ writes: [], next: null }),
+    };
+    const sweep = reconciliationHandler(ports, reader, setup, false);
+    const active = reconciliationHandler(ports, reader, setup, true);
+    expect((await sweep(context(), { job: SWEEP_JOB, dueAt: START })).ok).toBe(
+      true,
+    );
+    expect(reads).toEqual(["repo", "pull:001", "pull:002", "pull:004"]);
+    expect(
+      (await active(context(), { job: ACTIVE_JOB, dueAt: START })).ok,
+    ).toBe(true);
+    expect(reads).toHaveLength(4);
+  } finally {
+    close();
+  }
+});
+
+test("an unreachable target leaves the sweep stale while later targets are read, and the walk still finishes for the hour", async () => {
   const { close, context, metrics, ports, put } = fixture();
   try {
     expect((await put([pull(1, false), pull(2, false)])).ok).toBe(true);
@@ -227,7 +285,11 @@ test("an unreachable target leaves the sweep stale while later targets are read"
       readJob,
       { job: SWEEP_JOB },
     );
-    expect(held.ok && held.value?.finishedAt).toBeNull();
+    expect(held.ok && held.value?.finishedAt).toBe(START);
+    ports.advance(2_000);
+    expect(
+      await handler(context(), { job: SWEEP_JOB, dueAt: ports.clock.now() }),
+    ).toEqual(ok(undefined));
   } finally {
     close();
   }
@@ -365,6 +427,7 @@ test("a host read-through resumes a sweep's inventory without repeating a page",
       read: async () => ok({ writes: [], notModified: true }),
       inventory: async (_context, _team, cursor) => {
         seen.push(cursor);
+        if (cursor === null) ports.advance(12_000);
         return ok({ writes: [], next: cursor === null ? "page-2" : null });
       },
     };
@@ -389,6 +452,338 @@ test("a host read-through resumes a sweep's inventory without repeating a page",
     expect(taken).toEqual(ok({ taken: true, value: { done: true } }));
     expect((await handler(context(), run)).ok).toBe(true);
     expect(seen).toEqual([null, "page-2"]);
+  } finally {
+    close();
+  }
+});
+
+test("a marked read that fails stays due, and is taken again once its claim lapses", async () => {
+  const { close, context, ports, put } = fixture();
+  try {
+    expect((await put([{ ...pull(1, false), mark: true }])).ok).toBe(true);
+    ports.advance(10_000);
+    let refuse = true;
+    const reads: string[] = [];
+    const reader: WorldReader = {
+      read: async (_context, input) => {
+        reads.push(input.target);
+        if (refuse) return failed("unreachable", "the fixture refused a read");
+        return ok({ writes: [pull(1, false)], notModified: true });
+      },
+      inventory: async () => ok({ writes: [], next: null }),
+    };
+    const handler = markedHandler(ports, reader, () => ok([REPOSITORY]));
+    const run = () =>
+      handler(context(), { job: MARKED_JOB, dueAt: ports.clock.now() });
+    await run();
+    expect(reads).toEqual(["pull:001"]);
+    // The failed read's claim holds the mark until it lapses.
+    ports.advance(1_000);
+    await run();
+    expect(reads).toEqual(["pull:001"]);
+    ports.advance(30_000);
+    refuse = false;
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toEqual(["pull:001", "pull:001"]);
+    // A read that succeeded completes its mark.
+    ports.advance(60_000);
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toHaveLength(2);
+  } finally {
+    close();
+  }
+});
+
+test.each(["facts", "threads"])(
+  "a pull over its %s cap waits for a new mark",
+  async (cap) => {
+    const { close, context, ports, put } = fixture();
+    try {
+      let capped = true;
+      let reads = 0;
+      let pages = 0;
+      const forge = worldReader(
+        {
+          ...ports,
+          outbound: {
+            call: async (_unit, request) => {
+              let body: unknown = [];
+              if (request.path.endsWith("/pulls/1")) {
+                reads++;
+                body = {
+                  state: "open",
+                  labels: [{ name: "drive" }],
+                  updated_at: isoFromMs(capped ? START : ports.clock.now()),
+                  draft: false,
+                  head: { sha: "a".repeat(40) },
+                };
+              } else if (request.path.includes("/check-runs?")) {
+                body = { check_runs: [] };
+              } else if (
+                request.path.includes("/reviews?") &&
+                cap === "facts" &&
+                capped
+              ) {
+                body = Array.from({ length: 500 }, (_, id) => ({
+                  id: id + 1,
+                  state: "APPROVED",
+                  submitted_at: isoFromMs(START),
+                }));
+              } else if (request.path === "/graphql") {
+                const more = cap === "threads" && capped;
+                body = {
+                  repository: {
+                    pullRequest: {
+                      reviewThreads: {
+                        nodes: [],
+                        pageInfo: {
+                          hasNextPage: more,
+                          endCursor: String(++pages),
+                        },
+                      },
+                      closingIssuesReferences: {
+                        nodes: [],
+                        pageInfo: { hasNextPage: false },
+                      },
+                    },
+                  },
+                };
+              }
+              return ok({ body, status: 200, notModified: true });
+            },
+          },
+        },
+        [],
+      );
+      const reader: WorldReader = {
+        ...forge,
+        read: (unit, input) =>
+          input.kind === "repo"
+            ? Promise.resolve(ok({ writes: [], notModified: true }))
+            : forge.read(unit, input),
+      };
+      const handler = markedHandler(ports, reader, setup.repositories);
+      const run = () =>
+        handler(context(), { job: MARKED_JOB, dueAt: ports.clock.now() });
+      const target = "pull:1";
+      const mark = () =>
+        put([
+          {
+            ...pull(1, true, START + 1),
+            target,
+            mark: true,
+            driveLabel: { value: true, version: START },
+          },
+        ]);
+      const readCopy = () =>
+        ports.storage.run(context(), PARTITION, readWorldTargets, {
+          targets: [target],
+        });
+      expect((await mark()).ok).toBe(true);
+      ports.advance(10_000);
+      expect(await run()).toEqual(ok(undefined));
+      expect(reads).toBe(1);
+      expect(await readCopy()).toMatchObject({
+        ok: true,
+        value: [
+          {
+            facts: {
+              pullReadIncomplete: { value: expect.stringContaining("cap") },
+            },
+          },
+        ],
+      });
+      ports.advance(120_000);
+      expect(await run()).toEqual(ok(undefined));
+      expect(reads).toBe(1);
+      const active = reconciliationHandler(ports, reader, setup, true);
+      expect(
+        (await active(context(), { job: ACTIVE_JOB, dueAt: ports.clock.now() }))
+          .ok,
+      ).toBe(true);
+      expect(reads).toBe(1);
+      capped = false;
+      if (cap === "facts") {
+        expect((await mark()).ok).toBe(true);
+        ports.advance(10_000);
+        expect(await run()).toEqual(ok(undefined));
+      } else {
+        const sweep = reconciliationHandler(ports, reader, setup, false);
+        expect(
+          (await sweep(context(), { job: SWEEP_JOB, dueAt: ports.clock.now() }))
+            .ok,
+        ).toBe(true);
+      }
+      expect(reads).toBe(2);
+      expect(await readCopy()).toMatchObject({
+        ok: true,
+        value: [{ facts: { pullReadIncomplete: { value: false } } }],
+      });
+    } finally {
+      close();
+    }
+  },
+);
+
+test("marked upstream timeouts back off per target", async () => {
+  const { close, context, ports, put } = fixture();
+  try {
+    const reads: string[] = [];
+    const reader: WorldReader = {
+      read: async (context, input) => {
+        reads.push(input.target);
+        expect(context.deadlineAt - ports.clock.now()).toBe(25_000);
+        ports.advance(25_000);
+        return reads.length <= 2
+          ? failed("unreachable", "the upstream request timed out")
+          : ok({ writes: [pull(1, false)], notModified: false });
+      },
+      inventory: async () => ok({ writes: [], next: null }),
+    };
+    const handler = markedHandler(ports, reader, setup.repositories);
+    const run = () =>
+      handler(context(), { job: MARKED_JOB, dueAt: ports.clock.now() });
+    expect((await put([{ ...pull(1, false), mark: true }])).ok).toBe(true);
+    ports.advance(10_000);
+    expect(await run()).toEqual(ok(undefined));
+    ports.advance(59_999);
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toHaveLength(1);
+    ports.advance(1);
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toHaveLength(2);
+    ports.advance(119_999);
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toHaveLength(2);
+    ports.advance(1);
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toHaveLength(3);
+  } finally {
+    close();
+  }
+});
+
+test("a burst of slow marked reads yields before the job deadline and resumes", async () => {
+  const { close, context, ports, put } = fixture();
+  try {
+    expect(
+      (
+        await put(
+          [1, 2, 3].map((number) => ({ ...pull(number, false), mark: true })),
+        )
+      ).ok,
+    ).toBe(true);
+    ports.advance(10_000);
+    const reads: string[] = [];
+    const reader: WorldReader = {
+      read: async (unit, input) => {
+        reads.push(input.target);
+        ports.advance(unit.deadlineAt - ports.clock.now());
+        return failed("unreachable", "the upstream request timed out");
+      },
+      inventory: async () => ok({ writes: [], next: null }),
+    };
+    const handler = markedHandler(ports, reader, setup.repositories);
+    const run = () =>
+      handler(context(), { job: MARKED_JOB, dueAt: ports.clock.now() });
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toEqual(["pull:001"]);
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toEqual(["pull:001", "pull:002"]);
+  } finally {
+    close();
+  }
+});
+
+test("marked reads leave excess work for the next pass through a partition", async () => {
+  const { close, context, ports, put } = fixture();
+  try {
+    expect(
+      (
+        await put(
+          Array.from({ length: 10 }, (_, index) => ({
+            ...pull(index + 1, false),
+            mark: true,
+          })),
+        )
+      ).ok,
+    ).toBe(true);
+    ports.advance(10_000);
+    const reads: string[] = [];
+    const reader: WorldReader = {
+      read: async (_unit, input) => {
+        reads.push(input.target);
+        return ok({ writes: [], notModified: true });
+      },
+      inventory: async () => ok({ writes: [], next: null }),
+    };
+    const handler = markedHandler(ports, reader, setup.repositories);
+    const run = () =>
+      handler(context(), { job: MARKED_JOB, dueAt: ports.clock.now() });
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toHaveLength(8);
+    expect(await run()).toEqual(ok(undefined));
+    expect(new Set(reads).size).toBe(10);
+  } finally {
+    close();
+  }
+});
+
+test("marked reads yield before claiming a target that would get a shortened budget", async () => {
+  const { close, context, ports, put } = fixture();
+  try {
+    expect(
+      (
+        await put(
+          [1, 2].map((number) => ({ ...pull(number, false), mark: true })),
+        )
+      ).ok,
+    ).toBe(true);
+    ports.advance(10_000);
+    const reads: [string, number][] = [];
+    const reader: WorldReader = {
+      read: async (unit, input) => {
+        reads.push([input.target, unit.deadlineAt - ports.clock.now()]);
+        if (input.target === "pull:001") ports.advance(24_900);
+        return ok({ writes: [], notModified: true });
+      },
+      inventory: async () => ok({ writes: [], next: null }),
+    };
+    const handler = markedHandler(ports, reader, setup.repositories);
+    const run = () =>
+      handler(context(), { job: MARKED_JOB, dueAt: ports.clock.now() });
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toEqual([["pull:001", 25_000]]);
+    expect(await run()).toEqual(ok(undefined));
+    expect(reads).toEqual([
+      ["pull:001", 25_000],
+      ["pull:002", 25_000],
+    ]);
+  } finally {
+    close();
+  }
+});
+
+test("marked reads preserve an authorization failure at the target deadline", async () => {
+  const { close, context, ports, put } = fixture();
+  try {
+    expect((await put([{ ...pull(1, false), mark: true }])).ok).toBe(true);
+    ports.advance(10_000);
+    const refusal = failed(
+      "unauthorized",
+      "the fixture refused its credential",
+    );
+    const reader: WorldReader = {
+      read: async (unit) => {
+        ports.advance(unit.deadlineAt - ports.clock.now());
+        return refusal;
+      },
+      inventory: async () => ok({ writes: [], next: null }),
+    };
+    const handler = markedHandler(ports, reader, setup.repositories);
+    expect(
+      await handler(context(), { job: MARKED_JOB, dueAt: ports.clock.now() }),
+    ).toMatchObject({ ok: false, failure: { code: "unauthorized" } });
   } finally {
     close();
   }

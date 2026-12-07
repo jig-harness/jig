@@ -1,4 +1,5 @@
 import { inspectGitOperation } from "./git-operation.ts";
+export { pidAlive } from "./pid-alive.ts";
 import { armProcessDeadline } from "../../../../shared/process-deadline.ts";
 import { shutdownRequested } from "../../../../shared/cleanup.ts";
 import {
@@ -136,10 +137,10 @@ export function helperTimeoutSeconds(): number {
  * `helperTimeoutSeconds()`, deliberately. That accessor bounds "one spawned
  * helper subprocess" as a single unit, which is the right model for most of
  * `drive.ts`'s spawns — but `mark-ready.ts` is not one network call, it is up
- * to SEVEN sequential ones on the dispatch path that actually fires `gh pr
+ * to EIGHT sequential ones on the dispatch path that actually fires `gh pr
  * ready`, each individually entitled to its own full budget:
  *
- *   1. `ready-marked` (helper) — the durable-claim read at the very top
+ *   1. `ready-marked` (helper) — the durable-claim read, with one retry
  *   2. the initial `readSnapshot` (gh)
  *   3. `claim-ready-mark` (helper)
  *   4. `renew-ready-mark` (helper)
@@ -155,7 +156,7 @@ export function helperTimeoutSeconds(): number {
  *
  * The COMPLETE derived bound, not a flat multiplier that happens to clear
  * today's defaults (a `4 * helperTimeoutSeconds()` version of this undercounted
- * the real chain: four helper-bound calls AND three `gh`-bound ones, not four
+ * the real chain: five helper-bound calls AND three `gh`-bound ones, not four
  * of either alone). Summed in each call's own unit rather than approximated in
  * helper-only units, so a caller that configures `GH_CALL_TIMEOUT` far from
  * `DRIVE_PR_HELPER_TIMEOUT`'s default ratio still gets a bound that actually
@@ -165,7 +166,7 @@ export function helperTimeoutSeconds(): number {
  *
  * `helperTimeoutSeconds()` and `ghCallTimeoutSeconds()` each individually
  * refuse a value whose OWN `* 1000` would overflow `setTimeout`'s 32-bit signed
- * millisecond delay — but this function sums up to seven of them, so two
+ * millisecond delay — but this function sums up to eight of them, so two
  * individually-valid inputs (e.g. `DRIVE_PR_HELPER_TIMEOUT` near its own
  * ~2147483s ceiling) can still produce a total that overflows here even though
  * neither accessor it called from ever saw an invalid value itself. The
@@ -178,7 +179,7 @@ export function helperTimeoutSeconds(): number {
  * near-zero deadline.
  */
 export function markReadyTimeoutSeconds(): number {
-  const HELPER_BOUND_CALLS = 4; // ready-marked, claim, renew, commit
+  const HELPER_BOUND_CALLS = 5; // ready-marked (+ retry), claim, renew, commit
   const GH_BOUND_CALLS = 3; // initial + follow-up readSnapshot, gh pr ready
   const TOTAL_CALLS = HELPER_BOUND_CALLS + GH_BOUND_CALLS;
   const totalSeconds =
@@ -1125,16 +1126,6 @@ export async function resolvePr(
  * pair this with a renewal window of their own — `drive.ts`'s heartbeat, the
  * lease's `lastSeen` — and neither may use it alone.
  */
-export function pidAlive(pid: number, host: string): boolean {
-  if (host !== "" && host !== hostname()) return true;
-  try {
-    process.kill(pid, 0);
-  } catch (e) {
-    // EPERM means the pid exists but belongs to another user — alive.
-    if ((e as NodeJS.ErrnoException).code !== "EPERM") return false;
-  }
-  return true;
-}
 
 /**
  * The command a human should run to check whether `pid` is still alive, for the

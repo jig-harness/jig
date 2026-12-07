@@ -104,6 +104,7 @@ export function accountsReading(
 ): AccountsReading {
   const open = table.filter(
     (s) =>
+      s.account.maxPerAccount > 0 &&
       s.wall === null &&
       !s.wallUnrecorded &&
       (s.weight === undefined || (s.weight.configured ?? 0) > 0) &&
@@ -472,6 +473,23 @@ function pinnedRefusal(
   return null;
 }
 
+/** Count (`sign` 1) or take back (`sign` -1) the validation runs a launch of `kind` for `repo` will make. */
+function countRuns(
+  state: LoadState,
+  kind: LoadKind,
+  repo: string,
+  sign: 1 | -1 = 1,
+): void {
+  const { validation } = state;
+  if (validation === undefined || (kind !== "pickup" && kind !== "drive"))
+    return;
+  validation.admittedRuns = Math.max(
+    0,
+    validation.admittedRuns +
+      sign * runsPerPassFor(validation.measured, kind, repo),
+  );
+}
+
 /**
  * Judge a launch of `kind` for `target`: `null` when it starts, its
  * reservation then counted for the rest of the tick; else the reason it
@@ -501,30 +519,13 @@ export function judge(
   if (refused === null) {
     state.spentBytes += reservation(state, kind);
     state.spentSlots += 1;
-    if (
-      state.validation !== undefined &&
-      (kind === "pickup" || kind === "drive")
-    )
-      state.validation.admittedRuns += runsPerPassFor(
-        state.validation.measured,
-        kind,
-        repo,
-      );
+    countRuns(state, kind, repo);
     return null;
   }
   const held = state.settings.enforce;
   recordHold(state, repo, target, kind, refused, held);
   // A launch an advisory gauge lets start still runs validation, so it counts against the forecast.
-  if (
-    !held &&
-    state.validation !== undefined &&
-    (kind === "pickup" || kind === "drive")
-  )
-    state.validation.admittedRuns += runsPerPassFor(
-      state.validation.measured,
-      kind,
-      repo,
-    );
+  if (!held) countRuns(state, kind, repo);
   return held ? `the host's load holds it: ${refused.detail}` : null;
 }
 
@@ -598,6 +599,26 @@ export function holdsBefore(
   if (refused === null) return null;
   recordHold(state, repo, target, kind, refused, true);
   return `the host's load holds it: ${refused.detail}`;
+}
+
+/**
+ * Count (`sign` 1) or give back (`sign` -1) a launch another tick admitted
+ * while this one waited outside the act lock (`act-yield.ts`): its memory
+ * among the earlier launches' reservations, its account slot and the
+ * validation runs it will make.
+ */
+export function shiftOutstanding(
+  state: LoadState,
+  kind: LoadKind,
+  repo: string,
+  sign: 1 | -1,
+): void {
+  state.outstandingBytes = Math.max(
+    0,
+    state.outstandingBytes + sign * reservation(state, kind),
+  );
+  state.accounts.held = Math.max(0, state.accounts.held + sign);
+  countRuns(state, kind, repo, sign);
 }
 
 /** The gauges with outstanding reservations at the start of the tick, and the holds it recorded. */

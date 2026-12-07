@@ -229,7 +229,10 @@ export async function releaseAndReadFinalCi(
     return stopFinalCi(
       "ci-hold.ts final-ready",
       childFailureDetail(finalCi),
+      // The final-ready child only reads; its tool classification is a
+      // crash, which left nothing mutated.
       childFailureKind(finalCi),
+      true,
     );
   }
   const finalStatusRes = await run(
@@ -571,7 +574,9 @@ async function repairConvergedCi(
   const repaired = diagnosis ? failing : selection.failing;
   const told = await repairChannel(context.pr, repaired);
   if (!told.ok)
-    return stopFinalCi("prepare CI repair", told.failure.reason, "tool");
+    // The channel reads the repair skill setting and the failing runs;
+    // a re-drive re-reads both.
+    return stopFinalCi("prepare CI repair", told.failure.reason, "tool", true);
   if (diagnosis)
     return await diagnoseCi(context, head, failingNames, told.value);
   return await runChargedRepair(

@@ -48,6 +48,8 @@ import {
   tagPrefixOf,
 } from "./release-needs.ts";
 import { readFailureOf } from "./read-failures.ts";
+import { keptRedBases, redBases } from "./red-base.ts";
+import { baseHeads } from "./sources/base-heads.ts";
 import { planObserved } from "./tick-plan.ts";
 import { logRepo } from "./tick-settle.ts";
 import { sharedReport } from "./tick-shared.ts";
@@ -161,6 +163,46 @@ async function observeArmsSettled(
   });
 }
 
+async function observePickupBase(
+  observation: RepoObservation,
+  context: TickContext,
+  timer: RepoTurn["timer"],
+  bound: ReturnType<typeof tickBound>,
+): Promise<void> {
+  const { opened } = observation;
+  const { repo, section, values } = opened;
+  if (!opened.stages.has("pickup")) return;
+  if (
+    redBases(repo.slug, allRecords(context), section).length === 0 &&
+    (keptRedBases(repo.slug)?.clusters.length ?? 0) === 0
+  )
+    return;
+  const configured = (
+    values.repository as { base_branch?: unknown } | undefined
+  )?.base_branch;
+  const branch =
+    typeof configured === "string" ? configured : repo.defaultBranch;
+  if (branch === repo.defaultBranch && repo.defaultHead !== undefined) {
+    observation.pickupBaseHead = repo.defaultHead;
+    return;
+  }
+  const readHead =
+    context.reads.baseHead?.(repo.slug) ??
+    baseHeads(repo.slug, (read) => context.reads.pool.run(read), bound);
+  const head = await timer.time("forge", () => readHead(branch));
+  if ("oid" in head) {
+    observation.pickupBaseHead = head.oid;
+    return;
+  }
+  opened.report.unplaced.push({
+    target: "base branch",
+    record: "forge",
+    reason: `the head of ${branch} could not be checked for red-base recovery: ${head.unreadable}`,
+    readFailed: true,
+    ...(head.failure === undefined ? {} : { failure: head.failure }),
+  });
+}
+
 /** Derive one repository's work after the tick has gathered its tracker scopes. */
 export async function observeOpenedTurn(
   prepared: { turn: RepoTurn; opened: OpenedRepo },
@@ -197,6 +239,8 @@ export async function observeOpenedTurn(
           ),
         )
       : [];
+
+  await observePickupBase(observation, context, timer, bound);
 
   await observeArmsSettled(prepared, observation, context);
   if (releaseStationOn(opened)) {
@@ -239,6 +283,9 @@ export async function actTurn(
   await timer.time("plan", () => planObserved(context, observation));
   if (releaseStationOn(opened))
     await timer.time("plan", () => {
+      // The release needs are part of the plan: until they are on the report, its needs are partial.
+      const planned = report.planned;
+      delete report.planned;
       adoptReleaseHandoffs(opened.repo.slug, observation.forge.merged);
       report.actions.push(
         ...releaseNeedActions(
@@ -247,6 +294,7 @@ export async function actTurn(
           releasePolicyOf(opened.values),
         ),
       );
+      if (planned === true) report.planned = true;
     });
   await timer.time("log", () =>
     logRepo(context, opened.repo.slug, report, observation.drives),

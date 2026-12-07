@@ -58,6 +58,7 @@ are listed in the Jig Protocol's [Addresses chapter](../../protocol/addresses.md
 | what happens after a merge, the follow-up | `followup` | the merged pull request's number |
 | a tracker item, an issue to pick up | `pickup` | the item's key as the tracker writes it; on GitHub Issues the number alone |
 | a repository's steward, a steward pass | `steward` | none: the address is `steward@<owner>/<name>` alone, and `jig ask` does not take it |
+| a provider account | `account` | the account's name, at the literal host `host` |
 
 - **The repository** is `owner/name` in full when the person gave it or the
   conversation already settled it. Its short name works where the
@@ -270,6 +271,7 @@ are not proof that full CI passed.
 | hold a merged pull request's follow-up | `jig send followup@<owner>/<name> <PR> hold --dry-run` |
 | release a merged pull request's follow-up | `jig send followup@<owner>/<name> <PR> release --dry-run` |
 | drive a pull request that has no drive yet | `jig send drive@<owner>/<name> <PR> drive --dry-run` |
+| retry an initial arm held at the current head | `jig send drive@<owner>/<name> <PR> rearm --dry-run` |
 | re-arm a stopped drive in its existing tree | `jig send drive@<owner>/<name> <PR> rearm --dry-run` |
 | answer a parked question in their own words | `jig send drive@<owner>/<name> <PR> answer <key> '<their words>' --dry-run` |
 | approve a parked question (take its recommendation) | `jig send drive@<owner>/<name> <PR> answer <key> --approve --dry-run` |
@@ -277,22 +279,12 @@ are not proof that full CI passed.
 | approve every parked question it may approve at once | `jig send drive@<owner>/<name> <PR> answer --all --approve --dry-run` |
 | approve a failed follow-up's decision (the key `jig ask --waiting` shows; a pickup's need is answered through `pickup@` and its item, a stopped drive's through `drive@`) | `jig send followup@<owner>/<name> <PR> answer <key> --approve --dry-run` |
 | choose one option of a need's decision | `jig send followup@<owner>/<name> <PR> answer <key> --choose '<option>' --dry-run` |
+| bring back a card hidden by an answer (use the address and key from `jig ask`) | `jig send <address> answer <key> --choose 'Bring this card back' --dry-run` |
 | pause a drive | `jig send drive@<owner>/<name> <PR> pause --dry-run` |
 | hold a drive's pushes | `jig send drive@<owner>/<name> <PR> hold-push --dry-run` |
 | withdraw a pause | `jig send drive@<owner>/<name> <PR> resume pause --dry-run` |
 | stop a drive | `jig send drive@<owner>/<name> <PR> stop --dry-run` |
-| hand a tracker item to the line | `jig send pickup@<owner>/<name> <item key> assign --dry-run` |
 | start a steward pass for a repository now | `jig send steward@<owner>/<name> start --dry-run` |
-
-`assign` hands an unassigned item to the repository's factory identity. On
-a tracker whose history leaves out changes made just after an issue's
-creation (Linear: its first three minutes), the dispatcher never sees an
-assignment made then, so the send waits until that window has passed and
-then writes; its `note` row names the time. Run such a send with the
-command tool's timeout above four minutes. An item already assigned to the
-factory identity whose history does not show who made the assignment (none
-recorded, or one made by an automation) is refused with the remedy: the person unassigns it on the tracker and sends again. The send
-never changes an existing assignment.
 
 `start` asks the dispatcher of the host that owns the repository to start
 one steward pass on its next tick, even when the judgment backlog is empty
@@ -312,12 +304,23 @@ hold-push` or `resume stop`. The mailbox verbs (`pause`, `hold-push`,
 elsewhere `send` refuses and names that host.
 
 `rearm` requests the dispatcher's next tick to re-arm a stopped drive on an
-admitted account in its existing worktree. It refuses a running drive, a
-person's recorded stop and a missing local tree. An exit `12` recovery gets
+admitted account in its existing worktree. A drive its ledger records
+running counts as stopped once this host shows its driver gone and no
+launch holds it. It refuses a running drive (saying it may be dead where
+this host cannot show its driver's run ended), a person's recorded stop and
+a missing local tree. An exit `12` recovery gets
 one automatic attempt per head; its repeated stop names `rearm` for the
 person's next attempt after inspecting the handoff.
 
-Tree discovery first reads the drive listing and drive launches. When neither
+If an initial arm failed before the drive started, the pull request may
+have no drive ledger. Ask the drive station to confirm that arming is held
+at the current head. After fixing the launch problem, use the same
+`rearm` command for one fresh attempt at that head. This requires the
+dispatcher's rearm stage and command labels to be enabled. If the retry
+also fails and leaves no ledger, the dispatcher waits for another request
+or a new head.
+
+For a stopped drive, tree discovery first reads the drive listing and drive launches. When neither
 names an existing tree, it reads successful pickups that handed off to this
 pull request and Git's worktrees on its head branch across the known local
 clones. That fallback requires exactly one existing tree; several candidates
@@ -413,25 +416,39 @@ fields named here from its `value.line`. The recoveries:
   empty `failedReads` and a `readAt` later than the drive's ledger was last
   written: a failed read leaves a need out too, and the line's own tick can be
   newer than a repository it did not read;
-- **Release the claim** chosen on a stale claim's need
-  (`--choose 'Release the claim'` on its `pickup` address);
-- **Run it again** chosen on a failed follow-up's need
-  (`--choose 'Run it again'` on its `followup` address).
+- **Release the claim** (`--choose 'Release the claim'` on its `pickup`
+  address): in `needs`, find the entry for that repository and item with
+  `stage: pickup` and `cause: stalled`. Its `question` is null, and
+  `decision.call.why` says no session holds the item and no pull request
+  carries its work. Release resets the tracker claim so a later pickup
+  starts afresh. Work left only in the earlier workspace, including local
+  commits and uncommitted changes, stays there and needs separate recovery;
+  the new pickup does not inherit it.
+- **Run it again** (`--choose 'Run it again'` on its `followup` address):
+  in `needs`, find the entry for that repository and pull request with
+  `stage: followup` and `cause: followup-failed`. Its `question` is null,
+  and `decision.call.why` says the pass stopped without asking a person
+  anything. A retry whose recommendation requires a person's authorization
+  stays with the person.
 
 Run the dry run, and send only when the dry run shows exactly that
 recovery: the address and the verb the brief names. A `rearm` is a label
-command and shows no decision. For the other two the dry run must also show
-the option the brief names, recommended by the decision it shows, and that
-decision must be the dispatcher's own: in the line's `needs`, the entry of
-`decisions` whose `answer.address` is that address has `answer.framedBy`
-`dispatcher` and the `digest` the dry run shows. A session's decision can
-name an option the same way. A pickup or follow-up that stopped on a question
-recommends holding it, and stays the person's. Return the dry run, then
+command and shows no decision; send it by repeating the dry-run command
+without `--dry-run`. For the other two, match the dry run's
+`decision` row to the `digest` of the entry in that need's `decisions`
+whose `answer.address` and `key` match the dry run's address and answer
+key. That entry must have `answer.framedBy` set to `dispatcher`. The dry
+run's `option` row must show the exact option from the brief followed by
+`(the recommended option)`. Other needs can recommend an option with the
+same name, so check the enclosing need's stage and cause as well as the
+decision. Send the command from the `send` row and return the dry run, then
 `sent` and `next`. Anything else, such as another verb or option, another
 recommendation, a decision a session framed, evidence that is missing or
 incomplete (no line, or a field named here absent), a refusal, a changed
 digest, or a dry run showing a person's earlier answer: return it unsent,
-with what you read, for the person. Rule 8 still holds.
+with what you read, for the person. If the send was attempted and its result
+leaves the write uncertain, report that uncertainty to the coordinator. Rule
+8 still holds.
 
 ### After a send
 
@@ -447,3 +464,21 @@ and the write comes after the tracker's creation window when the send
 waited for it. That link shows the request landed; do not run `jig ask` right
 after it to check, since the forge can take a moment to list a new
 comment. A failed write (`jig send: not sent: …`) is reported as it is.
+
+## Start tracker items
+
+When the person asks to start existing items, confirm the repository, keys
+and target from that instruction. From the repository root, run one of
+these commands on the host that serves the target. The configured tracker
+credential must belong to a person allowed to start work in that repository.
+
+```bash
+bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" start "<KEY>" --to factory
+bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" start "<KEY>" "<KEY>" --to "<served tracker identity>"
+```
+
+Run it in the foreground. Allow up to six minutes per item for the
+tracker's creation window and requests. The command reports each item's
+state and what it wrote, with the assigner from tracker history when
+confirmed. Use `--stdin` to read the keys from standard input. Existing
+assignments are preserved.

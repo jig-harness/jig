@@ -42,6 +42,20 @@ import type {
 import type { DispatchSource } from "./dispatch-source.ts";
 export type { DispatchRawIssue, DispatchSource } from "./dispatch-source.ts";
 import type { PoolScopeCounts } from "./pool-counts.ts";
+import type {
+  IssueFact,
+  LabelledIssueState,
+  LedgerIssue,
+  StartedIssueActivity,
+  WindowSpec,
+} from "./fleet-facts.ts";
+export type {
+  IssueFact,
+  LabelledIssueState,
+  LedgerIssue,
+  StartedIssueActivity,
+  WindowSpec,
+};
 /**
  * The workflow states the skills reason about, by role; `issue_tracker.states`
  * maps each to the tracker's name. `pr_open` is work with an open pull request;
@@ -255,74 +269,6 @@ export type {
   TrackerUser,
 } from "./comment-port.ts";
 
-// ── Facts the fleet metrics read ───────────────────────────────────────────
-
-/** A window of time, half-open: `[sinceMs, untilMs)`. */
-export interface WindowSpec {
-  sinceMs: number;
-  untilMs: number;
-}
-
-/** An issue with its parent chain, for epic attribution and follow-up walks. */
-export interface IssueFact {
-  /** The human key. */
-  id: string;
-  title: string;
-  labels: string[];
-  createdAt: string;
-  completedAt: string | null;
-  stateType: string;
-  description: string;
-  /** The tracker's own issue type, as `Issue.nativeType`; `null` or absent = none. */
-  nativeType?: string | null;
-  /** Parent chain, nearest first, each with its own issue type. */
-  ancestors: Array<{
-    id: string;
-    labels: string[];
-    nativeType?: string | null;
-  }>;
-}
-
-/**
- * A started issue of a label (an epic), who and what it belongs to, and the
- * state and last activity of each child.
- */
-export interface StartedIssueActivity {
-  epic: string;
-  startedAt: string;
-  /** The tracker project the epic sits in; `null` = none. */
-  project: string | null;
-  /** The epic's assignee; `null` = nobody. */
-  assignee: string | null;
-  labels: string[];
-  children: Array<{ issue: string; updatedAt: string; stateType: string }>;
-}
-
-/** An issue in a debt ledger. */
-export interface LedgerIssue {
-  identifier: string;
-  createdAt: string;
-  completedAt: string | null;
-  canceledAt: string | null;
-  stateType: string;
-  /** 0 = none, then 1 (urgent) to 4 (low). */
-  priority: number;
-  parent: string | null;
-  project: string | null;
-  labels: string[];
-  /** Nested lists the read could not take in full; non-empty means partial. */
-  truncated: string[];
-}
-
-/** The state of one labelled issue (an epic), for completion counts. */
-export interface LabelledIssueState {
-  identifier: string;
-  stateType: string;
-  completedAt: string | null;
-  /** The issue body; present only when the read asked for it. */
-  description?: string | null;
-}
-
 // ── Candidate pools ────────────────────────────────────────────────────────
 
 /** The state categories of an issue that is finished one way or another. */
@@ -341,8 +287,10 @@ export const CLOSED_STATE_TYPES = [
 export interface PoolIssue {
   /** The tracker's own issue type, where the read took it (type-specific workflows, `isEpic`). */
   nativeType?: string | null;
-  /** Complete labels hidden by ordinary pool display, for migration validation. */
+  /** Labels omitted from display that still count for selection and migration. */
   hiddenLabels?: string[];
+  /** Caveats about how this candidate listing was read, for the dispatcher's detail. */
+  readWarnings?: string[];
   /** Nonempty native/field stores whose values have no canonical mapping. Never overwrite them through a canonical move. */
   unmappedFacets?: Facet[];
   identifier: string;
@@ -654,17 +602,12 @@ export interface TrackerLabel {
   group: string | null;
 }
 
-/**
- * One tracker as the skills use it. "This team" below is where the
- * configured issues live: a Linear team, or one GitHub repository. Its
- * attachment operations are in `attachment.ts`, its blocked fields' in
- * `blocked-port.ts`.
- */
 /** Verified assignment, or why the queue must refresh after it failed. */
 export type AssignmentResult =
   | { assigned: true }
   | { assigned: false; reason: "race" | "unverified" | "race-unverified" };
 
+/** One tracker scoped to a Linear team, a GitHub repository or a Jira project. */
 export interface Tracker
   extends TrackerAttachments,
     TrackerAssignmentWindow,
@@ -719,6 +662,15 @@ export interface Tracker
   // ── Issue pickup ──
   /** One issue with its labels and children; `null` when it does not exist. */
   getIssue(key: string): Promise<Issue | null>;
+  /** Complete labels, workflow state and verified size for an item linked to a delegated merge. */
+  mergeItemEvidence?(
+    key: string,
+    signal?: AbortSignal,
+  ): Promise<{
+    labels: string[];
+    size: string | null;
+    state: PoolIssue["state"];
+  } | null>;
   /** Every comment on an issue, oldest first. */
   listComments(key: string, signal?: AbortSignal): Promise<IssueComment[]>;
   /** Every child of an issue. */
@@ -825,12 +777,7 @@ export interface Tracker
     query: ChangeQuery,
     signal?: AbortSignal,
   ): Promise<ChangeAnswer>;
-  /**
-   * This team's issues assigned to `identity` (a GitHub login; a Linear
-   * user's email or display name) in one of `states`. An empty `states`
-   * throws, since it would read no state the caller meant. `options` bound
-   * the settlement of the facets the read waits on, as for `facetStores`.
-   */
+  /** This team's issues assigned to `identity` in a nonempty list of `states`. */
   assignedIssues(
     identity: string,
     states: ReadonlyArray<CanonicalState>,
@@ -853,16 +800,18 @@ export interface Tracker
     assignee?: string,
     signal?: AbortSignal,
   ): Promise<Assigner>;
-  /**
-   * This team's open issues assigned to nobody in one of `states`, inside
-   * the tracker's pool scope (`issue_tracker.jira.pool_issue_types` on
-   * Jira): the candidates of a ready pool. An empty `states` throws.
-   * Optional: a tracker without it has no pool.
-   */
+  /** Ready-pool candidates in nonempty `states`, unassigned and in tracker
+   * pool scope. Callers check all selectors after adapter pushdown. */
   unassignedIssues?(
     states: ReadonlyArray<CanonicalState>,
     options?: FacetReadOptions,
+    query?: PoolQuery,
   ): Promise<PoolIssue[]>;
+  /** The ready-pool population before selectors, read without issue details. */
+  unassignedCount?(
+    states: ReadonlyArray<CanonicalState>,
+    options?: FacetReadOptions,
+  ): Promise<number>;
   /**
    * Who made the issue's latest move into the state it is in now, from the
    * tracker's history; the issue's creator when the history holds no move into

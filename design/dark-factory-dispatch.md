@@ -73,12 +73,16 @@ under the machine's one **act lock**, the tick reads this machine's launch
 records again and gives each repository a **turn** in rotated order, one
 after another: its plan and its outcome rows. The turns queue the launches
 and the labels; once every repository has had its turn, the launches run
-across all of them, one launch group at a time, and then each repository's
-finish step writes its labels. A launch changes what the next may admit (an
+across all of them, one launch group at a time, and each repository's
+finish step writes its labels once its own launches of the last group are
+done. A launch changes what the next may admit (an
 account's slots, the tick's allowances of workspace opens (the launches'
 and the follow-ups' own lane's), the account whose
-turn is next), so acts never overlap, and the admission order is the one the
-tick would take with no observe phase in front of it. Last, the tick closes: it settles what the
+turn is next), so no two ticks decide at once, and the admission order is the one the
+tick would take with no observe phase in front of it. The act lock is held
+only while the tick decides and writes what holds its decisions: a
+workspace's open and a launch's runtime call, which can run for minutes,
+run outside it (see **The act lock's critical sections** below). Last, the tick closes: it settles what the
 repositories it did not read still owe, copies the outcome log, writes the
 dashboard's line and writes its receipt. Once it has given up every lock, an
 applying tick refreshes the conflict rates of one repository it starts
@@ -135,8 +139,8 @@ flowchart TD
   end
   LOOP --> act
   act --> LOOP
-  LOOP -->|every repository planned| X[apply across all repositories, one launch group at a time:<br/>end own claims, then the rearm, pickup and follow-up stages,<br/>then each repository's finish: steer, notify, state labels]
-  X -->|all launches and closes done: give up the observe locks| CL[close: log rows for repositories not read, prune records]
+  LOOP -->|every repository planned| X[apply across all repositories, one launch group at a time:<br/>end own claims, then the rearm, pickup and follow-up stages,<br/>each repository's finish after its last group: steer, notify, state labels,<br/>then its observe locks given up; each open and launch call outside the act lock]
+  X -->|all launches and closes done| CL[close: log rows for repositories not read, prune records]
   CL --> E[copy the outcome log to month files, write the line,<br/>write the receipt, prune receipts, release the act lock]
   E --> RR[every lock given up: refresh the conflict rates that are due,<br/>at most once a day each, under a deadline]
 ```
@@ -176,14 +180,70 @@ lock, so a wait ends when the holder's act phase does; two sweeps waiting
 for each other's repositories each stop at their bound. Its one exception to
 taking no observe lock is the close, which tries the observe locks of the
 repositories it did not read, without waiting, to log their ended records,
-and leaves any it cannot take to the tick that holds it. A repository's observe lock is kept until every repository's launches
-and closes are done, so no tick acts on a repository from reads made before
-another tick acted on it; then the locks are given up together, and a
-wake-up for any repository that arrives before then finds it busy and
-retries. A single-repository tick (the
+and leaves any it cannot take to the tick that holds it. A repository's observe lock is kept until its own launches
+and close are done, so no tick acts on a repository from reads made before
+another tick acted on it; a repository with nothing to launch gives its
+locks up as the launches begin, and every other gives them up after its
+finish step, not after every repository's. A
+wake-up for a repository that arrives before then finds it busy and
+retries, unless the lock is lent (below). A single-repository tick (the
 Orca plugin's wake-up, or `jig send`'s) therefore reads and acts on its
 repository while a sweep reads or acts on the others, and waits only for
-the sweep's act phase, never for its reads.
+the sweep's short decisions under the act lock, never for its reads or its
+launches.
+
+**The act lock's critical sections.** The act lock is held while a tick
+reads the launch records and the host's gauges, advances the rotation
+cursor, admits each launch on an account, within the opens' allowances,
+the host's load and `priorities.enforce`'s order, writes the record or
+reservation that holds what it admitted, and writes its host-wide state,
+log and dashboard line. It is given up around the two runtime calls that
+can run for minutes (`act-yield.ts`): a workspace's open, bounded by
+`workspace_timeout`, and a launch's `launch` call. Before it is given up,
+what the call acts for is on disk: a launch's record is written before its
+`launch` call (see Launch records), and a launch admitted before its
+workspace opens holds its account's slot as a **reservation**, a file
+under `reservations/` naming the tick, the account and the kind of
+launch (the steward's included), which every tick's admission counts
+against the account's slots and the host's load. A reservation that cannot be written keeps the open
+under the act lock. A reservation also counts for the follow-ups' lane
+(`followup_concurrency`) and for the validation runs the load forecasts,
+and one that does not read stops the reading tick's launches, as an
+unreadable launch record does, including the launch whose workspace was
+opening when the read found it. Once the call is over, the tick takes the
+act lock back (waiting as long as its deadline allows). A tick that cannot
+is stopped as a defect: it admits and launches nothing more and starts no
+further repository step, though the step already in progress runs its
+remaining stages, which can still write labels and notices. The tick then
+removes its reservation
+before it writes the launch's record or gives the launch up, and reads the
+launch records and reservations other ticks wrote meanwhile: their slots
+and load count against what it admits next, and a reservation since gone
+gives its slot back. A tick holding the act lock therefore sees, for every
+launch admitted on another tick, either its reservation or its record, so
+`max_per_account` and the host's load hold across ticks. The opens'
+allowances (`opens_per_tick`, `followup_opens_per_tick`) bound each tick's
+own opens, so ticks that act side by side may each open up to theirs, and
+`priorities.enforce`'s order holds within a tick: a tick that acts while
+another waits on a slow call is not held to that tick's order. A
+repository's notices and close run once its own last launch group is
+done, before the repositories after it, so its notices card may take its
+open before their launches do. A reservation whose writer is gone (it died, or ran before the host
+restarted) holds nothing. A launch whose answer is lost, or that throws
+after it was sent, keeps its record pending and is replayed as before.
+
+While the call runs, the tick also lends the observe locks of the
+repositories still waiting for their turn (not the calling repository's,
+nor another checkout of it, nor one whose launch group is in progress and
+suspended for its turn), so a wake-up for one of them reads and acts on
+it. It takes them back before the act lock, in the order every tick takes
+its locks; a repository another tick holds then, or one another tick wrote
+a launch record or reservation for or otherwise acted on meanwhile (each
+`--apply` tick marks the repositories it acts on, under `acted/`, and one
+that cannot write a mark stops as a defect before it acts), is left to
+that tick for the rest of this one, and its report says so (`left`). A tick for the same
+repository as the call still finds it held, so two ticks never launch for
+one pull request or item.
 
 The act lock is the file `tick.lock`, which every earlier version of the
 tick took for its whole run. A host whose timer and wake-ups run different
@@ -192,7 +252,12 @@ lock held while this one acts and exits, and this one waits while the
 earlier one runs. An earlier version takes no observe lock, so while it
 runs, a tick of this version may read the same repository; what this one
 then acts on is read again under the act lock (the launch records) or just
-before each launch (the target itself).
+before each launch (the target itself). While a tick of this version waits
+outside the act lock for an open or a launch call, a tick of an earlier
+version can take the act lock and act: it reads no reservations and takes
+no observe locks, so it may admit a launch on a slot this one reserved, or
+act on the repository this one launches for. A host's timer and wake-ups
+run one installed version, so this lasts only as long as an upgrade.
 
 **What the act phase reads again.** The observe phase reads this machine's
 launch records as they stood when the tick started. Under the act lock the
@@ -348,7 +413,7 @@ from an earlier observation of the pull request. A
 merge with a stale-claim release still pending is read every tick, since
 only a fresh listing completes the release (see Stale follow-up claims); a
 write the tick makes on a merge drops its kept read, so the next tick reads
-it; a merge that leaves the follow-up window loses its row. Planning from
+it; a merge that leaves the follow-up window, and is not owed, loses its row. Planning from
 kept markers starts nothing by itself: a follow-up wanted, or a stale
 claim to release, reads the markers again first.
 
@@ -615,7 +680,7 @@ guards keep one stage from starting twice:
 | Record              | Read through                                                                                                                                                                                                                                                                                                                                                                                                                                                 | What the tick takes from it                                                                                                                                                                                                                                                                             |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The tracker         | the [tracker interface](../GLOSSARY.md) (`plugin/skills/do-item/scripts/lib/tracker/port.ts`), Linear, GitHub Issues and Jira today                                                                                                                                                                                                                                                                                                                          | the items assigned to the repository's [factory identity](../GLOSSARY.md): in a dispatch state (`todo` by default), the pickups wanted; in the in-progress state, the claimed pickups to watch; and from item 44, the items assigned to each [served person](../GLOSSARY.md), and their epics' children |
-| The forge           | the open pull requests and their drive ledgers; the pull requests merged since the follow-up stage was switched on, and their follow-up markers; with dispatch labels on, each one's labels; each pull request's comments read once per tick, with the open pull requests in the repository's one query, and shared by every record read from them, a merge's markers read only when its `updatedAt` moved since they were kept (see One tick, step by step) | the drives to re-arm, take over or report, and those to arm (a person's `drive` label, or the adoption rule); the follow-ups wanted, running or failed                                                                                                                                                  |
+| The forge           | the open pull requests and their drive ledgers; the pull requests merged in the follow-up window (the 7-day look-back) and those from before it whose follow-up this host still owes, and their follow-up markers; with dispatch labels on, each one's labels; each pull request's comments read once per tick, with the open pull requests in the repository's one query, and shared by every record read from them, a merge's kept markers reused only while its `updatedAt` is unmoved, they are recent and no stale claim of it awaits release, and never for a merge served from a hub's copy, which carries no `updatedAt` (see One tick, step by step) | the drives to re-arm, take over or report, and those to arm (a person's `drive` label, or the adoption rule); the follow-ups wanted, running or failed                                                                                                                                                  |
 | The session runtime | in Orca, `orca repo list --json` and `orca worktree ps --json`, each read once per tick for every repository                                                                                                                                                                                                                                                                                                                                                 | which workspace holds which item or pull request, and whether an agent in it is working or waiting                                                                                                                                                                                                      |
 | The shared records  | the `SharedRecords` interface (`plugin/shared/records/shared.ts`), on the forge through `plugin/shared/records/shared-forge.ts`; the observe phase reads them from the tick's comment listings, a launch's own reads and writes go to the forge                                                                                                                                                                                                              | for each pull request it classifies, every host's launch claims and their ends, and the follow-up markers' answers: which host holds a launch, and how it ended (see Several hosts)                                                                                                                     |
 | The drive doctor    | `drives.ts --json` from drive-pr, run read-only in the repository clone the machine file lists, only in a tick where a drive fell silent                                                                                                                                                                                                                                                                                                                     | each pull request's lock holder and the doctor's verdict on it (`DEAD`, `WEDGED`, `HEALTHY`, …): whether a silent driver no launch started is taken over                                                                                                                                                |
@@ -1009,7 +1074,19 @@ reads, without writing, the run the ledger names (its clone, pull request and
 acquisition time) in this machine's drive database, and calls it ended only on
 the evidence its own recovery accepts, a released witness whose driver pid no
 longer runs, or persisted observations showing the driver and every observed
-or registered pass gone. `drive.ts --take-over` still decides whether the
+or registered pass gone, or on a pull-request lock the run still holds whose
+holder is proved dead on this host (same host and boot, judged by its
+recorded identity), retaining no pending pass that `drive.ts`'s own
+admission would refuse, while a complete listing of this user's processes
+shows none working in the run's tree (any process there, an open shell
+included, keeps the run unknown). A running ledger whose heartbeat is still
+inside the lease window stays `driven`, even if this host later shows its
+driver ended: the driver's own takeover admission remains authoritative until
+that lease expires. A stale running ledger whose driver this host shows ended
+is `silent`. A person's rearm request bound to a running
+ledger binds while this host shows its driver gone, and otherwise waits,
+with why, as a blocked stop does, a person being told if it outlasts the
+wait. `drive.ts --take-over` still decides whether the
 takeover is admitted. Only this takeover draws on the recovery budget: one of
 a driver a launch started is planned from that launch's record or claim,
 outside the budget, whatever this host shows of it. One takeover is made per ledger facts: once it ends
@@ -1066,6 +1143,7 @@ any other way or a person's rearm request starts the count again.
 | Ledger says                                                                                                                                                                                                                                                                            | Class                                                    | The tick                                                                                                                                                                                                                                                                                                                                                                                                             |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | running, heartbeat inside the lease window                                                                                                                                                                                                                                             | driven                                                   | nothing                                                                                                                                                                                                                                                                                                                                                                                                              |
+| running, heartbeat inside the lease window, its driver on this host and its run shown ended by this host                                                                                                                                                                               | silent                                                   | as for a silent ledger past the lease window whose run this host shows ended: takes it over, or binds a person's rearm request to it                                                                                                                                                                                                                                                                                 |
 | running, heartbeat past the lease window                                                                                                                                                                                                                                               | silent                                                   | reconciles a confirmed local stop from a released witness or durable pass observations when re-arms are enabled; otherwise takes it over when this machine's launch record or another host's launch claim started it                                                                                                                                                                                                 |
 | running, heartbeat past the lease window, no launch having started its driver, which ran on this host and whose run this host shows ended, no takeover of this machine's on these ledger facts having ended, budget available                                                          | silent                                                   | takes it over on an admitted account, whichever tool armed it; `drive.ts --take-over` decides                                                                                                                                                                                                                                                                                                                        |
 | running, heartbeat past the lease window, no launch having started its driver, its holder read `DEAD` or `WEDGED` by the clone's drive doctor, no takeover on these ledger facts having ended (this host's or another's)                                                               | silent                                                   | takes it over; `drive.ts --take-over` decides                                                                                                                                                                                                                                                                                                                                                                        |
@@ -1095,9 +1173,35 @@ any other way or a person's rearm request starts the count again.
 | stopped `11` or `13`                                                                                                                                                                                                                                                                   | refused                                                  | nothing; another driver holds it                                                                                                                                                                                                                                                                                                                                                                                     |
 | stopped on any other exit (`1` on a pull request that does not conflict, `2`, `6`, `7`, `12`, or one this table does not know)                                                                                                                                                         | needs a person                                           | notifies per stop, with the exit, the drive's handoff and, when the pull request conflicts with its base, that it does                                                                                                                                                                                                                                                                                               |
 
-The tick reads every pull request merged after the date the follow-up
+The tick reads every pull request merged in the follow-up window, marked
+or not: the 7-day look-back, from the later of the date the follow-up
 stage was switched on for the repository (`followup_since` in the machine
-file, written when that stage is turned on), marked or not. One with no
+file, written when that stage is turned on) and 7 days before the tick,
+the period the hub keeps closed work for (`plugin/shared/closed-work.ts`,
+one constant for both), so a hub's copy of the recent merges can cover it. Beside the window's merges it reads every merge from before it whose
+follow-up this host still owes: each tick keeps the merges it planned
+other than done (wanted and not started yet, held by capacity, an account
+or a condition, running, failed, waiting, parked or held by a person, or
+whose markers did not read) as the repository's owed list, under
+`followup:owed:<repository>` in the dispatch state's kept reads, and the
+next tick lists them beside the window's merges, a listing for each day
+they merged on (so no listing holds the history between them, whether the
+window's merges come from the forge or a hub's copy), and reads their
+markers, so such a follow-up stays planned, on the
+board and behind its claim whatever its age. A merge leaves the list once
+a tick plans it done and this host owes no answer on its marker (a claim
+of this host's that carries no answer yet, which the host writes from its
+outcome record, or markers that did not read), and once a tick sees it outside the repository's label scope (under
+`only_labeled`). A merge a tick did not see stays on the list. Only a merge no tick of this host saw within its
+first 7 days gets no follow-up. The list records the earliest
+stage start a saving tick has looked from. A tick that finds no owed list
+(the first after an upgrade, or after the dispatch state was lost), cannot
+read it, or whose stage start is earlier than that (another checkout of the
+repository saved the list first) looks back to its stage's start, and keeps
+the list from what it plans. A list that cannot be read is not written over.
+A tick that reads merges only to adopt release handoffs (no follow-up
+command, the release station on) saves no list, so it looks back to its
+stage's start every time. One with no
 follow-up marker is a follow-up wanted; one with a marker is classified by
 it (see Guards against a second launch), so a marker whose launch record
 this machine no longer has is still found and reported. A merge
@@ -1428,7 +1532,19 @@ otherwise a person checks the work before clearing the record. A pickup's
 record held only for want of a cleanup witness, whose wrapper, supervisor
 and child this host judges all gone, reads as died instead: nothing of it is
 left to hold its item or its account's slot, so a claimed item it held takes
-the stalled-pickup path. A pickup that records of unknown state alone have
+the stalled-pickup path. A drive's launch (a re-arm or a takeover) held the
+same way, or held because its stage's cleanup was recorded unconfirmed,
+whose wrapper, supervisor and child this host judges all gone, reads as
+died too once this host also shows that nothing of the drive outlived them:
+no live driver holds its pull request or works its workspace (the drive
+database's pull-request locks) and one complete scan of this user's
+processes shows none working in its workspace, where every pass of the
+drive works. Either read failing, or a launch with no workspace, keeps it
+holding, and its reason then says what was found or why the check could not
+decide. Any process still working in the workspace, an interactive shell or
+a terminal left open in the tree included, keeps the launch holding and its
+driver `unknown` to the drive's presence read: a deliberate false hold a
+person clears, never a false release. A pickup that records of unknown state alone have
 held for longer than the stranded-hold bound (30 minutes) is notified to a
 person as needing them, once per record (once for a batch), naming the
 record, what to settle first where a process may still run, and
@@ -1570,9 +1686,9 @@ workspace tool puts on its own open (`OPEN_LIMIT_MS` in
 open's start of its agent, and the calls around them), read from that
 constant rather than restated, so the two cannot drift apart; a shorter
 setting can cut off an open the tool itself would let finish. A tick
-opening a workspace holds the act lock for as long as the open runs; a tick
-that finds it held meanwhile reads its repositories and waits for it, up to
-two minutes. A launch whose answer is lost
+opening a workspace gives up the act lock while the open runs, its
+admitted slot held by a reservation, so another tick acts meanwhile (see
+The act lock's critical sections). A launch whose answer is lost
 is retried only by calling `launch` again with the same key, never as a
 fresh one, and its launch record, written before the call, holds its
 stage and slot meanwhile (see Launch records). An adapter that cannot keep
@@ -2017,9 +2133,11 @@ passes from triggered ones.
 - **Stop a driver that is making progress.** It takes over only a driver
   whose ledger heartbeat is past the lease window: one this machine's launch
   record or another host's launch claim started, or one no launch started
-  whose holder the repository clone's drive doctor reads `DEAD` or
-  `WEDGED`; and only through `drive.ts --take-over`, which admits it against
-  a wedged or dead driver alone. A driver whose holder is alive and making
+  whose run this host shows ended or whose holder the repository clone's
+  drive doctor reads `DEAD` or `WEDGED`; or a driver whose heartbeat is
+  still inside the window but whose run this host shows ended, which is no
+  longer running at all. It does so only through `drive.ts --take-over`,
+  which admits it against a wedged or dead driver alone. A driver whose holder is alive and making
   progress, or runs in a clone this machine's doctor cannot read, is
   reported, never taken over.
 - **Re-arm a drive a person may have stopped** (an explicit mailbox stop or
@@ -2322,6 +2440,13 @@ per kind of record, each row under a unique key:
   makes on it
   (see One tick, step by step). They only save reads: a row that does not
   read is a read the next tick makes.
+- **Owed follow-ups**: one kept read per repository
+  (`followup:owed:<repository>`), the merges its last tick planned other
+  than done, each with its merge time, which keep a merge from before the
+  7-day look-back in view (see The records it reads). Losing it loses
+  no follow-up: a tick that finds none looks back to the follow-up stage's
+  start. It also records the earliest stage start looked from, so a checkout
+  that starts earlier looks back to its own.
 
 The receipts stay files, one per tick, since a receipt is a run's
 narrative for a person and for the morning report. The account walls stay
@@ -2332,7 +2457,7 @@ them. The outcome log also keeps a text
 copy, one file per month (`log-<year>-<month>.jsonl`), the archive that
 outlives any change to the database's schema.
 
-One tick acts at a time, under the act lock; what a tick's observe phase
+One tick decides at a time, under the act lock; what a tick's observe phase
 writes is keyed by its own repository, which no other tick reads or acts on
 meanwhile. The wrapper's claim and exit and a session's result are single
 writes that SQLite's own write lock orders against a tick's. The database runs in write-ahead logging mode,

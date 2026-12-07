@@ -64,6 +64,7 @@ const HANDS_ON_NOTHING: StopPickup = { notice: "", inheritsEdits: false };
 const OWN_STOPS: ReadonlySet<number> = new Set([
   STALLED_EXIT,
   PASS_DEADLINE_EXIT,
+  DRIVE_EXIT.PASS_PERMISSION_REQUIRED,
   CHECK_RUNS_UNREADABLE_EXIT,
 ]);
 
@@ -76,6 +77,10 @@ function stopHeadline(code: number, round: string | number): string[] {
   if (code === DRIVE_EXIT.HITL_PARKED || code === MAX_ROUNDS_EXIT)
     return [
       `RE-ARMED AFTER A WALL-CLOCK PARK: the drive before this one parked at round ${round} when the wall-clock cap killed its pass.`,
+    ];
+  if (code === DRIVE_EXIT.PASS_PERMISSION_REQUIRED)
+    return [
+      `RE-ARMED AFTER A TOOL PERMISSION STOP: the drive before this one stopped at round ${round} when its headless pass could not answer a tool request. Continue with the tools available in this pass.`,
     ];
   if (code === PASS_DEADLINE_EXIT)
     return [

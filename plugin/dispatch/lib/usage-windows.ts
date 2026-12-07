@@ -52,9 +52,12 @@ import {
 } from "../../shared/outbound/opencode-go-usage.ts";
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { stateRoot } from "../receipts.ts";
+import { providerSignInNeeded } from "./account-startup.ts";
+import { displayUsageWindow } from "./usage-display.ts";
 import type { LineUsage } from "./dashboard-contract.ts";
 import type { MachineAccount } from "./machine-config.ts";
 import {
+  credentialResolved,
   type HeldFailure,
   heldRefusal,
   holdForCredential,
@@ -271,6 +274,7 @@ function settleRead(
     },
     at.root,
   );
+  credentialResolved(account, at.root, at.nowMs);
   return parkSpent(account, windows, at.nowMs, at);
 }
 
@@ -367,7 +371,11 @@ export async function usageGate(
     say: options.say ?? sayToLog,
   };
   const kept = readUsageReading(account, at.root);
-  if (fresh(kept, at.nowMs))
+  if (
+    fresh(kept, at.nowMs) &&
+    (kept.failure?.code !== "unauthorized" ||
+      providerSignInNeeded(account, at.root))
+  )
     return decideKept(account, kept, options.wallBackoffMs, at);
   const read = await readUsage({
     baseUrl,
@@ -389,6 +397,7 @@ export async function usageGate(
 export function lineUsage(
   account: UsageAccount,
   root = stateRoot(),
+  nowMs = currentMs(),
 ): LineUsage | null {
   const reading = readUsageReading(account, root);
   if (reading === null) return null;
@@ -398,13 +407,18 @@ export function lineUsage(
     windows:
       windows === null
         ? []
-        : USAGE_WINDOWS.map((name) => ({ name, ...windows[name] })),
+        : USAGE_WINDOWS.map((name) =>
+            displayUsageWindow({ name, ...windows[name] }, nowMs),
+          ),
     failure: reading.failure,
   };
 }
 
 /** A reading in one line, for `jig budget`; `null` when there is none. */
-export function usageSummary(reading: UsageReading | null): string | null {
+export function usageSummary(
+  reading: UsageReading | null,
+  nowMs = currentMs(),
+): string | null {
   if (reading === null) return null;
   const windows = reading.windows;
   const read =
@@ -412,6 +426,8 @@ export function usageSummary(reading: UsageReading | null): string | null {
       ? "usage windows never read"
       : `usage read ${reading.readAt}: ${USAGE_WINDOWS.map((name) => {
           const window = windows[name];
+          if (parseMs(window.resetsAt) <= nowMs)
+            return `${name} reset (awaiting next read)`;
           const spent = windowCapped(window) ? "spent, " : "";
           return `${name} ${window.percent}% (${spent}resets ${window.resetsAt})`;
         }).join(", ")}`;

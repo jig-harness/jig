@@ -7,6 +7,10 @@ import { terminal } from "./terminal-states.ts";
 const PREFIX = "drive.ts: status probe stopped: ";
 const REASON_LIMIT = 512;
 const FAILURE_KINDS = ["read", "quota", "tool"] as const;
+export const LIVENESS_READ_FAILED = "LIVENESS_READ_FAILED";
+export const TAKEOVER_DOCTOR_READ_FAILED = "TAKEOVER_DOCTOR_READ_FAILED";
+export const READY_FAILURE_CI_HOLD = "READY_FAILURE_CI_HOLD";
+
 export type ProbeFailure = (typeof FAILURE_KINDS)[number];
 
 export const PROBE_STOP_SHAPE = s.object({
@@ -18,6 +22,18 @@ export const PROBE_STOP_SHAPE = s.object({
     pattern: "^[^\\r\\n]+$",
   }),
   failure: s.optional(s.enum(FAILURE_KINDS)),
+  /**
+   * The failing step's own classification that another unattended attempt
+   * on the same head is safe: the step mutated nothing on the forge, or a
+   * mutation it made is one a re-drive reconciles by its own reads. Only
+   * the step that failed knows this, so nothing else sets it — a generic
+   * tool classification cannot distinguish an ambiguous remote mutation
+   * from a safe retry. The closing report carries it as `retry_safe`
+   * (`shared/closing-report.ts`) and the dispatcher's bounded re-drive
+   * requires it. The Ready/CI-hold release failure and an uncaught
+   * driver error never set it.
+   */
+  retrySafe: s.optional(s.literal(true)),
   /**
    * The parked keys the stop waits on, when it is a park. Bounded by what the
    * drive state accepts for a parked key (nonempty, one line), no tighter: a
@@ -54,7 +70,7 @@ export function probeStopOf(value: unknown): ProbeStop | null {
 /** The probe with the park keys the stop waits on, for the driver's own stop text. */
 export function inProcessProbeOf(value: unknown): ProbeStop | null {
   if (!matches(PROBE_STOP_SHAPE, value)) return null;
-  const { code, state, failure, parkKeys } = value;
+  const { code, state, failure, parkKeys, retrySafe } = value;
   const reason = safeReason(value.reason);
   if (reason === "") return null;
   return {
@@ -62,6 +78,7 @@ export function inProcessProbeOf(value: unknown): ProbeStop | null {
     state,
     reason,
     ...(failure === undefined ? {} : { failure }),
+    ...(retrySafe === undefined ? {} : { retrySafe }),
     ...(parkKeys === undefined ? {} : { parkKeys }),
   };
 }
@@ -78,6 +95,7 @@ export function recordProbeStop(
     state: status.state,
     reason: safeReason(status.reason),
     failure: status.failure,
+    retrySafe: status.retrySafe,
     parkKeys:
       status.state === "HITL_PARKED" && Array.isArray(actionable)
         ? actionable

@@ -25,6 +25,20 @@ export interface RearmStop {
   generation: number;
 }
 
+/**
+ * A running ledger a person's request may name, which this host cannot yet
+ * show its driver gone: the request waits on it (`blocked`, why) rather than
+ * expiring.
+ */
+export interface BlockedStop extends RearmStop {
+  blocked: string;
+}
+
+/** The words a request waiting on a running ledger's driver carries. */
+export function blockedRearmWhy(why: string): string {
+  return `waiting: the drive is recorded running and this host could not show its driver gone (${why}); the request binds once it does`;
+}
+
 /** The label is the delivery signal. Publish its binding before adding or removing it. */
 export async function writeRearmBinding(
   target: ClaimTarget,
@@ -32,6 +46,7 @@ export async function writeRearmBinding(
   label: string,
   stop: RearmStop | null,
   options: {
+    armHead?: string;
     requestId?: number;
     reason?: string;
     needsPerson?: true;
@@ -39,7 +54,12 @@ export async function writeRearmBinding(
     deadline?: Deadline;
   } = {},
 ): Promise<Outcome<string | null, "refused">> {
-  if (stop === null && options.requestId === undefined) return ok(null);
+  if (
+    stop === null &&
+    options.armHead === undefined &&
+    options.requestId === undefined
+  )
+    return ok(null);
   const wrote = await publish(
     target,
     REARM_REQUEST,
@@ -50,6 +70,7 @@ export async function writeRearmBinding(
       payload: {
         label,
         stopComment: stop?.comment ?? null,
+        armHead: options.armHead,
         requestId: options.requestId,
         reason: options.reason,
         needsPerson: options.needsPerson,
@@ -57,9 +78,11 @@ export async function writeRearmBinding(
         failureGeneration: options.failureStop?.generation,
       },
       text:
-        stop === null
-          ? (options.reason ?? "Withdrew the pending re-arm request.")
-          : `Requested a re-arm of the drive stopped at ledger generation ${stop.generation}.`,
+        options.armHead !== undefined
+          ? `Requested another initial arm at head ${options.armHead}.`
+          : stop === null
+            ? (options.reason ?? "Withdrew the pending re-arm request.")
+            : `Requested a re-arm of the drive stopped at ledger generation ${stop.generation}.`,
     },
     options.deadline,
   );
@@ -133,13 +156,36 @@ function movedEvidence(evidence: Evidence, stop: RearmStop | null): Evidence {
   };
 }
 
+function isBlocked(stop: RearmStop | BlockedStop | null): stop is BlockedStop {
+  return stop !== null && "blocked" in stop;
+}
+
+/** A request this ledger does not bind: waiting on a running ledger it names, or expired. */
+function unboundEvidence(
+  evidence: Evidence,
+  stop: RearmStop | BlockedStop | null,
+  sameStop: boolean,
+  armHead: unknown,
+): Evidence {
+  if (isBlocked(stop) && sameStop)
+    return { ...evidence, rearmBlocked: stop.blocked };
+  if (typeof armHead === "string")
+    return {
+      ...evidence,
+      rearmExpired:
+        "the pull request is no longer unarmed at the requested head",
+    };
+  return movedEvidence(evidence, isBlocked(stop) ? null : stop);
+}
+
 /** Read the newest trusted binding for the carried label from the tick's comment listing. */
 export function rearmBinding(
   target: ClaimTarget,
   login: string | null,
   comments: readonly unknown[],
   label: string,
-  stop: RearmStop | null,
+  stop: RearmStop | BlockedStop | null,
+  unarmedHead?: string,
 ): Evidence {
   const records = rearmRecords(target, login, comments, label);
   const newest = latestRequest(records);
@@ -172,12 +218,17 @@ export function rearmBinding(
       sameStop,
     );
   const requestedAt = parseMs(newest.createdAt || at);
-  if (!sameStop) return movedEvidence(evidence, stop);
+  const armHead = payload.armHead;
+  const sameHead =
+    typeof armHead === "string" && armHead !== "" && armHead === unarmedHead;
+  if (!sameHead && (!sameStop || isBlocked(stop)))
+    return unboundEvidence(evidence, stop, sameStop, armHead);
   if (!Number.isFinite(requestedAt))
     return { ...evidence, rearmExpired: "the rearm request time did not read" };
   return {
     ...evidence,
     rearm: true,
+    ...(sameHead ? { rearmUnarmed: true } : {}),
     rearmRequestedAt: requestedAt,
     noCause: false,
     legacyNoCause: false,
@@ -210,7 +261,10 @@ function latestRequest(
   records: readonly ListedClaim[],
 ): ListedClaim | undefined {
   return records.findLast(
-    ({ record }) => !record.ok || record.value.payload.stopComment !== null,
+    ({ record }) =>
+      !record.ok ||
+      record.value.payload.stopComment !== null ||
+      typeof record.value.payload.armHead === "string",
   );
 }
 

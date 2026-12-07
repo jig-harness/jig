@@ -23,6 +23,9 @@ const STORE_TS = fileURLToPath(
 const LEASE_TS = fileURLToPath(
   new URL("../scripts/lib/state/lease.ts", import.meta.url),
 );
+const HOST_DRIVERS_TS = fileURLToPath(
+  new URL("../scripts/lib/driver/host-drivers.ts", import.meta.url),
+);
 const dirs: string[] = [];
 const scratch = () => {
   const dir = mkdtempSync(join(tmpdir(), "state-dir-override-"));
@@ -110,5 +113,35 @@ describe("resolveFenceContext — relative $DRIVE_PR_STATE_DIR fails closed", ()
       scratch(),
     );
     expectRelativeRefused(result);
+  });
+});
+
+describe("host driver listing — relative $DRIVE_PR_STATE_DIR fails closed", () => {
+  it("retains the launch witness when the override cannot name a database", () => {
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `const mod = await import(${JSON.stringify(HOST_DRIVERS_TS)});
+console.log(JSON.stringify(mod.possibleHostDrivers()));`,
+      ],
+      {
+        cwd: scratch(),
+        env: {
+          ...gitIdentityEnv(),
+          DRIVE_PR_STATE_DIR: "relative-state-dir-override",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expectSpawnExit(result, 0);
+    const outcome = JSON.parse(result.stdout.toString()) as {
+      ok: boolean;
+      failure?: { code: string; reason: string };
+    };
+    expect(outcome.ok).toBe(false);
+    expect(outcome.failure?.code).toBe("unreadable");
+    expect(outcome.failure?.reason).toContain("must be an absolute path");
   });
 });

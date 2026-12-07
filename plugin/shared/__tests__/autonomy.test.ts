@@ -327,6 +327,102 @@ describe("off-hours", () => {
     expect(a.source).toContain("home");
   });
 
+  const userOffHours =
+    'autonomy: { off_hours: { level: unattended, schedule: ["Mon 12:00-13:00"] } }';
+  const conflictingOffHours =
+    'autonomy: { max_level: wide, off_hours: { level: wide, schedule: ["Sat-Sun"] } }';
+
+  test("the user level and schedule win under the base branch ceiling", () => {
+    const run = {
+      driver: true,
+      repository: conflictingOffHours,
+      user: userOffHours,
+      base: "autonomy: { max_level: attended }",
+    };
+    expect(at(run, mondayNoon)).toMatchObject({
+      chosen: "unattended",
+      level: "attended",
+      capped: true,
+      offHours: { window: "Mon 12:00-13:00" },
+      source: expect.stringContaining(join("home", "jig.yaml")),
+    });
+    expect(at(run, saturdayNoon).offHours).toBeNull();
+  });
+
+  test("environment fields override both files and can inherit an omitted field", () => {
+    const run = {
+      driver: true,
+      repository: conflictingOffHours,
+      user: userOffHours,
+      env: { JIG__AUTONOMY__OFF_HOURS__SCHEDULE: '["Sat"]' },
+    };
+    expect(at(run, mondayNoon).offHours).toBeNull();
+    expect(at(run, saturdayNoon)).toMatchObject({
+      chosen: "unattended",
+      offHours: { window: "Sat" },
+      source: expect.stringContaining(join("home", "jig.yaml")),
+    });
+    expect(
+      at(
+        {
+          ...run,
+          env: { ...run.env, JIG__AUTONOMY__OFF_HOURS__LEVEL: "wide" },
+        },
+        saturdayNoon,
+      ),
+    ).toMatchObject({
+      chosen: "wide",
+      source: "$JIG__AUTONOMY__OFF_HOURS__LEVEL",
+    });
+  });
+
+  test("a section set to null clears only lower-priority settings", () => {
+    const disabled = "autonomy: { off_hours: null }";
+    expect(
+      at({ driver: true, repository: disabled, user: userOffHours }, mondayNoon)
+        .offHours,
+    ).toEqual({ window: "Mon 12:00-13:00" });
+    const run = {
+      driver: true,
+      repository: conflictingOffHours,
+      user: disabled,
+    };
+    expect(at(run, saturdayNoon).offHours).toBeNull();
+    expect(
+      at(
+        { ...run, env: { JIG__AUTONOMY__OFF_HOURS__LEVEL: "wide" } },
+        mondayNight,
+      ).offHours,
+    ).toEqual({ window: "Mon-Fri 20:00-07:00" });
+    expect(() =>
+      at(
+        { ...run, env: { JIG__AUTONOMY__OFF_HOURS__SCHEDULE: '["Sat"]' } },
+        saturdayNoon,
+      ),
+    ).toThrow(/off_hours.level is not.*\$JIG__AUTONOMY__OFF_HOURS__SCHEDULE/);
+  });
+
+  test.each([
+    ["invalid", "autonomy.off_hours must be a mapping"],
+    ["{ level: invalid }", "autonomy.off_hours.level must be one of"],
+    ['{ schedule: ["Someday"] }', "Someday"],
+  ])(
+    "attributes an invalid user section (%s) to the user file",
+    (value, message) => {
+      const resolve = () =>
+        at(
+          {
+            driver: true,
+            repository: conflictingOffHours,
+            user: `autonomy: { off_hours: ${value} }`,
+          },
+          mondayNoon,
+        );
+      expect(resolve).toThrow(AutonomyConfigError);
+      expect(resolve).toThrow(new RegExp(`${message}.*home[/\\\\]jig[.]yaml`));
+    },
+  );
+
   test("an off-hours level from the environment applies up to the ceiling", () => {
     const a = at(
       {

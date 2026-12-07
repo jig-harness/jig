@@ -10,7 +10,19 @@
  *   for the exit (`status/terminal-states.ts`); an exit the registry does
  *   not name has cause `unknown` and asks a person to investigate. A stall
  *   whose passes all ended `finish-round.ts` on the same state takes its
- *   cause from that state (`state/round-finish.ts`).
+ * - `cause` and `suggested_next` are the terminal-state registry's `report`
+ *   for the exit (`status/terminal-states.ts`); an exit the registry does
+ *   not name has cause `unknown` and asks a person to investigate. A stall
+ *   whose passes all ended `finish-round.ts` on the same state takes its
+ *   cause from that state (`state/round-finish.ts`). A `QUOTA_PARKED` stop
+ *   on a refused sign-in or credential (its park's window `unauthorized`)
+ *   takes them from the park instead: cause `needs-person` and the sign-in
+ *   step a person takes, never the usage-limit default's wait for a reset.
+ * - A tool failure the failing step recorded as retry-safe (the probe's
+ *   explicit field, `status/probe-stop.ts`) replaces the registry's
+ *   person-owned step with the line-owned re-drive and carries the
+ *   validated `retry_safe` signal, which the dispatcher's bounded re-arm
+ *   requires; every other tool failure keeps the person-owned step.
  * - `concluded` is the stop's own text (`stop-text.ts`) followed by the
  *   `concluded` of the last round report of this launch, the stop's text
  *   first and the round's cut to the room left in the 600 characters; the
@@ -51,7 +63,11 @@ import { launchOf } from "../../../../../shared/launched-session.ts";
 import type { ParkedItem } from "../state/park-frame.ts";
 import { readRoundReport } from "../state/round-report.ts";
 import type { DriveState } from "../state/schema.ts";
-import { probeFailure, type ProbeFailure } from "../status/probe-stop.ts";
+import {
+  probeFailure,
+  type ProbeFailure,
+  type ProbeStop,
+} from "../status/probe-stop.ts";
 import { driveExitReport } from "../status/terminal-states.ts";
 import { readDriveState } from "./rearm.ts";
 import { driverRuntime } from "./runtime.ts";
@@ -129,6 +145,58 @@ const failureCause = {
   tool: "tool-failed",
 } satisfies Record<ProbeFailure, ReportCause>;
 
+/** The line-owned next step a retry-safe tool failure advertises. */
+const RETRY_SAFE_NEXT = {
+  step: "The line re-drives this retry-safe tool failure once for the current head.",
+  owner: "line",
+} as const;
+
+/**
+ * The signal a tool failure carries when the failing step itself recorded
+ * it as retry-safe: the line-owned next step and the validated `retry_safe`
+ * field, which the dispatcher's bounded re-arm requires. Every other tool
+ * failure keeps the registry's person-owned step — a generic
+ * classification cannot distinguish an ambiguous remote mutation from a
+ * safe retry, and the Ready/CI-hold release failure and an uncaught driver
+ * error never record the field.
+ */
+function applyRetrySafeStep(
+  report: ClosingReport,
+  failure: ProbeFailure | null,
+  probe: ProbeStop | null,
+): void {
+  if (failure !== "tool" || probe?.retrySafe !== true) return;
+  report.suggested_next = { ...RETRY_SAFE_NEXT };
+  report.retry_safe = true;
+}
+
+/**
+ * What a `QUOTA_PARKED` stop on a refused sign-in or credential reports:
+ * the park's window is `unauthorized`, and its closing report is
+ * conditional on that window — a person signs the account in again (or
+ * replaces the credential), rather than the line waiting out a reset that
+ * never comes. `null` for any other stop, including a usage-limit park
+ * with no state to read.
+ */
+function refusedCredentialReport(
+  code: number,
+  state: DriveState | null,
+): { cause: ReportCause; next: ClosingReport["suggested_next"] } | null {
+  if (
+    code !== exitOf("QUOTA_PARKED") ||
+    state?.quotaPark?.window !== "unauthorized"
+  )
+    return null;
+  return {
+    cause: "needs-person",
+    next: {
+      step: "Sign the account in again or replace its credential, then re-arm the drive; a session billing another account may re-arm it now.",
+      owner: "person",
+      act: "Do",
+    },
+  };
+}
+
 /**
  * The driver's closing report for pull request `pr`'s stop with exit
  * `code`, from the drive's state (`null` when it could not be read) and the
@@ -170,7 +238,12 @@ export function composeDriverReport(input: {
     named,
     cause,
     stall === null ? null : finishNext(stall.state),
+    // A refused sign-in's cause and next step are the park's, not the
+    // registry's usage-limit default: the account needs a person, which the
+    // `usage-limit` cause and its wait-for-the-reset step would both hide.
+    refusedCredentialReport(code, state),
   );
+  applyRetrySafeStep(base, failure, probe);
   if (unscanned !== null) base.suggested_next = unscanned.next;
   const ask = parkAsk(code, state);
   return checkedDriverReport(base, ask, state, stop);
@@ -202,6 +275,10 @@ function baseDriverReport(
   named: ReturnType<typeof driveExitReport>,
   cause: ReportCause | undefined,
   stallNext: ClosingReport["suggested_next"] | null,
+  refusal: {
+    cause: ReportCause;
+    next: ClosingReport["suggested_next"];
+  } | null = null,
 ): ClosingReport {
   return {
     schema: CLOSING_REPORT_SCHEMA,
@@ -209,14 +286,20 @@ function baseDriverReport(
     suggested_next:
       stallNext !== null
         ? { ...stallNext }
-        : named === null
-          ? {
-              step: "Read the drive's log for how it ended, then re-arm the drive.",
-              owner: "person",
-              act: "Investigate",
-            }
-          : { ...named.report.next },
-    ...(cause === undefined ? {} : { cause }),
+        : refusal !== null
+          ? { ...refusal.next }
+          : named === null
+            ? {
+                step: "Read the drive's log for how it ended, then re-arm the drive.",
+                owner: "person",
+                act: "Investigate",
+              }
+            : { ...named.report.next },
+    ...(refusal !== null
+      ? { cause: refusal.cause }
+      : cause === undefined
+        ? {}
+        : { cause }),
     evidence: [`pr:#${pr}`],
   };
 }

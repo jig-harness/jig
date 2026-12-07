@@ -42,9 +42,8 @@ the 402, 429 and 401 policies are built (`plugin/dispatch/lib/provider-spend.ts`
 and so is the read of an OpenCode Go account's [usage windows](#usage-windows)
 before each launch (`plugin/dispatch/lib/usage-windows.ts`,
 `plugin/shared/outbound/opencode-go-usage.ts`).
-The rest is not built yet: the allow list's reach over the measurement's replays
-and the repository need when no allowed account exists, redirect
-refusal (see [the routing environment](#the-routing-environment)) and a
+The rest is not built yet: the allow list's reach over the measurement's replays,
+redirect refusal (see [the routing environment](#the-routing-environment)) and a
 minimum length beyond 8 characters are not enforced; the
 per-run ceiling is not handed to the harness as its own limit, and a pass
 over it raises no need; Codex's provider refusals inside a drive's pass are
@@ -53,10 +52,13 @@ refusing a route whose model the account's `models` lacks is not enforced.
 OpenCode keeps its sessions in a database. Jig reads usage and refusals
 from the events an OpenCode launch prints. A refusal read from a drive's
 events parks the account when the drive exits with a failure. Jig does not
-read the usage windows of a flat-rate plan other than OpenCode Go, and the
-session's content stays in the account's database until the idle sweep.
-An OpenCode pass's cost remains unknown, and a drive's OpenCode passes do
-not apply the `routing.models` row.
+read the usage windows of a flat-rate plan other than OpenCode Go.
+For metered OpenCode passes, Jig settles costs reported by completed steps
+and estimates unpriced usage when configured model rates cover it. When
+usage may be incomplete or some usage cannot be priced, the ledger marks
+the total unknown and retains any known amount. The budget keeps the
+reservation alongside that amount. A drive's OpenCode passes do not apply
+the `routing.models` row.
 
 ## How it works
 
@@ -183,6 +185,25 @@ for neither kind of account, and `process.env_keep` cannot keep one.
   variable that pair authenticates with, the variables the pair needs empty,
   the base URL and the account's identity.
 
+**Provider accounts without a base URL.** Before admitting a Claude Code
+account for Anthropic or a Codex account for OpenAI with no `base_url`, Jig
+reads the harness settings in that account's configuration directory.
+Claude Code's `settings.json` can set `ANTHROPIC_BASE_URL` in its `env`
+block. Selecting a different provider through a cloud switch holds the account.
+For Codex, Jig checks the `config.toml` endpoint overrides and the selected
+provider's inference and model catalog URLs. A custom provider needs an
+explicit endpoint and a legacy `profile` selector holds the account. An
+unused provider definition does not affect the check. Codex loads its account
+`.env` at startup, and older versions use `OPENAI_BASE_URL` from that
+environment for inference. An assignment to it holds the account. Configure
+the endpoint in `config.toml` so Jig can verify it.
+
+A missing settings file leaves the harness default available. An unreadable
+or malformed file or an endpoint that fails the machine file's URL and host
+rules holds the account. The same provider host list and `provider_hosts`
+entries apply as for an explicit `base_url`. The held reason names the
+setting without showing its value.
+
 | Harness | Provider | Credential | Emptied | Base URL |
 | --- | --- | --- | --- | --- |
 | `claude-code` | `anthropic` | `ANTHROPIC_API_KEY` | none | `ANTHROPIC_BASE_URL` |
@@ -220,8 +241,13 @@ Every pass runs with `--standalone --archived` so it spawns a private
 server honoring that launch's environment and pin rather than attaching to
 a shared background service. Every other `OPENCODE_…` variable the host
 sets (its configuration file, directory, inline configuration or logins) is
-removed with OpenCode's session markers, so the pin is the only
-configuration a launch adds.
+removed with OpenCode's session markers. Headless launches also supply
+definite tool permissions and disable web search in the inline settings,
+and deny the tools that would ask for input (`websearch`, `webfetch`,
+`question`) in the account's global policy file, the layer that outranks a
+repository's or inline configuration's rules.
+The [configuration reference](../plugin/CONFIGURATION.md#provider-accounts)
+describes the tools available to a pass.
 
 **Where OpenCode keeps its state.** OpenCode reads its configuration,
 logins, sessions and caches from the XDG base directories, so a launch puts
@@ -237,9 +263,14 @@ only as a legacy pre-migration fallback. The pass's other programs read
 their XDG directories there too, so the launch points `gh` (`GH_CONFIG_DIR`),
 `mise` (`MISE_CONFIG_DIR`, `MISE_DATA_DIR`, `MISE_STATE_DIR`,
 `MISE_CACHE_DIR`) and, where the host keeps its global Git configuration
-only in its XDG file, `git` (`GIT_CONFIG_GLOBAL`) back at the host's; Git's
-default ignore and attributes files under the host's XDG directory are not
-read in the pass. `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` is set so the
+only in its XDG file, `git` (`GIT_CONFIG_GLOBAL`) back at the host's.
+Before each launch the wrapper copies Git's default ignore and attributes
+files (`git/ignore`, `git/attributes`) from the host's XDG configuration
+directory into the account's, and removes a copy the host no longer has, so
+the pass's Git honours them while the rest of the host's XDG configuration
+stays out of the pass; a host that names its own files in
+`core.excludesFile` or `core.attributesFile` keeps them, since Git then
+reads those. `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` is set so the
 host's `~/.claude/CLAUDE.md` (still read via `global.home`) never leaks to
 the provider; in OpenCode 2.x this skips all `CLAUDE.md` files (including
 repository `CLAUDE.md` files where no `AGENTS.md` sits beside them), while
@@ -263,14 +294,13 @@ retired Jig definitions. A definition under a Jig skill's
 name that Jig did not write stops the launch, and is left as it is. The
 account's skills and provider policy stay across idle session sweeps.
 
-**What the invariant does not cover.** It holds for the environment a launch
-starts with. Once the harness runs, it also reads the checkout's own
-settings: Claude Code's `.claude/settings.json` `env` block, or a trusted
-project's `.codex/config.toml`, can set a routing variable inside a pass.
-That is the same trust a checkout's hooks have, decided by the repository's
-own reviewed files, and Jig does not override it: starting Claude Code with
-only the user's settings would also drop the project settings that enable
-Jig's own plugin and hooks.
+**Launch and checkout settings.** The account directory check runs at
+admission. Host-managed settings and host-supplied launch arguments are
+trusted host configuration. The harness also reads the checkout's settings
+once it starts. Claude Code's `.claude/settings.json` `env` block can set a
+routing variable inside a pass. These settings carry the same trust as the
+checkout's hooks and enable Jig's plugin and hooks. The harness takes its
+own configuration snapshot when it starts.
 
 **Interactive sessions.** A provider account's stage output is redacted as
 it streams, so a harness's terminal interface would lose its terminal. A
@@ -300,6 +330,13 @@ The contract of the command:
 
 - It is an argument list, run without a shell. Jig appends the reference as
   the last argument, as one argument, so a quote or other shell character in a reference is not interpreted. The loader itself refuses a reference with whitespace in it, so address a vault item whose name has a space by its item ID, which 1Password's reference syntax accepts in place of the name.
+- Its first word is a bare program name, looked up on `PATH`, or an absolute
+  path; the loader refuses a relative path (`./op`, `bin/op`). It runs in the
+  home directory, never the directory the wrapper started in, which can be a
+  launch's checkout, with only the absolute entries of its `PATH`, and a bare
+  name is resolved to its absolute path on that `PATH` before it starts
+  (`plugin/dispatch/lib/credential-command.ts`), so no program planted in a
+  checkout runs with the vault's variables.
 - It runs with a small base of the host's environment (`PATH`, the home, the
   user, the locale and the temporary directory) and the variables
   `credential_env` names, such as a vault's session or service-account token
@@ -347,7 +384,12 @@ The contract of the command:
   whatever the pass printed. Once the launch's exit is recorded, with its
   cost read and its redacted copy kept, the wrapper removes every entry of
   those stores that carries one of the launch's session ids, leaving other
-  sessions on the account alone. A wrapper that dies before that step
+  sessions on the account alone. A harness that keeps every session in one
+  database (OpenCode's `opencode.db`) names the command that deletes one
+  session's rows (`opencode session delete --standalone <id>`, which also
+  deletes its child sessions); the wrapper runs it for each of the launch's
+  sessions in the account's environment, with no credential, under a
+  deadline of 15 seconds a session and 60 seconds in all. A wrapper that dies before that step
   leaves its sessions behind, unredacted, since no other process holds the
   credential to mask them; each tick removes the whole of the session stores
   of every provider account no launch record holds a stage on
@@ -508,9 +550,10 @@ a pass meets the provider's 429 partway through.
   account's row. A window spent shows as the account's wall, with its reset.
 - **What it does not catch.** A reading is up to 5 minutes old, and a pass
   that runs for hours can spend a window after its launch was admitted: the
-  provider's 429 then ends that pass. A later dispatch launch reads and parks
-  the account before it starts; an OpenCode drive pass does not read a
-  provider refusal itself, so it has no earlier park backstop.
+  provider's 429 then ends that pass. A failed OpenCode drive can park the
+  account when its events report the refusal. A later dispatch launch can
+  also park the account before it starts if the usage-window read shows
+  an exhausted window.
 
 ### The open model vocabulary
 
@@ -596,9 +639,10 @@ dispatch:
 - **A refused launch.** The launch does not start and nothing is reserved. Its
   receipt and the dashboard line give the reason `provider-not-allowed`, naming
   the provider and the repository, as any other hold does. It raises no need
-  per launch. Planned, not built: a repository that has work ready and no
-  account on the host that its list allows raises one need for the
-  repository, which clears when the list or the accounts change.
+  per launch. When the repository has work ready and no account on the host
+  that its list allows, the dispatcher shows one repository need alongside
+  the launch refusals in the dashboard. The need names the allowed providers
+  and clears when the list or the host's accounts change to admit an account.
 
 ### The harness profile of a stage
 
@@ -759,8 +803,7 @@ The sub-issues of the epic, one pull request each. The first wave:
 - **The measurement**: the replay, the report and its verdict.
 
 Then OpenCode as the opt-in third harness on one stage, pi the alternative.
-Later: reading an OpenCode pass's cost and the usage windows of flat-rate
-plans other than OpenCode Go;
+Later: reading the usage windows of flat-rate plans other than OpenCode Go;
 per-stage profiles; and the ruling on a default harness from the trial.
 
 ## Left out

@@ -9,14 +9,18 @@
  * mask it. So a provider account's `config_dir` is Jig's own: it keeps no
  * session there beyond the launch that made it, except where the harness
  * keeps every session in one store no entry of which is named after a
- * session (Codex's `history.jsonl`, OpenCode's database), which stays until
- * the account is idle.
+ * session (Codex's `history.jsonl`), which stays until the account is idle.
+ * OpenCode's database is such a store too, and its harness names the
+ * command that deletes one session's rows from it (`sessionRemoval`), so a
+ * launch's rows leave with its other entries.
  *
  * - **When the launch ends.** The process that holds the credential reads
  *   the launch's cost from its sessions' transcripts, keeps the redacted
  *   copy where the steward asks for one (`transcript-copy.ts`), records the
  *   exit, and then removes every entry of the harness's session stores that
- *   carries one of the launch's session ids (`removeLaunchTranscripts`).
+ *   carries one of the launch's session ids, and runs the harness's
+ *   `sessionRemoval` command for each of those ids in the account's
+ *   environment, under a deadline (`removeLaunchTranscripts`).
  *   Entries of other sessions, which a concurrent launch on the account may
  *   be writing, are left alone.
  * - **After a crash.** A process that dies before that step leaves its
@@ -32,9 +36,11 @@
  * stage, and writes only into a directory that is absent or empty then
  * (`claimAccountDirectory`). A `config_dir` that already held anything,
  * such as a person's `~/.claude` or `~/.codex`, is never marked, so nothing
- * in it is ever removed. Nothing here reaches outside the account's own
- * directory, and a failure only says so: the next tick tries again.
+ * in it is ever removed. Nothing here removes or writes outside the
+ * account's own directory (the removal command runs on the account's
+ * environment), and a failure only says so: the next tick tries again.
  */
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   existsSync,
@@ -44,6 +50,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import {
@@ -54,8 +61,13 @@ import {
   relative,
   resolve,
 } from "node:path";
-import { harnessNamed } from "../../shared/agent-harness/index.ts";
+import {
+  harnessNamed,
+  withAccountDirectory,
+} from "../../shared/agent-harness/index.ts";
+import type { AgentHarness } from "../../shared/agent-harness/port.ts";
 import { swallow } from "../../shared/errors.ts";
+import { currentMs } from "../../shared/time.ts";
 import { forEachDirEntry } from "../../skills/drive-pr/scripts/lib/quota/types.ts";
 import { holds, type LaunchRecord, readLaunches } from "./launches.ts";
 import type { MachineAccount } from "./machine-config.ts";
@@ -123,7 +135,10 @@ function safePinTarget(root: string, rel: string): string | null {
 }
 
 /** Write `content` to `target` atomically via a private sibling temp file. */
-function writeAtomicPinFile(target: string, content: string): void {
+function writeAtomicPinFile(
+  target: string,
+  content: string | Uint8Array,
+): void {
   const parent = dirname(target);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
   const tmp = join(
@@ -162,6 +177,33 @@ export function materializeProviderPinFiles(
     swallow(error, "a provider account's pin files could not be written");
     return false;
   }
+}
+
+/**
+ * Before a provider account's stage: copy each of the host's `files`
+ * (`hostFiles`, profile path to the host's path) beneath the claimed
+ * directory, removing the copy of one the host does not have. Refuses what
+ * `materializeProviderPinFiles` refuses; why it could not, naming the file
+ * and the cause, or `null`.
+ */
+export function mirrorHostFiles(
+  configDir: string,
+  files: Readonly<Record<string, string>>,
+): string | null {
+  if (!owned(configDir)) return "its directory is not Jig's own";
+  const root = resolve(configDir);
+  for (const [rel, source] of Object.entries(files)) {
+    try {
+      const target = safePinTarget(root, rel);
+      if (target === null) return `${rel} is not a file beneath its directory`;
+      if (statSync(source, { throwIfNoEntry: false })?.isFile() === true)
+        writeAtomicPinFile(target, readFileSync(source));
+      else rmSync(target, { force: true });
+    } catch (error) {
+      return `${source} could not be copied to ${rel}: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+  return null;
 }
 
 /**
@@ -255,29 +297,208 @@ function removeSessionEntries(
   return removed;
 }
 
+/** Runs `argv` in `cwd` with exactly `env`, within `timeoutMs`; whether it exited 0. */
+export type SessionRemovalRun = (
+  argv: readonly string[],
+  env: Record<string, string>,
+  cwd: string,
+  timeoutMs: number,
+) => boolean;
+
+/** The marker file that keeps the idle sweep off an account while its launch's removal commands run. */
+const REMOVING_MARKER = ".jig-removing-sessions";
+let markerCount = 0;
+
+/**
+ * Mark `record`'s account directory as being cleaned, so the idle sweep
+ * leaves its database alone. Each claim is its own file, so concurrent
+ * launches on one account never release each other's. Take it before the
+ * launch's exit is recorded (which frees the account's slot); the returned
+ * function releases it.
+ */
+export function claimSessionRemoval(
+  record: Pick<LaunchRecord, "provider" | "configDir">,
+): () => void {
+  if (record.provider === undefined || !owned(record.configDir))
+    return () => undefined;
+  const marker = join(
+    record.configDir,
+    `${REMOVING_MARKER}.${process.pid}.${++markerCount}`,
+  );
+  try {
+    mkdirSync(record.configDir, { recursive: true });
+    writeFileSync(marker, String(currentMs()));
+  } catch (error) {
+    swallow(error, "a removal marker was not written");
+  }
+  return () => rmSync(marker, { force: true });
+}
+
+/** Whether `configDir` holds a removal marker younger than the longest removal can take. */
+function removing(configDir: string): boolean {
+  try {
+    return readdirSync(configDir).some((name) => {
+      if (!name.startsWith(REMOVING_MARKER)) return false;
+      try {
+        const age = currentMs() - statSync(join(configDir, name)).mtimeMs;
+        return age < 2 * REMOVALS_TIMEOUT_MS;
+      } catch (error) {
+        swallow(error, "no removal marker was read");
+        return false;
+      }
+    });
+  } catch (error) {
+    swallow(error, "no removal marker was listed");
+    return false;
+  }
+}
+
+/** The longest one session's removal command may take. */
+const REMOVAL_TIMEOUT_MS = 15_000;
+/** The longest a launch's removal commands may take together. */
+const REMOVALS_TIMEOUT_MS = 60_000;
+
+/** The host variables a removal command keeps: where programs and the home are, nothing that may hold a credential. */
+const REMOVAL_HOST = [
+  "PATH",
+  "Path",
+  "HOME",
+  "USERPROFILE",
+  "SYSTEMROOT",
+  "SystemRoot",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "LANG",
+  "LC_ALL",
+] as const;
+
+/** The last line of a removal command's error output, else its exit. */
+function removalFailure(ran: {
+  stderr: string | null;
+  status: number | null;
+  signal: NodeJS.Signals | null;
+}): string {
+  const tail = (ran.stderr ?? "").trim().split("\n").at(-1)?.trim();
+  return tail || `exit ${ran.status ?? ran.signal}`;
+}
+
+function spawnRemoval(
+  argv: readonly string[],
+  env: Record<string, string>,
+  cwd: string,
+  timeoutMs: number,
+): boolean {
+  const [name, ...rest] = argv;
+  if (name === undefined) return false;
+  // A bare program name is resolved on the removal environment's own PATH: on Windows
+  // `spawnSync` cannot run npm's `.cmd` shim directly, so that shim runs through `cmd`
+  // with arguments limited to plain words, never a shell-interpreted string.
+  const found = Bun.which(name, { PATH: env.PATH ?? env.Path ?? "" }) ?? name;
+  const shim = process.platform === "win32" && /\.(cmd|bat)$/i.test(found);
+  if (shim && !rest.every((arg) => /^[\w.:@-]+$/.test(arg))) {
+    console.error(
+      `jig dispatch run: ${name} did not remove the session: an argument is not a plain word`,
+    );
+    return false;
+  }
+  const program = shim ? (process.env.ComSpec ?? "cmd.exe") : found;
+  const args = shim ? ["/d", "/s", "/c", found, ...rest] : rest;
+  const ran = spawnSync(program, args, {
+    cwd,
+    env,
+    timeout: timeoutMs,
+    stdio: ["ignore", "ignore", "pipe"],
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  if (ran.error === undefined && ran.status === 0) return true;
+  const why = ran.error?.message ?? removalFailure(ran);
+  console.error(
+    `jig dispatch run: ${argv.slice(0, 3).join(" ")} ${argv.at(-1) ?? ""} did not remove the session: ${why}`,
+  );
+  return false;
+}
+
+/** Run the harness's `sessionRemoval` for each of `ids` in the account's environment; how many it removed. */
+function removeStoredSessions(
+  configDir: string,
+  harness: AgentHarness,
+  ids: readonly string[],
+  run: SessionRemovalRun,
+): number {
+  const removal = harness.environment.sessionRemoval;
+  if (removal === undefined) return 0;
+  const host: Record<string, string> = {};
+  for (const name of REMOVAL_HOST) {
+    const value = process.env[name];
+    if (value !== undefined) host[name] = value;
+  }
+  const env = withAccountDirectory(host, harness, configDir, { ...host });
+  const deadline = currentMs() + REMOVALS_TIMEOUT_MS;
+  let removed = 0;
+  const pending = [...new Set(ids)].filter((id) => removal(id) !== null);
+  for (const [at, id] of pending.entries()) {
+    const left = deadline - currentMs();
+    if (left < 1) {
+      console.error(
+        `jig dispatch run: the session removal deadline ran out; ${pending.length - at} session(s) stay in the account's database until its idle sweep`,
+      );
+      break;
+    }
+    const argv = removal(id);
+    if (
+      argv !== null &&
+      run(argv, env, configDir, Math.min(REMOVAL_TIMEOUT_MS, left))
+    )
+      removed++;
+  }
+  return removed;
+}
+
 /**
  * In the process that ends a provider account's launch, once its cost is
  * read and its copy kept: remove what the harness kept of the launch's
- * `sessions` under the account's directory. Nothing for a subscription
- * account's launch, whose directory is the host's login.
+ * `sessions` under the account's directory, its entries and, where the
+ * harness keeps every session in one database, the sessions' rows there;
+ * how many entries and sessions went. Nothing for a subscription account's
+ * launch, whose directory is the host's login.
  */
 export function removeLaunchTranscripts(
   record: Pick<LaunchRecord, "provider" | "vendor" | "configDir">,
   sessions: readonly string[],
+  run: SessionRemovalRun = spawnRemoval,
+  release?: () => void,
 ): number {
-  if (record.provider === undefined || !owned(record.configDir)) return 0;
+  if (record.provider === undefined || !owned(record.configDir)) {
+    release?.();
+    return 0;
+  }
   const harness = harnessNamed(record.vendor);
-  if (harness === null) return 0;
+  if (harness === null) {
+    release?.();
+    return 0;
+  }
+  const done = release ?? claimSessionRemoval(record);
+  const ids = sessions.filter((session) => session !== "");
+  let removed = 0;
   try {
-    return removeSessionEntries(
+    removed += removeSessionEntries(
       record.configDir,
       harness.environment.sessionStores,
-      sessions,
+      ids,
     );
   } catch (error) {
     swallow(error, "a provider launch's transcripts were not all removed");
-    return 0;
   }
+  try {
+    removed += removeStoredSessions(record.configDir, harness, ids, run);
+  } catch (error) {
+    swallow(error, "a provider launch's stored sessions were not all removed");
+  } finally {
+    done();
+  }
+  return removed;
 }
 
 /**
@@ -305,6 +526,7 @@ export async function sweepProviderTranscripts(
       if (
         harness === null ||
         busy.has(account.configDir) ||
+        removing(account.configDir) ||
         !owned(account.configDir)
       )
         continue;

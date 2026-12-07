@@ -14,10 +14,16 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import { Database } from "bun:sqlite";
 import { delimiter, dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
-import { OPENCODE_CONFIG_CONTENT } from "../../shared/agent-harness/opencode.ts";
+import { openCodeUsageCollector } from "../../shared/agent-harness/opencode-events.ts";
+import { withAccountDirectory } from "../../shared/agent-harness/index.ts";
+import {
+  OPENCODE_CONFIG_CONTENT,
+  opencode,
+} from "../../shared/agent-harness/opencode.ts";
 import { SECRET_VARIABLES } from "../../shared/credentials.ts";
 import {
   admitRearm,
@@ -39,6 +45,7 @@ import type { AllowList } from "../lib/provider-allow.ts";
 import {
   claimAccountDirectory,
   materializeProviderPinFiles,
+  mirrorHostFiles,
   removeLaunchTranscripts,
   sweepProviderTranscripts,
 } from "../lib/provider-transcripts.ts";
@@ -46,7 +53,14 @@ import { stampProvider } from "../lib/provider-launch.ts";
 import { stageCommand } from "../run.ts";
 import { record } from "./line-fixtures.ts";
 import { processEnvironment } from "../lib/runtime/process-environment.ts";
+import { closeLaunch, holdCredential } from "../lib/provider-held.ts";
+import {
+  readOpenCodeDiagnostic,
+  writeOpenCodeDiagnostic,
+} from "../lib/opencode-diagnostic.ts";
+import { pruneTranscriptCopies, runDir } from "../lib/transcript-copy.ts";
 import { closeStateDb } from "../lib/state.ts";
+import { causeMembers, unreportedRuns } from "../lib/steward-causes.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -366,13 +380,61 @@ describe("an OpenCode provider account's launch", () => {
     expect(env.OPENCODE_CONFIG).toBeUndefined();
     expect(env.OPENCODE_AUTH_CONTENT).toBeUndefined();
     const config = JSON.parse(env[OPENCODE_CONFIG_CONTENT] ?? "{}");
-    expect(config).toEqual({
+    expect(config).toMatchObject({
       providers: {
         melious: { settings: { baseURL: "https://api.melious.ai/v1" } },
       },
       share: "disabled",
       update: "disable",
     });
+  });
+
+  it("decides the tools of a headless command without asking for input", () => {
+    const admitted = eu;
+    const { record: drive } = record({
+      vendor: admitted.vendor,
+      account: admitted.name,
+      configDir: admitted.configDir,
+    });
+    stampProvider(drive, admitted);
+    const stage = stageCommand(drive);
+    const pass = stage.argv.slice(stage.argv.indexOf("--") + 1);
+    expect(pass.slice(0, 2)).toEqual(["opencode", "run"]);
+    expect(pass[pass.indexOf("--format") + 1]).toBe("json");
+    const config = JSON.parse(env[OPENCODE_CONFIG_CONTENT] ?? "{}");
+    const rules = config.permissions;
+    expect(config.websearch).toBe(false);
+    expect(rules[0]).toEqual({ action: "*", resource: "*", effect: "deny" });
+    expect(rules).toContainEqual({
+      action: "shell",
+      resource: "*",
+      effect: "allow",
+    });
+    for (const action of ["websearch", "webfetch", "question"]) {
+      expect(rules).toContainEqual({ action, resource: "*", effect: "deny" });
+      expect(config.policies).toContainEqual({
+        action: "tool.use",
+        resource: `${action}:*`,
+        effect: "deny",
+      });
+    }
+    expect(
+      rules.every(
+        (rule: { effect: string }) =>
+          rule.effect === "allow" || rule.effect === "deny",
+      ),
+    ).toBe(true);
+    const attached = providerPassEnvironment(
+      HOST,
+      eu,
+      launch,
+      "resolved-key",
+      [],
+      false,
+    );
+    expect(
+      JSON.parse(attached[OPENCODE_CONFIG_CONTENT] ?? "{}"),
+    ).not.toHaveProperty("permissions");
   });
 
   it("keeps its state beneath the account's directory and drops the host's PWD", () => {
@@ -575,6 +637,7 @@ describe("an OpenCode account's directory", () => {
       removeLaunchTranscripts(
         { provider: launch, vendor: eu.vendor, configDir },
         [SESSION],
+        () => false,
       ),
     ).toBe(own.length);
     for (const path of own)
@@ -587,5 +650,243 @@ describe("an OpenCode account's directory", () => {
       expect(existsSync(join(configDir, path))).toBe(false);
     for (const path of WARM)
       expect(existsSync(join(configDir, path))).toBe(true);
+  });
+  it("keeps a redacted diagnostic through the idle sweep and removes it at receipt expiry", async () => {
+    const root = temp();
+    const configDir = join(root, "acct");
+    expect(claimAccountDirectory(configDir)).toBe(true);
+    place(configDir, SHARED);
+    const eu = account(MELIOUS, configDir);
+    const provider = providerLaunchOf(eu);
+    if (provider === undefined) throw new Error("not a provider account");
+    const at = new Date().toISOString();
+    const ended = record(
+      {
+        action: "pickup",
+        configDir,
+        endedAt: at,
+        item: "#123",
+        pr: null,
+        provider,
+        token: "opaque-launch-token",
+        vendor: "opencode",
+      },
+      { kind: "ended", exit: { at, code: 1, signal: null }, process: null },
+    );
+    const launch = ended.record;
+    const credential = "opaque-fixture-credential";
+    const bearer = "fixture_bearer_0123456789";
+    const collector = openCodeUsageCollector();
+    const emit = (event: object) =>
+      collector.write(`${JSON.stringify({ sessionID: SESSION, ...event })}\n`);
+    emit({ type: "text", part: { text: "private prompt content" } });
+    emit({ type: "tool_use", part: { output: "private tool output" } });
+    const tokens = {
+      input: 5,
+      cache: { read: 8, write: 2 },
+      output: 3,
+      reasoning: 1,
+    };
+    for (let step = 0; step < 2; step++)
+      emit({ type: "step_finish", part: { tokens, cost: 0.125 } });
+    emit({
+      type: "error",
+      error: {
+        type: "provider.rate-limit",
+        status: 429,
+        message: `provider denied ${credential}, Bearer ${bearer}`,
+        response: { body: "private response body" },
+      },
+    });
+    collector.finish();
+
+    holdCredential(launch.id, credential);
+    try {
+      writeOpenCodeDiagnostic(
+        launch,
+        {
+          code: 1,
+          signal: null,
+          model: "melious/example-model",
+          refusal: collector.refusal(),
+        },
+        collector.diagnostic(),
+        root,
+      );
+    } finally {
+      closeLaunch();
+    }
+
+    expect(await sweepProviderTranscripts([eu], root)).toEqual(["eu"]);
+    for (const path of SHARED)
+      expect(existsSync(join(configDir, path))).toBe(false);
+
+    const artifact = join(runDir(root, launch.id), "opencode-diagnostic.json");
+    const text = readFileSync(artifact, "utf8");
+    for (const excluded of [
+      credential,
+      bearer,
+      "private prompt content",
+      "private tool output",
+      "private response body",
+    ])
+      expect(text).not.toContain(excluded);
+    const diagnostic = readOpenCodeDiagnostic(launch.id, root);
+    expect(diagnostic).toMatchObject({
+      sessionID: SESSION,
+      provider: "melious",
+      model: "melious/example-model",
+      steps: 2,
+      tokens: {
+        input: 10,
+        cache: { read: 16, write: 4 },
+        output: 6,
+        reasoning: 2,
+      },
+      costUsd: 0.25,
+      code: 1,
+      signal: null,
+      stop: "rate-limited",
+      error: {
+        name: "provider.rate-limit",
+        message: expect.stringMatching(
+          /provider denied <redacted>.*<redacted>/,
+        ),
+      },
+    });
+
+    const members = causeMembers([ended], launch.repo, new Set(), root);
+    expect(unreportedRuns([ended], members, root)).toMatchObject([
+      { excerpt: { untrusted: true, diagnostic } },
+    ]);
+
+    const day = 86_400_000;
+    const now = Date.now();
+    expect(pruneTranscriptCopies(now + 29 * day, 30, root)).toEqual([]);
+    expect(pruneTranscriptCopies(now + 30 * day, 30, root)).toEqual([
+      launch.id,
+    ]);
+    expect(existsSync(artifact)).toBe(false);
+  });
+
+  it("deletes a launch's own rows from the account's database at its end, in the account's environment and without its key", () => {
+    const root = temp();
+    const configDir = join(root, "acct");
+    expect(claimAccountDirectory(configDir)).toBe(true);
+    const dbPath = join(configDir, "data", "opencode", "opencode.db");
+    mkdirSync(dirname(dbPath), { recursive: true });
+    const db = new Database(dbPath);
+    db.run("create table session_v2 (id text primary key)");
+    db.run(
+      "create table session_message (id text primary key, session_id text not null references session_v2(id) on delete cascade)",
+    );
+    for (const id of [SESSION, OTHER]) {
+      db.run("insert into session_v2 (id) values (?)", [id]);
+      db.run("insert into session_message (id, session_id) values (?, ?)", [
+        `msg_${id}`,
+        id,
+      ]);
+    }
+    db.close();
+    const eu = account(MELIOUS, configDir);
+    const launch = providerLaunchOf(eu);
+    if (launch === undefined) throw new Error("not a provider account");
+    const calls: { argv: readonly string[]; env: Record<string, string> }[] =
+      [];
+    // Stands in for `opencode session delete`: deletes the named session where the account's XDG data directory says.
+    const run = (argv: readonly string[], env: Record<string, string>) => {
+      calls.push({ argv, env });
+      const store = new Database(
+        join(env.XDG_DATA_HOME ?? "", "opencode", "opencode.db"),
+      );
+      store.run("pragma foreign_keys = on");
+      const gone = store.run("delete from session_v2 where id = ?", [
+        argv.at(-1) ?? "",
+      ]).changes;
+      store.close();
+      return gone === 1;
+    };
+    expect(
+      removeLaunchTranscripts(
+        { provider: launch, vendor: eu.vendor, configDir },
+        [SESSION, SESSION, "--not-a-session"],
+        run,
+      ),
+    ).toBe(1);
+    expect(calls.map((c) => c.argv)).toEqual([
+      ["opencode", "session", "delete", "--standalone", SESSION],
+    ]);
+    const env = calls[0]?.env ?? {};
+    expect(env.XDG_DATA_HOME).toBe(join(configDir, "data"));
+    // Only where programs and the home are, and the account's own variables: nothing of the host's that may hold a key.
+    const allowed = new Set([
+      "PATH",
+      "HOME",
+      "USERPROFILE",
+      "SYSTEMROOT",
+      "TMPDIR",
+      "TEMP",
+      "TMP",
+      "LANG",
+      "LC_ALL",
+      ...Object.keys(
+        opencode.environment.accountVariables(configDir, process.env),
+      ),
+    ]);
+    expect(
+      Object.keys(env).filter((name) => !allowed.has(name.toUpperCase())),
+    ).toEqual([]);
+    const after = new Database(dbPath);
+    const ids = (table: string, column: string) =>
+      after
+        .query(`select ${column} as id from ${table} order by ${column}`)
+        .all()
+        .map((row) => (row as { id: string }).id);
+    expect(ids("session_v2", "id")).toEqual([OTHER]);
+    expect(ids("session_message", "session_id")).toEqual([OTHER]);
+    after.close();
+  });
+
+  it("gives the pass's Git the host's default XDG ignore and attributes files, and drops a copy the host no longer has", () => {
+    const root = temp();
+    const configDir = join(root, "acct");
+    const home = join(root, "home");
+    const hostConfig = join(root, "host-config");
+    const repo = join(root, "repo");
+    for (const dir of [home, join(hostConfig, "git"), repo])
+      mkdirSync(dir, { recursive: true });
+    writeFileSync(join(hostConfig, "git", "ignore"), "host-ignored.txt\n");
+    writeFileSync(join(hostConfig, "git", "attributes"), "*.bin binary\n");
+    writeFileSync(join(hostConfig, "unrelated.conf"), "secret=1\n");
+    expect(claimAccountDirectory(configDir)).toBe(true);
+    const host = { HOME: home, XDG_CONFIG_HOME: hostConfig };
+    const files = opencode.environment.hostFiles?.(host) ?? {};
+    expect(mirrorHostFiles(configDir, files)).toBeNull();
+    expect(existsSync(join(configDir, "config", "unrelated.conf"))).toBe(false);
+
+    const env: Record<string, string> = {
+      PATH: process.env.PATH ?? "",
+      HOME: home,
+      GIT_CONFIG_NOSYSTEM: "1",
+    };
+    withAccountDirectory(env, opencode, configDir, host);
+    expect(env.XDG_CONFIG_HOME).toBe(join(configDir, "config"));
+    const git = (...args: string[]) =>
+      Bun.spawnSync(["git", ...args], {
+        cwd: repo,
+        env,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+    expectSpawnExit(git("init", "-q", "."), 0);
+    expectSpawnExit(git("check-ignore", "-q", "host-ignored.txt"), 0);
+    const attr = git("check-attr", "binary", "--", "x.bin");
+    expectSpawnExit(attr, 0);
+    expect(attr.stdout.toString()).toContain("binary: set");
+
+    rmSync(join(hostConfig, "git", "ignore"));
+    expect(mirrorHostFiles(configDir, files)).toBeNull();
+    expect(existsSync(join(configDir, "config", "git", "ignore"))).toBe(false);
+    expectSpawnExit(git("check-ignore", "-q", "host-ignored.txt"), 1);
   });
 });

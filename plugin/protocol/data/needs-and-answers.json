@@ -350,6 +350,22 @@
     },
     {
       "kind": "field",
+      "name": "call.options[].next",
+      "type": "string",
+      "carried": "sometimes",
+      "written": null,
+      "step": null,
+      "value": null,
+      "unit": null,
+      "act": null,
+      "class": null,
+      "options": null,
+      "option": null,
+      "reversible": null,
+      "meaning": "For a decision a dispatched pickup pass framed, what the dispatcher does when a person chooses the option: `pass` starts another pass on the item, handed the option; `hold` holds the item, so no pass starts until a person releases the hold; `person` holds it the same way, for a person who takes the next step. An option that names none is `pass`; a reader that meets another value holds the item."
+    },
+    {
+      "kind": "field",
       "name": "call.options[].reversible",
       "type": "boolean",
       "carried": "sometimes",
@@ -794,7 +810,7 @@
       "options": null,
       "option": null,
       "reversible": null,
-      "meaning": "Merge the pull request: only a person merges."
+      "meaning": "Merge the pull request when it waits for a person."
     },
     {
       "kind": "act",
@@ -1287,10 +1303,10 @@
       "unit": null,
       "act": null,
       "class": "drive-recovery",
-      "options": "rearm, hold",
+      "options": "rearm, inspect, hold",
       "option": null,
       "reversible": null,
-      "meaning": "A drive that stopped and handed its pull request to a person."
+      "meaning": "A drive that stopped or a takeover that could not read its holder. An unanswered liveness read offers investigation and hold, with a recovery command for once the read succeeds. Other stops offer rearm and hold."
     },
     {
       "kind": "station-key",
@@ -1521,6 +1537,9 @@
                     "type": "string"
                   },
                   "obligation": {
+                    "type": "string"
+                  },
+                  "next": {
                     "type": "string"
                   },
                   "reversible": {

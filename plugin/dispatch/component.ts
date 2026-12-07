@@ -5,7 +5,9 @@
  * from `install.ts` and `receipts.ts`. Its own checks for `jig doctor` are
  * that its machine file reads, that Orca, the session runtime it works
  * through, resolves where its timer runs, that no tick of the last day
- * ran without a tracker credential (`lib/keyless-doctor.ts`), and that the
+ * ran without a tracker credential (`lib/keyless-doctor.ts`), that the
+ * host's report queue to the hub is not too old or too large
+ * (`hub/host/report-health.ts`), and that the
  * host's individual priorities file, when there is one, is one a tick uses
  * (`localPrioritiesCheck`).
  *
@@ -45,14 +47,17 @@ import {
 } from "./install.ts";
 import { dashboardJobSpec } from "./dashboard-install.ts";
 import { installLabels } from "./install-labels.ts";
+import { startPolicyChecks } from "./lib/start-policy-doctor.ts";
 import { keylessCheck } from "./lib/keyless-doctor.ts";
+import { wakeDoctorCheck } from "./lib/wake-tick.ts";
 import { currentMs } from "../shared/time.ts";
 import {
   type MachineConfig,
   machineConfigPath,
   readMachineConfig,
 } from "./lib/machine-config.ts";
-import { lastTick } from "./receipts.ts";
+import { lastTick, stateRoot } from "./receipts.ts";
+import { hubReportCheck } from "../hub/host/report-health.ts";
 import {
   localPrioritiesPath,
   readLocalPriorities,
@@ -141,35 +146,43 @@ export function localPrioritiesCheck(
   };
 }
 
-async function doctor({ job }: DoctorContext): Promise<DoctorCheck[]> {
+function machineFileCheck(path: string, installed: boolean): DoctorCheck {
   const id = "dispatch:machine-file";
-  const path = machineConfigPath(job?.env ?? process.env);
   const machine = readMachineConfig(path);
-  let file: DoctorCheck;
   if (!machine.ok)
-    file = {
+    return {
       id,
       status: "fail",
       detail: machine.failure.reason,
-      fix: `edit ${path}: CONFIGURATION.md's section on the machine's dispatch file lists its settings`,
+      fix: "correct the file named in the error using CONFIGURATION.md's machine dispatch settings",
     };
-  else {
-    file =
-      machine.value === null
-        ? {
-            id,
-            status: "skip",
-            detail: `no ${path}: the dispatcher is not set up on this machine`,
-          }
-        : { id, status: "pass", detail: `${path} reads` };
-    if (file.status === "skip" && job !== null)
-      file = {
-        id,
-        status: "fail",
-        detail: `no ${path}, but the dispatcher's timer is installed: every tick fails without it`,
-        fix: `write ${path} (CONFIGURATION.md's section on the machine's dispatch file), or remove the timer with jig uninstall dispatch --machine`,
-      };
-  }
+  if (machine.value === null)
+    return installed
+      ? {
+          id,
+          status: "fail",
+          detail: `no ${path}, but the dispatcher's timer is installed: every tick fails without it`,
+          fix: `write ${path} (CONFIGURATION.md's section on the machine's dispatch file), or remove the timer with jig uninstall dispatch --machine`,
+        }
+      : {
+          id,
+          status: "skip",
+          detail: `no ${path}: the dispatcher is not set up on this machine`,
+        };
+  const sources = Object.entries(machine.value.localSources ?? {}).map(
+    ([key, source]) => `${key} from ${source}`,
+  );
+  return {
+    id,
+    status: "pass",
+    detail: [`${path} reads`, ...sources].join("; "),
+  };
+}
+
+async function doctor({ job }: DoctorContext): Promise<DoctorCheck[]> {
+  const env = job?.env ?? process.env;
+  const path = machineConfigPath(env);
+  const file = machineFileCheck(path, job !== null);
   const local = localPrioritiesCheck(job?.env ?? process.env);
   if (file.status === "skip" && job === null)
     return [
@@ -181,8 +194,28 @@ async function doctor({ job }: DoctorContext): Promise<DoctorCheck[]> {
       },
       local,
     ];
-  // The ticks of the last day that had no tracker credential, with their callers.
-  return [file, orcaCheck(job), keylessCheck({ nowMs: currentMs() }), local];
+  const machine = readMachineConfig(path);
+  const policy = machine.ok ? await startPolicyChecks(machine.value, env) : [];
+  return [
+    file,
+    orcaCheck(job),
+    ...(await tickHealthChecks(path)),
+    local,
+    ...policy,
+  ];
+}
+
+async function tickHealthChecks(machinePath: string): Promise<DoctorCheck[]> {
+  const machine = readMachineConfig(machinePath);
+  return [
+    keylessCheck({ nowMs: currentMs() }),
+    await wakeDoctorCheck(),
+    hubReportCheck(
+      stateRoot(),
+      currentMs(),
+      machine.ok && machine.value?.hub !== undefined,
+    ),
+  ];
 }
 
 export const dispatchComponent: Component<DispatchArguments> = {

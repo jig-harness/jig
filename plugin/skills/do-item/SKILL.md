@@ -2092,6 +2092,9 @@ report. In such a pass:
   gets), then stop. Frame the decision as a `parked-decision/v1` record
   (the shape the prompt gives, with the
   [writing rules for text that asks a human to decide](../decide/references/human-call-elaboration.md#writing-rules-for-text-that-asks-a-human-to-decide)),
+  give each option the `next` the prompt describes (`pass`, `hold` or
+  `person`, so an answer that holds the item or leaves its next step to a
+  person holds it rather than starting another pass),
   write it to a file and record `failed --decision <file>` with the command
   the prompt names; when the command refuses the record, fix what it names
   and run it again, and when you cannot frame the decision record `failed`
@@ -2236,7 +2239,7 @@ report. In such a pass:
 |--------|---------|-------|--------|
 | `get_issue.ts` | Fetch an issue | Issue key | JSON with details and sub-issue analysis |
 | `list_comments.ts` | Fetch an issue's comments | Issue key | JSON array of `{ body, createdAt, author, authorAssociation }` |
-| `tracker.ts` | Tracker operations: `children`, `transition` (`--post-merge` for the post-merge rule), `comment`, `footprint` (read; write with `--input`), the configured `states` and `labels`, and the `post-merge` policy | Operation, issue key, and a canonical state, body from `--body-file`, or footprint payload from `--input` | Operation result |
+| `tracker.ts` | Tracker operations: `start` (queue existing items for the factory identity or a served person), `children`, `transition` (`--post-merge` for the post-merge rule), `comment`, `footprint` (read; write with `--input`), the configured `states` and `labels`, and the `post-merge` policy | `start` requires `--to <factory\|identity>`, accepts keys or `--stdin`, and supports `--no-wait`; other operations take an issue key and their documented arguments | Operation result; `start` prints per-item JSON results |
 | `write-footprint.ts` | Record an item's predicted footprint: the pickup's, the footprint scout's, or `file-issue`'s from a diff | Issue key, `--source <pickup\|scout\|filing>`, `--paths <file>` or `--diff`, optional `--base <ref>` and `--dry-run` | JSON summary of the written record (the payload with `--dry-run`); exit `3` when no path was named, nothing written |
 | `determine_type.ts` | Derive an issue's work type and its depth-table row | Issue JSON (path or `-`) | JSON `{ type, evidence, depth }` |
 | `determine_agent.ts` | Route an issue to an agent and its scouts, and list its guidance and review gates | Issue JSON (path or `-`) | JSON with agent, scouts, guidance and gates |

@@ -30,12 +30,18 @@ import {
   intakeHarness,
   type IntakeHarness,
 } from "../../core/__tests__/webhook-harness.ts";
+import { hostWorldReader } from "../../core/world-host-read.ts";
+import { worldReader } from "../../core/world-reader.ts";
+import { SWEEP_JOB } from "../../core/world-scheduling.ts";
+import { sweepHandler } from "../../core/world-sweep.ts";
+import { REDRIVE_JOB, redriveHandler } from "../../core/redrive.ts";
 import { runCommand } from "../container.ts";
 import {
   permissionProblems,
   webhookDoctorChecks,
   type WebhookDoctorProbes,
 } from "../doctor-webhooks.ts";
+import { readInstallationOwner } from "../../core/github-owners.ts";
 import { appJwt, githubAppOutbound } from "../github-app.ts";
 import { parseHubSettings } from "../settings.ts";
 import {
@@ -78,6 +84,25 @@ describe("the settings' webhook sources", () => {
     expect(githubAlone.ok && githubAlone.value.webhookSources.github).toEqual({
       app: null,
     });
+  });
+
+  test("GitHub owners are case-insensitive, and an empty list is explicit", () => {
+    const settings = (owners: string) =>
+      parse(
+        `webhooks:\n  github:\n    app: { id: 42, private_key: /k.pem }\n    owners: ${owners}\n`,
+      );
+    const owners = settings("[Team-One, team-one, managed_acme]");
+    const empty = settings("[]");
+    expect(owners.ok && owners.value.webhookSources.github?.owners).toEqual([
+      "team-one",
+      "managed_acme",
+    ]);
+    expect(empty.ok && empty.value.webhookSources.github?.owners).toEqual([]);
+    expect(settings("[team/repo]").ok).toBe(false);
+    expect(settings("null").ok).toBe(false);
+    expect(parse("webhooks:\n  github:\n    owners: [team-one]\n").ok).toBe(
+      false,
+    );
   });
 
   test("a malformed App, team list or unknown key is refused", () => {
@@ -258,9 +283,14 @@ describe("the GitHub App", () => {
     ).toBe(true);
   });
 
-  test("its transport signs in with the token, reads the next page from Link, and records each call", async () => {
+  test("its transport signs in, keeps every id in a recorded App log page, and lets redrive read it", async () => {
     const asked: { url: string; init: RequestInit }[] = [];
     const records: CallRecord[] = [];
+    // Recorded from GitHub with identifying values replaced and wire types preserved.
+    const page = readFileSync(
+      new URL("fixtures/github-app-deliveries.json", import.meta.url),
+      "utf8",
+    );
     const port = githubAppOutbound({
       app: { id: 42, privateKey: "/unused.pem" },
       identity,
@@ -271,7 +301,7 @@ describe("the GitHub App", () => {
       record: (call) => records.push(call),
       fetch: async (url, init) => {
         asked.push({ url, init });
-        return new Response(JSON.stringify([{ id: 1 }]), {
+        return new Response(page, {
           status: 200,
           headers: {
             link: '<https://api.github.com/app/hook/deliveries?per_page=100&cursor=abc>; rel="next"',
@@ -294,14 +324,21 @@ describe("the GitHub App", () => {
         path: "/app/hook/deliveries?per_page=100",
       },
     );
-    expect(answered).toEqual(
-      ok({
+    expect(answered).toMatchObject({
+      ok: true,
+      value: {
         status: 200,
-        body: [{ id: 1 }],
         notModified: false,
         next: "/app/hook/deliveries?per_page=100&cursor=abc",
-      }),
-    );
+      },
+    });
+    expect(answered.ok && answered.value.body).toEqual([
+      expect.objectContaining({ id: "3800000000000000090" }),
+      expect.objectContaining({ id: "3800000000000000089" }),
+      expect.objectContaining({ id: "3800000000000000088" }),
+      expect.objectContaining({ id: "3800000000000000087" }),
+      expect.objectContaining({ id: "3800000000000000086" }),
+    ]);
     expect(asked[0]?.url).toBe(
       "https://api.github.com/app/hook/deliveries?per_page=100",
     );
@@ -311,9 +348,150 @@ describe("the GitHub App", () => {
     >;
     const authorization = sentHeaders.Authorization;
     expect(authorization).toBe(`Bearer ${appJwt(42, privateKey, now)}`);
-    expect(records.map((record) => record.operation)).toEqual([
-      "GET /app/hook/deliveries",
+    expect(records).toEqual([
+      expect.objectContaining({
+        operation: "GET /app/hook/deliveries",
+        requests: 1,
+        cost: 1,
+        unit: "requests",
+      }),
     ]);
+    const harness = intakeHarness();
+    try {
+      const run = redriveHandler(
+        {
+          ...harness.ports,
+          outbound: {
+            call: async () =>
+              answered.ok ? ok({ ...answered.value, next: null }) : answered,
+          },
+        },
+        { configured: true },
+      );
+      const clock = harness.ports.clock;
+      expect(
+        await run(
+          {
+            unit: "test",
+            signal: new AbortController().signal,
+            deadlineAt: clock.now() + 10_000,
+          },
+          { job: REDRIVE_JOB, dueAt: clock.now() },
+        ),
+      ).toEqual(ok(undefined));
+      expect(harness.rows("redrive_marks")).toMatchObject([
+        { source: "github", reached_at: now },
+      ]);
+    } finally {
+      harness.close();
+    }
+  });
+
+  test("installation owner lookups share an App JWT request and reuse its answer", async () => {
+    const paths: string[] = [];
+    const port = githubAppOutbound({
+      app: { id: 42, privateKey: "/unused.pem" },
+      identity,
+      database: scratch,
+      key: privateKey,
+      now: () => now,
+      owners: ["owner"],
+      governor: budgetGovernorWith(memoryBudgetStore()),
+      record: () => undefined,
+      fetch: async (url, init) => {
+        paths.push(new URL(url).pathname);
+        expect(new Headers(init.headers).get("authorization")).toBe(
+          `Bearer ${appJwt(42, privateKey, now)}`,
+        );
+        return Response.json({ id: 17, account: { login: "Owner" } });
+      },
+    });
+    const context = {
+      unit: "test",
+      signal: AbortSignal.timeout(10_000),
+      deadlineAt: now + 10_000,
+    };
+    const read = () => readInstallationOwner(port, context, 17);
+    expect(await Promise.all([read(), read()])).toEqual([
+      ok("Owner"),
+      ok("Owner"),
+    ]);
+    expect(await read()).toEqual(ok("Owner"));
+    expect(paths).toEqual(["/app/installations/17"]);
+  });
+
+  test("sweep and host read-through never use an excluded installation token", async () => {
+    const seen: string[] = [];
+    const port = githubAppOutbound({
+      app: { id: 42, privateKey: "/unused.pem" },
+      identity,
+      database: scratch,
+      key: privateKey,
+      now: () => now,
+      owners: ["owner"],
+      governor: budgetGovernorWith(memoryBudgetStore()),
+      record: () => undefined,
+      fetch: async (url) => {
+        const path = new URL(url).pathname;
+        seen.push(path);
+        return Response.json({ id: 17, account: { login: "outside" } });
+      },
+    });
+    const harness = intakeHarness();
+    try {
+      const repository = "owner/project";
+      const ports = { ...harness.ports, outbound: port };
+      const reader = worldReader(ports, []);
+      const at = ports.clock.now();
+      const context = {
+        unit: "test",
+        signal: AbortSignal.timeout(10_000),
+        deadlineAt: at + 10_000,
+      };
+      const sweep = sweepHandler(ports, reader, {
+        github: true,
+        queues: [],
+        repositories: () => ok([repository]),
+      });
+      const swept = await sweep(context, { job: SWEEP_JOB, dueAt: at });
+      expect(swept.ok ? null : swept.failure.code).toBe("stale");
+      expect(
+        harness.events.some(
+          ({ name, code }) =>
+            name === "hub.world.target-unreadable" && code === "unauthorized",
+        ),
+      ).toBe(true);
+      const scope = { repositories: [repository], queues: [] };
+      const readThrough = hostWorldReader(ports, reader);
+      const answer = await readThrough(
+        context,
+        {
+          host: "test-host",
+          kind: "host",
+          request: {
+            ...scope,
+            name: "host",
+            user: "test",
+            machineId: "test",
+            version: "1.0.0",
+            releaseAt: 0,
+            publicKey: "test",
+          },
+          scope,
+          enrolledAt: at,
+          expiresAt: at + 60_000,
+          revokedAt: null,
+          nextExpiresAt: null,
+        },
+        { targets: [{ repository, kind: "repo" }], notOlderThan: at },
+      );
+      expect(
+        answer.ok && JSON.parse(answer.value.body as string).failures,
+      ).toEqual([{ index: 0, code: "unauthorized" }]);
+      expect(seen).toEqual(["/repos/owner/project/installation"]);
+    } finally {
+      harness.close();
+    }
   });
 
   test("repository reads sign as the installation and keep a revalidated page's cursor", async () => {
@@ -566,16 +744,18 @@ describe("jig doctor hub's webhook checks", () => {
     github: async (_app, path) =>
       path === "/app"
         ? ok({
-            permissions: {
-              metadata: "read",
-              pull_requests: "read",
-              issues: "read",
-              checks: "read",
-              statuses: "read",
-              actions: "read",
+            body: {
+              permissions: {
+                metadata: "read",
+                pull_requests: "read",
+                issues: "read",
+                checks: "read",
+                statuses: "read",
+                actions: "read",
+              },
             },
           })
-        : ok([]),
+        : ok({ body: [] }),
     deliver: async () =>
       ok({ status: 200, body: '{"acknowledged":true,"outcome":"ping"}' }),
     now: () => 1_800_000_000_000,
@@ -614,6 +794,7 @@ describe("jig doctor hub's webhook checks", () => {
       ["hub:webhook-secret:github", "pass"],
       ["hub:webhook-secret:linear", "pass"],
       ["hub:github-app", "pass"],
+      ["hub:github-installations", "pass"],
       ["hub:github-subscription", "pass"],
       ["hub:delivery-probe", "pass"],
       ["hub:linear-subscription", "warn"],
@@ -632,8 +813,8 @@ describe("jig doctor hub's webhook checks", () => {
       probes({
         github: async (_app, path) =>
           path === "/app"
-            ? ok({ permissions: {} })
-            : ok({ message: "not a list" }),
+            ? ok({ body: { permissions: {} } })
+            : ok({ body: { message: "not a list" } }),
       }),
     );
     expect(
@@ -643,6 +824,74 @@ describe("jig doctor hub's webhook checks", () => {
       detail: expect.stringContaining("cannot read the App's delivery log"),
     });
   });
+
+  test.each([
+    {
+      owners: ["first"],
+      status: "fail",
+      second: "outside webhooks.github.owners",
+    },
+    {
+      owners: ["first", "second"],
+      status: "pass",
+      second: "selected repositories",
+    },
+    { owners: undefined, status: "pass", second: "selected repositories" },
+  ])(
+    "lists every installation across pages and reports $status for owners $owners",
+    async ({ owners, status, second }) => {
+      const directory = fresh();
+      const settings = settingsFor(directory, join(directory, "..", "data"));
+      const paths: string[] = [];
+      const inventory = [
+        { id: 1, account: { login: "First" }, repository_selection: "all" },
+        {
+          id: 2,
+          account: { login: "Second" },
+          repository_selection: "selected",
+        },
+      ];
+      const checks = await webhookDoctorChecks(
+        {
+          ...settings,
+          webhookSources: {
+            ...settings.webhookSources,
+            github: {
+              app: settings.webhookSources.github?.app ?? null,
+              ...(owners === undefined ? {} : { owners }),
+            },
+          },
+        },
+        identity,
+        probes({
+          github: async (_app, path) => {
+            if (!path.startsWith("/app/installations?"))
+              return ok({ body: [] });
+            paths.push(path);
+            const next = "/app/installations?per_page=100&page=2";
+            return path === next
+              ? ok({ body: [inventory[1]] })
+              : ok({ body: [inventory[0]], next });
+          },
+        }),
+      );
+      expect(paths).toEqual([
+        "/app/installations?per_page=100",
+        "/app/installations?per_page=100&page=2",
+      ]);
+      const inventoryCheck = checks.find(
+        (check) => check.id === "hub:github-installations",
+      );
+      expect(inventoryCheck?.status).toBe(status);
+      expect(inventoryCheck?.detail).toContain(
+        "First (installation 1, all repositories)",
+      );
+      expect(inventoryCheck?.detail).toContain(
+        "Second (installation 2, selected repositories)",
+      );
+      expect(inventoryCheck?.detail).toContain(second);
+    },
+  );
 
   test("a missing secret, Contents and a failing subscription each fail; with no secret the probe is skipped", async () => {
     const directory = fresh();
@@ -664,12 +913,16 @@ describe("jig doctor hub's webhook checks", () => {
       probes({
         github: async (_app, path) =>
           path === "/app"
-            ? ok({ permissions: { contents: "read" } })
-            : ok([
-                { status: "OK", delivered_at: at },
-                { status: "Invalid HTTP Response: 401", delivered_at: at },
-                { status: "Invalid HTTP Response: 401", delivered_at: at },
-              ]),
+            ? ok({ body: { permissions: { contents: "read" } } })
+            : path.startsWith("/app/hook/")
+              ? ok({
+                  body: [
+                    { status: "OK", delivered_at: at },
+                    { status: "Invalid HTTP Response: 401", delivered_at: at },
+                    { status: "Invalid HTTP Response: 401", delivered_at: at },
+                  ],
+                })
+              : ok({ body: [] }),
         deliver: async () =>
           ok({ status: 401, body: '{"error":{"code":"bad-signature"}}' }),
       }),

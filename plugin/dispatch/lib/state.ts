@@ -7,6 +7,7 @@
  * | --- | --- | --- |
  * | `launches` | session the dispatcher started | the record's id; its wrapper `claim`, `exit` and `result` each fill an empty column; a headless claim's pending supervisor and child identities are each acknowledged once by their owner; a pass that recorded `waits` has `result` `failed`, the time it waits until in `result_until` and what it waits for (a rate limit, or a follow-up's arm still pending) in `result_wait`; a pass that recorded `failed --decision` has the decision in `result_decision`, and reads as `parked` (`launch-result.ts`); a pickup's `refusal` is written with its `result`; `report`, the run's closing report, is replaced by each later one that passes the check; a drive's driver appends each round's pass session id to `sessions` |
  * | `account_startup` | vendor account configuration | its current sign-in or repeated startup failure and consecutive quick deaths |
+ * | `account_rotation_cursors` | repository and launching stage | the equal-weight rotation's last admitted account and launch, saved before launch-history pruning removes that launch |
  * | `thread_samples` | drive and ledger round | the count recorded the first tick that sees the round |
  * | `waiting_episodes` | interactive session and wall | a later wall is a new episode, the same one is read again |
  * | `notices` | repository and notification cause | once per cause, until the cause goes; its first send, and its last, which a repeat is timed from |
@@ -44,7 +45,7 @@
  *
  * The database is opened through the shared `shared/records/db.ts`, in WAL
  * mode, so `jig dispatch dashboard` and `jig dispatch log` read while a tick
- * writes. Ticks act one at a time, under the act lock; a tick's observe
+ * writes. Ticks decide one at a time, under the act lock; a tick's observe
  * phase writes only rows of the repositories it holds the observe lock of,
  * and the wrapper's claim and exit and a session's result are single
  * statements, all of which SQLite's own write lock orders, each waiting for
@@ -72,12 +73,15 @@
  * open is refused as before, the wrapper says so with the stage's own exit
  * code, and the tick finds the launch's wrapper gone without an exit.
  */
+import { CREDENTIAL_STATE_SQL } from "./credential-schema.ts";
 import { PICKUP_SUCCESSOR_SCHEMA } from "./pickup-successor-schema.ts";
 import { type Database, SQLiteError } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   closeDatabase,
+  type DatabaseSpec,
+  type EquivalentMigrationHistory,
   type KnownColumns,
   type Migration,
   type OpenCode,
@@ -107,6 +111,43 @@ export const RELEASES_ALREADY_TAKEN = `UPDATE release_needs
       WHERE answer.repo = release_needs.repo AND answer.target = release_needs.item
         AND answer.key = 'release' AND answer.outcome = 'held'
     );`;
+
+/** Equal-weight turns outlive the launch rows their cursors were read from (`account-cursor.ts`). */
+const ACCOUNT_ROTATION_CURSORS_MIGRATION: Migration = {
+  additive: true,
+  sql: `CREATE TABLE account_rotation_cursors (
+      repo TEXT NOT NULL,
+      stage TEXT NOT NULL,
+      account TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      record_id TEXT NOT NULL,
+      PRIMARY KEY (repo, stage)
+    );`,
+};
+
+/**
+ * Retention (`state-retention.ts`): a steward run keeps the SHA-256 and length
+ * of its whole digest, and when `jig gc` cut the digest to what later reads
+ * check; a pickup read keeps when it was last read or written, so `jig gc`
+ * removes those nothing reads any more. Rows from before this step count as
+ * used when it ran.
+ */
+const STATE_RETENTION_COLUMNS_MIGRATION: Migration = {
+  additive: true,
+  sql: `
+    ALTER TABLE steward_runs ADD COLUMN digest_sha256 TEXT;
+    ALTER TABLE steward_runs ADD COLUMN digest_bytes INTEGER;
+    ALTER TABLE steward_runs ADD COLUMN trimmed_at_ms INTEGER;
+    ALTER TABLE pickup_reads ADD COLUMN used_at_ms INTEGER;
+    UPDATE pickup_reads SET used_at_ms = CAST(strftime('%s', 'now') AS INTEGER) * 1000;
+  `,
+};
+
+/** Retention scans pickup reads by their last use time. */
+const STATE_RETENTION_INDEX_MIGRATION: Migration = {
+  additive: true,
+  sql: "CREATE INDEX pickup_reads_used_at_ms ON pickup_reads (used_at_ms);",
+};
 
 /**
  * Each entry moves the schema from its index to the next version; a new
@@ -707,6 +748,27 @@ export const MIGRATIONS: readonly Migration[] = [
     additive: true,
     sql: PROGRESS_REVIEW_TABLES_SQL,
   },
+  { additive: true, sql: CREDENTIAL_STATE_SQL },
+  ACCOUNT_ROTATION_CURSORS_MIGRATION,
+  STATE_RETENTION_COLUMNS_MIGRATION,
+  STATE_RETENTION_INDEX_MIGRATION,
+];
+
+/**
+ * Released migration-order variants whose completed schema equals the
+ * canonical history: v0.379.0 through v0.380.0 applied the two retention steps
+ * ahead of `account_rotation_cursors`. All three are additive and commute,
+ * yielding the identical version 64 schema.
+ */
+export const EQUIVALENT_HISTORIES: readonly EquivalentMigrationHistory[] = [
+  {
+    fromVersion: 62,
+    migrations: [
+      STATE_RETENTION_COLUMNS_MIGRATION,
+      STATE_RETENTION_INDEX_MIGRATION,
+      ACCOUNT_ROTATION_CURSORS_MIGRATION,
+    ],
+  },
 ];
 
 /** The schema version this plugin writes. */
@@ -845,6 +907,15 @@ export function statePath(root = stateRoot()): string {
   return join(root, STATE_FILE);
 }
 
+/** The database spec under `root`, including declared released migration-order variants. */
+function stateSpec(root = stateRoot()): DatabaseSpec {
+  return {
+    path: statePath(root),
+    migrations: MIGRATIONS,
+    equivalentHistories: EQUIVALENT_HISTORIES,
+  };
+}
+
 /**
  * The state database under `root`, opened once per process: created and
  * migrated to this plugin's schema when it is new or older, refused with
@@ -859,7 +930,7 @@ export function statePath(root = stateRoot()): string {
  */
 export function stateDb(root = stateRoot()): Database {
   const path = statePath(root);
-  const spec = { path, migrations: MIGRATIONS };
+  const spec = stateSpec(root);
   const opened = afterStage
     ? openKnownColumns(spec, AFTER_STAGE_COLUMNS)
     : reader
@@ -897,7 +968,7 @@ export function existingStateDb(root = stateRoot()): Database | null {
 export function readOnlyStateDb(
   root = stateRoot(),
 ): Outcome<ReadOnlyDatabase | null, OpenCode> {
-  return openReadOnly({ path: statePath(root), migrations: MIGRATIONS });
+  return openReadOnly(stateSpec(root));
 }
 
 /** Run `fn` in one write transaction: everything it writes lands, or none of it does. */

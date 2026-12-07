@@ -23,7 +23,18 @@ export function sourceVersion(value: unknown): number | null {
   return Number.isSafeInteger(version) && version >= 0 ? version : null;
 }
 
-export function pullWrite(target: string, value: unknown): TargetWrite | null {
+/**
+ * A pull request's own facts at its `updated_at`. Its mergeability is kept
+ * as GitHub computed it, with the head it was computed for
+ * (`mergeableHead`); `authoritative`, a read of the pull request itself,
+ * also keeps a null one, which says GitHub is computing it, where a
+ * delivery's null says only that its payload did not carry it.
+ */
+export function pullWrite(
+  target: string,
+  value: unknown,
+  authoritative = false,
+): TargetWrite | null {
   const pull = record(value);
   const version = sourceVersion(pull?.updated_at);
   if (pull === null || version === null) return null;
@@ -40,9 +51,17 @@ export function pullWrite(target: string, value: unknown): TargetWrite | null {
   put("state", pull.state);
   put("head", record(pull.head)?.sha);
   put("draft", pull.draft);
-  // A null mergeability means that GitHub has not calculated it.
-  if (typeof pull.mergeable === "boolean") put("mergeable", pull.mergeable);
+  if (
+    typeof pull.mergeable === "boolean" ||
+    (authoritative && pull.mergeable === null)
+  ) {
+    put("mergeable", pull.mergeable);
+    // The head it was computed for: a push the copy takes later leaves it behind.
+    put("mergeableHead", record(pull.head)?.sha);
+  }
   put("merged", pull.merged);
+  put("url", pull.html_url);
+  put("updatedAt", pull.updated_at);
   // What the dispatcher's pickup arms, adoption, work links and follow-ups
   // read of a pull request beside its state.
   put("created", pull.created_at);
@@ -130,6 +149,7 @@ export function checkFact(
     fallback,
   );
   if (check === null || id === null || version === null) return null;
+  const suite = record(check.check_suite)?.id;
   return {
     fact: `check:${id}`,
     value: {
@@ -138,6 +158,10 @@ export function checkFact(
       conclusion:
         typeof check.conclusion === "string" ? check.conclusion : null,
       head: typeof check.head_sha === "string" ? check.head_sha : null,
+      // The run's link and its suite: which run of a name is the latest, and
+      // the link a reader tells one run from another by.
+      url: typeof check.details_url === "string" ? check.details_url : null,
+      suite: itemKey(suite),
     },
     version,
   };
@@ -193,6 +217,7 @@ export function statusFact(value: unknown, head?: string): FactWrite | null {
     value: {
       state: status.state,
       head: head ?? (typeof status.sha === "string" ? status.sha : null),
+      url: typeof status.target_url === "string" ? status.target_url : null,
     },
     version,
   };
@@ -338,6 +363,7 @@ export function commentFact(
         typeof comment.created_at === "string" ? comment.created_at : null,
       updatedAt:
         typeof comment.updated_at === "string" ? comment.updated_at : null,
+      url: typeof comment.html_url === "string" ? comment.html_url : null,
     },
     version,
   };

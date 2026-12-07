@@ -10,7 +10,16 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { bootId } from "../../shared/liveness.ts";
-import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
+import {
+  currentIso,
+  currentMs,
+  isoFromMs,
+  parseMs,
+} from "../../shared/time.ts";
+import { claimBody } from "../../shared/records/forge-claims.ts";
+import { localWriter } from "../../shared/records/writer.ts";
+import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
+import { REARM_REQUEST } from "../lib/rearm-binding.ts";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeDriverRecord } from "../../skills/drive-pr/scripts/lib/ledger-stop.ts";
@@ -71,8 +80,19 @@ function silent(clone: string): Ledger {
   return ledger;
 }
 
-/** PR #7, its drive silent in `clone`, whose run this host's drive database records with `pid`. */
-function fixture(clone: string, pid: number): World {
+/** PR #7's ledger: running, its heartbeat a minute old, inside the lease window, its driver in clone `clone`. */
+function fresh(clone: string): Ledger {
+  const ledger = silent(clone);
+  ledger.driver.heartbeat = isoFromMs(currentMs() - 60_000);
+  return ledger;
+}
+
+/** PR #7, its drive silent in `clone` (or as `ledger` says), whose run this host's drive database records with `pid`. */
+function fixture(
+  clone: string,
+  pid: number,
+  ledger: (clone: string) => Ledger = silent,
+): World {
   const w = world();
   current = w;
   w.setConfig(
@@ -80,7 +100,7 @@ function fixture(clone: string, pid: number): World {
   );
   withOrigin(w);
   w.setPrs("open", [openPr(7, "feature/7")]);
-  w.setComments(7, [ledgerComment(701, silent(clone))]);
+  w.setComments(7, [ledgerComment(701, ledger(clone))]);
   const ws = join(w.root, "ws-7");
   mkdirSync(ws, { recursive: true });
   w.setWorkspaces([{ branch: "feature/7", linkedPR: 7, path: ws }]);
@@ -283,6 +303,95 @@ describe("jig dispatch --apply and a silent driver no launch started", () => {
     expect(launches(again)).toEqual([]);
     expect(notified(again)).toEqual([["PR #7", "needs-person", "suppressed"]]);
     expect(driveRuns(w)).toEqual([]);
+  }, 90_000);
+});
+
+describe("jig dispatch and a running ledger inside the lease window whose driver this host shows gone", () => {
+  const plan = async (w: World) => {
+    const r = await w.dispatch(["--json"]);
+    expectSpawnExit(r, 0);
+    return (JSON.parse(r.stdout) as TickReceipt).repos[0];
+  };
+
+  it("keeps it driven until the lease expires, even when this host shows its driver ended", async () => {
+    const w = fixture(`${CLONE}@${hostLabel()}`, await deadPid(), fresh);
+    const report = await plan(w);
+    expect(report?.actions).toEqual([]);
+  }, 90_000);
+
+  /** PR #7's fresh running ledger in `clone`, with a person's rearm request bound to it and its label on. */
+  function requested(w: World, clone: string): void {
+    w.setConfig(
+      `dispatch:\n  labels: {enabled: true}\nissue_tracker:\n  adapter: github\n  github:\n    repository: ${SLUG}\n`,
+    );
+    w.setPrs("open", [
+      { ...openPr(7, "feature/7"), labels: [{ name: "jig:rearm" }] },
+    ]);
+    const ledger = fresh(clone);
+    w.setComments(7, [
+      ledgerComment(701, ledger),
+      forgeComment(
+        702,
+        claimBody(REARM_REQUEST, {
+          key: "rearm",
+          generation: ledger.generation,
+          writer: localWriter("forge", "maintainer"),
+          at: currentIso(),
+          payload: { label: "jig:rearm", stopComment: 701 },
+          text: "",
+        }),
+        "maintainer",
+        "MEMBER",
+      ),
+    ]);
+  }
+
+  it("binds a person's rearm request to it and plans the re-arm", async () => {
+    const clone = `${CLONE}@${hostLabel()}`;
+    const w = fixture(clone, await deadPid(), fresh);
+    requested(w, clone);
+    const [rearm] = (await plan(w))?.actions ?? [];
+    expect(rearm).toMatchObject({ stage: "rearm", target: "PR #7" });
+    expect(rearm?.takeoverGone).toBeUndefined();
+    expect(rearm?.evidence).toMatchObject({ rearm: true });
+  }, 90_000);
+
+  it("keeps a rearm request bound to it waiting, its label on, while this host cannot show its driver gone", async () => {
+    const clone = `${CLONE}@${hostLabel()}`;
+    const w = fixture(clone, await deadPid(), fresh);
+    // Not released, and no observation or lock shows the run ended: unknown.
+    writeDriverRecord(join(w.env.DRIVE_PR_STATE_DIR as string, CLONE), "7", {
+      worktree: join(w.root, "hand-armed"),
+      started: STARTED,
+      pid: await deadPid(),
+      host: hostname(),
+    });
+    requested(w, clone);
+    const receipt = await tick(w);
+    expect(launches(receipt)).toEqual([]);
+    const drive = receipt.repos[0];
+    expect(JSON.stringify(drive?.records ?? [])).not.toContain(
+      "removed jig:rearm",
+    );
+    expect(drive?.labels?.commands).toContainEqual(
+      expect.objectContaining({
+        command: "rearm",
+        note: expect.stringContaining("left no complete observation"),
+      }),
+    );
+  }, 90_000);
+
+  it("keeps it driven, and plans nothing, while its driver's pid still runs", async () => {
+    sleeper = Bun.spawn(
+      [process.execPath, "-e", "setInterval(() => {}, 1000)"],
+      { stdout: "ignore", stderr: "ignore" },
+    );
+    const w = fixture(`${CLONE}@${hostLabel()}`, sleeper.pid, fresh);
+    const report = await plan(w);
+    expect(report?.actions).toEqual([]);
+    expect(report?.quiet).toContainEqual(
+      expect.objectContaining({ target: "PR #7", class: "driven" }),
+    );
   }, 90_000);
 });
 

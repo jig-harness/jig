@@ -73,6 +73,7 @@ import {
 } from "../../drive-pr/scripts/lib/state/churn.ts";
 import { DEFAULT_HOTSPOT_MIN_MERGES } from "../../resolve-conflicts/scripts/lib/classify.ts";
 import { SKILL_NAME_PATTERN } from "../../../shared/ci-status.ts";
+import { DEFAULT_START_POLICY } from "../../../shared/priorities/start-policy.ts";
 import { DEFAULT_REMOTE } from "../../../shared/consumer.ts";
 import {
   BOARD_CONFIG_KEYS,
@@ -97,7 +98,8 @@ import {
   CANONICAL_STATES,
   knownAdapters,
 } from "../../do-item/scripts/lib/tracker/index.ts";
-import { checkConfig, loadSchema, parseSchema } from "../scripts/lib/schema.ts";
+import { checkConfig, loadSchema } from "../scripts/lib/schema.ts";
+import { skillValidation } from "../scripts/lib/section-validation.ts";
 import {
   DEFAULT_OUTPUT_LINES,
   DEFAULT_RETENTION_DAYS,
@@ -163,10 +165,13 @@ import {
   LOAD_DEFAULTS,
   loadSettings,
 } from "../../../dispatch/lib/load-config.ts";
-import { notifyChannels } from "../../../dispatch/lib/notify-config.ts";
-import { WEBHOOK_FORMATS } from "../../../chat/webhook.ts";
 const schema = loadSchema();
 const field = (path: string) => schema.fields.find((f) => f.path === path);
+const priorityDefaults = {
+  "priorities.start_policy.unallocated": DEFAULT_START_POLICY.unallocated,
+  "priorities.start_policy.hold_bug_other": DEFAULT_START_POLICY.holdOtherBugs,
+  "priorities.start_policy.objective_bugs": DEFAULT_START_POLICY.objectiveBugs,
+};
 const under = (prefix: string) =>
   schema.fields
     .filter((f) => f.path.startsWith(`${prefix}.`))
@@ -239,31 +244,6 @@ test("documents the dispatch machine file's validation share in the audit schema
   expect(loadSettings({ validation: 0 }).ok).toBe(false);
 });
 
-test("documents the dispatch machine file's notification channels in the audit schema", () => {
-  const channels = schema.machineFields?.find(
-    ({ path }) => path === "notify.channels",
-  );
-  expect(channels).toMatchObject({
-    type: "list",
-    items: {
-      fields: {
-        name: "string",
-        kind: { type: "enum", values: ["webhook"] },
-        url_env: "string",
-        format: { type: "enum", values: [...WEBHOOK_FORMATS] },
-      },
-      optional: ["format"],
-    },
-    read_by: ["dispatch"],
-  });
-  for (const format of WEBHOOK_FORMATS)
-    expect(
-      notifyChannels({
-        channels: [{ name: "phone", kind: "webhook", url_env: "HOOK", format }],
-      }).ok,
-    ).toBe(true);
-});
-
 describe("CONFIGURATION.md", () => {
   const documented = documentedFields();
 
@@ -313,17 +293,14 @@ describe("CONFIGURATION.md", () => {
     expect(findings.filter((f) => !f.id.startsWith("deprecated:"))).toEqual([]);
     expect(() => parsePrPolicy(example)).not.toThrow();
     expect(() => parseTrackerConfig(example)).not.toThrow();
+    expect(dispatchSection(example).ok).toBe(true);
     expect(() => readStatusPolling(example)).not.toThrow();
     expect(() => parseWorkTypes(example)).not.toThrow();
     expect(() => parseRouting(example, parseWorkTypes(example))).not.toThrow();
     expect(() => parseReflection(example.reflection, repoRoot)).not.toThrow();
     expect(parseChangelogSection(example.changelog)).not.toBeNull();
-    expect(() =>
-      parseSpecsConfig(
-        example.specs,
-        ADAPTERS.map((a) => a.name),
-      ),
-    ).not.toThrow();
+    const adapters = ADAPTERS.map(({ name }) => name);
+    expect(() => parseSpecsConfig(example.specs, adapters)).not.toThrow();
     const set = (path: string) =>
       path
         .split(".")
@@ -362,6 +339,36 @@ test("its complete example's followup section passes the skill", () => {
   expect(parseFollowupSettings(completeExample()).ok).toBe(true);
 });
 
+describe("followup.release_item_labels", () => {
+  test.each([
+    ["omitted", {}, true],
+    ["null", { release_item_labels: null }, true],
+    ["empty list", { release_item_labels: [] }, true],
+    [
+      "label names",
+      { release_item_labels: ["area:release", "release owed"] },
+      true,
+    ],
+    ["repeated name", { release_item_labels: ["release", "release"] }, true],
+    ["scalar", { release_item_labels: "release" }, false],
+    ["mapping", { release_item_labels: { name: "release" } }, false],
+    ["empty name", { release_item_labels: [""] }, false],
+    ["whitespace-only name", { release_item_labels: [" \t\n"] }, false],
+    ["non-string item", { release_item_labels: ["release", 1] }, false],
+  ] as const)(
+    "checks %s against the runtime parser",
+    (_case, followup, accepted) => {
+      const config = { followup };
+      expect(parseFollowupSettings(config).ok).toBe(accepted);
+      expect(
+        checkConfig(config, schema).map(({ id, severity }) => [id, severity]),
+      ).toEqual(
+        accepted ? [] : [["type:followup.release_item_labels", "error"]],
+      );
+    },
+  );
+});
+
 test("its complete example's file_issue section passes the skill", () => {
   expect(sweepSettings(completeExample()).move).toBe(false);
 });
@@ -379,6 +386,32 @@ describe("the reading skills", () => {
     expect(field("do_item.post_merge_state")?.values).toEqual([
       ...POST_MERGE_STATES,
     ]);
+    expect(field("ci.repair_skill")?.pattern).toBe(SKILL_NAME_PATTERN.source);
+    expect(field("drive.pass_args")?.items).toEqual({
+      type: "string",
+      pattern: PASS_ARG_PATTERN.source,
+    });
+    expect(field("pull_requests.issue_link")?.values).toEqual([...ISSUE_LINKS]);
+    expect(field("pull_requests.title_format")?.values).toEqual([
+      ...TITLE_FORMATS,
+    ]);
+    expect(field("issue_tracker.states")?.keys).toEqual([...CANONICAL_STATES]);
+    expect(field("issue_tracker.adapter")?.values).toEqual(knownAdapters());
+    expect(field("reflection.store")?.values).toEqual([...STORE_KINDS]);
+    expect(field("reflection.mode")?.values).toEqual([...MODES]);
+    expect(field("changelog.format")?.values).toEqual([...FORMAT_IDS]);
+    expect(field("followup.off")?.items).toEqual({
+      type: "enum",
+      values: [...ARM_IDS],
+    });
+    expect(field("followup.authority")?.keys).toEqual([...ACT_IDS]);
+    expect(field("followup.authority")?.values_type).toEqual({
+      type: "enum",
+      values: [...LEVELS],
+    });
+  });
+
+  test("accept the same model names as the drive", () => {
     const passModelPattern = field("drive.pass_model")?.pattern;
     expect(passModelPattern).toBeDefined();
     const schemaPassModel = new RegExp(passModelPattern as string);
@@ -438,29 +471,6 @@ describe("the reading skills", () => {
     // A supplementary-plane letter is an ordinary model character too.
     expect(schemaPassModel.test("\u{10400}-model")).toBe(true);
     expect(PASS_MODEL_PATTERN.test("\u{10400}-model")).toBe(true);
-    expect(field("ci.repair_skill")?.pattern).toBe(SKILL_NAME_PATTERN.source);
-    expect(field("drive.pass_args")?.items).toEqual({
-      type: "string",
-      pattern: PASS_ARG_PATTERN.source,
-    });
-    expect(field("pull_requests.issue_link")?.values).toEqual([...ISSUE_LINKS]);
-    expect(field("pull_requests.title_format")?.values).toEqual([
-      ...TITLE_FORMATS,
-    ]);
-    expect(field("issue_tracker.states")?.keys).toEqual([...CANONICAL_STATES]);
-    expect(field("issue_tracker.adapter")?.values).toEqual(knownAdapters());
-    expect(field("reflection.store")?.values).toEqual([...STORE_KINDS]);
-    expect(field("reflection.mode")?.values).toEqual([...MODES]);
-    expect(field("changelog.format")?.values).toEqual([...FORMAT_IDS]);
-    expect(field("followup.off")?.items).toEqual({
-      type: "enum",
-      values: [...ARM_IDS],
-    });
-    expect(field("followup.authority")?.keys).toEqual([...ACT_IDS]);
-    expect(field("followup.authority")?.values_type).toEqual({
-      type: "enum",
-      values: [...LEVELS],
-    });
   });
 
   test("type a repository arm's keys as the follow-up reads them", () => {
@@ -554,17 +564,45 @@ describe("the reading skills", () => {
     }
   });
 
+  test("configuration fit rejects a ready pool type outside the taxonomy", () => {
+    const example = completeExample();
+    (example.issue_tracker as Record<string, unknown>).taxonomy =
+      "label-taxonomy.yaml";
+    example.dispatch = {
+      ...(example.dispatch as Record<string, unknown>),
+      pool: { states: ["backlog"], types: ["not-a-configured-type"] },
+    };
+    const findings = skillValidation(
+      example,
+      join(repoRoot, ".config/jig.yaml"),
+      repoRoot,
+    );
+    expect(
+      findings.some((finding) =>
+        finding.message.includes(
+          "dispatch.pool.types: 'not-a-configured-type'",
+        ),
+      ),
+    ).toBe(true);
+  });
+
   test("use the defaults the schema lists", () => {
-    const policy = parsePrPolicy({});
-    const statusPolling = readStatusPolling({});
+    const policy = parsePrPolicy({}),
+      statusPolling = readStatusPolling({});
     const dispatch = dispatchSection({});
     if (!dispatch.ok) throw new Error(dispatch.failure.reason);
+    const withPool = dispatchSection({
+      do_item: { claim_marker: true },
+      dispatch: { identity: "factory", pool: { states: ["backlog"] } },
+    });
+    if (!withPool.ok) throw new Error(withPool.failure.reason);
     const defaults = Object.fromEntries(
       schema.fields
         .filter((f) => f.default !== undefined)
         .map((f) => [f.path, f.default]),
     );
     expect(defaults).toEqual({
+      ...priorityDefaults,
       "pull_requests.stacking": policy.stacking,
       "pull_requests.mark_ready": policy.markReady,
       "pull_requests.branch_name": policy.branchName,
@@ -635,6 +673,8 @@ describe("the reading skills", () => {
       "dispatch.overlap.area_rate": dispatch.value.overlap?.areaRate,
       "dispatch.overlap.unknown_cost": dispatch.value.overlap?.unknownCost,
       "dispatch.overlap.expedite": dispatch.value.overlap?.expedite,
+      "dispatch.pool.allow_implicit_todo":
+        withPool.value.pool?.allowImplicitTodo ?? false,
       "dispatch.reviewer_failures_before_escalation":
         dispatch.value.reviewerFailures?.threshold,
     });
@@ -852,7 +892,10 @@ describe("the reading skills", () => {
   });
 
   test("read the fields the schema lists in their strict maps", () => {
-    expect(under("pull_requests").sort()).toEqual([...KNOWN_KEYS].sort());
+    const pullRequestKeys = new Set(
+      under("pull_requests").map((key) => key.split(".")[0]),
+    );
+    expect([...pullRequestKeys].sort()).toEqual([...KNOWN_KEYS].sort());
     expect(under("issue_tracker.labels").sort()).toEqual(
       [...LABEL_KEYS].sort(),
     );
@@ -907,126 +950,6 @@ test("Jig's own configuration fits", () => {
     ),
   ).toEqual([]);
   expect(run.code).toBe(0);
-});
-
-describe("the schema's own format", () => {
-  const withField = (entry: Record<string, unknown>) => ({
-    version: 1,
-    strict: [],
-    refused: {},
-    fields: { "a.b": { read_by: ["x"], ...entry } },
-  });
-  test("a list nested in a list or map has its entries typed", () => {
-    const errors = checkConfig(
-      {
-        do_item: { gates: [{ labels: [1], paths: ["a"], skill: "s" }] },
-        resolve_conflicts: { generated: [{ paths: [42], command: "x" }] },
-      },
-      schema,
-    ).filter((f) => f.severity === "error");
-    expect(errors.map((f) => f.id)).toEqual([
-      "type:do_item.gates",
-      "type:resolve_conflicts.generated",
-    ]);
-    expect(
-      checkConfig({ do_item: { scouts: { a: ["x", {}] } } }, schema).map(
-        (f) => f.id,
-      ),
-    ).toEqual(["type:do_item.scouts"]);
-  });
-  test("nullable, distinct and nonempty are true or false", () => {
-    for (const key of ["nullable", "distinct", "nonempty"])
-      expect(() =>
-        parseSchema(
-          withField({ type: "list", items: "string", [key]: "false" }),
-        ),
-      ).toThrow(`${key} must be true or false`);
-    expect(() =>
-      parseSchema(withField({ type: "list", items: { type: "list" } })),
-    ).toThrow("a list needs items");
-  });
-  test("a pattern constrains only a text type, at any depth", () => {
-    for (const type of ["integer", "boolean", "enum", "list", "map", "any"])
-      expect(() =>
-        parseSchema(
-          withField({ type, values: ["a"], items: "string", pattern: "^1$" }),
-        ),
-      ).toThrow("pattern applies only to string, command and path");
-    for (const type of ["integer", "boolean", "list", "map", "any"])
-      expect(() =>
-        parseSchema(
-          withField({
-            type: "list",
-            items: { type, items: "string", pattern: "^1$" },
-          }),
-        ),
-      ).toThrow("a list needs items");
-    const nested = parseSchema(
-      withField({ type: "list", items: { type: "path", pattern: "^1$" } }),
-    );
-    expect(checkConfig({ a: { b: ["1"] } }, nested)).toEqual([]);
-    expect(checkConfig({ a: { b: ["2"] } }, nested).map((f) => f.id)).toEqual([
-      "type:a.b",
-    ]);
-  });
-  test("a nested enum lists its values, and only an enum does", () => {
-    expect(() =>
-      parseSchema(withField({ type: "list", items: { type: "enum" } })),
-    ).toThrow("a list needs items");
-    expect(() =>
-      parseSchema(
-        withField({ type: "list", items: { type: "string", values: ["a"] } }),
-      ),
-    ).toThrow("a list needs items");
-    const nested = parseSchema(
-      withField({ type: "list", items: { type: "enum", values: ["a"] } }),
-    );
-    expect(checkConfig({ a: { b: ["a"] } }, nested)).toEqual([]);
-    expect(checkConfig({ a: { b: ["z"] } }, nested).map((f) => f.id)).toEqual([
-      "type:a.b",
-    ]);
-  });
-  test("a number takes a fraction within its bounds", () => {
-    const rate = parseSchema(withField({ type: "number", min: 0, max: 1 }));
-    expect(checkConfig({ a: { b: 0.25 } }, rate)).toEqual([]);
-    for (const bad of [1.5, -0.1, "0.5", Number.NaN])
-      expect(
-        checkConfig({ a: { b: bad } }, rate).map((f) => f.message),
-      ).toEqual([expect.stringContaining("must be a number ≥ 0 and ≤ 1")]);
-  });
-
-  test("a default is a value the field accepts", () => {
-    expect(() =>
-      parseSchema(withField({ type: "enum", values: ["a"], default: "b" })),
-    ).toThrow("default must be a value the field accepts");
-    expect(
-      parseSchema(withField({ type: "integer", min: 1, default: 1 })).fields[0]
-        ?.default,
-    ).toBe(1);
-  });
-
-  test("a retired section is noted once, not refused or called unknown", () => {
-    const retiring = parseSchema({
-      ...withField({ type: "string" }),
-      retired: { old: "nothing reads it" },
-    });
-    expect(
-      checkConfig({ old: { anything: 1 }, a: { b: "x" } }, retiring),
-    ).toEqual([
-      {
-        id: "retired:old",
-        severity: "info",
-        message: "old no longer has an effect: nothing reads it",
-      },
-    ]);
-    expect(() =>
-      parseSchema({ ...withField({ type: "string" }), retired: { old: 1 } }),
-    ).toThrow("retired must map a section to a message");
-    for (const retired of [{ a: "x" }, { "a.b": "x" }])
-      expect(() =>
-        parseSchema({ ...withField({ type: "string" }), retired }),
-      ).toThrow("which the schema also declares");
-  });
 });
 
 test("workspace_name is retired: a file that keeps it gets only a notice", () => {

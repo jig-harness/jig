@@ -81,5 +81,8 @@ export function signalingStorage(
         changes.moved([partition]);
       return result;
     },
+    ...(storage.thrownClass === undefined
+      ? {}
+      : { thrownClass: storage.thrownClass }),
   };
 }

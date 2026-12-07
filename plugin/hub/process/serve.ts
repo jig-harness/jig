@@ -55,6 +55,7 @@ import {
   type StatReader,
 } from "./settings.ts";
 import { openHubSqlite } from "./sqlite.ts";
+import { retryBusyStorage } from "./storage-retry.ts";
 import { outboundPort } from "./outbound.ts";
 import { secretsProvider } from "./webhook-secrets.ts";
 
@@ -137,6 +138,9 @@ function intakeRoutes(
       sources: served,
       secrets: async (_context, source) => secrets(source),
       linearQueues: sources.linear?.queues ?? [],
+      ...(sources.github?.owners === undefined
+        ? {}
+        : { githubOwners: sources.github.owners }),
     }),
   };
 }
@@ -220,6 +224,17 @@ async function armHubJobs(
     : ok(undefined);
 }
 
+function outboundSettings(settings: HubSettings, uid: number) {
+  const tokenFile = settings.webhookSources.linear?.tokenFile;
+  const github = settings.webhookSources.github;
+  return {
+    app: github?.app ?? null,
+    ...(github?.owners === undefined ? {} : { githubOwners: github.owners }),
+    uid,
+    ...(tokenFile === undefined ? {} : { linearTokenFile: tokenFile }),
+  };
+}
+
 /** Starts the hub; it runs until `options.stop` aborts. */
 export async function startHub(
   options: HubOptions,
@@ -234,19 +249,14 @@ export async function startHub(
   const kept = prepareDatabaseDirectory(options);
   if (!kept.ok) return kept;
   const file = join(settings.database, DATABASE_FILE);
-  const opened = openHubSqlite(file);
+  // SQLite must yield immediately on this thread, which serves all listeners.
+  // Jobs on the worker thread open their own connection.
+  const opened = openHubSqlite(file, 0);
   if (!opened.ok) return opened;
   const sqlite = opened.value;
   const jobs = options.jobs ?? { module: HUB_JOBS, names: JOB_NAMES };
-  const app = settings.webhookSources.github?.app ?? null;
   const linear = settings.webhookSources.linear;
-  const outboundSetup = {
-    app,
-    uid: options.identity.uid,
-    ...(linear?.tokenFile === undefined
-      ? {}
-      : { linearTokenFile: linear.tokenFile }),
-  };
+  const outboundSetup = outboundSettings(settings, options.identity.uid);
   const { changes, runner } = wakingWorker(
     { clock: systemClock },
     file,
@@ -257,12 +267,11 @@ export async function startHub(
     },
   );
   const observability = options.observability ?? processObservability();
-  const base = {
-    storage: signalingStorage(createStorage(sqlite.db, sqlite), changes),
-    clock: systemClock,
-    observability,
-    changes,
-  };
+  const storage = signalingStorage(createStorage(sqlite.db, sqlite), changes);
+  const hostBase = { storage, clock: systemClock, observability, changes };
+  // Give webhook admissions and scheduled writes time to take the lock.
+  // Host calls use the same connection directly and can still fail fast.
+  const base = { ...hostBase, storage: retryBusyStorage(storage, systemClock) };
   const identity = await runUnit(
     base,
     { name: "hub:identity", timeoutMs: 2_000 },
@@ -289,6 +298,7 @@ export async function startHub(
     outbound: outboundPort({
       ...outboundSetup,
       database: file,
+      listener: true,
     }),
     scheduling,
     serving: processServing(
@@ -317,14 +327,21 @@ export async function startHub(
   const routes = options.routes ?? {
     ...intakeRoutes(ports, settings, options),
     host: hostRoutes({
-      ports,
+      ports: hostBase,
       identity: identity.value,
       releaseAt: version.ok ? version.value.releaseAt : 0,
       readWorld: hostWorldReader(
-        ports,
-        worldReader(ports, settings.webhookSources.linear?.queues ?? []),
+        { ...ports, ...hostBase },
+        worldReader(
+          { ...ports, ...hostBase },
+          settings.webhookSources.linear?.queues ?? [],
+        ),
+        (thrown) => {
+          const code = sqlite.classify(thrown);
+          return code === "busy" || code === "unavailable" ? code : null;
+        },
       ),
-      changes: hostChanges({ ports, identity: identity.value }),
+      changes: hostChanges({ ports: hostBase, identity: identity.value }),
     }),
   };
   return listen(ports, {

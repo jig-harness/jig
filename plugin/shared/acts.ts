@@ -10,7 +10,7 @@
 
 /** The acts, in the order the dashboard groups them, each with what it asks of a person. */
 export const NEED_ACT_VALUES = {
-  Merge: { meaning: "Merge the pull request: only a person merges." },
+  Merge: { meaning: "Merge the pull request when it waits for a person." },
   Decide: { meaning: "Choose among the options the decision frames." },
   Authorize: {
     meaning:
@@ -181,6 +181,7 @@ const CAUSE_ACTS: Readonly<Record<string, NeedAct>> = {
   "followup-stale": "Investigate",
   "double-claim": "Investigate",
   stalled: "Investigate",
+  "red-base": "Investigate",
   "nudge-unanswered": "Reply",
   "assigner-cannot-write": "Do",
   "epic-plan": "Do",
@@ -188,6 +189,7 @@ const CAUSE_ACTS: Readonly<Record<string, NeedAct>> = {
   "low-quota": "Investigate",
   "calls-failing": "Investigate",
   "probe-floor": "Investigate",
+  "no-allowed-provider": "Do",
 };
 
 /**

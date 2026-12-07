@@ -16,7 +16,9 @@
  * The periods the design sets are named here for the tables that keep
  * those things; a table's rule is declared when the table arrives.
  */
+import { CLOSED_WORK_MS } from "../../shared/closed-work.ts";
 import { Defect, ok, type Outcome } from "../../shared/outcome.ts";
+import { RECEIPT_RETENTION_MS } from "./host-wire.ts";
 import { type JobFailureCode, runJob } from "./jobs.ts";
 import { trimExpired } from "./operations.ts";
 import { DIRECTORY_PARTITION, parsePartition } from "./partitions.ts";
@@ -37,10 +39,12 @@ export const RETENTION = {
   deliveryBodyAfterApplied: DAY_MS,
   /** Bodies and validators of conditional reads, since their last use. */
   conditionalReadSinceUse: DAY_MS,
-  /** World-view facts of closed work, after the work closed. */
-  closedWorkFacts: 7 * DAY_MS,
+  /** World-view facts of closed work, after the work closed: the follow-up look-back too. */
+  closedWorkFacts: CLOSED_WORK_MS,
   /** Copies of host records, after their work closed. */
   hostRecordCopies: 30 * DAY_MS,
+  /** Tick receipts, since the hub accepted them. */
+  hostTickReceipts: RECEIPT_RETENTION_MS,
   /** The cost ledger's hourly totals. */
   costLedger: 35 * DAY_MS,
   /** Structured logs. */
@@ -64,7 +68,7 @@ export interface RetentionRule {
 }
 
 /** Every table's retention rule. */
-const RETENTION_RULES: readonly RetentionRule[] = [
+export const RETENTION_RULES: readonly RetentionRule[] = [
   {
     table: "in_flight_reads",
     column: "deadline_at",
@@ -90,6 +94,12 @@ const RETENTION_RULES: readonly RetentionRule[] = [
   },
   {
     table: "hub_reports",
+    column: "receipt_reported_at",
+    keepMs: RETENTION.hostTickReceipts,
+    partitionKind: "host",
+  },
+  {
+    table: "hub_reports",
     column: "reported_at",
     keepMs: RETENTION.hostRecordCopies,
     partitionKind: "host",
@@ -100,7 +110,7 @@ const RETENTION_RULES: readonly RetentionRule[] = [
     keepMs: 7 * DAY_MS,
     partitionKind: "host",
   },
-  // The row of a delivery whose body is not applied yet stays with it.
+  // A delivery's row stays while its body row is kept or owes its apply.
   {
     table: "webhook_deliveries",
     column: "received_at",

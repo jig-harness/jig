@@ -224,10 +224,16 @@ Properties worth stating because each closes a way this could go wrong:
   before it existed, stopping every in-flight drive on the fleet at its next
   state read.
 
-A repair pass deliberately does **not** get the quota handling a review round
-gets. One that dies on a subscription wall is an ordinary failed pass, and the
-drive takes the fallback stop rather than parking — a deliberate limit of
-the repair path, which leaves the review round's own quota handling intact.
+A repair pass deliberately does **not** get the usage-wall handling a review
+round gets. One that dies on a subscription wall is an ordinary failed pass,
+and the drive takes the fallback stop rather than parking — a deliberate
+limit of the repair path, which leaves the review round's own quota handling
+intact. The one wall it reads is a sign-in refused at the pass's startup,
+before its first model turn: such a pass did no work,
+so it comes back as not dispatched, charges no repair budget, and the drive
+parks as [`QUOTA_PARKED`](../../../protocol/drive-exits.md) with the park's
+window `unauthorized`, re-armable once the account is signed in again or on
+another account.
 
 ## What `CONVERGED` requires
 
@@ -672,7 +678,16 @@ state other than `FINISHED`, the stop prints that state and the last reason,
 and the closing report names them and takes its cause from the state
 (`CI_HOLD_WAIT` reads `environment`) instead of `unknown`. The drive's `stop`
 event records that state and reason as its `finish`, and the ledger's summary
-names them. When the passes did not all end on one state, the stop prints how
+names them. If every pass ended on `CI_HOLD_WAIT`, the local branch is
+ahead of the pull request head, and the gate's fresh CI read names a
+failing check on that head, the stop records `CI_HOLD_DEADLOCK` with
+cause `tool-failed`: the failed required check is what kept the hold
+refusing the repair push. A wait on checks that are merely queued or
+running — whose stall clears on its own once they complete — stays
+`CI_HOLD_WAIT` and reads `environment`, so the dispatcher re-drives it.
+Its report and the dispatcher's reason direct the
+reader to re-arm on a build with the fix or push the local commits.
+When the passes did not all end on one state, the stop prints how
 they finished instead (`How those passes finished: …`): the last reasons they recorded,
 newest last, and how many passes recorded none, a pass that never reached
 `finish-round.ts` counted as missing its reason. The `stop` event keeps that
@@ -1148,7 +1163,10 @@ reasons, and so is any write from a process whose driver no longer holds
 the PR's lock, checked again on every rebuild of the write. A driver that
 exits with its locks retained (an unwitnessed `PASS_DEADLINE`) leaves the
 ledger naming it running, so another clone is admitted only once its
-heartbeat passes the lease window. The arbitration holds only once
+heartbeat passes the lease window. A driver that retains its locks after an
+unanswered post-pass process scan records a stopped ledger with the read
+failure. The original clone rechecks the retained pass before replacing its
+locks. Other clones refuse the recorded stop. The arbitration holds only once
 every driver of a PR runs a plugin version that reads the ledger: an older
 driver writes no heartbeat and reads no claim.
 

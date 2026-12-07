@@ -4,12 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   budgetGovernor,
+  type BudgetGovernor,
   memoryBudgetStore,
 } from "../../../shared/outbound/budget.ts";
+import { budgetGovernorWith } from "../../../shared/outbound/budget-governor.ts";
+import { outboundOf } from "../../../shared/outbound/failure.ts";
 import {
   type CallRecord,
   withLedgerWriter,
 } from "../../../shared/outbound/ledger.ts";
+import { currentMs } from "../../../shared/time.ts";
 import { CHANGE_KINDS } from "../../core/change-kinds.ts";
 import { callHub } from "../client.ts";
 import { writeHubCredentials } from "../credentials.ts";
@@ -179,6 +183,130 @@ test("a watch call carries the cursor, the pull request and a hold, under the wa
   );
   expect(slow).toMatchObject({ ok: false, failure: { code: "unreachable" } });
 }, 15_000);
+
+/** A watch call the hub answers with `body` at `status`, signed as the hub signs. */
+async function watchRefusedBy(body: unknown, status: number) {
+  const governor = budgetGovernor(memoryBudgetStore());
+  let requests = 0;
+  const fetchImpl: typeof fetch = Object.assign(
+    async (_address: Parameters<typeof fetch>[0], input?: RequestInit) => {
+      requests++;
+      return signedAnswer(key, new Headers(input?.headers), body, status);
+    },
+    { preconnect: fetch.preconnect },
+  );
+  const watch = () =>
+    watchPull(
+      {
+        target: { url, fingerprint: key.fingerprint },
+        credential: "w".repeat(43),
+      },
+      pull,
+      {
+        cursor: "c8",
+        holdMs: 20_000,
+        timeoutMs: 25_000,
+        fetchImpl,
+        governor,
+      },
+    );
+  const answer = await watch();
+  async function checkBudget(until: number) {
+    const held = await watch();
+    expect(outboundOf(held.ok ? null : held.failure)).toMatchObject({
+      code: "rate-limited",
+      until,
+    });
+    expect(requests).toBe(1);
+  }
+  return { answer, checkBudget };
+}
+
+test("a signed hub refusal that names no time rests on the transport's fallback", async () => {
+  const before = currentMs();
+  const { answer, checkBudget } = await watchRefusedBy(
+    { error: { code: "too-many-held-calls" } },
+    429,
+  );
+  expect(answer).toMatchObject({
+    ok: false,
+    failure: { code: "too-many-held-calls" },
+  });
+  const until = outboundOf(answer.ok ? null : answer.failure)?.until ?? 0;
+  expect(until).toBeGreaterThanOrEqual(before + 60_000);
+  await checkBudget(until);
+});
+
+test.each([
+  [120_000, 120_000],
+  [1_000, 60_000],
+])(
+  "a signed hub retry of %i ms holds the watch budget for at least %i ms",
+  async (retryMs, minimum) => {
+    const before = currentMs();
+    const { answer, checkBudget } = await watchRefusedBy(
+      { error: { code: "too-many-held-calls", retryMs } },
+      429,
+    );
+    expect(answer).toMatchObject({
+      ok: false,
+      failure: { code: "too-many-held-calls" },
+    });
+    const outbound = outboundOf(answer.ok ? null : answer.failure);
+    expect(outbound).toMatchObject({
+      code: "rate-limited",
+      retryAfterMs: retryMs,
+    });
+    const until = outbound?.until ?? 0;
+    expect(until).toBeGreaterThanOrEqual(before + minimum);
+    await checkBudget(until);
+  },
+);
+
+test("a signed retry never shortens the hold a governor cannot render", async () => {
+  // `heldUntil` is the interface's optional read: a governor that keeps
+  // the records but cannot render the hold still records the fallback
+  // floor, so the failure it answers with must not name the shorter
+  // signed retry as the hold's end.
+  const full = budgetGovernorWith(memoryBudgetStore());
+  const governor: BudgetGovernor = {
+    admit: full.admit,
+    observe: full.observe,
+  };
+  const before = currentMs();
+  const fetchImpl: typeof fetch = Object.assign(
+    async (_address: Parameters<typeof fetch>[0], input?: RequestInit) =>
+      signedAnswer(
+        key,
+        new Headers(input?.headers),
+        { error: { code: "too-many-held-calls", retryMs: 1_000 } },
+        429,
+      ),
+    { preconnect: fetch.preconnect },
+  );
+  const answer = await withLedgerWriter(
+    () => undefined,
+    () =>
+      watchPull(
+        {
+          target: { url, fingerprint: key.fingerprint },
+          credential: "w".repeat(43),
+        },
+        pull,
+        {
+          cursor: "c8",
+          holdMs: 20_000,
+          timeoutMs: 25_000,
+          fetchImpl,
+          governor,
+        },
+      ),
+  );
+  expect(answer).toMatchObject({ ok: false });
+  const outbound = outboundOf(answer.ok ? null : answer.failure);
+  expect(outbound).toMatchObject({ code: "rate-limited" });
+  expect(outbound?.until).toBeGreaterThanOrEqual(before + 60_000);
+});
 
 test("the host watches only the hub its machine file names and it enrolled in", () => {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-watch-"));

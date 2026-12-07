@@ -72,6 +72,39 @@ import { currentMs, isoOf, parseMs } from "../shared/time.ts";
 /** Days a receipt is kept unless the machine file's `receipts_days` says otherwise. */
 const RETENTION_DAYS = 30;
 
+/** Records and the bytes of their bodies. */
+export interface ReportVolume {
+  records: number;
+  bytes: number;
+}
+
+/**
+ * How one tick moved the host's report queue: what it wrote to the outbox,
+ * what the hub acknowledged, the receipts it dropped as older than the hub
+ * keeps, and where the queue stood after it.
+ */
+export interface HubReportCounts {
+  staged: ReportVolume;
+  acknowledged: ReportVolume;
+  /** Receipts dropped unsent because the hub would no longer keep them. */
+  expired: number;
+  /** Receipts dropped unsent to keep the outbox under its byte bound (`hub/host/report-bound.ts`); absent from a receipt written before the bound. */
+  dropped?: ReportVolume;
+  /**
+   * Live bytes still above the outbox's byte bound after every eligible
+   * receipt was dropped: current-state records and database overhead alone
+   * exceed it. Absent when the bound was met.
+   */
+  overbound?: number;
+  /** The newest revision staged and the hub's acknowledgement, after the tick. */
+  revision: number;
+  acknowledgement: number;
+  /** Records still waiting for the hub, receipts not yet numbered included. */
+  waiting: number;
+  /** The drain stopped with records waiting because the tick's send window, the hub's busy answers or the tick's page cap ran out; the next tick sends on. */
+  deferred?: true;
+}
+
 export interface TickReceipt {
   version: 1;
   runId: string;
@@ -87,6 +120,7 @@ export interface TickReceipt {
   applyWithheld?: string;
   /** The machine file's accounts a drive's pass is never admitted on, and why: a vendor with no documented pass command, a Codex account while the pass deadline is `0`. */
   accountsNotAdmitted?: NotAdmitted[];
+  credentialChecks?: import("./lib/credential-recheck.ts").CredentialCheckReport[];
   signInFallbacks?: { account: string; failure: string }[];
   accountWeights?: import("./lib/account-report.ts").AccountWeightReport[];
   /** The accounts that serve each launching stage; absent from older receipts and runs without a machine file. */
@@ -104,10 +138,16 @@ export interface TickReceipt {
   logCopyFailed?: string;
   /** Why the dashboard's line was not written: it keeps showing the tick before. */
   lineFailed?: string;
+  /** The tick's unhealthy exit was solely every read refused before a rate limit's reset, so its failure row stands as it is (`lib/tick-settle.ts`); the dashboard write that follows it is the cause that counts. */
+  quotaWait?: boolean;
   /** The repositories another tick held the observe lock of, so this tick neither read nor acted on them. */
   busy?: { path: string; heldBy: string }[];
   /** The hub has not answered successfully since this time. The tick reads directly. */
   hub?: { since: string; code: string };
+  /** How the host's report queue to the hub moved in this tick (`hub/host/report.ts`). */
+  hubReport?: HubReportCounts;
+  /** Why the tick's hub report failed, in staging or in sending; it leaves `hub` and the next ticks' hub reads alone, which only a failed hello or read sets. */
+  hubReportFailure?: { code: string; reason: string };
   /** The outside systems that did not answer in this tick, so no further request went to them in it; the next tick probes each once before it reads on. */
   unanswered?: { system: string; class: string; reason: string }[];
   /** The trackers this tick had no credential for, each named once: it sent such a tracker nothing after its first call, and exits with the `unauthorized` class's status (`lib/no-credential.ts`). */
@@ -253,6 +293,17 @@ export function receiptPathsSince(
     10,
   );
   return receiptPaths(root, fromDay);
+}
+
+/**
+ * The path the receipt of `runId` is written to, or `null` when the run id
+ * names no receipt file: a receipt is written under its run's date with the
+ * run id as its name (`writeReceipt`).
+ */
+export function receiptPathOf(root: string, runId: string): string | null {
+  return RUN_ID.test(runId)
+    ? join(receiptsRoot(root), runId.slice(0, 10), `${runId}.json`)
+    : null;
 }
 
 /** Whether a repository entry's `followupSince` is absent or a parseable time. */
@@ -779,7 +830,7 @@ function takeLockAt(path: string): Lock {
 }
 
 /**
- * The act lock, `tick.lock`: one tick acts per machine. It is the file every
+ * The act lock, `tick.lock`: one tick decides per machine. It is the file every
  * earlier version took for its whole tick, so a tick of an older version and
  * one of this version never act at once. Returns its release, or the holder.
  */

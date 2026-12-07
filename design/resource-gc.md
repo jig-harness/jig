@@ -272,6 +272,97 @@ A machine under disk pressure can set a free-space threshold; a daily run
 that finds the disk below it collects instead of only reporting. Nothing in
 this design sweeps on every run of anything.
 
+### Proposed recovery for worktrees with verified files
+
+A verifier establishes that particular bytes are generated. At that original
+verification, before any writer can change the tree, capture a trusted inventory
+and content evidence, including paths that are absent. Collection also needs to
+preserve bytes that a writer changes or creates after that check; no later scan
+can replace this baseline.
+The current [removal guard](../plugin/gc/kinds/worktree-removal-admission.ts)
+keeps covered worktrees. It stays in force until both the Git and
+workspace-registry backends can meet the recovery contract below.
+
+**Move the directory before retiring its registration.** Both backends
+would use the same [recovery
+transaction](../GLOSSARY.md#recovery-transaction). After the remove hook and final
+admission checks succeed, the transaction records an intent and atomically
+renames the entire directory into a private, persistent recovery location
+on the same filesystem, outside any collection root. Keep the worktree
+root's identity and the backend's registration identity in the journal.
+Retain nested directories and files that did not exist during verification
+along with everything else. An existing file descriptor, directory
+descriptor, or working directory still refers to the moved objects and
+can continue writing there. A copy, archive, or cross-filesystem move
+cannot provide this property.
+
+The backend must reserve the original path and the registration before
+the final checks. The reservation must prevent a new checkout or workspace
+from taking the path until retirement and writer shutdown are settled.
+A rename also changes
+where absolute paths resolve. Use an enforced [writer
+boundary](../GLOSSARY.md#writer-boundary) that
+prevents an old writer from creating a second tree at the original path.
+A lock honored only by Jig cannot fence an unmanaged writer with access
+to the parent directory. The boundary must survive a collector crash and
+remain in force until old writers can no longer reach either location.
+Where a backend cannot establish this boundary, keep the worktree. Hold the existing lifecycle and branch protections
+through registration retirement. Git must retire the matching registration
+without deleting the moved tree or pruning unrelated registrations. The
+workspace runtime must offer equivalent reservation and retirement tied to
+the workspace identity. The current recursive remove operations cannot perform this handoff. An
+enabling implementation would enroll writers under operating-system
+enforcement from workspace creation, including processes started by hooks.
+Keep existing unmanaged worktrees and worktrees on backends without these
+capabilities.
+
+**Recover interrupted removals.** Write and sync the intent and the directory
+that names it before the rename. Sync both parent directories before marking
+the move durable.
+Record the identity of the source and verify it at the destination under
+the reservation. Only then may the backend retire its registration. After
+a restart, reconcile each unfinished intent against the paths and the
+backend's current registration. With the original still in place and the
+destination absent, abort the intent once the backend confirms that the
+registration is intact. With the expected tree at the destination, resume
+only the identity-checked registration retirement, or restore the same
+tree if the original path is reserved and vacant and the original
+registration can be restored. An ambiguous identity, occupied original
+path, missing tree, or unavailable backend keeps all surviving data and
+requires operator reconciliation. Store the recovery identifier, original
+path, and disposition in the receipt. Report a move as retired only when
+the registration retirement is confirmed. Keep the journal and recovery
+data outside the normal receipt and archive expiry rules.
+
+**Reclaim space after writer shutdown and revalidation.** A moved tree
+still consumes disk. Automatic cleanup requires positive proof that the
+backend has ended or fenced every writer, including inherited file and
+directory descriptors and writable mappings, and that exclusion continues
+through deletion. Process scans and elapsed retention time cannot supply
+that proof. After writer exclusion, compare the retained tree with the trusted
+inventory and content evidence captured at the original verification, and run
+the trusted verifiers again. Keep the tree for recovery if any
+path was added, removed, replaced, or changed, or if any comparison or
+verification fails, times out, or is unavailable. Use object identity and
+change evidence as well as hashes so equal bytes alone cannot clear a
+replacement. Recovery exposes the retained location and allows a person
+to restore it to a vacant path without overwriting a checkout. A person
+can explicitly release changed content after recovery, subject to the same
+writer exclusion. Record and sync the cleanup authorization for the
+specific recovery tree before deleting anything. After an interrupted
+cleanup, hold the surviving tree for operator reconciliation and report
+that cleanup was partial. Neither disk pressure nor a retention deadline
+authorizes deletion.
+
+Before enabling collection, exercise both backends with writes in the
+remove hook and during the final tracked-state scan, writes through open
+file and directory descriptors after the rename, replacement with equal
+bytes, and creation at the old path. Interrupt the transaction before and
+after each durable step and during cleanup. Verify that retries preserve
+the same objects, leave other registrations alone, and report a recovery
+location for every retained move. Also exercise unavailable reservations,
+failed verifiers, and a recovery directory on another filesystem.
+
 ## Build order
 
 Each step is one pull request, shippable alone, and each later step waits

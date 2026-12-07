@@ -210,6 +210,32 @@ describe("drive.ts and another clone's driver", () => {
     expect(r.stderr).not.toContain("--take-over");
   });
 
+  for (const command of ["arm", "takeover"]) {
+    it(`refuses a cross-clone ${command} over a retained process scan`, async () => {
+      const reading = ledger(4, 3, {
+        exit: 1,
+        probe: {
+          code: 1,
+          state: "LIVENESS_READ_FAILED",
+          reason: "pid 12 (helper): environ read failed (EACCES)",
+          failure: "read",
+        },
+      });
+      const { dir, stateDir, tree } = withComments(
+        `pending-pass-${command}`,
+        { prState: "MERGED" },
+        [comment(500, body(reading))],
+      );
+      const args = command === "arm" ? PASS : ["--take-over", ...PASS];
+      const result = await runDriveIn(dir, stateDir, args, tree, LEDGER_ON);
+      expectSpawnExit({ ...result, stdout: null }, 11);
+      expect(result.stderr).toContain(
+        "stopped with an unanswered process scan",
+      );
+      expect(result.stderr).toContain("Re-arm from the original clone");
+    });
+  }
+
   it("refuses a takeover while the other clone's heartbeat is fresh", async () => {
     const { dir, stateDir, tree } = withComments(
       "fresh-heartbeat",

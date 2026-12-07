@@ -96,13 +96,11 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
-  readFileSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
-import { join, isAbsolute } from "node:path";
+import { join } from "node:path";
 import { testPacing } from "./lib/cli.ts";
 import {
   refuseUnderCodex,
@@ -129,9 +127,25 @@ import {
   type Target,
   witnessStep,
 } from "./lib/process-witness.ts";
-import { currentMs, parseMs } from "../../../shared/time.ts";
+import { swallow } from "../../../shared/errors.ts";
+import { currentMs } from "../../../shared/time.ts";
+import {
+  blocksAdmission,
+  killZero,
+  readPid,
+  readResult,
+  running,
+  type Result,
+  type SettledRecords,
+} from "./lib/foreground-state.ts";
 
 const ROOT = join(process.cwd(), ".context", "foreground-wait");
+// ps formats lstart in the caller's timezone. Keep every identity in this
+// generation comparable even when a later wait has a different environment.
+const PROCESS_TIME_ZONE =
+  process.platform === "win32"
+    ? undefined
+    : (process.env.TZ ?? Temporal.Now.timeZoneId());
 /**
  * Grace before force termination: POSIX first sends SIGTERM; Windows has no
  * generic cooperative CLI signal and gives the command time to exit. This,
@@ -154,18 +168,6 @@ const DEFAULT_DEADLINE_SEC = 5400;
 const DEADLINE_ENV = "DRIVE_PR_FOREGROUND_WAIT_TIMEOUT";
 /** Most bytes the runner retains in the log; the rest is dropped and said so. */
 const LOG_RETAIN_BYTES = 16 * 1024 * 1024;
-/** A generation directory this young with no pid recorded is mid-creation. */
-const CLAIM_GRACE_MS = 10_000;
-
-interface Result {
-  exitCode: number;
-  signal: string | null;
-  /** Why the runner itself ended the command (deadline, unwritable log). */
-  note?: string;
-  /** Registry authorities require a boolean; only legacy public results may omit it. */
-  treeWitnessed?: boolean;
-}
-
 /** Written by a launch that gave up waiting; the runner starts nothing after it. */
 const CANCEL_FILE = "cancel";
 
@@ -187,112 +189,6 @@ function writeAtomic(dir: string, name: string, body: string): void {
 
 const genDir = (n: number) => join(ROOT, `gen-${n}`);
 const at = (dir: string, name: string) => join(dir, name);
-
-function readPid(dir: string, name: string): number | null {
-  try {
-    const n = Number.parseInt(readFileSync(at(dir, name), "utf8").trim(), 10);
-    return Number.isInteger(n) && n > 0 ? n : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The registered authority remains available if a public result copy cannot be written. */
-function registeredResultFile(dir: string): string | "unreadable" | null {
-  const identity = at(dir, "runner.identity.json");
-  if (!existsSync(identity)) return null;
-  try {
-    const record: unknown = JSON.parse(readFileSync(identity, "utf8"));
-    if (!record || typeof record !== "object") return "unreadable";
-    if (!("resultFile" in record)) return null;
-    return typeof record.resultFile === "string" &&
-      isAbsolute(record.resultFile)
-      ? record.resultFile
-      : "unreadable";
-  } catch {
-    return "unreadable";
-  }
-}
-
-function readResult(dir: string): Result | "unreadable" | null {
-  let file = at(dir, "result.json");
-  const publicResult = existsSync(file);
-  if (!publicResult) {
-    const authority = registeredResultFile(dir);
-    if (authority === "unreadable") return authority;
-    if (authority === null || !existsSync(authority)) return null;
-    file = authority;
-  }
-  try {
-    const r = JSON.parse(readFileSync(file, "utf8")) as Result;
-    return Number.isInteger(r.exitCode) &&
-      ((publicResult && r.treeWitnessed === undefined) ||
-        typeof r.treeWitnessed === "boolean")
-      ? r
-      : "unreadable";
-  } catch {
-    return "unreadable";
-  }
-}
-
-function killZero(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-/**
- * Any live (non-zombie) process at or under the roots `readRoots` returns.
- *
- * The `ps` snapshot is taken BEFORE the pid files are read, never after: the
- * launcher records `runner.pid` and only then exits, so a launcher absent from
- * the snapshot guarantees the runner's pid is already readable. Reading the
- * files first lets the launcher finish in between, leaving roots that name
- * only a dead launcher — a live launch misread as finished.
- *
- * Windows reuses a process number within seconds, so there a root row created
- * after its pid was recorded is another process, and neither it nor its
- * children belong to the launch.
- */
-async function liveTree(readRoots: () => RecordedPid[]): Promise<boolean> {
-  const rows = await processTable();
-  const roots = readRoots();
-  // `ps` unavailable: fail toward "still running", as lib/proc.ts does.
-  if (rows === null) return roots.some((root) => killZero(root.pid));
-  const children = new Map<number, PsRow[]>();
-  for (const row of rows) {
-    children.set(row.ppid, [...(children.get(row.ppid) ?? []), row]);
-  }
-  const byPid = new Map(rows.map((r) => [r.pid, r]));
-  const stack = [...roots];
-  const seen = new Set<number>();
-  while (stack.length > 0) {
-    const { pid, recordedAt } = stack.pop() as RecordedPid;
-    if (seen.has(pid)) continue;
-    seen.add(pid);
-    const row = byPid.get(pid);
-    if (row && reusedAfterRecording(row, recordedAt)) continue;
-    if (row && !row.stat.startsWith("Z")) return true;
-    for (const c of children.get(pid) ?? [])
-      stack.push({ pid: c.pid, recordedAt: null });
-  }
-  return false;
-}
-
-/** Slack for coarse file timestamps against the process creation clock. */
-const RECORD_CLOCK_SLACK_MS = 2000;
-
-/** A Windows process created after its pid was recorded reused the number. */
-function reusedAfterRecording(row: PsRow, recordedAt: number | null): boolean {
-  if (process.platform !== "win32" || recordedAt === null) return false;
-  const created = parseMs(row.start);
-  return (
-    Number.isFinite(created) && created > recordedAt + RECORD_CLOCK_SLACK_MS
-  );
-}
 
 /** Signal one pid; already-gone or not-ours pids are skipped. */
 function signalPid(pid: number, signal: NodeJS.Signals): void {
@@ -346,106 +242,6 @@ function deadlineSec(): number | null {
   return read.ok ? read.seconds : null;
 }
 
-/** Unwitnessed work retains its evidence and excludes another launch. */
-function unresolvedResult(result: Result | "unreadable" | null): boolean {
-  return result === "unreadable" || result?.treeWitnessed === false;
-}
-
-interface RecordedPid {
-  pid: number;
-  /** When the pid file was written; null when its time is unreadable. */
-  recordedAt: number | null;
-}
-
-function recordedPidFiles(dir: string): RecordedPid[] {
-  const recorded: RecordedPid[] = [];
-  for (const name of ["launcher.pid", "runner.pid", "cmd.pid"]) {
-    const pid = readPid(dir, name);
-    if (pid === null) continue;
-    let recordedAt: number | null = null;
-    try {
-      recordedAt = statSync(at(dir, name)).mtimeMs;
-    } catch {
-      // Unreadable time: the pid stays a root, and is never judged reused.
-    }
-    recorded.push({ pid, recordedAt });
-  }
-  return recorded;
-}
-
-function unrecordedClaimRunning(dir: string): boolean {
-  try {
-    return currentMs() - statSync(dir).mtimeMs < CLAIM_GRACE_MS;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-    throw error;
-  }
-}
-
-/** The pid records, per generation, that `running` judged not live. */
-type SettledRecords = Map<string, RecordedPid[]>;
-
-const sameRecord = (a: RecordedPid, b: RecordedPid): boolean =>
-  a.pid === b.pid && a.recordedAt !== null && a.recordedAt === b.recordedAt;
-
-/**
- * Terminal proof is re-read after native enumeration, which may outlive its writer.
- *
- * When the launch reads as not running, the records that verdict covered go
- * into `settled`, so synchronous admission keeps the identity-aware answer
- * rather than re-asking a bare signal probe that a reused number satisfies.
- */
-async function running(
-  dir: string,
-  settled?: SettledRecords,
-): Promise<boolean> {
-  const result = readResult(dir);
-  if (result !== null) return unresolvedResult(result);
-  if (readPid(dir, "launcher.pid") === null) return unrecordedClaimRunning(dir);
-  const snapshotStarted = currentMs();
-  let roots: RecordedPid[] = [];
-  const live = await liveTree(() => (roots = recordedPidFiles(dir)));
-  const terminal = readResult(dir);
-  if (terminal !== null) return unresolvedResult(terminal);
-  if (live) return true;
-  // A signal probe covers only a pid recorded after the snapshot began. One the
-  // snapshot already saw dead stays dead: a later probe can answer only for a
-  // process that reused its number.
-  const records = recordedPidFiles(dir);
-  const probed = (recorded: RecordedPid) =>
-    recorded.recordedAt === null ||
-    recorded.recordedAt >= snapshotStarted - RECORD_CLOCK_SLACK_MS;
-  if (records.some((recorded) => probed(recorded) && killZero(recorded.pid)))
-    return true;
-  settled?.set(
-    dir,
-    records.filter(
-      (recorded) =>
-        probed(recorded) || roots.some((root) => sameRecord(root, recorded)),
-    ),
-  );
-  return false;
-}
-
-/**
- * Synchronous final validation: a live writer can still publish unresolved
- * completion. A record `running` already settled is not probed again; a new or
- * rewritten one is.
- */
-function blocksAdmission(dir: string, settled: SettledRecords): boolean {
-  const result = readResult(dir);
-  if (result !== null) return unresolvedResult(result);
-  const known = settled.get(dir) ?? [];
-  const records = recordedPidFiles(dir);
-  return records.length > 0
-    ? records.some(
-        (recorded) =>
-          !known.some((done) => sameRecord(done, recorded)) &&
-          killZero(recorded.pid),
-      )
-    : unrecordedClaimRunning(dir);
-}
-
 interface StartedRunner {
   runner: ReturnType<typeof spawn>;
   registry: string | undefined;
@@ -480,7 +276,6 @@ function startRunner(dir: string, argv: string[], next: number): StartedRunner {
     },
   );
   runner.unref();
-  writeAtomic(dir, "runner.pid", String(runner.pid));
   return { runner, registry, entry };
 }
 
@@ -509,6 +304,14 @@ function commitRunnerAdmission(
   return startRunner(dir, argv, next);
 }
 
+/** POSIX records the same opaque start value as cancellation. */
+async function launcherStartIdentity(): Promise<string | undefined> {
+  if (process.platform === "win32") return undefined;
+  return (await processTable(undefined, PROCESS_TIME_ZONE, true))?.find(
+    (row) => row.pid === process.pid,
+  )?.start;
+}
+
 async function launch(argv: string[]): Promise<number> {
   if (argv.length === 0) {
     console.error("foreground-wait: launch needs -- <command> [args...]");
@@ -525,6 +328,7 @@ async function launch(argv: string[]): Promise<number> {
   // A finished launch is needed by nothing: the tag lets a collector set the
   // directory aside, and `generations()` reads only `gen-<n>` names.
   markDisposable(ROOT);
+  const launcherStart = await launcherStartIdentity();
   for (;;) {
     const gens = generations();
     const latest = gens.at(-1);
@@ -543,7 +347,14 @@ async function launch(argv: string[]): Promise<number> {
       throw err;
     }
     const dir = genDir(next);
-    if (!claimGenerationLauncher(dir, process.pid)) {
+    if (
+      !claimGenerationLauncher(
+        dir,
+        process.pid,
+        launcherStart,
+        PROCESS_TIME_ZONE,
+      )
+    ) {
       console.error(
         "foreground-wait: launch claim belongs to another launcher; retained its evidence",
       );
@@ -561,13 +372,18 @@ async function launch(argv: string[]): Promise<number> {
       started,
       {
         commandStarted: () => readPid(dir, "cmd.pid") !== null,
-        settled: () => readResult(dir) !== null,
         requestCancel: () => writeAtomic(dir, CANCEL_FILE, "1"),
         result: () => readResult(dir),
         recordFailure: (witnessed, note) =>
           publish(
             dir,
-            { exitCode: 125, signal: null, treeWitnessed: witnessed, note },
+            {
+              exitCode: 125,
+              signal: null,
+              treeWitnessed: witnessed,
+              started: false,
+              note,
+            },
             started.registry,
             started.entry,
           ),
@@ -621,6 +437,8 @@ async function bindRunner(): Promise<{
   while (currentMs() < deadline) {
     const rows = await processTable(
       Math.max(0.001, Math.min(5, (deadline - currentMs()) / 1000)),
+      PROCESS_TIME_ZONE,
+      true,
     );
     const own = rows?.find(
       (row) =>
@@ -634,6 +452,16 @@ async function bindRunner(): Promise<{
   return null;
 }
 
+/**
+ * A launch whose result names the cancellation never handed its startup off,
+ * even when the runner records the command's identity while ending it.
+ */
+function startupSucceeded(result: Result, startupFailed: boolean): boolean {
+  return (
+    !startupFailed && result.note?.startsWith(LAUNCH_CANCELLED_NOTE) !== true
+  );
+}
+
 async function run(
   dir: string,
   argv: string[],
@@ -644,10 +472,24 @@ async function run(
   const log = at(dir, "log");
   // Publish a result for a command that was never started.
   const refuse = (note: string): void => {
-    appendFileSync(log, `foreground-wait: ${note}\n`);
+    try {
+      appendFileSync(log, `foreground-wait: ${note}\n`);
+    } catch (error) {
+      swallow(
+        error,
+        "could not write foreground startup log; still publishing result",
+      );
+    }
     publish(
       dir,
-      { exitCode: 125, signal: null, treeWitnessed: true, note },
+      {
+        exitCode: 125,
+        signal: null,
+        treeWitnessed: true,
+        started: false,
+        startupSucceeded: false,
+        note,
+      },
       registry,
       entry,
     );
@@ -658,16 +500,26 @@ async function run(
     return refuse(
       "could not establish supervisor ownership; command was not started",
     );
-  writeAtomic(
-    dir,
-    "runner.identity.json",
-    JSON.stringify({
-      ...bound.root,
-      ...(registry && entry
-        ? { resultFile: processCompletionPath(registry, entry) }
-        : {}),
-    }),
-  );
+  // The runner records itself before it can create a command. An unwritable
+  // record therefore refuses the launch without an unsupervised process tree.
+  try {
+    writeAtomic(
+      dir,
+      "runner.identity.json",
+      JSON.stringify({
+        ...bound.root,
+        ...(registry && entry
+          ? { resultFile: processCompletionPath(registry, entry) }
+          : {}),
+      }),
+    );
+    writeAtomic(dir, "runner.pid", String(process.pid));
+  } catch (error) {
+    swallow(error, "could not publish foreground supervisor identity");
+    return refuse(
+      `${LAUNCH_CANCELLED_NOTE}: could not publish runner.pid and its identity (${(error as Error).message})`,
+    );
+  }
   registered = registerRunnerSnapshot(registry, entry, bound.rows);
   // A launch that gave up on this runner asked it, through this file, not to
   // start the command; it is checked again right after the spawn below.
@@ -705,6 +557,8 @@ async function run(
             0.001,
             Math.min(5, (cancellationDeadline - currentMs()) / 1000),
           ),
+      PROCESS_TIME_ZONE,
+      true,
     );
 
   let witnessing = false;
@@ -714,6 +568,24 @@ async function run(
   // and reaches every live tracked identity, not just newly observed ones.
   // Once the witness owns `tree.targets` (it shrinks it as targets are seen dead),
   // the periodic tracker stands down; only an explicit recapture runs.
+  let commandRecorded = false;
+  let startupFailed = false;
+  const recordCommand = () => {
+    if (commandRecorded || termination !== null) return;
+    const command = tree.targets.find((target) => target.pid === child.pid);
+    if (!command) return;
+    try {
+      writeAtomic(dir, "cmd.pid", `${command.pid}\n${command.start}`);
+      commandRecorded = true;
+    } catch (error) {
+      swallow(error, "could not publish foreground command identity");
+      startupFailed = true;
+      void terminate(
+        125,
+        `${LAUNCH_CANCELLED_NOTE}: could not publish cmd.pid (${(error as Error).message})`,
+      );
+    }
+  };
   let tracking: Promise<void> = Promise.resolve();
   let pendingTracks = 0;
   const track = (recapture = false): Promise<void> => {
@@ -731,6 +603,7 @@ async function run(
         lastRows = rows;
         trackForegroundAnchor(rows, tree);
         acknowledgeCapture(tree, rows);
+        recordCommand();
       })
       .finally(() => {
         pendingTracks--;
@@ -769,7 +642,19 @@ async function run(
           entry,
           processCompletionPath(registry, entry),
         );
-      publish(dir, result, registry, entry);
+      // A command can start but fail to publish its identity. Keep the
+      // handoff outcome in the authority, which may arrive before the public
+      // result, so a launcher never reports that failed startup as success.
+      publish(
+        dir,
+        {
+          ...result,
+          started: true,
+          startupSucceeded: startupSucceeded(result, startupFailed),
+        },
+        registry,
+        entry,
+      );
       if (registry && entry && result.treeWitnessed === true)
         clearPendingProcessRegistration(registry, entry);
     } catch {
@@ -928,23 +813,6 @@ async function run(
   };
   child.stdout?.on("data", retain);
   child.stderr?.on("data", retain);
-  if (child.pid !== undefined) writeAtomic(dir, "cmd.pid", String(child.pid));
-  // Track the tree while the command runs (no signalling), so a `ps` failure at
-  // termination time still leaves the descendants known and the command's
-  // identity recorded.
-  void track();
-  timers.push(
-    setInterval(() => {
-      void track();
-    }, TRACK_POLL_MS) as unknown as NodeJS.Timeout,
-  );
-  const seconds = deadlineSec() ?? DEFAULT_DEADLINE_SEC;
-  armCommandDeadline(seconds, timers, terminate);
-  if (existsSync(at(dir, CANCEL_FILE)))
-    void terminate(
-      125,
-      `${LAUNCH_CANCELLED_NOTE}: the command was ended as it started`,
-    );
   // `close` follows `error` for a failed spawn; the first outcome wins.
   child.on("error", (err) => {
     write(`foreground-wait: could not start command: ${err.message}\n`);
@@ -973,6 +841,7 @@ async function run(
     // observed through the same grace and witness path, retaining uncertainty
     // when the complete tree could not be captured.
     await capture();
+    if (termination !== null) return;
     if (tree.targets.length > 0 || tree.unresolved) {
       void terminate(
         exitCode,
@@ -987,6 +856,29 @@ async function run(
       treeWitnessed: !tree.unverifiable && !tree.unresolved,
     });
   });
+  const checkLaunchCancellation = () => {
+    if (existsSync(at(dir, CANCEL_FILE))) {
+      // The command may have started, but without its recorded identity the
+      // launcher could not safely hand its supervision off.
+      if (!commandRecorded) startupFailed = true;
+      void terminate(
+        125,
+        `${LAUNCH_CANCELLED_NOTE}: the command was ended as it started`,
+      );
+    }
+  };
+  // Cancellation is checked independently of process enumeration: a launch
+  // still waiting for cmd.pid can time out even while the command is alive.
+  checkLaunchCancellation();
+  void track();
+  timers.push(
+    setInterval(() => {
+      checkLaunchCancellation();
+      void track();
+    }, TRACK_POLL_MS) as unknown as NodeJS.Timeout,
+  );
+  const seconds = deadlineSec() ?? DEFAULT_DEADLINE_SEC;
+  armCommandDeadline(seconds, timers, terminate);
 }
 
 /** Relay the rest of the log and report a published result. */
@@ -1038,6 +930,26 @@ async function wait(maxSec: number): Promise<number> {
   return 21;
 }
 
+async function waitCli(args: string[]): Promise<number> {
+  const value = args[1] ?? "";
+  const n = args.length === 0 ? 540 : Number(value);
+  if (
+    args.length !== 0 &&
+    (args[0] !== "--max-sec" ||
+      args.length !== 2 ||
+      !/^\d+$/.test(value) ||
+      !Number.isSafeInteger(n) ||
+      n <= 0 ||
+      !Number.isSafeInteger(currentMs() + n * 1000))
+  ) {
+    console.error(
+      "foreground-wait: --max-sec requires a positive whole number of seconds",
+    );
+    return 2;
+  }
+  return wait(n);
+}
+
 const [cmd, ...rest] = process.argv.slice(2);
 const sep = rest.indexOf("--");
 const after = sep === -1 ? [] : rest.slice(sep + 1);
@@ -1047,9 +959,7 @@ if (cmd === "launch") {
 } else if (cmd === "_run") {
   await run(rest[0] as string, after, rest[1]);
 } else if (cmd === "wait") {
-  const i = rest.indexOf("--max-sec");
-  const n = i === -1 ? 540 : Number.parseInt(rest[i + 1] ?? "", 10);
-  process.exit(await wait(Number.isInteger(n) && n > 0 ? n : 540));
+  process.exit(await waitCli(rest));
 } else {
   console.error(
     "usage: foreground-wait.ts launch -- <cmd…> | wait [--max-sec N]",

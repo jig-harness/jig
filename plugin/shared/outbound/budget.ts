@@ -27,8 +27,12 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { errnoCode, swallow } from "../errors.ts";
-import { inTransaction, openDatabase } from "../records/db.ts";
+import { swallow } from "../errors.ts";
+import {
+  inTransaction,
+  openDatabase,
+  sqliteContention,
+} from "../records/db.ts";
 import {
   type BudgetGovernor,
   type BudgetRecord,
@@ -78,11 +82,23 @@ export function budgetPath(home = homedir()): string {
 }
 
 /** The SQLite store at `path`; one that cannot be opened governs nothing. */
-export function sqliteBudgetStore(path = budgetPath()): BudgetStore {
+export function sqliteBudgetStore(
+  path = budgetPath(),
+  busyMs?: number,
+): BudgetStore {
   let db: Database | null | undefined;
-  const open = (): Database | null => {
+  const open = (nonblocking?: boolean): Database | null => {
     if (db !== undefined) return db;
-    const opened = openDatabase({ path, migrations: BUDGET_MIGRATIONS });
+    const opened = openDatabase({
+      path,
+      migrations: BUDGET_MIGRATIONS,
+      ...(busyMs === undefined ? {} : { busyMs }),
+    });
+    if (!opened.ok && sqliteContention(opened.failure.cause)) {
+      if (nonblocking) throw opened.failure.cause;
+      swallow(opened.failure, "the tracker budget store is temporarily locked");
+      return null;
+    }
     if (!opened.ok) swallow(opened.failure, "the tracker budget store");
     db = opened.ok ? opened.value : null;
     return db;
@@ -105,7 +121,7 @@ export function sqliteBudgetStore(path = budgetPath()): BudgetStore {
     },
     update(key, change, nonblocking) {
       try {
-        const d = open();
+        const d = open(nonblocking);
         if (d === null) return;
         inTransaction(
           d,
@@ -116,10 +132,10 @@ export function sqliteBudgetStore(path = budgetPath()): BudgetStore {
               "INSERT OR REPLACE INTO tracker_budget (key, value) VALUES (?, ?)",
             ).run(key, JSON.stringify(next));
           },
-          nonblocking ? 0 : undefined,
+          nonblocking ? 0 : busyMs,
         );
       } catch (error) {
-        if (nonblocking && errnoCode(error) === "SQLITE_BUSY") throw error;
+        if (nonblocking && sqliteContention(error)) throw error;
         swallow(error, "write the tracker budget");
       }
     },

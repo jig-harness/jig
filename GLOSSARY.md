@@ -799,6 +799,9 @@ make, use the entry's term instead.
   choose), how branches are named, how titles and commit messages carry the
   issue key, whether they open as drafts and when they are marked Ready, how
   a pull request links its issue, and how large it may be.
+- **Merge class** — a repository rule that selects pull requests whose
+  exact reviewed head the dispatcher may merge. The default branch defines
+  the class, its checks and its exclusions. See [delegated merge](plugin/CONFIGURATION.md#delegated-merge).
 - **Merge base** — the most recent commit two branches share. A merge
   compares each branch with it to see what each side changed; a pull
   request's own changes are its diff against the merge base with its base
@@ -1172,6 +1175,22 @@ make, use the entry's term instead.
   a report-only run included: the kinds it evaluated, each resource with its
   outcome (collected with its proof and size, would be collected, refused
   with its reason, unverified) and the exit status.
+- <a id="recovery-transaction"></a>**Recovery transaction** — the
+  journaled way a collector would remove a *worktree* without losing bytes
+  written to it after its files were checked: it records what it is about to
+  do, moves the whole directory into a private place on the same filesystem,
+  and only then retires the worktree's registration. A collector that stops
+  part-way reads the record when it starts again and, where the paths and the
+  registration allow, finishes retiring the registration or puts the tree
+  back. Otherwise, as when the old path is occupied or the backend cannot be
+  reached, it keeps what survives for a person to reconcile
+  ([resource GC design](design/resource-gc.md#proposed-recovery-for-worktrees-with-verified-files)).
+- <a id="writer-boundary"></a>**Writer boundary** — a limit the operating
+  system enforces, not one tools agree to honour, that keeps a process still
+  writing into a moved *worktree* from creating a second tree at the old
+  path. It must outlast a collector crash and hold until no old writer can
+  reach either place; where a backend cannot set one up, the worktree is
+  kept ([resource GC design](design/resource-gc.md#proposed-recovery-for-worktrees-with-verified-files)).
 - **Machine-local store** — a folder outside every *worktree*, one per clone
   and at a path the user can move, where tools keep what the worktrees of one
   machine share: locks, *leases*, a review loop's records, a working copy of
@@ -1560,6 +1579,12 @@ make, use the entry's term instead.
   run at once, beside the drive launches' allowance, so a follow-up never
   waits for a drive's launch and a drive's launch never waits behind
   follow-ups. Both share the accounts' slots.
+- **Follow-up look-back** — how far back the *dispatcher* looks for
+  merged pull requests that want a follow-up: 7 days, from the follow-up
+  stage's start where that is later, the same period the hub keeps closed
+  work. A merge the host saw and still owes a follow-up stays in view past
+  it, from the host's own list of owed merges; only a merge no tick of the
+  host saw within 7 days of merging gets no follow-up.
 - **Permission mode (of a pass)** — the setting of an agent tool that
   decides which of its actions ask a person first. Claude Code's
   `default` mode asks before most edits and commands; a pass of a *PR
@@ -2217,8 +2242,12 @@ make, use the entry's term instead.
 
 - **Plugin** — an installable bundle of skills and other agent extensions
   that an agent tool loads in every session. Jig ships its skills and
-  its review agent as one plugin for Claude Code and Codex, installed once
-  per machine ([plugin/README.md](plugin/README.md)).
+  its review agent as one plugin you install once per machine user in Claude Code
+  or Codex. [Antigravity CLI](plugin/README.md#antigravity-cli) converts the
+  skills for interactive sessions; contested findings use the installed arbiter
+  rubric because its review agent is Claude Code-specific.
+- **Command-line interface (CLI)** — a program operated by typing commands in
+  a terminal rather than using a graphical interface.
 - **Turn budget** — the number of agentic turns (API round-trips: one request
   to the model and its reply, which may hold several content blocks) an agent
   runtime allows one prompt before it aborts the session outright, with no
@@ -2598,10 +2627,11 @@ make, use the entry's term instead.
   [Plugin README](plugin/README.md#the-dispatcher).
 - **Failure class** — one of the closed set of ways a call to an outside
   system fails: rate limited (with the time it clears), unreachable, too
-  costly, server fault, unauthorized, not found, invalid. Each class has
-  one policy: whether the call is retried, what its reader shows meanwhile,
-  and when a person is told. It names what went wrong outside Jig; the
-  *failure channel* is how a failure travels inside it.
+  costly, server fault, unauthorized, not found, invalid or local contention.
+  Local contention means the local request budget was locked and the request
+  never left the host. Each class has one policy for retries, what its reader
+  shows meanwhile, and when a person is told. The *failure channel* is how
+  the failure travels inside Jig.
 - **Transport profile** — what a *governed transport* declares of its
   system's limits: which exist, how each refills, how an answer reports
   them, what a refusal looks like and who owns the quota. It holds no
@@ -2781,6 +2811,13 @@ make, use the entry's term instead.
   starting it again; a pending *follow-up arm* and a parked decision do
   not count as a failure on this release, and a rate-limit wait is logged
   as a quota wall.
+- **Red base** — a repository pause the *dispatcher* infers when pickups of
+  distinct items report the same failing check at the same starting base
+  commit. While it holds, ordinary pickups and relaunches wait; expedited
+  pickups, pull-request drives and follow-ups keep their normal admission.
+  The pause clears when the integration branch's head is observed to have
+  advanced, or a maintainer acknowledges the commit
+  (`dispatch.red_base_resume_at`).
 - **Stuck launch record** — a *launch record* still pending that no tick
   launches again: every launch it is allowed (two) ended as not started or
   unanswered with at least one unanswered, a follow-up's replay can never be
@@ -3025,6 +3062,17 @@ make, use the entry's term instead.
   process with SQLite, first). Optional: a host that never enrolls, or
   whose hub does not answer, dispatches alone. See
   [design/control-plane.md](design/control-plane.md).
+- <a id="hub-enrollment"></a>**Hub enrollment** — the process of registering a
+  dispatcher host with a *hub*. A hub administrator approves which repositories
+  and tracker queues the host may access. The host saves the hub's verified
+  identity and receives a *host credential* and a *watch credential*.
+- <a id="host-credential"></a>**Host credential** — the secret a dispatcher
+  presents to the hub on its own behalf. The hub uses it to identify the host
+  and limit its requests to the repositories and tracker queues it was approved for.
+- <a id="pinned-hub-identity"></a>**Pinned hub identity** — the fingerprint of
+  the hub's public signing key that a host verifies and saves at enrollment.
+  The host uses the saved fingerprint to check that replies are signed by
+  the hub it joined.
 - **Portable core** — the part of the *hub* that holds all its logic and
   runs on every platform unchanged, because it reaches storage, request
   serving, scheduling, outbound calls and observability only through
@@ -3074,9 +3122,10 @@ make, use the entry's term instead.
 - **Redrive** — asking a sender to deliver again a *webhook* that failed:
   the *hub* reads its GitHub App's delivery log every 10 minutes and asks
   GitHub to resend each delivery that failed or timed out (one it refused
-  as over its rate, for one) and that it has not admitted, within the 3
-  days GitHub keeps them. GitHub does not resend a failed delivery on its
-  own; Linear does, so its deliveries are not redriven.
+  as over its rate, for one) and that it has not admitted, as long as the
+  delivery is no older than the *reconciliation sweep*'s interval. GitHub
+  does not resend a failed delivery on its own; Linear does, so its
+  deliveries are not redriven.
 - **Reconciliation sweep** — the *hub*'s slow, scheduled read of every
   target it serves (hourly by default, using conditional requests where the
   source honours them, which GitHub does not charge against its primary
@@ -3109,10 +3158,9 @@ make, use the entry's term instead.
   cursor that expired, or a subscription the cursor did not cover yet. The
   subscriber treats each target named as moved in every kind once and reads
   it, then carries on from the fresh cursor.
-- **Watch credential** — the second credential a host receives when it
-  enrolls in a *hub*, beside its own. It can wait on the *change feed* within
-  the host's scope and do nothing else, so a session that holds it can
-  neither report, claim nor read for its host.
+- <a id="watch-credential"></a>**Watch credential** — a separate secret a
+  drive pass uses to wait for updates on the hub's *change feed* for work
+  within the host's approved scope. Waiting for updates is its only permission.
 - **Ed25519** — a public-key signature system. The hub signs its replies with
   its private key and hosts pin and verify its public-key fingerprint at
   enrollment.
@@ -3549,10 +3597,15 @@ make, use the entry's term instead.
   then dropped.
   See [computed ranking](design/priorities-and-overview.md#computed-ranking-proposes-a-shortlist).
 - **Weights file** — a host's own file, `$JIG_HOME/weights.local.yaml`, never
-  committed, that sets each *priority lane*'s weight and each subscription
-  account's share of new launches. The *dispatcher* reads it on every *tick*,
-  so a change takes effect without a pull request or a restart; a missing
-  file or entry means the defaults.
+  committed, that sets each *priority lane*'s weight, each subscription
+  account's share of new launches, and host-local *repository start policy*
+  overrides. The *dispatcher* reads it on every *tick*, so a change takes
+  effect without a pull request or a restart; a missing file or entry means
+  the defaults.
+- **Repository start policy** — a repository's constraints on starting
+  unallocated work and selected bug work when a host enables priorities
+  enforcement. It lives in the repository configuration and a host can
+  override its individual settings in the *weights file*.
   See [lanes and their weights](design/priorities-and-overview.md#lanes-and-their-weights).
 - **Person profile** — one person's own preferences on a host, planned to
   hold their time zone, their routine with its timed override, and how chat

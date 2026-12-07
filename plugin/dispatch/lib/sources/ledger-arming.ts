@@ -1,7 +1,12 @@
 import { type Adoption, adopts, requiresManualTrustedDrive } from "../adopt.ts";
-import { hasCommand, type LabelConfig } from "../labels.ts";
+import { commandLabel, hasCommand, type LabelConfig } from "../labels.ts";
 import { pickupAsked, type PickupArms } from "../pickup-arms.ts";
-import type { DrivenPr } from "../types.ts";
+import {
+  type BlockedStop,
+  rearmBinding,
+  type RearmStop,
+} from "../rearm-binding.ts";
+import type { DrivenPr, Evidence } from "../types.ts";
 import type { OpenPr } from "./ledgers.ts";
 
 /** What a reading holds that decides whether a pull request with no ledger is armed. */
@@ -21,8 +26,14 @@ export function unarmed(
   pr: OpenPr,
   base: Omit<DrivenPr, "class" | "why" | "evidence">,
   r: ArmingReading,
+  retry = false,
 ): DrivenPr | null {
-  const asked = askedToArm(pr, r);
+  const asked = retry
+    ? {
+        asks: "a person requested another initial arm at this head",
+        evidence: {},
+      }
+    : askedToArm(pr, r);
   if (asked === null) return null;
   // The once-per-head rule needs the commit it arms: without one nothing starts.
   if (typeof pr.headRefOid !== "string" || pr.headRefOid === "")
@@ -62,4 +73,67 @@ function askedToArm(
         asks: "the repository's adoption rule (dispatch.adopt) adopts it",
         evidence: { adopted },
       };
+}
+
+interface RearmReading {
+  labels: LabelConfig | null;
+  slug: string;
+  login: string | null;
+}
+
+/** Evidence from a person's explicit request, where its label remains. */
+export function rearmRequest(
+  pr: OpenPr,
+  r: RearmReading,
+  comments: readonly unknown[],
+  stop: RearmStop | BlockedStop | null,
+  unarmedHead?: string,
+): Evidence {
+  if (
+    r.labels === null ||
+    (stop === null && !hasCommand(r.labels, pr.labels, "rearm"))
+  )
+    return {};
+  const request = rearmBinding(
+    { repo: r.slug, number: pr.number },
+    r.login,
+    comments,
+    commandLabel(r.labels, "rearm"),
+    stop,
+    unarmedHead,
+  );
+  if (hasCommand(r.labels, pr.labels, "rearm")) return request;
+  return typeof request.rearmFailure === "string"
+    ? {
+        rearmFailure: request.rearmFailure,
+        rearmRequestId: request.rearmRequestId ?? null,
+      }
+    : {};
+}
+
+/** A vanished ledger leaves a lapsed request, which the tick still retires. */
+export function noLedger(
+  pr: OpenPr,
+  base: Omit<DrivenPr, "class" | "why" | "evidence">,
+  r: RearmReading & ArmingReading,
+  comments: readonly unknown[],
+): DrivenPr | null {
+  const request = rearmRequest(
+    pr,
+    r,
+    comments,
+    null,
+    pr.headRefOid ?? undefined,
+  );
+  const drive = unarmed(pr, base, r, request.rearmUnarmed === true);
+  if (drive !== null)
+    return { ...drive, evidence: { ...drive.evidence, ...request } };
+  return typeof request.rearmExpired === "string"
+    ? {
+        ...base,
+        class: "unplaced",
+        why: request.rearmExpired,
+        evidence: request,
+      }
+    : null;
 }

@@ -3,9 +3,11 @@ import {
   conflictFixCommands,
   conflictRepairRounds,
   fixRemote,
+  type RepairDispatch,
 } from "./settings.ts";
 
 import { driverRuntime } from "./runtime.ts";
+import { handleRepairProviderWall } from "./review-quota.ts";
 
 import type { DriveRoundContext } from "./round-context.ts";
 
@@ -157,20 +159,44 @@ async function attemptConflictRepair(
     return "continue";
   }
   const settlement = await settleMerge();
-  if (settlement !== null || resolveCode !== 0)
+  if (
+    settlement !== null ||
+    (resolveCode !== 0 && resolve.providerWall == null)
+  )
     recordConflictSettlement(context.pr, resolveCode, settlement);
+  return await conflictPassOutcome(context, resolve);
+}
+
+async function conflictPassOutcome(
+  context: DriveRoundContext,
+  resolve: Extract<RepairDispatch, { dispatched: true }>,
+): Promise<number | "continue" | undefined> {
   // Same post-pass mailbox precedence as the CI-repair call site
   // above — see its own comment for why.
   if (resolve.postPassMailboxExit !== null) return resolve.postPassMailboxExit;
+  if (resolve.postPassStop !== undefined) return resolve.postPassStop;
   // Same PR_NOT_OPEN preservation as the CI-repair call site above —
   // see its own comment for why.
-  if (resolveCode === 5) {
+  if (resolve.code === 5) {
     console.error(
       `PR #${context.pr} stopped being open during the conflict-resolution pass; stopping.`,
     );
     return 5;
   }
-  if (resolveCode === 0) return "continue";
+  if (resolve.providerWall != null)
+    return await handleRepairProviderWall(
+      resolve.providerWall,
+      context,
+      resolve.providerIdentity,
+      // The pass was charged above; when that spent the last conflict-repair
+      // attempt, a reopened window has nothing left to retry — parking lets a
+      // re-arm after the reset start a fresh budget, where sleeping would hold
+      // this drive's locks for hours to reach the same stop.
+      context.conflictRepairs < conflictRepairRounds()
+        ? undefined
+        : "no conflict-resolution pass remains to use the reopened window",
+    );
+  if (resolve.code === 0) return "continue";
   console.error(
     "the conflict-resolution pass failed; stopping with the manual fix below.",
   );

@@ -27,8 +27,9 @@ opens the PR and arms this drive. Alongside: the repository's own
 continuous-integration (CI) repair procedure for red CI, if it has one, and
 [`/jig:resolve-conflicts`](../resolve-conflicts/SKILL.md) when the
 branch conflicts with its base.
-Downstream: a human merges, then whatever the merge still owes (issue state,
-cleanup, live verification) is the consumer's own follow-up step.
+Downstream: a person merges, or the dispatcher merges under a repository's
+[delegated merge policy](../../CONFIGURATION.md#delegated-merge). The
+consumer's follow-up step settles issue state, cleanup and live verification.
 
 > **Human?** The page for you is [README.md](README.md) — the exit states read
 > as "what you do now", what the drive will never do, how to stop and resume it
@@ -199,7 +200,8 @@ consumer polling `--json` for one of these states will never see it there.
 | `REVIEW_SKIPPED` | 22 | The reviewer's skip notice names this head and Jig cannot verify that an earlier review covers it or that nothing remained for review. A review-object reviewer can also stop here if its check run on the head reads `Review paused…` or `Review skipped…` (a draft skip is not one: on a draft it converges provisionally, on a Ready PR it waits for the review), the reason naming which and quoting the title. No review of this head will come; a person reviews the change and has the reviewer review the head (or resume its reviews), or pushes a commit it reviews, then re-arms. A skipped head whose diff is unchanged can converge on the earlier review. For a current-head notice without a stamp, convergence requires an explicit `review.skip_excluded_paths` list that covers the entire diff ([terminal-states.md § The reviewer skips a head](references/terminal-states.md)) |
 | `CHECK_RUNS_UNREADABLE` | 25 | The head's check-runs listing ran into a deadline or its page bound: each page may take `GH_CALL_TIMEOUT`, the whole listing four times that, and a read at most 100 pages (with `JIG_FORGE_BUDGET=off`, `gh` pages a fresh listing itself under the whole-read bound, with no page bound). Nothing was judged, and the reason names the pages read. `drive-status.ts` retries it as it retries `INDETERMINATE`, except at the page bound; `drive.ts` also ends with it when the cancelled-run recovery, the CI hold's release or the final CI proof cannot read the listing, and when a review pass's `finish-round.ts` reports it in the finish record bound to that pass's launch and round, whatever the pass process exited (except a pass the driver's own timeout ended, whose earlier record never masks the cancellation). Under `jig dispatch` the dispatcher re-drives it once per head commit, and a second such stop on that head goes to a person as a systematic read failure |
 | `PASS_DEADLINE` | 15 | The pass hit `$DRIVE_PR_PASS_TIMEOUT` (default 90m) and was sent a kill signal — witnessed-terminated before the locks release where the POSIX group-based witness *can* see the survivor, held instead in that case; a descendant that escaped the process group is an unhandled false-witness gap, not a covered case (see [terminal-states.md](references/terminal-states.md)). `drive.ts` only — the one stop here that can fire while a round is still *in flight*, which is where the hangs are. The driver **restarts** from a witnessed kill, leaving what the pass left in the tree for the next pass, up to `drive.pass_deadline_retries` (default 2) per drive (§ Running it); this exit is the deadline recurring past that budget, and says so, or a kill that could not be witnessed, which exits here at once with the locks held and spends no budget. Under `jig dispatch` the dispatcher re-drives this stop once per head commit, in the tree it stopped in when it left work there, and a drive re-armed in that tree inherits those edits as its own to finish |
-| `QUOTA_PARKED` | 16 | The pass died on a subscription usage wall that will not reopen within the sleep bound. `drive.ts` only, and **not a failure of the drive loop** — but the pass may have modified or committed locally before hitting the wall, so read what the stop lists the pass left (the uncommitted paths and the unpushed commits, or that there are none) before re-arming. A *short* window never reaches this state — the drive sleeps through that one and resumes. The exit names the account the wall belongs to and prints the re-arm command: a pass that bills **another** account may pick the drive up now, the same account only after the reset (§ Picking up a stopped drive) |
+| `PASS_PERMISSION_REQUIRED` | 26 | A headless pass stopped on a tool request for input. The stop names the account and tool and lists the edits and commits the pass left. The drive inherits those edits when restarted in the same worktree. Under `jig dispatch` the dispatcher re-drives the stop once per head commit |
+| `QUOTA_PARKED` | 16 | The pass hit a subscription usage wall beyond the sleep bound or a provider account refusal. The dispatcher holds a spent-credit account and can re-arm on another eligible account. `drive.ts` only, and **not a failure of the drive loop** — but the pass may have modified or committed locally before hitting the wall, so read what the stop lists the pass left (the uncommitted paths and the unpushed commits, or that there are none) before re-arming. A *short* window never reaches this state — the drive sleeps through that one and resumes. The exit names the account the wall belongs to and prints the re-arm command: a pass that bills **another** account may pick the drive up now, the same account only after the reset (§ Picking up a stopped drive) |
 | `MAILBOX_STOPPED` | 18 | A mailbox `stop` for this driver (one naming its generation, or one naming none) ended `drive.ts` at a round boundary, after any running pass completed; the outbox carries its `ack`. A stop naming no generation stops every later driver too: resume it before re-arming |
 | `MAILBOX_PAUSE_TIMEOUT` | 19 | A mailbox `pause` remained active past `$DRIVE_PR_PAUSE_MAX_SEC` (default 30m). Resume the pause directive and re-arm |
 | `CI_REPAIR_SPENT` | 21 | The diagnosing CI-repair session could not complete the repair on the failing head. Once the CI-repair passes per head and failing check (`drive.ci_repair_rounds`; `DRIVE_PR_CI_REPAIR_ROUNDS` for one run) are spent, the drive starts one `ci-diagnose` session on that head; this is the stop when that session pushes no repair. The handoff carries its diagnosis and the tracker issue it names, when it recorded them. A re-arm on the same head stops here again at once, unless an answer has removed the park its diagnosis named; a new head starts with a fresh budget. Under `jig dispatch` a stop with a diagnosis on the current head is a person's, and one without is re-driven once per head commit. With repair disabled (`0`), or a verdict that names no failing check, the stop stays `1` |
@@ -1094,9 +1096,10 @@ How long one session is allowed to run before handing off is set per drive with
 `--handoff-at` — see § Handing off before you degrade.
 
 When a final CI step exits indeterminate, the drive log and stop record
-name the step and its error. Use that reason to diagnose a stopped drive.
-Dispatch reports a failed read as **read failed** and other tool errors as
-**tool failed**. A failed gate or CI check is reported as **gates failed**.
+name the step and its error. An unanswered pass process scan or takeover
+doctor read also records which read failed. Dispatch reports those read
+failures as **read failed**, tool errors as **tool failed**, and failed gates
+or CI checks as **gates failed**.
 
 ### Picking up a stopped drive
 
@@ -1117,7 +1120,10 @@ stops admit it on a mechanical state:
   behind the same wall. A pass that bills **another** account is admitted.
   A same-account re-arm is admitted once the recorded reset has passed, or
   with `--window-reopened` only if you know the window has reopened: a person
-  passes it, never an agent, as with `clear-lease`.
+  passes it, never an agent, as with `clear-lease`. A park on a refused
+  sign-in or a provider's refused credential (its window `unauthorized`)
+  has no reset and admits any account: a pass still refused parks again
+  before it does any work.
 - **[`MAX_ROUNDS`](../../protocol/drive-exits.md).** A re-arm with `--rearm-budget` (`arm-drive.ts`
   forwards it; the dispatcher passes it only on a re-arm a person asked for,
   never on the steward's or the tick's) grants one more round budget when
@@ -1226,8 +1232,10 @@ Replacing a driver that still holds its locks is a **takeover**:
 bun "${CLAUDE_SKILL_DIR}/scripts/drive.ts" <PR> --take-over --bots-only -- claude -p "/jig:drive-pr --bots-only <PR>"
 ```
 
-It reads the holder's `drives.ts` `--doctor` verdict and is admitted only
-against a holder that is `WEDGED`, or whose process is confirmed gone by its
+It reads the `drives.ts` doctor verdict for this pull request and limits
+ledger recovery to the same pull request. A failed read refuses the takeover
+and reports the helper's exit code, whether its deadline fired and the first
+lines of standard error when present. A takeover is admitted only against a holder that is `WEDGED`, or whose process is confirmed gone by its
 recorded identity (its pid answers no signal, or now belongs to a process
 with another start time on POSIX, or another boot; Windows refuses a PID
 that still answers when its identity cannot be verified) with nothing left
@@ -1594,13 +1602,16 @@ restarted, with or without work in the tree, with a notice that starts
 `drive.pass_deadline_retries`. Only Linux's `/proc` shows the token: on
 another POSIX host only a process still in the pass's process group is
 found, and on Windows none is, so never rely on that cleanup there. On
-Linux, an unreadable environment can block cleanup only if the process
-could have started with or after the pass. The driver retries those reads
-within a deadline. If `/proc` cannot be listed but the pass has a process
-group, it falls back to the system process table and can find only tasks that
-remain in that group; a detached task can therefore escape that scan. Without
-that fallback, if it still cannot inspect a possible descendant, or cannot
-list processes, it stops the drive with its locks held. If a pass
+Linux, the driver retries unreadable environments only for possible pass
+descendants. A live, older ancestor outside the driver's pre-pass parent
+chain can rule out a candidate, and so can a younger ancestor reached
+before any of the driver's ancestors whose readable, well-formed
+environment lacks the pass token and which is outside the pass's process group and cgroup, both known. The original
+clone repeats the same check when re-arming a retained pass. If the scan still cannot answer, the driver
+retains both locks, records the program names and read errors in its stop,
+and reports `LIVENESS_READ_FAILED`. Re-arm from the original clone once its
+scan shows no remaining pass processes. Another clone cannot clear that
+stop from the ledger alone. If a pass
 exits `0` with uncommitted edits and this tree's unverified holds from the
 current round, the driver stops as [`WORKTREE_UNCLEAN`](../../protocol/drive-exits.md), naming the
 unfinished held fixes. This stop does not claim convergence.
@@ -1642,7 +1653,8 @@ bun "${CLAUDE_SKILL_DIR}/scripts/foreground-wait.ts" launch -- bun "${CLAUDE_SKI
 
 Wait — its own call, repeated until it prints a final status. It blocks up to
 540 s by default (`--max-sec N` to shorten), so set the Bash tool's `timeout`
-above that and below its 600000 ms max:
+above that and below its 600000 ms max. Supply a positive integer for `N`.
+An invalid or missing value after `--max-sec` exits `2`.
 
 **exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
 
@@ -1666,6 +1678,9 @@ The supervisor establishes its own process identity before executing the
 command. If ownership cannot be established, the command does not execute and
 the wait reports failure. A short successful command can therefore finish
 before the next process snapshot without losing its ownership anchor.
+If the supervisor cannot publish a startup record, the launch fails. When
+the command has started, the supervisor cancels it and checks that its
+process tree stopped before reporting the outcome.
 
 Never call `launch` to resume a wait: a second copy of the command (a second
 push, or a commit racing the first's `index.lock`) would start beside the
@@ -2124,7 +2139,15 @@ double the spacing up to `review.reviewer_poll_max_seconds` (default 300
 seconds). A completed neutral check titled `Review did not complete` with
 no review of the current head ends the wait with `REVIEWER_FAILED`.
 
-**On a host enrolled in a hub (`hub` in the machine file), the wait holds on the hub's change feed**: no forge call until the pull request moves or the wait reaches `review.reviewer_poll_max_seconds`, then the moved kinds' detectors where the waiting cache can reuse the report it held, a full read otherwise; a failed call polls one `--interval` later, as without a hub.
+**On a host enrolled in a hub (`hub` in the machine file), the wait holds on the hub's change feed.**
+When the pull request moves or the wait reaches `review.reviewer_poll_max_seconds`,
+the drive reads the moved kinds' detectors where it can reuse the cached
+report, or makes a full read otherwise. These reads respect forge quota,
+including when quota defers a poll past the deadline. After a hub failure,
+the drive falls back to timed polling and waits at least a minute before
+asking the hub again. A rate limit defers the next poll and hub call until
+both the transport's fallback hold and any signed retry delay have elapsed.
+Other signed retry delays can extend the wait before asking the hub again.
 
 **Unchanged waiting polls use conditional REST detectors.**
 `evaluate()` reuses only an `AWAITING_REVIEWER` observation with a reviewer
@@ -3471,7 +3494,11 @@ That is the whole of step 6. It performs, in this exact order:
    absent, those checks incomplete and the PR reading `CONFLICTING`, where
    they cannot run, prints `conflicting` and holds nothing; with a required
    check that never ran on the head, parks `missing-required-run`, or prints
-   `workflow-change` and holds nothing when this push changes the workflows);
+   `workflow-change` and holds nothing when this push changes the workflows).
+   After a release, a completed required failure behind newer skips permits
+   an unheld repair push (`required-check-failed`) when the other required
+   checks meet the hold precondition. A newer queued or running check still
+   waits. Final CI and verification still require success;
 3. `bun "${CLAUDE_SKILL_DIR}/scripts/guarded-push.ts"` — the push, with the PR's liveness re-checked at the
    instant of the push and an explicit refspec at its own head branch;
 4. `bun "${CLAUDE_SKILL_DIR}/scripts/drive-state.ts" stamp-held` — stamps the pushed SHA onto the holds *this*
@@ -4087,7 +4114,31 @@ on the answer:
   nobody is awake to perform;
 - anything else — a **weekly** window, one that cannot be classified, a reset
   that cannot be resolved or that lands beyond the bound: **exit `16`,
-  QUOTA_PARKED**, and say so as a clock rather than as a fault.
+  QUOTA_PARKED**, and say so as a clock rather than as a fault;
+- a refused **sign-in** at the pass's startup (an API error record whose
+  `error` is `authentication_failed` or whose text opens on a recognised
+  sign-in phrase, `shared/sign-in-phrase.ts`, before the pass's first model
+  turn; a later one is an ordinary failed pass): the same stop, with the park's
+  window `unauthorized`, re-armable once the account is signed in again or
+  on another account. A review pass and a repair pass (conflict, CI repair,
+  CI diagnosis, backlog verification) both read it; a repair pass refused
+  this way did no work, so it is not charged to its repair budget. It is
+  the only subscription-account wall a repair pass reads.
+
+On an OpenCode provider account, the driver reads refusals from the pass's
+JSON output. `provider.rate-limit` and `provider.go-limit` are usage limits.
+The driver sleeps through a reported reset within the sleep bound, or records
+a quota park and exits `16`. Only a failed pass's refusal counts: one a pass
+printed and then recovered from before exiting successfully is not a wall.
+A spent-credit refusal outranks a later rate limit in the same pass, because
+waiting does not clear it. A credit refusal or a credential refusal at
+startup also parks the drive; a repair pass refused at startup is not charged
+to its repair budget, like the transcript-read sign-in above. A
+conflict-resolution pass's wall is slept through only while its repair budget
+has another attempt — once that is spent the drive parks instead, so a re-arm
+after the reset starts a fresh budget rather than holding this drive's locks
+through the wait. The same quota handling applies after a failed review or
+repair pass.
 
 The asymmetry is deliberate and every uncertainty resolves toward stopping:
 sleeping when we should have stopped strands a drive — and its locks, and

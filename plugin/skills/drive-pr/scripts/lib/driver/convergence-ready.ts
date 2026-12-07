@@ -9,6 +9,7 @@ import { markReady } from "./paths.ts";
 import { MARK_READY_OUTCOMES } from "./settings.ts";
 
 import { cardOnReady } from "./orca-card.ts";
+import { logChildStderr } from "./failure-stop.ts";
 
 async function markConvergedReady(
   status: Record<string, unknown>,
@@ -31,8 +32,9 @@ async function markConvergedReady(
       "--reason",
       "converged with no round to run",
     ]),
-    { stderr: "inherit", timeoutSec: markReadyTimeoutSeconds() },
+    { timeoutSec: markReadyTimeoutSeconds() },
   );
+  logChildStderr(rc);
   // LIVENESS FIRST, and it wins over the convergence this branch was
   // about to report. Exit 5 means `mark-ready.ts` re-read the PR —
   // AFTER the gate did — and found it merged or closed. That is a

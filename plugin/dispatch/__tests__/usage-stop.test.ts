@@ -15,7 +15,7 @@ import { failedStartup, startupWall } from "../lib/session-startup.ts";
 import { stateDb } from "../lib/state.ts";
 import { readTranscriptCopy } from "../lib/transcript-copy.ts";
 import { wallOf } from "../lib/walls.ts";
-import { isoFromMs } from "../../shared/time.ts";
+import { currentMs, isoFromMs } from "../../shared/time.ts";
 import {
   assignedIssue,
   mergedPr,
@@ -31,6 +31,10 @@ import {
   waitFor,
 } from "./launch-fixtures.ts";
 import { applyTick, claudeRuns, withOrigin } from "./pickup-fixtures.ts";
+
+/** The follow-up stage's start and the merge times, inside the 7-day look-back so later ticks still see the merges. */
+const STAGE_START = isoFromMs(currentMs() - 48 * 60 * 60 * 1000);
+const MERGED_AT = isoFromMs(currentMs() - 12 * 60 * 60 * 1000);
 
 const SESSION = "11111111-2222-3333-4444-555555555555";
 const SENTINEL = "private working note";
@@ -298,7 +302,7 @@ test("a usage notice in a pickup's, a follow-up's and a steward's transcript wal
   withOrigin(w);
   w.setIssues([assignedIssue(12, "factory-bot", [])]);
   w.setAssigner(12, "maintainer", "WRITE");
-  w.setPrs("merged", [mergedPr(9, "feature/done", "2026-10-31T12:00:00Z")]);
+  w.setPrs("merged", [mergedPr(9, "feature/done", MERGED_AT)]);
   w.setComments(9, []);
   const ws = join(w.root, "ws-9");
   mkdirSync(ws, { recursive: true });
@@ -307,7 +311,7 @@ test("a usage notice in a pickup's, a follow-up's and a steward's transcript wal
   const b = { ...account(w, "b", "b@example.com"), max: 5 };
   const stages = ["pickup", "followup", "steward"] as const;
   const settings = { steward: { enabled: true } };
-  const repo = { followup_since: "2026-10-30T00:00:00Z" };
+  const repo = { followup_since: STAGE_START };
   machineFile(w, [a], settings, [...stages], repo);
   const first = (await applyTick(w, false)).repos[0]?.launches ?? [];
   const launched = first.filter((row) => row.outcome === "launched");
@@ -370,7 +374,7 @@ test("a nonzero pass that printed a question or recorded a result still walls on
     `issue_tracker:\n  adapter: github\n  github:\n    repository: ${SLUG}\ndispatch:\n  identity: factory-bot\n  followup_command: /followup\n`,
   );
   withOrigin(w);
-  w.setPrs("merged", [mergedPr(9, "feature/done", "2026-10-31T12:00:00Z")]);
+  w.setPrs("merged", [mergedPr(9, "feature/done", MERGED_AT)]);
   w.setComments(9, []);
   const ws = join(w.root, "ws-9");
   mkdirSync(ws, { recursive: true });
@@ -380,7 +384,7 @@ test("a nonzero pass that printed a question or recorded a result still walls on
     [{ ...account(w, "a", "a@example.com"), max: 5 }],
     {},
     ["followup"],
-    { followup_since: "2026-10-30T00:00:00Z" },
+    { followup_since: STAGE_START },
   );
   // Write a Question: line before exiting 1 on a verified transcript quota notice.
   writeFileSync(
@@ -424,8 +428,8 @@ test("a nonzero pass that printed a question or recorded a result still walls on
 
   // Without a verified quota error in the transcript, a quick exit with a printed question suppresses startup heuristics (no wall, no startup class).
   w.setPrs("merged", [
-    mergedPr(9, "feature/done", "2026-10-31T12:00:00Z"),
-    mergedPr(10, "feature/other", "2026-10-31T12:00:00Z"),
+    mergedPr(9, "feature/done", MERGED_AT),
+    mergedPr(10, "feature/other", MERGED_AT),
   ]);
   w.setComments(10, []);
   const ws10 = join(w.root, "ws-10");
@@ -442,7 +446,7 @@ test("a nonzero pass that printed a question or recorded a result still walls on
     ],
     {},
     ["followup"],
-    { followup_since: "2026-10-30T00:00:00Z" },
+    { followup_since: STAGE_START },
   );
   const second = (await applyTick(w, false)).repos[0]?.launches.filter(
     (l) => l.outcome === "launched",
@@ -473,7 +477,7 @@ test("a follow-up or pickup that printed a question with no result before hittin
   withOrigin(w);
   w.setIssues([assignedIssue(12, "factory-bot", [])]);
   w.setAssigner(12, "maintainer", "WRITE");
-  w.setPrs("merged", [mergedPr(9, "feature/done", "2026-10-31T12:00:00Z")]);
+  w.setPrs("merged", [mergedPr(9, "feature/done", MERGED_AT)]);
   w.setComments(9, []);
   const ws = join(w.root, "ws-9");
   mkdirSync(ws, { recursive: true });
@@ -481,7 +485,7 @@ test("a follow-up or pickup that printed a question with no result before hittin
   const a = { ...account(w, "a", "a@example.com"), max: 5 };
   const b = { ...account(w, "b", "b@example.com"), max: 5 };
   const stages = ["pickup", "followup"] as const;
-  const repo = { followup_since: "2026-10-30T00:00:00Z" };
+  const repo = { followup_since: STAGE_START };
   machineFile(w, [a], {}, [...stages], repo);
   writeFileSync(
     join(w.dir, "claude-said"),

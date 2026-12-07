@@ -8,8 +8,10 @@
  * repository's prefix.
  *
  * Checked before the write: `drive` only on an open pull request with no
- * drive ledger and no `drive` label yet; `rearm` on a stopped drive with a
- * known local tree and no person's stop; `withdraw-rearm` only where a
+ * drive ledger, no prior attempt holding the head and no `drive` label yet;
+ * `rearm` on a held initial arm, or on a stopped drive (or a running one
+ * whose driver this host shows gone, which no launch holds) with a known
+ * local tree and no person's stop; `withdraw-rearm` only where a
  * request label remains; `hold` only where no `hold` label
  * is; `release` only where one is.
  */
@@ -27,7 +29,12 @@ import {
 } from "../../dispatch/lib/rearm-binding.ts";
 import { recordRearmLockRead } from "../../dispatch/lib/rearm-lock-needs.ts";
 import { readSection } from "../../dispatch/lib/section.ts";
-import { type DriveReading, readDrive } from "../../ask/lib/drive.ts";
+import {
+  armRecovery,
+  type DriveReading,
+  readDrive,
+} from "../../ask/lib/drive.ts";
+import { LIVENESS_READ_FAILED } from "../../skills/drive-pr/scripts/lib/status/probe-stop.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import {
   readComments,
@@ -48,6 +55,7 @@ interface PullFacts {
   url: string;
   tree?: string;
   stop?: RearmStop;
+  armHead?: string;
   /** The stop spent the drive's round budget (`MAX_ROUNDS`), which the re-arm extends. */
   budgetSpent?: boolean;
 }
@@ -110,6 +118,17 @@ async function driveFacts(
     return refused(
       `whether pull request ${pr} has a drive ledger cannot be told: ${d.ledger}`,
     );
+  if (d.armHold?.kind === "unread") return refused(d.armHold.why);
+  if (d.armHold?.kind === "armed") {
+    if (verb === "drive") return refused(armRecovery(d.armHold.why, ctx.name));
+    const fault = lockFault(d, ctx, d.ledger, dryRun);
+    if (fault !== null) return refused(fault);
+    if (d.records.some((r) => pendingRearm(r.record)))
+      return refused(
+        `pull request ${pr} still has a delivered rearm awaiting acknowledgment; let the tick finish removing its request label before sending another`,
+      );
+    return ok({ labels: doc.labels, url: doc.url, armHead: doc.head });
+  }
   if (verb === "rearm") return rearmFacts(d, ctx, doc, dryRun);
   if (d.ledger !== null)
     return refused(
@@ -163,28 +182,56 @@ function rearmFault(
   const ledger = d.ledger;
   if (ledger === null || typeof ledger === "string")
     return `pull request ${pr} has no readable drive ledger to re-arm`;
-  if (ledger.driver.state !== "stopped")
-    return `pull request ${pr}'s drive is running: rearm takes a stopped drive`;
-  if (
-    ledger.driver.personStop !== undefined ||
-    ledger.driver.exit === DRIVE_EXIT.MAILBOX_STOPPED ||
-    ledger.driver.exit === DRIVE_EXIT.MAILBOX_PAUSE_TIMEOUT
-  )
-    return `pull request ${pr}'s drive was stopped by a person: rearm refuses a person's stop`;
-  if (!rearmableStop(ledger))
-    return `pull request ${pr}'s drive has completed: rearm requires an eligible stop`;
+  const stop = stopFault(d, ledger, pr);
+  if (stop !== null) return stop;
   if (d.records.some((r) => pendingRearm(r.record)))
     return `pull request ${pr} still has a delivered rearm awaiting acknowledgment; let the tick finish removing its request label before sending another`;
   if (d.answer.holder !== "none")
     return `pull request ${pr}'s drive is still held on ${d.answer.holder.host}: rearm requires a stopped drive with no active launch`;
+  if (ledger.driver.probe?.state === LIVENESS_READ_FAILED) {
+    if (d.row?.clone !== ledger.driver.clone)
+      return "rearm needs the retained pass to be rechecked in the original clone; send rearm there once the scan is clear";
+    const pending = d.row.pendingPass;
+    if (pending !== undefined && pending.fault !== null)
+      return `the old pass has not been witnessed gone: ${pending.fault}; recheck the processes on the original host and rearm once the scan is clear`;
+  }
   return lockFault(d, ctx, ledger, dryRun);
+}
+
+/** Why the ledger's stop is not one a re-arm takes; `null` when it is. A running ledger whose driver this host shows gone is a stop its driver could not record. */
+function stopFault(d: DriveReading, ledger: Ledger, pr: string): string | null {
+  const running = ledger.driver.state === "running";
+  const died = running && d.presence?.gone === true;
+  if (running && !died) return runningFault(d, pr);
+  if (personStopped(ledger))
+    return `pull request ${pr}'s drive was stopped by a person: rearm refuses a person's stop`;
+  if (!died && !rearmableStop(ledger))
+    return `pull request ${pr}'s drive has completed: rearm requires an eligible stop`;
+  return null;
+}
+
+/** Whether a person stopped the drive: a recorded stop, or one through its mailbox. */
+function personStopped(ledger: Ledger): boolean {
+  const { personStop, exit } = ledger.driver;
+  return (
+    personStop !== undefined ||
+    exit === DRIVE_EXIT.MAILBOX_STOPPED ||
+    exit === DRIVE_EXIT.MAILBOX_PAUSE_TIMEOUT
+  );
+}
+
+/** Why a drive its ledger records running is not re-armed: a launch or lock holds it, or this host could not show its driver gone. */
+function runningFault(d: DriveReading, pr: string): string {
+  if (d.presence === null)
+    return `pull request ${pr}'s drive is running: rearm takes a stopped drive`;
+  return `pull request ${pr}'s drive is recorded running, and this host could not show its driver gone (${d.presence.why}): it may be dead, but rearm takes a stopped drive or one whose driver the host it ran on shows gone; send rearm there, or stop the drive first`;
 }
 
 /** An unreadable or possibly live local lock prevents a second launch. */
 function lockFault(
   d: DriveReading,
   ctx: AskContext,
-  ledger: Ledger,
+  ledger: Ledger | null,
   dryRun: boolean,
 ): string | null {
   const unread = ctx.reading
@@ -192,11 +239,12 @@ function lockFault(
     .records.find((s) => s.record === "drive-lock" && !s.read);
   const reason =
     unread === undefined ? null : (unread.detail ?? "no reason given");
-  const report = dryRun ? "" : noteLockRead(ctx, ledger, reason);
+  const report =
+    dryRun || ledger === null ? "" : noteLockRead(ctx, ledger, reason);
   if (reason !== null)
     return `the driver lock could not be read: ${reason}; rearm waits until its state is known${report}`;
   if (d.row !== null && d.row.lock !== "empty" && d.row.lock !== "stale")
-    return `the local driver lock is ${d.row.lock}: rearm requires a stopped drive with no live or uncertain lock`;
+    return `the local driver lock is ${d.row.lock}: rearm requires no live or uncertain lock`;
   return null;
 }
 
@@ -236,10 +284,17 @@ const ACTS: Record<LabelVerb, string> = {
 };
 
 /** The tick reading a label: under the followup stage for a follow-up's, the rearm stage for a drive's. */
-function tickReader(ctx: AskContext, verb: LabelVerb): TickReader {
+function tickReader(
+  ctx: AskContext,
+  verb: LabelVerb,
+  armHead: string | undefined,
+): TickReader {
   return {
     stage: ctx.address.station === "followup" ? "followup" : "rearm",
-    reader: (tick) => `${tick}, ${ACTS[verb]}`,
+    reader: (tick) =>
+      armHead === undefined
+        ? `${tick}, ${ACTS[verb]}`
+        : `${tick}, which attempts one fresh arm at head ${armHead} and consumes the request once launched`,
   };
 }
 
@@ -275,12 +330,26 @@ function rearmNotice(facts: PullFacts): string | null {
   return tree === null ? budget : `${tree} ${budget}`;
 }
 
+/**
+ * Whether a re-read ledger is still one a re-arm may bind: an eligible stop,
+ * or still running with no person's stop, the driver this host showed gone
+ * not yet replaced. The tick binds the request only while this host still
+ * shows that driver gone (`rearmStopOf`).
+ */
+function rearmTarget(ledger: Ledger): boolean {
+  const { state, personStop } = ledger.driver;
+  return (
+    rearmableStop(ledger) || (state === "running" && personStop === undefined)
+  );
+}
+
 /** Re-read the forge immediately before changing a re-arm request. */
 async function rearmWriteFault(
   ctx: AskContext,
   target: ClaimTarget,
   label: string,
   stop: RearmStop | undefined,
+  armHead: string | undefined,
   requestId: number | undefined,
 ): Promise<Outcome<void, "refused">> {
   const [pull, comments] = await Promise.all([
@@ -300,7 +369,7 @@ async function rearmWriteFault(
       comments.failure.cause,
     );
   const carries = pull.value.labels.includes(label);
-  if (stop === undefined) {
+  if (stop === undefined && armHead === undefined) {
     const newest = latestRearmBinding(target, ctx.login, comments.value, label);
     return carries && newest?.id === requestId
       ? ok(undefined)
@@ -308,13 +377,20 @@ async function rearmWriteFault(
           "the pending rearm request changed before it could be withdrawn",
         );
   }
-  const { canonical } = snapshotFromListing(comments.value, ctx.login);
-  return !carries &&
-    pull.value.state === "OPEN" &&
-    canonical?.comment.id === stop.comment &&
-    canonical.parsed.kind === "ledger" &&
-    canonical.parsed.ledger.generation === stop.generation &&
-    rearmableStop(canonical.parsed.ledger)
+  const { canonical, malformed } = snapshotFromListing(
+    comments.value,
+    ctx.login,
+  );
+  const stillMatches =
+    armHead !== undefined
+      ? pull.value.head === armHead &&
+        canonical === null &&
+        malformed.length === 0
+      : canonical?.comment.id === stop?.comment &&
+        canonical?.parsed.kind === "ledger" &&
+        canonical.parsed.ledger.generation === stop?.generation &&
+        rearmTarget(canonical.parsed.ledger);
+  return !carries && pull.value.state === "OPEN" && stillMatches
     ? ok(undefined)
     : refused(
         "the pull request, drive stop or pending rearm request changed before the request could be sent",
@@ -365,10 +441,18 @@ async function bindRearm(
   target: { repo: string; number: number },
   label: string,
   verb: LabelVerb,
-  stop: Parameters<typeof rearmWriteFault>[3],
+  stop: RearmStop | undefined,
+  armHead: string | undefined,
   requestId: number | undefined,
 ): Promise<Outcome<{ url: string | null; unsent?: string }, "refused">> {
-  const fault = await rearmWriteFault(ctx, target, label, stop, requestId);
+  const fault = await rearmWriteFault(
+    ctx,
+    target,
+    label,
+    stop,
+    armHead,
+    requestId,
+  );
   if (!fault.ok) return fault;
   const bound = await writeRearmBinding(
     target,
@@ -377,6 +461,7 @@ async function bindRearm(
     stop ?? null,
     {
       ...(requestId === undefined ? {} : { requestId }),
+      ...(armHead === undefined ? {} : { armHead }),
     },
   );
   if (!bound.ok) return bound;
@@ -408,10 +493,10 @@ export async function planLabel(
   const add = verb !== "release" && verb !== "withdraw-rearm";
   const stateFault = labelStateFault(verb, pr, label, carries);
   if (stateFault !== null) return refused(stateFault);
-  const { url, stop } = facts.value;
+  const { url, stop, armHead } = facts.value;
   const target = { repo: ctx.address.repo, number: pr };
-  const tick = tickReader(ctx, verb);
-  const rearm = stop !== undefined || verb === "withdraw-rearm";
+  const tick = tickReader(ctx, verb, armHead);
+  const rearm = verb === "rearm" || verb === "withdraw-rearm";
   let requestId: number | undefined;
   if (verb === "withdraw-rearm") {
     const current = await currentRequestId(ctx, target, label);
@@ -441,6 +526,7 @@ export async function planLabel(
           label,
           verb,
           stop,
+          armHead,
           requestId,
         );
         if (!bound.ok) return bound;

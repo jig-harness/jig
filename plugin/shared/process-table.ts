@@ -1,5 +1,6 @@
 /** One bounded, platform-native snapshot for identity and descendant checks. */
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { swallow } from "./errors.ts";
 import { parseMs } from "./time.ts";
 import { fixtureObserver } from "./fixture-observer.ts";
@@ -69,6 +70,43 @@ export function parsePosixProcessTable(output: string): ProcessRow[] | null {
   return rows.length ? rows : null;
 }
 
+/**
+ * Linux's ps lstart is only precise to one second. A caller that holds a
+ * process tree can opt into /proc's start tick, so a PID reused within that
+ * second is not adopted. Ordinary process identities retain ps's portable
+ * form for compatibility with persisted locks.
+ */
+export function preciseLinuxIdentity(
+  row: ProcessRow,
+  readProc: (path: string) => string = (path) => readFileSync(path, "utf8"),
+): ProcessRow {
+  if (process.platform !== "linux") return row;
+  try {
+    const stat = readProc(`/proc/${row.pid}/stat`);
+    const close = stat.lastIndexOf(")");
+    if (close < 0) return row;
+    const fields = stat
+      .slice(close + 2)
+      .trim()
+      .split(/\s+/);
+    // Fields after comm begin at state (field 3). Bind the tick to this ps
+    // row's stable ancestry before retaining it: a pid can be reused between
+    // the two reads. State is intentionally excluded because it can change
+    // while one process remains live.
+    const [, ppid, pgrp] = fields;
+    if (Number(ppid) !== row.ppid || Number(pgrp) !== row.pgid)
+      return { ...row, start: "" };
+    // starttime is field 22.
+    const ticks = fields[19];
+    if (ticks && /^\d+$/.test(ticks))
+      return { ...row, start: `${row.start} [linux-start:${ticks}]` };
+  } catch {
+    // A process can exit between ps and /proc. Keep the portable identity;
+    // callers preserve a precision-only change as uncertain.
+  }
+  return row;
+}
+
 /** Decode one CIM row; inaccessible properties retain an explicit unknown identity. */
 function windowsProcessRow(item: unknown): ProcessRow | null {
   if (item === null || typeof item !== "object") return null;
@@ -131,6 +169,8 @@ const WINDOWS_SNAPSHOT =
 /** Unavailable or malformed enumeration is unknown, never an empty tree. */
 export async function processTable(
   timeoutSec = 5,
+  timeZone?: string,
+  preciseLinux = false,
 ): Promise<ProcessRow[] | null> {
   const windows = process.platform === "win32";
   const argv = windows
@@ -150,7 +190,11 @@ export async function processTable(
     const child = fixtureObserver(() =>
       spawn(argv[0] as string, argv.slice(1), {
         stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, LC_ALL: "C" },
+        env: {
+          ...process.env,
+          LC_ALL: "C",
+          ...(!windows && timeZone !== undefined ? { TZ: timeZone } : {}),
+        },
         windowsHide: true,
       }),
     );
@@ -204,7 +248,11 @@ export async function processTable(
         code === 0
           ? windows
             ? parseWindowsProcessTable(output)
-            : parsePosixProcessTable(output)
+            : (() => {
+                const parsed = parsePosixProcessTable(output);
+                if (!preciseLinux || parsed === null) return parsed;
+                return parsed.map((row) => preciseLinuxIdentity(row));
+              })()
           : null,
       ),
     );

@@ -20,6 +20,8 @@ import { openDrive } from "./open-drive.ts";
 /** Who sends an answer, and how: the login it writes as, whether this is a dry run, and the `--as` it was given. */
 export interface Sender {
   login: string;
+  /** The tracker's stable user id, when this answer is sent through a tracker. */
+  id?: string;
   writesAs: string;
   dryRun: boolean;
   as?: string | undefined;

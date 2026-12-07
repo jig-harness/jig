@@ -4,6 +4,7 @@
  * assignment, trusted only when that user can write to the team's issues.
  */
 import { describe, expect, it } from "bun:test";
+import { AssignerUnknown } from "../scripts/lib/tracker/assigner-unknown.ts";
 import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
 import {
   type LinearTransport,
@@ -122,6 +123,66 @@ describe("Linear adapter: assignment reads", () => {
       calls,
     };
   }
+
+  it("types a missing or changed Linear assignment as a definite absence", async () => {
+    const other = {
+      id: "other",
+      email: "other@example.invalid",
+      displayName: "other",
+      name: "Other",
+    };
+    for (const assignee of [null, other]) {
+      const { t } = tracker(() => ({
+        issue: { assignee, history: page([]) },
+      }));
+      await expect(t.assignedBy("ENG-4", "factory")).rejects.toBeInstanceOf(
+        AssignerUnknown,
+      );
+    }
+    const unassigned = tracker(() => ({
+      issue: { assignee: null, history: page([]) },
+    }));
+    await expect(unassigned.t.assignedBy("ENG-4")).rejects.toBeInstanceOf(
+      AssignerUnknown,
+    );
+    const malformed = tracker(() => ({
+      issue: { history: page([]) },
+    }));
+    await expect(malformed.t.assignedBy("ENG-4", "factory")).rejects.toThrow(
+      "assignee: expected an object",
+    );
+  });
+
+  it("reads a partial Linear user that matches nothing as unreadable", async () => {
+    const full = {
+      id: "u-f",
+      email: "factory@example.invalid",
+      displayName: "factory",
+      name: "Factory",
+    };
+    const partial = { id: "u1" };
+    for (const [assignee, target, refusal] of [
+      [partial, full, "its current assignee cannot be read"],
+      [full, partial, "its assignment target cannot be read"],
+    ] as const) {
+      const { t } = tracker(() => ({
+        issue: {
+          assignee,
+          history: page([
+            {
+              id: "h1",
+              createdAt: "2026-10-01T00:00:00Z",
+              toAssignee: target,
+              actor: null,
+            },
+          ]),
+        },
+      }));
+      const read = t.assignedBy("ENG-4", full.email);
+      await expect(read).rejects.toThrow(refusal);
+      await expect(read).rejects.not.toBeInstanceOf(AssignerUnknown);
+    }
+  });
 
   it("filters by team, assignee and the states' names", async () => {
     const { t, calls } = tracker(() => ({

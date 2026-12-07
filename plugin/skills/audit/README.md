@@ -102,6 +102,17 @@ reserve (`CODEOWNERS`, a protected-path inventory); new gates and host
 settings wait for a person. The sheet then shows each applied
 recommendation, and each drift entry fixed, as done.
 
+### Provider allow list
+
+The dispatcher enforces the repository's [provider allow list](../../CONFIGURATION.md#dispatch)
+before launching a session that sends repository text to a model provider.
+That gate belongs to [M1 — Gates & enforcement ladder](https://github.com/jig-harness/jig/blob/main/modules/M1-gates-enforcement-ladder/README.md).
+Configuration fit checks the list's format through the dispatch configuration parser.
+No maturity criterion scores the list because its presence depends on the accounts
+the repository chooses to use. Omitting it or setting it to `null` admits only
+Claude and OpenAI subscription accounts. Provider accounts require the list to
+name their provider, and an empty list refuses every account.
+
 ## Run it
 
 Install the [plugin](../../README.md#install-the-plugin), open an agent
@@ -152,6 +163,16 @@ compares their committed records instead of auditing each again
 | `scripts/report/lucide/` | The icons the sheet draws, vendored from [Lucide](https://lucide.dev) under the ISC licence (its `LICENSE` beside them) |
 | `scripts/score.ts` | The scoring checklist, the draft record (`--profile` to leave criteria beyond the target unexamined, `--declare` to record that profile as the team's choice, `--at <rev>` to score a commit while the checkout has changes), and `--check` of the criteria |
 | `scripts/record.ts` | `check`, `compare`, `summary`, `fill`, `merge`, `portfolio` and `apply-feedback` over records |
+
+## Release tracker labels
+
+Configuration fit checks `followup.release_item_labels` against the schema
+and the follow-up settings parser. Both accept omission, null or a list of
+nonblank label names, including an empty list. The tracker checks its label
+requirements when the dispatcher files the item. The maturity criteria and
+their probes assess post-merge obligations (M7), tracker practices (M9), and
+release verification (M16). Label names for the item are repository
+configuration and do not affect those scores.
 
 ## Changing it
 

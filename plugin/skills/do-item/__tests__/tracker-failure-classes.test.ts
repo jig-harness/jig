@@ -40,11 +40,16 @@ afterEach(() => {
 /** An answer a fake fetch gives: a status and a body, or a throw for no answer. */
 type Fake = { status: number; body: unknown; headers?: Record<string, string> };
 
+const ANSWER_CLASSES = FAILURE_CLASSES.filter(
+  (code) => code !== "local-contention",
+);
+type AnswerClass = (typeof ANSWER_CLASSES)[number];
+
 /** What a fake HTTPS system answers for each class: no answer, or one that took past the timeout floor. */
-type Answers = Record<FailureClass, Fake | "no answer" | "out of time">;
+type Answers = Record<AnswerClass, Fake | "no answer" | "out of time">;
 
 /** A fetch that answers `answer` to every request, counting them. */
-function fetcher(answer: Answers[FailureClass]) {
+function fetcher(answer: Answers[AnswerClass]) {
   let sent = 0;
   const impl = (async () => {
     sent++;
@@ -141,7 +146,7 @@ const JIRA: Answers = {
 };
 
 describe("the Linear transport", () => {
-  for (const code of FAILURE_CLASSES)
+  for (const code of ANSWER_CLASSES)
     it(`fails a query as ${code} and takes its policy`, async () => {
       const f = fetcher(LINEAR[code]);
       const error = await thrown(
@@ -152,7 +157,7 @@ describe("the Linear transport", () => {
 });
 
 describe("the GitHub tracker transport over HTTPS", () => {
-  for (const code of FAILURE_CLASSES)
+  for (const code of ANSWER_CLASSES)
     it(`fails a read as ${code} and takes its policy`, async () => {
       const f = fetcher(GITHUB[code]);
       const error = await thrown(
@@ -168,7 +173,7 @@ describe("the GitHub tracker transport over HTTPS", () => {
 });
 
 /** What a fake `gh api graphql --include` run prints for each class. */
-const GH: Record<FailureClass, Partial<RunResult>> = {
+const GH: Record<AnswerClass, Partial<RunResult>> = {
   "rate-limited": {
     code: 1,
     stdout:
@@ -200,7 +205,7 @@ const GH: Record<FailureClass, Partial<RunResult>> = {
 };
 
 describe("the GitHub tracker transport through gh", () => {
-  for (const code of FAILURE_CLASSES)
+  for (const code of ANSWER_CLASSES)
     it(`fails a read as ${code} and takes its policy`, async () => {
       let sent = 0;
       const transport = ghTransport(async () => {
@@ -242,7 +247,7 @@ describe("the GitHub tracker transport through gh", () => {
 });
 
 describe("the Jira transport", () => {
-  for (const code of FAILURE_CLASSES)
+  for (const code of ANSWER_CLASSES)
     it(`fails a GET as ${code} and takes its policy`, async () => {
       const f = fetcher(JIRA[code]);
       const error = await thrown(
@@ -258,7 +263,7 @@ describe("the Jira transport", () => {
 
 /** What a failed run of the forge client's `gh` says for each class, and how long it took. */
 const FORGE: Record<
-  FailureClass,
+  AnswerClass,
   { stderr: string; tookMs?: number; timedOut?: boolean }
 > = {
   "rate-limited": {
@@ -283,7 +288,7 @@ describe("the forge client's gh runs", () => {
     expect(failure?.code).toBe("unreachable");
   });
 
-  for (const code of FAILURE_CLASSES)
+  for (const code of ANSWER_CLASSES)
     it(`classifies a run that met ${code}`, () => {
       const { stderr, tookMs, timedOut } = FORGE[code];
       const failure = ghRunFailure(
@@ -309,6 +314,7 @@ describe("each class's policy", () => {
     );
     expect(told).toEqual({
       "rate-limited": "never",
+      "local-contention": "never",
       unreachable: "after-count",
       "too-costly": "smallest-request",
       "server-fault": "after-count",

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { BudgetWindow } from "../../../shared/outbound/budget.ts";
+import { failedBy, outboundFailure } from "../../../shared/outbound/failure.ts";
+import { CHANGES_BUSY_CODE } from "../../../hub/core/host-wire.ts";
 import type { ChangeKind } from "../../../hub/core/change-kinds.ts";
 import type { WatchAnswer } from "../../../hub/host/watch.ts";
 import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
@@ -7,7 +9,12 @@ import {
   type CallRecord,
   withLedgerWriter,
 } from "../../../shared/outbound/ledger.ts";
-import { HUB_HOLD_MS, HubWait } from "../scripts/lib/status/hub-wait.ts";
+import {
+  BUSY_IN_ROW,
+  HUB_HOLD_MS,
+  HUB_RETRY_MS,
+  HubWait,
+} from "../scripts/lib/status/hub-wait.ts";
 import {
   pollDependencies,
   readStatusPolling,
@@ -55,6 +62,19 @@ const stops =
   () => ({
     tookMs: after,
     answer: failed("unreachable", "the hub gave no answer"),
+  });
+
+/** A hub that could not take the call's hold for another writer's lock: a 409 naming a short retry. */
+const busy =
+  (retryAfterMs = second): Step =>
+  () => ({
+    tookMs: 5,
+    answer: failedBy(
+      CHANGES_BUSY_CODE,
+      outboundFailure("invalid", "the hub answered HTTP 409", {
+        retryAfterMs,
+      }),
+    ),
   });
 
 /** A hub that never answers within the call's deadline. */
@@ -131,6 +151,15 @@ function fixture(
       withLedgerWriter(
         (row) => ledger.push(row),
         () => hub.wait(signal, deadline),
+      ),
+    waitWithoutHub: (deadline: number) => pacing.wait("waiting", deadline),
+    beforeEvaluation: (
+      cache: Parameters<HubWait["beforeEvaluation"]>[0],
+      deadline: number,
+    ) =>
+      withLedgerWriter(
+        (row) => ledger.push(row),
+        () => hub.beforeEvaluation(cache, deadline),
       ),
   };
 }
@@ -230,6 +259,37 @@ describe("a drive's wait on the hub's change feed", () => {
     ]);
   });
 
+  test.each([
+    ["the ceiling poll", quiet, 80 * second],
+    ["a woken poll", moves(5 * second, ["checks"]), 5 * second],
+    ["the fallback poll", stops(5 * second), 5 * second],
+  ] as const)(
+    "quota past the deadline suppresses %s",
+    async (_, next, exhaustedAt) => {
+      const deadline = 100 * second;
+      const opts = {
+        balance: (t: number) =>
+          t < exhaustedAt
+            ? { windows: {} }
+            : {
+                windows: {
+                  requests: [
+                    { limit: 5000, remaining: 0, resetAt: 400 * second },
+                  ],
+                },
+              },
+      };
+      const probe = fixture([minted], next, opts);
+      await probe.hub.mark();
+      expect(await probe.wait(deadline)).toBe(false);
+      expect(probe.now()).toBe(deadline);
+
+      const plain = fixture([], quiet, { ...opts, startAt: exhaustedAt });
+      expect(await plain.waitWithoutHub(deadline)).toBe(false);
+      expect(plain.now()).toBe(deadline);
+    },
+  );
+
   test("a quota exhausted while the woken poll waited defers it again", async () => {
     // The wake lands at 30 seconds with the quota already gone until 150;
     // a second exhaustion recorded while that poll slept must still defer
@@ -281,12 +341,187 @@ describe("a drive's wait on the hub's change feed", () => {
     expect(probe.calls).toHaveLength(calls);
   });
 
+  test("a hub busy taking a call's hold is asked again soon with the same cursor, not rested", async () => {
+    const probe = fixture([
+      minted,
+      quiet,
+      busy(),
+      moves(3 * second, ["reviews"]),
+    ]);
+    await probe.hub.mark();
+    const started = probe.now();
+    expect(await probe.wait(1800 * second)).toBe(true);
+    // The busy answer cost its retry time, not the minute's rest.
+    const busyAt = probe.calls[2]?.at ?? Number.NaN;
+    expect(probe.calls[3]?.at).toBe(busyAt + 5 + second);
+    expect(probe.calls[3]?.at).toBeLessThan(started + HUB_RETRY_MS);
+    expect(probe.calls.slice(1).map((call) => call.cursor)).toEqual([
+      "c1",
+      "c1",
+      "c1",
+    ]);
+    expect(probe.hub.takeMoved()).toEqual(["reviews"]);
+    expect(probe.notes.join("\n")).toContain("busy");
+    expect(probe.notes.join("\n")).not.toContain("polling as without a hub");
+  });
+
+  test("a busy first cursor request is retried by its retry time, not a full interval later", async () => {
+    const probe = fixture([busy(), minted]);
+    await probe.hub.mark();
+    const busyAt = probe.calls[0]?.at ?? Number.NaN;
+    expect(await probe.wait(1800 * second)).toBe(true);
+    // The cursor is asked again at the retry time, not an interval later.
+    expect(probe.calls[1]?.at).toBe(busyAt + 5 + second);
+  });
+
+  test("a hub busy for several answers in a row is rested from as from a failure", async () => {
+    const answers = Array.from({ length: BUSY_IN_ROW }, () => busy());
+    const probe = fixture([minted, ...answers]);
+    await probe.hub.mark();
+    expect(await probe.wait(1800 * second)).toBe(true);
+    expect(probe.calls).toHaveLength(1 + BUSY_IN_ROW);
+    expect(probe.notes.at(-1)).toContain("polling as without a hub");
+  });
+
+  test("a busy answer whose retry is not shorter than the rest rests as a failure does", async () => {
+    const probe = fixture([minted, busy(HUB_RETRY_MS)]);
+    await probe.hub.mark();
+    const started = probe.now();
+    expect(await probe.wait(1800 * second)).toBe(true);
+    expect(probe.now() - started).toBe(base);
+    expect(probe.notes.join("\n")).toContain("polling as without a hub");
+  });
+
+  test("taking a cursor from a busy hub waits only its retry time before asking again", async () => {
+    const probe = fixture([busy(), minted]);
+    await probe.hub.mark();
+    expect(probe.calls).toHaveLength(1);
+    probe.advance(second);
+    await probe.hub.mark();
+    expect(probe.calls).toHaveLength(2);
+    expect(probe.calls[1]?.cursor).toBeNull();
+  });
+
   test("a call refused at once still waits one interval before the poll", async () => {
     const probe = fixture([minted, stops(0)]);
     await probe.hub.mark();
     const started = probe.now();
     expect(await probe.wait(1800 * second)).toBe(true);
     expect(probe.now() - started).toBe(base);
+  });
+
+  test.each([
+    ["a reset time", { until: 180 * second }, 180 * second],
+    ["a retry delay", { retryAfterMs: 180 * second }, 180 * second + 5],
+    [
+      "the later transport hold",
+      { until: 180 * second, retryAfterMs: second },
+      180 * second,
+    ],
+  ] as const)(
+    "a failed hub call rests until %s",
+    async (_, retry, resumeAt) => {
+      const refusal: Step = () => ({
+        tookMs: 0,
+        answer: {
+          ok: false,
+          failure: outboundFailure("rate-limited", "try again later", retry),
+        },
+      });
+      const probe = fixture([minted, refusal]);
+      await probe.hub.mark();
+      expect(await probe.wait(1800 * second)).toBe(true);
+      expect(probe.now()).toBe(resumeAt);
+      expect(probe.calls).toHaveLength(2);
+      await probe.hub.mark();
+      expect(probe.calls).toHaveLength(3);
+    },
+  );
+
+  test.each([
+    [180 * second, true, 120 * second],
+    [60 * second, false, 0],
+  ])(
+    "an initial hub refusal respects the poll deadline of %i ms",
+    async (deadline, evaluate, at) => {
+      const probe = fixture([
+        () => ({
+          tookMs: 0,
+          answer: {
+            ok: false,
+            failure: outboundFailure("rate-limited", "try again later", {
+              until: 120 * second,
+            }),
+          },
+        }),
+      ]);
+      expect(await probe.beforeEvaluation(undefined, deadline)).toBe(evaluate);
+      expect(probe.now()).toBe(at);
+      expect(probe.calls).toHaveLength(1);
+    },
+  );
+
+  test("an initial hub refusal re-reads the quota the hold's sleep defers to", async () => {
+    // The hold ends at 120 seconds; the quota gives out at 60 and returns
+    // at 150, and the sleep re-reads it, so the evaluation waits for the
+    // quota's reset rather than leaving at the hold's end.
+    const probe = fixture(
+      [
+        () => ({
+          tookMs: 0,
+          answer: {
+            ok: false,
+            failure: outboundFailure("rate-limited", "try again later", {
+              until: 120 * second,
+            }),
+          },
+        }),
+      ],
+      quiet,
+      {
+        balance: (t) =>
+          t < 60 * second
+            ? { windows: {} }
+            : {
+                windows: {
+                  requests: [
+                    { limit: 5000, remaining: 0, resetAt: 150 * second },
+                  ],
+                },
+              },
+      },
+    );
+    expect(await probe.beforeEvaluation(undefined, 180 * second)).toBe(true);
+    expect(probe.now()).toBe(150 * second);
+    expect(probe.calls).toHaveLength(1);
+  });
+
+  test("a rate limit that outlasts the budget still records the polls it suppressed", async () => {
+    const probe = fixture([
+      minted,
+      () => ({
+        tookMs: 0,
+        answer: {
+          ok: false,
+          failure: outboundFailure("rate-limited", "try again later", {
+            until: 200 * second,
+          }),
+        },
+      }),
+    ]);
+    await probe.hub.mark();
+    const started = probe.now();
+    const deadline = 100 * second;
+    expect(await probe.wait(deadline)).toBe(false);
+    expect(probe.now()).toBe(deadline);
+    // The wait ran to the deadline: the three base-interval polls it
+    // suppressed stand recorded, on the host's count and in the ledger.
+    expect(probe.saved).toEqual([{ polls: 3, at: started + 3 * base }]);
+    expect(
+      probe.ledger
+        .filter((row) => row.operation === "drive-status hub poll skipped")
+        .map((row) => row.cost),
+    ).toEqual([3]);
   });
 
   test("with no cursor it waits as without a hub", async () => {
@@ -330,13 +565,13 @@ describe("a drive's wait on the hub's change feed", () => {
     const deadline = 100 * second;
     const near = fixture([hangs]);
     near.advance(deadline - 1_500);
-    await near.hub.beforeEvaluation(undefined, deadline);
+    await near.beforeEvaluation(undefined, deadline);
     expect(near.calls).toHaveLength(1);
     expect(near.now()).toBeLessThanOrEqual(deadline - second);
 
     const inside = fixture([hangs]);
     inside.advance(deadline - 800);
-    await inside.hub.beforeEvaluation(undefined, deadline);
+    await inside.beforeEvaluation(undefined, deadline);
     expect(inside.calls).toEqual([]);
     expect(inside.now()).toBe(deadline - 800);
   });

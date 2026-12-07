@@ -17,7 +17,12 @@ import { openTracker } from "../../../do-item/scripts/lib/tracker/index.ts";
 import { validateLabels } from "../../../file-issue/scripts/lib/validate.ts";
 import { entryFacets, identityLine, textLine } from "../file-deferred.ts";
 import { recordedError, recordedShapeError } from "../defer-in-pr.ts";
-import { configuredCatalog, entryLabels, lackedBy } from "./deferred-labels.ts";
+import {
+  configuredCatalog,
+  entryLabels,
+  lackedBy,
+  settledLabels,
+} from "./deferred-labels.ts";
 import { deferredEntries, withDeferredEntry } from "./deferred-section.ts";
 import { fileDriveDeferral } from "./drive-deferral.ts";
 import { ghPrBodyForge } from "./pr-body.ts";
@@ -134,6 +139,12 @@ function configured(a: Input, review: Review) {
   return deferralTrackerConfig(values, review, a.team);
 }
 
+/**
+ * `labels` when each of them meets its own prerequisites, falling back to
+ * `entryLabels` when one does not: the check it applies to an entry's own
+ * labels refuses the filing when a prerequisite stays unmet, after the
+ * finding's areas have had their chance to supply a choice.
+ */
 async function filingLabels(
   a: Input,
   config: Config,
@@ -167,7 +178,11 @@ async function filingLabels(
       ...(repoLabel && labelDeclared ? [repoLabel] : []),
     ]),
   ];
-  if (taxonomy === null || lackedBy(labels, taxonomy, type).length === 0)
+  if (taxonomy === null) return labels;
+  if (
+    lackedBy(labels, taxonomy, type).length === 0 &&
+    "labels" in settledLabels(labels, taxonomy, type)
+  )
     return labels;
   const path = a["thread-url"]
     ? (await forge.threadPaths(a.pr)).get(a.source)

@@ -1,6 +1,34 @@
-import { ok } from "../../shared/outcome.ts";
-import { and, eq, isNull, or, sql } from "../../shared/vendor/drizzle.mjs";
-import { readCheckpoint, writeReport } from "../core/host-operations.ts";
+import { attempt, ok } from "../../shared/outcome.ts";
+import {
+  hasFields,
+  isNumber,
+  isString,
+  listOf,
+  NEED_FIELDS,
+  nullOr,
+} from "../../dispatch/lib/line-fields.ts";
+import {
+  and,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  or,
+  sql,
+} from "../../shared/vendor/drizzle.mjs";
+import {
+  readCheckpoint,
+  readLineReport,
+  writeReport,
+} from "../core/host-operations.ts";
+import {
+  asObject,
+  LATEST_LINE_KEY,
+  LINE_PART_KIND,
+  LINE_PART_LIMIT,
+  LINE_PART_UNITS,
+} from "../core/host-wire.ts";
+import { sha256 } from "../core/sha256.ts";
 import { type HubDatabase, implement } from "./prepared.ts";
 import { hubReportCheckpoints, hubReports } from "./schema.ts";
 
@@ -24,6 +52,132 @@ function checkpointQuery(
     .prepare();
 }
 
+type LineRow = Pick<
+  typeof hubReports.$inferSelect,
+  "kind" | "key" | "revision" | "generation" | "body"
+>;
+
+function lineBody(text: string | null | undefined) {
+  if (text == null) return null;
+  const parsed = attempt(
+    "invalid-line",
+    "could not read the reported line",
+    (): unknown => JSON.parse(text),
+  );
+  return parsed.ok ? asObject(parsed.value) : null;
+}
+
+const strings = (value: unknown) =>
+  Array.isArray(value) && value.every(isString);
+
+// A reported line is another machine's, so the hub also requires the
+// contract's fields the host's own reader leaves unread.
+const isNeedList = listOf({
+  ...NEED_FIELDS,
+  stage: isString,
+  pr: nullOr(isNumber),
+  item: nullOr(isString),
+  url: nullOr(isString),
+  title: nullOr(isString),
+  notified: nullOr((value) =>
+    hasFields(value, {
+      at: nullOr(isString),
+      outcome: isString,
+      workspace: nullOr(isString),
+      detail: (v) => v === undefined || isString(v),
+    }),
+  ),
+  workspaces: strings,
+});
+
+const isFailedReadList = listOf({
+  record: isString,
+  source: isString,
+  detail: isString,
+});
+
+function lineSnapshot(text: string) {
+  const line = lineBody(text);
+  const repo = asObject(line?.repo);
+  if (
+    line === null ||
+    !isString(line.runId) ||
+    !isNeedList(line.needs) ||
+    repo === null ||
+    !(isString(repo.slug) || (repo.slug === null && isString(repo.lastSlug))) ||
+    !isString(repo.path) ||
+    !strings(repo.stages) ||
+    !isFailedReadList(repo.failedReads) ||
+    !strings(repo.notes)
+  )
+    return null;
+  return line;
+}
+
+function assembleParts(manifest: LineRow, rows: readonly LineRow[]) {
+  const body = lineBody(manifest.body);
+  const count = body?.count;
+  const digest = body?.digest;
+  const { generation, revision } = manifest;
+  if (
+    generation < 1 ||
+    count !== revision - generation ||
+    count < 1 ||
+    count > LINE_PART_LIMIT ||
+    typeof digest !== "string" ||
+    !/^[a-f0-9]{64}$/.test(digest)
+  )
+    return null;
+  const chunks = new Map(
+    rows
+      .filter(
+        (row) => row.kind === LINE_PART_KIND && row.generation === generation,
+      )
+      .map((row) => [row.key, row]),
+  );
+  const parts: string[] = [];
+  for (let index = 0; index < count; index++) {
+    const row = chunks.get(`${generation}:${index}`);
+    const piece = lineBody(row?.body)?.chunk;
+    if (
+      row?.revision !== generation + index ||
+      typeof piece !== "string" ||
+      piece.length > LINE_PART_UNITS
+    )
+      return null;
+    parts.push(piece);
+  }
+  const joined = parts.join("");
+  if (sha256(joined) !== digest) return null;
+  return lineSnapshot(joined);
+}
+
+function assembleLine(rows: readonly LineRow[]) {
+  const ordinary = rows.find(
+    ({ kind, key }) => kind === "line" && key === LATEST_LINE_KEY,
+  );
+  const manifest = rows.find(
+    ({ kind, key }) => kind === LINE_PART_KIND && key === LATEST_LINE_KEY,
+  );
+  if (!manifest || (ordinary && ordinary.revision >= manifest.revision)) {
+    if (ordinary?.body == null) return null;
+    return lineSnapshot(ordinary.body);
+  }
+  return assembleParts(manifest, rows);
+}
+
+function lineRows(db: HubDatabase) {
+  return db
+    .select({
+      kind: hubReports.kind,
+      key: hubReports.key,
+      revision: hubReports.revision,
+      generation: hubReports.generation,
+      body: hubReports.body,
+    })
+    .from(hubReports);
+}
+
 export function reportOperations() {
   return [
     implement(readCheckpoint, (db, partition, { incarnation }) => {
@@ -32,6 +186,20 @@ export function reportOperations() {
         statements: [read],
         run: () => read.get()?.acknowledgement ?? null,
       });
+    }),
+    implement(readLineReport, (db, partition, { incarnation, repository }) => {
+      const read = lineRows(db)
+        .where(
+          and(
+            eq(hubReports.partition, partition),
+            eq(hubReports.incarnation, incarnation),
+            eq(hubReports.repository, repository),
+            inArray(hubReports.kind, ["line", LINE_PART_KIND]),
+            isNotNull(hubReports.body),
+          ),
+        )
+        .prepare();
+      return ok({ statements: [read], run: () => assembleLine(read.all()) });
     }),
     implement(writeReport, (db, partition, { incarnation, records, now }) => {
       const stored = records.map(
@@ -90,9 +258,33 @@ export function reportOperations() {
           ),
         )
         .prepare();
-      const write = db
-        .insert(hubReports)
-        .values(stored)
+      // Receipts and line parts are replay-protected by the incarnation's
+      // checkpoint, so expired receipts and superseded parts can be deleted.
+      // Older senders can have a larger generation in their outbox. Consume
+      // its revisions without publishing a head or blocking subsequent pages.
+      const writable = stored.filter(
+        ({ kind, key, revision, generation }) =>
+          kind !== LINE_PART_KIND ||
+          revision - generation <=
+            (key === LATEST_LINE_KEY ? LINE_PART_LIMIT : LINE_PART_LIMIT - 1),
+      );
+      const insert = db.insert(hubReports);
+      const checkpointed = (kind: string) =>
+        kind === "receipt" || kind === LINE_PART_KIND;
+      const rows = stored.some(({ kind }) => checkpointed(kind))
+        ? insert.select(sql`
+            SELECT ${partition}, ${incarnation}, value ->> '$.repository',
+              value ->> '$.kind', value ->> '$.key', value ->> '$.generation',
+              value ->> '$.revision', value ->> '$.body', ${now}
+            FROM json_each(${JSON.stringify(writable)})
+            WHERE value ->> '$.kind' NOT IN ('receipt', ${LINE_PART_KIND}) OR value ->> '$.revision' >
+              coalesce((SELECT ${hubReportCheckpoints.acknowledgement}
+                FROM ${hubReportCheckpoints}
+                WHERE ${hubReportCheckpoints.partition} = ${partition}
+                  AND ${hubReportCheckpoints.incarnation} = ${incarnation}), 0)
+          `)
+        : insert.values(writable);
+      const write = rows
         .onConflictDoUpdate({
           target: [
             hubReports.partition,
@@ -110,6 +302,80 @@ export function reportOperations() {
           setWhere: sql`${hubReports.revision} < excluded.revision`,
         })
         .prepare();
+      const lineHeads = writable.filter(
+        ({ kind, key }) =>
+          (kind === "line" || kind === LINE_PART_KIND) &&
+          key === LATEST_LINE_KEY,
+      );
+      // A manifest left out above never becomes a head, so no prune reaches
+      // the parts its generation staged.
+      const oversized = stored
+        .filter(
+          (row) =>
+            row.kind === LINE_PART_KIND &&
+            row.key === LATEST_LINE_KEY &&
+            !writable.includes(row),
+        )
+        .map((head) => ({
+          head,
+          discard: db
+            .delete(hubReports)
+            .where(
+              and(
+                eq(hubReports.partition, partition),
+                eq(hubReports.incarnation, incarnation),
+                eq(hubReports.repository, head.repository),
+                eq(hubReports.kind, LINE_PART_KIND),
+                eq(hubReports.generation, head.generation),
+              ),
+            )
+            .prepare(),
+        }));
+      const prune = lineHeads.map((head) =>
+        db
+          .delete(hubReports)
+          .where(
+            and(
+              eq(hubReports.partition, partition),
+              eq(hubReports.incarnation, incarnation),
+              eq(hubReports.repository, head.repository),
+              eq(hubReports.kind, LINE_PART_KIND),
+              sql`${hubReports.revision} < ${head.kind === "line" ? head.revision : head.generation}`,
+            ),
+          )
+          .prepare(),
+      );
+      const manifests = lineHeads
+        .filter(({ kind }) => kind === LINE_PART_KIND)
+        .map((head) => {
+          const earlier = lineRows(db)
+            .where(
+              and(
+                eq(hubReports.partition, partition),
+                eq(hubReports.incarnation, incarnation),
+                eq(hubReports.repository, head.repository),
+                eq(hubReports.kind, LINE_PART_KIND),
+                eq(hubReports.generation, head.generation),
+                isNotNull(hubReports.body),
+              ),
+            )
+            .prepare();
+          const clearOrdinary = db
+            .update(hubReports)
+            .set({ body: null })
+            .where(
+              and(
+                eq(hubReports.partition, partition),
+                eq(hubReports.incarnation, incarnation),
+                eq(hubReports.repository, head.repository),
+                eq(hubReports.kind, "line"),
+                eq(hubReports.key, LATEST_LINE_KEY),
+                sql`${hubReports.revision} < ${head.revision}`,
+              ),
+            )
+            .prepare();
+          return { head, earlier, clearOrdinary };
+        });
       const checkpoint = db
         .insert(hubReportCheckpoints)
         .values({ partition, incarnation, acknowledgement })
@@ -123,7 +389,19 @@ export function reportOperations() {
         })
         .prepare();
       return ok({
-        statements: [seen, old, retire, write, checkpoint],
+        statements: [
+          seen,
+          old,
+          retire,
+          write,
+          ...prune,
+          ...manifests.flatMap(({ earlier, clearOrdinary }) => [
+            earlier,
+            clearOrdinary,
+          ]),
+          ...oversized.map(({ discard }) => discard),
+          checkpoint,
+        ],
         run: () => {
           const prior = seen.get();
           if (prior?.retiredAt != null) return { stale: true } as const;
@@ -138,12 +416,40 @@ export function reportOperations() {
           ) {
             return { stale: true } as const;
           }
+          const after = prior?.acknowledgement ?? 0;
+          const fresh = manifests.filter(({ head }) => head.revision > after);
+          // Check a manifest against earlier pages and this page before it
+          // can replace the prior line, including on an incomplete retry.
+          for (const { head, earlier } of fresh) {
+            const incoming = stored.filter(
+              (row) =>
+                row.repository === head.repository && row.revision > after,
+            );
+            if (!assembleParts(head, [...earlier.all(), ...incoming]))
+              return { stale: true, reason: "incomplete-line" } as const;
+          }
           // A page may mix an already accepted revision with fresh rows.
           // The upsert leaves each equal row untouched, including an expired body.
           if (!prior) retire.run();
           write.run();
+          for (const [index, head] of lineHeads.entries())
+            if (head.revision > after) prune[index]?.run();
+          // Preserve the revision of the old line while removing its body so
+          // it cannot reappear when an older part of the newer line expires.
+          for (const { clearOrdinary } of fresh) clearOrdinary.run();
+          const skipped = oversized
+            .filter(({ head }) => head.revision > after)
+            .map(({ head, discard }) => {
+              discard.run();
+              const { repository, generation, revision } = head;
+              return { repository, generation, parts: revision - generation };
+            });
           checkpoint.run();
-          return { stale: false, acknowledgement } as const;
+          return {
+            stale: false,
+            acknowledgement,
+            ...(skipped.length > 0 ? { skipped } : {}),
+          } as const;
         },
       });
     }),

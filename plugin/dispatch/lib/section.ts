@@ -13,6 +13,7 @@ import {
 import {
   CANONICAL_STATES,
   type CanonicalState,
+  type PoolQuery,
 } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { parseLabelConfig } from "../../shared/pr-labels/config.ts";
 import { trustedAutomationOf } from "../../skills/drive-pr/scripts/lib/trusted-automation.ts";
@@ -59,6 +60,9 @@ const KEYS = [
   "stalled_after",
   "stalled_scope",
   "stalled_relaunch",
+  "red_base_failures",
+  "red_base_window",
+  "red_base_resume_at",
   "missing_priority",
   "blocked_after",
   "drive_rounds_flat",
@@ -313,27 +317,86 @@ function pickup(
   });
 }
 
-const POOL_KEYS = ["states"];
+const POOL_KEYS = [
+  "states",
+  "types",
+  "include_labels",
+  "exclude_labels",
+  "allow_implicit_todo",
+];
 
-/**
- * `dispatch.pool`: the ready pool, unassigned items in its states picked up
- * as the factory identity's. Several hosts may take from one pool, so it
- * requires the claim marker (`do_item.claim_marker`), the token that
- * arbitrates between their claims; and the factory identity, whom the claim
- * assigns and whose claimed items the stall watch reads.
- */
-function pool(
+function poolList(raw: unknown, key: string): Checked<string[] | undefined> {
+  if (raw === undefined) return ok(undefined);
+  if (
+    !Array.isArray(raw) ||
+    raw.length === 0 ||
+    raw.some((value) => typeof value !== "string" || value.trim() === "")
+  )
+    return invalid(
+      `dispatch.pool.${key} must be a nonempty list of nonempty strings`,
+    );
+  return ok([
+    ...new Set(raw.map((value: string) => value.trim().toLowerCase())),
+  ]);
+}
+
+function poolSelectors(
+  raw: Record<string, unknown>,
+): Checked<PoolQuery | undefined> {
+  const types = poolList(raw.types, "types");
+  if (!types.ok) return types;
+  const include = poolList(raw.include_labels, "include_labels");
+  if (!include.ok) return include;
+  const exclude = poolList(raw.exclude_labels, "exclude_labels");
+  if (!exclude.ok) return exclude;
+  const overlap = exclude.value?.find((label) =>
+    include.value?.includes(label),
+  );
+  if (overlap !== undefined)
+    return invalid(
+      `dispatch.pool.exclude_labels and dispatch.pool.include_labels both list '${overlap}'`,
+    );
+  const query: PoolQuery = { withSomeOf: [] };
+  if (include.value !== undefined) query.withSomeOf.push(include.value);
+  if (exclude.value !== undefined) query.withNoneOf = exclude.value;
+  if (types.value !== undefined)
+    query.facets = { oneOf: { type: types.value } };
+  return ok(
+    query.withSomeOf.length === 0 &&
+      query.withNoneOf === undefined &&
+      query.facets === undefined
+      ? undefined
+      : query,
+  );
+}
+
+function implicitTodoOptIn(
+  raw: unknown,
+  tracker: TrackerConfig,
+  poolStates: string[],
+): Checked<true | undefined> {
+  if (raw !== undefined && typeof raw !== "boolean")
+    return invalid("dispatch.pool.allow_implicit_todo must be a boolean");
+  if (
+    raw !== true &&
+    tracker.adapter === "github" &&
+    tracker.github.statesFrom === "labels" &&
+    poolStates.includes("todo")
+  )
+    return invalid(
+      "dispatch.pool.states in GitHub labels mode includes the implicit todo state. Choose a labeled state or set dispatch.pool.allow_implicit_todo: true to let unlabelled newly filed issues enter the pool",
+    );
+  return ok(raw === true ? raw : undefined);
+}
+
+/** The states and implicit-todo choice after the pool's launch prerequisites. */
+function poolPrerequisites(
   values: Record<string, unknown>,
-  section: Record<string, unknown>,
+  raw: Record<string, unknown>,
   identity: string | null,
-  tracker: Pick<TrackerConfig, "states">,
-): Checked<DispatchSection["pool"]> {
-  const raw = section.pool;
-  if (raw === undefined || raw === null) return ok(undefined);
-  if (!isMapping(raw)) return invalid("dispatch.pool must be a mapping");
-  const refused = unknownKeys("dispatch.pool", raw, POOL_KEYS);
-  if (refused !== null) return refused;
-  const named = (raw as Record<string, unknown>).states;
+  tracker: TrackerConfig,
+): Checked<{ states: CanonicalState[]; allowImplicitTodo?: true }> {
+  const named = raw.states;
   if (named === undefined || named === null)
     return invalid(
       "dispatch.pool.states must name the states whose unassigned items are pickups",
@@ -352,7 +415,52 @@ function pool(
     return invalid(
       "dispatch.pool needs do_item.claim_marker: true: several hosts may take an item from one pool, and the claim marker is what decides which of their claims holds it",
     );
-  return ok({ states: poolStates.value as CanonicalState[] });
+  const implicit = implicitTodoOptIn(
+    raw.allow_implicit_todo,
+    tracker,
+    poolStates.value,
+  );
+  if (!implicit.ok) return implicit;
+  return ok({
+    states: poolStates.value as CanonicalState[],
+    ...(implicit.value === undefined
+      ? {}
+      : { allowImplicitTodo: implicit.value }),
+  });
+}
+
+/**
+ * `dispatch.pool`: the ready pool, unassigned items in its states picked up
+ * as the factory identity's. Several hosts may take from one pool, so it
+ * requires the claim marker (`do_item.claim_marker`), the token that
+ * arbitrates between their claims; and the factory identity, whom the claim
+ * assigns and whose claimed items the stall watch reads.
+ */
+function pool(
+  values: Record<string, unknown>,
+  section: Record<string, unknown>,
+  identity: string | null,
+  tracker: TrackerConfig,
+): Checked<DispatchSection["pool"]> {
+  const raw = section.pool;
+  if (raw === undefined || raw === null) return ok(undefined);
+  if (!isMapping(raw)) return invalid("dispatch.pool must be a mapping");
+  const refused = unknownKeys("dispatch.pool", raw, POOL_KEYS);
+  if (refused !== null) return refused;
+  const prerequisites = poolPrerequisites(
+    values,
+    raw as Record<string, unknown>,
+    identity,
+    tracker,
+  );
+  if (!prerequisites.ok) return prerequisites;
+  const selectors = poolSelectors(raw);
+  if (!selectors.ok) return selectors;
+  const result: NonNullable<DispatchSection["pool"]> = {
+    ...prerequisites.value,
+  };
+  if (selectors.value !== undefined) result.query = selectors.value;
+  return ok(result);
 }
 
 /** What `timings` reads: every field but the pickup's own, the rules and the deadline. */
@@ -393,6 +501,44 @@ function missingPriority(value: unknown): Checked<MissingPriority> {
     : invalid("dispatch.missing_priority must be hold or start");
 }
 
+function redBaseSettings(
+  section: Record<string, unknown>,
+): Checked<
+  Pick<
+    DispatchSection,
+    "redBaseFailures" | "redBaseWindowMs" | "redBaseResumeAt"
+  >
+> {
+  const redBaseFailures = section.red_base_failures ?? 3;
+  if (
+    typeof redBaseFailures !== "number" ||
+    !Number.isSafeInteger(redBaseFailures) ||
+    redBaseFailures < 2
+  )
+    return invalid(
+      "dispatch.red_base_failures must be a whole number of at least two",
+    );
+  const redBaseWindow = wait(
+    section.red_base_window,
+    "red_base_window",
+    60 * 60_000,
+  );
+  if (!redBaseWindow.ok) return redBaseWindow;
+  const resumeAt = section.red_base_resume_at ?? undefined;
+  if (
+    resumeAt !== undefined &&
+    (typeof resumeAt !== "string" || !/^[0-9a-f]{40}$/.test(resumeAt))
+  )
+    return invalid(
+      "dispatch.red_base_resume_at must be a full lowercase commit hash",
+    );
+  return ok({
+    redBaseFailures,
+    redBaseWindowMs: redBaseWindow.value,
+    ...(resumeAt === undefined ? {} : { redBaseResumeAt: resumeAt }),
+  });
+}
+
 /** The section's waits and expectations, and where and how often notices go. */
 function timings(section: Record<string, unknown>): Checked<Timings> {
   const stalledAfterMs = wait(section.stalled_after, "stalled_after");
@@ -401,6 +547,8 @@ function timings(section: Record<string, unknown>): Checked<Timings> {
   if (!scope.ok) return scope;
   const relaunch = stalledRelaunch(section.stalled_relaunch);
   if (!relaunch.ok) return relaunch;
+  const redBase = redBaseSettings(section);
+  if (!redBase.ok) return redBase;
   const blockedAfterMs = wait(section.blocked_after, "blocked_after");
   if (!blockedAfterMs.ok) return blockedAfterMs;
   const driveRoundsFlat = rounds(section.drive_rounds_flat);
@@ -441,6 +589,7 @@ function timings(section: Record<string, unknown>): Checked<Timings> {
     stalledAfterMs: stalledAfterMs.value,
     stalledScope: scope.value,
     stalledRelaunch: relaunch.value,
+    ...redBase.value,
     blockedAfterMs: blockedAfterMs.value,
     driveRoundsFlat: driveRoundsFlat.value,
     pickupWithinMs: pickupWithinMs.value,

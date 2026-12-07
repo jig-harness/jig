@@ -14,7 +14,8 @@
  * --repo <path>` as its arguments. A systemd job is read as systemd runs it,
  * its drop-ins applied (`runtime/systemd-dropins.ts`), so a drop-in's
  * wrapper that gives the timer's tick a credential gives the woken tick the
- * same; a job whose command cannot be run that way runs no tick, and the
+ * same. File-backed systemd credentials use a transient service so the
+ * manager loads them for the wrapper. A job that cannot be reproduced runs no tick, and the
  * request waits for the timer's. With no timer installed it runs this copy
  * of the plugin's `jig.ts`. The launcher is told it runs a woken tick
  * (`JIG_LAUNCHER_ROLE=wake`), so the plugin is not upgraded first: that is
@@ -36,7 +37,7 @@ import {
   truncateSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { run } from "../../shared/proc.ts";
 import {
@@ -54,6 +55,12 @@ import {
   tickDeadlineMs,
 } from "./machine-config.ts";
 import { currentIso } from "../../shared/time.ts";
+import type { DoctorCheck } from "../../runtime/component.ts";
+import type {
+  EffectiveJob,
+  FileCredential,
+} from "../../runtime/systemd-dropins.ts";
+import { runSystemdWake, systemdWakeSupport } from "./systemd-wake.ts";
 
 /** The exit of a tick that found another holding its repository or the act lock (`dispatch/cli.ts`). */
 const LOCK_HELD_EXIT = 3;
@@ -101,6 +108,14 @@ interface TickCall {
   argv: string[];
   env: Record<string, string>;
   timeoutSec: number;
+  credentials?: FileCredential[];
+}
+
+interface TimerCall {
+  prefix: string[];
+  env: Record<string, string>;
+  unset?: string[];
+  credentials?: FileCredential[];
 }
 
 const tickArgs = (path: string) => ["dispatch", "--apply", "--repo", path];
@@ -130,10 +145,7 @@ function testCommand(): Outcome<string[] | null, "unstarted"> {
  * job is incomplete; or why the scheduler cannot be read.
  */
 async function installedTimer(): Promise<
-  Outcome<
-    { prefix: string[]; env: Record<string, string>; unset?: string[] } | null,
-    "malformed" | "unsupported" | "unreadable"
-  >
+  Outcome<TimerCall | null, "malformed" | "unsupported" | "unreadable">
 > {
   const { dispatchJobSpec } = await import("../install.ts");
   const { detectScheduler, snapshotScheduler, launcherDirectory } =
@@ -179,20 +191,19 @@ async function systemdTimer(
   job: { command: string[]; env: Record<string, string> },
   separator: number,
   unit: string,
-): Promise<
-  Outcome<
-    { prefix: string[]; env: Record<string, string>; unset: string[] },
-    "unsupported" | "unreadable"
-  >
-> {
+): Promise<Outcome<TimerCall, "unsupported" | "unreadable">> {
   const { readDropIns, effectiveJob, userSpecifiers } = await import(
     "../../runtime/systemd-dropins.ts"
   );
   const dropIns = await readDropIns(unit);
   if (!dropIns.ok) return dropIns;
-  const effective = effectiveJob(job, dropIns.value, userSpecifiers(unit));
+  const effective = effectiveJob(job, dropIns.value, userSpecifiers(unit), {
+    systemdCredentials: true,
+  });
   if (!effective.ok) return effective;
-  const { command, env, unset } = effective.value;
+  const { command, env, unset, credentials } = effective.value;
+  const refusal = credentialContextRefusal(effective.value);
+  if (refusal !== null) return failed("unsupported", refusal);
   const args = job.command.slice(separator + 1);
   const tail = command.slice(command.length - args.length);
   if (
@@ -207,7 +218,47 @@ async function systemdTimer(
     prefix: command.slice(0, command.length - args.length),
     env,
     unset,
+    ...(credentials ? { credentials } : {}),
   });
+}
+
+function credentialContextRefusal({
+  command,
+  env,
+  credentials,
+}: EffectiveJob): string | null {
+  if (!credentials) return null;
+  if (!isAbsolute(command[0] ?? ""))
+    return "a credential-backed ExecStart= must name its program by absolute path";
+  if (Object.hasOwn(env, "CREDENTIALS_DIRECTORY"))
+    return "Environment= overrides the credential directory supplied by systemd";
+  return null;
+}
+
+/** Whether the installed job can supply the timer's context for a wake. */
+export async function wakeDoctorCheck(): Promise<DoctorCheck> {
+  const id = "dispatch:wake";
+  const timer = await installedTimer();
+  if (!timer.ok)
+    return {
+      id,
+      status: "warn",
+      detail: `waking is off: ${timer.failure.reason}`,
+    };
+  if (timer.value?.credentials) {
+    const support = await systemdWakeSupport(timer.value.credentials);
+    if (!support.ok)
+      return {
+        id,
+        status: "warn",
+        detail: `waking is off: ${support.failure.reason}`,
+      };
+  }
+  return {
+    id,
+    status: "pass",
+    detail: "the wake waiter can prepare a repository tick",
+  };
 }
 
 /** How the waiter runs the tick for the repository at `path`. */
@@ -271,15 +322,11 @@ function ownCall(path: string, by: string): Outcome<TickCall, "unstarted"> {
 }
 
 /** The tick as the installed timer runs it: its command and environment, which the requesting session's variables the timer clears do not survive. */
-function timerCall(
-  timer: { prefix: string[]; env: Record<string, string>; unset?: string[] },
-  path: string,
-  by: string,
-): TickCall {
+function timerCall(timer: TimerCall, path: string, by: string): TickCall {
   const deadline = Number(timer.env.JIG_LAUNCHER_DEADLINE_SEC);
   const env = woken(
     {
-      ...environment(SESSION_VARIABLE),
+      ...(timer.credentials ? {} : environment(SESSION_VARIABLE)),
       ...timer.env,
       JIG_LAUNCHER_ROLE: "wake",
     },
@@ -290,6 +337,7 @@ function timerCall(
   return {
     argv: [...timer.prefix, ...tickArgs(path)],
     env,
+    ...(timer.credentials ? { credentials: timer.credentials } : {}),
     timeoutSec:
       (Number.isSafeInteger(deadline) && deadline > 0
         ? deadline
@@ -404,11 +452,16 @@ async function waiterMain(
       return ok(undefined);
     },
     run: async (taken) => {
-      const { argv, timeoutSec } = prepared;
+      const { argv, timeoutSec, credentials } = prepared;
       const env = woken(
         prepared.env,
         requestRequesters(dir, taken, WAKE_CAUSE),
       );
+      if (credentials)
+        return runSystemdWake(
+          { argv, env, timeoutSec, credentials },
+          LOCK_HELD_EXIT,
+        );
       const result = await run(argv, { env, cwd: homedir(), timeoutSec });
       if (result.spawnFailed)
         return failed(

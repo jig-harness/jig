@@ -8,7 +8,7 @@
  *
  * | Ledger says | Class |
  * | --- | --- |
- * | running, heartbeat inside the lease window | driven |
+ * | running, heartbeat inside the lease window | driven, or silent once this host shows its driver gone |
  * | running, heartbeat past the lease window | silent, read beside whether this host shows its driver gone |
  * | stopped `CONVERGED` (`0`), the pull request conflicting with its base | stale, once per head and base head |
  * | stopped `CONVERGED`, mergeable with a head past the verified head | stale unless the dispatcher proves a clean base merge |
@@ -88,10 +88,12 @@
  * `unplaced`. Both re-drives draw on the pull request's recovery budget
  * (`recovery`, `no-cause-stops.ts`).
  *
- * A silent ledger is read beside what this host shows of the driver it names
- * (`silent-driver.ts`): `driverGone` where the driver ran on this host and
- * this host shows its run ended, which the plan takes over (a re-drive the
- * recovery budget counts), and the reason it cannot where it does not.
+ * A running ledger is read beside what this host shows of the driver it names
+ * (`silent-driver.ts`): a silent one carries `driverGone` where the driver
+ * ran on this host and this host shows its run ended, which the plan takes
+ * over (a re-drive the recovery budget counts), and the reason it cannot
+ * where it does not; a driven one whose driver this host shows gone is
+ * silent at once, and a person's rearm request binds its running ledger.
  *
  * A ledger that cannot be read (its comments, a version this reader does
  * not know, a damaged body, an unreadable heartbeat or park answer) is
@@ -134,15 +136,19 @@ import {
   type ReviewerFailurePolicy,
 } from "../reviewer-failure.ts";
 import { forgeLimitStopClass } from "../forge-limit-redrive.ts";
-import { type DriverPresence, driverPresence } from "./silent-driver.ts";
+import {
+  type DriverPresence,
+  driverPresence,
+  withPresence,
+} from "./silent-driver.ts";
 import { type Adoption, type Author, idleForAdoption } from "../adopt.ts";
 import type { PickupArms } from "../pickup-arms.ts";
-import { unarmed } from "./ledger-arming.ts";
+import { noLedger, rearmRequest } from "./ledger-arming.ts";
 import { type Admit, type BaseHead, baseHeads, classed } from "./base-heads.ts";
 export type { Admit } from "./base-heads.ts";
-import { ended, passedBefore, type TickBound } from "./bounded.ts";
-import { commandLabel, hasCommand, type LabelConfig } from "../labels.ts";
-import { classifyRearm, rearmBinding } from "../rearm-binding.ts";
+import { ended, passedBefore, secondsLeft, type TickBound } from "./bounded.ts";
+import type { LabelConfig } from "../labels.ts";
+import { classifyRearm } from "../rearm-binding.ts";
 import type { Listing } from "../tick-comments.ts";
 import { minutesBetween } from "../text.ts";
 import {
@@ -152,11 +158,7 @@ import {
 } from "./park-reading.ts";
 import { failedRead } from "./ledger-read-failure.ts";
 import { ledgerParks } from "../park-events.ts";
-import {
-  observedParkReceipts,
-  rearmStopOf,
-  type RearmStop,
-} from "./ledger-helpers.ts";
+import { observedParkReceipts, rearmStopOf } from "./ledger-helpers.ts";
 import { readFailureOf } from "../read-failures.ts";
 import {
   listComments,
@@ -182,12 +184,13 @@ import {
 } from "./ledger-stop-evidence.ts";
 import { readFacts } from "./ledger-facts.ts";
 import { undecided } from "./ledger-undecided.ts";
-import { pushFailedStallClass } from "./push-failed-stall.ts";
+import { blockedPushStallClass } from "./blocked-push-stall.ts";
 import {
   conflictNote,
   probeEvidence,
   rearmTree,
   stoppedOnProbeRead,
+  stoppedOnLivenessRead,
   withProbeReason,
 } from "./ledger-probe.ts";
 
@@ -375,6 +378,13 @@ const MECHANICAL_STOPS: ReadonlyMap<
     },
   ],
   [
+    DRIVE_EXIT.PASS_PERMISSION_REQUIRED,
+    {
+      kind: "permission-required",
+      words: "a headless pass could not answer a tool permission",
+    },
+  ],
+  [
     DRIVE_EXIT.CI_INFRA_PERSISTED,
     {
       kind: "ci-infra",
@@ -422,8 +432,8 @@ function mechanicalStopClass(
       }
     : MECHANICAL_STOPS.get(exit);
   if (stop === undefined) return null;
-  const pushFailed = pushFailedStallClass(ledger, exit, forge);
-  if (pushFailed !== null) return pushFailed;
+  const blockedPush = blockedPushStallClass(ledger, exit, forge);
+  if (blockedPush !== null) return blockedPush;
   const head = forge.head;
   if (head === null || head === "")
     return {
@@ -471,7 +481,9 @@ const EXIT_WHY: Record<number, (ledger: Ledger) => string> = {
   [DRIVE_EXIT.MAILBOX_PAUSE_TIMEOUT]: () =>
     `stopped ${DRIVE_EXIT.MAILBOX_PAUSE_TIMEOUT} (a mailbox pause): a person's stop is never re-armed`,
   [DRIVE_EXIT.QUOTA_PARKED]: (ledger) =>
-    `stopped ${DRIVE_EXIT.QUOTA_PARKED} (quota-parked; wall resets ${ledger.quotaPark?.resetAt ?? "at an unknown time"}): re-arm on an account other than the wall's, or after the reset`,
+    ledger.quotaPark?.window === "unauthorized"
+      ? `stopped ${DRIVE_EXIT.QUOTA_PARKED} (parked on its account's refused sign-in): re-arm on another account, or once that account is signed in again`
+      : `stopped ${DRIVE_EXIT.QUOTA_PARKED} (quota-parked; wall resets ${ledger.quotaPark?.resetAt ?? "at an unknown time"}): re-arm on an account other than the wall's, or after the reset`,
   [DRIVE_EXIT.NOT_SETTLED]: () =>
     `stopped ${DRIVE_EXIT.NOT_SETTLED} (not judgeable yet): re-arm on any account`,
   [DRIVE_EXIT.SINGLE_INSTANCE_LOCK]: () =>
@@ -650,6 +662,11 @@ function exitClass(
   if (exit === DRIVE_EXIT.HITL_PARKED) return parkClass(park, forge);
   if (exit === DRIVE_EXIT.CONVERGED) return convergedClass(ledger, forge);
   if (exit === DRIVE_EXIT.PR_CONFLICTING) return conflictStopClass(forge);
+  if (stoppedOnLivenessRead(ledger))
+    return {
+      class: "needs-person",
+      why: "its pass's processes could not be checked",
+    };
   return (
     mechanicalStopClass(ledger, exit, forge) ??
     (exit === FAILED ? failedConflictClass(forge) : null) ?? {
@@ -725,7 +742,7 @@ interface Reading {
   baseHead: (branch: string | undefined) => Promise<BaseHead>;
   /** A pull request's comments as the tick listed them, shared with the other records read from them, or as the forge lists them now. */
   comments: (pr: number) => Promise<Listing>;
-  /** What this host shows of a silent ledger's driver. */
+  /** What this host shows of a running ledger's driver. */
   presence: (pr: number, ledger: Ledger) => Promise<DriverPresence>;
   /** The tick's bound, where it has one: no park thread is read once it has ended. */
   bound?: TickBound;
@@ -749,64 +766,24 @@ async function factsOf(
     : facts;
 }
 
-/** Evidence from a person's explicit request, where its label remains. */
-function rearmRequest(
-  pr: OpenPr,
+/** What this host shows of a running ledger's driver that no person stopped; `null` for any other ledger. */
+async function runningPresence(
+  pr: number,
+  ledger: Ledger,
   r: Reading,
-  comments: readonly unknown[],
-  stop: RearmStop | null,
-): Evidence {
-  if (
-    r.labels === null ||
-    (stop === null && !hasCommand(r.labels, pr.labels, "rearm"))
-  )
-    return {};
-  const request = rearmBinding(
-    { repo: r.slug, number: pr.number },
-    r.login,
-    comments,
-    commandLabel(r.labels, "rearm"),
-    stop,
-  );
-  if (hasCommand(r.labels, pr.labels, "rearm")) return request;
-  return typeof request.rearmFailure === "string"
-    ? {
-        rearmFailure: request.rearmFailure,
-        rearmRequestId: request.rearmRequestId ?? null,
-      }
-    : {};
-}
-
-/** A vanished ledger leaves a lapsed request, which the tick still retires. */
-function noLedger(
-  pr: OpenPr,
-  base: Omit<DrivenPr, "class" | "why" | "evidence">,
-  r: Reading,
-  comments: readonly unknown[],
-): DrivenPr | null {
-  const drive = unarmed(pr, base, r);
-  const request = rearmRequest(pr, r, comments, null);
-  if (drive !== null)
-    return { ...drive, evidence: { ...drive.evidence, ...request } };
-  return typeof request.rearmExpired === "string"
-    ? {
-        ...base,
-        class: "unplaced",
-        why: request.rearmExpired,
-        evidence: request,
-      }
+): Promise<DriverPresence | null> {
+  const d = ledger.driver;
+  return d.state === "running" && d.personStop === undefined
+    ? r.presence(pr, ledger)
     : null;
 }
 
 /** What a silent ledger's evidence adds: whether this host shows its driver gone, and what it showed. */
-async function presenceEvidence(
-  pr: number,
-  ledger: Ledger,
+function presenceEvidence(
   classified: Classified,
-  r: Reading,
-): Promise<Evidence> {
-  if (classified.class !== "silent") return {};
-  const seen = await r.presence(pr, ledger);
+  seen: DriverPresence | null,
+): Evidence {
+  if (classified.class !== "silent" || seen === null) return {};
   return { driverGone: seen.gone, driverCheck: seen.why };
 }
 
@@ -857,7 +834,8 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
       readFailed: true,
     };
   const ledger = snapshot.canonical.parsed.ledger;
-  const stop = rearmStopOf(ledger, snapshot.canonical.comment.id);
+  const presence = await r.admit(() => runningPresence(pr.number, ledger, r));
+  const stop = rearmStopOf(ledger, snapshot.canonical.comment.id, presence);
   const request = rearmRequest(pr, r, listing.value, stop);
   const park = await readPark(
     pr.number,
@@ -884,7 +862,10 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
   );
   const classified = classifyRearm(
     reviewer?.classified ??
-      classifyLedger(ledger, nowMs, windowMs, park, forge),
+      withPresence(
+        classifyLedger(ledger, nowMs, windowMs, park, forge),
+        presence,
+      ),
     request,
   );
   return {
@@ -903,7 +884,7 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
       ),
       ...reviewer?.evidence,
       ...request,
-      ...(await presenceEvidence(pr.number, ledger, classified, r)),
+      ...presenceEvidence(classified, presence),
       ...idleForAdoption(pr, r.adoption, r.login),
     },
     ...waitingOf(classified, park, pr.author?.login),
@@ -955,6 +936,7 @@ export async function readDrives(
     admit?: Admit;
     bound?: TickBound | undefined;
     pickupArms?: PickupArms | undefined;
+    baseHead?: Reading["baseHead"] | undefined;
     reviewer?: { policy?: ReviewerFailurePolicy; cwd: string } | undefined;
   } = {},
 ): Promise<DrivenPr[]> {
@@ -973,14 +955,14 @@ export async function readDrives(
     labels,
     adoption,
     ...(pickupArms === undefined ? {} : { pickupArms }),
-    baseHead: baseHeads(slug, admit, bound),
+    baseHead: options.baseHead ?? baseHeads(slug, admit, bound),
     presence: (pr, ledger) =>
       ended(bound)
         ? Promise.resolve({
             gone: false,
             why: passedBefore("this host looked for its driver's run"),
           })
-        : driverPresence(pr, ledger),
+        : driverPresence(pr, ledger, undefined, secondsLeft(bound)),
     comments: comments ?? ((pr) => listComments({ repo: slug, number: pr })),
     reviewerFailures: reviewer?.policy ?? reviewerFailurePolicy({}),
     ...(reviewer === undefined ? {} : { cwd: reviewer.cwd }),

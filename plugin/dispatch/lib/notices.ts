@@ -23,6 +23,10 @@
 import { uniqueLogins } from "../../shared/forge-logins.ts";
 import { createHash } from "node:crypto";
 import type { NoticeDecision, NoticeFields } from "../../chat/channel.ts";
+import {
+  LIVENESS_READ_FAILED,
+  TAKEOVER_DOCTOR_READ_FAILED,
+} from "../../skills/drive-pr/scripts/lib/status/probe-stop.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { formatAddress } from "../../shared/address.ts";
 import { shellQuote } from "../../shared/cli.ts";
@@ -229,6 +233,23 @@ export function parkNotice(slug: string, pr: DrivenPr): Notice {
   };
 }
 
+function parkConflict(pr: DrivenPr): { key: string; lines: string[] } {
+  const { headSha, baseSha, mergeable, prioritiesPark } = pr.evidence;
+  if (prioritiesPark === true)
+    return {
+      key: `, priorities hold ${headSha ?? "unknown"}`,
+      lines: [`It conflicts with its base and is ${pr.why}.`, ""],
+    };
+  if (mergeable !== "CONFLICTING") return { key: "", lines: [] };
+  return {
+    key: `, conflicting head ${headSha ?? "unknown"}, base ${baseSha ?? "unknown"}`,
+    lines: [
+      `It also conflicts with its base, which the dispatcher's re-drive did not resolve: ${pr.why}. Merge its base in, or settle the conflict on the pull request if it needs a decision (see the drive's handoff).`,
+      "",
+    ],
+  };
+}
+
 /** A park's key and text. */
 function parkText(slug: string, pr: DrivenPr): Notice {
   const waiting = pr.waiting ?? [];
@@ -261,21 +282,14 @@ function parkText(slug: string, pr: DrivenPr): Notice {
     pr.evidence.rearm === true
       ? `, refused rearm request ${String(pr.evidence.rearmRequestId ?? "unknown")}`
       : "";
-  // A park is read beside its base only while its pull request conflicts.
-  const conflict =
-    pr.evidence.mergeable === "CONFLICTING"
-      ? [
-          `It also conflicts with its base, which the dispatcher's re-drive did not resolve: ${pr.why}. Merge its base in, or settle the conflict on the pull request if it needs a decision (see the drive's handoff).`,
-          "",
-        ]
-      : [];
+  const conflict = parkConflict(pr);
   return notice(
-    `${slug} PR #${pr.number} parked, ledger generation ${generation(pr)}: ${keys}${disputeKey}${staleKey}${rearmRefusal}${conflict.length === 0 ? "" : `, conflicting head ${pr.evidence.headSha ?? "unknown"}, base ${pr.evidence.baseSha ?? "unknown"}`}`,
+    `${slug} PR #${pr.number} parked, ledger generation ${generation(pr)}: ${keys}${disputeKey}${staleKey}${rearmRefusal}${conflict.key}`,
     [
       `PR #${pr.number} (${pr.title}) is parked: ${waiting.length === 1 ? "one decision waits" : `${waiting.length} decisions wait`} for a person.`,
       ...(pr.evidence.rearm === true ? [`${pr.why}.`] : []),
       "",
-      ...conflict,
+      ...conflict.lines,
       ...waiting.flatMap((p) => [
         ...(p.person === undefined ? [] : [`Waiting on @${p.person}:`]),
         ...((p.disputed ?? []).length === 0
@@ -349,8 +363,48 @@ export function releaseRerunChecksNotice(
   ]);
 }
 
+/** The dispatcher cannot finish a delegated merge without a person. `need` names the kind of attention and the head it arose on, so one delivered need never suppresses another. */
+export function mergeNeedNotice(
+  slug: string,
+  pr: number,
+  url: string,
+  reason: string,
+  need: string,
+): Notice {
+  return notice(`${slug} PR #${pr} delegated merge needs attention: ${need}`, [
+    `PR #${pr} waits for a person. ${reason}`,
+    url,
+  ]);
+}
+
+/**
+ * The host-level form: an unfinished verification pauses every
+ * repository's delegated merges, not only the one it arose in, so its need
+ * has one identity wherever the tick tells it. The key carries `host`, not
+ * the originating repository, and a delivery at any repository suppresses
+ * it at the others.
+ */
+export function hostMergeNeedNotice(
+  slug: string,
+  pr: number,
+  url: string,
+  reason: string,
+  need: string,
+): Notice {
+  return notice(
+    `host delegated merge needs attention: ${need} in ${slug} PR #${pr}`,
+    [`PR #${pr} of ${slug} waits for a person. ${reason}`, url],
+  );
+}
+
 /** A drive stopped on an exit only a person settles, or with no exit at all. */
 export function stopNotice(slug: string, pr: DrivenPr): Notice {
+  if (
+    typeof pr.evidence.probeReason === "string" &&
+    (pr.evidence.probeState === LIVENESS_READ_FAILED ||
+      pr.evidence.probeState === TAKEOVER_DOCTOR_READ_FAILED)
+  )
+    return driveReadStopNotice(slug, pr, pr.evidence.probeReason);
   if (typeof pr.evidence.rearmFailure === "string")
     return rearmFailureNotice(slug, pr, pr.evidence.rearmFailure);
   if (typeof pr.evidence.usageRefusal === "string")
@@ -517,6 +571,30 @@ function silentText(slug: string, pr: DrivenPr): Notice {
       pr.url,
     ],
   );
+}
+
+/** A read failure whose remedy starts on the host that can repeat the read. */
+function driveReadStopNotice(
+  slug: string,
+  pr: DrivenPr,
+  reason: string,
+): Notice {
+  const pass = pr.evidence.probeState === LIVENESS_READ_FAILED;
+  const doctor = `drives.ts --doctor --pr ${pr.number}`;
+  const rearm = `jig send ${driveAddress(slug, pr)} rearm`;
+  return {
+    ...notice(
+      `${slug} PR #${pr.number} drive read failed, ledger generation ${generation(pr)}, heartbeat ${String(pr.evidence.heartbeat ?? "unknown")}`,
+      [
+        `PR #${pr.number} (${pr.title}): ${reason}`,
+        pass
+          ? `Run \`${doctor}\` on the original host and recheck the processes it names. When the scan is clear, re-arm there${pr.labels === undefined ? "" : ` with \`${rearm}\``}.`
+          : `Run \`${doctor}\` on the original host. Retry the takeover once the doctor can read the holder and admits recovery.`,
+        pr.url,
+      ],
+    ),
+    ...driveFields(slug, pr, [doctor]),
+  };
 }
 
 /** A stopped drive's key and text. */

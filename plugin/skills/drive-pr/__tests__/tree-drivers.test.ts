@@ -56,6 +56,7 @@ function run(cwd: string, body: string): unknown {
   const script = `
 const { treeDrivers } = await import(${JSON.stringify(join(lib, "state/tree-drivers.ts"))});
 const { openStore, worktreeLockName } = await import(${JSON.stringify(join(lib, "state/store.ts"))});
+const { driveDb } = await import(${JSON.stringify(join(lib, "state/db.ts"))});
 const { resolveActor } = await import(${JSON.stringify(join(lib, "state/actor.ts"))});
 const { acquire, release } = await import(${JSON.stringify(join(lib, "driver/locks.ts"))});
 const { writeTreeLease } = await import(${JSON.stringify(join(lib, "state/lease-records.ts"))});
@@ -99,6 +100,23 @@ out.push(treeDrivers(tree));`,
     expect(held).toHaveLength(1);
     expect(held?.[0]).toMatch(/^a live driver holds it \(pid \d+ on /);
     expect(released).toEqual([]);
+  });
+
+  test("retains a tree whose stopped driver left only a token-bound fallback witness", () => {
+    const [held] = run(
+      repo("fallback-witness"),
+      `const s = await openStore("7");
+const lock = { stateDir: s.stateDir, name: await worktreeLockName(), what: "worktree" };
+acquire(lock, "7");
+driveDb(s.stateDir).db.run("UPDATE locks SET pid = ? WHERE clone = ? AND name = ?", [999999, s.clone, lock.name]);
+const { writeFileSync } = await import("node:fs");
+const { join } = await import("node:path");
+writeFileSync(join(s.stateDir, \`pending-pass-\${lock.nonce}.json\`), JSON.stringify({ token: "pass", reason: "the pass could not be scanned" }));
+out.push(treeDrivers(tree));`,
+    ) as string[][];
+    expect(held).toHaveLength(1);
+    expect(held?.[0]).toContain("stopped driver");
+    expect(held?.[0]).toContain("until its pass can be rechecked");
   });
 
   test("names a live session lease of the tree", () => {

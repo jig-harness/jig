@@ -32,7 +32,9 @@
  * `opencode.json` before `OPENCODE_CONFIG_CONTENT`), while regular settings
  * evaluate last-wins. A launch therefore materializes global `policies` in
  * `$XDG_CONFIG_HOME/opencode/opencode.json` (`providerPinFiles`: deny `*`
- * then allow `<provider>` for `provider.use`, and deny `*` for `plugin.use`)
+ * then allow `<provider>` for `provider.use`, deny `*` for `plugin.use`, and
+ * for a headless pass deny `tool.use` of `websearch`, `webfetch` and
+ * `question`, the tools that would ask for input no pass can give)
  * and carries native V2 settings in `OPENCODE_CONFIG_CONTENT` (`providerPin`:
  * `providers.<provider>.settings.baseURL`, `share: "disabled"`, `update:
  * "disable"`), so no hostile repository `opencode.json` or plugin can enable
@@ -44,9 +46,10 @@
  *
  * Its sessions and saved logins live in one SQLite database under the data
  * directory (`opencode.db`), as rows no file is named after: a launch's end
- * removes only the entries that carry its session ids (snapshots, stored
- * diffs), and the database, with every session's content, goes at the idle
- * sweep of the account. Environment-variable credentials are canonical in
+ * removes the entries that carry its session ids (snapshots, stored diffs)
+ * and deletes its sessions' rows with OpenCode's own command
+ * (`sessionRemoval`), and the whole database goes at the idle sweep of the
+ * account. Environment-variable credentials are canonical in
  * OpenCode 2.x; `auth.json` is kept only as a legacy pre-migration fallback.
  * No transcript file per session exists, so `transcript` finds none and a
  * pass's cost is read from what it printed, where a caller holds it.
@@ -54,11 +57,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { isRecord } from "../guards.ts";
 import { swallow } from "../errors.ts";
-import { failed } from "../outcome.ts";
+import { attempt, failed } from "../outcome.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
 import {
+  isOpenCodeSession,
   openCodeSessionIn,
+  openCodePermissionRequestScanner,
   openCodeStop,
   openCodeUsage,
 } from "./opencode-events.ts";
@@ -215,6 +221,25 @@ function hostAnchors(host: HostEnvironment): Record<string, string> {
 }
 
 /**
+ * Git's default ignore and attributes files, which Git reads beneath
+ * `$XDG_CONFIG_HOME/git` when `core.excludesFile` and `core.attributesFile`
+ * name none: copied from the host's XDG configuration directory into the
+ * account's, so the pass's Git honours them without the launch exposing the
+ * rest of the host's XDG configuration or overriding a host that names its
+ * own files.
+ */
+function hostFiles(host: HostEnvironment): Record<string, string> {
+  const config = hostXdg(host, "XDG_CONFIG_HOME");
+  return Object.fromEntries(
+    ["ignore", "attributes"].map((name) => [
+      join("config", "git", name),
+      join(config, "git", name),
+    ]),
+  );
+}
+
+/**
+ * The variables a launch on `configDir` sets.
  * Bootstrap processes get the account name and host anchors. The OpenCode
  * stage also gets the account-scoped XDG directories and prompt isolation.
  * In OpenCode 2.x that flag skips all `CLAUDE.md` files (including repository
@@ -238,15 +263,139 @@ function accountVariables(
   };
 }
 
+// V2 matches the last applicable permission rule. Start with a definite
+// answer for unknown tools and grant the tools used in a coding pass.
+const HEADLESS_PERMISSIONS = [
+  { action: "*", resource: "*", effect: "deny" },
+  ...[
+    "read",
+    "edit",
+    "glob",
+    "grep",
+    "shell",
+    "skill",
+    "subagent",
+    "external_directory",
+  ].map((action) => ({ action, resource: "*", effect: "allow" })),
+  { action: "read", resource: "*.env", effect: "deny" },
+  { action: "read", resource: "*.env.*", effect: "deny" },
+  { action: "read", resource: "*.env.example", effect: "allow" },
+];
+const BLOCKED_TOOLS = ["websearch", "webfetch", "question"];
+const HEADLESS_PERMISSION_DENIALS = BLOCKED_TOOLS.map((action) => ({
+  action,
+  resource: "*",
+  effect: "deny",
+}));
+const HEADLESS_TOOL_DENIALS = BLOCKED_TOOLS.map((action) => ({
+  action: "tool.use",
+  resource: `${action}:*`,
+  effect: "deny",
+}));
+
+// OpenCode reads the legacy keys before native permissions. Carry the
+// authored rules after the headless defaults so they retain precedence.
+const LEGACY_ACTIONS = new Map([
+  ["bash", "shell"],
+  ["task", "subagent"],
+  ["write", "edit"],
+  ["patch", "edit"],
+  ["apply_patch", "edit"],
+  ["experimental_image_generate", "generate_image"],
+  ["experimental_video_generate", "generate_video"],
+]);
+
+function legacyPermissions(config: Record<string, unknown>) {
+  const tools = isRecord(config.tools) ? Object.entries(config.tools) : [];
+  const permission = config.permission;
+  const rules =
+    typeof permission === "string"
+      ? [["*", permission] as const]
+      : isRecord(permission)
+        ? Object.entries(permission)
+        : [];
+  return [
+    ...tools
+      .filter(([, enabled]) => typeof enabled === "boolean")
+      .map(([tool, enabled]) => ({
+        action: LEGACY_ACTIONS.get(tool) ?? tool,
+        resource: "*",
+        effect: enabled ? "allow" : "deny",
+      })),
+    ...rules.flatMap(([tool, rule]) => {
+      const action = LEGACY_ACTIONS.get(tool) ?? tool;
+      const resources = isRecord(rule) ? Object.entries(rule) : [["*", rule]];
+      return resources.map(([resource, effect]) => ({
+        action,
+        resource,
+        effect,
+      }));
+    }),
+  ];
+}
+
+function headlessConfig(
+  config: Record<string, unknown>,
+): Record<string, unknown> {
+  const permissions: unknown[] = Array.isArray(config.permissions)
+    ? config.permissions
+    : [];
+  const policies: unknown[] = Array.isArray(config.policies)
+    ? config.policies
+    : [];
+  return {
+    ...config,
+    permissions: [
+      ...HEADLESS_PERMISSIONS,
+      ...[...legacyPermissions(config), ...permissions].map((rule) =>
+        isRecord(rule) && rule.effect === "ask"
+          ? { ...rule, effect: "deny" }
+          : rule,
+      ),
+      ...HEADLESS_PERMISSION_DENIALS,
+    ],
+    // These inline rules are the last policy layer loaded, so they cannot
+    // outrank an earlier global or repository allow; the account's pin file
+    // carries the same denials in the layer that does. They stay here for a
+    // launch that writes no pin file, such as a manually armed drive.
+    policies: [...policies, ...HEADLESS_TOOL_DENIALS],
+    websearch: false,
+  };
+}
+
+/** A driver child can inherit the inline settings of a manual or provider launch. */
+function headlessVariables(host: HostEnvironment): Record<string, string> {
+  const raw = host[OPENCODE_CONFIG_CONTENT] ?? "{}";
+  const parsed = attempt(
+    "invalid-config",
+    "Read OpenCode inline configuration",
+    (): unknown => Bun.JSONC.parse(raw),
+  );
+  // Keep the original value when OpenCode needs to report an invalid config.
+  if (!parsed.ok) return {};
+  const config = parsed.value;
+  if (
+    !isRecord(config) ||
+    (config.permissions !== undefined && !Array.isArray(config.permissions)) ||
+    (config.policies !== undefined && !Array.isArray(config.policies))
+  )
+    return {};
+  return {
+    [OPENCODE_CONFIG_CONTENT]: JSON.stringify(headlessConfig(config)),
+  };
+}
+
 /**
  * Native OpenCode 2.x inline settings (`OPENCODE_CONFIG_CONTENT`, evaluated
  * last-wins so they outrank any repository `opencode.json`): the account's
  * endpoint, with session sharing and self-update turned off. Provider and
  * plugin access are enforced by `providerPinFiles` in the global layer.
+ * Headless launches also decide tool requests without an input channel.
  */
 function providerPin(
   provider: string,
   baseUrl: string | null,
+  headless = false,
 ): Record<string, string> {
   const config = {
     providers: {
@@ -255,20 +404,32 @@ function providerPin(
     share: "disabled",
     update: "disable",
   };
-  return { [OPENCODE_CONFIG_CONTENT]: JSON.stringify(config) };
+  return {
+    [OPENCODE_CONFIG_CONTENT]: JSON.stringify(
+      headless ? headlessConfig(config) : config,
+    ),
+  };
 }
 
 /**
  * Global OpenCode 2.x policy file (`$XDG_CONFIG_HOME/opencode/opencode.json`),
  * loaded ahead of any repository `opencode.json` so earliest-loaded-wins
- * `policies` hold the pass to `provider` alone and deny every plugin.
+ * `policies` hold the pass to `provider` alone and deny every plugin. A
+ * headless pass also denies the tools that would ask for input here rather
+ * than inline: this is the one layer an earlier global, repository or inline
+ * `tool.use` allow cannot outrank. An interactive attach keeps OpenCode's
+ * own tool settings.
  */
-function providerPinFiles(provider: string): Record<string, string> {
+function providerPinFiles(
+  provider: string,
+  headless = false,
+): Record<string, string> {
   const doc = {
     policies: [
       { action: "provider.use", resource: "*", effect: "deny" },
       { action: "provider.use", resource: provider, effect: "allow" },
       { action: "plugin.use", resource: "*", effect: "deny" },
+      ...(headless ? HEADLESS_TOOL_DENIALS : []),
     ],
   };
   return {
@@ -408,8 +569,15 @@ const environment: HarnessEnvironment = {
   accountVariables,
   launchUnset: ["PWD"],
   providerPin,
+  headlessVariables,
   providerPinFiles,
   skillsDirectory: "config/opencode/skills",
+  hostFiles,
+  // A private server, never the host's background service, deletes the session and its child sessions.
+  sessionRemoval: (session) =>
+    isOpenCodeSession(session)
+      ? ["opencode", "session", "delete", "--standalone", session]
+      : null,
   credentialVariables: CREDENTIALS,
   isSessionMarker,
   sessionMarkers: () => ({ OPENCODE: "1" }),
@@ -504,6 +672,7 @@ export const opencode: AgentHarness = {
   transcript: () => null,
   usage: openCodeUsage,
   classifyStop: openCodeStop,
+  permissionRequestScan: openCodePermissionRequestScanner,
   capabilities,
   telemetry: {
     sessionFiles: () =>

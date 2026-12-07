@@ -38,6 +38,10 @@ import { noticeReset } from "./notice-reset.ts";
 import { claudeTranscript } from "./transcript-copy.ts";
 import { isMapping } from "../../shared/config-layers.ts";
 import type { Wall } from "./walls.ts";
+import {
+  type SignInPhrase,
+  signInPhrase,
+} from "../../shared/sign-in-phrase.ts";
 
 /** Startup failures are limited to the first minute of the vendor process. */
 const STARTUP_MS = 60_000;
@@ -395,39 +399,6 @@ function ownSession(record: LaunchRecord): boolean {
 }
 
 export type StartupFailure = "quota" | "unstarted" | "sign-in" | "breaker";
-
-const SIGN_IN_PHRASES = [
-  "API Error: 401",
-  "Failed to authenticate",
-  "OAuth session expired",
-  "Please run /login",
-  "Not logged in",
-  "Not logged in · Please run /login",
-  "Authentication required · Sign in again to continue",
-] as const;
-export type SignInPhrase = (typeof SIGN_IN_PHRASES)[number];
-
-/** Keep the recognised phrase, never the rest of a vendor error. */
-export function signInPhrase(text: string): SignInPhrase | undefined {
-  for (const line of text.split(/\r?\n/)) {
-    const message = line
-      .trim()
-      .replace(/^error:\s*/i, "")
-      .toLowerCase();
-    const phrase = SIGN_IN_PHRASES.find((candidate) => {
-      const expected = candidate.toLowerCase();
-      if (!message.startsWith(expected)) return false;
-      const remainder = message.slice(expected.length);
-      if (candidate === "API Error: 401")
-        return remainder === "" || /^[\s.:]/.test(remainder);
-      if (candidate === "Not logged in · Please run /login")
-        return remainder === "" || /^[.:]/.test(remainder);
-      return remainder === "" || /^[.:]/.test(remainder);
-    });
-    if (phrase !== undefined) return phrase;
-  }
-  return undefined;
-}
 
 /** Select content outside user entries without keeping any of it. */
 function transcriptEntryParts(entry: unknown): unknown[] {

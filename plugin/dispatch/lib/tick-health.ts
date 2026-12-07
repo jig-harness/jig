@@ -8,6 +8,7 @@
  */
 import type { TickReceipt } from "../receipts.ts";
 import type { LineTick, LineTickRepo } from "./dashboard-contract.ts";
+import { broughtNothing } from "./line-unread.ts";
 import { parseMs } from "../../shared/time.ts";
 
 /** The recent ticks the line keeps: an hour of wake-ups at one a minute, or four hours of the default interval. */
@@ -35,7 +36,7 @@ export type HealthReceipt = Pick<
       | "stageDefects"
       | "shared"
     > &
-      Partial<Pick<TickReceipt["repos"][number], "section">>
+      Partial<Pick<TickReceipt["repos"][number], "section" | "planned">>
   >;
   busy?: ReadonlyArray<{ path: string }>;
   lowBudget?: {
@@ -98,6 +99,15 @@ function budgetOf(receipt: HealthReceipt): LineTick["budget"] {
   return null;
 }
 
+/** A refusal means the tick read nothing when the repository was not identified or its reads stopped before planning. */
+export function readRefused(report: HealthReceipt["repos"][number]): boolean {
+  return (
+    report.refused !== null &&
+    (report.slug === null ||
+      broughtNothing({ ...report, section: report.section ?? null }))
+  );
+}
+
 /** One tick's entry; `sweep` says whether it read every repository the machine file lists. */
 export function tickHealthOf(receipt: HealthReceipt, sweep: boolean): LineTick {
   const tookMs = Math.max(
@@ -121,12 +131,7 @@ export function tickHealthOf(receipt: HealthReceipt, sweep: boolean): LineTick {
       (receipt.defect === undefined ? 0 : 1) +
       repos.filter((r) => r.defect !== null).length +
       receipt.repos.reduce((n, r) => n + (r.stageDefects?.length ?? 0), 0),
-    // A report that has a section was opened: a defect after that kept what its earlier phases read.
-    refused: receipt.repos.flatMap((r) =>
-      r.refused === null || (r.section ?? null) !== null
-        ? []
-        : [r.slug ?? r.path],
-    ),
+    refused: receipt.repos.filter(readRefused).map((r) => r.slug ?? r.path),
   };
 }
 

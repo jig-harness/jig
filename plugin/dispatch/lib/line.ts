@@ -12,12 +12,10 @@ import type {
   LineDecision,
   LineLinks,
   LineNeed,
-  LineQueued,
   LineRepo,
   LineSession,
   LineSnapshot,
   NeedCause,
-  QueueGroup,
 } from "./dashboard-contract.ts";
 import type { LaunchAction, ReadRecord } from "./launches.ts";
 import { pullUrl } from "./forge.ts";
@@ -31,18 +29,18 @@ import {
 } from "./line-station.ts";
 export { decisionOf } from "./line-decision.ts";
 import { holds, targetOf } from "./launches.ts";
-import {
-  type QueuedFields,
-  unplacedNeedCause,
-  unplacedQueueFields,
-} from "./person-pickup-holds.ts";
-import { SERIAL_UNDECIDED } from "./contention.ts";
+import { unplacedNeedCause } from "./person-pickup-holds.ts";
 import { isFailureCause } from "./failure-notices.ts";
 import { type LedgerFindings, outboundNeeds } from "./outbound-report.ts";
 import { preflightNeeds } from "./preflight.ts";
 import { groupItems } from "./release-groups.ts";
 import { boardUnread, readyOf, storedDrive } from "./line-ready.ts";
-import { unreadStallNeeds } from "./line-unread.ts";
+import {
+  broughtNothing,
+  unreadNeeds,
+  waitingReadFailures,
+} from "./line-unread.ts";
+import { prNumber, queueOf, text } from "./line-queue.ts";
 import { needWorkspace } from "./line-workspace.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import type { SessionsReport } from "./runtime/port.ts";
@@ -67,9 +65,11 @@ const RECENT_TICKS = 288;
 export interface RepoLineInput {
   drives: DrivenPr[];
   finalParks?: FinalParks[];
-  /** The open pull requests the forge listed; `null` when its listing did not read. */
+  /** The open pull requests from a complete forge read. */
   open?: number[] | null;
-  /** Every pull request and item the tick read a title or a link for. */
+  openBeforeForgeFailure?: number[];
+  disputedDrives?: ReadonlySet<number>;
+  claimsUnread?: boolean;
   known: Array<{ target: string; title: string; url: string | null }>;
   sessions: SessionsReport;
   /** The repository's configured tracker; `null` when its configuration does not read. */
@@ -125,15 +125,10 @@ export interface LineInput extends LedgerFindings {
   recentTicksMs: number[];
 }
 
-function text(evidence: Evidence, field: string): string | null {
-  const value = evidence[field];
-  return typeof value === "string" && value !== "" ? value : null;
-}
-
-function prNumber(target: string): number | null {
-  const found = /^PR #(\d+)$/.exec(target);
-  return found === null ? null : Number(found[1]);
-}
+const STEER_NEEDS: ReadonlySet<NeedCause> = new Set([
+  "nudge-unanswered",
+  "no-allowed-provider",
+]);
 
 /** The stage a cause is about. */
 function needStage(cause: NeedCause): LineNeed["stage"] {
@@ -143,9 +138,10 @@ function needStage(cause: NeedCause): LineNeed["stage"] {
     cause === "release-owed"
   )
     return "followup";
-  if (cause === "nudge-unanswered") return "steer";
+  if (STEER_NEEDS.has(cause)) return "steer";
   if (
     cause === "stalled" ||
+    cause === "red-base" ||
     cause === "double-claim" ||
     cause === "pickup-question" ||
     cause === "pickup-ended" ||
@@ -239,10 +235,6 @@ function needDecisions(
   };
 }
 
-function isItemTarget(target: string): boolean {
-  return prNumber(target) === null;
-}
-
 /** A target's title and link as the tick's reads gave them; each `null` when none did. */
 export interface TargetAbout {
   title: string | null;
@@ -292,7 +284,7 @@ export function aboutTargets(
 }
 
 /** The lookups one repository's lines share. */
-class RepoView {
+export class RepoView {
   readonly slug: string;
   readonly report: RepoReport;
   readonly input: RepoLineInput | undefined;
@@ -458,62 +450,74 @@ function heldSinceOf(action: Action): { heldSince?: string } {
   return heldSince === null ? {} : { heldSince };
 }
 
+function needOf(
+  view: RepoView,
+  action: Action & { cause: NeedCause },
+  nowIso: string,
+  previous: LineNeed[],
+): LineNeed {
+  const pr = prNumber(action.target);
+  const item =
+    pr === null && action.cause !== "no-allowed-provider"
+      ? action.target
+      : null;
+  const { act, decisions } = needDecisions(view, action, pr);
+  const notification = aggregateNotification(
+    view.report.notifications.filter((n) => n.key === action.notice?.key),
+  );
+  const at =
+    action.notice === undefined
+      ? undefined
+      : view.stored.notified.get(action.notice.key);
+  return {
+    cause: action.cause,
+    act,
+    stage: stageOfNeed(action),
+    repo: view.slug,
+    target: action.target,
+    pr,
+    item,
+    url: view.url(action.target, action.evidence),
+    title: view.title(action.target, action.evidence),
+    ...view.linksOf(pr, item),
+    workspace: needWorkspace(
+      view.report,
+      action.target,
+      needStage(action.cause),
+      view.input?.sessions,
+      view.records,
+      action,
+    ),
+    since:
+      text(action.evidence, "heldSince") ??
+      text(action.evidence, "heartbeat") ??
+      text(action.evidence, "idleSince") ??
+      at ??
+      sightedSince(previous, view.slug, action, nowIso),
+    reason: action.reason,
+    question:
+      text(action.evidence, "stewardAsk") ?? text(action.evidence, "question"),
+    ...concludedOf(action),
+    decisions,
+    notified: notifiedOf(notification, at),
+    workspaces: workspacesOf(view, action),
+    stuckRecord:
+      text(action.evidence, "stuck") === null
+        ? null
+        : text(action.evidence, "record"),
+    ...coveredItems(action.evidence),
+    ...heldSinceOf(action),
+  };
+}
+
 function needsOf(
   view: RepoView,
   nowIso: string,
   previous: LineNeed[],
 ): LineNeed[] {
-  const planned = view.report.actions.filter(isNeed).map((action): LineNeed => {
-    const pr = prNumber(action.target);
-    const { act, decisions } = needDecisions(view, action, pr);
-    const notification = aggregateNotification(
-      view.report.notifications.filter((n) => n.key === action.notice?.key),
-    );
-    const at =
-      action.notice === undefined
-        ? undefined
-        : view.stored.notified.get(action.notice.key);
-    return {
-      cause: action.cause,
-      act,
-      stage: stageOfNeed(action),
-      repo: view.slug,
-      target: action.target,
-      pr,
-      item: pr === null ? action.target : null,
-      url: view.url(action.target, action.evidence),
-      title: view.title(action.target, action.evidence),
-      ...view.linksOf(pr, pr === null ? action.target : null),
-      workspace: needWorkspace(
-        view.report,
-        action.target,
-        needStage(action.cause),
-        view.input?.sessions,
-        view.records,
-        action,
-      ),
-      since:
-        text(action.evidence, "heldSince") ??
-        text(action.evidence, "heartbeat") ??
-        text(action.evidence, "idleSince") ??
-        at ??
-        sightedSince(previous, view.slug, action, nowIso),
-      reason: action.reason,
-      question:
-        text(action.evidence, "stewardAsk") ??
-        text(action.evidence, "question"),
-      ...concludedOf(action),
-      decisions,
-      notified: notifiedOf(notification, at),
-      workspaces: workspacesOf(view, action),
-      stuckRecord:
-        text(action.evidence, "stuck") === null
-          ? null
-          : text(action.evidence, "record"),
-      ...coveredItems(action.evidence),
-      ...heldSinceOf(action),
-    };
-  });
+  const planned = view.report.actions
+    .filter(isNeed)
+    .map((action) => needOf(view, action, nowIso, previous));
   const refused = view.report.unplaced.flatMap((u): LineNeed[] => {
     const cause = unplacedNeedCause(u);
     if (cause === null) return [];
@@ -545,178 +549,19 @@ function needsOf(
       },
     ];
   });
-  return [...planned, ...refused, ...unreadStallNeeds(view.report, previous)];
+  const current = [...planned, ...refused];
+  return [
+    ...current,
+    ...unreadNeeds(view.report, view.input, previous, current),
+  ];
 }
 
-function queued(
-  view: RepoView,
-  fields: QueuedFields,
-  evidence: Evidence = {},
-): LineQueued {
-  const pr = prNumber(fields.target);
-  return {
-    stale: false,
-    assignedBy: null,
-    hold: null,
-    launch: null,
-    ...fields,
-    repo: view.slug,
-    pr,
-    item: pr === null ? fields.target : null,
-    url: view.url(fields.target, evidence),
-    title: view.title(fields.target, evidence),
-    ...view.linksOf(pr, pr === null ? fields.target : null),
-  };
-}
-
-/** The launches that hold a slot or will be retried under their record: a session, not a queue entry. */
-const STARTED: ReadonlySet<LaunchOutcome["outcome"]> = new Set([
-  "launched",
-  "retried",
-  "lost",
-]);
-
-/** Where a launch that did not start leaves its target; with no launch, a stage this tick did not try. */
-function groupOf(
-  launch: LaunchOutcome | undefined,
-  untried: QueueGroup,
-): QueueGroup {
-  if (launch === undefined) return untried;
-  if (launch.outcome === "reported") return "reported";
-  if (launch.outcome === "refused") return "never";
-  return "starts";
-}
-
-function plannedStage(view: RepoView, action: Action): LineQueued | null {
-  const launch = view.launchOf(action.target);
-  if (launch !== undefined && STARTED.has(launch.outcome)) return null;
-  const launchFields =
-    launch === undefined
-      ? {}
-      : {
-          launch: {
-            outcome: launch.outcome,
-            detail: launch.detail,
-            ...(launch.waitsOn === undefined
-              ? {}
-              : { waitsOn: launch.waitsOn }),
-          },
-        };
-  if (action.stage === "rearm") {
-    const labelled = view.report.labels?.commands.some(
-      (c) => c.target === action.target && c.command === "drive",
-    );
-    return queued(
-      view,
-      {
-        source: labelled === true ? "label drive" : "re-armable",
-        group: groupOf(launch, "starts"),
-        target: action.target,
-        why: action.reason,
-        stale: action.redrive !== undefined,
-        ...launchFields,
-      },
-      action.evidence,
-    );
-  }
-  if (action.stage === "pickup") {
-    const overlap = view.report.overlap?.entries.find(
-      (e) => e.item === action.target,
-    );
-    return {
-      ...queued(
-        view,
-        {
-          source: "assigned",
-          group: groupOf(launch, "reported"),
-          target: action.target,
-          why: action.reason,
-          assignedBy: text(action.evidence, "assignedBy"),
-          ...launchFields,
-        },
-        action.evidence,
-      ),
-      ...(overlap?.reason === undefined ? {} : { overlap: overlap.reason }),
-      ...(overlap?.footprintNote === undefined
-        ? {}
-        : { footprint: overlap.footprintNote }),
-    };
-  }
-  if (action.stage === "followup")
-    return queued(
-      view,
-      {
-        source: "merged",
-        group: groupOf(launch, "reported"),
-        target: action.target,
-        why: action.reason,
-        ...launchFields,
-      },
-      action.evidence,
-    );
-  return null;
-}
-
-function queueOf(view: RepoView): LineQueued[] {
-  const planned = view.report.actions
-    .map((action) => plannedStage(view, action))
-    .filter((q): q is LineQueued => q !== null);
-  // A pending follow-up replay has no new planned action: its earlier launch
-  // record is what still owns the work. Keep only one that did not start in
-  // the queue, so it names what it waits on without duplicating an active
-  // session.
-  const replayed = view.report.launches
-    .filter(
-      (launch) =>
-        launch.action === "followup" &&
-        launch.record !== null &&
-        !STARTED.has(launch.outcome) &&
-        !view.report.actions.some(
-          (action) =>
-            action.stage === "followup" && action.target === launch.target,
-        ),
-    )
-    .map((launch) =>
-      queued(view, {
-        source: "merged",
-        group: groupOf(launch, "starts"),
-        target: launch.target,
-        why: launch.detail,
-        launch: {
-          outcome: launch.outcome,
-          detail: launch.detail,
-          ...(launch.waitsOn === undefined ? {} : { waitsOn: launch.waitsOn }),
-        },
-      }),
-    );
-  const entry = (
-    source: LineQueued["source"],
-    group: LineQueued["group"],
-    target: string,
-    why: string,
-    hold: LineQueued["hold"] = null,
-  ) => queued(view, { source, group, target, why, hold });
-  const serial = (view.report.serialized?.held ?? []).map((h) =>
-    entry(
-      "held",
-      "held",
-      h.target,
-      h.reason,
-      view.stored.holds.find((s) => s.pr === prNumber(h.target)) ?? null,
-    ),
-  );
-  const labelled = (view.report.labels?.held ?? []).map((h) =>
-    entry("held", "held", h.target, h.reason),
-  );
-  const unplaced = view.report.unplaced.filter((u) => isItemTarget(u.target));
-  // A pickup serialization could not place this tick waits on the next tick's reads.
-  const undecided = unplaced
-    .filter((u) => u.reason.startsWith(SERIAL_UNDECIDED))
-    .map((u) => entry("held", "held", u.target, u.reason));
-  const refused = unplaced
-    .filter((u) => u.record === "tracker" && u.cause !== "epic-plan")
-    .map((u) => queued(view, unplacedQueueFields(u)));
-  return [planned, replayed, serial, undecided, labelled, refused].flat();
+function repositoryStartPolicy(
+  priorities: RepoReport["priorities"],
+): Pick<LineRepo, "prioritiesStartPolicy"> {
+  return priorities === undefined || "failed" in priorities
+    ? {}
+    : { prioritiesStartPolicy: priorities.policy };
 }
 
 function repoOf(
@@ -729,6 +574,7 @@ function repoOf(
     slug: report.slug,
     path: report.path,
     stages: entry?.stages ?? [],
+    ...repositoryStartPolicy(report.priorities),
     ...(input?.tracker === undefined ? {} : { tracker: input.tracker }),
     refused: report.refused,
     ...(report.refused === null || report.refusedStep === undefined
@@ -741,11 +587,7 @@ function repoOf(
               : { failure: report.refusedBy }),
           },
         }),
-    ...(report.slug !== null &&
-    report.refused !== null &&
-    report.section === null
-      ? { unobserved: true as const }
-      : {}),
+    ...(broughtNothing(report) ? { unobserved: true as const } : {}),
     failedReads: report.records
       .filter((r) => !r.ok)
       .map((r) => ({
@@ -753,6 +595,7 @@ function repoOf(
         source: r.source,
         detail: r.detail,
       })),
+    ...waitingReadFailures(report, input),
     notes: [
       ...report.records
         .filter((r) => r.ok && r.record === "tracker")
@@ -914,6 +757,9 @@ export function buildLine(input: LineInput): LineSnapshot {
     exitStatus: input.exitStatus,
     apply: input.apply,
     applyWithheld: input.applyWithheld,
+    ...(input.machine.localSources === undefined
+      ? {}
+      : { localSources: input.machine.localSources }),
     intervalMs: input.machine.intervalMs,
     longestTickMs: Math.max(...recentTicksMs),
     recentTicksMs,
@@ -952,16 +798,25 @@ export function buildLine(input: LineInput): LineSnapshot {
         input.finishedAt,
       ),
     ],
-    answeredHolds: input.reports.flatMap((r) =>
-      r.slug === null
-        ? []
-        : r.quiet
-            .filter((q) => q.class === "answered-hold")
-            .map((q) => ({
-              repo: r.slug as string,
-              target: q.target,
-              why: q.why,
-            })),
+    answeredHolds: views.flatMap((view) =>
+      view.report.quiet
+        .filter((entry) => entry.class === "answered-hold")
+        .map(({ target, why, hidden }) => ({
+          repo: view.slug,
+          target,
+          why,
+          ...(hidden === undefined || !isNeed(hidden.action)
+            ? {}
+            : {
+                need: needOf(
+                  view,
+                  hidden.action,
+                  input.finishedAt,
+                  input.previousNeeds ?? [],
+                ),
+                heldBy: hidden.heldBy,
+              }),
+        })),
     ),
     carried: input.reports.flatMap((r) =>
       r.slug === null
