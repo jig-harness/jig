@@ -1,9 +1,11 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,6 +17,7 @@ import {
   ancestry,
   holderReading,
   onlyUnrelatedMountWarnings,
+  worktreeActivity,
 } from "../kinds/worktree-git.ts";
 import {
   classifyIgnored,
@@ -532,6 +535,101 @@ test("ancestry ignores a replacement ref that fabricates descent", async () => {
   // Replace the unrelated tip with a commit that descends from `head`.
   f.git("replace", other, second);
   expect(await ancestry(f.repo, head, other)).toBe(false);
+});
+
+function reflogActivity(entry: string) {
+  const root = mkdtempSync(join(tmpdir(), "gc-head-reflog-"));
+  const tree = join(root, "tree");
+  const admin = join(root, "admin");
+  mkdirSync(tree);
+  mkdirSync(join(admin, "logs"), { recursive: true });
+  writeFileSync(join(admin, "logs", "HEAD"), `${entry}\n`);
+  return { root, tree, admin };
+}
+
+const oldReflogEntry = `${"0".repeat(40)} ${"a".repeat(40)} Test User <test@example.invalid> 1700000000 +0000\tcheckout: moving`;
+
+test("the idle guard accepts complete SHA-1 and SHA-256 HEAD reflog entries", () => {
+  for (const entry of [
+    oldReflogEntry,
+    `${"0".repeat(64)} ${"a".repeat(64)} Test User <test@example.invalid> 1700000000 +0000\t`,
+  ]) {
+    const f = reflogActivity(entry);
+    expect(worktreeActivity(f.tree, f.admin)).toMatchObject({ ok: true });
+  }
+});
+
+test("a malformed HEAD reflog entry cannot authorize idleness", () => {
+  for (const entry of [
+    "garbage <x> 1 +0000",
+    `${"0".repeat(40)} not-a-commit Test User <test@example.invalid> 1700000000 +0000\tcheckout`,
+    `${oldReflogEntry.split("\t")[0]}`,
+    `${"0".repeat(40)} ${"a".repeat(64)} Test User <test@example.invalid> 1700000000 +0000\tcheckout`,
+    `${"0".repeat(40)} ${"a".repeat(40)} Test User test@example.invalid 1700000000 +0000\tcheckout`,
+    `${"0".repeat(40)} ${"a".repeat(40)} Test User <test@example.invalid> 1700000000 +00\tcheckout`,
+  ]) {
+    const f = reflogActivity(entry);
+    expect(worktreeActivity(f.tree, f.admin)).toMatchObject({
+      ok: false,
+      failure: { code: "malformed" },
+    });
+  }
+});
+
+test("a HEAD reflog replaced while its descriptor is read fails closed", () => {
+  const f = reflogActivity(oldReflogEntry);
+  const log = join(f.admin, "logs", "HEAD");
+  const read = fs.readSync;
+  const replacing = spyOn(fs, "readSync").mockImplementation(((
+    descriptor: number,
+    buffer: NodeJS.ArrayBufferView,
+    offset: number,
+    length: number,
+    position: fs.ReadPosition | null,
+  ) => {
+    renameSync(log, join(f.admin, "logs", "HEAD.previous"));
+    writeFileSync(
+      log,
+      `${oldReflogEntry.replace("1700000000", "1800000000")}\n`,
+    );
+    return read(descriptor, buffer, offset, length, position);
+  }) as typeof fs.readSync);
+  try {
+    expect(worktreeActivity(f.tree, f.admin)).toMatchObject({
+      ok: false,
+      failure: { code: "unreadable" },
+    });
+  } finally {
+    replacing.mockRestore();
+  }
+});
+
+test("an empty HEAD reflog replaced after it is opened fails closed", () => {
+  const f = reflogActivity(oldReflogEntry);
+  const log = join(f.admin, "logs", "HEAD");
+  writeFileSync(log, "");
+  const stat = fs.fstatSync;
+  let replaced = false;
+  const replacing = spyOn(fs, "fstatSync").mockImplementation(((
+    descriptor: number,
+    options?: fs.StatOptions,
+  ) => {
+    const opened = stat(descriptor, options);
+    if (!replaced) {
+      replaced = true;
+      renameSync(log, join(f.admin, "logs", "HEAD.previous"));
+      writeFileSync(log, `${oldReflogEntry}\n`);
+    }
+    return opened;
+  }) as typeof fs.fstatSync);
+  try {
+    expect(worktreeActivity(f.tree, f.admin)).toMatchObject({
+      ok: false,
+      failure: { code: "unreadable" },
+    });
+  } finally {
+    replacing.mockRestore();
+  }
 });
 
 /** The ignored-content scan's failure past its deadline. */
