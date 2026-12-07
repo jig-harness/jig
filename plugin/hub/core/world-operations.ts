@@ -192,6 +192,7 @@ export const completeDueRead = operation<
 /** The reason a pull request is held in part, or false after a complete read. */
 /** Whether the last complete forge listing held a possibly active drive ledger. */
 export const DRIVE_ACTIVITY = "driveLedgerMayBeActive";
+export const DRIVE_ACTIVITY_ALL_AUTHORS = "driveLedgerAllAuthors";
 
 export const PULL_READ_INCOMPLETE = "pullReadIncomplete";
 

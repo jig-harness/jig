@@ -18,7 +18,7 @@ import type { HubPorts } from "../core/ports.ts";
 import type { JobHandler } from "../core/scheduling.ts";
 import { REDRIVE_JOB, redriveHandler } from "../core/redrive.ts";
 import { markedHandler, MARKED_JOB } from "../core/world-marked.ts";
-import { worldReader } from "../core/world-reader.ts";
+import { worldReader } from "./world-reader.ts";
 import {
   ACTIVE_JOB,
   reconciliationHandler,

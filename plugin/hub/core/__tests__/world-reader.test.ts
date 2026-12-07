@@ -265,7 +265,7 @@ test("a trusted running ledger triggers active details even when its conversatio
   ).toBe(true);
 });
 
-test("a bot's running ledger triggers active details, an untrusted person's does not", async () => {
+test("running ledgers from bots and contributors trigger active details", async () => {
   const runningLedger =
     '<!-- drive-pr-ledger -->\n<!-- drive-pr-ledger-data\n{"driver":{"state":"running"}}\n-->';
   const by = (login: string, association: string) => ({
@@ -308,8 +308,15 @@ test("a bot's running ledger triggers active details, an untrusted person's does
   // A bot's association is `NONE` for every reader, and a host may drive under
   // a bot login; the host still identifies its canonical ledger as its own.
   expect(await activity()).toBe(true);
-  comments = [by("outsider", "CONTRIBUTOR")];
-  expect(await activity()).toBe(false);
+  comments = [by("private-member", "CONTRIBUTOR")];
+  expect(await activity()).toBe(true);
+  comments = [
+    {
+      ...by("private-member", "CONTRIBUTOR"),
+      body: "<!-- drive-pr-ledger -->",
+    },
+  ];
+  expect(await activity()).toBe(true);
 });
 
 test("Linear inventory pages use the full served queue and preserve source versions", async () => {
