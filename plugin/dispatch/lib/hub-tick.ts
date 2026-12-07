@@ -787,11 +787,17 @@ export async function beginHubTick(
             return "deferred";
           }
           if (sent === null) return null;
-          if (isMapping(sent.body) && validRevision(sent.body.acknowledgement))
-            return {
-              acknowledgement: sent.body.acknowledgement,
-              refused: refusedLines(sent.body.refused),
-            };
+          if (
+            isMapping(sent.body) &&
+            validRevision(sent.body.acknowledgement)
+          ) {
+            const refused = refusedLines(sent.body.refused);
+            if (refused !== null)
+              return {
+                acknowledgement: sent.body.acknowledgement,
+                refused,
+              };
+          }
           reportFailure = {
             code: "invalid-acknowledgement",
             reason: "the hub's report answer carries no valid acknowledgement",

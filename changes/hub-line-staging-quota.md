@@ -14,4 +14,5 @@ release: patch
   missing or do not match is now acknowledged and named in the report
   answer's `refused` list instead of answered `400 incomplete-line`, which
   had stopped the host's report queue for good; the host drops a refused
-  generation and stages the line again on its next tick.
+  generation and stages the line again on its next tick, and does the same
+  for a split line whose report answer never arrived.

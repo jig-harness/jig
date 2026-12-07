@@ -720,7 +720,10 @@ hub's identity key ([Reaching the hub](#reaching-the-hub-only-the-webhook-path-i
   16 MiB; it refuses the whole generation of a part past either bound, and
   a final record its parts do not complete. A refused generation is
   acknowledged, discarded and named in the answer's `refused` list, and the
-  host drops it and stages the line again on its next tick. A host logs an
+  host drops it and stages the line again on its next tick. A host whose
+  report answer was lost cannot tell what was refused, so when `hello`
+  acknowledges a final record the host heard no answer for, it stages that
+  line again. A host logs an
   unsendable record's repository, kind and encoded size and sends the other
   records. Older hubs still receive lines that fit in a single report.
   The hub never asks a host for anything, since hosts accept no connection

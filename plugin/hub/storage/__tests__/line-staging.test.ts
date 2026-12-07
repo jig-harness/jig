@@ -145,6 +145,25 @@ test("a part past the staging quota refuses its generation, and the line's stagi
   expect(staged()).toEqual([{ generation: 21, parts: fits }]);
 });
 
+test("a refused generation no longer counts against the parts that follow it on its page", async () => {
+  const { write, staged } = hub();
+  expect(await write(parts(1, 10))).toMatchObject({ ok: true });
+  expect(await write(parts(11, 6))).toMatchObject({ ok: true });
+  const past = parts(11, 7).slice(6);
+  expect(await write([...past, ...parts(18, 6)])).toEqual({
+    ok: true,
+    value: {
+      stale: false,
+      acknowledgement: 23,
+      refused: [{ repository: REPO, generation: 11, reason: "line-quota" }],
+    },
+  });
+  expect(staged()).toEqual([
+    { generation: 1, parts: 10 },
+    { generation: 18, parts: 6 },
+  ]);
+});
+
 test("an expired staged generation is reclaimed when its line is next written", async () => {
   const { ports, write, read, staged } = hub();
   expect(await write(parts(1, LINE_STAGED_PARTS))).toMatchObject({

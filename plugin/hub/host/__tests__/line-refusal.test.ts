@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,7 +29,7 @@ afterEach(() => {
   }
 });
 
-test("a host stages a line again after the hub refuses its expired generation", async () => {
+async function refusedThenPublished(lost: boolean) {
   const path = root();
   const copy = hubCopy(path);
   try {
@@ -60,7 +61,14 @@ test("a host stages a line again after the hub refuses its expired generation", 
     // The rest arrives after the first part expired: the hub refuses the
     // generation and keeps serving the earlier line.
     copy.advance(LINE_STAGED_MS + 1);
-    expect((await reportHostTick(path, known(), accept)).ok).toBe(true);
+    // When `lost`, the hub commits the page and its answer never arrives.
+    const answered = lost
+      ? async (page: ReportPage) => {
+          const answer = await accept(page);
+          return answer.refused ? null : answer;
+        }
+      : accept;
+    expect((await reportHostTick(path, known(), answered)).ok).toBe(true);
     expect(refused).toEqual([
       {
         repository: REPO,
@@ -73,7 +81,8 @@ test("a host stages a line again after the hub refuses its expired generation", 
       value: { runId: "short" },
     });
 
-    // The host dropped the refused generation, so its next tick stages the
+    // The host dropped the refused generation, on its answer or on the hello
+    // that acknowledges what it never answered, so its next tick stages the
     // same line again under a new one, which the hub publishes.
     expect((await reportHostTick(path, known(), accept)).ok).toBe(true);
     expect(refused).toHaveLength(1);
@@ -84,17 +93,57 @@ test("a host stages a line again after the hub refuses its expired generation", 
   } finally {
     copy.close();
   }
+}
+
+test("a host stages a line again after the hub refuses its expired generation", () =>
+  refusedThenPublished(false));
+
+test("a host stages a line again when the answer refusing it was lost", () =>
+  refusedThenPublished(true));
+
+test("an acknowledgement is not stored without the refusals its answer names", async () => {
+  const path = root();
+  const copy = hubCopy(path);
+  try {
+    line(path, "large", '🎄\n"'.repeat(4_000), 50);
+    const outbox = () => new Database(join(path, "hub-report.sqlite"));
+    const reported = await reportHostTick(path, lineHello, async (page) => {
+      const answer = await copy.accept(page);
+      const db = outbox();
+      db.run(`CREATE TRIGGER interrupted BEFORE DELETE ON report_records
+        BEGIN SELECT RAISE(ABORT, 'interrupted'); END`);
+      db.close();
+      const { repository, generation } = page.records[0] ?? {};
+      return {
+        ...answer,
+        refused: [{ repository: `${repository}`, generation: generation ?? 0 }],
+      };
+    });
+    expect(reported.ok).toBe(false);
+    const db = outbox();
+    expect(db.query("SELECT acknowledgement FROM report_state").get()).toEqual({
+      acknowledgement: 0,
+    });
+    db.close();
+  } finally {
+    copy.close();
+  }
 });
 
-test("a report answer's refused lines are read as the host acts on them, malformed entries left out", () => {
+test("a report answer's refused lines are read as the host acts on them, and a malformed list is not read as none", () => {
   expect(refusedLines(undefined)).toEqual([]);
   expect(
     refusedLines([
       { repository: "Example/Allowed", generation: 4, reason: "line-quota" },
-      { repository: "example/allowed", generation: 0 },
-      { repository: "example/allowed", generation: 1.5 },
-      { repository: 7, generation: 4 },
-      null,
     ]),
   ).toEqual([{ repository: "example/allowed", generation: 4 }]);
+  for (const malformed of [
+    null,
+    "line-quota",
+    [{ repository: "example/allowed", generation: 0 }],
+    [{ repository: "example/allowed", generation: 1.5 }],
+    [{ repository: 7, generation: 4 }],
+    [{ repository: "example/allowed", generation: 4 }, null],
+  ])
+    expect(refusedLines(malformed)).toBeNull();
 });

@@ -26,6 +26,9 @@ export interface StagedRow {
   readonly body: string;
 }
 
+/** What one line may stage. */
+const STAGING_LIMITS = { parts: LINE_STAGED_PARTS, bytes: LINE_STAGED_BYTES };
+
 const encoder = new TextEncoder();
 const generationKey = (repository: string, generation: number) =>
   JSON.stringify([repository, generation]);
@@ -66,7 +69,7 @@ export function lineStaging(
   incarnation: string,
   stored: readonly StagedRow[],
   now: number,
-  limits = { parts: LINE_STAGED_PARTS, bytes: LINE_STAGED_BYTES },
+  limits = STAGING_LIMITS,
 ) {
   const parts = stored.filter(({ kind }) => kind === LINE_PART_KIND);
   const line = (repository: string) =>
@@ -102,11 +105,13 @@ export function lineStaging(
         .prepare(),
       usage: db
         .select({
+          generation: hubReports.generation,
           parts: sql<number>`count(*)`,
           bytes: sql<number>`coalesce(sum(length(CAST(${hubReports.body} AS BLOB))), 0)`,
         })
         .from(hubReports)
         .where(and(staged(repository), isNotNull(hubReports.body)))
+        .groupBy(hubReports.generation)
         .prepare(),
     }),
   );
@@ -128,21 +133,34 @@ export function lineStaging(
      * Reclaims each line's expired staged parts, then admits the page's
      * parts above `after` in page order while their line stays within
      * `limits` (`LINE_STAGED_PARTS` and `LINE_STAGED_BYTES`); the
-     * generation of a part past either is refused whole.
+     * generation of a part past either is refused whole, and what it held
+     * no longer counts against the parts that follow.
      */
     admit(after: number, refusals: LineRefusals) {
       for (const { repository, pieces, reclaim, usage } of lines) {
         reclaim.run();
-        let held = usage.get() ?? { parts: 0, bytes: 0 };
+        const held = new Map(usage.all().map((row) => [row.generation, row]));
         for (const row of pieces.filter(({ revision }) => revision > after)) {
           if (refusals.covers(row)) continue;
-          const next = {
-            parts: held.parts + 1,
-            bytes: held.bytes + encoder.encode(row.body).length,
-          };
-          const over = next.parts > limits.parts || next.bytes > limits.bytes;
-          if (over) refusals.refuse(repository, row.generation, "line-quota");
-          else held = next;
+          const size = encoder.encode(row.body).length;
+          let parts = 1;
+          let bytes = size;
+          for (const other of held.values()) {
+            parts += other.parts;
+            bytes += other.bytes;
+          }
+          const { generation } = row;
+          if (parts > limits.parts || bytes > limits.bytes) {
+            refusals.refuse(repository, generation, "line-quota");
+            held.delete(generation);
+            continue;
+          }
+          const own = held.get(generation);
+          held.set(generation, {
+            generation,
+            parts: (own?.parts ?? 0) + 1,
+            bytes: (own?.bytes ?? 0) + size,
+          });
         }
       }
     },

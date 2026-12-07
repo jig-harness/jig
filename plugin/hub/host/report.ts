@@ -47,6 +47,7 @@ import {
 import { drivePollRecords } from "./drive-polls.ts";
 import {
   forgetRefusedLines,
+  forgetUnansweredLines,
   lineRecords,
   observedReportStager,
   type RefusedLine,
@@ -200,14 +201,16 @@ interface LaunchProjection {
  * wrapper's authorization token and process and credential configuration. */
 function* launchRecords(db: Database, scope: string): Iterable<SourceRecord> {
   const rows = db
-    .query<LaunchProjection, [string]>(`SELECT
+    .query<LaunchProjection, [string]>(
+      `SELECT
     repo, id, action, pr, item, created_at AS createdAt, result,
     result_at AS resultAt, json_extract(claim, '$.claimedAt') AS claimedAt,
     COALESCE(json_extract(record, '$.endedAt'), json_extract(exit, '$.at')) AS endedAt,
     json_extract(record, '$.account') AS account,
     json_extract(record, '$.openedAt') AS openedAt, report
     FROM launches WHERE lower(repo) IN (SELECT value FROM json_each(?))
-    ORDER BY created_at, id`)
+    ORDER BY created_at, id`,
+    )
     .all(scope);
   for (const { repo: repository, id, report, ...launch } of rows) {
     yield {
@@ -234,13 +237,15 @@ function* launchRecords(db: Database, scope: string): Iterable<SourceRecord> {
         openedAt: string | null;
       },
       [string]
-    >(`SELECT launches.repo, launches.id, pickup_claims.item, launches.result,
+    >(
+      `SELECT launches.repo, launches.id, pickup_claims.item, launches.result,
     json_extract(launches.claim, '$.claimedAt') AS claimedAt,
     json_extract(launches.record, '$.endedAt') AS endedAt,
     json_extract(launches.record, '$.openedAt') AS openedAt
     FROM pickup_claims JOIN launches ON launches.id = pickup_claims.launch
     WHERE lower(launches.repo) IN (SELECT value FROM json_each(?))
-    ORDER BY launches.id, pickup_claims.item`)
+    ORDER BY launches.id, pickup_claims.item`,
+    )
     .all(scope);
   for (const { repo: repository, ...body } of claims)
     yield {
@@ -307,8 +312,10 @@ function* observedRecords(
         at_ms: number;
       },
       [number, string]
-    >(`SELECT repo, key, row, at_ms FROM log
-    WHERE at_ms >= ? AND lower(repo) IN (SELECT value FROM json_each(?)) ORDER BY seq`)
+    >(
+      `SELECT repo, key, row, at_ms FROM log
+    WHERE at_ms >= ? AND lower(repo) IN (SELECT value FROM json_each(?)) ORDER BY seq`,
+    )
     .iterate(cutoff, scope)) {
     const { transcript: _localPath, ...body } = JSON.parse(row);
     yield { repository, kind: "outcome", key, generation: 0, body, observedAt };
@@ -425,11 +432,10 @@ export function stageHostReportObservations(
       const db = opened.value;
       const now = currentMs();
       inTransaction(db, () => {
-        db.query(`DELETE FROM report_observations
-        WHERE incarnation <> ? OR observed_at < ?`).run(
-          incarnation,
-          now - RETENTION_MS,
-        );
+        db.query(
+          `DELETE FROM report_observations
+        WHERE incarnation <> ? OR observed_at < ?`,
+        ).run(incarnation, now - RETENTION_MS);
         const put = db.query(`INSERT INTO report_observations
         (incarnation, repository, kind, key, generation, body, observed_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -571,6 +577,8 @@ function stageReports(
       scope,
       acknowledgement,
     });
+    if (receivedHello && previous)
+      forgetUnansweredLines(outbox, previous.acknowledgement, acknowledgement);
     const reuse = previous?.scope === scope;
     // A receipt file is read whenever an approved repository has neither a
     // staged nor a rejected row, even when another repository's row already
@@ -829,10 +837,14 @@ async function drain(
     if (answer.acknowledgement !== last.revision)
       return { ...moved, failure: "invalid-report-acknowledgement" };
     moved.checkpoint = answer.acknowledgement;
-    outbox
-      .query("UPDATE report_state SET acknowledgement = ? WHERE id = 1")
-      .run(moved.checkpoint);
-    forgetRefusedLines(outbox, answer.refused ?? []);
+    // One write: an acknowledgement stored without its refusals would keep
+    // the refused line from ever being staged again.
+    inTransaction(outbox, () => {
+      outbox
+        .query("UPDATE report_state SET acknowledgement = ? WHERE id = 1")
+        .run(answer.acknowledgement);
+      forgetRefusedLines(outbox, answer.refused ?? []);
+    });
     moved.acknowledged.records += read.page.records.length;
     moved.acknowledged.bytes += read.bodyBytes;
   }

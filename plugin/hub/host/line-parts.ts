@@ -151,19 +151,27 @@ export interface RefusedLine {
   readonly generation: number;
 }
 
-/** The refused line generations a report answer names; none when it names none or names them malformed. */
-export function refusedLines(value: unknown): RefusedLine[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((entry: unknown) => {
-    if (typeof entry !== "object" || entry === null) return [];
-    const { repository, generation } = entry as Record<string, unknown>;
-    return typeof repository === "string" &&
-      typeof generation === "number" &&
-      Number.isSafeInteger(generation) &&
-      generation > 0
-      ? [{ repository: repository.toLowerCase(), generation }]
-      : [];
-  });
+function refusedLine(entry: unknown): RefusedLine | null {
+  if (typeof entry !== "object" || entry === null) return null;
+  const { repository, generation } = entry as Record<string, unknown>;
+  return typeof repository === "string" &&
+    typeof generation === "number" &&
+    Number.isSafeInteger(generation) &&
+    generation > 0
+    ? { repository: repository.toLowerCase(), generation }
+    : null;
+}
+
+/**
+ * The refused line generations a report answer names: none when it carries no
+ * list, and null when its list or an entry of it does not read, which leaves
+ * the page unacknowledged.
+ */
+export function refusedLines(value: unknown): RefusedLine[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return null;
+  const lines = value.map(refusedLine);
+  return lines.every((line) => line !== null) ? lines : null;
 }
 
 /**
@@ -180,4 +188,24 @@ export function forgetRefusedLines(
   );
   for (const { repository, generation } of refused)
     forget.run(repository, LINE_PART_KIND, generation);
+}
+
+/**
+ * Drop each split line whose manifest the hub's `hello` acknowledges above
+ * `answered`, the last acknowledgement whose answer the host acted on. That
+ * answer was lost and may have refused the generation, so the line is staged
+ * again.
+ */
+export function forgetUnansweredLines(
+  outbox: Database,
+  answered: number,
+  acknowledgement: number,
+): void {
+  outbox
+    .query(
+      `DELETE FROM report_records WHERE kind = ?1 AND (repository, generation) IN
+        (SELECT repository, generation FROM report_records
+          WHERE kind = ?1 AND key = ?2 AND revision > ?3 AND revision <= ?4)`,
+    )
+    .run(LINE_PART_KIND, LATEST_LINE_KEY, answered, acknowledgement);
 }
