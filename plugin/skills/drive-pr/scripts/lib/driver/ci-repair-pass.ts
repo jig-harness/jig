@@ -8,7 +8,7 @@ import {
 } from "./ci-attempts.ts";
 import { failedRunsToTell, failedStatusesToTell } from "./failed-runs.ts";
 import type { FailingChecks } from "./infra-recovery.ts";
-import { ciRepairSkillSetting } from "./../overlay.ts";
+import { ciRepairPolicyOverlay, ciRepairSkillSetting } from "./../overlay.ts";
 import { ciRepairPassModel } from "../pass-model.ts";
 import { type RepairCi, runRepairPass } from "./repair.ts";
 import type { DriveRoundContext } from "./round-context.ts";
@@ -25,7 +25,7 @@ export async function repairChannel(
   pr: string,
   failing: FailingChecks,
 ): Promise<Outcome<RepairCi>> {
-  const skill = ciRepairSkillSetting();
+  const skill = ciRepairSkillSetting(ciRepairPolicyOverlay);
   if (!skill.ok) return skill;
   if (skill.value !== undefined)
     console.error(`  The pass loads the CI-repair skill ${skill.value}.`);
@@ -59,7 +59,11 @@ export async function afterTakeover(
 export function repairCommand(context: DriveRoundContext): string[] | number {
   if (context.passModelOverride) return context.agent;
   try {
-    return ciRepairPassModel(context.agent, undefined, context.routingStage);
+    return ciRepairPassModel(
+      context.agent,
+      ciRepairPolicyOverlay,
+      context.routingStage,
+    );
   } catch (error) {
     return stopFinalCi(
       "CI repair pass model",

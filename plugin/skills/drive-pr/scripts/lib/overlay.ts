@@ -60,6 +60,37 @@ export function readOptionalOverlay(): Record<string, unknown> {
   return value;
 }
 
+/**
+ * Configuration that controls a CI-repair delegate.  A driver reads this
+ * control-plane choice from its reviewed base snapshot: the pull request it
+ * repairs must not select its own repair skill or model.  Outside a driver,
+ * retain the ordinary working-tree configuration used by a manual repair.
+ */
+export function ciRepairPolicyOverlay(): Record<string, unknown> {
+  const commit = (process.env[POLICY_BASE_VARIABLE] ?? "").trim();
+  if (commit === "") return readOptionalOverlay();
+  const snapshot = readSnapshotAt(
+    commit,
+    POLICY_BASE_VARIABLE,
+    "base",
+    process.env,
+    consumerRoot(process.cwd(), process.env),
+    false,
+  );
+  if (snapshot.from !== "base") {
+    const reason =
+      snapshot.from === "unreadable"
+        ? snapshot.reason
+        : "no base-branch snapshot is available";
+    throw new DecodeError(
+      configSource("routing.subagents.ci_repair"),
+      "$.routing.subagents.ci_repair",
+      `the base branch's configuration cannot be read (${reason})`,
+    );
+  }
+  return snapshot.values;
+}
+
 function section(name: string): Record<string, unknown> {
   const value = readOptionalOverlay()[name];
   if (value === undefined || value === null) return {};
@@ -631,9 +662,11 @@ export function ciHoldLabelSetting(): string | undefined {
  * repairs, `undefined` when the repository names none; a failure when the
  * configuration cannot be read or the name is not a skill's.
  */
-export function ciRepairSkillSetting(): Outcome<string | undefined> {
+export function ciRepairSkillSetting(
+  overlay: () => Record<string, unknown> = readOptionalOverlay,
+): Outcome<string | undefined> {
   const config = attempt("invalid-config", "the configuration", () =>
-    readOptionalOverlay(),
+    overlay(),
   );
   if (!config.ok) return config;
   const read = ciRepairSettings(config.value);

@@ -11,6 +11,7 @@ import {
   baseBranch,
   changeAreasCatalogPath,
   ciHoldLabelSetting,
+  ciRepairSkillSetting,
   isReviewerLogin,
   requiredChecksSetting,
   reviewedShaMarker,
@@ -139,6 +140,15 @@ describe("reviewer identity", () => {
     expect(() => validationPlanCommand()).toThrow(
       "drive.validation_plan_command",
     );
+  });
+});
+
+describe("CI repair control plane", () => {
+  it("takes a supplied trusted overlay over the working-tree repair skill", () => {
+    overlay("ci:\n  repair_skill: untrusted-repair\n");
+    expect(
+      ciRepairSkillSetting(() => ({ ci: { repair_skill: "base-repair" } })),
+    ).toEqual({ ok: true, value: "base-repair" });
   });
 });
 
