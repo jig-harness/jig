@@ -275,17 +275,40 @@ function remember(
   }
 }
 
+/** A reader that cannot recover a durable local snapshot must not admit work. */
+function closeAdmission(base: MachineConfig, source: string): MachineConfig {
+  const localSources = { ...(base.localSources ?? {}) };
+  const localValues = { ...(base.localValues ?? {}) };
+  const accounts = base.accounts.map((account) => {
+    const path = `accounts.${account.name}.max_per_account`;
+    localSources[path] = source;
+    localValues[path] = 0;
+    return { ...account, maxPerAccount: 0, maxPerAccountSource: source };
+  });
+  return { ...base, accounts, localSources, localValues };
+}
+
 function fallback(
   values: unknown,
   base: MachineConfig,
   parse: Parse,
   cache: string,
   local: string,
+  closeWhenMissing = false,
 ): { config: MachineConfig; problems: string[] } {
   const cached = readOverlay(cache);
   if (!cached.ok)
-    return { config: base, problems: [`${cache}: ${cached.failure.reason}`] };
-  if (cached.value === null) return { config: base, problems: [] };
+    return {
+      config: closeAdmission(base, `${cache} (admission closed)`),
+      problems: [`${cache}: ${cached.failure.reason}; admission closed`],
+    };
+  if (cached.value === null)
+    return closeWhenMissing
+      ? {
+          config: closeAdmission(base, `${cache} (admission closed)`),
+          problems: [`${cache}: no saved settings; admission closed`],
+        }
+      : { config: base, problems: [] };
   const edits = overlayEdits(cached.value.settings);
   if (!edits.ok)
     return { config: base, problems: [`${cache}: ${edits.failure.reason}`] };
@@ -348,7 +371,7 @@ export function readMachineLocal(
     if (problem === RECHECK_LIVE_SETTINGS) {
       if (attempts < 1)
         return readMachineLocal(values, base, file, parse, attempts + 1);
-      const saved = fallback(values, base, parse, cache, local);
+      const saved = fallback(values, base, parse, cache, local, true);
       return {
         ...saved.config,
         localProblem: [
@@ -363,9 +386,17 @@ export function readMachineLocal(
     }
     const effective = record(config, edits, local);
     if (problem === null) return effective;
+    const saved = fallback(values, base, parse, cache, local, true);
     return {
-      ...effective,
-      localProblem: `${local}: ${problem}; using live settings`,
+      ...saved.config,
+      localProblem: [
+        `${local}: ${problem}; using ${
+          saved.config.localSources
+            ? "last valid local settings where applicable"
+            : "machine settings"
+        }`,
+        ...saved.problems,
+      ].join("; "),
     };
   }
   const { config, problems } = fallback(values, base, parse, cache, local);
