@@ -135,6 +135,10 @@ export interface HubTick {
   report(receipt?: TickReceipt): Promise<void>;
 }
 
+/** Whether the hub holds `value`'s target active, where its answer says. */
+const activeOf = (value: Record<string, unknown>): { active?: boolean } =>
+  typeof value.active === "boolean" ? { active: value.active } : {};
+
 function heldTarget(value: unknown, notOlderThan: number): HubHeld | null {
   if (
     !isMapping(value) ||
@@ -159,7 +163,7 @@ function heldTarget(value: unknown, notOlderThan: number): HubHeld | null {
     target: value.target,
     open: value.open,
     confirmedAt,
-    ...(typeof value.active === "boolean" ? { active: value.active } : {}),
+    ...activeOf(value),
     facts,
   };
 }

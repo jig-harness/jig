@@ -281,6 +281,21 @@ async function markLate(
   });
 }
 
+/**
+ * The confirmation time `held` must meet: the active bound for a pull request
+ * the world view holds active (a `drive` label, or a drive a host reported
+ * within `ACTIVE_REPORT_MS`), the background bound for any other target.
+ */
+const bound = (
+  target: ReadTarget,
+  held: HeldTarget,
+  notOlderThan: number,
+  activeNotOlderThan: number,
+) =>
+  target.kind === "pull" && held.active === true
+    ? activeNotOlderThan
+    : notOlderThan;
+
 /** Whether a copy answered stale for `cause` is read in the background. */
 const marks = (cause: StaleCause | undefined) =>
   cause === "refresh-late" || cause === "read-through-budget";
@@ -328,15 +343,9 @@ export function hostWorldReader(
         ? ok({ ...copied(current.value[0]), ...status })
         : current;
     };
-    // Only a pull request the world view holds active (a `drive` label, or a
-    // drive a host reported within `ACTIVE_REPORT_MS`) is held to the active
-    // bound; an idle one is fresh inside the background bound.
     const fresh = (held: HeldTarget | undefined) =>
       held?.confirmedAt != null &&
-      held.confirmedAt >=
-        (target.kind === "pull" && held.active === true
-          ? activeNotOlderThan
-          : notOlderThan);
+      held.confirmedAt >= bound(target, held, notOlderThan, activeNotOlderThan);
     const observeFailure = (code: string) => {
       ports.observability.event(context, {
         name: "hub.world.target-unreadable",
