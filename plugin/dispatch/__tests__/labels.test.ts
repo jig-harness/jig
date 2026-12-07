@@ -366,10 +366,10 @@ describe("jig dispatch with a hold label on a merged pull request", () => {
   const FOLLOWUP = config(
     "  labels: { enabled: true }\n  followup_command: /followup",
   );
-  const args = ["--followup-since", "2026-10-01"];
+  const args = ["--apply", "--followup-since", "2026-10-01"];
 
   it("holds its follow-up as a follow-up held, naming the merge, until a person releases the hold", async () => {
-    const w = fixture(FOLLOWUP);
+    const w = fixture(FOLLOWUP, ["followup"]);
     const mergedAt = new Date().toISOString();
     // Held while open, merged with the label still on.
     w.setPrs("merged", [
@@ -391,6 +391,13 @@ describe("jig dispatch with a hold label on a merged pull request", () => {
     expect(repo(released)?.labels?.held ?? []).toEqual([]);
     expect(repo(released)?.actions).toContainEqual(
       expect.objectContaining({ target: "PR #7", stage: "followup" }),
+    );
+    expect(repo(released)?.launches).toContainEqual(
+      expect.objectContaining({
+        target: "PR #7",
+        action: "followup",
+        outcome: "refused",
+      }),
     );
   }, 60_000);
 });

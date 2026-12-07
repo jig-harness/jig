@@ -23,6 +23,7 @@ export function parkClass(
       why: `stopped ${DRIVE_EXIT.HITL_PARKED} (parked), and the answers to ${park === undefined ? "its parks" : park.unreadable} could not be read`,
     };
   if (park.waiting.length === 0) return answeredParkClass(park);
+  if (park.circuitStop !== undefined) return answeredParkClass(park);
   const disputes = park.disputed ?? [];
   const waiting = `waiting on ${park.waiting.join(", ")}${disputes.length === 0 ? "" : `; disputed answers to ${disputes.join(", ")}`}`;
   const circuit = waitingCircuitPark(park);
@@ -86,6 +87,10 @@ function parkConflictClass(waiting: string, forge: PrFacts): Classified | null {
   const cause = `parked ${waiting}, and conflicting with its base`;
   // The pair of heads it conflicts at counts as re-driven too, so a re-drive that stops `9` there is a person's, as a stop on a conflict is.
   const pair = conflictPair(forge);
+  if ("unread" in pair)
+    return undecided(
+      `stopped ${DRIVE_EXIT.HITL_PARKED} (${cause}), but ${pair.unread}, so the change a re-drive would act on cannot be told`,
+    );
   return {
     class: "stale",
     why: `${cause}: re-drive on any account, once for head ${short(facts.head)}`,
@@ -93,9 +98,7 @@ function parkConflictClass(waiting: string, forge: PrFacts): Classified | null {
       cause,
       change: `head ${facts.head}, parked on a conflict`,
       conflictStop: true,
-      ...("unread" in pair
-        ? {}
-        : { earlier: [`head ${pair.facts.head}, base ${pair.base.oid}`] }),
+      earlier: [`head ${pair.facts.head}, base ${pair.base.oid}`],
     },
   };
 }

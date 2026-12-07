@@ -548,7 +548,7 @@ describe("classifyLedger", () => {
           base: { oid: "d".repeat(40) },
         }).stale?.change,
       ).toBe(expected.stale.change);
-      expect(parked({ head, mergeable: "CONFLICTING" })).toEqual(expected);
+      expect(parked({ head, mergeable: "CONFLICTING" }).class).toBe("unplaced");
     });
 
     it("stays parked while the forge does not report a conflict", () => {
@@ -566,6 +566,13 @@ describe("classifyLedger", () => {
       expect(
         parked({ head: null, mergeable: "CONFLICTING", base: { oid } }).class,
       ).toBe("unplaced");
+    });
+
+    it("is not placed while the base head for a conflicting re-drive cannot be told", () => {
+      expect(parked({ head, mergeable: "CONFLICTING" }).why).toContain(
+        "the head of its base branch does not read",
+      );
+      expect(parked({ head, mergeable: "CONFLICTING" }).class).toBe("unplaced");
     });
 
     for (const key of ["round-ceiling", "divergence-stop"])

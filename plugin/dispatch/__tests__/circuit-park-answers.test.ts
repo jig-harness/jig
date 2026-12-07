@@ -208,6 +208,15 @@ describe("a circuit park answered to keep the drive stopped", () => {
     expect(placed.class).toBe("stopped-by-person");
   });
 
+  it("keeps the drive stopped beside an unanswered ordinary park", async () => {
+    const placed = await classify(
+      [ordinary, divergence],
+      [`answer ${DIVERGENCE_PARK}: choose Finish by hand`],
+      conflicting("b".repeat(40)),
+    );
+    expect(placed.class).toBe("stopped-by-person");
+  });
+
   it("keeps the drive stopped beside an override answer to the round ceiling", async () => {
     const placed = await classify(
       [ceiling, divergence],
