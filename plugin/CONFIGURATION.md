@@ -3368,6 +3368,11 @@ gc:
   regenerable_paths: [.fallow, dist]
   verified_files:
     build/generated.bin: /opt/build-tools/verify-generated
+priorities:
+  start_policy:
+    unallocated: {types: [bug], priority: high}
+    hold_bug_other: true
+    objective_bugs: true
 dispatch:
   identity: example-factory
   person: example-maintainer
@@ -3873,3 +3878,62 @@ continuous refill and honours fixed-window resets. Unknown complexity costs
 cannot drive a points forecast. Other applications' spending is visible in
 the balance but cannot be attributed to Jig's operations. These reports add
 no GitHub admission window and no dashboard quota view.
+
+### Repository start policy
+
+When priorities enforcement is active, a restrictive repository start policy
+holds fresh pickups whenever ranking cannot be evaluated. An unreadable
+weights file therefore holds every fresh pickup, including Urgent and
+High-bug work; an invalid `lanes` entry instead takes only its affected
+weighted lane out of rotation.
+
+With the host's `priorities.enforce: true`, a repository can constrain its
+pickup starts in `.config/jig.yaml`:
+
+```yaml
+priorities:
+  start_policy:
+    unallocated: hold            # start (default), hold, or a filter below
+    hold_bug_other: true         # default: false
+    objective_bugs: true         # default: false
+```
+
+| Field | Type | Default and behavior | Read by |
+| --- | --- | --- | --- |
+| `priorities.start_policy.unallocated` | `start`, `hold`, or a filter | `start`: admit unallocated pickups | dispatch |
+| `priorities.start_policy.hold_bug_other` | boolean | `false`: use the host's weighting for the repository's `bug-other` lane | dispatch |
+| `priorities.start_policy.objective_bugs` | boolean | `false`: keep assigned Medium, Low and unprioritized bugs in `bug-other` | dispatch |
+
+A filter is a mapping such as `unallocated: {types: [bug], labels: [security],
+priority: high}`. A matching type or label admits an item only when it also
+meets the priority floor, if supplied. The floor is `urgent`, `high`,
+`medium`, or `low`; missing priority is below every floor. Either list may be
+omitted, and omitting both selects all types and labels. `hold` holds every
+unallocated pickup; `start` keeps the default behavior. Held pickups and their
+reasons appear as quiet in the tick report. The policy applies only while
+priorities enforcement is enabled.
+
+`hold_bug_other: true` pauses the `bug-other` lane for this repository.
+The default, `false`, leaves it under the host's lane weights. With `objective_bugs: true`, assigned Medium, Low and unprioritized
+bugs that belong to an objective enter its lane. Urgent items and High bugs
+retain their higher tiers. This option defaults to false to preserve the
+existing ranking.
+
+A host can override each key independently in `$JIG_HOME/weights.local.yaml`:
+
+```yaml
+repositories:
+  example-org/example-repo:
+    unallocated: {types: [bug], priority: high}
+    hold_bug_other: true
+    objective_bugs: true
+```
+
+The host entry wins over the repository setting, which wins over the default.
+The tick report, `jig dispatch line --json`, and `jig doctor` name the values
+and their sources. A conflicting pull request that stopped for a person's
+decision stays parked on the same head when its linked work lies outside the
+objectives and the repository policy holds it. An answer, explicit re-arm,
+new pull request head, or objective match allows the usual re-drive. An invalid policy prevents
+pickup starts under enforcement until corrected. An unreadable weights file
+holds unallocated starts and takes weighted lanes out of rotation.

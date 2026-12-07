@@ -201,9 +201,10 @@ export interface LineWall {
 export interface LineUsageWindow {
   /** `rolling` (five hours), `weekly` or `monthly`. */
   name: string;
-  /** `rate-limited` once the window is spent. */
+  /** `rate-limited` once the window is spent, or `reset` after the stored window ends. */
   status: string;
-  percent: number;
+  /** Null when the cached utilization expired. */
+  percent: number | null;
   resetsAt: string;
 }
 
@@ -410,6 +411,8 @@ export interface LineRepo {
   path: string;
   /** The stages the machine file enables for it. */
   stages: string[];
+  /** The resolved repository pickup policy and where each value came from. */
+  prioritiesStartPolicy?: import("../../shared/priorities/start-policy.ts").StartPolicy;
   /** Its configured tracker (`issue_tracker.adapter`: `github`, `linear`, `jira`, …; GitHub when the configuration names none); `null` when its tracker configuration does not read; absent from a line written before it was kept, and when the tick could not open the repository. */
   tracker?: { adapter: string; repository?: string } | null;
   /** Why nothing could be dispatched for it at the newest tick that tried; `null` when it was read. Beside an earlier tick's `runId` when that tick's part of the line was kept because this one could not identify the repository. */

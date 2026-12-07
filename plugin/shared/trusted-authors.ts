@@ -16,6 +16,17 @@ export const TRUSTED_ASSOCIATIONS = new Set([
 ]);
 
 /**
+ * Whether `login` names a bot account: GitHub appends `[bot]` to an App's
+ * login. A bot's `author_association` is `NONE` for every reader, so a rule
+ * that trusts associations alone reads a bot's comment as untrusted; one that
+ * has to judge an author without knowing its own identity asks this beside the
+ * association.
+ */
+export function isBotAuthor(login: string | null | undefined): boolean {
+  return typeof login === "string" && login.endsWith("[bot]");
+}
+
+/**
  * Whether a record's comment counts: written by `self`, the forge login the
  * reading script is signed in as (`null` when it does not know it), or by an
  * author the forge vouches for. The drive ledger and every claim on the

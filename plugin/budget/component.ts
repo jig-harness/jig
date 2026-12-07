@@ -1,4 +1,6 @@
 /** Read-only operation, caller and repository totals from the machine's cost ledger, and each provider account's day against its cap. */
+import { displayUsageWindow } from "../dispatch/lib/usage-display.ts";
+import { USAGE_WINDOWS } from "../shared/outbound/opencode-go-usage.ts";
 import { readMachineConfig } from "../dispatch/lib/machine-config.ts";
 import type { CommandComponent } from "../runtime/component.ts";
 import { ExitError } from "../shared/cli.ts";
@@ -293,8 +295,26 @@ function budgetMain(args: BudgetArguments): number {
     noCredential: noCredentialGroups(report.rows),
     providerAccounts: providerAccountsAt(until),
   };
-  if (args.json) console.log(JSON.stringify(answer, null, 2));
-  else printBudget(answer, hours);
+  if (args.json) {
+    const providerAccounts = answer.providerAccounts.map((account) => {
+      const reading = account.usage;
+      if (reading?.windows == null) return account;
+      const windows = reading.windows;
+      return {
+        ...account,
+        usage: {
+          ...reading,
+          windows: Object.fromEntries(
+            USAGE_WINDOWS.map((name) => [
+              name,
+              displayUsageWindow(windows[name], until),
+            ]),
+          ),
+        },
+      };
+    });
+    console.log(JSON.stringify({ ...answer, providerAccounts }, null, 2));
+  } else printBudget(answer, hours);
   return report.unavailable ? 1 : 0;
 }
 

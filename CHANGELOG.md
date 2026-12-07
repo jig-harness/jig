@@ -404,6 +404,23 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.378.1] - 2026-12-07
+
+### Fixed
+
+- Resume interrupted webhook delivery scans from a checkpoint that remembers the attempts already covered.
+- Apply the active freshness bound to pull requests with possible running drives, including when their comment listing exceeds the hub's copy limit.
+- Show elapsed OpenCode Go usage windows as reset in the budget command, dispatch line and dashboard while preserving the readings for active windows.
+
+## [0.378.0] - 2026-12-07
+
+Repositories can focus enforced pickup starts on their objectives.
+
+### Added
+
+- Configure a repository's unallocated starts and bug lane independently, with host-local overrides and reasons for held work.
+- Keep conflicting off-objective pull requests parked when the repository policy holds their work and only the base changes.
+
 ## [0.377.7] - 2026-12-07
 
 ### Fixed
@@ -13569,7 +13586,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.377.7...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.378.1...HEAD
+[0.378.1]: https://github.com/jig-harness/jig/compare/v0.378.0...v0.378.1
+[0.378.0]: https://github.com/jig-harness/jig/compare/v0.377.7...v0.378.0
 [0.377.7]: https://github.com/jig-harness/jig/compare/v0.377.6...v0.377.7
 [0.377.6]: https://github.com/jig-harness/jig/compare/v0.377.5...v0.377.6
 [0.377.5]: https://github.com/jig-harness/jig/compare/v0.377.4...v0.377.5

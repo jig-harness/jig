@@ -234,19 +234,28 @@ export function parkNotice(slug: string, pr: DrivenPr): Notice {
   };
 }
 
-/** What a park's notice says of its pull request's conflict with its base: nothing while it does not conflict. */
-function parkConflictLines(
+/** What a park's notice says of its pull request's conflict with its base. */
+function parkConflict(
   pr: DrivenPr,
   waiting: readonly WaitingPark[],
-): string[] {
-  if (pr.evidence.mergeable !== "CONFLICTING") return [];
+): { key: string; lines: string[] } {
+  const { headSha, mergeable, prioritiesPark } = pr.evidence;
+  if (prioritiesPark === true)
+    return {
+      key: `, priorities hold ${headSha ?? "unknown"}`,
+      lines: [`It conflicts with its base and is ${pr.why}.`, ""],
+    };
+  if (mergeable !== "CONFLICTING") return { key: "", lines: [] };
   const circuit = waiting.find((p) => isCircuitPark(p.key));
-  return [
-    circuit === undefined
-      ? `It also conflicts with its base, which the dispatcher's re-drive did not resolve: ${pr.why}. Merge its base in, or settle the conflict on the pull request if it needs a decision (see the drive's handoff).`
-      : `It also conflicts with its base. Nothing re-drives it while the ${circuit.key} park waits: the drive settles the conflict once a person answers that park, or a person merges its base in.`,
-    "",
-  ];
+  return {
+    key: `, conflicting head ${headSha ?? "unknown"}`,
+    lines: [
+      circuit === undefined
+        ? `It also conflicts with its base, which the dispatcher's re-drive did not resolve: ${pr.why}. Merge its base in, or settle the conflict on the pull request if it needs a decision (see the drive's handoff).`
+        : `It also conflicts with its base. Nothing re-drives it while the ${circuit.key} park waits: the drive settles the conflict once a person answers that park, or a person merges its base in.`,
+      "",
+    ],
+  };
 }
 
 /** A park's key and text. */
@@ -281,15 +290,14 @@ function parkText(slug: string, pr: DrivenPr): Notice {
     pr.evidence.rearm === true
       ? `, refused rearm request ${String(pr.evidence.rearmRequestId ?? "unknown")}`
       : "";
-  // A park is read beside its head only while its pull request conflicts: a base that moves alone is no new notice.
-  const conflict = parkConflictLines(pr, waiting);
+  const conflict = parkConflict(pr, waiting);
   return notice(
-    `${slug} PR #${pr.number} parked, ledger generation ${generation(pr)}: ${keys}${disputeKey}${staleKey}${rearmRefusal}${conflict.length === 0 ? "" : `, conflicting head ${pr.evidence.headSha ?? "unknown"}`}`,
+    `${slug} PR #${pr.number} parked, ledger generation ${generation(pr)}: ${keys}${disputeKey}${staleKey}${rearmRefusal}${conflict.key}`,
     [
       `PR #${pr.number} (${pr.title}) is parked: ${waiting.length === 1 ? "one decision waits" : `${waiting.length} decisions wait`} for a person.`,
       ...(pr.evidence.rearm === true ? [`${pr.why}.`] : []),
       "",
-      ...conflict,
+      ...conflict.lines,
       ...waiting.flatMap((p) => [
         ...(p.person === undefined ? [] : [`Waiting on @${p.person}:`]),
         ...((p.disputed ?? []).length === 0

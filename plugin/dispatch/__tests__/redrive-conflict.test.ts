@@ -22,6 +22,7 @@ import { readFailures } from "../lib/failures.ts";
 import { type EndedRow, readRows } from "../lib/log.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
+  assignedIssue,
   BASE_SHA,
   HEAD_SHA,
   labeled,
@@ -485,6 +486,50 @@ describe("a parked drive whose pull request conflicts with its base", () => {
     expect(launches(settled)).toEqual([]);
     expect(stateOf(settled)).toBe("parked");
     expect(notified(settled)).toEqual([["PR #7", "parked", "sent"]]);
+    expect(driveRuns(w)).toHaveLength(1);
+  }, 120_000);
+
+  it("keeps off-objective work parked across base moves but re-drives a new PR head", async () => {
+    const w = fixture(
+      { mergeable: "CONFLICTING" },
+      { ...PARKED, ledger: { ...PARKED.ledger, attemptsHead: HEAD_SHA } },
+    );
+    const local = join(w.home, ".jig");
+    mkdirSync(local, { recursive: true });
+    writeFileSync(
+      join(local, "weights.local.yaml"),
+      `repositories:\n  ${SLUG}:\n    unallocated: hold\n`,
+    );
+    machineFile(
+      w,
+      [account(w, "a", "a@example.com")],
+      { priorities: { enforce: true } },
+      ["pickup", "rearm", "notify"],
+    );
+    w.setIssues([
+      {
+        ...assignedIssue(12, "maintainer", ["state:in-progress", "type:bug"]),
+        issueType: { name: "Bug" },
+      },
+    ]);
+    const linked = {
+      ...openPr(7, HEAD, { mergeable: "CONFLICTING" }),
+      body: "Closes #12",
+      closingIssuesReferences: { nodes: [], pageInfo: { hasNextPage: false } },
+    };
+    w.setPrs("open", [linked]);
+
+    const first = await tick(w);
+    expect(launches(first)).toEqual([]);
+    expect(
+      first.repos[0]?.actions.find((a) => a.target === "PR #7")?.notice?.text,
+    ).toContain("unallocated policy is hold");
+
+    w.setBaseHead(BASE_MOVED);
+    expect(launches(await tick(w))).toEqual([]);
+
+    w.setPrs("open", [{ ...linked, headRefOid: MOVED }]);
+    await redrive(w, 8);
     expect(driveRuns(w)).toHaveLength(1);
   }, 120_000);
 
