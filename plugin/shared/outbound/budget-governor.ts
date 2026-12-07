@@ -202,7 +202,9 @@ export interface BudgetStore {
   /**
    * Apply `change` to the record in one transaction, so two processes' answers
    * do not lose one another; a `null` result leaves the record as it was.
-   * `nonblocking` throws a store's `SQLITE_BUSY` instead of waiting for it.
+   * `nonblocking` throws the store's contention (`SQLITE_BUSY` or
+   * `SQLITE_LOCKED`, in the base or an extended form) instead of waiting for
+   * it.
    */
   update(
     key: string,
