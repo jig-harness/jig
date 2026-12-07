@@ -105,7 +105,10 @@ test.each([
 
 test.each([
   "if git push origin HEAD; then :; fi",
+  "(git push origin HEAD)",
+  "for x in 1; do git push origin HEAD; done",
   'echo "$(git push origin HEAD)"',
+  "echo `git push origin HEAD`",
   "{ git push origin HEAD; }",
   "! git push origin HEAD",
   'echo "result: $(git push origin HEAD)"',
@@ -121,6 +124,14 @@ test("a drive pass refuses gh api's implicit write method", () => {
     ),
   ).toContain("refusing direct forge merge");
 });
+
+test.each([
+  "gh api repos/example/project/merges -fbase=main -fhead=branch",
+  "gh api repos/example/project/merges -Fbase=main -Fhead=branch",
+  "gh api repos/example/project/merges --field=base=main --field=head=branch",
+])("a drive pass refuses gh api attached write fields (%s)", (command) =>
+  expect(refusalFor(command, pass)).toContain("refusing direct forge merge"),
+);
 
 test("an explicit GET remains readable even with gh api fields", () => {
   expect(
@@ -142,6 +153,7 @@ test.each([
   "env -i git push origin HEAD",
   "sudo -u user git push origin HEAD",
   "bun shared/command.ts --cwd /tmp git push origin HEAD",
+  "env -S 'git push origin HEAD'",
 ])(
   "a drive pass refuses a push hidden behind syntax or a wrapper (%s)",
   (command) =>
@@ -152,4 +164,8 @@ test("a quoted heredoc remains data", () => {
   expect(
     refusalFor("cat <<'EOF'\n$(git push origin HEAD)\nEOF", pass),
   ).toBeNull();
+});
+
+test("a backtick inside single quotes remains data", () => {
+  expect(refusalFor("echo '`git push origin HEAD`'", pass)).toBeNull();
 });

@@ -219,8 +219,10 @@ function githubApiMerge(args: string[]): boolean {
       (["--method", "-X"].includes(arg) &&
         /^GET$/i.test(args[index + 1] ?? "")),
   );
-  const fields = args.some((arg) =>
-    ["--field", "-f", "--raw-field", "-F", "--input"].includes(arg),
+  const fields = args.some(
+    (arg) =>
+      ["--field", "-f", "--raw-field", "-F", "--input"].includes(arg) ||
+      /^(?:--(?:field|raw-field|input)=|-[fF].+)/.test(arg),
   );
   return mergeEndpoint && (explicitWrite || (!explicitGet && fields));
 }
@@ -261,11 +263,21 @@ const COMPOUND_COMMAND_PREFIXES = new Set([
   "else",
   "while",
   "until",
+  "do",
 ]);
 
 function nestedCommandWords(values: string[]): string[][] {
-  const candidates = [values];
-  for (let index = 1; index < values.length; index++) {
+  return [
+    values,
+    ...compoundCommandWords(values),
+    ...dollarSubstitutionWords(values),
+    ...envSplitStringWords(values),
+  ];
+}
+
+function compoundCommandWords(values: string[]): string[][] {
+  const candidates: string[][] = [];
+  for (let index = 0; index < values.length; index++) {
     const previous = values[index - 1] ?? "";
     const current = values[index] ?? "";
     if (COMPOUND_COMMAND_PREFIXES.has(previous) || /^\$?\(+/.test(current))
@@ -278,9 +290,36 @@ function nestedCommandWords(values: string[]): string[][] {
           : values.slice(index),
       );
   }
-  for (const match of values.join(" ").matchAll(/\$\(([^)]*)\)/g))
-    candidates.push(words(match[1] ?? ""));
   return candidates;
+}
+
+function dollarSubstitutionWords(values: string[]): string[][] {
+  return Array.from(values.join(" ").matchAll(/\$\(([^)]*)\)/g), (match) =>
+    words(match[1] ?? ""),
+  );
+}
+
+function envSplitStringWords(values: string[]): string[][] {
+  const env = values.findIndex((value) => programName(value) === "env");
+  if (env < 0) return [];
+  const option = values.findIndex(
+    (value, index) =>
+      index > env &&
+      (value === "-S" ||
+        value === "--split-string" ||
+        value.startsWith("--split-string=")),
+  );
+  const payload = splitStringPayload(values, option);
+  return payload === null ? [] : [words(payload)];
+}
+
+function splitStringPayload(values: string[], option: number): string | null {
+  const value = values[option] ?? "";
+  if (value === "-S" || value === "--split-string")
+    return values[option + 1] ?? "";
+  return value.startsWith("--split-string=")
+    ? value.slice("--split-string=".length)
+    : null;
 }
 
 function unquotedHereDocBodies(command: string): string[] {
@@ -309,12 +348,22 @@ function unquotedHereDocBodies(command: string): string[] {
 function refusalInText(command: string): string | null {
   for (const segment of segments(command)) {
     const values = words(segment);
-    for (const argv of nestedCommandWords(values)) {
+    for (const argv of [
+      ...nestedCommandWords(values),
+      ...backtickCommands(segment),
+    ]) {
       const refusal = refusalForArgv(commandWordsFromValues(argv));
       if (refusal !== null) return refusal;
     }
   }
   return null;
+}
+
+/** Extract command substitutions that remain active outside single quotes. */
+function backtickCommands(text: string): string[][] {
+  return Array.from(text.matchAll(/'[^']*'|\\[\s\S]|`([^`]*)`/g)).flatMap(
+    (match) => (match[1] === undefined ? [] : [words(match[1])]),
+  );
 }
 
 function refusalInUnquotedHereDocs(command: string): string | null {
