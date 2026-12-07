@@ -32,6 +32,7 @@ import type {
 } from "./port.ts";
 
 const NAME = "codex";
+export const CODEX_NAME = NAME;
 
 type Env = Record<string, string | undefined>;
 

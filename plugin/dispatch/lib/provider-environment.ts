@@ -35,7 +35,7 @@
 import { SECRET_VARIABLES } from "../../shared/credentials.ts";
 import { Defect } from "../../shared/outcome.ts";
 import { claudeCode } from "../../shared/agent-harness/claude-code.ts";
-import { codex } from "../../shared/agent-harness/codex.ts";
+import { CODEX_NAME, codex } from "../../shared/agent-harness/codex.ts";
 import { harnessOfProgram } from "../../shared/agent-harness/index.ts";
 import { opencode } from "../../shared/agent-harness/opencode.ts";
 import { PROVIDER_IDENTITY_VARIABLE } from "../../skills/drive-pr/scripts/lib/identity.ts";
@@ -199,7 +199,7 @@ const COMPATIBLE_ROUTES = {
     route: ROUTES["claude-code"].openrouter,
   },
   "openai-responses": {
-    harness: "codex",
+    harness: CODEX_NAME,
     route: { ...ROUTES.codex.openai, baseUrl: null },
   },
 } as const;
