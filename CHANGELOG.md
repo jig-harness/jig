@@ -404,6 +404,21 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.380.0] - 2026-12-07
+
+### Added
+
+- The dispatcher shows one dashboard need when a repository has work ready
+  and its provider allow list admits no account on the host. The need names
+  the allowed providers and clears when an account is admitted.
+
+### Fixed
+
+- During a hub outage, the dispatcher stages observations for the last approved repositories, expires old report records, and records the queue counts on its tick receipt. Reporting resumes against the hub's current scope and acknowledgement when it reconnects.
+- Receipt pages whose replies were lost now count toward the outbox byte bound, restored repositories stage their missing receipt rows, and upgrades during an outage preserve unknown line-splitting support so oversized dashboard lines remain queued.
+- Count a dispatch dashboard failure even when the tick was already waiting for a tracker rate limit to reset, and record the wait on the tick's receipt so its failure ledger and its reader name the same cause.
+- Keep hub fallback receipts and log reasons in a stable order across concurrent page reads, for open pulls and merges alike.
+
 ## [0.379.1] - 2026-12-07
 
 ### Fixed
@@ -13624,7 +13639,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.379.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.380.0...HEAD
+[0.380.0]: https://github.com/jig-harness/jig/compare/v0.379.1...v0.380.0
 [0.379.1]: https://github.com/jig-harness/jig/compare/v0.379.0...v0.379.1
 [0.379.0]: https://github.com/jig-harness/jig/compare/v0.378.2...v0.379.0
 [0.378.2]: https://github.com/jig-harness/jig/compare/v0.378.1...v0.378.2
