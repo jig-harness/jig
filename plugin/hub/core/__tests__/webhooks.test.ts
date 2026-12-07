@@ -23,6 +23,32 @@ const push = (n: number) => ({
   repository: { full_name: "acme/widgets" },
 });
 
+test("GitHub owner filtering acknowledges without admitting the body", async () => {
+  harness = intakeHarness([], undefined, undefined, ["allowed"]);
+  const payload = {
+    ...push(1),
+    installation: { id: 17, account: { login: "outside" } },
+  };
+  const dropped = await harness.github(payload, "outside");
+  expect(dropped.status).toBe(200);
+  expect(dropped.body.outcome).toBe("owner-not-served");
+  expect(harness.rows("webhook_deliveries")).toEqual([]);
+  expect(harness.rows("webhook_bodies")).toEqual([]);
+  expect(harness.rows("world_targets")).toEqual([]);
+  expect(harness.events.some(({ code }) => code === "owner-not-served")).toBe(
+    true,
+  );
+});
+
+test("without an owner setting, GitHub admits every installation", async () => {
+  harness = intakeHarness();
+  const result = await harness.github(
+    { ...push(1), installation: { id: 17, account: { login: "outside" } } },
+    "unrestricted",
+  );
+  expect(result.body.outcome).toBe("admitted");
+});
+
 describe("verify first", () => {
   test("a delivery whose signature does not verify is refused before it is parsed, and nothing is kept", async () => {
     harness = intakeHarness();

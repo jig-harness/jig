@@ -67,6 +67,7 @@ function applyPartitions(
 export interface JobSetup {
   /** Whether a GitHub App is configured, which the redrive reads its delivery log as. */
   readonly githubApp: boolean;
+  readonly githubOwners?: readonly string[];
   readonly linearQueues?: readonly string[];
   /** Whether inventory reads can sign in as the Linear application. */
   readonly linearRead?: boolean;
@@ -237,7 +238,15 @@ export function jobHandlers(
         applyPartitions(sqlite, context, after),
       ),
     ],
-    [REDRIVE_JOB, redriveHandler(ports, { configured: jobSetup.githubApp })],
+    [
+      REDRIVE_JOB,
+      redriveHandler(ports, {
+        configured: jobSetup.githubApp,
+        ...(jobSetup.githubOwners === undefined
+          ? {}
+          : { githubOwners: jobSetup.githubOwners }),
+      }),
+    ],
     [
       TRIM_JOB,
       trimmingHandler(ports, {

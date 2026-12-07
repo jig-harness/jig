@@ -81,6 +81,7 @@ export function intakeHarness(
   queues: readonly string[] = ["ENG"],
   provider?: (source: WebhookSource) => Outcome<readonly string[], string>,
   bodyBudget?: number,
+  githubOwners?: readonly string[],
 ): IntakeHarness {
   const scratch = mkdtempSync(join(tmpdir(), "hub-intake-"));
   const opened = openHubSqlite(join(scratch, "hub.sqlite"));
@@ -114,6 +115,7 @@ export function intakeHarness(
     ): Promise<Outcome<readonly string[], string>> =>
       provider === undefined ? ok(secrets[source]) : provider(source),
     linearQueues: queues,
+    ...(githubOwners === undefined ? {} : { githubOwners }),
     ...(bodyBudget === undefined ? {} : { bodyBudget }),
   });
   const handler = listenerHandlers({
