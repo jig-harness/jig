@@ -114,6 +114,7 @@ strict:
   - docs
   - dispatch
   - dispatch.overlap
+  - priorities.start_policy
   - specs
   - file_issue
   - file_issue.sweep
@@ -195,6 +196,25 @@ fields:
     read_by: [audit, gc]
     repository_only: true
     since: 0.375.0
+
+  priorities.start_policy.unallocated:
+    type: any
+    default: start
+    read_by: [dispatch]
+    repository_only: true
+    since: next
+  priorities.start_policy.hold_bug_other:
+    type: boolean
+    default: false
+    read_by: [dispatch]
+    repository_only: true
+    since: next
+  priorities.start_policy.objective_bugs:
+    type: boolean
+    default: false
+    read_by: [dispatch]
+    repository_only: true
+    since: next
 
   dispatch.identity:
     type: string

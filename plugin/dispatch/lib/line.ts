@@ -547,6 +547,14 @@ function needsOf(
   ];
 }
 
+function repositoryStartPolicy(
+  priorities: RepoReport["priorities"],
+): Pick<LineRepo, "prioritiesStartPolicy"> {
+  return priorities === undefined || "failed" in priorities
+    ? {}
+    : { prioritiesStartPolicy: priorities.policy };
+}
+
 function repoOf(
   report: RepoReport,
   machine: MachineConfig,
@@ -557,6 +565,7 @@ function repoOf(
     slug: report.slug,
     path: report.path,
     stages: entry?.stages ?? [],
+    ...repositoryStartPolicy(report.priorities),
     ...(input?.tracker === undefined ? {} : { tracker: input.tracker }),
     refused: report.refused,
     ...(report.refused === null || report.refusedStep === undefined
