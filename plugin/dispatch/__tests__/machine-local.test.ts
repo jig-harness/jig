@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -491,11 +492,12 @@ for (const removed of [false, true]) {
       const read = readMachineConfig(file);
       expect(read).toMatchObject({
         ok: true,
-        value: { accounts: [{ maxPerAccount: 2 }] },
+        value: { accounts: [{ maxPerAccount: 0 }] },
       });
       if (!read.ok) return;
       expect(read.value?.localProblem).toContain(cache);
       expect(read.value?.localProblem).toContain("tracked");
+      expect(read.value?.localProblem).toContain("using live settings");
       if (removed) {
         expect(existsSync(cache)).toBe(false);
       } else {
@@ -534,6 +536,64 @@ localTest(
     expect(readMachineConfig(file)).toMatchObject({
       ok: true,
       value: { accounts: [{ maxPerAccount: 0 }] },
+    });
+  },
+);
+
+localTest("keeps live settings when publishing their snapshot fails", () => {
+  const { file, local } = fixture("    max_per_account: 2\n");
+  mkdirSync(`${local}.last-valid.json`);
+  writeFileSync(local, "accounts: {account-a: {max_per_account: 0}}", {
+    mode: 0o600,
+  });
+
+  const read = readMachineConfig(file);
+  expect(read).toMatchObject({
+    ok: true,
+    value: { accounts: [{ maxPerAccount: 0 }] },
+  });
+  if (!read.ok) return;
+  expect(read.value?.localProblem).toContain("using live settings");
+});
+
+localTest(
+  "falls back to the saved settings after the live file changes twice",
+  () => {
+    const { file, local } = fixture("    max_per_account: 2\n");
+    const text = readFileSync(file, "utf8");
+    const base = parseMachineConfigText(text, file);
+    if (!base.ok) throw new Error(base.failure.reason);
+
+    writeFileSync(local, "accounts: {account-a: {max_per_account: 0}}", {
+      mode: 0o600,
+    });
+    expect(readMachineConfig(file)).toMatchObject({
+      ok: true,
+      value: { accounts: [{ maxPerAccount: 0 }] },
+    });
+    writeFileSync(local, "accounts: {account-a: {max_per_account: 1}}", {
+      mode: 0o600,
+    });
+
+    let next = 0;
+    const read = readMachineLocal(load(text), base.value, file, (values) => {
+      writeFileSync(
+        local,
+        `accounts: {account-a: {max_per_account: ${next++ === 0 ? 0 : 1}}}`,
+      );
+      expect(readMachineConfig(file)).toMatchObject({ ok: true });
+      const parsed = parseMachineConfigText(JSON.stringify(values), file);
+      if (!parsed.ok) throw new Error(parsed.failure.reason);
+      return parsed;
+    });
+
+    expect(read).toMatchObject({
+      accounts: [{ maxPerAccount: 1 }],
+      localSources: {
+        "accounts.account-a.max_per_account":
+          expect.stringContaining("last valid"),
+      },
+      localProblem: expect.stringContaining("changed while they were saved"),
     });
   },
 );

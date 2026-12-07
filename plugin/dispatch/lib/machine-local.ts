@@ -348,24 +348,24 @@ export function readMachineLocal(
     if (problem === RECHECK_LIVE_SETTINGS) {
       if (attempts < 1)
         return readMachineLocal(values, base, file, parse, attempts + 1);
+      const saved = fallback(values, base, parse, cache, local);
       return {
-        ...base,
-        localProblem: `${local}: ${RECHECK_LIVE_SETTINGS}; using machine settings`,
+        ...saved.config,
+        localProblem: [
+          `${local}: ${RECHECK_LIVE_SETTINGS}; using ${
+            saved.config.localSources
+              ? "last valid local settings where applicable"
+              : "machine settings"
+          }`,
+          ...saved.problems,
+        ].join("; "),
       };
     }
     const effective = record(config, edits, local);
     if (problem === null) return effective;
-    const saved = fallback(values, base, parse, cache, local);
     return {
-      ...saved.config,
-      localProblem: [
-        `${local}: ${problem}; using ${
-          saved.config.localSources
-            ? "last valid local settings where applicable"
-            : "machine settings"
-        }`,
-        ...saved.problems,
-      ].join("; "),
+      ...effective,
+      localProblem: `${local}: ${problem}; using live settings`,
     };
   }
   const { config, problems } = fallback(values, base, parse, cache, local);
