@@ -26,7 +26,9 @@
  */
 import { randomUUID } from "node:crypto";
 import { Defect } from "../../shared/outcome.ts";
+import { log } from "../../shared/log.ts";
 import { currentMs } from "../../shared/time.ts";
+import { failureText } from "./text.ts";
 import type { Lock } from "../receipts.ts";
 import { holdingRecords, sharesSlot, slotsOf, type Slots } from "./accounts.ts";
 import {
@@ -49,11 +51,11 @@ export interface Admitting {
   target: string;
 }
 
-/** What a slow call is made for: the repository, and whether it opens the admitted launch's workspace. */
+/** What a slow call is made for: the repository, and the admitted launch whose workspace it opens, if any. */
 export interface YieldScope {
   /** The repository's forge slug, whose observe locks are not lent. */
   slug: string;
-  open: boolean;
+  admitting?: Admitting | undefined;
 }
 
 /** The observe locks a tick lends while its slow call runs. */
@@ -118,12 +120,16 @@ export function slowly<T>(
 /** The reservation a slow call needs before the act lock is given up: none, the one written, or `unwritten` when it could not be. */
 function reserveFor(
   deps: ActYieldDeps,
-  state: ApplyState,
   scope: YieldScope,
 ): Reservation | null | "unwritten" {
-  if (!scope.open || state.admitting === undefined) return null;
-  const reservation = { id: randomUUID(), run: deps.run, ...state.admitting };
-  return reserveSlot(deps.root, reservation).ok ? reservation : "unwritten";
+  if (scope.admitting === undefined) return null;
+  const reservation = { id: randomUUID(), run: deps.run, ...scope.admitting };
+  const written = reserveSlot(deps.root, reservation);
+  if (written.ok) return reservation;
+  log.warn("the open runs under the act lock", {
+    reason: written.failure.reason,
+  });
+  return "unwritten";
 }
 
 /** The lent repositories taken back, the ones another tick holds now left to it. */
@@ -177,16 +183,26 @@ export function actYield(deps: ActYieldDeps): ActYield {
   /** After the call: the observe locks first, then the act lock, the order every tick takes them in; then what other ticks wrote meanwhile. */
   const takeBack = async (
     state: ApplyState,
-    scope: YieldScope,
     reservation: Reservation | null,
     lent: readonly Lent[],
   ): Promise<void> => {
-    const back = retakeLent(deps, lent);
-    await retakeAct();
-    if (reservation !== null) unreserveSlot(deps.root, reservation.id);
-    if (scope.open) delete state.admitting;
-    if (lost !== null) return;
-    leaveChanged(deps, back, await refreshApply(state, deps.run, deps.root));
+    try {
+      const back = retakeLent(deps, lent);
+      await retakeAct();
+      if (lost === null)
+        leaveChanged(
+          deps,
+          back,
+          await refreshApply(state, deps.run, deps.root),
+        );
+    } catch (error) {
+      // A lock that could not be read or written again is not held: the tick stops as if it was lost.
+      lost ??= `the act lock could not be taken again after a launch's runtime call: ${failureText(error)}`;
+    } finally {
+      if (reservation !== null) unreserveSlot(deps.root, reservation.id);
+    }
+    // No launch is admitted once the act lock is lost.
+    if (lost !== null) state.halted ??= lost;
   };
   const check = () => {
     if (lost !== null) throw new Defect(lost);
@@ -209,7 +225,7 @@ export function actYield(deps: ActYieldDeps): ActYield {
       check();
       // Nested, or a tick that does not hold the lock now: nothing to give up.
       if (held === null) return slow();
-      const reservation = reserveFor(deps, state, scope);
+      const reservation = reserveFor(deps, scope);
       // A slot no other tick could count keeps the open under the act lock.
       if (reservation === "unwritten") return slow();
       const lent = lending ? (deps.lending?.lend(scope.slug) ?? []) : [];
@@ -219,9 +235,10 @@ export function actYield(deps: ActYieldDeps): ActYield {
         (value) => ({ ok: true, value }),
         (error: unknown) => ({ ok: false, error }),
       );
-      await takeBack(state, scope, reservation, lent);
+      await takeBack(state, reservation, lent);
       // Without the act lock nothing more is decided: the lost lock replaces the call's answer.
-      check();
+      if (lost !== null)
+        throw new Defect(lost, settled.ok ? {} : { cause: settled.error });
       return settled.ok ? settled.value : Promise.reject(settled.error);
     },
   };

@@ -18,6 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Defect } from "../../shared/outcome.ts";
+import { currentMs } from "../../shared/time.ts";
 import { actYield, refreshApply } from "../lib/act-yield.ts";
 import {
   liveReservations,
@@ -123,7 +124,7 @@ function yieldOver(root: string, run = "this-tick") {
     take: () => takeTickLock(root),
     run,
     root,
-    deadlineMs: Date.now() + 5_000,
+    deadlineMs: currentMs() + 5_000,
     aborted: () => false,
   });
 }
@@ -134,18 +135,14 @@ describe("a launch's slow runtime call", () => {
     const yielder = yieldOver(root);
     const state = applyOn(root);
     let tookMeanwhile = false;
-    const answer = await yielder.outside(
-      state,
-      { slug: "o/a", open: false },
-      async () => {
-        expect(existsSync(tickLock(root))).toBe(false);
-        // Another tick acts meanwhile: it takes the act lock and gives it back.
-        const other = takeTickLock(root);
-        tookMeanwhile = !("heldBy" in other);
-        if (!("heldBy" in other)) other.release();
-        return "launched";
-      },
-    );
+    const answer = await yielder.outside(state, { slug: "o/a" }, async () => {
+      expect(existsSync(tickLock(root))).toBe(false);
+      // Another tick acts meanwhile: it takes the act lock and gives it back.
+      const other = takeTickLock(root);
+      tookMeanwhile = !("heldBy" in other);
+      if (!("heldBy" in other)) other.release();
+      return "launched";
+    });
     expect(answer).toBe("launched");
     expect(tookMeanwhile).toBe(true);
     expect(existsSync(tickLock(root))).toBe(true);
@@ -157,15 +154,15 @@ describe("a launch's slow runtime call", () => {
     const root = tempRoot();
     const yielder = yieldOver(root);
     const state = applyOn(root);
-    state.admitting = {
+    const admitting = {
       account: "a",
-      kind: "drive",
+      kind: "drive" as const,
       repo: "o/a",
       target: "PR #9",
     };
     let during: ReturnType<typeof liveReservations> = [];
     await expect(
-      yielder.outside(state, { slug: "o/a", open: true }, async () => {
+      yielder.outside(state, { slug: "o/a", admitting }, async () => {
         during = liveReservations(root);
         throw new Error("the workspace could not be opened");
       }),
@@ -174,7 +171,6 @@ describe("a launch's slow runtime call", () => {
       ["this-tick", "a", "PR #9"],
     ]);
     expect(liveReservations(root)).toEqual([]);
-    expect(state.admitting).toBeUndefined();
     expect(existsSync(tickLock(root))).toBe(true);
     yielder.release();
   });
@@ -186,22 +182,51 @@ describe("a launch's slow runtime call", () => {
       take: () => ({ heldBy: "a tick of an earlier version" }),
       run: "this-tick",
       root,
-      deadlineMs: Date.now(),
+      deadlineMs: currentMs(),
       aborted: () => false,
     });
     const state = applyOn(root);
     await expect(
-      yielder.outside(state, { slug: "o/a", open: false }, async () => "sent"),
+      yielder.outside(state, { slug: "o/a" }, async () => "sent"),
     ).rejects.toBeInstanceOf(Defect);
     expect(yielder.lost()).toContain("a tick of an earlier version");
     expect(() => yielder.check()).toThrow(Defect);
     let ran = false;
     await expect(
-      yielder.outside(state, { slug: "o/a", open: false }, async () => {
+      yielder.outside(state, { slug: "o/a" }, async () => {
         ran = true;
       }),
     ).rejects.toBeInstanceOf(Defect);
     expect(ran).toBe(false);
+  });
+});
+
+describe("a lock that cannot be read or written again", () => {
+  it("stops the tick as a lost act lock, admits nothing more, and removes its reservation", async () => {
+    const root = tempRoot();
+    const yielder = actYield({
+      held: held(takeTickLock(root)),
+      take: () => {
+        throw new Error("EMFILE: too many open files");
+      },
+      run: "this-tick",
+      root,
+      deadlineMs: currentMs() + 5_000,
+      aborted: () => false,
+    });
+    const state = applyOn(root);
+    const admitting = {
+      account: "a",
+      kind: "pickup" as const,
+      repo: "o/a",
+      target: "#5",
+    };
+    await expect(
+      yielder.outside(state, { slug: "o/a", admitting }, async () => "opened"),
+    ).rejects.toBeInstanceOf(Defect);
+    expect(yielder.lost()).toContain("EMFILE");
+    expect(state.halted).toContain("EMFILE");
+    expect(liveReservations(root)).toEqual([]);
   });
 });
 
@@ -291,7 +316,7 @@ function twoRepositories(root: string) {
   } as TickReceipt;
   const context = {
     options: { machine: null, repos: ["/repos/a", "/repos/b"] },
-    startedMs: Date.now(),
+    startedMs: currentMs(),
     apply: state,
     pending: [] as PendingRepository[],
   } as unknown as TickContext;
@@ -335,17 +360,34 @@ describe("the observe locks of a tick's act phase", () => {
     await bound.attach(context);
     bound.scope(context, ["/repos/a", "/repos/b"]);
     bound.yielder.lend(true);
-    await bound.yielder.outside(
-      state,
-      { slug: "o/a", open: false },
-      async () => {
-        // A tick for o/b reads it now; o/a's stays held.
-        expect(observeHeld(root, "/repos/b")).toBe(false);
-        expect(observeHeld(root, "/repos/a")).toBe(true);
-      },
-    );
+    await bound.yielder.outside(state, { slug: "o/a" }, async () => {
+      // A tick for o/b reads it now; o/a's stays held.
+      expect(observeHeld(root, "/repos/b")).toBe(false);
+      expect(observeHeld(root, "/repos/a")).toBe(true);
+    });
     expect(observeHeld(root, "/repos/b")).toBe(true);
     expect(reportB.left).toBeUndefined();
+    bound.yielder.release();
+  });
+
+  it("never lends a repository whose launch group is in progress, suspended for its turn", async () => {
+    const root = tempRoot();
+    const { context, state, bound } = twoRepositories(root);
+    let resume: () => void = () => undefined;
+    const suspended = new Promise<void>((go) => {
+      resume = go;
+    });
+    const b = context.pending[1] as PendingRepository;
+    b.apply = () => suspended;
+    await bound.attach(context);
+    bound.scope(context, ["/repos/a", "/repos/b"]);
+    bound.yielder.lend(true);
+    const inFlight = context.pending[1]?.apply("background");
+    await bound.yielder.outside(state, { slug: "o/a" }, async () => {
+      expect(observeHeld(root, "/repos/b")).toBe(true);
+    });
+    resume();
+    await inFlight;
     bound.yielder.release();
   });
 
@@ -356,13 +398,9 @@ describe("the observe locks of a tick's act phase", () => {
     bound.scope(context, ["/repos/a", "/repos/b"]);
     bound.yielder.lend(true);
     let other: Held | null = null;
-    await bound.yielder.outside(
-      state,
-      { slug: "o/a", open: false },
-      async () => {
-        other = held(takeObserveLock("/repos/b", root));
-      },
-    );
+    await bound.yielder.outside(state, { slug: "o/a" }, async () => {
+      other = held(takeObserveLock("/repos/b", root));
+    });
     expect(reportB.left).toContain("another tick took it");
     for (const p of context.pending) {
       await p.apply("background");
@@ -379,13 +417,9 @@ describe("the observe locks of a tick's act phase", () => {
     await bound.attach(context);
     bound.scope(context, ["/repos/a", "/repos/b"]);
     bound.yielder.lend(true);
-    await bound.yielder.outside(
-      state,
-      { slug: "o/a", open: false },
-      async () => {
-        otherRecord(root, "rec-b", "o/b");
-      },
-    );
+    await bound.yielder.outside(state, { slug: "o/a" }, async () => {
+      otherRecord(root, "rec-b", "o/b");
+    });
     expect(reportB.left).toContain("launched for it");
     bound.yielder.release();
   });

@@ -55,6 +55,7 @@ import { PICKUP_SKILL } from "../session.ts";
 import { retryable } from "../stuck-launches.ts";
 import { personPickupBlock } from "../person-pickup-holds.ts";
 import { failureText } from "../text.ts";
+import { Defect } from "../../../shared/outcome.ts";
 import type {
   Action,
   LaneWait,
@@ -219,6 +220,9 @@ export async function openWithinBudget(
   lane = false,
   reserveNotice = true,
 ): Promise<Opened> {
+  // The launch admitted for this open; an open that does not run gives it up, and a notices card has none.
+  const admitting = "notices" in target ? undefined : state.admitting;
+  delete state.admitting;
   const late = outOfTime(state) ?? openRoomWait(state);
   if (late !== null)
     return {
@@ -229,10 +233,11 @@ export async function openWithinBudget(
   if (spent !== null) return spent;
   let opened: RuntimeReceipt;
   try {
-    opened = await slowly(state, { slug: repo.slug, open: true }, () =>
+    opened = await slowly(state, { slug: repo.slug, admitting }, () =>
       state.runtime.openWorkspace(repo, target),
     );
   } catch (error) {
+    if (error instanceof Defect) throw error;
     return {
       refused: `the workspace could not be opened: ${failureText(error)}`,
     };
@@ -304,7 +309,7 @@ async function callLaunch(
   writeRecord(record, state.root);
   let receipt: RuntimeReceipt;
   try {
-    receipt = await slowly(state, { slug: record.repo, open: false }, () =>
+    receipt = await slowly(state, { slug: record.repo }, () =>
       state.runtime.launch(
         workspace,
         stageOf(record),
@@ -314,6 +319,7 @@ async function callLaunch(
       ),
     );
   } catch (error) {
+    if (error instanceof Defect) throw error;
     receipt = { ok: false, lost: true, detail: failureText(error) };
   }
   const attempt = attemptOf(receipt);

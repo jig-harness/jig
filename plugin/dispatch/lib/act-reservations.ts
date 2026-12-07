@@ -32,6 +32,7 @@ import { swallow } from "../../shared/errors.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { failureText } from "./text.ts";
 import type { LoadKind } from "./dashboard-contract.ts";
+import { LOAD_KINDS } from "./load-config.ts";
 
 /** One admitted launch's slot, held while its workspace opens. */
 export interface Reservation {
@@ -108,6 +109,7 @@ function parsed(text: string): (Reservation & { holder: unknown }) | null {
     typeof run === "string" &&
     typeof account === "string" &&
     typeof kind === "string" &&
+    (LOAD_KINDS as readonly string[]).includes(kind) &&
     typeof repo === "string" &&
     typeof target === "string"
     ? {
@@ -124,8 +126,8 @@ function parsed(text: string): (Reservation & { holder: unknown }) | null {
 
 /**
  * The reservations whose writers still run; a reservation whose writer is
- * gone is removed. One that does not read is counted by no one: it is the
- * tick's own write that failed half way, and its writer gives up the launch.
+ * gone is removed. One that does not read, or names a kind of launch this
+ * version does not know, is counted by no one.
  */
 export function liveReservations(root: string): Reservation[] {
   let names: string[];

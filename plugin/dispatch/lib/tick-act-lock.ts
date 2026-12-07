@@ -91,6 +91,8 @@ export function actLocks(input: {
   /** Checkout paths whose launches and close are still to come. */
   const waiting = new Set<string>();
   const left = new Set<string>();
+  /** Checkout paths with a launch group or close in progress, suspended for its turn perhaps: never lent. */
+  const running = new Set<string>();
   const pathsOf = (slug: string) =>
     [...waiting].filter((path) => slugOf.get(path) === slug);
   const giveUp = (key: string) => {
@@ -104,7 +106,10 @@ export function actLocks(input: {
         .filter((s): s is string => s !== undefined && s !== caller),
     );
     return [...slugs]
-      .filter((slug) => !left.has(slug))
+      .filter(
+        (slug) =>
+          !left.has(slug) && !pathsOf(slug).some((path) => running.has(path)),
+      )
       .map((slug) => {
         const paths = pathsOf(slug).filter((path) => locks.has(path));
         const repository = `${REPOSITORY_LOCK_PREFIX}${slug}`;
@@ -158,7 +163,9 @@ export function actLocks(input: {
     for (const p of ctx.pending) if (p.repo !== undefined) waiting.add(p.repo);
     // A repository with nothing left to launch gives its locks up now.
     for (const path of acted) if (!waiting.has(path)) giveUp(path);
-    ctx.pending = ctx.pending.map((p) => scoped(p, () => skip(p), done));
+    ctx.pending = ctx.pending.map((p) =>
+      scoped(p, () => skip(p), done, running),
+    );
   };
   return {
     yielder,
@@ -182,27 +189,31 @@ export function actLocks(input: {
   };
 }
 
-/** A repository's launches and close, skipped once `skip` says so, and `done` once its close is. */
+/** A repository's launches and close, skipped once `skip` says so, marked `running` while one is in progress, and `done` once its close is. */
 function scoped(
   p: PendingRepository,
   skip: () => boolean,
   done: (path: string) => void,
+  running: Set<string>,
 ): PendingRepository {
+  const during = async (step: () => Promise<void> | undefined) => {
+    if (skip()) return;
+    if (p.repo !== undefined) running.add(p.repo);
+    try {
+      await step();
+    } finally {
+      if (p.repo !== undefined) running.delete(p.repo);
+    }
+  };
   return {
     ...p,
     ...(p.applyRearmRequests === undefined
       ? {}
       : {
-          applyRearmRequests: async () => {
-            if (!skip()) await p.applyRearmRequests?.();
-          },
+          applyRearmRequests: () => during(() => p.applyRearmRequests?.()),
         }),
-    apply: async (group) => {
-      if (!skip()) await p.apply(group);
-    },
-    finish: async () => {
-      if (!skip()) await p.finish();
-    },
+    apply: (group) => during(() => p.apply(group)),
+    finish: () => during(() => p.finish()),
     done: () => {
       if (p.repo !== undefined) done(p.repo);
     },

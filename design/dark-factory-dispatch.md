@@ -208,20 +208,27 @@ launch, which every tick's admission counts against the account's slots
 and the host's load. A reservation that cannot be written keeps the open
 under the act lock. Once the call is over, the tick takes the act lock
 back (waiting as long as its deadline allows; a tick that cannot is
-stopped as a defect, and acts on nothing more), removes its reservation
+stopped as a defect, admits nothing more, and acts on nothing more), removes its reservation
 before it writes the launch's record or gives the launch up, and reads the
 launch records and reservations other ticks wrote meanwhile: their slots
 and load count against what it admits next, and a reservation since gone
 gives its slot back. A tick holding the act lock therefore sees, for every
 launch admitted on another tick, either its reservation or its record, so
-`max_per_account`, the host's load and the opens' allowances hold across
-ticks. A reservation whose writer is gone (it died, or ran before the host
+`max_per_account` and the host's load hold across ticks. The opens'
+allowances (`opens_per_tick`, `followup_opens_per_tick`) bound each tick's
+own opens, so ticks that act side by side may each open up to theirs, and
+`priorities.enforce`'s order holds within a tick: a tick that acts while
+another waits on a slow call is not held to that tick's order. A
+repository's notices and close run once its own last launch group is
+done, before the repositories after it, so its notices card may take its
+open before their launches do. A reservation whose writer is gone (it died, or ran before the host
 restarted) holds nothing. A launch whose answer is lost, or that throws
 after it was sent, keeps its record pending and is replayed as before.
 
 While the call runs, the tick also lends the observe locks of the
 repositories still waiting for their turn (not the calling repository's,
-nor another checkout of it), so a wake-up for one of them reads and acts on
+nor another checkout of it, nor one whose launch group is in progress and
+suspended for its turn), so a wake-up for one of them reads and acts on
 it. It takes them back before the act lock, in the order every tick takes
 its locks; a repository another tick holds then, or one another tick wrote
 a launch record or reservation for meanwhile, is left to that tick for the
@@ -236,7 +243,12 @@ lock held while this one acts and exits, and this one waits while the
 earlier one runs. An earlier version takes no observe lock, so while it
 runs, a tick of this version may read the same repository; what this one
 then acts on is read again under the act lock (the launch records) or just
-before each launch (the target itself).
+before each launch (the target itself). While a tick of this version waits
+outside the act lock for an open or a launch call, a tick of an earlier
+version can take the act lock and act: it reads no reservations and takes
+no observe locks, so it may admit a launch on a slot this one reserved, or
+act on the repository this one launches for. A host's timer and wake-ups
+run one installed version, so this lasts only as long as an upgrade.
 
 **What the act phase reads again.** The observe phase reads this machine's
 launch records as they stood when the tick started. Under the act lock the
