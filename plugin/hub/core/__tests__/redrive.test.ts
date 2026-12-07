@@ -650,16 +650,30 @@ test("partial scans keep a delivery's original time and its redelivery cap", asy
   };
   const github = fakeGithub(pages);
   expect(await runRedrive(github, "run-1")).toEqual(ok(undefined));
-  // Each later scan reads the newest retry alone.
+  const original = entry(
+    1,
+    guid,
+    "Timed out",
+    harness.ports.clock.now() - 1000,
+  );
+  const retries: ReturnType<typeof entry>[] = [];
+  // Each retry is first seen by a scan that stops before the original.
   for (const id of [2, 3, 4]) {
     harness.ports.advance(10 * 60_000);
-    pages[FIRST_PAGE] = {
-      entries: [
-        entry(id, guid, "Timed out", harness.ports.clock.now() - 1000, true),
-      ],
-      next: older,
-    };
+    const retry = entry(
+      id,
+      guid,
+      "Timed out",
+      harness.ports.clock.now() - 1000,
+      true,
+    );
+    retries.unshift(retry);
+    pages[FIRST_PAGE] = { entries: [retry], next: older };
+    const sent = github.posts().length;
     await runRedrive(github, `run-${id}`);
+    expect(github.posts()).toHaveLength(sent);
+    pages[FIRST_PAGE] = { entries: [...retries, original], next: null };
+    await runRedrive(github, `run-${id}-whole`);
   }
   expect(github.posts()).toEqual(
     [1, 2, 3].map((id) => `/app/hook/deliveries/${id}/attempts`),
@@ -670,6 +684,29 @@ test("partial scans keep a delivery's original time and its redelivery cap", asy
       fields: { delivery: guid, redeliveries: 3 },
     }),
   );
+});
+
+test("redeliveries the hub did not ask for count toward the cap of one it did ask for", async () => {
+  harness = intakeHarness();
+  const guid = "11111111-2222-4333-8444-555555555555";
+  const older = "/app/hook/deliveries?per_page=100&cursor=older";
+  const at = harness.ports.clock.now() - 1000;
+  const original = entry(1, guid, "Timed out", at);
+  const pages: Parameters<typeof fakeGithub>[0] = {
+    [FIRST_PAGE]: { entries: [original], next: null },
+    [older]: { fails: "server-fault" },
+  };
+  const github = fakeGithub(pages);
+  await runRedrive(github, "run-1");
+  const retry = (id: number) => entry(id, guid, "Timed out", at + id, true);
+  // The hub asked once; a scan then reads only two of three retries.
+  harness.ports.advance(10 * 60_000);
+  pages[FIRST_PAGE] = { entries: [retry(4), retry(3)], next: older };
+  await runRedrive(github, "run-2");
+  pages[older] = { entries: [retry(2), original], next: null };
+  harness.ports.advance(10 * 60_000);
+  await runRedrive(github, "run-3");
+  expect(github.posts()).toEqual(["/app/hook/deliveries/1/attempts"]);
 });
 
 test.each([

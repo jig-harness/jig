@@ -476,9 +476,9 @@ the reconciliation sweep's interval. A slow log scan leaves half the run's
 time for the redelivery requests it already found, and the next run goes on
 from the older pages it did not reach. The hub determines the age from the
 original attempt or a time-based delivery ID, and remembers it, with the
-requests made, for each delivery it asks for. A retried delivery the hub
-has no record of asking for waits until a scan reads its original attempt,
-so that earlier redeliveries count toward the limit of three. Each run can send
+requests made, for each delivery it asks for. A retried delivery waits
+until a scan reads its original attempt, so that earlier redeliveries,
+whoever asked for them, count toward the limit of three. Each run can send
 up to 80 redelivery requests at one REST request each. On the regular schedule that is up to
 480 requests an hour, or 9.6% of a 5,000-request hourly budget. Delivery-log
 reads are charged separately through the same governed transport.
