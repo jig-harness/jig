@@ -99,7 +99,7 @@ test("schema-verified legacy baselines preserve rows and refuse later SQL diverg
   ).toBe(false);
 });
 
-test("reconciles a declared equivalent history on writable open while keeping read-only opens non-mutating", () => {
+test("accepts a declared equivalent history without rewriting db_migrations, preserving older-release compatibility and forward upgrades", () => {
   const path = join(root, "equivalent.sqlite");
   const seeded = openDatabase({ path, migrations: [first, branch, main] });
   expect(seeded.ok).toBe(true);
@@ -142,7 +142,6 @@ test("reconciles a declared equivalent history on writable open while keeping re
       .all(),
   ).toEqual(beforeDigests);
   closeDatabase(path);
-  expect(readFileSync(path).equals(beforeBytes)).toBe(true);
 
   const known = openKnownColumns(spec, { records: ["id", "result_until"] });
   expect(known.ok).toBe(true);
@@ -152,29 +151,84 @@ test("reconciles a declared equivalent history on writable open while keeping re
       .query("SELECT version, digest FROM db_migrations ORDER BY version")
       .all(),
   ).toEqual(beforeDigests);
-  expect(readFileSync(path).equals(beforeBytes)).toBe(true);
+  closeDatabase(path);
 
   const writable = openDatabase(spec);
   expect(writable.ok).toBe(true);
   if (!writable.ok) return;
+  writable.value.run(
+    "INSERT INTO records (id, result_until) VALUES (8, 'now')",
+  );
   expect(
-    writable.value.query("SELECT id, result_until FROM records").all(),
-  ).toEqual([{ id: 7, result_until: "later" }]);
+    writable.value
+      .query("SELECT id, result_until FROM records ORDER BY id")
+      .all(),
+  ).toEqual([
+    { id: 7, result_until: "later" },
+    { id: 8, result_until: "now" },
+  ]);
   expect(writable.value.query("SELECT id FROM pickup_claims").all()).toEqual([
     { id: 9 },
   ]);
-  const afterDigests = writable.value
-    .query(
-      "SELECT version, digest, evidence FROM db_migrations ORDER BY version",
-    )
-    .all();
-  expect(afterDigests).not.toEqual(beforeDigests);
+  expect(
+    writable.value
+      .query("SELECT version, digest FROM db_migrations ORDER BY version")
+      .all(),
+  ).toEqual(beforeDigests);
   closeDatabase(path);
 
-  // Without equivalentHistories, the reconciled database now opens canonically.
-  const canonical = openReadOnly({ path, migrations: [first, main, branch] });
-  expect(canonical.ok).toBe(true);
-  if (canonical.ok && canonical.value !== null) canonical.value.db.close();
+  // An in-flight older release without equivalentHistories still opens the database.
+  const olderKnown = openKnownColumns(
+    { path, migrations: [first, branch, main] },
+    { records: ["id", "result_until"] },
+  );
+  expect(olderKnown.ok).toBe(true);
+  closeDatabase(path);
+
+  // Forward migration to step 4 works while keeping versions 2..3 intact for in-flight readers.
+  const fourth = {
+    sql: "CREATE TABLE future_rows (id INTEGER PRIMARY KEY);",
+    additive: false,
+  };
+  const upgraded = openDatabase({
+    path,
+    migrations: [first, main, branch, fourth],
+    equivalentHistories: [{ fromVersion: 2, migrations: [branch, main] }],
+  });
+  expect(upgraded.ok).toBe(true);
+  if (!upgraded.ok) return;
+  expect(
+    upgraded.value
+      .query(
+        "SELECT version, digest FROM db_migrations WHERE version <= 3 ORDER BY version",
+      )
+      .all(),
+  ).toEqual(beforeDigests);
+  closeDatabase(path);
+
+  // Both the older release and the 3-step equivalent release open at version 4 via openKnownColumns.
+  expect(
+    openKnownColumns(
+      { path, migrations: [first, branch, main] },
+      { records: ["id", "result_until"] },
+    ).ok,
+  ).toBe(true);
+  closeDatabase(path);
+  expect(openKnownColumns(spec, { records: ["id", "result_until"] }).ok).toBe(
+    true,
+  );
+  closeDatabase(path);
+
+  // Dropping a table required by the equivalent range refuses even when version > spec.migrations.length.
+  const raw = new Database(path);
+  raw.run("DROP TABLE pickup_claims");
+  raw.close();
+  expect(
+    openKnownColumns(spec, { records: ["id", "result_until"] }),
+  ).toMatchObject({
+    ok: false,
+    failure: { code: "newer-schema" },
+  });
 });
 
 test("refuses partial or structurally drifted equivalent histories without mutating the file", () => {

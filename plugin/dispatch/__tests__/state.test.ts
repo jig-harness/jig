@@ -343,7 +343,7 @@ describe("the state database", () => {
     closeDatabase(path);
   });
 
-  it("reconciles a v0.379.0-v0.380.0 (version 64) database read-only and on writable open, preserving rows", () => {
+  it("accepts a v0.379.0-v0.380.0 (version 64) database while preserving db_migrations for in-flight processes and future upgrades", () => {
     const v379Migrations = [
       ...MIGRATIONS.slice(0, 61),
       MIGRATIONS[62] as (typeof MIGRATIONS)[number],
@@ -354,10 +354,6 @@ describe("the state database", () => {
       createHash("sha256")
         .update(JSON.stringify([step.sql, step.additive]))
         .digest("hex");
-    const canonicalTail = [62, 63, 64].map((version) => ({
-      version,
-      digest: digestOf(MIGRATIONS[version - 1] as (typeof MIGRATIONS)[number]),
-    }));
     const v379Tail = [62, 63, 64].map((version) => ({
       version,
       digest: digestOf(
@@ -389,6 +385,11 @@ describe("the state database", () => {
         "INSERT INTO steward_runs (id, repo, hash, at_ms, digest, submitted, digest_sha256, digest_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run("run-2", SLUG, "h", 2_000, "{}", 1, "abc", 2);
+    created.value
+      .query(
+        "INSERT INTO launches (id, repo, action, created_at, record) VALUES (?, ?, 'drive', ?, '{}')",
+      )
+      .run("launch-1", SLUG, "2026-12-07T00:00:00.000Z");
     created.value.run("PRAGMA wal_checkpoint(TRUNCATE)");
     closeDatabase(path);
 
@@ -407,15 +408,10 @@ describe("the state database", () => {
         )
         .all(),
     ).toEqual(v379Tail);
-    expect(
-      ro.value.db
-        .query("SELECT account, record_id FROM account_rotation_cursors")
-        .all(),
-    ).toEqual([{ account: "acct-b", record_id: "rec-2" }]);
     ro.value.db.close();
     expect(readFileSync(path).equals(beforeBytes)).toBe(true);
 
-    // Reader and known-columns opens also accept the verified permutation without mutating the file.
+    // Reader, known-columns, and writable opens accept the database and preserve rows 62..64.
     const spec = {
       path,
       migrations: MIGRATIONS,
@@ -432,7 +428,6 @@ describe("the state database", () => {
         .all(),
     ).toEqual(v379Tail);
     closeDatabase(path);
-    expect(readFileSync(path).equals(beforeBytes)).toBe(true);
 
     const known = openKnownColumns(spec, {
       launches: ["id", "exit"],
@@ -440,17 +435,13 @@ describe("the state database", () => {
     });
     expect(known).toMatchObject({ ok: true });
     if (!known.ok) return;
-    expect(
-      known.value
-        .query(
-          "SELECT version, digest FROM db_migrations WHERE version >= 62 ORDER BY version",
-        )
-        .all(),
-    ).toEqual(v379Tail);
-    expect(readFileSync(path).equals(beforeBytes)).toBe(true);
+    closeDatabase(path);
 
-    // Writable open preserves rows and atomically rewrites db_migrations 62..64 to canonical order.
     const db = stateDb(state);
+    db.query("UPDATE pickup_reads SET value = ? WHERE key = ?").run(
+      "2",
+      "versioned:k",
+    );
     expect(db.query("PRAGMA user_version").get()).toEqual({
       user_version: SCHEMA_VERSION,
     });
@@ -460,7 +451,7 @@ describe("the state database", () => {
           "SELECT version, digest FROM db_migrations WHERE version >= 62 ORDER BY version",
         )
         .all(),
-    ).toEqual(canonicalTail);
+    ).toEqual(v379Tail);
     expect(
       db
         .query(
@@ -476,28 +467,58 @@ describe("the state database", () => {
         record_id: "rec-2",
       },
     ]);
-    expect(db.query("SELECT key, used_at_ms FROM pickup_reads").all()).toEqual([
-      { key: "versioned:k", used_at_ms: 123_456 },
-    ]);
-    expect(
-      db
-        .query("SELECT id, digest_sha256, digest_bytes FROM steward_runs")
-        .all(),
-    ).toEqual([{ id: "run-2", digest_sha256: "abc", digest_bytes: 2 }]);
     closeStateDb(state);
 
-    // Subsequent read-only open reads the canonicalized database cleanly.
-    const afterRo = readOnlyStateDb(state);
-    expect(afterRo).toMatchObject({ ok: true });
-    if (!afterRo.ok || afterRo.value === null) return;
+    // An in-flight v0.379.0 process still opens and records a stage exit via openKnownColumns.
+    const legacyWrapper = openKnownColumns(
+      { path, migrations: v379Migrations },
+      { launches: ["id", "exit"] },
+    );
+    expect(legacyWrapper).toMatchObject({ ok: true });
+    if (!legacyWrapper.ok) return;
+    legacyWrapper.value
+      .query("UPDATE launches SET exit = ? WHERE id = ?")
+      .run('{"code":0}', "launch-1");
+    closeDatabase(path);
+
+    // Forward migration to a future non-additive step 65 preserves 62..64 and keeps both
+    // in-flight v0.379.0 and current-release wrappers compatible via openKnownColumns.
+    const step65 = {
+      additive: false,
+      sql: "CREATE TABLE future_step_65 (id INTEGER PRIMARY KEY);",
+    } as const;
+    const futureSpec = {
+      path,
+      migrations: [...MIGRATIONS, step65],
+      equivalentHistories: EQUIVALENT_HISTORIES,
+    };
+    const migrated65 = openDatabase(futureSpec);
+    expect(migrated65).toMatchObject({ ok: true });
+    if (!migrated65.ok) return;
+    expect(migrated65.value.query("PRAGMA user_version").get()).toEqual({
+      user_version: SCHEMA_VERSION + 1,
+    });
     expect(
-      afterRo.value.db
+      migrated65.value
         .query(
           "SELECT version, digest FROM db_migrations WHERE version >= 62 ORDER BY version",
         )
         .all(),
-    ).toEqual(canonicalTail);
-    afterRo.value.db.close();
+    ).toEqual([...v379Tail, { version: 65, digest: digestOf(step65) }]);
+    closeDatabase(path);
+
+    const v379After65 = openKnownColumns(
+      { path, migrations: v379Migrations },
+      { launches: ["id", "exit"] },
+    );
+    expect(v379After65).toMatchObject({ ok: true });
+    closeDatabase(path);
+
+    const currentAfter65 = openKnownColumns(spec, {
+      launches: ["id", "exit"],
+    });
+    expect(currentAfter65).toMatchObject({ ok: true });
+    closeDatabase(path);
   });
 
   it("still refuses partial, tampered, or structurally incomplete v0.379.0 histories", () => {

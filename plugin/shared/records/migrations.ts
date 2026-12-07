@@ -85,6 +85,58 @@ function schemaMatches(
   }
 }
 
+/** Every non-internal schema object (`type:name`) and every table's column set. */
+function schemaObjects(db: Database): {
+  entries: Set<string>;
+  columns: Map<string, Set<string>>;
+} {
+  const rows = db
+    .query(`SELECT type, name FROM sqlite_master
+    WHERE name NOT GLOB 'sqlite_*' AND name NOT IN ('db_meta', 'db_migrations')`)
+    .all() as Array<{ type: string; name: string }>;
+  const entries = new Set<string>();
+  const columns = new Map<string, Set<string>>();
+  for (const row of rows) {
+    entries.add(`${row.type}:${row.name}`);
+    if (row.type !== "table") continue;
+    const cols = db
+      .query("SELECT name FROM pragma_table_info(?)")
+      .all(row.name) as Array<{ name: string }>;
+    columns.set(row.name, new Set(cols.map((c) => c.name)));
+  }
+  return { entries, columns };
+}
+
+/** Whether every table, index and column added by canonical `fromVersion..end` exists in `db`. */
+function rangeSchemaPresent(
+  db: Database,
+  spec: DatabaseSpec,
+  fromVersion: number,
+  end: number,
+): boolean {
+  const expected = new Database(":memory:");
+  try {
+    for (const migration of spec.migrations.slice(0, fromVersion - 1))
+      expected.run(migration.sql);
+    const before = schemaObjects(expected);
+    for (const migration of spec.migrations.slice(fromVersion - 1, end))
+      expected.run(migration.sql);
+    const after = schemaObjects(expected);
+    const live = schemaObjects(db);
+    for (const entry of after.entries)
+      if (!before.entries.has(entry) && !live.entries.has(entry)) return false;
+    for (const [table, cols] of after.columns) {
+      const prior = before.columns.get(table);
+      const present = live.columns.get(table);
+      for (const col of cols)
+        if (!prior?.has(col) && !present?.has(col)) return false;
+    }
+    return true;
+  } finally {
+    expected.close();
+  }
+}
+
 /** Expected migration for 1-based `stepVersion` under `candidate`, or canonical outside its range. */
 function expectedMigrationFor(
   spec: DatabaseSpec,
@@ -108,11 +160,14 @@ function matchesEquivalentCandidate(
   if (
     candidate.migrations.length === 0 ||
     candidate.fromVersion < 1 ||
-    end > version
+    end > version ||
+    end > spec.migrations.length
   )
     return false;
   let differsFromCanonical = false;
   for (const step of recorded) {
+    if (step.version < 1 || step.version > version) return false;
+    if (step.version > spec.migrations.length) continue;
     const expected = expectedMigrationFor(spec, candidate, step.version);
     if (expected === undefined || digest(expected) !== step.digest)
       return false;
@@ -126,8 +181,8 @@ function matchesEquivalentCandidate(
 /**
  * The declared equivalent migration history whose exact digests match
  * `recorded` for a complete database at `version`, or `null` when none does.
- * Only a completed range (`end <= version <= spec.migrations.length`) with at
- * least one step differing from canonical order qualifies; partial or
+ * Only a completed range (`end <= version` and `end <= spec.migrations.length`)
+ * with at least one step differing from canonical order qualifies; partial or
  * incomplete histories never match.
  */
 function matchingEquivalentHistory(
@@ -135,12 +190,7 @@ function matchingEquivalentHistory(
   spec: DatabaseSpec,
   version: number,
 ): EquivalentMigrationHistory | null {
-  if (
-    recorded === null ||
-    incomplete(recorded, version) ||
-    version > spec.migrations.length
-  )
-    return null;
+  if (recorded === null || incomplete(recorded, version)) return null;
   return (
     (spec.equivalentHistories ?? []).find((candidate) =>
       matchesEquivalentCandidate(recorded, spec, version, candidate),
@@ -148,13 +198,17 @@ function matchingEquivalentHistory(
   );
 }
 
-/** Whether `db` carries a declared equivalent history awaiting canonicalization. */
-export function needsReconciliation(
+/** Whether `db` structurally satisfies `equivalent` at `version`. */
+function equivalentSchemaValid(
   db: Database,
   spec: DatabaseSpec,
   version: number,
+  equivalent: EquivalentMigrationHistory,
 ): boolean {
-  return matchingEquivalentHistory(steps(db), spec, version) !== null;
+  if (version <= spec.migrations.length)
+    return schemaMatches(db, spec, version);
+  const end = equivalent.fromVersion + equivalent.migrations.length - 1;
+  return rangeSchemaPresent(db, spec, equivalent.fromVersion, end);
 }
 
 /** Check every known recorded identity; missing history requires a structural comparison. */
@@ -174,7 +228,10 @@ export function verifyMigrations(
   });
   if (mismatch !== undefined) {
     const equivalent = matchingEquivalentHistory(recorded, spec, version);
-    if (equivalent !== null && schemaMatches(db, spec, version))
+    if (
+      equivalent !== null &&
+      equivalentSchemaValid(db, spec, version, equivalent)
+    )
       return ok(null);
     return failed(
       "migration-history",
@@ -193,25 +250,6 @@ export function verifyMigrations(
       `${spec.path}: legacy schema at version ${version} differs from this plugin's migrations; leave the database unchanged and ask its operator to reconcile the schemas`,
     );
   return ok(null);
-}
-
-/**
- * Rewrite a verified equivalent migration range's `db_migrations` digests to
- * canonical order. Called under the migration write lock after verification.
- */
-export function reconcileMigrations(
-  db: Database,
-  spec: DatabaseSpec,
-  version: number,
-): void {
-  const equivalent = matchingEquivalentHistory(steps(db), spec, version);
-  if (equivalent === null) return;
-  const end = equivalent.fromVersion + equivalent.migrations.length - 1;
-  for (let v = equivalent.fromVersion; v <= end; v++)
-    db.run("UPDATE db_migrations SET digest = ? WHERE version = ?", [
-      digest(spec.migrations[v - 1] as Migration),
-      v,
-    ]);
 }
 
 /** Called under the migration write lock, after verification and before running new SQL. */
