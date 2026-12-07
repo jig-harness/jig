@@ -74,7 +74,8 @@ request, GitHub issue or repository is marked to be read in the
 background, without the call's deadline, so the host's next read finds it
 confirmed; when that mark fails, the entry carries `marked: false`. The
 dispatcher names the cause on its receipt, and says that nothing scheduled a
-background read when the mark failed. A contended store returns a retryable `unavailable` response if
+background read when the mark failed; an earlier successful mark can still be
+pending. A contended store returns a retryable `unavailable` response if
 the request cannot complete. When a credential's upstream budget stops a refresh,
 that entry carries its `resetAt` in epoch milliseconds, and the answer
 includes the latest reset time across the requested targets.
