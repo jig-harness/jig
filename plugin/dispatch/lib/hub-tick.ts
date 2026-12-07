@@ -13,6 +13,7 @@ import {
   rotateHubCredentials,
 } from "../../hub/host/credentials.ts";
 import { hubScope } from "../../hub/host/enrollment.ts";
+import { refusedLines } from "../../hub/host/line-parts.ts";
 import {
   hostIncarnation,
   hostReportObservations,
@@ -787,7 +788,10 @@ export async function beginHubTick(
           }
           if (sent === null) return null;
           if (isMapping(sent.body) && validRevision(sent.body.acknowledgement))
-            return { acknowledgement: sent.body.acknowledgement };
+            return {
+              acknowledgement: sent.body.acknowledgement,
+              refused: refusedLines(sent.body.refused),
+            };
           reportFailure = {
             code: "invalid-acknowledgement",
             reason: "the hub's report answer carries no valid acknowledgement",

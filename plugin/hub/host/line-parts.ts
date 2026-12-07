@@ -144,3 +144,40 @@ export function observedReportStager(
     remember(manifest);
   };
 }
+
+/** A line generation the hub acknowledged and refused, as a host acts on it. */
+export interface RefusedLine {
+  readonly repository: string;
+  readonly generation: number;
+}
+
+/** The refused line generations a report answer names; none when it names none or names them malformed. */
+export function refusedLines(value: unknown): RefusedLine[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry: unknown) => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const { repository, generation } = entry as Record<string, unknown>;
+    return typeof repository === "string" &&
+      typeof generation === "number" &&
+      Number.isSafeInteger(generation) &&
+      generation > 0
+      ? [{ repository: repository.toLowerCase(), generation }]
+      : [];
+  });
+}
+
+/**
+ * Drop the parts and manifest of each generation the hub refused, so the
+ * next staging finds no manifest for the line and stages it again under a
+ * new generation.
+ */
+export function forgetRefusedLines(
+  outbox: Database,
+  refused: readonly RefusedLine[],
+): void {
+  const forget = outbox.query(
+    "DELETE FROM report_records WHERE repository = ? AND kind = ? AND generation = ?",
+  );
+  for (const { repository, generation } of refused)
+    forget.run(repository, LINE_PART_KIND, generation);
+}

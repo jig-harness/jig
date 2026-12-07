@@ -45,7 +45,12 @@ import {
   type ReportRecord,
 } from "../core/host-wire.ts";
 import { drivePollRecords } from "./drive-polls.ts";
-import { lineRecords, observedReportStager } from "./line-parts.ts";
+import {
+  forgetRefusedLines,
+  lineRecords,
+  observedReportStager,
+  type RefusedLine,
+} from "./line-parts.ts";
 import {
   boundOutbox,
   OUTBOX_BYTES,
@@ -781,8 +786,11 @@ type ReportFailure =
   | "oversized-report-record"
   | "report-unavailable";
 
-/** What sending one page came to: the hub's acknowledgement, a deferral to a later tick, or null for a failure the caller records. */
-export type PageAnswer = { acknowledgement: number } | "deferred" | null;
+/** What sending one page came to: the hub's acknowledgement and the line generations it refused, a deferral to a later tick, or null for a failure the caller records. */
+export type PageAnswer =
+  | { acknowledgement: number; refused?: readonly RefusedLine[] }
+  | "deferred"
+  | null;
 
 /** How one tick's sending moved the queue. */
 interface Drain {
@@ -824,6 +832,7 @@ async function drain(
     outbox
       .query("UPDATE report_state SET acknowledgement = ? WHERE id = 1")
       .run(moved.checkpoint);
+    forgetRefusedLines(outbox, answer.refused ?? []);
     moved.acknowledged.records += read.page.records.length;
     moved.acknowledged.bytes += read.bodyBytes;
   }

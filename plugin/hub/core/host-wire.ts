@@ -168,6 +168,24 @@ export const LATEST_LINE_KEY = "latest";
 // LINE_PART_LIMIT * LINE_PART_UNITS * 3 UTF-8 bytes.
 export const LINE_PART_UNITS = Math.floor((REPORT_BYTES - 4096) / 3);
 export const LINE_PART_LIMIT = 16;
+/**
+ * What the hub holds per line (one repository of one host incarnation) of
+ * parts whose generation is not the published one: at most one full
+ * generation's parts and bytes. A part past either bound is refused with its
+ * generation, and the host stages the line again.
+ */
+export const LINE_STAGED_PARTS = LINE_PART_LIMIT;
+export const LINE_STAGED_BYTES = LINE_PART_LIMIT * REPORT_BYTES;
+/** How long the hub keeps a staged part whose generation was never published. */
+export const LINE_STAGED_MS = 6 * 60 * 60_000;
+/** Why the hub refused a line's generation: its staging quota, or a manifest its parts do not complete. */
+export type LineRefusalReason = "line-quota" | "incomplete-line";
+/** A line generation the hub acknowledged without storing or publishing it. */
+export interface LineRefusal {
+  readonly repository: string;
+  readonly generation: number;
+  readonly reason: LineRefusalReason;
+}
 
 const REPORT_KINDS = new Set([
   "line",

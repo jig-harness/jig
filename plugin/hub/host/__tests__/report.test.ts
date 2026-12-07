@@ -352,16 +352,47 @@ test("reports a line whose needs exceed one page and switches the hub copy on it
         },
       ],
     });
+    // A manifest its parts do not complete is acknowledged and refused, so
+    // the host stages the line again instead of resending it forever.
     expect(incomplete).toEqual({
       ok: true,
-      value: { stale: true, reason: "incomplete-line" },
+      value: {
+        stale: false,
+        acknowledgement: acknowledgement + 2,
+        refused: [
+          {
+            repository: REPO,
+            generation: acknowledgement + 1,
+            reason: "incomplete-line",
+          },
+        ],
+      },
     });
+    acknowledgement += 2;
     expect(copy.partCount()).toBe(partCount);
     expect(await copy.read()).toMatchObject({
       ok: true,
       value: { runId: "large", needs },
     });
 
+    const refusedLine = (count = 1) => {
+      const generation = acknowledgement + 1;
+      acknowledgement += count + 1;
+      return {
+        ok: true as const,
+        value: {
+          stale: false as const,
+          acknowledgement,
+          refused: [
+            {
+              repository: REPO,
+              generation,
+              reason: "incomplete-line" as const,
+            },
+          ],
+        },
+      };
+    };
     const storeParts = (chunk: string, digestText = chunk, count = 1) => {
       const generation = acknowledgement + 1;
       const header = { repository: REPO, kind: LINE_PART_KIND, generation };
@@ -395,10 +426,9 @@ test("reports a line whose needs exceed one page and switches the hub copy on it
       needs: [],
     });
     const corrupt = await storeParts(valid, "changed");
-    expect(corrupt).toEqual({
-      ok: true,
-      value: { stale: true, reason: "incomplete-line" },
-    });
+    expect(corrupt).toEqual(refusedLine());
+    // A refused generation's parts are discarded with it.
+    expect(copy.partCount()).toBe(partCount);
 
     const [need] = needs;
     const stored = previous.value.repo as Record<string, unknown>;
@@ -413,10 +443,7 @@ test("reports a line whose needs exceed one page and switches the hub copy on it
         await storeParts(
           JSON.stringify({ ...previous.value, needs: [], ...broken }),
         ),
-      ).toEqual({
-        ok: true,
-        value: { stale: true, reason: "incomplete-line" },
-      });
+      ).toEqual(refusedLine());
     // The parts an older sender staged go with its oversized manifest.
     const staged = copy.partCount();
     expect(await storeParts(valid, valid, LINE_PART_LIMIT + 1)).toEqual({
