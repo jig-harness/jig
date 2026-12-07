@@ -16,12 +16,8 @@ import {
   type SemanticScale,
   type ThemeId,
 } from "./model.ts";
-import {
-  esc,
-  renderMacroSvg,
-  renderMesoSvg,
-  renderMicroSvg,
-} from "./render-views.ts";
+import { esc, renderMesoSvg, renderMicroSvg } from "./render-views.ts";
+import { renderMacroSvg } from "./render-macro.ts";
 import { getScenario, resolveScenarioStep, SCENARIOS } from "./scenarios.ts";
 
 export interface RenderOptions {
@@ -183,7 +179,7 @@ export function renderFactoryAtoms(options: RenderOptions): string {
     <div class="fav-adr-list" aria-label="Architecture decisions">${adrBadges}</div>
   </header>
   ${controls}
-  <div class="fav-stage">
+  <div class="fav-stage" role="region" aria-label="Factory diagram; scroll horizontally on narrow screens" tabindex="0">
     ${scenes}
   </div>
   ${renderLegend(idPrefix)}

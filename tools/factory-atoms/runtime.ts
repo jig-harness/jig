@@ -88,14 +88,18 @@ export function buildRuntimeScript(): string {
 
   function swapFromCatalog(root, scenarioId, scale, theme, planned) {
     if (!catalog) return;
-    var key = scenarioId + '|' + scale + '|' + (planned ? '1' : '0');
+    var requestedKey = scenarioId + '|' + scale + '|' + (planned ? '1' : '0');
+    var key = catalog[requestedKey] ? requestedKey : scenarioId + '|' + scale + '|0';
     var html = catalog[key];
     if (!html) return;
+    var currentStep = root.getAttribute('data-step') || '1';
+    var sameScenario = root.getAttribute('data-scenario') === scenarioId;
     var holder = d.createElement('div');
     holder.innerHTML = html;
     var fresh = holder.querySelector('.fav-root');
     if (!fresh) return;
     fresh.setAttribute('data-theme', theme);
+    if (sameScenario) fresh.setAttribute('data-step', currentStep);
     var toggle = fresh.querySelector('[data-fav-theme-toggle]');
     if (toggle) {
       toggle.textContent = 'Theme: ' + (theme === 'luminous-studio' ? 'Luminous Studio' : 'Jig Paper');
@@ -117,6 +121,8 @@ export function buildRuntimeScript(): string {
         for (var i = 0; i < mutations.length; i++) {
           if (mutations[i].attributeName === 'data-step') {
             applyStep(root, parseInt(root.getAttribute('data-step') || '1', 10));
+          } else if (mutations[i].attributeName === 'data-rest-frame') {
+            syncAnimations(root);
           }
         }
       });

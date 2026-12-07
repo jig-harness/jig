@@ -89,7 +89,7 @@ export function buildStyles(): string {
   --fav-focus: light-dark(#0267c7, #7dbaff);
 }
 
-.fav-header {
+.fav-root .fav-header {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
@@ -98,7 +98,7 @@ export function buildStyles(): string {
   margin-bottom: 14px;
 }
 
-.fav-title {
+.fav-root .fav-title {
   margin: 0;
   font-family: var(--fav-font-display);
   font-size: 24px;
@@ -108,20 +108,20 @@ export function buildStyles(): string {
   color: var(--fav-ink);
 }
 
-.fav-summary {
+.fav-root .fav-summary {
   margin: 6px 0 0;
   font-size: 15px;
   color: var(--fav-ink-secondary);
   max-width: 78ch;
 }
 
-.fav-adr-list {
+.fav-root .fav-adr-list {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
 
-.fav-adr-tag {
+.fav-root .fav-adr-tag {
   display: inline-flex;
   align-items: center;
   padding: 4px 10px;
@@ -133,7 +133,7 @@ export function buildStyles(): string {
   font-weight: 600;
 }
 
-.fav-controls {
+.fav-root .fav-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -145,22 +145,22 @@ export function buildStyles(): string {
   border-radius: var(--fav-r-card);
 }
 
-.fav-control-group {
+.fav-root .fav-control-group {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
 
-.fav-control-label {
+.fav-root .fav-control-label {
   font-size: 14px;
   font-weight: 600;
   color: var(--fav-ink-secondary);
   margin-right: 2px;
 }
 
-.fav-btn,
-.fav-select {
+.fav-root .fav-btn,
+.fav-root .fav-select {
   font-family: var(--fav-font-body);
   font-size: 14px;
   font-weight: 600;
@@ -175,34 +175,35 @@ export function buildStyles(): string {
   transition: transform 120ms var(--fav-ease-out), opacity 140ms var(--fav-ease-out);
 }
 
-.fav-btn:hover {
+.fav-root .fav-btn:hover {
   transform: translateY(-1px);
 }
 
-.fav-btn:active {
+.fav-root .fav-btn:active {
   transform: scale(0.97);
 }
 
-.fav-btn:focus-visible,
-.fav-select:focus-visible,
-.fav-check input:focus-visible {
+.fav-root .fav-btn:focus-visible,
+.fav-root .fav-select:focus-visible,
+.fav-root .fav-check input:focus-visible,
+.fav-root .fav-stage:focus-visible {
   outline: 2px solid var(--fav-focus);
   outline-offset: 2px;
 }
 
-.fav-btn[aria-pressed="true"] {
+.fav-root .fav-btn[aria-pressed="true"] {
   background: var(--fav-sapphire);
   color: var(--fav-on-sapphire);
   border-color: var(--fav-sapphire);
 }
 
-.fav-btn:disabled {
+.fav-root .fav-btn:disabled {
   opacity: 0.45;
   cursor: default;
   transform: none;
 }
 
-.fav-check {
+.fav-root .fav-check {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -212,23 +213,24 @@ export function buildStyles(): string {
   padding: 4px 8px;
 }
 
-.fav-step-status {
+.fav-root .fav-step-status {
   font-size: 14px;
   font-weight: 600;
   color: var(--fav-ink);
   padding: 0 4px;
 }
 
-.fav-stage {
+.fav-root .fav-stage {
   position: relative;
   background: var(--fav-surface);
   border: 1px solid var(--fav-hairline);
   border-radius: var(--fav-r-card);
   padding: 12px;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
-.fav-stage-caption {
+.fav-root .fav-stage-caption {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -238,39 +240,40 @@ export function buildStyles(): string {
   color: var(--fav-ink);
 }
 
-.fav-stage-caption strong {
+.fav-root .fav-stage-caption strong {
   font-weight: 600;
 }
 
-.fav-stage-caption span {
+.fav-root .fav-stage-caption span {
   color: var(--fav-ink-secondary);
 }
 
-.fav-svg {
+.fav-root .fav-svg {
   display: block;
   width: 100%;
+  min-width: 1008px;
   height: auto;
   border-radius: 12px;
   background: var(--fav-bg);
 }
 
-.fav-scene {
+.fav-root .fav-scene {
   transition: opacity 240ms var(--fav-ease-out), transform 260ms var(--fav-ease-out);
 }
 
-.fav-scene[data-state="future"] {
+.fav-root .fav-scene[data-state="future"] {
   opacity: 0;
   pointer-events: none;
   visibility: hidden;
   display: none;
 }
 
-.fav-scene[data-state="past"] {
+.fav-root .fav-scene[data-state="past"] {
   opacity: 0.5;
   display: none;
 }
 
-.fav-scene[data-state="active"] {
+.fav-root .fav-scene[data-state="active"] {
   opacity: 1;
   display: block;
 }
@@ -279,19 +282,19 @@ export function buildStyles(): string {
   will-change: transform, opacity;
 }
 
-.fav-ambient-pulse {
+.fav-root .fav-ambient-pulse {
   transform-box: fill-box;
   transform-origin: center;
 }
 
-.fav-inspector {
+.fav-root .fav-inspector {
   margin-top: 14px;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 10px;
 }
 
-.fav-atom-card {
+.fav-root .fav-atom-card {
   background: var(--fav-surface-elevated);
   border: 1px solid var(--fav-hairline);
   border-radius: 12px;
@@ -299,32 +302,32 @@ export function buildStyles(): string {
   box-shadow: inset 4px 0 0 0 var(--fav-sapphire);
 }
 
-.fav-atom-card[data-owner="human"] {
+.fav-root .fav-atom-card[data-owner="human"] {
   box-shadow: inset 4px 0 0 0 var(--fav-vermilion);
 }
 
-.fav-atom-card[data-owner="followup"] {
+.fav-root .fav-atom-card[data-owner="followup"] {
   box-shadow: inset 4px 0 0 0 var(--fav-emerald);
 }
 
-.fav-atom-card[data-owner="model"] {
+.fav-root .fav-atom-card[data-owner="model"] {
   background: var(--fav-sapphire-tint);
 }
 
-.fav-atom-card-title {
+.fav-root .fav-atom-card-title {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
   color: var(--fav-ink);
 }
 
-.fav-atom-card-meta {
+.fav-root .fav-atom-card-meta {
   margin: 4px 0 0;
   font-size: 14px;
   color: var(--fav-ink-secondary);
 }
 
-.fav-legend {
+.fav-root .fav-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 12px 18px;
@@ -335,7 +338,7 @@ export function buildStyles(): string {
   color: var(--fav-ink-secondary);
 }
 
-.fav-legend-item {
+.fav-root .fav-legend-item {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -348,6 +351,10 @@ export function buildStyles(): string {
 .fav-root[data-rest-frame="true"] .fav-ambient-only,
 .fav-root:not(.fav-js-ready) .fav-ambient-only {
   opacity: 0;
+}
+
+.fav-root:not(.fav-js-ready) .fav-interactive-only {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

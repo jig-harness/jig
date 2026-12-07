@@ -1,5 +1,5 @@
 /**
- * Registry of all eight canonical deterministic Jig scenarios (S1–S8).
+ * Registry of canonical deterministic Jig scenarios (S1–S8).
  */
 import type { ScenarioId, ScenarioSpec, ScenarioStep } from "./model.ts";
 import { SCENARIO_S1, SCENARIO_S2 } from "./scenarios-s1-s2.ts";

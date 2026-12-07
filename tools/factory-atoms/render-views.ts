@@ -9,7 +9,6 @@ import { glyphUse } from "./glyphs.ts";
 import {
   BOARD_COLUMNS,
   type CiStatus,
-  type HostLane,
   type OwnerKind,
   type PrDetail,
   type ScenarioSpec,
@@ -25,11 +24,11 @@ export function esc(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function clip(value: string, max: number): string {
+export function clip(value: string, max: number): string {
   return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
 }
 
-function txt(
+export function txt(
   x: number,
   y: number,
   text: string,
@@ -113,7 +112,8 @@ function renderMicroFallback(step: ScenarioStep, idPrefix: string): string {
     <circle class="fav-ambient-pulse fav-ambient-only" cx="1028" cy="62" r="8" fill="var(--fav-sapphire)" />
     ${rows}
     <rect x="20" y="438" width="1040" height="82" rx="16" fill="var(--fav-surface)" stroke="var(--fav-hairline)" stroke-width="1.5" />
-    ${txt(44, 486, "Pre-PR isolation -> bounded drive-pr -> fact-verified readiness -> Human Merge", { size: 16, weight: 600 })}
+    ${txt(44, 474, "Ready routes: converged drive OR direct facts", { size: 16, weight: 600 })}
+    ${txt(44, 500, "Both -> fact-verified jig:ready -> Human Merge", { size: 16, weight: 600 })}
     <line x1="948" y1="448" x2="948" y2="510" stroke="var(--fav-vermilion)" stroke-width="4" stroke-linecap="round" />
     <g data-merge-gate="true">${glyphUse("sym-human-hex", 968, 452, 50, 54, "var(--fav-vermilion)", idPrefix)}</g>
   </svg>`;
@@ -177,7 +177,7 @@ export function renderMicroSvg(
   const readyCol =
     pr.stage === "ready" ? "var(--fav-emerald)" : "var(--fav-sapphire)";
   const convergedCol =
-    pr.stage === "converged" || pr.stage === "ready"
+    pr.stage === "converged" || pr.labels.includes("jig:converged")
       ? "var(--fav-emerald)"
       : "var(--fav-ink-secondary)";
 
@@ -206,11 +206,8 @@ export function renderMicroSvg(
     ${parkedBox}
 
     <rect x="20" y="438" width="1040" height="82" rx="16" fill="var(--fav-surface)" stroke="var(--fav-hairline-strong)" stroke-width="1.5" />
-    ${txt(44, 474, "Readiness chain (ADR-0029 & ADR-0003)", { size: 15, weight: 600, fill: "var(--fav-ink-secondary)" })}
-    ${txt(44, 500, "drive-pr  ->", { size: 16, weight: 600, fill: "var(--fav-sapphire)" })}
-    ${txt(162, 500, "jig:converged  ->", { size: 16, weight: 600, fill: convergedCol })}
-    ${txt(324, 500, "fact-verified jig:ready  ->", { size: 16, weight: 600, fill: readyCol })}
-    ${txt(560, 500, "Stops at Human Merge", { size: 16, weight: 600, fill: "var(--fav-vermilion)" })}
+    ${txt(44, 474, "Ready routes: converged drive OR direct facts", { size: 15, weight: 600, fill: convergedCol })}
+    ${txt(44, 500, "Both -> fact-verified jig:ready -> Human Merge", { size: 16, weight: 600, fill: readyCol })}
     <line x1="948" y1="448" x2="948" y2="510" stroke="var(--fav-vermilion)" stroke-width="4" stroke-linecap="round" />
     <g data-merge-gate="true">${glyphUse("sym-human-hex", 968, 452, 50, 54, "var(--fav-vermilion)", idPrefix)}</g>
   </svg>`;
@@ -294,102 +291,5 @@ export function renderMesoSvg(
       ${txt(76, 524, "Never opens a PR directly — new issues re-enter Coming via do-item.", { size: 15, weight: 600, fill: "var(--fav-emerald)" })}
     </g>
     ${microInset}
-  </svg>`;
-}
-
-function renderHostCard(x: number, h: HostLane, idPrefix: string): string {
-  const wts =
-    h.activeWorktrees.length > 0 ? h.activeWorktrees.join(", ") : "idle";
-  const c = h.columnCounts;
-  const summary = `C:${c.coming}  P:${c["picking-up"]}  D:${c.driven}  N:${c["needs-you"]}  R:${c["ready-to-merge"]}  M:${c.merged}`;
-  return `<g data-host="${esc(h.id)}">
-    <rect x="${x}" y="126" width="300" height="296" rx="16" fill="var(--fav-surface)" stroke="var(--fav-sapphire)" stroke-width="1.8" />
-    ${glyphUse("sym-server-rack", x + 18, 146, 30, 30, "var(--fav-sapphire)", idPrefix)}
-    ${txt(x + 56, 168, `${h.name} · ${h.repo}`, { size: 18, weight: 600, display: true })}
-    ${txt(x + 18, 198, clip(h.status, 28), { size: 15, weight: 600, fill: "var(--fav-sapphire)" })}
-    <rect x="${x + 18}" y="218" width="264" height="80" rx="12" fill="var(--fav-surface-elevated)" stroke="var(--fav-hairline)" stroke-width="1.3" />
-    ${glyphUse("sym-repo-item", x + 32, 234, 24, 24, "var(--fav-sapphire)", idPrefix)}
-    ${txt(x + 64, 252, "Local worktrees", { size: 16, weight: 600 })}
-    ${txt(x + 32, 282, clip(wts, 26), { size: 15, fill: "var(--fav-ink-secondary)" })}
-    <rect x="${x + 18}" y="314" width="264" height="86" rx="12" fill="var(--fav-surface-elevated)" stroke="var(--fav-hairline)" stroke-width="1.3" />
-    ${txt(x + 32, 342, "Local 6-column counts", { size: 15, weight: 600 })}
-    ${txt(x + 32, 372, summary, { size: 15, weight: 600, fill: "var(--fav-sapphire)" })}
-    ${txt(x + 32, 394, "Autonomous local tick", { size: 15, fill: "var(--fav-ink-secondary)" })}
-  </g>`;
-}
-
-function fallbackHost(
-  id: string,
-  name: string,
-  status: string,
-  activeWorktrees: readonly string[],
-  coming: number,
-  driven: number,
-): HostLane {
-  return {
-    id,
-    name,
-    repo: "repo-alpha",
-    activeWorktrees,
-    columnCounts: {
-      coming,
-      "picking-up": 0,
-      driven,
-      "needs-you": 0,
-      "ready-to-merge": 0,
-      merged: 0,
-    },
-    status,
-    reportsToHub: true,
-  };
-}
-
-export function renderMacroSvg(
-  scenario: ScenarioSpec,
-  step: ScenarioStep,
-  idPrefix: string,
-  showPlannedHub: boolean,
-): string {
-  const hostA =
-    step.hosts[0] ??
-    fallbackHost("host-a", "Host A", "Autonomous tick", ["wt-101"], 1, 1);
-  const hostB =
-    step.hosts[1] ??
-    fallbackHost("host-b", "Host B", "Peer host standby", [], 0, 0);
-
-  const plannedOverlay = showPlannedHub
-    ? `<g data-planned-hub="true">
-        <rect x="392" y="346" width="296" height="68" rx="12" fill="var(--fav-amber-tint)" stroke="var(--fav-amber)" stroke-width="1.6" stroke-dasharray="5 3" />
-        ${txt(540, 374, "Planned · non-authoritative", { size: 15, weight: 600, fill: "var(--fav-amber)", anchor: "middle" })}
-        ${txt(540, 398, "Advisory leases & offers", { size: 15, fill: "var(--fav-ink)", anchor: "middle" })}
-      </g>`
-    : "";
-
-  return `<svg class="fav-svg" viewBox="0 0 1080 540" role="img" aria-label="${esc(`${scenario.id} macro fleet and non-authoritative Hub`)}">
-    <rect x="356" y="16" width="368" height="68" rx="14" fill="var(--fav-surface)" stroke="var(--fav-hairline-strong)" stroke-width="1.5" />
-    ${txt(540, 44, "Forge Webhooks (PR, CI & review events)", { size: 16, weight: 600, anchor: "middle", display: true })}
-    ${txt(540, 68, "Webhooks -> Hub (event stream)", { size: 15, fill: "var(--fav-sapphire)", anchor: "middle" })}
-    <path d="M 540 84 V 142 M 532 132 L 540 142 L 548 132" fill="none" stroke="var(--fav-sapphire)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
-
-    ${renderHostCard(20, hostA, idPrefix)}
-    ${renderHostCard(760, hostB, idPrefix)}
-
-    <path d="M 320 250 H 392 M 382 242 L 392 250 L 382 258" fill="none" stroke="var(--fav-sapphire)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
-    <path d="M 760 250 H 688 M 698 242 L 688 250 L 698 258" fill="none" stroke="var(--fav-sapphire)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
-    ${txt(356, 232, "report", { size: 15, weight: 600, fill: "var(--fav-sapphire)", anchor: "middle" })}
-    ${txt(724, 232, "report", { size: 15, weight: 600, fill: "var(--fav-sapphire)", anchor: "middle" })}
-
-    <rect x="392" y="148" width="296" height="184" rx="16" fill="var(--fav-sapphire-tint)" stroke="var(--fav-sapphire)" stroke-width="2" />
-    ${glyphUse("sym-hub", 518, 164, 44, 44, "var(--fav-sapphire)", idPrefix)}
-    <circle class="fav-ambient-pulse fav-ambient-only" cx="668" cy="174" r="8" fill="var(--fav-sapphire)" />
-    ${txt(540, 236, "Jig Hub (ADR-0016)", { size: 19, weight: 600, anchor: "middle", display: true })}
-    ${txt(540, 264, "Hosts -> Hub: report / read / changes", { size: 15, weight: 600, fill: "var(--fav-sapphire)", anchor: "middle" })}
-    ${txt(540, 290, "Aggregates read-only fleet view", { size: 15, anchor: "middle" })}
-    ${txt(540, 316, "Never commands hosts", { size: 16, weight: 600, fill: "var(--fav-vermilion)", anchor: "middle" })}
-    ${plannedOverlay}
-
-    <rect x="20" y="446" width="1040" height="74" rx="14" fill="var(--fav-emerald-tint)" stroke="var(--fav-emerald)" stroke-width="1.8" stroke-dasharray="6 4" />
-    ${txt(540, 478, "Graceful local fallback: if Hub is down, Host A and Host B keep dispatching independently.", { size: 16, weight: 600, fill: "var(--fav-emerald)", anchor: "middle" })}
-    ${txt(540, 504, "All active edges point inward to Hub; zero authoritative hub-to-host commands exist.", { size: 15, fill: "var(--fav-ink)", anchor: "middle" })}
   </svg>`;
 }

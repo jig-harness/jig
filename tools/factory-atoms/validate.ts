@@ -78,12 +78,16 @@ function checkPrReadiness(pr: PrDetail, add: Reporter): void {
     );
   }
   if (pr.stage !== "ready") return;
-  const checksPass = pr.checks.every((c) => c.status === "pass");
+  const checksPass =
+    pr.checks.length > 0 &&
+    pr.ciStatus === "pass" &&
+    pr.checks.every((c) => c.status === "pass");
   const threadsSettled = pr.threads.every((t) => t.outcome !== "open");
+  const conflictFactsSettled = !pr.hasConflict && pr.conflictResolved;
   if (
     !pr.labels.includes("jig:ready") ||
     !checksPass ||
-    pr.hasConflict ||
+    !conflictFactsSettled ||
     !threadsSettled
   ) {
     add(
@@ -101,9 +105,16 @@ function checkDeferredThreads(
   add: Reporter,
 ): void {
   for (const thread of pr.threads) {
-    if (thread.outcome !== "deferred" || thread.filedIssueId === undefined)
+    if (thread.outcome !== "deferred") continue;
+    const fid = thread.filedIssueId?.trim();
+    if (!fid) {
+      add(
+        "ADR-0025",
+        "deferred-outside-epic",
+        `Deferred ${thread.id} must name its filed follow-up issue.`,
+      );
       continue;
-    const fid = thread.filedIssueId;
+    }
     const inEpic = links.some(
       (l) =>
         l.relation === "parent" &&
@@ -138,7 +149,14 @@ function checkLink(
   if (link.relation !== "blocks") return;
   const blocker = byId.get(link.from);
   const blocked = byId.get(link.to);
-  if (!blocker || !blocked?.column) return;
+  if (!blocker || !blocked?.column) {
+    add(
+      "ADR-0024",
+      "unresolved-blocks-endpoint",
+      `Blocks edge ${link.from}->${link.to} needs both endpoints and admission state.`,
+    );
+    return;
+  }
   const done = blocker.column === "merged" || blocker.status === "closed";
   if (!done && ADMITTED.has(blocked.column)) {
     add(

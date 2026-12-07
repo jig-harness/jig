@@ -1,5 +1,5 @@
 /**
- * Shared builders for the eight canonical deterministic Jig scenarios (S1–S8).
+ * Shared builders for the canonical deterministic Jig scenarios (S1–S8).
  */
 import type {
   AdrCode,
