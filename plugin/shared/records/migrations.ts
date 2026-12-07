@@ -2,7 +2,11 @@
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { failed, ok, type Outcome } from "../outcome.ts";
-import type { DatabaseSpec, Migration } from "./db.ts";
+import type {
+  DatabaseSpec,
+  EquivalentMigrationHistory,
+  Migration,
+} from "./db.ts";
 
 const TABLE = `CREATE TABLE IF NOT EXISTS db_migrations (
   version INTEGER PRIMARY KEY,
@@ -65,6 +69,94 @@ function schema(db: Database): string {
   );
 }
 
+/** Whether `db`'s current structure matches a fresh replay of `spec.migrations[0..version)`. */
+function schemaMatches(
+  db: Database,
+  spec: DatabaseSpec,
+  version: number,
+): boolean {
+  const expected = new Database(":memory:");
+  try {
+    for (const migration of spec.migrations.slice(0, version))
+      expected.run(migration.sql);
+    return schema(db) === schema(expected);
+  } finally {
+    expected.close();
+  }
+}
+
+/** Expected migration for 1-based `stepVersion` under `candidate`, or canonical outside its range. */
+function expectedMigrationFor(
+  spec: DatabaseSpec,
+  candidate: EquivalentMigrationHistory,
+  stepVersion: number,
+): Migration | undefined {
+  const offset = stepVersion - candidate.fromVersion;
+  return offset >= 0 && offset < candidate.migrations.length
+    ? candidate.migrations[offset]
+    : spec.migrations[stepVersion - 1];
+}
+
+/** Whether `recorded` matches `candidate` for its range and canonical steps elsewhere, differing at least once. */
+function matchesEquivalentCandidate(
+  recorded: readonly Step[],
+  spec: DatabaseSpec,
+  version: number,
+  candidate: EquivalentMigrationHistory,
+): boolean {
+  const end = candidate.fromVersion + candidate.migrations.length - 1;
+  if (
+    candidate.migrations.length === 0 ||
+    candidate.fromVersion < 1 ||
+    end > version
+  )
+    return false;
+  let differsFromCanonical = false;
+  for (const step of recorded) {
+    const expected = expectedMigrationFor(spec, candidate, step.version);
+    if (expected === undefined || digest(expected) !== step.digest)
+      return false;
+    const canonical = spec.migrations[step.version - 1];
+    if (canonical !== undefined && digest(canonical) !== step.digest)
+      differsFromCanonical = true;
+  }
+  return differsFromCanonical;
+}
+
+/**
+ * The declared equivalent migration history whose exact digests match
+ * `recorded` for a complete database at `version`, or `null` when none does.
+ * Only a completed range (`end <= version <= spec.migrations.length`) with at
+ * least one step differing from canonical order qualifies; partial or
+ * incomplete histories never match.
+ */
+function matchingEquivalentHistory(
+  recorded: readonly Step[] | null,
+  spec: DatabaseSpec,
+  version: number,
+): EquivalentMigrationHistory | null {
+  if (
+    recorded === null ||
+    incomplete(recorded, version) ||
+    version > spec.migrations.length
+  )
+    return null;
+  return (
+    (spec.equivalentHistories ?? []).find((candidate) =>
+      matchesEquivalentCandidate(recorded, spec, version, candidate),
+    ) ?? null
+  );
+}
+
+/** Whether `db` carries a declared equivalent history awaiting canonicalization. */
+export function needsReconciliation(
+  db: Database,
+  spec: DatabaseSpec,
+  version: number,
+): boolean {
+  return matchingEquivalentHistory(steps(db), spec, version) !== null;
+}
+
 /** Check every known recorded identity; missing history requires a structural comparison. */
 export function verifyMigrations(
   db: Database,
@@ -72,17 +164,22 @@ export function verifyMigrations(
   version: number,
 ): Outcome<null, "migration-history"> {
   const recorded = steps(db);
-  for (const step of recorded ?? []) {
+  const mismatch = (recorded ?? []).find((step) => {
     const expected = spec.migrations[step.version - 1];
-    if (
+    return (
       step.version < 1 ||
       step.version > version ||
-      (expected && digest(expected) !== step.digest)
-    )
-      return failed(
-        "migration-history",
-        `${spec.path}: migration ${step.version} differs from this plugin's migration history; leave the database unchanged and ask its operator to reconcile the histories`,
-      );
+      (expected !== undefined && digest(expected) !== step.digest)
+    );
+  });
+  if (mismatch !== undefined) {
+    const equivalent = matchingEquivalentHistory(recorded, spec, version);
+    if (equivalent !== null && schemaMatches(db, spec, version))
+      return ok(null);
+    return failed(
+      "migration-history",
+      `${spec.path}: migration ${mismatch.version} differs from this plugin's migration history; leave the database unchanged and ask its operator to reconcile the histories`,
+    );
   }
   if (!incomplete(recorded, version)) return ok(null);
   if (version > spec.migrations.length)
@@ -90,19 +187,31 @@ export function verifyMigrations(
       "migration-history",
       `${spec.path}: migration history is incomplete at version ${version}; open it with the newer plugin that knows its full schema before using this copy`,
     );
-  const expected = new Database(":memory:");
-  try {
-    for (const migration of spec.migrations.slice(0, version))
-      expected.run(migration.sql);
-    if (schema(db) !== schema(expected))
-      return failed(
-        "migration-history",
-        `${spec.path}: legacy schema at version ${version} differs from this plugin's migrations; leave the database unchanged and ask its operator to reconcile the schemas`,
-      );
-    return ok(null);
-  } finally {
-    expected.close();
-  }
+  if (!schemaMatches(db, spec, version))
+    return failed(
+      "migration-history",
+      `${spec.path}: legacy schema at version ${version} differs from this plugin's migrations; leave the database unchanged and ask its operator to reconcile the schemas`,
+    );
+  return ok(null);
+}
+
+/**
+ * Rewrite a verified equivalent migration range's `db_migrations` digests to
+ * canonical order. Called under the migration write lock after verification.
+ */
+export function reconcileMigrations(
+  db: Database,
+  spec: DatabaseSpec,
+  version: number,
+): void {
+  const equivalent = matchingEquivalentHistory(steps(db), spec, version);
+  if (equivalent === null) return;
+  const end = equivalent.fromVersion + equivalent.migrations.length - 1;
+  for (let v = equivalent.fromVersion; v <= end; v++)
+    db.run("UPDATE db_migrations SET digest = ? WHERE version = ?", [
+      digest(spec.migrations[v - 1] as Migration),
+      v,
+    ]);
 }
 
 /** Called under the migration write lock, after verification and before running new SQL. */

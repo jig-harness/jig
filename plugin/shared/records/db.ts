@@ -74,6 +74,8 @@ import { failed, ok, type Outcome } from "../outcome.ts";
 import {
   baselineMigrations,
   needsHistory,
+  needsReconciliation,
+  reconcileMigrations,
   recordMigration,
   verifyMigrations,
 } from "./migrations.ts";
@@ -110,10 +112,25 @@ export interface Migration {
   readonly additive: boolean;
 }
 
+/**
+ * An already-released ordering of a contiguous migration range whose completed
+ * schema equals the canonical migration history, so databases recorded under it
+ * can be verified structurally and reconciled to canonical order on writable
+ * open while read-only opens accept them without mutating the file.
+ */
+export interface EquivalentMigrationHistory {
+  /** 1-based version of the first migration in the range. */
+  readonly fromVersion: number;
+  /** The migrations in the exact order that release recorded them. */
+  readonly migrations: readonly Migration[];
+}
+
 /** A component's database: where it lives and its schema. */
 export interface DatabaseSpec {
   readonly path: string;
   readonly migrations: readonly Migration[];
+  /** Released migration-order variants whose completed range matches the canonical schema. */
+  readonly equivalentHistories?: readonly EquivalentMigrationHistory[];
   /** Maximum time SQLite may wait for a lock while opening or migrating this database. */
   readonly busyMs?: number;
 }
@@ -217,6 +234,7 @@ function migrate(db: Database, spec: DatabaseSpec): Outcome<null, OpenCode> {
       if (refused !== null) return refused;
       const known = spec.migrations.length;
       const version = userVersion(db);
+      reconcileMigrations(db, spec, version);
       baselineMigrations(db, spec, version);
       for (let v = version; v < known; v++) {
         const migration = spec.migrations[v] as Migration;
@@ -227,20 +245,19 @@ function migrate(db: Database, spec: DatabaseSpec): Outcome<null, OpenCode> {
       if (now !== version) db.run(`PRAGMA user_version = ${now}`);
       db.run(META);
       const meta = metaRow(db);
+      const expectedMinReader = minimumReader(spec.migrations, now);
       if (meta === null)
         db.run(
           "INSERT INTO db_meta (id, instance, version, min_reader, created_at) VALUES (1, ?, ?, ?, ?)",
-          [
-            randomUUID(),
-            now,
-            minimumReader(spec.migrations, now),
-            currentIso(),
-          ],
+          [randomUUID(), now, expectedMinReader, currentIso()],
         );
-      else if (meta.version !== now && now <= known)
+      else if (
+        (meta.version !== now || meta.min_reader !== expectedMinReader) &&
+        now <= known
+      )
         db.run("UPDATE db_meta SET version = ?, min_reader = ? WHERE id = 1", [
           now,
-          minimumReader(spec.migrations, now),
+          expectedMinReader,
         ]);
       return ok(null);
     })
@@ -263,13 +280,26 @@ function inspectDatabase(
   spec: DatabaseSpec,
 ): {
   readonly refusal: Outcome<never, OpenCode> | null;
+  readonly behind: boolean;
+  readonly reconcile: boolean;
   readonly write: boolean;
 } {
   return db.transaction(() => {
     const refused = refusal(db, spec);
+    if (refused !== null)
+      return {
+        refusal: refused,
+        behind: false,
+        reconcile: false,
+        write: false,
+      };
+    const behind = needsWrite(db, spec);
+    const reconcile = needsReconciliation(db, spec, userVersion(db));
     return {
-      refusal: refused,
-      write: refused === null && needsWrite(db, spec),
+      refusal: null,
+      behind,
+      reconcile,
+      write: behind || reconcile,
     };
   })();
 }
@@ -431,31 +461,23 @@ function knownColumnsRefusal(
 }
 
 /**
- * The database at `spec.path` for a caller that reads and writes only
- * `columns`: opened as `openDatabase` opens it, and, where that refuses a
- * schema whose minimum reader is newer than this copy, used as it is when its
- * migration history starts with this copy's and holds every one of `columns`
- * (see the header). Such a database is never migrated and its meta row never
- * written; the connection is this process's cached one, so a later
- * `openDatabase` checks it again and still refuses it.
+ * Open or reuse an unmigrated raw connection for a known-columns caller and
+ * admit it when `check` returns `ok(true)`, fall through on `ok(false)`, or
+ * propagate a failure; closes any connection it opened unless admitted.
  */
-export function openKnownColumns(
+function openRawChecked(
   spec: DatabaseSpec,
-  columns: KnownColumns,
-): Outcome<Database, OpenCode> {
-  const opened = openDatabase(spec);
-  if (opened.ok || opened.failure.code !== "newer-schema") return opened;
-  const held = cached(spec.path);
+  held: Database | null,
+  check: (conn: Database) => Outcome<boolean, OpenCode>,
+): Outcome<Database, OpenCode> | null {
   let db: Database | undefined;
   try {
     db = held ?? openRaw(spec);
     const conn = db;
-    const refused = conn.transaction(() =>
-      knownColumnsRefusal(conn, spec, columns, opened.failure.reason),
-    )();
-    if (refused !== null) {
+    const checked = conn.transaction(() => check(conn))();
+    if (!checked.ok || !checked.value) {
       if (held === null) db.close();
-      return refused;
+      return checked.ok ? null : checked;
     }
     if (held === null) cacheConnection(spec.path, db);
     return ok(db);
@@ -467,6 +489,75 @@ export function openKnownColumns(
       error,
     );
   }
+}
+
+/**
+ * Open a database carrying a declared equivalent history for a known-columns
+ * caller without rewriting `db_migrations` or migrating it; returns `null` when
+ * the database is not awaiting history reconciliation.
+ */
+function openReconcilableKnownColumns(
+  spec: DatabaseSpec,
+  columns: KnownColumns,
+): Outcome<Database, OpenCode> | null {
+  const sourceRefusal = sourceDatabaseRefusal(spec.path);
+  if (sourceRefusal !== null) return sourceRefusal;
+  const held =
+    connections.get(spec.path)?.readOnly === true ? null : cached(spec.path);
+  if (held === null) {
+    const probed = probeReadOnly(spec);
+    if (!probed.ok)
+      return probed.failure.code === "newer-schema" ? null : probed;
+    const needsReconcile = probed.value?.reconcile === true;
+    probed.value?.db.close();
+    if (!needsReconcile) return null;
+  }
+  if (connections.get(spec.path)?.readOnly === true) closeDatabase(spec.path);
+  return openRawChecked(spec, held, (conn) => {
+    const inspected = inspectDatabase(conn, spec);
+    if (inspected.refusal !== null)
+      return !inspected.refusal.ok &&
+        inspected.refusal.failure.code === "newer-schema"
+        ? ok(false)
+        : inspected.refusal;
+    if (!inspected.reconcile) return ok(false);
+    const missing = missingColumns(conn, columns);
+    if (missing.length > 0)
+      return failed("newer-schema", `${spec.path} lacks ${missing.join(", ")}`);
+    return ok(true);
+  });
+}
+
+/**
+ * The database at `spec.path` for a caller that reads and writes only
+ * `columns`: opened as `openDatabase` opens it, and, where that refuses a
+ * schema whose minimum reader is newer than this copy (or where the database
+ * carries a verified equivalent migration history awaiting reconciliation),
+ * used as it is when its migration history is verified and holds every one of
+ * `columns` (see the header). Such a database is never migrated and its meta
+ * and migration rows are never rewritten; the connection is this process's
+ * cached one, so a later `openDatabase` checks it again and still refuses or
+ * reconciles it as appropriate.
+ */
+export function openKnownColumns(
+  spec: DatabaseSpec,
+  columns: KnownColumns,
+): Outcome<Database, OpenCode> {
+  const reconcilable = openReconcilableKnownColumns(spec, columns);
+  if (reconcilable !== null) return reconcilable;
+  const opened = openDatabase(spec);
+  if (opened.ok || opened.failure.code !== "newer-schema") return opened;
+  return (
+    openRawChecked(spec, cached(spec.path), (conn) => {
+      const refused = knownColumnsRefusal(
+        conn,
+        spec,
+        columns,
+        opened.failure.reason,
+      );
+      return refused ?? ok(true);
+    }) ?? opened
+  );
 }
 
 /** A connection to the database file with this process's usual pragmas. */
@@ -504,7 +595,11 @@ function reusableReader(
   const inspected = inspectDatabase(db, spec);
   if (inspected.refusal !== null) return readOnly ? inspected.refusal : null;
   if (!readOnly && !inspected.write) return null;
-  if (!inspected.write || breaksOlderReaders(spec, userVersion(db)))
+  if (
+    inspected.reconcile ||
+    !inspected.behind ||
+    breaksOlderReaders(spec, userVersion(db))
+  )
     return ok(db);
   return null;
 }
@@ -553,10 +648,14 @@ export function openReader(spec: DatabaseSpec): Outcome<Database, OpenCode> {
   const kept = reuseCachedReader(spec);
   if (kept !== null) return kept;
   if (!connections.has(spec.path)) {
-    const probed = openReadOnly(spec);
+    const probed = probeReadOnly(spec);
     if (!probed.ok) return probed;
     const found = probed.value;
-    if (found?.behind && breaksOlderReaders(spec, found.version)) {
+    if (
+      found !== null &&
+      (found.reconcile ||
+        (found.behind && breaksOlderReaders(spec, found.version)))
+    ) {
       cacheConnection(spec.path, found.db, true);
       return ok(found.db);
     }
@@ -589,18 +688,13 @@ export interface ReadOnlyDatabase {
   readonly behind: boolean;
 }
 
-/**
- * The database at `spec.path` opened read-only, for a reader that must not
- * choose when its owner's database migrates: nothing is created, migrated or
- * written, and the connection is the caller's to close. `null` when there is
- * no file. A database a newer plugin wrote that needs a newer reader is
- * refused (`newer-schema`) as `openDatabase` refuses it; an older one is
- * returned as it is, `behind` set, for the caller to read what its schema
- * holds.
- */
-export function openReadOnly(
+interface ProbedReadOnly extends ReadOnlyDatabase {
+  readonly reconcile: boolean;
+}
+
+function probeReadOnly(
   spec: DatabaseSpec,
-): Outcome<ReadOnlyDatabase | null, OpenCode> {
+): Outcome<ProbedReadOnly | null, OpenCode> {
   const sourceRefusal = sourceDatabaseRefusal(spec.path);
   if (sourceRefusal !== null) return sourceRefusal;
   if (!existsSync(spec.path)) return ok(null);
@@ -616,7 +710,8 @@ export function openReadOnly(
     return ok({
       db,
       version: userVersion(db),
-      behind: inspected.write,
+      behind: inspected.behind,
+      reconcile: inspected.reconcile,
     });
   } catch (error) {
     db?.close();
@@ -626,6 +721,24 @@ export function openReadOnly(
       error,
     );
   }
+}
+
+/**
+ * The database at `spec.path` opened read-only, for a reader that must not
+ * choose when its owner's database migrates: nothing is created, migrated or
+ * written, and the connection is the caller's to close. `null` when there is
+ * no file. A database a newer plugin wrote that needs a newer reader is
+ * refused (`newer-schema`) as `openDatabase` refuses it; an older one is
+ * returned as it is, `behind` set, for the caller to read what its schema
+ * holds.
+ */
+export function openReadOnly(
+  spec: DatabaseSpec,
+): Outcome<ReadOnlyDatabase | null, OpenCode> {
+  const probed = probeReadOnly(spec);
+  if (!probed.ok || probed.value === null) return probed;
+  const { db, version, behind } = probed.value;
+  return ok({ db, version, behind });
 }
 
 /** Close and forget this process's connection to `path`, when it holds one. */
