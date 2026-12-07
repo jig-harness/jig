@@ -5,6 +5,7 @@ import {
   READ_DEFERRED,
   READ_OVERSIZED,
 } from "../../hub/core/host-read-size.ts";
+import { BUDGET_COUNTS_CAPABILITY } from "../../hub/core/budget-counts.ts";
 import { REPORT_BUSY_CODE } from "../../hub/core/host-wire.ts";
 import { callHub } from "../../hub/host/client.ts";
 import {
@@ -396,7 +397,9 @@ function readHello(body: unknown): Hello | null {
     expiresAt,
   } = body;
   const capabilities = capabilitiesOf(body.capabilities);
-  const budgets = helloFallbackCounts(body.budgets);
+  const budgets = capabilities.includes(BUDGET_COUNTS_CAPABILITY)
+    ? helloFallbackCounts(body.budgets)
+    : null;
   if (credential === undefined && expiresAt === undefined)
     return {
       knownIncarnation,

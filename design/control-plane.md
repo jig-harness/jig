@@ -873,10 +873,14 @@ hub serves the copies the hosts reported.
   its ticks still read at their interval, from the same share, and pause
   the same way. The host keeps the last count beside its retry record and
   applies it while the hub does not answer; a host that never received a
-  count, or whose hub answered without one, reads with its whole share. A
+  count, or whose hub answered without one, reads with its whole share,
+  and so does a host whose hub answers `hello` but fails its reads. A
   host may get a smaller share than it needs, never a larger one: hosts
-  with quotas of their own pause earlier than they must. The App's budget
-  is the hub's alone, so no host falls back onto it.
+  with quotas of their own pause earlier than they must, and hosts on one
+  quota whose answers report the quota's own balance all stop at the
+  divided floor together. A revoked or expired host is not counted, since
+  revoking a host is taken to stop its dispatcher. The App's budget is
+  the hub's alone, so no host falls back onto it.
 
 ### How fresh each fact is
 

@@ -66,12 +66,11 @@ export async function tickForgeLogin(
     return held.login;
 
   const login = await resolveLogin(timeoutSec, signal);
-  if (
-    login === null ||
-    signal?.aborted ||
-    (await loginSlot(timeoutSec, signal)) !== slot
-  )
-    return null;
-  pickupReads.set(TICK_FORGE_LOGIN_KEY, { slot, login });
+  if (login === null || signal?.aborted) return login;
+  // The login is kept only while the same credential still answers; one
+  // read while the credential changed, or could not be identified again,
+  // serves this tick alone, as a read without the cache would.
+  if ((await loginSlot(timeoutSec, signal)) === slot)
+    pickupReads.set(TICK_FORGE_LOGIN_KEY, { slot, login });
   return login;
 }

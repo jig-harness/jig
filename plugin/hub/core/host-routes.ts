@@ -1,5 +1,9 @@
 import { attempt, ok, type Outcome } from "../../shared/outcome.ts";
-import { BUDGET_COUNTS_CAPABILITY, budgetCounts } from "./budget-counts.ts";
+import {
+  BUDGET_COUNTS_CAPABILITY,
+  type BudgetCounts,
+  budgetCounts,
+} from "./budget-counts.ts";
 import { hashText, type HostIdentity } from "./host-crypto.ts";
 import {
   directory,
@@ -75,6 +79,29 @@ interface AuthContext extends HostOptions {
   readonly body: Record<string, unknown>;
 }
 
+/**
+ * How many enrolled hosts share each budget `auth`'s host reads, from the
+ * approved scopes alone; `null` when the directory does not read, so the
+ * answer leaves the counts out and the host reads as a host of a hub
+ * without them does.
+ */
+async function budgetsFor(
+  ports: HostPorts,
+  context: UnitContext,
+  auth: Authorized,
+  at: number,
+): Promise<BudgetCounts | null> {
+  const hosts = await directory(ports.storage, context)(listHosts, null);
+  if (hosts.ok) return budgetCounts(auth.host, auth.scope, hosts.value, at);
+  ports.observability.event(context, {
+    name: "hub.hello.budgets-unread",
+    at,
+    code: hosts.failure.code,
+    fields: { host: auth.host },
+  });
+  return null;
+}
+
 async function hello({
   ports,
   identity,
@@ -111,16 +138,14 @@ async function hello({
     { incarnation: value.incarnation },
   );
   if (!checkpoint.ok) return checkpoint;
-  // The hosts that share each budget, from the approved scopes alone.
-  const hosts = await directory(ports.storage, context)(listHosts, null);
-  if (!hosts.ok) return hosts;
+  const budgets = await budgetsFor(ports, context, auth, request.receivedAt);
   const result = {
     host: auth.host,
     capabilities: [
       "report-v1",
       DRIVE_POLLS_CAPABILITY,
       LINE_PART_CAPABILITY,
-      BUDGET_COUNTS_CAPABILITY,
+      ...(budgets ? [BUDGET_COUNTS_CAPABILITY] : []),
       ...(readWorld ? ["read-v1"] : []),
       ...(changes ? ["changes-v1"] : []),
     ],
@@ -130,12 +155,7 @@ async function hello({
     queues: value.queues.filter((queue) => auth.scope.queues.includes(queue)),
     knownIncarnation: checkpoint.value !== null,
     acknowledgement: checkpoint.value ?? 0,
-    budgets: budgetCounts(
-      auth.host,
-      auth.scope,
-      hosts.value,
-      request.receivedAt,
-    ),
+    ...(budgets ? { budgets } : {}),
   };
   if (auth.expiresAt - request.receivedAt > ROTATE_MS)
     return ok(hostJson(result));
