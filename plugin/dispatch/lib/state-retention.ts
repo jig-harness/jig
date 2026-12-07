@@ -54,17 +54,19 @@ export interface RecordNames {
 
 /** The names the run's record values carry, read without judging the records. */
 export function recordNames(values: readonly unknown[]): RecordNames {
-  const names = new Set<string>();
-  let rearms = false;
-  for (const value of values) {
-    if (!isRecord(value)) continue;
-    if (value.kind === "rearm") rearms = true;
-    for (const field of ["target", "record"])
-      if (typeof value[field] === "string") names.add(value[field] as string);
-    if (Array.isArray(value.targets))
-      for (const t of value.targets) if (typeof t === "string") names.add(t);
-  }
-  return { names, rearms };
+  const records = values.filter(isRecord);
+  return {
+    names: new Set(records.flatMap(namesOf)),
+    rearms: records.some((value) => value.kind === "rearm"),
+  };
+}
+
+/** The target, record and targets one record value names. */
+function namesOf(value: Record<string, unknown>): string[] {
+  const targets = Array.isArray(value.targets) ? value.targets : [];
+  return [value.target, value.record, ...targets].filter(
+    (name): name is string => typeof name === "string",
+  );
 }
 
 /**
