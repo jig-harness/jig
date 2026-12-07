@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.377.3] - 2026-12-07
+
+### Fixed
+
+- An enrolled dispatcher's repository with many idle open pull requests no longer falls back to the forge on every tick. The hub now holds only a pull request it sees as active (a `drive` label, or a drive a host reported recently) to the 10-minute bound, and serves idle ones inside the 75-minute bound without a read-through. The dispatcher judges a pull request whose comments the hub's copy does not hold by the hub's view of whether it is active, and lists those comments on the forge.
+
 ## [0.377.2] - 2026-12-07
 
 ### Fixed
@@ -13516,7 +13522,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.377.2...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.377.3...HEAD
+[0.377.3]: https://github.com/jig-harness/jig/compare/v0.377.2...v0.377.3
 [0.377.2]: https://github.com/jig-harness/jig/compare/v0.377.1...v0.377.2
 [0.377.1]: https://github.com/jig-harness/jig/compare/v0.377.0...v0.377.1
 [0.377.0]: https://github.com/jig-harness/jig/compare/v0.376.0...v0.377.0
