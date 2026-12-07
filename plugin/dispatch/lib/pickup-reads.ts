@@ -3,9 +3,30 @@
  * changed tracker timestamp invalidates, the page size a forge query read
  * at (`tick-reads.ts`), open pull requests' changed files, and parked review
  * threads' comments (`sources/park-threads.ts`).
+ *
+ * Each entry keeps when it was last read or written (`used_at_ms`), at most
+ * an hour stale, so `jig gc` removes the entries no tick reads any more
+ * (`state-retention.ts`).
  */
 import { swallow } from "../../shared/errors.ts";
+import { currentMs } from "../../shared/time.ts";
 import { stateDb } from "./state.ts";
+
+/**
+ * The keys the delegated merge's journal keeps here (`merge-journal.ts`):
+ * its intents, cadences and cursors are durable state, not cached reads, so
+ * retention never removes them by age.
+ */
+export const MERGE_JOURNAL_KEY_PREFIX = "delegated-merge";
+
+/** Durable safety readings which retention must leave for their owner to clear. */
+export const DURABLE_PICKUP_READ_KEY_PREFIXES = [
+  MERGE_JOURNAL_KEY_PREFIX,
+  "red-base:",
+] as const;
+
+/** How stale an entry's last use may read before a read writes it again. */
+const USE_STAMP_MS = 3_600_000;
 
 export interface PickupReads {
   get<T>(key: string): T | null;
@@ -24,15 +45,19 @@ export const pickupReads: PickupReads & {
 } = {
   read<T>(key: string): T | null {
     const row = stateDb()
-      .query("SELECT value FROM pickup_reads WHERE key = ?")
-      .get(key) as { value: string } | null;
-    const parsed: unknown = row === null ? null : JSON.parse(row.value);
+      .query("SELECT value, used_at_ms AS used FROM pickup_reads WHERE key = ?")
+      .get(key) as { value: string; used: number | null } | null;
+    if (row === null) return null;
+    const parsed: unknown = JSON.parse(row.value);
+    stampUse(key, row.used);
     return parsed as T | null;
   },
   keep(key, value) {
     stateDb()
-      .query("INSERT OR REPLACE INTO pickup_reads (key,value) VALUES (?,?)")
-      .run(key, JSON.stringify(value));
+      .query(
+        "INSERT OR REPLACE INTO pickup_reads (key,value,used_at_ms) VALUES (?,?,?)",
+      )
+      .run(key, JSON.stringify(value), currentMs());
   },
   get<T>(key: string): T | null {
     try {
@@ -63,3 +88,16 @@ export const pickupReads: PickupReads & {
     }
   },
 };
+
+/** Record that an entry was read, when its last use reads older than the stamp's step; a failure costs only the stamp. */
+function stampUse(key: string, used: number | null): void {
+  const now = currentMs();
+  if (used !== null && now - used < USE_STAMP_MS) return;
+  try {
+    stateDb()
+      .query("UPDATE pickup_reads SET used_at_ms = ? WHERE key = ?")
+      .run(now, key);
+  } catch (error) {
+    swallow(error, "stamp a pickup read's use");
+  }
+}
