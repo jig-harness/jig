@@ -971,8 +971,8 @@ stops a model. A team that runs passes unattended should know which:
   An option of a decision the dispatcher framed itself is a step the tick
   carries out, with no pass to interpret it.
 
-- **Comments a script trusts by their author.** A ledger and a takeover
-  claim count when the drive's own login or an owner, member or
+- **Comments a script trusts by their author (accepted risk).** A ledger and a
+  takeover claim count when the drive's own login or an owner, member or
   collaborator wrote them; a follow-up marker when the dispatcher's own
   login or one of those wrote it; a merge-ready announcement, an answer to a
   thread or a parked question when an owner, member or collaborator wrote
@@ -988,8 +988,13 @@ stops a model. A team that runs passes unattended should know which:
   same login as the person, or holding the person's tracker credential, can
   therefore post a comment those scripts would trust, and one holding the
   dispatcher's own login or tracker credential, shared or dedicated, can write
-  that record; only the instructions say it must not. A pickup's reuse of a
-  Scout Findings comment is the same rule on an issue: `list_comments.ts`
+  that record. Only the instructions prohibit those actions. To compensate,
+  the dispatcher checks which pull requests qualify for delegated merge in
+  shadow mode, which records what it would do before delegation is enabled. Once enabled, delegated merges use only the
+  [dedicated merge identity](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md),
+  which no pass holds. Revisit this boundary when a pass can use an identity
+  distinct from the person's. A pickup applies the same author rule when
+  reusing a Scout Findings comment. The `list_comments.ts` script
   reports each comment's author login and the tracker's association for them
   (a workspace member's is `MEMBER` on Linear and Jira), and
   `select_scout_finding.ts` selects a comment only when
@@ -1033,10 +1038,17 @@ stops a model. A team that runs passes unattended should know which:
   ([a host's opt-in](CONFIGURATION.md#a-hosts-opt-in-to-bypass)).
   In Jig, `main`'s ruleset requires the gates and resolved threads but no
   approving review.
-- **A loosened ratchet.** The ratchet accepts a `Ratchet-Loosen` trailer in
-  any commit of the range; that only a person may ask for one is a rule of
-  the repository's instructions
+- **A loosened ratchet (accepted risk).** The ratchet accepts a
+  `Ratchet-Loosen` trailer in any commit of the range. A pass sharing the
+  person's login can commit a trailer that counts. Only the repository's
+  instructions reserve the decision to loosen a check for the person
   (`modules/M1-gates-enforcement-ladder/reference/ratchet/ratchet.ts`).
+  To compensate for the shared login, the dispatcher checks which pull
+  requests qualify for delegated merge in shadow mode before delegation is
+  enabled. Once enabled, delegated merges use only the
+  [dedicated merge identity](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md),
+  which no pass holds. Revisit this boundary when a pass can use an identity
+  distinct from the person's.
 - **The installed copy.** The scheduled jobs run whichever plugin copy the
   agent tool reports installed, with no check that it matches a released
   version (`runtime/launcher.ts`).
