@@ -47,7 +47,13 @@ export function cleanupFixtures(): void {
 export type Fixture = ReturnType<typeof setup>;
 
 export function setup(regenerable_paths?: string[], verify = false) {
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "gc-agent-")));
+  // Linux verifier tests need a complete trusted path. The test runner's
+  // private temporary directory can itself sit beneath a group-writable
+  // sandbox directory, which correctly makes a verifier there unavailable.
+  const temporaryRoot = process.platform === "linux" ? "/tmp" : tmpdir();
+  const root = realpathSync.native(
+    mkdtempSync(join(temporaryRoot, "gc-agent-")),
+  );
   made.push(root);
   const { repo, user, bin, env, command } = setupWorktreeFixture(root);
   // A declared root that does not hold the agent tool's worktrees.
