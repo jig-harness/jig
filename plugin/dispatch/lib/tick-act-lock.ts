@@ -74,12 +74,14 @@ export function actLocks(input: {
   locks: Map<string, Held>;
   /** Each checkout's observation, by path: an opened one names its forge repository. */
   observed: ReadonlyMap<string, object>;
+  /** The state directory the locks and reservations live in. */
+  root?: string;
 }): ActLocks {
   const { context, locks, receipt } = input;
   const slugOf = new Map<string, string>();
   for (const [path, o] of input.observed)
     if ("opened" in o) slugOf.set(path, (o as Opened).opened.repo.slug);
-  const root = stateRoot();
+  const root = input.root ?? stateRoot();
   /** Checkout paths whose launches and close are still to come. */
   const waiting = new Set<string>();
   const left = new Set<string>();
@@ -107,8 +109,8 @@ export function actLocks(input: {
           retake: () => {
             for (const key of keys) {
               const lock = key.startsWith(REPOSITORY_LOCK_PREFIX)
-                ? takeRepositoryLock(slug)
-                : takeObserveLock(key);
+                ? takeRepositoryLock(slug, root)
+                : takeObserveLock(key, root);
               if ("heldBy" in lock) {
                 for (const taken of keys) giveUp(taken);
                 return lock.heldBy;
