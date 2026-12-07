@@ -306,11 +306,12 @@ async function commentWrites(
     pulls.map((target): TargetWrite => {
       // A comment can be created later in the same GitHub second as a
       // completed assessment. Its source timestamp then cannot supersede
-      // the assessment, while delivery receipt order can.
+      // the assessment. Reserve the next millisecond for delivery receipt
+      // order, so an equal-time assessment also cannot hide the comment.
       const observed: FactWrite = {
         fact: DRIVE_ACTIVITY_OBSERVED,
         value: true,
-        version: receivedAt,
+        version: receivedAt + 1,
       };
       if (unheld.has(target))
         return {
