@@ -308,9 +308,9 @@ export function pullOf(copy: Copy, pull: number): CopyTarget {
 
 /**
  * Hold PRs #7 to #11 of `copy` in part or out of date, each its own way: a
- * check on its head kept without its link, a read held at its limits, more
- * threads than a page of the query holds, a mergeability read for an earlier
- * head, and more checks than a page holds.
+ * check on its head kept without its link, a read held at its limits, no
+ * thread inventory, a mergeability read for an earlier head, and two checks
+ * of one name on its head with no suite to tell them apart.
  */
 export function partOrOutOfDate(copy: Copy): void {
   const set = (pull: number, facts: Record<string, unknown>) => {
@@ -324,32 +324,17 @@ export function partOrOutOfDate(copy: Copy): void {
     "check:99": { name: "late", status: "completed", head: head(7) },
   });
   set(8, { [PULL_READ_INCOMPLETE]: "pulls capped" });
-  set(
-    9,
-    Object.fromEntries(
-      Array.from({ length: 101 }, (_, i) => [
-        `thread:L${i}`,
-        { resolved: true },
-      ]),
-    ),
-  );
+  delete pullOf(copy, 9).facts.threadInventory;
   set(10, { mergeableHead: "d".repeat(40) });
-  set(
-    11,
-    Object.fromEntries(
-      Array.from({ length: 101 }, (_, i) => [
-        `check:${200 + i}`,
-        {
-          name: `job ${i}`,
-          status: "completed",
-          conclusion: "success",
-          head: head(11),
-          url: `https://ci.example/${i}`,
-          suite: "2",
-        },
-      ]),
-    ),
-  );
+  const suiteless = (id: number) => ({
+    name: "twin",
+    status: "completed",
+    conclusion: "success",
+    head: head(11),
+    url: `https://ci.example/${id}`,
+    suite: null,
+  });
+  set(11, { "check:200": suiteless(200), "check:201": suiteless(201) });
 }
 
 /** The reads of open pull requests, the merges' copy-only ones apart. */

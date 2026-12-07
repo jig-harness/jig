@@ -47,9 +47,9 @@
  * the middle of it. An open pull request the copy holds too large for an
  * answer (`oversized`), or holds no copy of inside its bound (absent, or
  * confirmed too long ago because its refresh did not finish inside the call),
- * or holds only in part or out of date (`heldOpenPull`'s `not-held`: its
- * checks or threads past a page of the query, a read held at its limits, a
- * mergeability read for an earlier head), is read on its own on the forge,
+ * or holds only in part or out of date (`heldOpenPull`'s `not-held`: a read
+ * held at its limits, a check on its head kept without its link, no thread
+ * inventory, a mergeability read for an earlier head), is read on its own on the forge,
  * one GraphQL request each, and the others come from the copy; its comments
  * and confirmation time are not used. Past `STALE_ON_FORGE` of those not
  * too large for an answer, the whole repository's forge part goes to the forge, which one
