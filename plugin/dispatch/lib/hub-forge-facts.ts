@@ -453,13 +453,16 @@ export function heldOpenPull(
   const read = fields(held, number);
   if (!read.ok) return read;
   const f = read.value;
+  // A check or status that does not read is malformed whatever else the
+  // copy lacks, so it is never read on its own as a copy held in part.
+  const rolled = rollup(held, f.head, number);
+  if (!rolled.ok && rolled.failure.code === "malformed") return rolled;
   const stale = outOfDate(held, number, f.head);
   if (stale !== null) return stale;
   const threads = unresolved(held, number);
   if (!threads.ok) return threads;
   const closes = closing(held, number);
   if (!closes.ok) return closes;
-  const rolled = rollup(held, f.head, number);
   if (!rolled.ok) return rolled;
   const checks = rolled.value;
   return ok({

@@ -261,8 +261,13 @@ describe("an open pull request from the hub's copy", () => {
   });
 
   it("is malformed when a check or status it holds does not read", () => {
-    for (const extra of [{ "check:12": "a run" }, { "status:lint": 5 }]) {
-      const node = heldOpenPull(held(extra), SLUG);
+    for (const copy of [
+      held({ "check:12": "a run" }),
+      held({ "status:lint": 5 }),
+      // Whatever else the copy lacks.
+      held({ "check:12": "a run", mergeableHead: "d".repeat(40) }, ["closing"]),
+    ]) {
+      const node = heldOpenPull(copy, SLUG);
       expect(node.ok ? "served" : node.failure).toEqual({
         code: "malformed",
         reason: "a check or status of PR #7 does not read",

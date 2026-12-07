@@ -1038,7 +1038,7 @@ describe("an enrolled tick's forge part", () => {
     ]);
   }, 120_000);
 
-  it("reads the whole forge part on the forge, and warns, when a check the copy holds does not read", async () => {
+  it("reads the whole forge part on the forge, and says why, when a check the copy holds does not read", async () => {
     const direct = await directOutcome();
     const { receipt, calls } = await hubTick((copy) => {
       const pull = pullOf(copy, 8);
@@ -1058,6 +1058,9 @@ describe("an enrolled tick's forge part", () => {
         reason: "a check or status of PR #8 does not read",
       },
     ]);
+    expect(receipt.stderr).toContain(
+      "a check or status of PR #8 does not read",
+    );
   }, 120_000);
 
   it("lists the merges alone on the forge when the copy holds a merge outside its bound, which it was asked without one", async () => {
