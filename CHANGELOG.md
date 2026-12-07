@@ -404,6 +404,18 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.377.1] - 2026-12-07
+
+### Fixed
+
+- The hub checks for fresh GitHub webhook failures on every redrive run. It
+  asks newest first, skips deliveries older than the reconciliation sweep
+  interval, and reports skipped and still-pending counts. Each scheduled run
+  can send up to 80 redelivery requests, and a log scan cut short goes on from
+  its older pages in the next run. A retried
+  delivery waits until its first attempt is read,
+  so earlier redeliveries count toward the limit of three.
+
 ## [0.377.0] - 2026-12-07
 
 ### Added
@@ -13483,7 +13495,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.377.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.377.1...HEAD
+[0.377.1]: https://github.com/jig-harness/jig/compare/v0.377.0...v0.377.1
 [0.377.0]: https://github.com/jig-harness/jig/compare/v0.376.0...v0.377.0
 [0.376.0]: https://github.com/jig-harness/jig/compare/v0.375.0...v0.376.0
 [0.375.0]: https://github.com/jig-harness/jig/compare/v0.374.1...v0.375.0
