@@ -26,6 +26,54 @@ const SPENT_CREDIT = readFileSync(
   "utf8",
 ).trimEnd();
 
+const RETRY_WINDOW = JSON.stringify({
+  type: "error",
+  error: { type: "provider.go-limit", retryAfterMs: 1_000 },
+});
+
+const WALL_OVERLAY = [
+  "repository:",
+  "  base_branch: develop",
+  "review:",
+  '  bots: ["review-bot[bot]"]',
+  "  reviewer_app: example-review",
+  "ci:",
+  "  required_checks: [build]",
+  "",
+].join("\n");
+
+function writeWallOverlay(dir: string): string {
+  const overlay = join(dir, "provider-wall.yaml");
+  writeFileSync(overlay, WALL_OVERLAY);
+  return overlay;
+}
+
+/** A fixture whose PR conflicts with its base, so the drive owes a conflict pass. */
+function conflictWallFixture() {
+  return writeFixture(
+    {
+      threads: [],
+      head: scratchClean.head,
+      reviewedSha: scratchClean.head,
+      checkRuns: [REVIEWER_RUN, DORMANT_ARM],
+      mergeable: "CONFLICTING",
+      mergeStateStatus: "DIRTY",
+    },
+    scratchClean.dir,
+  );
+}
+
+/** The pass agent for a conflicting PR: it prints the answer and exits as told. */
+function conflictingPassAgent(dir: string, exitCode: 0 | 1): string {
+  const agent = join(dir, "opencode");
+  writeFileSync(
+    agent,
+    ["#!/bin/sh", 'printf "%s" "$1"', `exit ${exitCode}`].join("\n"),
+    { mode: 0o755 },
+  );
+  return agent;
+}
+
 describe.skipIf(skipLongDriveFixture)(
   "drive.ts on a provider account with a refusal",
   () => {
@@ -74,22 +122,9 @@ describe.skipIf(skipLongDriveFixture)(
           ].join("\n"),
           { mode: 0o755 },
         );
-        const overlay = join(dir, "provider-wall.yaml");
+        const overlay = writeWallOverlay(dir);
         const launch = "20261115T080000Z-abcdef02";
         const report = join(dir, "runs", launch, "drive-report.json");
-        writeFileSync(
-          overlay,
-          [
-            "repository:",
-            "  base_branch: develop",
-            "review:",
-            '  bots: ["review-bot[bot]"]',
-            "  reviewer_app: example-review",
-            "ci:",
-            "  required_checks: [build]",
-            "",
-          ].join("\n"),
-        );
         const proc = spawnDriveIn(
           dir,
           stateDir,
@@ -141,27 +176,8 @@ describe.skipIf(skipLongDriveFixture)(
     }
 
     it("accepts a conflict pass that printed a rate limit and exited 0, without parking", async () => {
-      const recovered = JSON.stringify({
-        type: "error",
-        error: { type: "provider.go-limit", retryAfterMs: 1_000 },
-      });
-      const { dir, stateDir } = writeFixture(
-        {
-          threads: [],
-          head: scratchClean.head,
-          reviewedSha: scratchClean.head,
-          checkRuns: [REVIEWER_RUN, DORMANT_ARM],
-          mergeable: "CONFLICTING",
-          mergeStateStatus: "DIRTY",
-        },
-        scratchClean.dir,
-      );
-      const agent = join(dir, "opencode");
-      writeFileSync(
-        agent,
-        ["#!/bin/sh", 'printf "%s" "$1"', "exit 0"].join("\n"),
-        { mode: 0o755 },
-      );
+      const { dir, stateDir } = conflictWallFixture();
+      const agent = conflictingPassAgent(dir, 0);
       const proc = spawnDriveIn(
         dir,
         stateDir,
@@ -170,7 +186,7 @@ describe.skipIf(skipLongDriveFixture)(
           "--no-head-sync",
           "--",
           agent,
-          recovered,
+          RETRY_WINDOW,
           "pass for 999",
         ],
         undefined,
@@ -197,45 +213,20 @@ describe.skipIf(skipLongDriveFixture)(
     }, 60_000);
 
     it("parks a conflict wall instead of sleeping once no conflict pass remains", async () => {
-      const retry = JSON.stringify({
-        type: "error",
-        error: { type: "provider.go-limit", retryAfterMs: 1_000 },
-      });
-      const { dir, stateDir } = writeFixture(
-        {
-          threads: [],
-          head: scratchClean.head,
-          reviewedSha: scratchClean.head,
-          checkRuns: [REVIEWER_RUN, DORMANT_ARM],
-          mergeable: "CONFLICTING",
-          mergeStateStatus: "DIRTY",
-        },
-        scratchClean.dir,
-      );
-      const agent = join(dir, "opencode");
-      writeFileSync(
-        agent,
-        ["#!/bin/sh", 'printf "%s" "$1"', "exit 1"].join("\n"),
-        { mode: 0o755 },
-      );
-      const overlay = join(dir, "provider-wall.yaml");
-      writeFileSync(
-        overlay,
-        [
-          "repository:",
-          "  base_branch: develop",
-          "review:",
-          '  bots: ["review-bot[bot]"]',
-          "  reviewer_app: example-review",
-          "ci:",
-          "  required_checks: [build]",
-          "",
-        ].join("\n"),
-      );
+      const { dir, stateDir } = conflictWallFixture();
+      const agent = conflictingPassAgent(dir, 1);
+      const overlay = writeWallOverlay(dir);
       const proc = spawnDriveIn(
         dir,
         stateDir,
-        ["--keep-draft", "--no-head-sync", "--", agent, retry, "pass for 999"],
+        [
+          "--keep-draft",
+          "--no-head-sync",
+          "--",
+          agent,
+          RETRY_WINDOW,
+          "pass for 999",
+        ],
         undefined,
         {
           env: {
