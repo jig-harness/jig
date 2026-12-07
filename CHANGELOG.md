@@ -404,6 +404,27 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.377.2] - 2026-12-07
+
+### Fixed
+
+- Hub webhook intake yields while waiting for SQLite writes, so enrolled hosts can still read their copies during contention. Host reads load targets together by partition, and the dispatcher caps concurrent requests for merged pull request copies, each page keeping its own call budget while it waits for a place in the pool.
+- The hub's hourly reconciliation sweep (`world:sweep`) now records that it
+  finished (the job's finish time) even when it leaves targets unconfirmed;
+  it still reports those repositories and queues as `stale`. The active
+  targets' re-validation does the same. A pull request held over the hub's fact cap
+  counts as read, so it no longer fails every sweep. A chunk that meets a
+  locked store keeps the progress it saved, releases its lease and yields,
+  instead of failing as `busy`.
+- A marked read whose target the forge does not find (HTTP 404, for example
+  a repository the hub's GitHub App cannot see) now backs off like a
+  timed-out read: one minute, doubling up to 15 minutes. Before, `world:marked`
+  took the target again every 30 seconds and stopped before reading other due
+  targets.
+- The active targets' re-validation (`world:active`) starts a read only while
+  its 30-second chunk has room for the read and the checkpoint, and bounds
+  each read, so it no longer fails at the chunk's deadline.
+
 ## [0.377.1] - 2026-12-07
 
 ### Fixed
@@ -13495,7 +13516,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.377.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.377.2...HEAD
+[0.377.2]: https://github.com/jig-harness/jig/compare/v0.377.1...v0.377.2
 [0.377.1]: https://github.com/jig-harness/jig/compare/v0.377.0...v0.377.1
 [0.377.0]: https://github.com/jig-harness/jig/compare/v0.376.0...v0.377.0
 [0.376.0]: https://github.com/jig-harness/jig/compare/v0.375.0...v0.376.0
