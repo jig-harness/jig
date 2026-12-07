@@ -404,6 +404,13 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.380.1] - 2026-12-07
+
+### Fixed
+
+- A Hub keeps the previous repository line when a split report contains malformed needs, decisions or failed reads, or exceeds the assembly limit. It reports a line over the limit as a `hub.report.line-skipped` event and discards its parts.
+- Restore the dispatcher state database's migration 62 (`account_rotation_cursors`) ahead of the two state-retention migrations added in `v0.379.0`, and accept databases already created or upgraded by `v0.379.0` through `v0.380.0` once their live schema is verified while preserving their recorded `db_migrations` rows so already-running processes of those releases remain compatible across upgrades.
+
 ## [0.380.0] - 2026-12-07
 
 ### Added
@@ -13639,7 +13646,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.380.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.380.1...HEAD
+[0.380.1]: https://github.com/jig-harness/jig/compare/v0.380.0...v0.380.1
 [0.380.0]: https://github.com/jig-harness/jig/compare/v0.379.1...v0.380.0
 [0.379.1]: https://github.com/jig-harness/jig/compare/v0.379.0...v0.379.1
 [0.379.0]: https://github.com/jig-harness/jig/compare/v0.378.2...v0.379.0
