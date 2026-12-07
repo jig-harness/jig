@@ -119,8 +119,9 @@ export function unfinishedWork(
 }
 
 /**
- * Where a scan goes after a page: its next page, or, once it reaches what an
- * earlier scan read, the older pages that scan did not.
+ * Where a scan goes after a page: its next page, or, once it reads past the
+ * newest attempt an earlier scan read, the older pages that scan did not.
+ * Attempts can share a time, so reaching that time is not past it.
  */
 export function onward(
   resume: Resume | null,
@@ -131,7 +132,7 @@ export function onward(
   readonly oldest: number | null;
   readonly resume: Resume | null;
 } {
-  return resume !== null && oldest !== null && oldest <= resume.head
+  return resume !== null && oldest !== null && oldest < resume.head
     ? { next: resume.path, oldest: resume.tail, resume: null }
     : { next, oldest, resume };
 }

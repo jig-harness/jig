@@ -697,7 +697,10 @@ test("a scan that runs out of time goes on from the older page it did not reach"
   const third = "/app/hook/deliveries?per_page=100&cursor=3";
   const pages: Parameters<typeof fakeGithub>[0] = {
     [FIRST_PAGE]: {
-      entries: [entry(5, "g-head", "OK", start - 1000)],
+      entries: [
+        entry(5, "g-head", "OK", start - 1000),
+        entry(6, "g-below", "OK", start - 1500),
+      ],
       next: second,
     },
     [second]: {
@@ -729,6 +732,44 @@ test("a scan that runs out of time goes on from the older page it did not reach"
     FIRST_PAGE,
     third,
     "/app/hook/deliveries/3/attempts",
+  ]);
+});
+
+test("new attempts sharing the earlier scan's newest time are read before it resumes", async () => {
+  harness = intakeHarness();
+  const at = harness.ports.clock.now() - 1000;
+  const second = "/app/hook/deliveries?per_page=100&cursor=2";
+  const third = "/app/hook/deliveries?per_page=100&cursor=3";
+  const tied = "/app/hook/deliveries?per_page=100&cursor=tied";
+  const pages: Parameters<typeof fakeGithub>[0] = {
+    [FIRST_PAGE]: { entries: [entry(5, "g-head", "OK", at)], next: second },
+    [second]: {
+      entries: [entry(4, "g-middle", "OK", at - 1000)],
+      next: third,
+    },
+    [third]: { fails: "server-fault" },
+  };
+  const github = fakeGithub(pages);
+  await runRedrive(github, "run-1");
+  const read = github.asked.length;
+  // A second page's worth of attempts arrives at the same time as the head.
+  pages[FIRST_PAGE] = { entries: [entry(7, "g-new", "OK", at)], next: tied };
+  pages[tied] = {
+    entries: [
+      entry(6, "g-tied", "Timed out", at),
+      entry(5, "g-head", "OK", at),
+      entry(4, "g-middle", "OK", at - 1000),
+    ],
+    next: second,
+  };
+  pages[third] = { entries: [], next: null };
+  harness.ports.advance(10 * 60_000);
+  await runRedrive(github, "run-2");
+  expect(github.asked.slice(read).map((request) => request.path)).toEqual([
+    FIRST_PAGE,
+    tied,
+    third,
+    "/app/hook/deliveries/6/attempts",
   ]);
 });
 

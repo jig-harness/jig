@@ -6,7 +6,7 @@
  * bounded by the sweep interval.
  *
  * A new run reads from the first page even when the previous run stopped,
- * and once it reaches what that run read, it goes on from the older page
+ * and once it reads past what that run read, it goes on from the older page
  * that run did not. The checkpoint (`redrive-checkpoint.ts`) keeps the
  * failures not yet asked for and, until the delivery ages out, what was
  * asked of each: a lagging delivery log causes no duplicate request, and
