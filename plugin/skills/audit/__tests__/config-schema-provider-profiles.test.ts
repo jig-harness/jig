@@ -47,7 +47,6 @@ test("declares the compatible provider profile contract in the audit schema", ()
       },
     },
     read_by: ["dispatch"],
-    since: "next",
   });
   expect(audit(valid)).toEqual([]);
   expect(credentialSettings({ provider_profiles: valid }).ok).toBe(true);
