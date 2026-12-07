@@ -1,4 +1,4 @@
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { ok, type Outcome } from "../../shared/outcome.ts";
 import type { HubPorts } from "./ports.ts";
 import type { UnitContext } from "./unit.ts";
 import {
@@ -54,7 +54,13 @@ export async function keepRead(
   return ok(undefined);
 }
 
-/** Refresh a target while holding the same read lease as host read-throughs. */
+/**
+ * Refresh a target while holding the same read lease as host read-throughs.
+ * A pull request over a fixed cap is a completed read: its header and the
+ * hold's reason are written and reported, and the next mark or sweep tries
+ * it again. `readTimeoutMs` bounds the upstream read inside the caller's
+ * deadline, so the caller keeps time to release the lease and checkpoint.
+ */
 export async function refreshWorld(
   ports: WorldJobPorts,
   reader: WorldReader,
@@ -64,7 +70,7 @@ export async function refreshWorld(
   kind: TargetKind,
   swept: boolean,
   activeOnly = false,
-  sweepTimeoutMs?: number,
+  readTimeoutMs?: number,
 ): Promise<Outcome<boolean>> {
   async function refresh(unit: UnitContext): Promise<Outcome<void>> {
     const at = ports.clock.now();
@@ -108,9 +114,7 @@ export async function refreshWorld(
         at: ports.clock.now(),
         fields: { partition, target, reason },
       });
-    return sweepTimeoutMs !== undefined && typeof reason === "string"
-      ? failed("too-costly", reason)
-      : ok(undefined);
+    return ok(undefined);
   }
   const read = await withWorldReadLease(
     ports,
@@ -118,9 +122,9 @@ export async function refreshWorld(
     partition,
     target,
     (unit) =>
-      sweepTimeoutMs === undefined
+      readTimeoutMs === undefined
         ? refresh(unit)
-        : readWithin(ports, unit, sweepTimeoutMs, refresh),
+        : readWithin(ports, unit, readTimeoutMs, refresh),
   );
   return read.ok ? ok(read.value.taken) : read;
 }

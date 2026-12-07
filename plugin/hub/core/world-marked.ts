@@ -70,7 +70,14 @@ async function retryMarkedRead(
     code: failure.code,
     fields: { partition, target, retryBudgetExpired },
   });
-  if (retryBudgetExpired || failure.code === "too-costly") {
+  // A target the forge does not show (gone, or in a repository the App
+  // cannot see) backs off like a timed-out read, so the job goes on to other
+  // due targets instead of taking it again as soon as its claim lapses.
+  if (
+    retryBudgetExpired ||
+    failure.code === "too-costly" ||
+    failure.code === "not-found"
+  ) {
     const deferred = await ports.storage.run(unit, partition, completeDueRead, {
       target,
       recoverAt,

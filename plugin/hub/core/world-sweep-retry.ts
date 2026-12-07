@@ -37,7 +37,8 @@ export function targetUnavailable(
   return true;
 }
 
-function noteUnreadable(
+/** Report a target whose read could not confirm it. */
+export function noteUnreadable(
   ports: WorldJobPorts,
   context: UnitContext,
   target: string,
@@ -99,6 +100,8 @@ export function sweepReadResult(
   if (read.ok) return ok({ kind: read.value ? "done" : "busy" });
   if (failedToReleaseRead(read.failure)) return read;
   const { code } = read.failure;
+  // A locked store is contention: the target waits as a leased one does.
+  if (code === "busy") return ok({ kind: "busy" });
   if (code !== "rate-limited" && code !== "deadline-passed")
     return targetUnavailable(ports, context, label, code)
       ? ok({ kind: "missed" })
