@@ -12,15 +12,16 @@
  * export form, which carries neither.
  */
 import type { DropReporter } from "../../shared/dropped.ts";
-import { Defect, ok } from "../../shared/outcome.ts";
+import { Defect, failed, ok } from "../../shared/outcome.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
-import type {
-  Field,
-  HubEvent,
-  HubEventName,
-  MetricSample,
-  ObservabilityPort,
-  Span,
+import {
+  type Field,
+  type HubEvent,
+  type HubEventName,
+  isHubEventName,
+  type MetricSample,
+  type ObservabilityPort,
+  type Span,
 } from "../core/observability.ts";
 import {
   safeFields,
@@ -61,12 +62,23 @@ export type TelemetryRecord = (
 /** What hears each record after the local log: the metric windows, a collector's buffer. */
 export type TelemetryTap = (record: TelemetryRecord) => void;
 
+/** The code an event under a name the registry does not declare is refused with. */
+export const UNDECLARED_EVENT = "undeclared-event";
+
+/**
+ * Why an event is refused: its name, which the type says is declared, is
+ * not. A cast got it past the type checker, so it is read as a string.
+ */
+function undeclaredReason(name: string): string {
+  return `an event under the undeclared name ${safeName(name)}`;
+}
+
+/** An event whose name is declared; the declared names are codes, so none needs scrubbing. */
 function eventRecord(unit: string, event: HubEvent): TelemetryRecord {
   return {
     kind: "event",
     unit: safeName(unit),
-    // The scrub leaves a declared name as it is, so it stays one.
-    name: safeName(event.name) as HubEventName,
+    name: event.name,
     at: event.at,
     ...(event.code === undefined ? {} : { code: safeName(event.code) }),
     fields: safeFields(event.fields, "export"),
@@ -157,7 +169,10 @@ export function reportThrown(
  * Calls `port` and then each tap with the record's export form. A tap that
  * throws is the tap's defect: reported through `port` alone, so no tap
  * hears it, counted under `hub_defects` as the boundary `tap`, and the
- * other taps still run.
+ * other taps still run. An event whose name the registry does not declare
+ * (an emission site asserted it past the type checker) reaches neither
+ * `port` nor a tap: it is refused, and reported through the tapped port
+ * as a defect of the boundary `event`, so `health` counts it.
  */
 export function tappedObservability(
   port: ObservabilityPort,
@@ -172,8 +187,13 @@ export function tappedObservability(
         reportThrown(port, "hub:tap", "tap", thrown, now);
       }
   };
-  return {
+  const tapped: ObservabilityPort = {
     event: (context, event) => {
+      if (!isHubEventName(event.name)) {
+        const reason = undeclaredReason(event.name);
+        reportThrown(tapped, context.unit, "event", new Defect(reason), now);
+        return failed(UNDECLARED_EVENT, reason);
+      }
       const written = port.event(context, event);
       tell(eventRecord(context.unit, event));
       return written;
@@ -194,6 +214,7 @@ export function tappedObservability(
       return written;
     },
   };
+  return tapped;
 }
 
 export function processObservability(
@@ -212,13 +233,18 @@ export function processObservability(
     return ok(undefined);
   };
   return {
-    event: (context, event) =>
-      line(context, "event", {
-        // The scrub leaves a declared name as it is, so it stays one.
-        name: safeName(event.name) as HubEventName,
+    event: (context, event) => {
+      if (!isHubEventName(event.name)) {
+        const reason = undeclaredReason(event.name);
+        line(context, "defect", { message: reason, stack: null });
+        return failed(UNDECLARED_EVENT, reason);
+      }
+      return line(context, "event", {
+        name: event.name,
         ...(event.code === undefined ? {} : { code: safeName(event.code) }),
         fields: safeFields(event.fields, "local"),
-      }),
+      });
+    },
     metric: (context, sample) => {
       const { unit: _unit, ...record } = metricRecord(context.unit, sample);
       return line(context, "metric", { ...record });

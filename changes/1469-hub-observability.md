@@ -11,4 +11,4 @@ release: minor
 
 ### Changed
 
-- Every hub log line goes through one check before it is written or exported: a field that holds a body, a header, a token or comment text is dropped, a secret is redacted and prose becomes `[text]`. A failure's reason stays in the local log, scrubbed; an export carries only its code. The world view's drift metric is now named `hub_world_drift`.
+- Every hub log line goes through one check before it is written or exported: a field that holds a body, a header, a token or comment text is dropped, a secret is redacted and prose becomes `[text]`. A failure's reason stays in the local log, scrubbed; an export carries only its code. An event under a name the event schema does not declare is refused, logged and counted as a defect instead. The world view's drift metric is now named `hub_world_drift`.

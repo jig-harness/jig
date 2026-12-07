@@ -193,10 +193,7 @@ export function hubObserver(options: ObserverOptions): HubObserver {
     },
     sinks.tap,
   ];
-  // Annotated because the inventory proves an emission's receiver by its
-  // declared type: `tappedObservability` is imported, so its return type is
-  // not in this file.
-  const port: ObservabilityPort = tappedObservability(
+  const port = tappedObservability(
     options.base ?? processObservability(),
     taps,
     () => clock.now(),

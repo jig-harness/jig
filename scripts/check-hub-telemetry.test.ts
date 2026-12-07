@@ -78,3 +78,19 @@ test("a job the hub runs that the cadence registry does not declare fails, and a
   writeFileSync(path, "jobs: []\n");
   expect(checkHubTelemetry(dir)).toBe(2);
 });
+
+test("a typed name declared outside the event_types block fails", () => {
+  const dir = copy();
+  const path = registry(dir, "event-schema.yaml");
+  const text = readFileSync(path, "utf8");
+  const entry = "  - type: hub.health.unwritable\n    required: [";
+  const at = text.indexOf(entry);
+  expect(at).toBeGreaterThan(-1);
+  const end = text.indexOf("\n", text.indexOf("\n", at) + 1) + 1;
+  const moved = text.slice(at, end);
+  writeFileSync(
+    path,
+    `${text.slice(0, at)}${text.slice(end)}elsewhere:\n${moved}`,
+  );
+  expect(checkHubTelemetry(dir)).toBe(1);
+});

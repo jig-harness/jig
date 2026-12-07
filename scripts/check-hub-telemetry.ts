@@ -3,10 +3,13 @@
 //
 //   1. the metric registry passes the no-dark-instruments check: every
 //      declared metric names the source that wires it;
-//   2. the event schema reads as M11's event-schema lint reads one, and
-//      declares exactly the names of HUB_EVENT_NAMES, the closed set an
-//      event's name is typed with (plugin/hub/core/observability.ts). That
-//      the hub builds no event under another name is the type checker's;
+//   2. the event schema reads as M11's event-schema lint reads one, and its
+//      top-level `event_types` block, the one the lint registers types
+//      from, declares exactly the names of HUB_EVENT_NAMES, the closed set
+//      an event's name is typed with (plugin/hub/core/observability.ts).
+//      That the hub emits no event under another name is the type
+//      checker's, and at run time the process adapter's, which refuses one
+//      a type assertion got past;
 //   3. the cadence registry reads as M11's heartbeat classifier reads one,
 //      and declares exactly the jobs the hub runs (JOB_NAMES).
 //
@@ -14,7 +17,7 @@
 // emit pass the lint, is the emission-coverage test's
 // (plugin/hub/__tests__/telemetry-coverage.test.ts), which the test stage
 // runs. Exit 1 when a check fails, 2 when an input cannot be read.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cli } from "../lib/cli.ts";
@@ -30,12 +33,24 @@ import { JOB_NAMES } from "../plugin/hub/process/jobs.ts";
 
 const TELEMETRY = "plugin/hub/telemetry";
 
-/** The event types the schema declares, as M11's lint reads them. */
-export function declaredEvents(schemaText: string): Set<string> {
+/**
+ * The event types the schema declares: the items of its top-level
+ * `event_types` block, the one block M11's lint registers types from. A
+ * `- type:` item under any other key declares nothing.
+ */
+function declaredEvents(doc: unknown): Set<string> {
+  const block =
+    typeof doc === "object" && doc !== null && !Array.isArray(doc)
+      ? (doc as Record<string, unknown>).event_types
+      : undefined;
   const declared = new Set<string>();
-  for (const line of schemaText.split(/\r?\n/)) {
-    const match = /^\s*-\s*type\s*:\s*([^\s#]+)/.exec(line);
-    if (match?.[1] !== undefined) declared.add(match[1]);
+  if (!Array.isArray(block)) return declared;
+  for (const item of block) {
+    const type =
+      typeof item === "object" && item !== null
+        ? (item as Record<string, unknown>).type
+        : undefined;
+    if (typeof type === "string") declared.add(type);
   }
   return declared;
 }
@@ -53,7 +68,12 @@ function eventsCheck(root: string): number {
     rmSync(scratch, { recursive: true, force: true });
   }
   if (parsed !== 0) return parsed;
-  const declared = declaredEvents(readFileSync(schema, "utf8"));
+  const file = readYaml(schema);
+  if ("error" in file) {
+    console.error(file.error);
+    return 2;
+  }
+  const declared = declaredEvents(file.doc);
   const typed: ReadonlySet<string> = new Set(HUB_EVENT_NAMES);
   const undeclared = [...typed].filter((name) => !declared.has(name));
   const unemitted = [...declared].filter((name) => !typed.has(name));

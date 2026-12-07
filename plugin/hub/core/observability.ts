@@ -18,9 +18,10 @@ export type Field = string | number | boolean;
 
 /**
  * The closed set of the hub's event names. The type checker refuses any
- * other name wherever an event is built, and the telemetry gate
- * (scripts/check-hub-telemetry.ts) holds the set equal to what
- * telemetry/event-schema.yaml declares.
+ * other name wherever an event is built, the process adapter refuses one
+ * at run time that a type assertion got past (`isHubEventName`), and the
+ * telemetry gate (scripts/check-hub-telemetry.ts) holds the set equal to
+ * what telemetry/event-schema.yaml declares.
  */
 export const HUB_EVENT_NAMES = [
   "hub.webhook.admitted",
@@ -62,6 +63,18 @@ export const HUB_EVENT_NAMES = [
 ] as const;
 
 export type HubEventName = (typeof HUB_EVENT_NAMES)[number];
+
+const DECLARED_EVENTS: ReadonlySet<string> = new Set(HUB_EVENT_NAMES);
+
+/**
+ * Whether `name` is one of the hub's declared event names. An emission
+ * site that asserts its name (`as HubEventName`, `any`) gets past the type
+ * checker; the adapter checks each event's name here before it writes or
+ * exports the event.
+ */
+export function isHubEventName(name: string): name is HubEventName {
+  return DECLARED_EVENTS.has(name);
+}
 
 /** One typed event: a name the hub's event registry declares, and its fields. */
 export interface HubEvent {
