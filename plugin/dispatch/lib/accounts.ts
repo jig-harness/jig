@@ -209,6 +209,9 @@ export function providerLaunchOf(
     ? undefined
     : {
         harness: account.provider.harness,
+        ...(account.provider.protocol === undefined
+          ? {}
+          : { protocol: account.provider.protocol }),
         provider: account.provider.provider,
         baseUrl: account.provider.baseUrl,
         identity: account.identity,
