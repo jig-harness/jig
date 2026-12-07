@@ -596,8 +596,7 @@ async function actAll(
   act.yielder.lend(true);
   await applyInTurns(context.pending, apply?.tick ?? 0, hostTurns(host, apply));
   act.yielder.lend(false);
-  const lost = act.yielder.lost();
-  if (lost !== null) throw lost;
+  act.yielder.check();
   for (const path of acted) {
     locks.get(path)?.release();
     locks.delete(path);

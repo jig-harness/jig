@@ -97,7 +97,9 @@ export interface ActYield {
   /** Give up the act lock the tick holds now. */
   release(): void;
   /** Why the act lock could not be taken back, once it could not; the tick acts on nothing after it. */
-  lost(): Defect | null;
+  lost(): string | null;
+  /** Stop the tick, as a defect, once the act lock could not be taken back. */
+  check(): void;
   /** Whether the tick lends observe locks now: only while its launches run in turns. */
   lend(on: boolean): void;
 }
@@ -115,7 +117,7 @@ export function slowly<T>(
 
 export function actYield(deps: ActYieldDeps): ActYield {
   let held: { release(): void } | null = deps.held;
-  let lost: Defect | null = null;
+  let lost: string | null = null;
   let lending = false;
   const retakeAct = async (): Promise<void> => {
     for (;;) {
@@ -125,9 +127,7 @@ export function actYield(deps: ActYieldDeps): ActYield {
         return;
       }
       if (currentMs() >= deps.deadlineMs || deps.aborted()) {
-        lost = new Defect(
-          `the act lock could not be taken again after a launch's runtime call: ${lock.heldBy}`,
-        );
+        lost = `the act lock could not be taken again after a launch's runtime call: ${lock.heldBy}`;
         return;
       }
       await Bun.sleep(RETAKE_POLL_MS);
@@ -139,11 +139,14 @@ export function actYield(deps: ActYieldDeps): ActYield {
       held = null;
     },
     lost: () => lost,
+    check: () => {
+      if (lost !== null) throw new Defect(lost);
+    },
     lend: (on) => {
       lending = on;
     },
     async outside(state, scope, slow) {
-      if (lost !== null) throw lost;
+      if (lost !== null) throw new Defect(lost);
       // Nested, or a tick that does not hold the lock now: nothing to give up.
       if (held === null) return slow();
       let reservation: Reservation | null = null;
@@ -185,7 +188,7 @@ export function actYield(deps: ActYieldDeps): ActYield {
         }
         // Without the act lock nothing more is decided: a throw here replaces the call's answer.
         // biome-ignore lint/correctness/noUnsafeFinally: a lost act lock must stop the tick
-        if (lost !== null) throw lost;
+        if (lost !== null) throw new Defect(lost);
       }
     },
   };
