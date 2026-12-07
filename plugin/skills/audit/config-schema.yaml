@@ -107,7 +107,7 @@ machine_fields:
           items: string
           nonempty: true
     read_by: [dispatch]
-    since: next
+    since: 0.381.0
 strict:
   - gc
   - changelog
