@@ -1,4 +1,9 @@
-import type { HostScope, JoinRequest, ReportRequest } from "./host-wire.ts";
+import type {
+  HostScope,
+  JoinRequest,
+  RefusedGeneration,
+  ReportRequest,
+} from "./host-wire.ts";
 import { operation } from "./storage.ts";
 
 export interface IdentityKeys {
@@ -117,10 +122,12 @@ export const readLineReport = operation<
 >("readLineReport", "read");
 export const writeReport = operation<
   ReportRequest & { now: number },
-  | { stale: true; reason?: "incomplete-line" }
+  | { stale: true }
   | {
       stale: false;
       acknowledgement: number;
+      /** Line generations over the staging quota or left incomplete, acknowledged, discarded and not published. */
+      refused?: readonly RefusedGeneration[];
       /** Split lines over the part limit, acknowledged and not published. */
       skipped?: readonly {
         repository: string;
