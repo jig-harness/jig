@@ -456,7 +456,7 @@ function carriedBalance(
     next.remaining === null
   )
     return null;
-  return holds(prev, prev.readAt, now);
+  return windowHolds(prev, prev.readAt, now);
 }
 
 /**
@@ -464,7 +464,7 @@ function carriedBalance(
  * refills continuously, what has refilled since that reading (`readAt`, else
  * the record's `observedAt`), up to its limit.
  */
-function holds(
+export function windowHolds(
   w: BudgetWindow,
   observedAt: number,
   now: number,
@@ -531,7 +531,7 @@ function blockedWindow(
   share: number | null,
   now: number,
 ): Blocked | null {
-  const held = holds(w, observedAt, now);
+  const held = windowHolds(w, observedAt, now);
   if (held === null || w.resetAt === null || w.resetAt <= now) return null;
   // What the window must hold again: more than the part of it kept for
   // passes and people, and for requests one whole request (a refilling
@@ -607,7 +607,7 @@ function reserved(
   }
   // The balance as it stands, capped at the limit, from now on: a
   // refill that came while the window was full is not credit.
-  const held = holds(w, record.observedAt, now) ?? w.remaining;
+  const held = windowHolds(w, record.observedAt, now) ?? w.remaining;
   return withWindow(record, name, {
     ...w,
     remaining: held - 1,

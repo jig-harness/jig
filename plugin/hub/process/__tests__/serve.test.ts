@@ -196,7 +196,8 @@ test("a started hub serves its health on the feed listener and to hosts, and wri
   expect(
     ((await hosted.json()) as { error: { code: string } }).error.code,
   ).toBe("invalid-credential");
-  expect(readHealthRecord(settings.database)?.report.jobs.length).toBe(
+  const written = readHealthRecord(settings.database);
+  expect(written.ok && written.value?.report.jobs.length).toBe(
     health.jobs.length,
   );
 });

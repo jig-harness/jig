@@ -13,7 +13,10 @@ import type {
 } from "../core/health-thresholds.ts";
 import type { HostFeed, SourceFeed } from "../core/health.ts";
 import { DIRECTORY_PARTITION, hostPartition } from "../core/partitions.ts";
-import type { BudgetWindow } from "../../shared/outbound/budget-governor.ts";
+import {
+  type BudgetWindow,
+  windowHolds,
+} from "../../shared/outbound/budget-governor.ts";
 import {
   type LedgerReport,
   ledgerReport,
@@ -66,26 +69,34 @@ function walkDue(progress: unknown, cadenceMs: number): number | null {
   return typeof held.startedAt === "number" ? held.startedAt + cadenceMs : null;
 }
 
+/**
+ * When each walk is due, from its job's stored progress. A progress that
+ * does not parse keeps the walk's last reading, `kept`, and is named in
+ * `failures`, so the lateness row is never judged on nothing in silence.
+ */
 function readWalks(
   sqlite: HubSqlite,
   walks: readonly { job: string; cadenceMs: number }[],
+  kept: readonly WalkDue[],
+  failures: SourceFailure[],
 ): WalkDue[] {
   const rows = sqlite.db.all<{ job: string; progress: string | null }>(
     sql`select job, progress from job_leases where partition = ${DIRECTORY_PARTITION}`,
   );
   return walks.map(({ job, cadenceMs }) => {
     const row = rows.find((one) => one.job === job);
-    const progress =
-      row?.progress == null
-        ? null
-        : attempt("invalid", "", (): unknown =>
-            JSON.parse(row.progress as string),
-          );
-    return {
-      job,
-      cadenceMs,
-      dueAt: progress?.ok ? walkDue(progress.value, cadenceMs) : null,
-    };
+    if (row?.progress == null) return { job, cadenceMs, dueAt: null };
+    const progress = attempt(
+      "invalid",
+      `the progress of ${job} does not parse`,
+      (): unknown => JSON.parse(row.progress as string),
+    );
+    if (progress.ok)
+      return { job, cadenceMs, dueAt: walkDue(progress.value, cadenceMs) };
+    failures.push({ part: "walks", reason: progress.failure.reason });
+    return (
+      kept.find((walk) => walk.job === job) ?? { job, cadenceMs, dueAt: null }
+    );
   });
 }
 
@@ -116,25 +127,52 @@ function readSources(sqlite: HubSqlite): SourceFeed[] {
     .map(({ source, at }) => ({ source, lastAt: at }));
 }
 
+/**
+ * What a window holds at `now`, as the budget governor counts it: full once
+ * its reset has passed, and for a window that refills continuously, its
+ * last reading plus what has refilled since, up to its limit.
+ */
+function heldNow(
+  held: BudgetWindow,
+  observedAt: number,
+  now: number,
+): number | null {
+  if (held.limit !== null && held.resetAt !== null && held.resetAt <= now)
+    return held.limit;
+  return windowHolds(held, observedAt, now);
+}
+
 function windowShares(
   credential: string,
   windows: Readonly<Record<string, BudgetWindow | undefined>>,
+  observedAt: number,
+  now: number,
 ): BudgetShare[] {
-  return Object.entries(windows).flatMap(([window, held]) =>
-    held?.limit != null && held.limit > 0 && held.remaining != null
-      ? [{ credential, window, remaining: held.remaining, limit: held.limit }]
-      : [],
-  );
+  return Object.entries(windows).flatMap(([window, held]) => {
+    if (held?.limit == null || held.limit <= 0) return [];
+    const remaining = heldNow(held, observedAt, now);
+    return remaining === null
+      ? []
+      : [{ credential, window, remaining, limit: held.limit }];
+  });
 }
 
-/** Each budget window the ledger's balances hold, by credential. */
-function budgetShares(report: LedgerReport): BudgetShare[] {
+/** Each budget window the ledger's balances hold at `now`, by credential. */
+export function budgetShares(
+  report: Pick<LedgerReport, "balances">,
+  now: number,
+): BudgetShare[] {
   return report.balances.flatMap(({ key, record }) =>
-    windowShares(key, {
-      requests: record.requests,
-      complexity: record.complexity,
-      ...record.windows,
-    }),
+    windowShares(
+      key,
+      {
+        requests: record.requests,
+        complexity: record.complexity,
+        ...record.windows,
+      },
+      record.observedAt,
+      now,
+    ),
   );
 }
 
@@ -202,16 +240,26 @@ function quotaSpent(report: LedgerReport): QuotaSpent[] {
   return [...spent.values()];
 }
 
+/** A part of the sources that kept its last reading, and why. */
+export interface SourceFailure {
+  readonly part: string;
+  readonly reason: string;
+}
+
 /** One part read, or the last one kept when the read fails. */
 function orKept<T>(
   read: () => T,
   kept: T,
-  failures: string[],
+  failures: SourceFailure[],
   part: string,
 ): T {
-  const done: Outcome<T, "unavailable"> = attempt("unavailable", part, read);
+  const done: Outcome<T, "unavailable"> = attempt(
+    "unavailable",
+    `cannot read the ${part}`,
+    read,
+  );
   if (done.ok) return done.value;
-  failures.push(part);
+  failures.push({ part, reason: done.failure.reason });
   return kept;
 }
 
@@ -228,8 +276,11 @@ export function readHealthSources(
   setup: SourcesSetup,
   kept: HealthSources,
   now: number,
-): { readonly sources: HealthSources; readonly failures: readonly string[] } {
-  const failures: string[] = [];
+): {
+  readonly sources: HealthSources;
+  readonly failures: readonly SourceFailure[];
+} {
+  const failures: SourceFailure[] = [];
   const { sqlite } = setup;
   const ledger = orKept(
     () => ledgerReport({ path: setup.ledger, since: now - DAY_MS, until: now }),
@@ -238,12 +289,16 @@ export function readHealthSources(
     "ledger",
   );
   const usable = ledger !== null && ledger.unavailable !== true ? ledger : null;
-  if (ledger !== null && usable === null) failures.push("ledger");
+  if (ledger !== null && usable === null)
+    failures.push({
+      part: "ledger",
+      reason: "the outbound cost ledger cannot be opened",
+    });
   return {
     failures,
     sources: {
       walks: orKept(
-        () => readWalks(sqlite, setup.walks),
+        () => readWalks(sqlite, setup.walks, kept.walks, failures),
         kept.walks,
         failures,
         "walks",
@@ -255,7 +310,7 @@ export function readHealthSources(
         failures,
         "sources",
       ),
-      budgets: usable === null ? kept.budgets : budgetShares(usable),
+      budgets: usable === null ? kept.budgets : budgetShares(usable, now),
       spend:
         usable === null ? kept.spend : repositorySpend(usable, setup.baseline),
       quota: usable === null ? kept.quota : quotaSpent(usable),

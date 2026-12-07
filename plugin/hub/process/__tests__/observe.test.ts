@@ -7,7 +7,7 @@
  * the doctor reads.
  */
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { currentMs } from "../../../shared/time.ts";
@@ -25,6 +25,12 @@ const cleanups: (() => void)[] = [];
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
+
+/** The record `health.json` holds; null when there is none or it cannot be read. */
+function readRecord(database: string) {
+  const read = readHealthRecord(database);
+  return read.ok ? read.value : null;
+}
 
 const CONTEXT: UnitContext = {
   unit: "test",
@@ -61,12 +67,13 @@ function observer(observability: ObservabilitySettings, fetchImpl: Fetch) {
   const opened = openHubSqlite(join(database, "hub.sqlite"));
   if (!opened.ok) throw new Error(opened.failure.reason);
   const settings = settingsFor(database, observability);
+  const lines: string[] = [];
   const watched = hubObserver({
     settings,
     sqlite: opened.value,
     clock: { now: currentMs },
     version: "0.0.0",
-    base: processObservability(() => undefined),
+    base: processObservability((line) => lines.push(line)),
     fetchImpl: fetchImpl as typeof fetch,
   });
   cleanups.push(() => {
@@ -74,7 +81,7 @@ function observer(observability: ObservabilitySettings, fetchImpl: Fetch) {
     opened.value.close();
     rmSync(database, { recursive: true, force: true });
   });
-  return { watched, settings };
+  return { watched, settings, lines };
 }
 
 /** Polls until every set sink has had its first attempt, or fails after five seconds. */
@@ -102,7 +109,7 @@ const collector = (
 });
 
 test("a collector set but unreachable turns health degraded and fails jig doctor hub", async () => {
-  const { watched, settings } = observer(collector(), refused);
+  const { watched, settings, lines } = observer(collector(), refused);
   watched.start();
   const report = await attempted(watched);
   expect(report.sinks.find((sink) => sink.sink === "collector")).toMatchObject({
@@ -122,6 +129,11 @@ test("a collector set but unreachable turns health degraded and fails jig doctor
   expect(checks.find((check) => check.id === "hub:health")?.status).toBe(
     "warn",
   );
+  // The local log says why, and never the collector's credential.
+  const failed = lines.find((line) => line.includes('"hub.sink.failed"'));
+  expect(failed).toContain('"reason":');
+  expect(failed).toContain("the OTLP collector");
+  expect(failed).not.toContain("collector-secret");
 });
 
 test("a collector that takes the export passes, with the OTLP bodies its headers carry", async () => {
@@ -198,7 +210,7 @@ test("health is served to a host and on the feed listener, and written for the d
   });
   const posted = await watched.feedHealth(CONTEXT, request("POST"));
   expect(posted.ok && posted.value.status).toBe(405);
-  expect(readHealthRecord(settings.database)?.report.class).toBe("green");
+  expect(readRecord(settings.database)?.report.class).toBe("green");
   const checks = observeDoctorChecks(settings, currentMs());
   expect(checks.find((check) => check.id === "hub:health")?.status).toBe(
     "pass",
@@ -207,4 +219,39 @@ test("health is served to a host and on the feed listener, and written for the d
   expect(checks.find((check) => check.id === "hub:subscriptions")?.status).toBe(
     "pass",
   );
+});
+
+test("a health record that cannot be read fails jig doctor hub with its reason, never as a hub that has not run", async () => {
+  const { watched, settings } = observer(collector(), refused);
+  expect(
+    observeDoctorChecks(settings, currentMs()).find(
+      (check) => check.id === "hub:health",
+    )?.status,
+  ).toBe("skip");
+  writeFileSync(join(settings.database, "health.json"), "{not json");
+  const checks = observeDoctorChecks(settings, currentMs());
+  const found = (id: string) => {
+    const one = checks.find((check) => check.id === id);
+    return `${one?.status} ${one?.detail}`;
+  };
+  expect(found("hub:health")).toMatch(/^fail .*is not JSON/);
+  expect(found("hub:collector")).toMatch(/^fail cannot tell: .*is not JSON/);
+  expect(found("hub:monitor")).toMatch(/^skip /);
+  expect(found("hub:sweep")).toMatch(/^warn cannot tell: /);
+  for (const check of checks) expect(check.detail).not.toContain("has not run");
+  watched.stop();
+});
+
+test("a health record the hub cannot write is said in its log, with the reason", () => {
+  const { watched, settings, lines } = observer(
+    { collector: null, monitor: null, spendBaseline: {} },
+    refused,
+  );
+  mkdirSync(join(settings.database, "health.json"));
+  watched.refresh();
+  const unwritable = lines.find((line) =>
+    line.includes('"hub.health.unwritable"'),
+  );
+  expect(unwritable).toContain('"code":"unavailable"');
+  expect(unwritable).toContain("cannot write");
 });

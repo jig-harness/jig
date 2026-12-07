@@ -369,6 +369,31 @@ describe("job classes agree with M11's heartbeat classifier", () => {
       "stale",
     );
   });
+  test("a job running after failures counts as degraded in the hub's class", () => {
+    const runs = [
+      {
+        startedAt: NOW - 10 * MINUTE,
+        finishedAt: NOW - 9 * MINUTE,
+        code: "unavailable",
+      },
+      { startedAt: NOW - MINUTE },
+    ];
+    const health = evaluateHealth(
+      input({ since: NOW - 300 * MINUTE, jobs: [{ job, runs }] }),
+    );
+    expect(health.jobs[0]).toMatchObject({
+      class: "running",
+      consecutiveFailures: 1,
+    });
+    expect(health.class).toBe("degraded");
+    const fine = evaluateHealth(
+      input({
+        since: NOW - 300 * MINUTE,
+        jobs: [{ job, runs: cases.running ?? [] }],
+      }),
+    );
+    expect(fine.class).toBe("green");
+  });
   test("a stale job makes the hub stale, never green", () => {
     const health = evaluateHealth(
       input({

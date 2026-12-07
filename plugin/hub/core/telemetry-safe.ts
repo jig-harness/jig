@@ -36,7 +36,7 @@ const DENIED =
 const REASON = "reason";
 
 const SECRET_PATTERNS: readonly RegExp[] = [
-  // Forge and tracker tokens by their published prefixes.
+  // Code-host and tracker tokens by their published prefixes.
   /\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{16,}/g,
   /\blin_(?:api|oauth)_[A-Za-z0-9]{16,}/g,
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,

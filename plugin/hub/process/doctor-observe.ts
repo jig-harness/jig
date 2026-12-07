@@ -180,6 +180,31 @@ function subscriptionsCheck(report: HealthReport | null): DoctorCheck {
   );
 }
 
+/**
+ * The checks when `health.json` is there but cannot be read: the record
+ * fails with its reason, each sink that is set fails since nothing shows
+ * it was reached, and the rest cannot be told.
+ */
+function unreadableChecks(
+  reason: string,
+  observability: typeof NO_OBSERVABILITY,
+): DoctorCheck[] {
+  const fix =
+    "remove the file; the running hub writes it again within a minute";
+  const unknown = `cannot tell: ${reason}`;
+  return [
+    check("hub:health", "fail", reason, fix),
+    ...(["collector", "monitor"] as const).map((sink) =>
+      observability[sink] === null
+        ? check(`hub:${sink}`, "skip", `no observability.${sink} is set`)
+        : check(`hub:${sink}`, "fail", unknown, fix),
+    ),
+    ...["hub:sweep", "hub:subscriptions", "hub:delivery-applied"].map((id) =>
+      check(id, "warn", unknown),
+    ),
+  ];
+}
+
 /** Every check of what the hub observed, for the settings `settings`. */
 export function observeDoctorChecks(
   settings: HubSettings,
@@ -187,7 +212,9 @@ export function observeDoctorChecks(
 ): DoctorCheck[] {
   const observability = settings.observability ?? NO_OBSERVABILITY;
   const running = readServeRecord(settings.database) !== null;
-  const report = readHealthRecord(settings.database)?.report ?? null;
+  const record = readHealthRecord(settings.database);
+  if (!record.ok) return unreadableChecks(record.failure.reason, observability);
+  const report = record.value?.report ?? null;
   const served =
     settings.webhookSources.github !== null ||
     settings.webhookSources.linear !== null;

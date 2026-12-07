@@ -778,7 +778,10 @@ Beside the checks of [Setting it up](#setting-it-up), it reads
 - `hub:delivery-applied`: the apply job's class and the apply lag.
 
 The sweep and delivery checks are skipped where no webhook source is
-served.
+served. A `health.json` that is there but cannot be read or parsed fails
+`hub:health` with the reason, fails each sink that is set, and leaves the
+other checks unable to tell; remove the file and the running hub writes it
+again.
 
 ## Upgrading
 

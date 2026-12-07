@@ -6,7 +6,7 @@
  * one recorder, which keeps every metric name, the export form of every
  * other record, and the local log's lines.
  */
-import { ok, type Outcome } from "../../shared/outcome.ts";
+import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentMs } from "../../shared/time.ts";
 import type { FakePorts } from "../core/__tests__/fake-ports.ts";
 import { fakePorts } from "../core/__tests__/fake-ports.ts";
@@ -50,6 +50,7 @@ import {
   SWEEP_JOB,
 } from "../core/world-scheduling.ts";
 import { processChanges } from "../process/changes.ts";
+import { processScheduling } from "../process/scheduling.ts";
 import { countSources } from "../process/observe.ts";
 import { observedRunner } from "../process/job-runs.ts";
 import {
@@ -556,4 +557,29 @@ export function leakyEmissions(
   });
   const error = new Error(`a unit threw while holding ${token}`);
   rec.port.defect(context, error);
+}
+
+/**
+ * A scheduled job whose failure's reason quotes comment text, as an
+ * upstream error that repeats what it was sent might: the scheduler
+ * reports it as `hub.job.failed`. Resolves once the report was emitted.
+ */
+export async function failureQuotingComment(
+  rec: Recorder,
+  comment: string,
+): Promise<void> {
+  const base = fakePorts();
+  const scheduling = processScheduling({
+    ports: { ...base, observability: rec.port },
+    runner: {
+      run: async () => failed("unavailable", `GitHub answered: ${comment}`),
+    },
+    knownJobs: [APPLY_JOB],
+  });
+  await scheduling.runSoon(redriveContext(), APPLY_JOB);
+  await until(
+    () => rec.records.some((record) => record.name === "hub.job.failed"),
+    "the job's failure report",
+  );
+  scheduling.stop();
 }

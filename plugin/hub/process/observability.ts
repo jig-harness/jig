@@ -12,8 +12,7 @@
  * export form, which carries neither.
  */
 import type { DropReporter } from "../../shared/dropped.ts";
-import type { Defect } from "../../shared/outcome.ts";
-import { ok } from "../../shared/outcome.ts";
+import { Defect, ok } from "../../shared/outcome.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import type {
   Field,
@@ -28,6 +27,7 @@ import {
   safeName,
   scrubText,
 } from "../core/telemetry-safe.ts";
+import { METRIC } from "../core/signals.ts";
 import type { UnitContext } from "../core/unit.ts";
 
 /** Where a line goes; standard error unless a test collects them. */
@@ -107,8 +107,47 @@ function defectRecord(unit: string, at: number): TelemetryRecord {
 }
 
 /**
- * Calls `port` and then each tap with the record's export form; a tap that
- * throws is the tap's defect, kept from the emitting unit.
+ * Reports what a piece of the adapter threw, outside any unit: a defect
+ * through `port`, with its stack, counted under `hub_defects` by its
+ * `boundary`. A port that throws in turn has nowhere further to report.
+ */
+export function reportThrown(
+  port: ObservabilityPort,
+  unit: string,
+  boundary: string,
+  thrown: unknown,
+  now: () => number = currentMs,
+): void {
+  const context: UnitContext = {
+    unit,
+    signal: new AbortController().signal,
+    deadlineAt: Number.MAX_SAFE_INTEGER,
+  };
+  const defect =
+    thrown instanceof Defect
+      ? thrown
+      : new Defect(
+          `${unit} threw: ${thrown instanceof Error ? thrown.message : String(thrown)}`,
+          { cause: thrown },
+        );
+  try {
+    port.defect(context, defect);
+    port.metric(context, {
+      name: METRIC.defects,
+      value: 1,
+      at: now(),
+      labels: { boundary },
+    });
+  } catch {
+    // The port is the last place a defect can go.
+  }
+}
+
+/**
+ * Calls `port` and then each tap with the record's export form. A tap that
+ * throws is the tap's defect: reported through `port` alone, so no tap
+ * hears it, counted under `hub_defects` as the boundary `tap`, and the
+ * other taps still run.
  */
 export function tappedObservability(
   port: ObservabilityPort,
@@ -119,8 +158,8 @@ export function tappedObservability(
     for (const tap of taps)
       try {
         tap(record);
-      } catch {
-        // A tap that fails loses its own copy; the local line was written.
+      } catch (thrown) {
+        reportThrown(port, "hub:tap", "tap", thrown, now);
       }
   };
   return {

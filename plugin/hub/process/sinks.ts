@@ -27,7 +27,11 @@ import { METRIC } from "../core/signals.ts";
 import type { UnitContext } from "../core/unit.ts";
 import { withLedgerPath } from "../../shared/outbound/ledger.ts";
 import { type HttpOutcome, sendHttp } from "../../shared/outbound/http.ts";
-import type { TelemetryRecord, TelemetryTap } from "./observability.ts";
+import {
+  reportThrown,
+  type TelemetryRecord,
+  type TelemetryTap,
+} from "./observability.ts";
 import { otlpLogs, otlpMetrics } from "./otlp.ts";
 import type { ObservabilitySettings } from "./settings-observability.ts";
 
@@ -116,9 +120,9 @@ export function hubSinks(setup: SinkSetup): HubSinks {
 
   const settle = (sink: SinkName, results: readonly HttpOutcome[]) => {
     const at = ports.clock.now();
-    const failure = results.find((result) => !result.ok);
-    const code =
-      failure === undefined || failure.ok ? null : failure.failure.code;
+    const found = results.find((result) => !result.ok);
+    const failure = found === undefined || found.ok ? null : found.failure;
+    const code = failure?.code ?? null;
     kept[sink] = {
       lastAttemptAt: at,
       lastSuccessAt: code === null ? at : kept[sink].lastSuccessAt,
@@ -130,12 +134,13 @@ export function hubSinks(setup: SinkSetup): HubSinks {
       at,
       labels: { sink, result: code ?? "ok" },
     });
-    if (code !== null)
+    if (failure !== null)
       ports.observability.event(SINKS_UNIT, {
         name: "hub.sink.failed",
         at,
-        code,
-        fields: { sink },
+        code: failure.code,
+        // The reason stays in the local log, scrubbed; an export drops it.
+        fields: { sink, reason: failure.reason },
       });
     setup.onResult?.();
   };
@@ -206,15 +211,25 @@ export function hubSinks(setup: SinkSetup): HubSinks {
     );
   };
 
-  /** One drain at a time; a second asks after the first. */
+  /**
+   * One drain at a time; a second asks after the first. The chain the next
+   * drain waits on never rejects: a drain that failed is its caller's to
+   * report, and the next one still runs.
+   */
   const flushOnce = (test: boolean): Promise<void> => {
     const previous = flushing ?? Promise.resolve();
     const next = previous.then(() => drain(test));
-    flushing = next.finally(() => {
-      if (flushing === next) flushing = null;
-    });
+    const settled: Promise<void> = next.then(clear, clear);
+    function clear() {
+      if (flushing === settled) flushing = null;
+    }
+    flushing = settled;
     return next;
   };
+  const rejected = (thrown: unknown) =>
+    reportThrown(ports.observability, "hub:sinks", "sinks", thrown, () =>
+      ports.clock.now(),
+    );
 
   const heartbeat = async () => {
     if (monitor === null) return;
@@ -246,7 +261,7 @@ export function hubSinks(setup: SinkSetup): HubSinks {
     start: () => {
       if (collector === null || timer !== null) return;
       timer = setInterval(() => {
-        void flushOnce(false);
+        flushOnce(false).catch(rejected);
       }, FLUSH_MS);
       timer.unref?.();
     },

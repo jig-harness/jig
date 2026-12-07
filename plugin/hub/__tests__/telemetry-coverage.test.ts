@@ -17,6 +17,7 @@ import type { TelemetryRecord } from "../process/observability.ts";
 import { hubSinks } from "../process/sinks.ts";
 import {
   defect,
+  failureQuotingComment,
   intakeAndFeed,
   leakyEmissions,
   processSignals,
@@ -146,4 +147,34 @@ test("a fixture's token and comment text reach no log line and no OTLP export", 
     ),
   ).toBe(true);
   expect(sent.some((body) => body.includes("GitHub answered"))).toBe(false);
+});
+
+test("a failure's reason that quotes comment text stays in the local log and reaches no exported line", async () => {
+  const quoting = recorder();
+  await failureQuotingComment(quoting, COMMENT);
+  const sent: string[] = [];
+  const sinks = hubSinks({
+    settings: {
+      collector: { endpoint: "http://127.0.0.1:4318", headers: {} },
+      monitor: null,
+      spendBaseline: {},
+    },
+    ledger: join(scratch, "outbound.sqlite"),
+    version: "0.0.0",
+    ports: { clock: { now: currentMs }, observability: quoting.port },
+    fetchImpl: (async (_url: string, init: RequestInit) => {
+      sent.push(String(init.body));
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch,
+  });
+  for (const record of quoting.exported) sinks.tap(record);
+  await sinks.flush();
+  expect(sent.some((body) => body.includes("hub.job.failed"))).toBe(true);
+  for (const line of [
+    ...sent,
+    ...quoting.exported.map((record) => JSON.stringify(record)),
+  ])
+    expect(line).not.toContain(COMMENT);
+  // The local log keeps the reason for the person who runs the hub.
+  expect(quoting.lines.some((line) => line.includes(COMMENT))).toBe(true);
 });

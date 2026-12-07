@@ -7,7 +7,8 @@
  */
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { attempt, type Outcome } from "../../shared/outcome.ts";
+import { errnoCode } from "../../shared/errors.ts";
+import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import type { HealthReport } from "../core/health.ts";
 
 /** The record's file name, in the database directory. */
@@ -44,18 +45,32 @@ export function writeHealthRecord(
   });
 }
 
-/** A JSON record a running hub wrote; null when there is none or it is not of its shape. */
+/**
+ * A JSON record a running hub wrote: null when there is none (no such
+ * file), and a failure, with its reason, when it cannot be read or is not
+ * of its shape.
+ */
 export function readJsonRecord<T>(
   path: string,
   shaped: (value: unknown) => value is T,
-): T | null {
-  const text = attempt("absent", "", () => readFileSync(path, "utf8"));
-  if (!text.ok) return null;
-  const parsed = attempt("invalid", "", (): unknown => JSON.parse(text.value));
-  return parsed.ok && shaped(parsed.value) ? parsed.value : null;
+): Outcome<T | null, "unreadable" | "invalid"> {
+  const text = attempt("unreadable", `cannot read ${path}`, () =>
+    readFileSync(path, "utf8"),
+  );
+  if (!text.ok)
+    return errnoCode(text.failure.cause) === "ENOENT" ? ok(null) : text;
+  const parsed = attempt("invalid", `${path} is not JSON`, (): unknown =>
+    JSON.parse(text.value),
+  );
+  if (!parsed.ok) return parsed;
+  return shaped(parsed.value)
+    ? ok(parsed.value)
+    : failed("invalid", `${path} does not hold the record it should`);
 }
 
-/** The record the hub last wrote; null when there is none or it does not parse. */
-export function readHealthRecord(database: string): HealthRecord | null {
+/** The record the hub last wrote: null when there is none, a failure when it cannot be read. */
+export function readHealthRecord(
+  database: string,
+): Outcome<HealthRecord | null, "unreadable" | "invalid"> {
   return readJsonRecord(join(database, HEALTH_RECORD), isHealthRecord);
 }

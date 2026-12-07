@@ -1026,9 +1026,12 @@ monitor sets it, and a setting that names one is checked to be wired.
 - **What telemetry may carry.** An event, span or log line carries codes,
   ids, counts, durations, target names and versions. It never carries a
   request's or a delivery's body, a header, a token, a URL's credentials or
-  comment text, and a failure's `cause` is exported as its class and code
-  only. A test runs the core over fixtures that hold a token and comment
-  text and fails when either reaches an exported line.
+  comment text. An export carries a failure as its code and class only.
+  The local structured log may also keep a failure's reason, the sentence
+  the hub writes for the person who runs it, with any secret in it
+  replaced; that reason never leaves the machine. A test runs the core over
+  fixtures that hold a token and comment text, a failure reason among
+  them, and fails when either reaches an exported line.
 - **One registry.** The hub's events are declared once and checked by M11's
   event-schema lint, and its metrics are declared in a metric registry
   with their source; M11's no-dark-instruments check fails the gates for a
@@ -1059,8 +1062,11 @@ monitor sets it, and a setting that names one is checked to be wired.
   - the change feed: subscribers held, per kind of subscriber, wake-ups,
     cursors expired, and the polls subscribers did not make, which each
     host counts and reports;
-  - change-to-host latency: from a delivery's admission to the first
-    host answer that names the change;
+  - change-to-host latency: from the change-log bump a delivery's apply or
+    a read made to the first answer to a host that names it. A host's
+    cursor names each bump once, so each answer that names bumps records
+    one sample, the age of the oldest bump it names; the apply lag before
+    the bump is its own signal;
   - quota spent per credential, per repository and per named operation,
     from the cost ledger of [outbound calls](outbound-calls.md), kept
     through the storage port;
@@ -1083,10 +1089,14 @@ monitor sets it, and a setting that names one is checked to be wired.
 | Change-feed wake latency, excluding the intentional hold, 95th percentile over 10 minutes | over 500 milliseconds | over 2 seconds |
 | Change-to-host latency, 95th percentile over 1 hour | over 2 minutes | over 10 minutes |
 | Share of `read` answered by a read-through, over 1 hour | over 20% | over 50% |
-| Drift, share of a sweep's targets | over 2% | over 10% |
+| Drift, share of the targets the sweep read over the last hour (one sweep's cadence) found changed | over 2% | over 10% |
 | A budget's remaining share | under 20% | under 5% |
 | The hub's GitHub spend for a repository, against one host's baseline, trailing 24 hours | over 1.2 times | over 2 times |
 | A sweep or re-validation run | late by half its cadence | late by a whole cadence |
+
+The spend row is judged against one host's daily requests per repository
+as `observability.spend_baseline` sets them; without that setting, or for a
+repository it does not name, the row is not judged.
 
 ### What it spends, and how that is checked
 

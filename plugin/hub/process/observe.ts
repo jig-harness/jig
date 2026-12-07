@@ -33,6 +33,7 @@ import {
 } from "./job-runs.ts";
 import {
   processObservability,
+  reportThrown,
   type TelemetryRecord,
   type TelemetryTap,
   tappedObservability,
@@ -142,9 +143,20 @@ export function hubObserver(options: ObserverOptions): HubObserver {
       sinks: sinks.states(),
     });
   };
+  /** Writes `health.json`; a write that fails is said, with its reason, in the local log. */
   const record = () => {
-    writeHealthRecord(options.settings.database, report());
+    const written = writeHealthRecord(options.settings.database, report());
+    if (!written.ok)
+      late.event(OBSERVE_UNIT, {
+        name: "hub.health.unwritable",
+        at: clock.now(),
+        code: written.failure.code,
+        fields: { reason: written.failure.reason },
+      });
   };
+  /** A sink check or flush that rejected: a defect, never an unhandled rejection. */
+  const rejected = (thrown: unknown) =>
+    reportThrown(late, "hub:sinks", "sinks", thrown, () => clock.now());
   // The sinks count their results through the port their own tap feeds.
   let tapped: ObservabilityPort | null = null;
   const late: ObservabilityPort = {
@@ -172,7 +184,7 @@ export function hubObserver(options: ObserverOptions): HubObserver {
     if (sample.name === METRIC.webhookVerified && labels.source !== undefined)
       verified.set(labels.source, sample.at);
     if (sample.name === METRIC.worldWalkMs && labels.job === SWEEP_JOB)
-      void sinks.check("sweep");
+      sinks.check("sweep").catch(rejected);
   };
   const taps: TelemetryTap[] = [
     (one) => {
@@ -205,7 +217,10 @@ export function hubObserver(options: ObserverOptions): HubObserver {
         name: "hub.health.sources-unreadable",
         at: clock.now(),
         code: "unavailable",
-        fields: { parts: read.failures.join(",") },
+        fields: {
+          parts: [...new Set(read.failures.map((one) => one.part))].join(","),
+          reason: read.failures.map((one) => one.reason).join("; "),
+        },
       });
     countSources(port, sources, clock.now());
     record();
@@ -231,7 +246,7 @@ export function hubObserver(options: ObserverOptions): HubObserver {
     start: () => {
       refresh();
       sinks.start();
-      void sinks.check("start");
+      sinks.check("start").catch(rejected);
       if (timer !== null) return;
       timer = setInterval(refresh, REFRESH_MS);
       timer.unref?.();

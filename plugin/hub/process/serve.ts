@@ -117,7 +117,8 @@ function isServeRecord(value: unknown): value is ServeRecord {
 
 /** Reads what the running hub recorded; null when there is no record. */
 export function readServeRecord(database: string): ServeRecord | null {
-  return readJsonRecord(join(database, SERVE_RECORD), isServeRecord);
+  const read = readJsonRecord(join(database, SERVE_RECORD), isServeRecord);
+  return read.ok ? read.value : null;
 }
 
 /** The webhook listener's routes for the sources the settings name, over their secrets files. */

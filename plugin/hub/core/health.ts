@@ -16,7 +16,6 @@
 import {
   classifyJob,
   type DeclaredJob,
-  type HeartbeatClass,
   type JobClass,
   type JobRunRecord,
 } from "./job-classes.ts";
@@ -105,8 +104,10 @@ export interface HealthReport {
   readonly changes: ChangeFeedSummary;
 }
 
-function jobHealth(job: HeartbeatClass): HealthClass {
-  return job === "running" ? "green" : job;
+/** A job's class as the hub's counts it: a run in progress after failures is still degraded. */
+function jobHealth(job: JobClass): HealthClass {
+  if (job.class !== "running") return job.class;
+  return job.consecutiveFailures > 0 ? "degraded" : "green";
 }
 
 function sinkHealth(sink: SinkState): SinkHealth {
@@ -166,7 +167,7 @@ export function evaluateHealth(input: HealthInput): HealthReport {
   return {
     at: input.now,
     class: worst([
-      ...jobs.map((job) => jobHealth(job.class)),
+      ...jobs.map(jobHealth),
       ...thresholds.map((row) => row.class),
       ...sinks.map((sink) => sink.class),
     ]),
