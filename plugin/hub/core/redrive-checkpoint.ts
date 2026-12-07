@@ -25,11 +25,12 @@ export type Ask = readonly [
   installation: number | null,
 ];
 
-/** What the job has asked for of one GUID: its redeliveries so far, its original time and the attempt last asked about. */
+/** What the job has asked for of one GUID: its redeliveries so far, its original time, and the time and id of the attempt last asked about. */
 export type Asked = readonly [
   redeliveries: number,
   originalAt: number,
   attemptAt: number,
+  attemptId: string,
 ];
 
 /**
@@ -51,6 +52,17 @@ export function own<T>(
   key: string,
 ): T | undefined {
   return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+/** Whether the attempt `id`, delivered at `at`, is newer than what was asked of its GUID: attempts can share a time, so one at the same time is told apart by its id. */
+export function notYetAsked(
+  asked: Asked | undefined,
+  id: string,
+  at: number,
+): boolean {
+  if (asked === undefined) return true;
+  const [, , askedAt, askedId] = asked;
+  return at > askedAt || (at === askedAt && id !== askedId);
 }
 
 /**

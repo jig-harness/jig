@@ -37,6 +37,7 @@ import {
   type Asked,
   coverOriginals,
   mergeSeen,
+  notYetAsked,
   onward,
   own,
   type Resume,
@@ -431,7 +432,7 @@ async function askNext(
       pending: rest,
       asked: {
         ...at.asked,
-        [guid]: [redeliveries + 1, originalAt, attemptAt] satisfies Asked,
+        [guid]: [redeliveries + 1, originalAt, attemptAt, id] satisfies Asked,
       },
       requested: at.requested + 1,
     },
@@ -638,8 +639,8 @@ async function toAsk(
   const cutoff = ports.clock.now() - SWEEP_MS;
   const since = Math.max(at.since, cutoff);
   const candidates = Object.entries(mergeSeen(at.carried, at.seen)).filter(
-    ([guid, [, failedLast, , , newestAt]]) =>
-      failedLast && newestAt > (own(at.asked, guid)?.[2] ?? -Infinity),
+    ([guid, [id, failedLast, , , newestAt]]) =>
+      failedLast && notYetAsked(own(at.asked, guid), id, newestAt),
   );
   const held = await admittedGuids(
     ports,

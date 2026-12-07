@@ -106,6 +106,34 @@ test("new attempts sharing the earlier scan's newest time are read before it res
   ]);
 });
 
+test("a failed redelivery sharing the asked attempt's time is asked for too", async () => {
+  harness = intakeHarness();
+  const at = harness.ports.clock.now() - 1000;
+  const pages: Parameters<typeof fakeGithub>[0] = {
+    [FIRST_PAGE]: {
+      entries: [entry(1, "g-same", "Timed out", at)],
+      next: null,
+    },
+  };
+  const github = fakeGithub(pages);
+  await runRedrive(github, "run-1");
+  pages[FIRST_PAGE] = {
+    entries: [
+      entry(2, "g-same", "Timed out", at, true),
+      entry(1, "g-same", "Timed out", at),
+    ],
+    next: null,
+  };
+  harness.ports.advance(10 * 60_000);
+  await runRedrive(github, "run-2");
+  harness.ports.advance(10 * 60_000);
+  await runRedrive(github, "run-3");
+  expect(github.posts()).toEqual([
+    "/app/hook/deliveries/1/attempts",
+    "/app/hook/deliveries/2/attempts",
+  ]);
+});
+
 test("partial scans keep a delivery's original time and its redelivery cap", async () => {
   harness = intakeHarness();
   const guid = "11111111-2222-4333-8444-555555555555";
