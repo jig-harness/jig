@@ -47,6 +47,7 @@ import {
 } from "./install.ts";
 import { dashboardJobSpec } from "./dashboard-install.ts";
 import { installLabels } from "./install-labels.ts";
+import { startPolicyChecks } from "./lib/start-policy-doctor.ts";
 import { keylessCheck } from "./lib/keyless-doctor.ts";
 import { wakeDoctorCheck } from "./lib/wake-tick.ts";
 import { currentMs } from "../shared/time.ts";
@@ -179,7 +180,8 @@ function machineFileCheck(path: string, installed: boolean): DoctorCheck {
 }
 
 async function doctor({ job }: DoctorContext): Promise<DoctorCheck[]> {
-  const path = machineConfigPath(job?.env ?? process.env);
+  const env = job?.env ?? process.env;
+  const path = machineConfigPath(env);
   const file = machineFileCheck(path, job !== null);
   const local = localPrioritiesCheck(job?.env ?? process.env);
   if (file.status === "skip" && job === null)
@@ -192,7 +194,15 @@ async function doctor({ job }: DoctorContext): Promise<DoctorCheck[]> {
       },
       local,
     ];
-  return [file, orcaCheck(job), ...(await tickHealthChecks(path)), local];
+  const machine = readMachineConfig(path);
+  const policy = machine.ok ? await startPolicyChecks(machine.value, env) : [];
+  return [
+    file,
+    orcaCheck(job),
+    ...(await tickHealthChecks(path)),
+    local,
+    ...policy,
+  ];
 }
 
 async function tickHealthChecks(machinePath: string): Promise<DoctorCheck[]> {

@@ -73,6 +73,7 @@ import {
 } from "../../drive-pr/scripts/lib/state/churn.ts";
 import { DEFAULT_HOTSPOT_MIN_MERGES } from "../../resolve-conflicts/scripts/lib/classify.ts";
 import { SKILL_NAME_PATTERN } from "../../../shared/ci-status.ts";
+import { DEFAULT_START_POLICY } from "../../../shared/priorities/start-policy.ts";
 import { DEFAULT_REMOTE } from "../../../shared/consumer.ts";
 import {
   BOARD_CONFIG_KEYS,
@@ -596,6 +597,11 @@ describe("the reading skills", () => {
         .map((f) => [f.path, f.default]),
     );
     expect(defaults).toEqual({
+      "priorities.start_policy.unallocated": DEFAULT_START_POLICY.unallocated,
+      "priorities.start_policy.hold_bug_other":
+        DEFAULT_START_POLICY.holdOtherBugs,
+      "priorities.start_policy.objective_bugs":
+        DEFAULT_START_POLICY.objectiveBugs,
       "pull_requests.stacking": policy.stacking,
       "pull_requests.mark_ready": policy.markReady,
       "pull_requests.branch_name": policy.branchName,

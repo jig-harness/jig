@@ -523,6 +523,16 @@ describe("no lane keeps a start free", () => {
       priorities: {
         record: { source: "x", blocked: null, lastValid: null, revision: 1 },
         weights: { source: "defaults", problems: [] },
+        policy: {
+          unallocated: "start" as const,
+          holdOtherBugs: false,
+          objectiveBugs: false,
+          sources: {
+            unallocated: "default",
+            holdOtherBugs: "default",
+            objectiveBugs: "default",
+          },
+        },
         ranking: rank(input()),
         enforced: {
           starts: [
@@ -586,5 +596,139 @@ describe("the launch sequence of an applied tick", () => {
   it("rotates the unranked factory pickups when the host did not opt in", () => {
     const seq = pickupSequence(state, {}, wanted);
     expect(seq.map((a) => a.target)).toEqual(["#2", "#4", "#3", "#5"]);
+  });
+});
+
+describe("repository start policy", () => {
+  it("holds unallocated pickups, and host overrides restore them", () => {
+    const h = host();
+    writeFileSync(
+      join(h.repo, ".config", "jig.yaml"),
+      "priorities:\n  start_policy:\n    unallocated: hold\n",
+    );
+    const held = tick(h, true);
+    expect(targets(held)).not.toContain("#1");
+    expect(held.quiet).toContainEqual(
+      expect.objectContaining({
+        target: "#1",
+        why: expect.stringContaining("hold"),
+      }),
+    );
+    writeWeights(h, `repositories:\n  ${SLUG}:\n    unallocated: start\n`);
+    const started = tick(h, true);
+    expect(targets(started)).toContain("#1");
+    expect(part(started).policy.sources.unallocated).toContain(
+      "weights.local.yaml",
+    );
+  });
+
+  it("keeps a repository bug floor independent and allows objective bugs into their lane", () => {
+    const h = host();
+    writeWeights(
+      h,
+      `repositories:\n  ${SLUG}:\n    hold_bug_other: true\n    objective_bugs: true\n`,
+    );
+    const bugs = [wanted("#20", null), wanted("#21", "core-goal")];
+    for (const bug of bugs) if (bug.queueIssue) bug.queueIssue.type = "Bug";
+    const r = report({
+      path: h.repo,
+      slug: SLUG,
+      actions: bugs.map((b) => pickup(b.key)),
+    });
+    const prepared = preparePriorities(r, {
+      slug: SLUG,
+      path: h.repo,
+      defaultBranch: "main",
+      scope: SLUG,
+      pickups: bugs,
+      unplaced: [],
+      trackerComplete: true,
+      nowMs: NOW,
+      env: { JIG_HOME: join(h.home, ".jig") },
+      stateRoot: h.state,
+      enforce: true,
+    });
+    expect(prepared).not.toBeNull();
+    if (!prepared) return;
+    rankPriorities([prepared], NOW, true, true);
+    expect(targets(r)).toEqual(["#21"]);
+    expect(r.quiet).toContainEqual(expect.objectContaining({ target: "#20" }));
+    expect(part(r).enforced?.starts[0]?.lane).toBe("core");
+  });
+});
+
+describe("filtered and per-repository starts", () => {
+  it("admits only unallocated High bugs through a bug and priority filter", () => {
+    const h = host();
+    writeWeights(
+      h,
+      `repositories:\n  ${SLUG}:\n    unallocated:\n      types: [bug]\n      priority: high\n`,
+    );
+    const bugs = [wanted("#30", null), wanted("#31", null)];
+    for (const [i, bug] of bugs.entries())
+      if (bug.queueIssue) {
+        bug.queueIssue.type = "Bug";
+        bug.queueIssue.assignee = null;
+        bug.queueIssue.priority = i === 0 ? 3 : 2;
+      }
+    const r = report({
+      path: h.repo,
+      slug: SLUG,
+      actions: bugs.map((b) => pickup(b.key)),
+    });
+    const p = preparePriorities(r, {
+      slug: SLUG,
+      path: h.repo,
+      defaultBranch: "main",
+      scope: SLUG,
+      pickups: bugs,
+      unplaced: [],
+      trackerComplete: true,
+      nowMs: NOW,
+      env: { JIG_HOME: join(h.home, ".jig") },
+      stateRoot: h.state,
+      enforce: true,
+    });
+    expect(p).not.toBeNull();
+    if (!p) return;
+    rankPriorities([p], NOW, true, true);
+    expect(targets(r)).toEqual(["#31"]);
+    expect(r.quiet).toContainEqual(
+      expect.objectContaining({
+        target: "#30",
+        why: expect.stringContaining("priority"),
+      }),
+    );
+  });
+
+  it("pauses bugs in one repository without pausing another on the same host", () => {
+    const h = host();
+    const other = checkout();
+    writeWeights(h, `repositories:\n  ${SLUG}:\n    hold_bug_other: true\n`);
+    const prepare = (path: string, slug: string, key: string) => {
+      const bug = wanted(key, null);
+      if (bug.queueIssue) bug.queueIssue.type = "Bug";
+      const r = report({ path, slug, actions: [pickup(key)] });
+      const p = preparePriorities(r, {
+        slug,
+        path,
+        defaultBranch: "main",
+        scope: slug,
+        pickups: [bug],
+        unplaced: [],
+        trackerComplete: true,
+        nowMs: NOW,
+        env: { JIG_HOME: join(h.home, ".jig") },
+        stateRoot: h.state,
+        enforce: true,
+      });
+      if (!p) throw new Error("preparation failed");
+      return { r, p };
+    };
+    const a = prepare(h.repo, SLUG, "#40");
+    const b = prepare(other, "example-org/other", "#41");
+    rankPriorities([a.p, b.p], NOW, true, true);
+    expect(targets(a.r)).toEqual([]);
+    expect(targets(b.r)).toEqual(["#41"]);
   });
 });

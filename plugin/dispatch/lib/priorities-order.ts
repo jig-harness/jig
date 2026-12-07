@@ -22,6 +22,11 @@ import type { RankerOutput } from "../../shared/priorities/ranker.ts";
 import type { ItemClass } from "./allocation-store.ts";
 import { batchItemsOf } from "./queue-batch.ts";
 import type { Action } from "./types.ts";
+import {
+  policyReason,
+  type UnallocatedPolicy,
+} from "../../shared/priorities/start-policy.ts";
+import type { SnapshotItem } from "../../shared/priorities/snapshot.ts";
 
 /**
  * One pickup in the enforced order: the lane and objective of the member that
@@ -81,26 +86,31 @@ export function enforcePickupOrder(
   actions: readonly Action[],
   ranking: Ranking,
   classes: Readonly<Record<string, ItemClass>>,
+  policy: UnallocatedPolicy = "start",
+  items: readonly SnapshotItem[] = [],
 ): { actions: Action[]; order: EnforcedOrder } {
   const places = placesOf(ranking);
   const pausedLanes = new Set<WeightedLane>(
     ranking.lanes.filter((l) => !l.inRotation).map((l) => l.lane),
   );
-  const paused = (key: string): WeightedLane | null => {
-    const lane = classes[key]?.lane;
-    return lane !== undefined && isWeightedLane(lane) && pausedLanes.has(lane)
-      ? lane
-      : null;
-  };
-  const own = (key: string): Lane | "unallocated" | null => {
-    const lane = classes[key]?.lane;
-    return lane === undefined || lane === "excluded" ? null : lane;
+  const byKey = new Map(items.map((item) => [item.key, item]));
+  const blocked = (target: string): Withheld | null => {
+    const lane = classes[target]?.lane;
+    if (lane !== undefined && isWeightedLane(lane) && pausedLanes.has(lane))
+      return { target, lane, why: `its lane ${lane} ${PAUSED}` };
+    if (lane !== "unallocated" || policy === "start") return null;
+    const item = byKey.get(target);
+    const why =
+      item === undefined
+        ? "unallocated policy cannot evaluate the item"
+        : policyReason(policy, item);
+    return why === null ? null : { target, lane, why };
   };
   const placed: Placed[] = [];
   const withheld: EnforcedOrder["withheld"] = [];
   actions.forEach((action, index) => {
     if (action.stage !== "pickup" || action.relaunch !== undefined) return;
-    const kept = withoutPaused(action, paused, withheld, own);
+    const kept = withoutPaused(action, blocked, withheld, classes);
     if (kept !== null) placed.push(place(kept, index, places, classes));
   });
   placed.sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1]);
@@ -138,51 +148,70 @@ function placesOf(ranking: Ranking): Places {
 const PAUSED =
   "is out of rotation (weight 0, or a weights file that does not read): it starts nothing while the ranking orders the starts";
 
-/** The pickup without its paused-lane members, each recorded withheld; `null` when its lead's lane is paused. */
+type Withheld = EnforcedOrder["withheld"][number];
+
+/** Hold a blocked lead's entire batch, or remove only the blocked members. */
 function withoutPaused(
   action: Action,
-  paused: (key: string) => WeightedLane | null,
-  withheld: EnforcedOrder["withheld"],
-  own: (key: string) => Lane | "unallocated" | null,
+  blocked: (key: string) => Withheld | null,
+  withheld: Withheld[],
+  classes: Readonly<Record<string, ItemClass>>,
 ): Action | null {
-  const lead = paused(action.target);
+  const lead = blocked(action.target);
   const batch = batchItemsOf(action.evidence.batchItems);
   const members = batch.ok ? (batch.value ?? []) : [];
   if (lead !== null) {
-    withheld.push({
-      target: action.target,
-      lane: lead,
-      why: `its lane ${lead} ${PAUSED}`,
-    });
-    for (const m of members)
-      if (m.key !== action.target)
-        withheld.push({
-          target: m.key,
-          lane: own(m.key) ?? lead,
-          why: `batched behind ${action.target}, whose lane ${lead} ${PAUSED}`,
-        });
+    withheld.push(
+      lead,
+      ...behindLead(
+        lead,
+        members.map((m) => m.key),
+        classes,
+      ),
+    );
     return null;
   }
-  const out = members.filter((m) => paused(m.key) !== null);
-  if (out.length === 0) return action;
-  for (const m of out) {
-    const lane = paused(m.key) as WeightedLane;
-    withheld.push({
-      target: m.key,
-      lane,
-      why: `its lane ${lane} ${PAUSED}; left out of ${action.target}'s batch`,
-    });
+
+  const kept = [];
+  const removed = [];
+  for (const member of members) {
+    const hold = blocked(member.key);
+    if (hold === null) kept.push(member);
+    else {
+      removed.push(member.key);
+      withheld.push({
+        ...hold,
+        why: `${hold.why}; left out of ${action.target}'s batch`,
+      });
+    }
   }
-  const kept = members.filter((m) => paused(m.key) === null);
+  if (removed.length === 0) return action;
   const { batchItems: _, ...evidence } = action.evidence;
   return {
     ...action,
-    reason: `${action.reason}; ${out.map((m) => m.key).join(", ")} left out: a lane out of rotation`,
+    reason: `${action.reason}; ${removed.join(", ")} left out under the priorities policy`,
     evidence:
       kept.length < 2
         ? evidence
         : { ...evidence, batchItems: JSON.stringify(kept) },
   };
+}
+
+function behindLead(
+  lead: Withheld,
+  keys: string[],
+  classes: Readonly<Record<string, ItemClass>>,
+): Withheld[] {
+  return keys
+    .filter((target) => target !== lead.target)
+    .map((target) => {
+      const lane = classes[target]?.lane;
+      return {
+        target,
+        lane: lane === undefined || lane === "excluded" ? lead.lane : lane,
+        why: `batched behind ${lead.target}: ${lead.why}`,
+      };
+    });
 }
 
 /** Where one pickup stands in the enforced order, and the charge and reason its start carries. */

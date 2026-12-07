@@ -57,6 +57,7 @@ export interface RankerInput {
   /** Why objective allocation is blocked (an infeasible newest revision), or `null`. */
   allocationBlocked: string | null;
   weights: LaneWeights;
+  objectiveBugs?: boolean;
   capacity: { starts: number };
   epochs: LaneEpochs;
   week: WeekState;
@@ -112,13 +113,17 @@ export interface RankerOutput {
 
 /** The lanes with ready work in `input`'s snapshot, for the tick's epoch record. */
 export function readyLanes(
-  input: Pick<RankerInput, "snapshot" | "records" | "allocationBlocked">,
+  input: Pick<
+    RankerInput,
+    "snapshot" | "records" | "allocationBlocked" | "objectiveBugs"
+  >,
 ): Set<WeightedLane> {
   const out = new Set<WeightedLane>();
   for (const c of classify(
     input.snapshot.items,
     input.records,
     input.allocationBlocked,
+    input.objectiveBugs,
   ))
     if (
       isReady(c.item) &&
@@ -135,6 +140,7 @@ export function rank(input: RankerInput): RankerOutput {
     input.snapshot.items,
     input.records,
     input.allocationBlocked,
+    input.objectiveBugs,
   );
   const shares = laneShares(input.weights.weights);
   const { pools, excluded, unallocated } = partition(classified);
@@ -257,6 +263,7 @@ function hashesOf(input: RankerInput): Record<string, string> {
     records: hashOf({
       records: input.records,
       blocked: input.allocationBlocked,
+      objectiveBugs: input.objectiveBugs ?? false,
     }),
     weights: hashOf({
       weights: input.weights.weights,
