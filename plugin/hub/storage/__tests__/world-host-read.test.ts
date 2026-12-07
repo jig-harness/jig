@@ -249,10 +249,101 @@ test("two hosts sharing a stale pull cause one authoritative read", async () => 
   }
 });
 
-test("a host refreshes an inactive pull at the requested active bound", async () => {
+const MINUTE = 60_000;
+
+/** Write open pull requests `pulls`, confirmed by a read at `confirmedAt`, carrying the `drive` label when `drive`. */
+async function savePulls(
+  ports: ReturnType<typeof fixture>["ports"],
+  context: UnitContext,
+  pulls: readonly number[],
+  confirmedAt: number,
+  drive: boolean,
+) {
+  const saved = await ports.storage.run(
+    context,
+    repositoryPartition(REPO),
+    writeWorld,
+    {
+      writes: pulls.map((pull) => ({
+        target: `pull:${pull}`,
+        kind: "pull" as const,
+        open: { value: true, version: confirmedAt },
+        driveLabel: { value: drive, version: confirmedAt },
+        facts: [{ fact: "draft", value: false, version: confirmedAt }],
+      })),
+      read: { at: confirmedAt, swept: false },
+      now: confirmedAt,
+      applied: [],
+    },
+  );
+  expect(saved.ok).toBe(true);
+}
+
+/** `ports` with every event it emits kept in `events`. */
+function observing(ports: ReturnType<typeof fixture>["ports"]) {
+  const events: Array<{ name: string; code?: string }> = [];
+  const observed = {
+    ...ports,
+    observability: {
+      ...ports.observability,
+      event: (unit: UnitContext, event: (typeof events)[number]) => {
+        events.push(event);
+        return ports.observability.event(unit, event as never);
+      },
+    },
+  } as typeof ports;
+  return { observed, events };
+}
+
+test("a host's idle pulls inside the background bound and active pulls inside the active bound come from the copy, with no read-through and no mark", async () => {
   const { ports, context, close } = fixture();
   try {
-    const at = await saveStalePull(ports, context);
+    const now = ports.clock.now();
+    const idle = Array.from({ length: 40 }, (_, index) => index + 1);
+    const active = [41, 42];
+    await savePulls(ports, context, idle, now - 30 * MINUTE, false);
+    await savePulls(ports, context, active, now - 5 * MINUTE, true);
+    const { observed, events } = observing(ports);
+    let calls = 0;
+    const read = hostWorldReader(
+      observed,
+      upstream(async () => {
+        calls++;
+        return ok({ writes: [], notModified: true });
+      }),
+    );
+    const answer = await read(context, host("a"), {
+      targets: [...idle, ...active].map((pull) => ({ ...TARGET, pull })),
+      notOlderThan: now - 75 * MINUTE,
+      activeNotOlderThan: now - 10 * MINUTE,
+    });
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return;
+    const body = JSON.parse(answer.value.body);
+    expect(calls).toBe(0);
+    expect(body.failures).toBeUndefined();
+    expect(body.targets).toHaveLength(42);
+    expect(
+      body.targets.map((copy: { active: boolean }) => copy.active),
+    ).toEqual([...idle.map(() => false), ...active.map(() => true)]);
+    expect(
+      events.filter((event) => event.name === "hub.world.read-through-late"),
+    ).toEqual([]);
+    expect(
+      await ports.storage.run(context, repositoryPartition(REPO), takeDueRead, {
+        now: now + 60 * MINUTE,
+      }),
+    ).toEqual(ok(null));
+  } finally {
+    close();
+  }
+});
+
+test("a host's active pull outside the active bound is refreshed with its active details", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const now = ports.clock.now();
+    await savePulls(ports, context, [1], now - 15 * MINUTE, true);
     let calls = 0;
     let active: boolean | undefined;
     const read = hostWorldReader(
@@ -265,19 +356,62 @@ test("a host refreshes an inactive pull at the requested active bound", async ()
     );
     const answer = await read(context, host("a"), {
       targets: [TARGET],
-      notOlderThan: at - 2,
-      activeNotOlderThan: at,
+      notOlderThan: now - 75 * MINUTE,
+      activeNotOlderThan: now - 10 * MINUTE,
     });
     expect(calls).toBe(1);
     expect(active).toBe(true);
-    expect(answer.ok && JSON.parse(answer.value.body)).toEqual({
-      targets: [
-        expect.objectContaining({
-          target: "pull:1",
-          confirmedAt: at - 1,
-        }),
-      ],
+    expect(answer.ok && JSON.parse(answer.value.body).failures).toBeUndefined();
+  } finally {
+    close();
+  }
+});
+
+test("a host's idle pull outside the background bound is refreshed without the active details", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const now = ports.clock.now();
+    await savePulls(ports, context, [1], now - 80 * MINUTE, false);
+    let calls = 0;
+    let active: boolean | undefined;
+    const read = hostWorldReader(
+      ports,
+      upstream(async (_unit, request) => {
+        calls++;
+        active = request.active;
+        return ok({ writes: [], notModified: true });
+      }),
+    );
+    await read(context, host("a"), {
+      targets: [TARGET],
+      notOlderThan: now - 75 * MINUTE,
+      activeNotOlderThan: now - 10 * MINUTE,
     });
+    expect(calls).toBe(1);
+    expect(active).toBe(false);
+  } finally {
+    close();
+  }
+});
+
+test("a host reads a pull with no copy yet with the active details, since it may be active", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const now = ports.clock.now();
+    let active: boolean | undefined;
+    const read = hostWorldReader(
+      ports,
+      upstream(async (_unit, request) => {
+        active = request.active;
+        return ok({ writes: [], notModified: true });
+      }),
+    );
+    await read(context, host("a"), {
+      targets: [TARGET],
+      notOlderThan: now - 75 * MINUTE,
+      activeNotOlderThan: now - 10 * MINUTE,
+    });
+    expect(active).toBe(true);
   } finally {
     close();
   }

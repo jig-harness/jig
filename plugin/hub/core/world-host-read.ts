@@ -328,10 +328,15 @@ export function hostWorldReader(
         ? ok({ ...copied(current.value[0]), ...status })
         : current;
     };
+    // Only a pull request the world view holds active (a `drive` label, or a
+    // drive a host reported within `ACTIVE_REPORT_MS`) is held to the active
+    // bound; an idle one is fresh inside the background bound.
     const fresh = (held: HeldTarget | undefined) =>
       held?.confirmedAt != null &&
       held.confirmedAt >=
-        (target.kind === "pull" ? activeNotOlderThan : notOlderThan);
+        (target.kind === "pull" && held.active === true
+          ? activeNotOlderThan
+          : notOlderThan);
     const observeFailure = (code: string) => {
       ports.observability.event(context, {
         name: "hub.world.target-unreadable",
@@ -408,9 +413,10 @@ export function hostWorldReader(
         partition,
         target: target.target,
         kind: target.kind,
-        // A pull read is refreshed at the active bound, so it must also
-        // retrieve the active-only facts that bound promises to refresh.
-        active: target.kind === "pull" || (latest?.active ?? false),
+        // An active target is refreshed at the active bound, so it must also
+        // retrieve the active-only facts that bound promises to refresh. A
+        // pull request with no copy yet may be active, so it gets them too.
+        active: latest?.active ?? target.kind === "pull",
         ...(latest === undefined ? {} : { held: latest }),
       });
       if (!answer.ok) return currentCopy(unit, refreshFailed(answer.failure));

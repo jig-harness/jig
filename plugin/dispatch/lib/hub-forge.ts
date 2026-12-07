@@ -315,6 +315,22 @@ export function mayBeActive(
 }
 
 /**
+ * Whether `held`'s drive may run or be armed: by its comments where the copy
+ * holds them (`mayBeActive`), else by the hub's world view, which holds a pull
+ * request active for its `drive` label or a drive a host reported recently. A
+ * pull request the world view holds idle is served inside the background
+ * bound, its comments listed on the forge; one the hub says nothing of may be
+ * active.
+ */
+function heldMayBeActive(
+  held: HubHeld,
+  listing: readonly unknown[] | null,
+  login: string | null,
+): boolean {
+  return listing === null ? held.active !== false : mayBeActive(listing, login);
+}
+
+/**
  * The copy of a repository's open pull requests inside their bound, with the
  * comment listings it holds (null for one whose comments it does not), and
  * the pull requests it holds no copy of inside the bound, with why.
@@ -341,7 +357,7 @@ function heldPulls(
     const outside =
       confirmedAt < now - FRESHNESS_BOUND_MS.background
         ? "outside the bound"
-        : confirmedAt < activeSince && mayBeActive(listing, login)
+        : confirmedAt < activeSince && heldMayBeActive(held, listing, login)
           ? "outside the active bound of a pull request whose drive may run or be armed"
           : null;
     if (outside !== null)

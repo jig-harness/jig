@@ -79,6 +79,11 @@ export interface HubHeld {
   target: string;
   open: boolean;
   confirmedAt: number | null;
+  /**
+   * Whether the hub's world view holds the target active (a `drive` label,
+   * or a drive a host reported recently); absent from a hub that does not say.
+   */
+  active?: boolean;
   facts: Record<string, HubHeldFact>;
 }
 
@@ -150,7 +155,13 @@ function heldTarget(value: unknown, notOlderThan: number): HubHeld | null {
       confirmedAt: validRevision(fact.confirmedAt) ? fact.confirmedAt : null,
     };
   }
-  return { target: value.target, open: value.open, confirmedAt, facts };
+  return {
+    target: value.target,
+    open: value.open,
+    confirmedAt,
+    ...(typeof value.active === "boolean" ? { active: value.active } : {}),
+    facts,
+  };
 }
 
 /** The targets of a read as its failure's log names them. */

@@ -1,0 +1,220 @@
+/**
+ * dispatch: which bound an enrolled tick holds an open pull request's copy
+ * to (`lib/hub-forge.ts`). A pull request whose drive may run or be armed is
+ * held to the active bound; one whose comments the copy does not hold (too
+ * many, or one by a person the hub's view does not trust) is judged by the
+ * hub's world view, which says whether it is active. An idle one is served
+ * from a copy inside the background bound, its comments listed on the
+ * forge, so a repository with many such pull requests stays on the copy.
+ */
+import { afterEach, describe, expect, it } from "bun:test";
+import { currentMs, isoFromMs } from "../../shared/time.ts";
+import {
+  hubForgeReads,
+  readHubPulls,
+  STALE_ON_FORGE,
+} from "../lib/hub-forge.ts";
+import type { HubHeld, HubReadSlot } from "../lib/hub-tick.ts";
+import type { TickReads } from "../lib/tick-reads.ts";
+import type { ForgeRequest } from "../lib/world-view.ts";
+import {
+  ledgerComment,
+  openPr,
+  runningLedger,
+  SLUG,
+  type World,
+  world,
+} from "./fixtures.ts";
+import { type Copy, heldCopy } from "./hub-copy-fixture.ts";
+
+const MINUTE_MS = 60_000;
+
+let current: World | null = null;
+afterEach(() => {
+  current?.close();
+  current = null;
+});
+
+/** An open pull request with every field the forge gives one. */
+const fullPr = (number: number) => ({
+  ...openPr(number, `feature/${number}`),
+  body: `Closes #${number + 100}`,
+  createdAt: isoFromMs(currentMs() - 3 * 60 * MINUTE_MS),
+  updatedAt: isoFromMs(currentMs() - 3 * 60 * MINUTE_MS),
+  baseRefOid: "b".repeat(40),
+  isDraft: false,
+  isCrossRepository: false,
+  author: { login: "maintainer", is_bot: false },
+});
+
+/** The copy of `count` open pull requests, numbered from 1, with `running` holding a running drive's ledger. */
+function copyOf(count: number, running: readonly number[] = []): Copy {
+  const w = world();
+  current = w;
+  const pulls = Array.from({ length: count }, (_, at) => at + 1);
+  w.setPrs("open", pulls.map(fullPr));
+  for (const pull of pulls)
+    w.setComments(
+      pull,
+      running.includes(pull)
+        ? [ledgerComment(pull * 100, runningLedger(pull))]
+        : [],
+    );
+  return heldCopy(w);
+}
+
+/** Make `pulls`' copies confirmed `ago` milliseconds before `now`, the hub's world view saying `active` of each (nothing when undefined). */
+function confirm(
+  copy: Copy,
+  pulls: readonly number[],
+  now: number,
+  ago: number,
+  active?: boolean,
+): void {
+  for (const pull of pulls) {
+    const target = copy.get(`pull:${pull}`);
+    if (target === undefined) throw new Error(`no copy of PR #${pull}`);
+    target.confirmedAt = now - ago;
+    if (active !== undefined)
+      (target as typeof target & { active?: boolean }).active = active;
+  }
+}
+
+/** Hold `pulls`' comments as not held, as a pull request past the fact cap is. */
+function notHeld(copy: Copy, pulls: readonly number[]): void {
+  for (const pull of pulls) {
+    const facts = copy.get(`pull:${pull}`)?.facts;
+    if (facts !== undefined)
+      facts.commentsHeld = {
+        value: false,
+        version: 0,
+        copiedAt: 0,
+        confirmedAt: 0,
+      };
+  }
+}
+
+/** Give `pulls` a comment by a person the hub's view does not trust, as a private member reads outside the organization. */
+function untrusted(copy: Copy, pulls: readonly number[], at: number): void {
+  for (const pull of pulls) {
+    const facts = copy.get(`pull:${pull}`)?.facts;
+    if (facts !== undefined)
+      facts[`comment:${pull * 100 + 1}`] = {
+        value: {
+          author: "contributor",
+          association: "CONTRIBUTOR",
+          body: "A note on the change.",
+          createdAt: isoFromMs(at),
+          updatedAt: isoFromMs(at),
+          url: `https://github.com/${SLUG}/pull/${pull}#issuecomment-${pull * 100 + 1}`,
+        },
+        version: at,
+        copiedAt: at,
+        confirmedAt: at,
+      };
+  }
+}
+
+/** The forge part `copy` serves at `now`, through a hub answering from it, with no forge read made. */
+async function served(copy: Copy, now: number) {
+  const repo = copy.get("repo") as unknown as HubHeld;
+  const hub = {
+    read: async (targets: readonly { kind: string; pull?: number }[]) =>
+      targets.map(
+        (target) =>
+          (copy.get(`pull:${target.pull}`) ?? null) as unknown as HubReadSlot,
+      ),
+  };
+  const pulls = await readHubPulls(hub, SLUG, repo, now);
+  const request = {
+    repo: { path: "/unused", slug: SLUG, defaultBranch: "main" },
+    report: {},
+    section: { followupCommand: null },
+    labels: null,
+    nowMs: now,
+  } as unknown as ForgeRequest;
+  const forge: string[] = [];
+  const reads = {
+    comments: { seed: () => undefined },
+    pool: {
+      run: () => {
+        forge.push("open pull");
+        throw new Error("no pull request is read on its own here");
+      },
+    },
+    pullRequestComments: () => {
+      throw new Error("no comment listing is read here");
+    },
+  } as unknown as TickReads;
+  const answer = await hubForgeReads(
+    { pulls, merges: null },
+    request,
+    reads,
+    null,
+    now,
+  );
+  return { answer, report: request.report, forge };
+}
+
+describe("the bound an enrolled tick holds an open pull request's copy to", () => {
+  const idle = Array.from({ length: 2 * STALE_ON_FORGE }, (_, at) => at + 1);
+  const half = idle.length / 2;
+
+  it("serves idle pull requests whose comments the copy does not hold from the copy inside the background bound, their comments listed on the forge", async () => {
+    const now = currentMs();
+    const copy = copyOf(idle.length + 2);
+    confirm(copy, idle, now, 30 * MINUTE_MS, false);
+    notHeld(copy, idle.slice(0, half));
+    untrusted(copy, idle.slice(half), now - 30 * MINUTE_MS);
+    const { answer, report, forge } = await served(copy, now);
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return;
+    expect(report.hubNotServed).toBeUndefined();
+    expect(forge).toEqual([]);
+    const read = await answer.value.repository("/unused");
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    expect(read.value.source).toBe("hub");
+    expect(read.value.open).toHaveLength(idle.length + 2);
+    expect([...read.value.overflow].sort((a, b) => a - b)).toEqual(idle);
+  });
+
+  it("holds to the active bound pull requests whose comments the copy does not hold when the hub's world view says they are active", async () => {
+    const now = currentMs();
+    const copy = copyOf(idle.length);
+    confirm(copy, idle, now, 15 * MINUTE_MS, true);
+    notHeld(copy, idle);
+    const { answer, forge } = await served(copy, now);
+    expect(forge).toEqual([]);
+    expect(answer.ok).toBe(false);
+    if (answer.ok) return;
+    expect(answer.failure.code).toBe("not-held");
+    expect(answer.failure.reason).toContain(
+      "outside the active bound of a pull request whose drive may run or be armed",
+    );
+  });
+
+  it("holds to the active bound pull requests whose comments the copy does not hold when the hub does not say whether they are active", async () => {
+    const now = currentMs();
+    const copy = copyOf(idle.length);
+    confirm(copy, idle, now, 15 * MINUTE_MS);
+    notHeld(copy, idle);
+    const { answer } = await served(copy, now);
+    expect(answer.ok).toBe(false);
+    if (answer.ok) return;
+    expect(answer.failure.reason).toContain("outside the active bound");
+  });
+
+  it("holds to the active bound pull requests whose held ledger shows a running drive, whatever the hub's world view says", async () => {
+    const now = currentMs();
+    const copy = copyOf(idle.length, idle);
+    confirm(copy, idle, now, 15 * MINUTE_MS, false);
+    const { answer } = await served(copy, now);
+    expect(answer.ok).toBe(false);
+    if (answer.ok) return;
+    expect(answer.failure.code).toBe("not-held");
+    expect(answer.failure.reason).toContain(
+      "outside the active bound of a pull request whose drive may run or be armed",
+    );
+  });
+});
