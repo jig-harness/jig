@@ -424,8 +424,13 @@ export function hostWorldReader(
         kind: target.kind,
         // An active target is refreshed at the active bound, so it must also
         // retrieve the active-only facts that bound promises to refresh. A
-        // pull request with no copy yet may be active, so it gets them too.
-        active: latest?.active ?? target.kind === "pull",
+        // pull request with no confirmed copy yet may be active — one a
+        // repository inventory discovered holds no read that says otherwise —
+        // so it gets them too.
+        active:
+          latest !== undefined && latest.confirmedAt != null
+            ? (latest.active ?? target.kind === "pull")
+            : target.kind === "pull",
         ...(latest === undefined ? {} : { held: latest }),
       });
       if (!answer.ok) return currentCopy(unit, refreshFailed(answer.failure));

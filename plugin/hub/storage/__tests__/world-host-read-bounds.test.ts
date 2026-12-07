@@ -2,7 +2,8 @@
  * The freshness bound a host's read holds each pull request's copy to: the
  * active bound for one the world view holds active (a `drive` label, or a
  * drive a host reported recently), the background bound for an idle one, and
- * the active details read only for an active one or one with no copy yet.
+ * the active details read only for an active one or one with no confirmed
+ * copy yet.
  */
 import { expect, test } from "bun:test";
 import { ok } from "../../../shared/outcome.ts";
@@ -152,6 +153,48 @@ test("a host reads a pull with no copy yet with the active details, since it may
   const { ports, context, close } = fixture();
   try {
     const now = ports.clock.now();
+    let active: boolean | undefined;
+    const read = hostWorldReader(
+      ports,
+      upstream(async (_unit, request) => {
+        active = request.active;
+        return ok({ writes: [], notModified: true });
+      }),
+    );
+    await read(context, host("a"), {
+      targets: [TARGET],
+      notOlderThan: now - 75 * MINUTE,
+      activeNotOlderThan: now - 10 * MINUTE,
+    });
+    expect(active).toBe(true);
+  } finally {
+    close();
+  }
+});
+
+test("a host reads a pull a repository inventory discovered, which no read has confirmed, with the active details", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const now = ports.clock.now();
+    const discovered = await ports.storage.run(
+      context,
+      repositoryPartition(REPO),
+      writeWorld,
+      {
+        writes: [
+          {
+            target: "pull:1",
+            kind: "pull" as const,
+            open: { value: true, version: now },
+            facts: [{ fact: "draft", value: false, version: now }],
+          },
+        ],
+        read: null,
+        now,
+        applied: [],
+      },
+    );
+    expect(discovered.ok).toBe(true);
     let active: boolean | undefined;
     const read = hostWorldReader(
       ports,
