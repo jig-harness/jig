@@ -111,6 +111,7 @@ import { latestDeaths, witnessedState, witnessed } from "./launch-recovery.ts";
 import { hostWitness, witnessDriveDeaths } from "./launch-drive-gone.ts";
 import { rowResult } from "./launch-result.ts";
 import { isDrive } from "./launch-kind.ts";
+export { targetOf } from "./launch-target.ts";
 import type { SessionResult } from "./session-result-types.ts";
 import { type ControlRows, controlRows, EMPTY } from "./launch-control-rows.ts";
 import { settleStewardRequestInTx } from "./steward-requests.ts";
@@ -502,15 +503,6 @@ function followupFields(
 ): Pick<LaunchRecord, "command" | "marker"> {
   if (value.action !== "followup") return { command: null, marker: null };
   return { command: value.command ?? null, marker: value.marker ?? null };
-}
-
-/** What a record acts on, as the plan names it: the item, else `PR #<n>`. */
-export function targetOf(
-  record: Pick<LaunchRecord, "item" | "pr"> &
-    Partial<Pick<LaunchRecord, "action">>,
-): string {
-  if (record.action === "steward") return "the steward";
-  return record.item ?? `PR #${String(record.pr)}`;
 }
 
 function isExit(value: unknown): value is LaunchExit {

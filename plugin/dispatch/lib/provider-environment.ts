@@ -35,7 +35,7 @@
 import { SECRET_VARIABLES } from "../../shared/credentials.ts";
 import { Defect } from "../../shared/outcome.ts";
 import { claudeCode } from "../../shared/agent-harness/claude-code.ts";
-import { codex } from "../../shared/agent-harness/codex.ts";
+import { CODEX_NAME, codex } from "../../shared/agent-harness/codex.ts";
 import { harnessOfProgram } from "../../shared/agent-harness/index.ts";
 import { opencode } from "../../shared/agent-harness/opencode.ts";
 import { PROVIDER_IDENTITY_VARIABLE } from "../../skills/drive-pr/scripts/lib/identity.ts";
@@ -158,7 +158,7 @@ interface ProviderRoute {
  * alone (`providerPin`, set beside the route). Any other pair has no route
  * and is not admitted.
  */
-const ROUTES: Record<Harness, Readonly<Record<string, ProviderRoute>>> = {
+const ROUTES = {
   "claude-code": {
     anthropic: {
       credential: "ANTHROPIC_API_KEY",
@@ -191,14 +191,39 @@ const ROUTES: Record<Harness, Readonly<Record<string, ProviderRoute>>> = {
       emptied: [],
     },
   },
-};
+} satisfies Record<Harness, Readonly<Record<string, ProviderRoute>>>;
+
+const COMPATIBLE_ROUTES = {
+  "anthropic-messages": {
+    harness: "claude-code",
+    route: ROUTES["claude-code"].openrouter,
+  },
+  "openai-responses": {
+    harness: CODEX_NAME,
+    route: { ...ROUTES.codex.openai, baseUrl: null },
+  },
+} as const;
+
+export type ProviderProtocol = keyof typeof COMPATIBLE_ROUTES;
+
+export function compatibleRoute(protocol: unknown) {
+  return typeof protocol === "string" &&
+    Object.hasOwn(COMPATIBLE_ROUTES, protocol)
+    ? COMPATIBLE_ROUTES[protocol as ProviderProtocol]
+    : null;
+}
 
 /** How `harness` reaches `provider`; `null` when the routing table has no route for the pair. */
 function providerRoute(
   harness: Harness,
   provider: string,
+  protocol?: ProviderProtocol,
 ): ProviderRoute | null {
-  const routes = ROUTES[harness];
+  if (protocol !== undefined) {
+    const compatible = compatibleRoute(protocol);
+    return compatible?.harness === harness ? compatible.route : null;
+  }
+  const routes: Readonly<Record<string, ProviderRoute>> = ROUTES[harness];
   return Object.hasOwn(routes, provider) ? (routes[provider] ?? null) : null;
 }
 
@@ -206,8 +231,9 @@ function providerRoute(
 export function unroutedProvider(
   harness: Harness,
   provider: string,
+  protocol?: ProviderProtocol,
 ): string | null {
-  if (providerRoute(harness, provider) !== null) return null;
+  if (providerRoute(harness, provider, protocol) !== null) return null;
   const known = Object.keys(ROUTES[harness]).join(", ");
   return `${harness} has no authentication mapping for ${provider} (it reaches ${known})`;
 }
@@ -215,6 +241,7 @@ export function unroutedProvider(
 /** What a provider account's launch adds to its environment, beside its configuration directory, and what its launch record carries. */
 export interface ProviderLaunch {
   harness: Harness;
+  protocol?: ProviderProtocol;
   /** The provider it bills, as a repository's allow list spells it. */
   provider: string;
   /** Where the harness sends its requests; `null` for the program's own default. */
@@ -246,7 +273,7 @@ export function withProviderVariables(
 ): Record<string, string> {
   withoutVariables(env, PROVIDER_KEYS, ROUTING_PREFIXES);
   env[PROVIDER_IDENTITY_VARIABLE] = launch.identity;
-  const route = providerRoute(launch.harness, launch.provider);
+  const route = providerRoute(launch.harness, launch.provider, launch.protocol);
   if (route === null) return env;
   for (const name of route.emptied) env[name] = "";
   if (launch.baseUrl !== null && route.baseUrl !== null)

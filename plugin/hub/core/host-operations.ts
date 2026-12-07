@@ -118,5 +118,14 @@ export const readLineReport = operation<
 export const writeReport = operation<
   ReportRequest & { now: number },
   | { stale: true; reason?: "incomplete-line" }
-  | { stale: false; acknowledgement: number }
+  | {
+      stale: false;
+      acknowledgement: number;
+      /** Split lines over the part limit, acknowledged and not published. */
+      skipped?: readonly {
+        repository: string;
+        generation: number;
+        parts: number;
+      }[];
+    }
 >("writeReport", "change");

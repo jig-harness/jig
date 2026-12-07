@@ -210,6 +210,7 @@ export const QUEUE_KIND_ICONS = {
 export const GROUP_ICONS = {
   starts: is(Play, "starts"),
   held: is(Pause, "held"),
+  "followup-held": is(CirclePause, "follow-up held"),
   reported: is(Flag, "reported"),
   never: is(Ban, "never"),
 } satisfies Record<QueueGroup, IconWord>;
@@ -271,6 +272,7 @@ export const CAUSE_ICONS = {
   "account-startup": is(TriangleAlert, "repeated startup failures"),
   "account-credit": is(Coins, "credit spent"),
   "state-storage": is(HardDrive, "Jig state storage"),
+  "no-allowed-provider": is(ShieldBan, "no allowed provider account"),
 } satisfies Record<NeedCause, IconWord>;
 
 export const EVERYONE_ICONS = {
