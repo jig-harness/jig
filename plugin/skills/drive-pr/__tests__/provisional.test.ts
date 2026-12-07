@@ -186,23 +186,29 @@ describe("provisional-reply.ts", () => {
     expect((await decisions(forge)).decisions).toHaveLength(1);
   });
 
-  it("a retry completes a posted reply after the level changed, with the outcome it posted", async () => {
-    const forge = fakeForge(UNATTENDED);
-    await rule(forge, { verdict: "escalate", class: "escalated" });
-    forge.thread("PRRT_p", [FINDING, PROVISIONAL]);
-    const r = await runIn(
-      forge,
-      join(SCRIPTS, "provisional-reply.ts"),
-      ["PRRT_p", "12", "--class", "escalated", "--what", "kept the budget"],
-      { stdin: "**rejected** — the budget is right.", env: DRIVER },
-    );
-    expectSpawnExit(r, 0);
-    expect(forge.replies()).toEqual([]);
-    expect(forge.resolved()).toEqual(["PRRT_p"]);
-    const { decisions: d } = await decisions(forge);
-    expect(d).toHaveLength(1);
-    expect(d[0]).toMatchObject({ level: "wide", outcome: "wont-fix" });
-  });
+  it.each([
+    ["the level changed", DRIVER],
+    ["the policy became unreadable", { ...DRIVER, DRIVE_PR_POLICY_BASE: "" }],
+  ] as const)(
+    "a retry completes a posted reply after %s",
+    async (_reason, env) => {
+      const forge = fakeForge(UNATTENDED);
+      await rule(forge, { verdict: "escalate", class: "escalated" });
+      forge.thread("PRRT_p", [FINDING, PROVISIONAL]);
+      const r = await runIn(
+        forge,
+        join(SCRIPTS, "provisional-reply.ts"),
+        ["PRRT_p", "12", "--class", "escalated", "--what", "kept the budget"],
+        { stdin: "**rejected** — the budget is right.", env },
+      );
+      expectSpawnExit(r, 0);
+      expect(forge.replies()).toEqual([]);
+      expect(forge.resolved()).toEqual(["PRRT_p"]);
+      const { decisions: d } = await decisions(forge);
+      expect(d).toHaveLength(1);
+      expect(d[0]).toMatchObject({ level: "wide", outcome: "wont-fix" });
+    },
+  );
 
   it("a retry records but never resolves a reply a person commented after, and the sweep parks its reversal", async () => {
     const forge = fakeForge(WIDE);

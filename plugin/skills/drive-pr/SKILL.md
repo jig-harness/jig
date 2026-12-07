@@ -3694,6 +3694,10 @@ reverse it, in one line each. A provisional reply is recorded by
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file .context/scratch/decision.json -- bun "${CLAUDE_SKILL_DIR}/scripts/drive-state.ts" record-decision [PR]
 ```
 
+If the base policy is unreadable, `record-decision` returns exit 3 with
+`POLICY_UNREADABLE`. Park the decision under `human-decision`. Recovery
+can still record a provisional reply already posted.
+
 The level is recorded with it: the level in force when the command runs, or
 the one the object's optional `level` names. Capture the effective level at
 the decision point and pass that value, so a configuration change between the

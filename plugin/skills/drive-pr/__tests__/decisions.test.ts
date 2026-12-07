@@ -36,6 +36,24 @@ function unattendedOverlay(): Record<string, string> {
 }
 
 describe("record-decision", () => {
+  it("refuses a decision when the drive's base policy is unreadable", async () => {
+    const d = stateDirFor("unreadable-policy");
+    const result = await state(
+      d,
+      ["record-decision", "999"],
+      { DRIVE_PR_TARGET: "999", DRIVE_PR_POLICY_BASE: "" },
+      JSON.stringify({
+        class: "file-issue",
+        what: "filed a follow-up",
+        reverse: "close the issue",
+        level: "wide",
+      }),
+    );
+    expectSpawnExit(result, 3);
+    expect(result.stderr).toContain("POLICY_UNREADABLE");
+    expect(result.stderr).toContain("human-decision");
+  });
+
   it("records the level, class, record and how to reverse it", async () => {
     const d = stateDirFor("decision-recorded");
     const env = {

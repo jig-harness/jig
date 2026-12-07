@@ -30,8 +30,10 @@ import { isRecord } from "../../../../../shared/guards.ts";
 import {
   AUTONOMY_LEVELS,
   type AutonomyLevel,
-  currentAutonomy,
+  readPolicySnapshot,
+  resolveAutonomy,
 } from "../../../../../shared/autonomy.ts";
+import { layeredConfig } from "../../../../../shared/consumer.ts";
 import { fail } from "../cli.ts";
 import { PROVISIONAL_OUTCOMES } from "../outcome.ts";
 import type { StateStore } from "./store.ts";
@@ -273,7 +275,16 @@ export async function recordDecision(
   // Otherwise the level the action was authorized under, when the caller
   // captured it: the configuration can change between the action and this
   // command.
-  const level = completing ? "wide" : (input.level ?? currentAutonomy().level);
+  const policy = readPolicySnapshot();
+  if (!completing && policy.from === "unreadable")
+    fail(
+      3,
+      `record-decision: POLICY_UNREADABLE: ${policy.reason}; park the decision under human-decision.`,
+    );
+  const level = completing
+    ? "wide"
+    : (input.level ??
+      resolveAutonomy(layeredConfig(), process.env, undefined, policy).level);
   if (PROVISIONAL_CLASSES.has(input.class as DecisionClass) && level !== "wide")
     fail(
       3,

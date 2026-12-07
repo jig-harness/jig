@@ -624,6 +624,17 @@ development and shipped as a version.
   dispatcher, `jig ask` and `jig send`. It uses each person's latest edit,
   keeps other text as a free answer, and leaves conflicting choices or
   notes disputed. Any person's answer prevents a provisional decision.
+- **Base-branch autonomy policy.** The driver resolves the base from the
+  forge before each round and exports its fetched commit. For stacked pull
+  requests it also exports the integration branch's commit as a bound.
+  The drive treats a pass's environment as trusted (accepted risk). The
+  driver and pass run under the same account, which can change the exported
+  values and local refs. Checking ancestry against a local ref would still
+  trust data writable by that account. When the snapshot is unreadable,
+  autonomy falls back to attended and `record-decision` refuses with
+  `POLICY_UNREADABLE` (exit 3). The pass parks the decision under
+  `human-decision`. Recovery can still record a provisional reply already
+  posted, so the boundary sweep can find it.
 - **Reasoned.** Each pass decides, for every finding, its outcome and its
   fix, at the repository's
   [autonomy level](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
