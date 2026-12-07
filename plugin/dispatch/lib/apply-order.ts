@@ -7,6 +7,8 @@ export interface PendingRepository {
   applyRearmRequests?(): Promise<void>;
   apply(group: LaunchGroup): Promise<void>;
   finish(): Promise<void>;
+  /** Called once its close is done: the tick gives up the repository's observe locks (`tick-act-lock.ts`). */
+  done?(): void;
 }
 
 /** Let each background stage lead after all repositories have led both launch groups. */
@@ -42,9 +44,11 @@ export interface HostTurns {
 }
 
 /**
- * Turn the repository order after both groups have led and finish
- * notifications after all launches. With `host`, the background group's
- * pickups start in the host's order rather than repository by repository.
+ * Turn the repository order after both groups have led. A repository's
+ * notifications and close follow its own launches of the last group, so it
+ * is done, and its observe locks given up, without waiting for the
+ * repositories after it. With `host`, the background group's pickups start
+ * in the host's order rather than repository by repository.
  */
 export async function applyInTurns(
   repositories: PendingRepository[],
@@ -58,14 +62,22 @@ export async function applyInTurns(
     ...repositories.slice(start),
     ...repositories.slice(0, start),
   ];
-  for (const group of groups) {
+  for (const [index, group] of groups.entries()) {
+    const close = async (repository: PendingRepository) => {
+      if (index < groups.length - 1) return;
+      await repository.finish();
+      repository.done?.();
+    };
     if (group === "drives")
       for (const repository of ordered) await repository.applyRearmRequests?.();
     if (group === "background" && host !== undefined && ordered.length > 1)
-      await inHostOrder(ordered, host);
-    else for (const repository of ordered) await repository.apply(group);
+      await inHostOrder(ordered, host, close);
+    else
+      for (const repository of ordered) {
+        await repository.apply(group);
+        await close(repository);
+      }
   }
-  for (const repository of ordered) await repository.finish();
 }
 
 /**
@@ -78,6 +90,7 @@ export async function applyInTurns(
 async function inHostOrder(
   ordered: readonly PendingRepository[],
   host: HostTurns,
+  close: (repository: PendingRepository) => Promise<void>,
 ): Promise<void> {
   const repos = ordered.map((r, i) => r.repo ?? `#${i}`);
   const turns = cooperativeTurns(host.order(repos));
@@ -86,7 +99,7 @@ async function inHostOrder(
     await turns.run(
       ordered.map((r, i) => ({
         repo: repos[i] as string,
-        run: () => r.apply("background"),
+        run: () => r.apply("background").then(() => close(r)),
       })),
     );
   } finally {

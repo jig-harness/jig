@@ -818,7 +818,7 @@ function takeLockAt(path: string): Lock {
 }
 
 /**
- * The act lock, `tick.lock`: one tick acts per machine. It is the file every
+ * The act lock, `tick.lock`: one tick decides per machine. It is the file every
  * earlier version took for its whole tick, so a tick of an older version and
  * one of this version never act at once. Returns its release, or the holder.
  */
