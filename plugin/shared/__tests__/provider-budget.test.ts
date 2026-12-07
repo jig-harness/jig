@@ -130,6 +130,46 @@ describe("a pass's cost", () => {
     });
   });
 
+  test("an invalid Claude request makes the whole transcript unavailable", () => {
+    const transcript = [
+      {
+        type: "assistant",
+        message: {
+          id: "valid",
+          model: "some-model",
+          usage: {
+            input_tokens: 1,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+            output_tokens: 1,
+          },
+        },
+      },
+      {
+        type: "assistant",
+        message: {
+          id: "invalid",
+          model: "some-model",
+          usage: {
+            input_tokens: 1,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+          },
+        },
+      },
+    ]
+      .map((record) => JSON.stringify(record))
+      .join("\n");
+
+    expect(claudeCode.usage(transcript)).toEqual({
+      ok: false,
+      failure: {
+        code: "not-supplied",
+        reason: "the transcript has invalid token counts",
+      },
+    });
+  });
+
   test("a reported cost comes first; with neither a cost nor a price it is unknown; a flat-rate plan's is flat", () => {
     const usage = {
       inputTokens: 1,

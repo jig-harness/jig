@@ -85,8 +85,10 @@ function modelOf(message: Line): string | null {
     : null;
 }
 
-/** One Claude Code request's usage, from an assistant record; `null` when the record carries none. */
-function claudeRequest(record: Line): { key: string; request: Request } | null {
+/** One Claude Code request's usage, or `invalid` when a request's token counts do not read. */
+function claudeRequest(
+  record: Line,
+): { key: string; request: Request } | "invalid" | null {
   if (record.type !== "assistant") return null;
   const message = mapping(record.message);
   const usage = mapping(message?.usage);
@@ -104,7 +106,7 @@ function claudeRequest(record: Line): { key: string; request: Request } | null {
     cacheRead === null ||
     output === null
   )
-    return null;
+    return "invalid";
   return {
     key,
     request: {
@@ -160,6 +162,8 @@ export function claudeCodeUsage(
     return failed("not-supplied", "the transcript is malformed or incomplete");
   for (const record of transcript) {
     const read = claudeRequest(record);
+    if (read === "invalid")
+      return failed("not-supplied", "the transcript has invalid token counts");
     if (read !== null) requests.set(read.key, read.request);
   }
   const all = [...requests.values()];
