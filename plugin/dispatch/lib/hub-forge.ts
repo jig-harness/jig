@@ -390,7 +390,9 @@ function onTheirOwn(
       "not-held",
       `${unheld.length} open pull requests the hub's copy does not serve, more than ${STALE_ON_FORGE} read on their own; PR #${first}: ${stale.get(first)}`,
     );
-  return ok([...copies.oversized, ...unheld]);
+  // Keep the reads in pull-number order across concurrent page reads, so the
+  // first failed read names the same pull whichever page answered first.
+  return ok([...copies.oversized.toSorted((a, b) => a - b), ...unheld]);
 }
 
 /**
@@ -587,8 +589,10 @@ export async function readHubMerges(
     mergePages,
   );
   if (!copies.ok) return copies;
-  const [large] = copies.value.oversized;
-  const [missing] = copies.value.unheld;
+  // Keep the fallback's choice stable across concurrent page reads: the
+  // smallest pull number names the missing or oversized merge.
+  const large = copies.value.oversized.toSorted((a, b) => a - b)[0];
+  const [missing] = [...copies.value.unheld].sort(([a], [b]) => a - b);
   if (missing !== undefined)
     return failed(
       "not-held",
@@ -616,7 +620,10 @@ function heldMerges(
 ): Held<HeldMerges> {
   const merged: MergedPr[] = [];
   const listings = new Map<number, unknown[] | null>();
-  for (const [pull, held] of copies) {
+  // The copies arrive in concurrent page order; check them in pull-number
+  // order, so the fallback names the same merge whichever page answered first.
+  const ordered = [...copies].sort(([a], [b]) => a - b);
+  for (const [pull, held] of ordered) {
     if ((held.confirmedAt ?? 0) < now - FRESHNESS_BOUND_MS.background)
       return failed(
         "not-held",

@@ -21,15 +21,12 @@ export function repoFailure(report: RepoReport): string | null {
 }
 
 /** Why the tick exits 1, in one sentence. */
-export function tickFailure(
-  receipt: TickReceipt,
-  afterQuotaWait = false,
-): string {
+export function tickFailure(receipt: TickReceipt): string {
   if (receipt.defect !== undefined) return receipt.defect.reason;
   if (receipt.applyWithheld !== undefined)
     return `--apply was withheld: ${receipt.applyWithheld}`;
   // After a quota wait, the dashboard write is the cause that counts.
-  if (afterQuotaWait && receipt.lineFailed !== undefined)
+  if (receipt.quotaWait === true && receipt.lineFailed !== undefined)
     return `the dashboard line was not written: ${receipt.lineFailed}`;
   const failing = receipt.repos.flatMap((r) => {
     const why = repoFailure(r);

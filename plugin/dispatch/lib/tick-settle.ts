@@ -451,7 +451,7 @@ function settleTick(
     receipt.exitStatus === 1 &&
     onlyPreResetRefusals(receipt, nowMs)
   ) {
-    context.tickQuotaWait = true;
+    receipt.quotaWait = true;
     return null;
   }
   context.tickSettledExit = receipt.exitStatus;
@@ -461,7 +461,7 @@ function settleTick(
   } else if (receipt.exitStatus === 1 || keyless(receipt))
     recordFailure(
       { repo: "", ...scope, kind: "tick" },
-      tickFailure(receipt, context.tickQuotaWait),
+      tickFailure(receipt),
       nowMs,
       failureSettings(machine),
       root,
@@ -538,7 +538,7 @@ export function finalizeTickFailure(
   if (context.failuresSettled !== true) return;
   if (context.tickSettledExit === receipt.exitStatus) return;
   if (
-    context.tickQuotaWait &&
+    receipt.quotaWait === true &&
     receipt.lineFailed === undefined &&
     receipt.defect === undefined
   )
