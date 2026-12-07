@@ -428,6 +428,35 @@ function ledgerOnly(r: DriveReads): boolean {
 }
 
 /** The holder: this machine's launch, else an open launch claim, else a live driver nobody dispatched. */
+const UNVERIFIED_CLAIM =
+  "a drive launch claim author's repository permission could not be verified";
+
+/** Whether a launch claim's author could not be verified, so the claim may hold the drive. */
+function launchClaimUnverified(r: DriveReads): boolean {
+  return r.claims.some((claim) => claim.authorityUnverified === true);
+}
+
+/** The holder the records name, or none once the running driver died. */
+function liveHolder(
+  r: DriveReads,
+  ledger: Ledger | null,
+  ctx: AskContext,
+  died: ReturnType<typeof diedOf>,
+): Holder | "none" {
+  return died === null ? holderOf(r, ledger, ctx) : "none";
+}
+
+/** A holder that cannot be ruled out: a launch claim whose author's repository permission did not read. */
+function unverifiedHolder(r: DriveReads): Holder {
+  return {
+    stage: "rearm",
+    host: "unknown",
+    generation: r.row?.generation ?? null,
+    process: "unknown",
+    why: UNVERIFIED_CLAIM,
+  };
+}
+
 function holderOf(
   r: DriveReads,
   ledger: Ledger | null,
@@ -753,12 +782,8 @@ export async function readDrive(
     row: await localDriveRow(ctx.reading, ctx.checkout, pr, mode),
   };
   const ledger = ledgerOf(reads.snapshot);
-  const claimAuthorityUnreadable = reads.claims.some(
-    (claim) => claim.authorityUnverified === true,
-  );
-  const coordination = claimAuthorityUnreadable
-    ? "a drive launch claim author's repository permission could not be verified"
-    : ledger;
+  const claimAuthorityUnreadable = launchClaimUnverified(reads);
+  const coordination = claimAuthorityUnreadable ? UNVERIFIED_CLAIM : ledger;
   const read = typeof coordination === "string" ? null : coordination;
   if (read !== null) reads.parks = await readParkAnswers(ctx, pr, read, raw);
   reads.keptAnswers = await keptAnswerEntries(ctx, pr, read, raw);
@@ -772,16 +797,8 @@ export async function readDrive(
   const presence = await runningPresence(read, doc, ledgerOnly(reads));
   const died = diedOf(presence);
   const holder = claimAuthorityUnreadable
-    ? {
-        stage: "rearm",
-        host: "unknown",
-        generation: reads.row?.generation ?? null,
-        process: "unknown" as const,
-        why: "a drive launch claim author's repository permission could not be verified",
-      }
-    : died === null
-      ? holderOf(reads, read, ctx)
-      : "none";
+    ? unverifiedHolder(reads)
+    : liveHolder(reads, read, ctx, died);
   const armHold =
     pull.read &&
     doc.state === "OPEN" &&

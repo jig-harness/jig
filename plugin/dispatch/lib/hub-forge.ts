@@ -74,7 +74,10 @@ import {
   READ_OVERSIZED,
 } from "../../hub/core/host-read-size.ts";
 import { log } from "../../shared/log.ts";
-import { parseLedger } from "../../skills/drive-pr/scripts/lib/state/ledger.ts";
+import {
+  type ParsedLedger,
+  parseLedger,
+} from "../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { outboundOf } from "../../shared/outbound/failure.ts";
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
@@ -316,19 +319,29 @@ export function mayBeActive(
   if (listing === null) return true;
   const snapshot = snapshotFromListing(listing, login);
   const parsed = snapshot.canonical?.parsed;
-  // Hub comments carry no permission evidence: an active ledger whose author
-  // is not yet verified still holds the pull request to the active bound.
+  // Hub comments carry no permission evidence: a ledger whose author is not
+  // yet verified still holds the pull request to the active bound when it
+  // runs or does not read.
   if (
     snapshot.untrusted.some((comment) =>
-      driveMayBeActive(parseLedger(comment.body)),
+      ledgerMayRun(parseLedger(comment.body)),
     )
   )
     return true;
-  // A ledger that does not read is an unreadable drive, not evidence that none
-  // runs: the observe phase classes a damaged or unknown-version ledger
-  // `unplaced` over a failed read.
   if (parsed === undefined) return snapshot.malformed.length > 0;
-  return parsed.kind !== "ledger" || driveMayBeActive(parsed);
+  return ledgerMayRun(parsed);
+}
+
+/**
+ * Whether a ledger comment may stand for a running drive. A ledger that does
+ * not read is an unreadable drive, not evidence that none runs: the observe
+ * phase classes a damaged or unknown-version ledger `unplaced` over a failed
+ * read. A comment that opens no ledger marker leaves nothing that could run.
+ */
+function ledgerMayRun(parsed: ParsedLedger | null): boolean {
+  return (
+    parsed !== null && (parsed.kind !== "ledger" || driveMayBeActive(parsed))
+  );
 }
 
 /** An incomplete or untrusted listing cannot establish that the drive is idle. */
