@@ -270,7 +270,7 @@ export interface StaleCause {
    * never in a fresh tree, which would not carry the work.
    */
   tree?: { actor: string; here: boolean };
-  /** Changes an earlier launch of the same record may have acted on before a replay moved `change` on; each counts as re-driven. */
+  /** Changes an earlier launch of the same record may have acted on before a replay moved `change` on, or, for a park on a conflict, the pair of heads it conflicts at; each counts as re-driven. */
   earlier?: string[];
   /** For a stall, a spent CI-repair budget or a stop on a conflict: the re-drives allowed at `change` (`redrive-config.ts`); absent, one. */
   redrives?: number;

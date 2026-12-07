@@ -1,10 +1,15 @@
 /** The machine file's provider accounts: what loads, what is refused, and the identity each derives. */
 import { describe, expect, it } from "bun:test";
-import { homedir } from "node:os";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { dump } from "../../shared/yaml.ts";
 import { parseMachineConfigText } from "../lib/machine-config.ts";
-import { providerIdentity } from "../lib/provider-account.ts";
+import { providerHold, providerIdentity } from "../lib/provider-account.ts";
+
+import { providerLaunchOf } from "../lib/accounts.ts";
+import { providerRefusal } from "../lib/provider-allow.ts";
+import { withProviderVariables } from "../lib/provider-environment.ts";
 
 const COMMAND = { credential_command: ["op", "read", "--no-newline"] };
 
@@ -31,6 +36,170 @@ function refusal(accounts: unknown[], top?: Record<string, unknown>): string {
   expect(parsed.ok).toBe(false);
   return parsed.ok ? "" : parsed.failure.reason;
 }
+
+const COMPATIBLE = {
+  ...COMMAND,
+  provider_profiles: {
+    messages: {
+      protocol: "anthropic-messages",
+      credential_env: "ANTHROPIC_AUTH_TOKEN",
+      allowed_hosts: ["api.openscale.so"],
+    },
+    responses: {
+      protocol: "openai-responses",
+      credential_env: "OPENAI_API_KEY",
+      allowed_hosts: ["api.openscale.so"],
+    },
+  },
+};
+
+describe("compatible provider profiles", () => {
+  for (const [provider, harness, path, key] of [
+    ["messages", "claude-code", "anthropic", "ANTHROPIC_AUTH_TOKEN"],
+    ["responses", "codex", "v1", "OPENAI_API_KEY"],
+  ] as const) {
+    it(`loads, holds and isolates a compatible ${harness} account`, () => {
+      const config_dir = mkdtempSync(join(tmpdir(), "compatible-provider-"));
+      try {
+        const url = `https://api.openscale.so/${path}`;
+        const parsed = load(
+          [router({ provider, harness, base_url: url, config_dir })],
+          COMPATIBLE,
+        );
+        if (!parsed.ok) expect(parsed.failure.reason).toBe("");
+        if (!parsed.ok) return;
+        const [account] = parsed.value.accounts;
+        expect(account).toBeDefined();
+        if (account === undefined) return;
+        expect(providerHold(account)).toContain("cross-host redirects");
+        const launch = providerLaunchOf(account);
+        expect(launch).toBeDefined();
+        if (launch === undefined) return;
+        const env = withProviderVariables(
+          {
+            Anthropic_Api_Key: "ambient",
+            OpenAi_Api_Key: "ambient",
+            GEMINI_API_KEY: "ambient",
+            OPENROUTER_API_KEY: "ambient",
+          },
+          launch,
+          "routed",
+        );
+        expect(Object.values(env)).not.toContain("ambient");
+        expect(env[key]).toBe("routed");
+        if (harness === "claude-code") {
+          expect(env.ANTHROPIC_BASE_URL).toBe(url);
+          expect(env.ANTHROPIC_API_KEY).toBe("");
+        } else {
+          expect(env.OPENAI_BASE_URL).toBeUndefined();
+        }
+        expect(
+          providerRefusal(account, {
+            repo: "example/project",
+            providers: ["anthropic", "openai"],
+          }),
+        ).toContain("provider-not-allowed");
+        expect(
+          providerRefusal(account, {
+            repo: "example/project",
+            providers: [provider],
+          }),
+        ).toBeNull();
+      } finally {
+        rmSync(config_dir, { recursive: true, force: true });
+      }
+    });
+  }
+
+  it("does not hold a built-in route on the compatible-profile redirect guard", () => {
+    const config_dir = mkdtempSync(join(tmpdir(), "built-in-provider-"));
+    try {
+      const parsed = load([router({ config_dir })]);
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) return;
+      const [account] = parsed.value.accounts;
+      expect(account && providerHold(account)).toBeNull();
+    } finally {
+      rmSync(config_dir, { recursive: true, force: true });
+    }
+  });
+
+  it("holds a profile if account settings can redirect the harness", () => {
+    const config_dir = mkdtempSync(join(tmpdir(), "compatible-provider-"));
+    try {
+      for (const [provider, harness, base_url, file, override] of [
+        [
+          "messages",
+          "claude-code",
+          "https://api.openscale.so/anthropic",
+          "settings.json",
+          '{"env":{"ANTHROPIC_BASE_URL":"https://other.example"}}',
+        ],
+        [
+          "responses",
+          "codex",
+          "https://api.openscale.so/v1",
+          "config.toml",
+          'model_provider = "other"\n[model_providers.other]\nbase_url = "https://other.example"',
+        ],
+      ] as const) {
+        writeFileSync(join(config_dir, file), override);
+        const parsed = load(
+          [router({ provider, harness, base_url, config_dir })],
+          COMPATIBLE,
+        );
+        expect(parsed.ok).toBe(true);
+        if (!parsed.ok) continue;
+        const [account] = parsed.value.accounts;
+        expect(account && providerHold(account)).toContain(file);
+      }
+    } finally {
+      rmSync(config_dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses bypasses of the profile pin and incompatible harnesses", () => {
+    const account = { provider: "messages", harness: "claude-code" };
+    for (const base_url of [
+      "https://other.example/anthropic",
+      "http://api.openscale.so/anthropic",
+      "https://api.openscale.so/%61nthropic",
+    ]) {
+      expect(refusal([router({ ...account, base_url })], COMPATIBLE)).toContain(
+        "base_url",
+      );
+    }
+    expect(
+      refusal(
+        [
+          router({
+            ...account,
+            harness: "codex",
+            base_url: "https://api.openscale.so/v1",
+          }),
+        ],
+        COMPATIBLE,
+      ),
+    ).toContain("anthropic-messages");
+    expect(
+      refusal([router({ ...account, base_url: null })], COMPATIBLE),
+    ).toContain("base_url");
+  });
+
+  it("refuses credential variables outside the harness's routing namespace", () => {
+    expect(
+      refusal([], {
+        ...COMPATIBLE,
+        provider_profiles: {
+          messages: {
+            ...COMPATIBLE.provider_profiles.messages,
+            credential_env: "PATH",
+          },
+        },
+      }),
+    ).toContain("credential_env");
+  });
+});
 
 describe("a provider account", () => {
   it("loads with a derived identity, its harness's vendor and a directory of its own", () => {
