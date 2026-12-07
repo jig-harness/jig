@@ -158,6 +158,7 @@ function latestRuns(
 ): unknown[] | null {
   const latest = new Map<string, { id: number; run: unknown }>();
   for (const [id, check] of checks) {
+    if (typeof check.head !== "string") return null;
     if (check.head !== head) continue;
     if (!("url" in check) || !("suite" in check)) return null;
     const key = JSON.stringify([check.suite, check.name]);
@@ -182,6 +183,8 @@ function statusContexts(
   statuses: ReadonlyArray<[string, Record<string, unknown>]>,
   head: string,
 ): unknown[] | null {
+  if (statuses.some(([, status]) => typeof status.head !== "string"))
+    return null;
   const current = statuses.filter(([, status]) => status.head === head);
   if (current.some(([, status]) => !("url" in status))) return null;
   return current.map(([context, status]) => ({
@@ -447,6 +450,14 @@ export function heldOpenPull(
   held: HubHeld,
   slug: string,
 ): Held<Record<string, unknown>> {
+  // Validate these families before any incomplete pull or required-field
+  // refusal: a malformed record means the copy cannot safely serve any
+  // partial view of this pull request.
+  if (family(held, "check:") === null || family(held, "status:") === null)
+    return failed(
+      "malformed",
+      `a check or status of PR #${pullNumber(held) ?? "?"} does not read`,
+    );
   const whole = wholePull(held);
   if (!whole.ok) return whole;
   const number = whole.value;

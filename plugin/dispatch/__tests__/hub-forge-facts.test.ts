@@ -10,6 +10,7 @@
 import { describe, expect, it } from "bun:test";
 import { listedPullRequest, restComment } from "../lib/forge-batch.ts";
 import { listedOpen } from "../lib/forge.ts";
+import { PULL_READ_INCOMPLETE } from "../../hub/core/world-operations.ts";
 import { mayBeActive } from "../lib/hub-forge.ts";
 import {
   heldComments,
@@ -260,12 +261,22 @@ describe("an open pull request from the hub's copy", () => {
     }
   });
 
+  it("does not treat a check or status without a head as a superseded fact", () => {
+    for (const extra of [
+      { "check:12": { name: "ci", head: null } },
+      { "status:old": { state: "failure", head: null } },
+    ])
+      expect(refusal(held(extra))).toBe("not-held");
+  });
+
   it("is malformed when a check or status it holds does not read", () => {
     for (const copy of [
       held({ "check:12": "a run" }),
       held({ "status:lint": 5 }),
       // Whatever else the copy lacks.
       held({ "check:12": "a run", mergeableHead: "d".repeat(40) }, ["closing"]),
+      held({ "status:lint": 5, [PULL_READ_INCOMPLETE]: "page limit" }),
+      held({ "check:12": "a run" }, ["headRef"]),
     ]) {
       const node = heldOpenPull(copy, SLUG);
       expect(node.ok ? "served" : node.failure).toEqual({
