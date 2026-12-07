@@ -205,7 +205,7 @@ function usageRows(root: string): number {
   ).n;
 }
 
-describe("a subscription pass's usage", () => {
+describe("a Claude Code subscription pass's usage", () => {
   it("records a Claude Code pass's tokens by kind, its subagents' apart, and no cost, reservation or ledger row", () => {
     const configDir = temp("pass-usage-claude-");
     claudeTranscripts(configDir, [
@@ -262,7 +262,9 @@ describe("a subscription pass's usage", () => {
     expect(launchPass(record.id)).toBeNull();
     expect(ledgerReport({}).rows).toHaveLength(0);
   });
+});
 
+describe("a Codex subscription pass's usage", () => {
   it("records a Codex pass's tokens from its rollout, the session its program printed", () => {
     const configDir = temp("pass-usage-codex-");
     codexRollout(configDir);
@@ -290,7 +292,9 @@ describe("a subscription pass's usage", () => {
     });
     expect(ledgerReport({}).rows).toHaveLength(0);
   });
+});
 
+describe("usage that cannot be read", () => {
   it("keeps a pass whose transcript is missing or unreadable as unavailable, never zero, and its end unchanged", () => {
     const root = temp("pass-usage-state-");
     const missing = subscriptionLaunch(
@@ -361,7 +365,9 @@ describe("a provider pass's usage", () => {
       costMicros: 1_250_000,
     });
   });
+});
 
+describe("an unfinished provider pass's usage", () => {
   it("keeps an unfinished OpenCode pass's usage as partial and its cost unknown", () => {
     const { account, record } = providerLaunch();
     const root = temp("pass-usage-state-");
@@ -387,7 +393,9 @@ describe("a provider pass's usage", () => {
       outcome: "failed",
     });
   });
+});
 
+describe("settling a provider launch again", () => {
   it("is recorded once when the same launch is settled again: one usage row, one ledger request", () => {
     const { account, record } = providerLaunch();
     const root = temp("pass-usage-state-");

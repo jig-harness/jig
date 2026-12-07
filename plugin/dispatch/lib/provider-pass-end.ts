@@ -59,7 +59,12 @@ import {
   launchSessions,
   launchUsageRead,
 } from "./provider-usage.ts";
-import { passUsageRow, recordPassUsage } from "./pass-usage.ts";
+import {
+  type PassUsageRow,
+  type PassUsageWrite,
+  passUsageRow,
+  recordPassUsage,
+} from "./pass-usage.ts";
 import { removeLaunchTranscripts } from "./provider-transcripts.ts";
 import type { Ran } from "./run-stage.ts";
 
@@ -258,6 +263,33 @@ function sayOverCeiling(
   );
 }
 
+/** Write the launch's pass-usage row once (`pass-usage.ts`). */
+function writeUsage(
+  record: LaunchRecord,
+  ran: ProviderRun,
+  row: {
+    read: LaunchUsageRead;
+    billing: PassUsageRow["billing"];
+    costMicros: number | null;
+    partial: boolean;
+  },
+  at: { nowMs: number; root: string },
+): PassUsageWrite {
+  return recordPassUsage(
+    passUsageRow({
+      record,
+      ran,
+      usage: row.read.usage,
+      subagents: row.read.subagents,
+      billing: row.billing,
+      costMicros: row.costMicros,
+      partial: row.partial,
+      nowMs: at.nowMs,
+    }),
+    at.root,
+  );
+}
+
 /** Record what the launch cost, on the budget record and the ledger. */
 function settleCost(
   record: ProviderRecord,
@@ -281,21 +313,10 @@ function settleCost(
     },
     fallbackRow(record, account, nowMs),
   );
-  const written = recordPassUsage(
-    passUsageRow({
-      record,
-      ran,
-      usage,
-      subagents: read.subagents,
-      billing: account?.provider?.billing ?? "pay-per-token",
-      costMicros: cost.costMicros,
-      partial,
-      nowMs,
-    }),
-    at.root,
-  );
+  const billing = account?.provider?.billing ?? "pay-per-token";
+  const row = { read, billing, costMicros: cost.costMicros, partial };
   // The launch was settled before: its hour already counts it.
-  if (written === "already") return;
+  if (writeUsage(record, ran, row, at) === "already") return;
   recordPassLedger({
     provider: record.provider.provider,
     identity: record.provider.identity,
@@ -355,19 +376,16 @@ function settleSubscriptionUsage(
   root: string,
 ): void {
   try {
-    const nowMs = currentMs();
     const read = usageOf(record, ran, root);
-    recordPassUsage(
-      passUsageRow({
-        record,
-        ran,
-        usage: read.usage,
-        subagents: read.subagents,
-        billing: "subscription",
-        costMicros: null,
-        nowMs,
-      }),
-      root,
+    const row = { read, billing: "subscription" as const, costMicros: null };
+    writeUsage(
+      record,
+      ran,
+      { ...row, partial: false },
+      {
+        nowMs: currentMs(),
+        root,
+      },
     );
   } catch (error) {
     swallow(error, "the subscription launch's usage was not recorded");

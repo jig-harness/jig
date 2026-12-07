@@ -97,6 +97,66 @@ function subagentUsage(
   return { tokens, byRole };
 }
 
+type Harness = NonNullable<ReturnType<typeof harnessNamed>>;
+
+/** A session's transcript text and its subagents'; `null` when any is not found or the launch's texts pass `MOST_BYTES`. */
+interface SessionTexts {
+  text: string;
+  subagents: { text: string; role: string | null }[];
+}
+
+/** Read one session's transcripts, adding their size to `bytes`. */
+function sessionTexts(
+  harness: Harness,
+  record: Pick<LaunchRecord, "configDir" | "createdAt">,
+  session: string,
+  bytes: { read: number },
+): SessionTexts | null {
+  const path = harness.transcript({
+    configDir: record.configDir,
+    session,
+    startedMs: parseMs(record.createdAt),
+    walk: forEachDirEntry,
+  });
+  // A session whose transcript is not found leaves the launch's cost unknown, never undercounted.
+  if (path === null) return null;
+  const readText = (file: string): string | null => {
+    bytes.read += statSync(file).size;
+    return bytes.read > MOST_BYTES ? null : readFileSync(file, "utf8");
+  };
+  const text = readText(path);
+  if (text === null) return null;
+  const subagents: SessionTexts["subagents"] = [];
+  for (const subagent of harness.subagentTranscripts?.(path, forEachDirEntry) ??
+    []) {
+    const sub = readText(subagent.path);
+    if (sub === null) return null;
+    subagents.push({ text: sub, role: subagent.role });
+  }
+  return { text, subagents };
+}
+
+/** Every session's transcripts; `null` when any could not be read whole. */
+function launchTexts(
+  harness: Harness,
+  record: Pick<LaunchRecord, "configDir" | "createdAt">,
+  sessions: readonly string[],
+): SessionTexts[] | null {
+  const bytes = { read: 0 };
+  const read: SessionTexts[] = [];
+  try {
+    for (const session of sessions) {
+      const texts = sessionTexts(harness, record, session, bytes);
+      if (texts === null) return null;
+      read.push(texts);
+    }
+  } catch (error) {
+    swallow(error, "a launch's transcript was not read for its usage");
+    return null;
+  }
+  return read;
+}
+
 /**
  * What the launch's sessions report it used. Each session's subagents'
  * transcripts, where its harness files them apart, are read with it: their
@@ -106,48 +166,19 @@ export function launchUsageRead(
   record: Pick<LaunchRecord, "vendor" | "configDir" | "createdAt">,
   sessions: readonly string[] | null,
 ): LaunchUsageRead {
-  if (sessions === null) return NOTHING_READ;
   const harness = harnessNamed(record.vendor);
-  if (harness === null || !harness.capabilities.usage) return NOTHING_READ;
-  const texts: string[] = [];
-  const subagents: { text: string; role: string | null }[] = [];
-  let bytes = 0;
-  const readText = (path: string): string | null => {
-    bytes += statSync(path).size;
-    return bytes > MOST_BYTES ? null : readFileSync(path, "utf8");
-  };
-  for (const session of sessions) {
-    const path = harness.transcript({
-      configDir: record.configDir,
-      session,
-      startedMs: parseMs(record.createdAt),
-      walk: forEachDirEntry,
-    });
-    // A session whose transcript is not found leaves the launch's cost unknown, never undercounted.
-    if (path === null) return NOTHING_READ;
-    try {
-      const text = readText(path);
-      if (text === null) return NOTHING_READ;
-      texts.push(text);
-      for (const subagent of harness.subagentTranscripts?.(
-        path,
-        forEachDirEntry,
-      ) ?? []) {
-        const sub = readText(subagent.path);
-        if (sub === null) return NOTHING_READ;
-        subagents.push({ text: sub, role: subagent.role });
-      }
-    } catch (error) {
-      swallow(error, "a launch's transcript was not read for its usage");
-      return NOTHING_READ;
-    }
-  }
-  if (texts.length === 0) return NOTHING_READ;
+  if (sessions === null || harness === null || !harness.capabilities.usage)
+    return NOTHING_READ;
+  const texts = launchTexts(harness, record, sessions);
+  if (texts === null || texts.length === 0) return NOTHING_READ;
   const read = (text: string) => {
     const usage = harness.usage(text);
     return usage.ok ? usage.value : null;
   };
-  const usage = read([...texts, ...subagents.map((s) => s.text)].join("\n"));
+  const subagents = texts.flatMap((t) => t.subagents);
+  const usage = read(
+    [...texts.map((t) => t.text), ...subagents.map((s) => s.text)].join("\n"),
+  );
   return usage === null
     ? NOTHING_READ
     : { usage, subagents: subagentUsage(read, subagents) };
