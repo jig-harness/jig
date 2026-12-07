@@ -36,6 +36,13 @@ export interface PassUsage {
     unpricedInputTokens: number;
     unpricedOutputTokens: number;
   };
+  /** The same tokens by kind, where the harness separates them: the uncached input, the cache-written and cache-read input, and the output. */
+  tokens?: {
+    input: number;
+    cacheWrite: number;
+    cacheRead: number;
+    output: number;
+  };
 }
 
 /** A pass's cost and where it came from. */

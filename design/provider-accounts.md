@@ -41,7 +41,15 @@ the 402, 429 and 401 policies are built (`plugin/dispatch/lib/provider-spend.ts`
 `provider-pass-end.ts`, `provider-park.ts`, `plugin/shared/outbound/provider-*.ts`),
 and so is the read of an OpenCode Go account's [usage windows](#usage-windows)
 before each launch (`plugin/dispatch/lib/usage-windows.ts`,
-`plugin/shared/outbound/opencode-go-usage.ts`).
+`plugin/shared/outbound/opencode-go-usage.ts`). Every dispatched pass, on a
+subscription account and a provider account alike, also gets one
+pass-usage row at its end (`plugin/dispatch/lib/pass-usage.ts`): its
+uncached, cache-written and cache-read input and its output, its
+subagents' tokens apart and by role where the harness files their
+transcripts apart, its stage, account, harness, model, duration and how it
+ended. A subscription pass's row carries no cost and takes no reservation,
+so a report can price its tokens from a rate card; usage that could not be
+read is kept as unavailable or partial, never as zero.
 The rest is not built yet: the allow list's reach over the measurement's replays
 and the repository need when no allowed account exists, redirect
 refusal (see [the routing environment](#the-routing-environment)) and a

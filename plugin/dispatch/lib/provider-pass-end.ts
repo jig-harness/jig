@@ -1,6 +1,10 @@
 /**
- * The end of a launch on a provider account, settled by its wrapper before
- * the exit is published (design/outbound-calls.md § Model providers):
+ * The end of a launch, settled by its wrapper before the exit is published
+ * (design/outbound-calls.md § Model providers). On every account, the
+ * launch's usage is recorded once in its pass-usage row (`pass-usage.ts`):
+ * a subscription account's tokens, read through its harness's `usage`
+ * operation, with no cost, no reservation and no ledger row of its own. A
+ * launch on a provider account is settled further:
  *
  * 1. **Its cost.** The usage its sessions' transcripts report
  *    (`provider-usage.ts`) is costed: the reported cost, else the configured
@@ -9,6 +13,8 @@
  *    (`shared/outbound/provider-budget.ts`), and the hourly ledger gains the
  *    pass under `model-provider:<provider>` and its stage. A flat-rate
  *    plan's pass is recorded as flat, not priced per token.
+ *    The hourly ledger gains the pass only when its pass-usage row was not
+ *    already there, so settling the same launch again adds nothing.
  * 2. **Its refusal.** A pass of the wrapper's own (a pickup's, a follow-up's,
  *    a steward's) that failed on a provider's refusal parks its account by
  *    class (`provider-park.ts`). A drive's refusal reaches the account through
@@ -48,7 +54,12 @@ import { credentialResolved } from "./provider-credential.ts";
 import type { ProviderAccount } from "./provider-account.ts";
 import { parkForRefusal, parkZone } from "./provider-park.ts";
 import { launchItem, spendOf } from "./provider-spend.ts";
-import { launchSessions, launchUsage } from "./provider-usage.ts";
+import {
+  type LaunchUsageRead,
+  launchSessions,
+  launchUsageRead,
+} from "./provider-usage.ts";
+import { passUsageRow, recordPassUsage } from "./pass-usage.ts";
 import { removeLaunchTranscripts } from "./provider-transcripts.ts";
 import type { Ran } from "./run-stage.ts";
 
@@ -96,7 +107,7 @@ type ProviderRun = Pick<
   | "timedOut"
   | "outputTruncated"
 > &
-  Partial<Pick<Ran, "signal" | "started">>;
+  Partial<Pick<Ran, "signal" | "started" | "exited">>;
 
 /**
  * `usage` as the account's price list reads it: where the usage names no model,
@@ -135,23 +146,30 @@ function priceList(
 }
 
 /** Read authoritative usage, including a stream collector's explicit unknown result. */
-function usageOf(record: ProviderRecord, ran: ProviderRun, root: string) {
+function usageOf(
+  record: LaunchRecord,
+  ran: ProviderRun,
+  root: string,
+): LaunchUsageRead {
   // A null collector result must never fall back to the bounded diagnostic tail.
-  if (ran.usage !== undefined) return ran.usage;
-  const usage = launchUsage(
+  if (ran.usage !== undefined) return { usage: ran.usage, subagents: null };
+  const read = launchUsageRead(
     record,
     launchSessions(record, printedSession(record, ran), root),
   );
   if (
-    usage !== null ||
+    read.usage !== null ||
     ran.code !== 0 ||
     record.vendor !== "opencode" ||
     ran.output === undefined
   )
-    return usage;
+    return read;
 
-  const read = harnessNamed(record.vendor)?.usage(ran.output);
-  return read?.ok === true ? read.value : null;
+  const printed = harnessNamed(record.vendor)?.usage(ran.output);
+  return {
+    usage: printed?.ok === true ? printed.value : null,
+    subagents: null,
+  };
 }
 
 /** Whether a launch may have left a model step unfinished. Scale each drive by its pass completion report. */
@@ -171,15 +189,16 @@ function providerPassIncomplete(
   );
 }
 
-/** What the launch cost, from its sessions' usage and the account's billing and models. */
+/** What the launch cost, from its sessions' usage and the account's billing and models; `partial` where its usage covers only the steps that finished. */
 function costOf(
   record: ProviderRecord,
   account: MachineAccount | undefined,
   ran: ProviderRun,
   at: { root: string; drivePassesCompleted: boolean },
-): { usage: PassUsage | null; cost: PassCost } {
+): { read: LaunchUsageRead; cost: PassCost; partial: boolean } {
   const provider = account?.provider;
-  const usage = usageOf(record, ran, at.root);
+  const read = usageOf(record, ran, at.root);
+  const usage = read.usage;
   const billing = provider?.billing ?? "pay-per-token";
   const priced = pricedUsage(usage, ran.model, provider);
   const models = priceList(record.vendor, priced, provider);
@@ -189,13 +208,14 @@ function costOf(
     billing === "flat-rate" ||
     !providerPassIncomplete(record, ran, at.drivePassesCompleted)
   )
-    return { usage, cost };
+    return { read, cost, partial: false };
 
   // Unknown cost keeps the whole reservation beside the completed steps'
   // known cost, covering requests without a finished event.
   const observedMicros = cost.costMicros ?? cost.reportedMicros;
   return {
-    usage,
+    read,
+    partial: true,
     cost: {
       source: "unknown",
       costMicros: null,
@@ -246,7 +266,8 @@ function settleCost(
   at: { nowMs: number; root: string; drivePassesCompleted: boolean },
 ): void {
   const { nowMs } = at;
-  const { usage, cost } = costOf(record, account, ran, at);
+  const { read, cost, partial } = costOf(record, account, ran, at);
+  const usage = read.usage;
   settlePass(
     {
       launch: record.id,
@@ -260,6 +281,21 @@ function settleCost(
     },
     fallbackRow(record, account, nowMs),
   );
+  const written = recordPassUsage(
+    passUsageRow({
+      record,
+      ran,
+      usage,
+      subagents: read.subagents,
+      billing: account?.provider?.billing ?? "pay-per-token",
+      costMicros: cost.costMicros,
+      partial,
+      nowMs,
+    }),
+    at.root,
+  );
+  // The launch was settled before: its hour already counts it.
+  if (written === "already") return;
   recordPassLedger({
     provider: record.provider.provider,
     identity: record.provider.identity,
@@ -312,9 +348,35 @@ function parkOnRefusal(
   return { refused: true, parked };
 }
 
+/** Record a subscription account's launch's usage: its tokens only, with no cost, reservation or ledger row. */
+function settleSubscriptionUsage(
+  record: LaunchRecord,
+  ran: ProviderRun,
+  root: string,
+): void {
+  try {
+    const nowMs = currentMs();
+    const read = usageOf(record, ran, root);
+    recordPassUsage(
+      passUsageRow({
+        record,
+        ran,
+        usage: read.usage,
+        subagents: read.subagents,
+        billing: "subscription",
+        costMicros: null,
+        nowMs,
+      }),
+      root,
+    );
+  } catch (error) {
+    swallow(error, "the subscription launch's usage was not recorded");
+  }
+}
+
 /**
- * Settle a provider account's launch as its wrapper ends it; nothing for a
- * subscription account's. Says whether a provider refusal was read, and its
+ * Settle a launch as its wrapper ends it: a subscription account's records
+ * its usage alone; a provider account's is settled whole. Says whether a provider refusal was read, and its
  * park written, so the wrapper keeps its startup classifier from walling the
  * account again, and records an unwritten park as an unrecorded wall.
  */
@@ -329,7 +391,10 @@ export function settleProviderEnd(
   } = {},
 ): RefusalEnd {
   const provider = record.provider;
-  if (provider === undefined) return { refused: false, parked: true };
+  if (provider === undefined) {
+    settleSubscriptionUsage(record, ran, options.root ?? stateRoot());
+    return { refused: false, parked: true };
+  }
   try {
     const at = {
       nowMs: currentMs(),

@@ -326,9 +326,11 @@ development and shipped as a version.
   as a headless pass on `/jig:do-item <key>` (or `work-batch` for a served
   batch), keeping its served-person claim context. It records the exit
   every way, with the last question of a follow-up pass that stopped short
-  of done; on a provider account it first records what the launch cost on
-  the budget record and the cost ledger (`dispatch/lib/provider-pass-end.ts`),
-  and then writes a drive's or a follow-up's end onto the
+  of done; first it records what the pass used, one row per launch, its
+  tokens by kind read through the harness's `usage` operation, on a
+  subscription account with no cost (`dispatch/lib/pass-usage.ts`), and on
+  a provider account also what the launch cost on the budget record and the
+  cost ledger (`dispatch/lib/provider-pass-end.ts`), and then writes a drive's or a follow-up's end onto the
   [shared claim](#shared-records-several-hosts-on-one-repository) the tick
   made for its launch. The claim is the wrapper's
   [process identity](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),

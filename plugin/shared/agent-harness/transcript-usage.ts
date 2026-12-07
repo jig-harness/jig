@@ -14,7 +14,12 @@
  *   estimate is at its vendor's prices, not the provider's, and is not read.
  * - **Codex** writes `token_count` events whose `total_token_usage` is the
  *   session's running total, and a `turn_context` naming the model. Its
- *   transcript carries no cost.
+ *   transcript carries no cost. Its input includes the cached input, which
+ *   it counts apart (`cached_input_tokens`) and which is read from the
+ *   cache; it counts no cache writes, and its output includes reasoning.
+ *
+ * Each also reports its tokens by kind (`tokens`): the uncached input, the
+ * cache-written and cache-read input, and the output.
  */
 import { failed, ok, type Outcome } from "../outcome.ts";
 import type { HarnessUsage, NotSupplied } from "./port.ts";
@@ -50,6 +55,9 @@ function mapping(value: unknown): Line | null {
 
 interface Request {
   input: number;
+  uncached: number;
+  cacheWrite: number;
+  cacheRead: number;
   output: number;
   model: string | null;
   cost: number | null;
@@ -78,13 +86,16 @@ function claudeRequest(record: Line): { key: string; request: Request } | null {
   const key = requestKey(record, message);
   if (key === null) return null;
   const cost = usage.cost;
+  const uncached = count(usage.input_tokens);
+  const cacheWrite = count(usage.cache_creation_input_tokens);
+  const cacheRead = count(usage.cache_read_input_tokens);
   return {
     key,
     request: {
-      input:
-        count(usage.input_tokens) +
-        count(usage.cache_creation_input_tokens) +
-        count(usage.cache_read_input_tokens),
+      input: uncached + cacheWrite + cacheRead,
+      uncached,
+      cacheWrite,
+      cacheRead,
       output: count(usage.output_tokens),
       model: modelOf(message),
       cost: typeof cost === "number" && Number.isFinite(cost) ? cost : null,
@@ -118,28 +129,38 @@ export function claudeCodeUsage(
   if (all.length === 0)
     return failed("not-supplied", "the transcript reports no usage");
   const costs = all.map((r) => r.cost);
+  const sum = (of: (r: Request) => number) =>
+    all.reduce((total, r) => total + of(r), 0);
   return ok({
-    inputTokens: all.reduce((sum, r) => sum + r.input, 0),
-    outputTokens: all.reduce((sum, r) => sum + r.output, 0),
+    inputTokens: sum((r) => r.input),
+    outputTokens: sum((r) => r.output),
     model: mainModel(all),
     costUsd:
       all.length > 0 && costs.every((c) => c !== null)
-        ? costs.reduce((sum: number, c) => sum + (c ?? 0), 0)
+        ? costs.reduce((total: number, c) => total + (c ?? 0), 0)
         : null,
+    tokens: {
+      input: sum((r) => r.uncached),
+      cacheWrite: sum((r) => r.cacheWrite),
+      cacheRead: sum((r) => r.cacheRead),
+      output: sum((r) => r.output),
+    },
   });
 }
 
 /** What a Codex rollout (one or several, joined by newlines) reports a pass used: each session's last running total. */
 export function codexUsage(text: string): Outcome<HarnessUsage, NotSupplied> {
   let input = 0;
+  let cached = 0;
   let output = 0;
-  let session: { input: number; output: number } | null = null;
+  let session: { input: number; cached: number; output: number } | null = null;
   let model: string | null = null;
   let counted = false;
   for (const record of lines(text)) {
     const payload = mapping(record.payload);
     if (record.type === "session_meta" && session !== null) {
       input += session.input;
+      cached += session.cached;
       output += session.output;
       counted = true;
       session = null;
@@ -152,15 +173,33 @@ export function codexUsage(text: string): Outcome<HarnessUsage, NotSupplied> {
     if (total !== null)
       session = {
         input: count(total.input_tokens),
+        // The cached input is part of the input, never more than it.
+        cached: Math.min(
+          count(total.cached_input_tokens),
+          count(total.input_tokens),
+        ),
         output: count(total.output_tokens),
       };
   }
   if (session !== null) {
     input += session.input;
+    cached += session.cached;
     output += session.output;
     counted = true;
   }
   if (!counted)
     return failed("not-supplied", "the transcript reports no usage");
-  return ok({ inputTokens: input, outputTokens: output, model, costUsd: null });
+  return ok({
+    inputTokens: input,
+    outputTokens: output,
+    model,
+    costUsd: null,
+    // A rollout names no cache writes: its cached input is what was read.
+    tokens: {
+      input: input - cached,
+      cacheWrite: 0,
+      cacheRead: cached,
+      output,
+    },
+  });
 }

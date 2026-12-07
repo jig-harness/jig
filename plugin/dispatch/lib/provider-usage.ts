@@ -4,7 +4,9 @@
  * passes, `round-sessions.ts`) is found in its harness's transcripts under the
  * account's configuration directory, and the harness's `usage` operation reads
  * the tokens, the model and any reported cost from them
- * (`shared/agent-harness/transcript-usage.ts`).
+ * (`shared/agent-harness/transcript-usage.ts`). A session's subagents'
+ * transcripts, which Claude Code files beside the session's own, are read
+ * with it, and their tokens are also kept apart by role.
  *
  * A launch with no session, any session whose transcript is not found, a
  * harness that reads no usage, or transcripts too large to read whole,
@@ -50,16 +52,70 @@ export function launchSessions(
   return [...sessions];
 }
 
-/** What the launch's sessions report it used; `null` when nothing was read. */
-export function launchUsage(
+/** What a launch's subagents used, apart from its sessions' own requests: their tokens, and by the role each ran as where it was recorded. */
+export interface SubagentUsage {
+  tokens: number;
+  byRole: Record<string, number>;
+}
+
+/** What a launch's sessions report it used, with what its subagents used of it. */
+export interface LaunchUsageRead {
+  /** The whole launch's usage, its subagents' requests included; `null` when nothing was read. */
+  usage: PassUsage | null;
+  /** `null` where the harness files no subagent transcripts apart, or none was read. */
+  subagents: SubagentUsage | null;
+}
+
+const NOTHING_READ: LaunchUsageRead = { usage: null, subagents: null };
+
+/** The role a subagent with no recorded role is counted under. */
+const UNKNOWN_ROLE = "unknown";
+
+/** All four kinds of a usage's tokens; its input and output where it does not separate them. */
+function tokensOf(usage: PassUsage): number {
+  const t = usage.tokens;
+  return t === undefined
+    ? usage.inputTokens + usage.outputTokens
+    : t.input + t.cacheWrite + t.cacheRead + t.output;
+}
+
+/** What `usage` reads of each subagent transcript, by its role. */
+function subagentUsage(
+  read: (text: string) => PassUsage | null,
+  subagents: readonly { text: string; role: string | null }[],
+): SubagentUsage | null {
+  if (subagents.length === 0) return null;
+  const byRole: Record<string, number> = {};
+  let tokens = 0;
+  for (const subagent of subagents) {
+    const used = read(subagent.text);
+    if (used === null) continue;
+    const role = subagent.role ?? UNKNOWN_ROLE;
+    byRole[role] = (byRole[role] ?? 0) + tokensOf(used);
+    tokens += tokensOf(used);
+  }
+  return { tokens, byRole };
+}
+
+/**
+ * What the launch's sessions report it used. Each session's subagents'
+ * transcripts, where its harness files them apart, are read with it: their
+ * requests count once in the whole, and apart as `subagents`.
+ */
+export function launchUsageRead(
   record: Pick<LaunchRecord, "vendor" | "configDir" | "createdAt">,
   sessions: readonly string[] | null,
-): PassUsage | null {
-  if (sessions === null) return null;
+): LaunchUsageRead {
+  if (sessions === null) return NOTHING_READ;
   const harness = harnessNamed(record.vendor);
-  if (harness === null || !harness.capabilities.usage) return null;
+  if (harness === null || !harness.capabilities.usage) return NOTHING_READ;
   const texts: string[] = [];
+  const subagents: { text: string; role: string | null }[] = [];
   let bytes = 0;
+  const readText = (path: string): string | null => {
+    bytes += statSync(path).size;
+    return bytes > MOST_BYTES ? null : readFileSync(path, "utf8");
+  };
   for (const session of sessions) {
     const path = harness.transcript({
       configDir: record.configDir,
@@ -68,17 +124,39 @@ export function launchUsage(
       walk: forEachDirEntry,
     });
     // A session whose transcript is not found leaves the launch's cost unknown, never undercounted.
-    if (path === null) return null;
+    if (path === null) return NOTHING_READ;
     try {
-      bytes += statSync(path).size;
-      if (bytes > MOST_BYTES) return null;
-      texts.push(readFileSync(path, "utf8"));
+      const text = readText(path);
+      if (text === null) return NOTHING_READ;
+      texts.push(text);
+      for (const subagent of harness.subagentTranscripts?.(
+        path,
+        forEachDirEntry,
+      ) ?? []) {
+        const sub = readText(subagent.path);
+        if (sub === null) return NOTHING_READ;
+        subagents.push({ text: sub, role: subagent.role });
+      }
     } catch (error) {
       swallow(error, "a launch's transcript was not read for its usage");
-      return null;
+      return NOTHING_READ;
     }
   }
-  if (texts.length === 0) return null;
-  const usage = harness.usage(texts.join("\n"));
-  return usage.ok ? usage.value : null;
+  if (texts.length === 0) return NOTHING_READ;
+  const read = (text: string) => {
+    const usage = harness.usage(text);
+    return usage.ok ? usage.value : null;
+  };
+  const usage = read([...texts, ...subagents.map((s) => s.text)].join("\n"));
+  return usage === null
+    ? NOTHING_READ
+    : { usage, subagents: subagentUsage(read, subagents) };
+}
+
+/** What the launch's sessions report it used; `null` when nothing was read. */
+export function launchUsage(
+  record: Pick<LaunchRecord, "vendor" | "configDir" | "createdAt">,
+  sessions: readonly string[] | null,
+): PassUsage | null {
+  return launchUsageRead(record, sessions).usage;
 }

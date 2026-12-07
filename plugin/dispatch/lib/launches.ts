@@ -868,6 +868,7 @@ export function pruneLaunches(
   const remove = db.query("DELETE FROM launches WHERE id = ?");
   const removeNudges = db.query("DELETE FROM nudges WHERE record = ?");
   const removeSettled = db.query("DELETE FROM settled_ends WHERE record = ?");
+  const removeUsage = db.query("DELETE FROM pass_usage WHERE launch = ?");
   const preserveProcessCompletion = db.query(
     "INSERT OR REPLACE INTO process_worktree_completions (id, record, claim, exit) VALUES (?, ?, ?, ?)",
   );
@@ -890,6 +891,7 @@ export function pruneLaunches(
       remove.run(record.id);
       removeNudges.run(record.id);
       removeSettled.run(record.id);
+      removeUsage.run(record.id);
     }
   });
   const ids = removed.map(({ record }) => record.id);
@@ -927,6 +929,7 @@ export function removeRecord(id: string, root = stateRoot()): void {
   inTransaction(db, () => {
     db.query("DELETE FROM launches WHERE id = ?").run(id);
     db.query("DELETE FROM settled_ends WHERE record = ?").run(id);
+    db.query("DELETE FROM pass_usage WHERE launch = ?").run(id);
   });
   removeUnwritten(root, [id]);
 }

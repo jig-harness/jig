@@ -96,6 +96,12 @@ describe("a pass's cost", () => {
         outputTokens: 40_000,
         model: "some-model",
         costUsd: null,
+        tokens: {
+          input: 250_000,
+          cacheWrite: 50_000,
+          cacheRead: 100_000,
+          output: 40_000,
+        },
       },
     });
     if (!usage.ok) return;
@@ -114,6 +120,12 @@ describe("a pass's cost", () => {
         inputTokens: 400_000,
         outputTokens: 40_000,
         model: "some-codex-model",
+        tokens: {
+          input: 200_000,
+          cacheWrite: 0,
+          cacheRead: 200_000,
+          output: 40_000,
+        },
       },
     });
   });

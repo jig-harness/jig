@@ -1,0 +1,253 @@
+/**
+ * What each dispatched pass used, one row per launch, written by its wrapper
+ * as the launch ends (`provider-pass-end.ts`), on a subscription account and
+ * on a provider account alike: the tokens its harness's `usage` operation
+ * read from the launch's transcripts, by kind, beside the stage, the account,
+ * the harness and the model that ran, how long it took and how it ended.
+ *
+ * - **Uniform.** A subscription pass is not billed per token: its row says
+ *   `billing: subscription` and carries no cost, so a report can price its
+ *   tokens from a rate card. A provider pass's row carries its billing and
+ *   the cost its settlement found (`provider-cost.ts`).
+ * - **Never a false zero.** A pass whose usage could not be read has
+ *   `usage: unavailable` and no token counts; one whose harness reports only
+ *   its input and output, or whose usage covers only the steps that
+ *   finished, has `usage: partial`. A pass with no subagent transcripts has
+ *   no subagent count.
+ * - **Counters only.** The row keeps numbers and identifiers (the stage,
+ *   the account's name, the harness, the model, a subagent's role), never
+ *   transcript text.
+ * - **Once per launch.** The launch id is the key, and a second settlement
+ *   of the same launch writes nothing (`recordPassUsage` says so, and the
+ *   caller then adds nothing to the hourly ledger either).
+ *
+ * Its rows go with their launch's row when the tick prunes it
+ * (`pruneLaunches`). Best effort: a row that cannot be written never keeps
+ * the launch's exit from being recorded.
+ */
+import { swallow } from "../../shared/errors.ts";
+import type { PassUsage } from "../../shared/outbound/provider-cost.ts";
+import { isoFromMs, parseMs } from "../../shared/time.ts";
+import { stateRoot } from "../receipts.ts";
+import type { LaunchRecord } from "./launches.ts";
+import type { SubagentUsage } from "./provider-usage.ts";
+import type { Ran } from "./run-stage.ts";
+import { PASS_USAGE_COLUMNS } from "./pass-usage-schema.ts";
+import { stateDb } from "./state.ts";
+
+/** How much of a pass's usage its row holds. */
+export type UsageRead = "complete" | "partial" | "unavailable";
+
+/** How a pass ended, as a class a report groups by. */
+export type PassOutcome =
+  | "succeeded"
+  | "failed"
+  | "signalled"
+  | "timed-out"
+  | "interrupted";
+
+/** One pass's row. */
+export interface PassUsageRow {
+  launch: string;
+  repo: string;
+  /** The launch's action: `pickup`, `rearm`, `takeover`, `followup`, `steward`. */
+  stage: string;
+  /** The machine file's name for the account. */
+  account: string;
+  accountKind: "subscription" | "provider";
+  harness: string;
+  model: string | null;
+  usage: UsageRead;
+  /** The uncached input, or, with `usage: partial` and no cache counts, the whole input. */
+  inputTokens: number | null;
+  cacheWriteTokens: number | null;
+  cacheReadTokens: number | null;
+  outputTokens: number | null;
+  subagentTokens: number | null;
+  subagentRoles: Record<string, number> | null;
+  billing: "subscription" | "pay-per-token" | "flat-rate";
+  /** Micro-dollars; `null` for a subscription pass and a provider pass whose cost is unknown. */
+  costMicros: number | null;
+  durationMs: number;
+  outcome: PassOutcome;
+  exitCode: number | null;
+  recordedAt: string;
+}
+
+/** How a pass ended. */
+export function passOutcome(
+  ran: Pick<Ran, "code"> &
+    Partial<Pick<Ran, "signal" | "timedOut" | "interrupted">>,
+): PassOutcome {
+  if (ran.interrupted === true) return "interrupted";
+  if (ran.timedOut === true) return "timed-out";
+  if (ran.code === 0) return "succeeded";
+  return ran.code === null && ran.signal != null ? "signalled" : "failed";
+}
+
+/** How long a pass ran: from its start to its exit where the wrapper saw both, else from its record's creation to `nowMs`. */
+function durationOf(
+  record: Pick<LaunchRecord, "createdAt">,
+  ran: Partial<Pick<Ran, "started" | "exited">>,
+  nowMs: number,
+): number {
+  const from = ran.started ?? parseMs(record.createdAt);
+  const to = ran.exited ?? nowMs;
+  return Number.isFinite(from) && Number.isFinite(to)
+    ? Math.max(0, Math.round(to - from))
+    : 0;
+}
+
+/** The token columns of a usage: `null` each where it was not read. */
+function tokenColumns(usage: PassUsage | null, partial: boolean) {
+  if (usage === null)
+    return {
+      usage: "unavailable" as const,
+      inputTokens: null,
+      cacheWriteTokens: null,
+      cacheReadTokens: null,
+      outputTokens: null,
+    };
+  const t = usage.tokens;
+  if (t === undefined)
+    return {
+      usage: "partial" as const,
+      inputTokens: usage.inputTokens,
+      cacheWriteTokens: null,
+      cacheReadTokens: null,
+      outputTokens: usage.outputTokens,
+    };
+  return {
+    usage: partial ? ("partial" as const) : ("complete" as const),
+    inputTokens: t.input,
+    cacheWriteTokens: t.cacheWrite,
+    cacheReadTokens: t.cacheRead,
+    outputTokens: t.output,
+  };
+}
+
+/** What a pass's row is built from. */
+export interface PassUsageInput {
+  record: Pick<
+    LaunchRecord,
+    "id" | "repo" | "action" | "account" | "vendor" | "model" | "createdAt"
+  > & { provider?: unknown };
+  ran: Pick<Ran, "code"> &
+    Partial<
+      Pick<
+        Ran,
+        "signal" | "timedOut" | "interrupted" | "started" | "exited" | "model"
+      >
+    >;
+  usage: PassUsage | null;
+  subagents: SubagentUsage | null;
+  billing: PassUsageRow["billing"];
+  costMicros: number | null;
+  /** The usage covers only part of the pass (steps that did not finish). */
+  partial?: boolean;
+  nowMs: number;
+}
+
+/** A pass's row, from what its end read. */
+export function passUsageRow(input: PassUsageInput): PassUsageRow {
+  const { record, ran, usage, subagents } = input;
+  return {
+    launch: record.id,
+    repo: record.repo.toLowerCase(),
+    stage: record.action,
+    account: record.account,
+    accountKind: record.provider === undefined ? "subscription" : "provider",
+    harness: record.vendor,
+    model: usage?.model ?? ran.model ?? record.model ?? null,
+    ...tokenColumns(usage, input.partial === true),
+    subagentTokens: usage === null ? null : (subagents?.tokens ?? null),
+    subagentRoles: usage === null ? null : (subagents?.byRole ?? null),
+    billing: input.billing,
+    costMicros: input.billing === "subscription" ? null : input.costMicros,
+    durationMs: durationOf(record, ran, input.nowMs),
+    outcome: passOutcome(ran),
+    exitCode: ran.code,
+    recordedAt: isoFromMs(input.nowMs),
+  };
+}
+
+/** Whether a pass's row was written now, was already there, or could not be written. */
+export type PassUsageWrite = "recorded" | "already" | "unwritten";
+
+/** Write a pass's row once; a second write for the same launch writes nothing. */
+export function recordPassUsage(
+  row: PassUsageRow,
+  root = stateRoot(),
+): PassUsageWrite {
+  try {
+    const result = stateDb(root)
+      .query(
+        `INSERT INTO pass_usage (${PASS_USAGE_COLUMNS.join(", ")})
+         VALUES (${PASS_USAGE_COLUMNS.map(() => "?").join(", ")})
+         ON CONFLICT (launch) DO NOTHING`,
+      )
+      .run(
+        row.launch,
+        row.repo,
+        row.stage,
+        row.account,
+        row.accountKind,
+        row.harness,
+        row.model,
+        row.usage,
+        row.inputTokens,
+        row.cacheWriteTokens,
+        row.cacheReadTokens,
+        row.outputTokens,
+        row.subagentTokens,
+        row.subagentRoles === null ? null : JSON.stringify(row.subagentRoles),
+        row.billing,
+        row.costMicros,
+        row.durationMs,
+        row.outcome,
+        row.exitCode,
+        row.recordedAt,
+      );
+    return result.changes > 0 ? "recorded" : "already";
+  } catch (error) {
+    swallow(error, "a pass's usage was not recorded");
+    return "unwritten";
+  }
+}
+
+/** The row recorded for a launch; `null` when none is. */
+export function passUsageOf(
+  launch: string,
+  root = stateRoot(),
+): PassUsageRow | null {
+  const row = stateDb(root)
+    .query(
+      `SELECT ${PASS_USAGE_COLUMNS.join(", ")} FROM pass_usage WHERE launch = ?`,
+    )
+    .get(launch) as Record<(typeof PASS_USAGE_COLUMNS)[number], never> | null;
+  if (row === null) return null;
+  const roles = row.subagent_roles as string | null;
+  return {
+    launch: row.launch,
+    repo: row.repo,
+    stage: row.stage,
+    account: row.account,
+    accountKind: row.account_kind,
+    harness: row.harness,
+    model: row.model,
+    usage: row.usage,
+    inputTokens: row.input_tokens,
+    cacheWriteTokens: row.cache_write_tokens,
+    cacheReadTokens: row.cache_read_tokens,
+    outputTokens: row.output_tokens,
+    subagentTokens: row.subagent_tokens,
+    subagentRoles:
+      roles === null ? null : (JSON.parse(roles) as Record<string, number>),
+    billing: row.billing,
+    costMicros: row.cost_micros,
+    durationMs: row.duration_ms,
+    outcome: row.outcome,
+    exitCode: row.exit_code,
+    recordedAt: row.recorded_at,
+  };
+}

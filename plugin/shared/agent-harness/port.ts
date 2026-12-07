@@ -225,6 +225,25 @@ export interface HarnessUsage {
   costUsd: number | null;
   /** Where `costUsd` is `null` because only some of the requests reported a cost. */
   partlyReported?: PartlyReported;
+  /** The same usage by kind of token, where the harness's output separates them; absent where it does not. */
+  tokens?: TokenBuckets;
+}
+
+/**
+ * A pass's tokens by kind: `input` is the uncached input alone, so the four
+ * add up to the pass's whole usage; `output` includes any reasoning output.
+ */
+export interface TokenBuckets {
+  input: number;
+  cacheWrite: number;
+  cacheRead: number;
+  output: number;
+}
+
+/** A Claude Code subagent's transcript beside its session's, with the role the program recorded for it; `null` when none was. */
+export interface SubagentTranscript {
+  path: string;
+  role: string | null;
 }
 
 /** The cost some requests reported, US dollars, and the tokens of those that reported none. */
@@ -292,6 +311,15 @@ export interface AgentHarness {
   sessionIdIn(output: string | undefined): string | null;
   /** Where the transcript of a session is, or `null` when it was not found. */
   transcript(query: TranscriptQuery): string | null;
+  /**
+   * The transcripts the session's subagents wrote apart from the session's
+   * own at `path`, for a harness that files them so; absent where a harness
+   * writes none apart.
+   */
+  subagentTranscripts?(
+    path: string,
+    walk: TranscriptQuery["walk"],
+  ): SubagentTranscript[];
   /** The tokens, model and cost a pass reported. */
   usage(output: string): Outcome<HarnessUsage, NotSupplied>;
   /** An exit and its output as one of the closed failure classes. */
