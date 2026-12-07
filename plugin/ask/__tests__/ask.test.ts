@@ -295,7 +295,8 @@ describe("jig ask", () => {
     );
     expect(launches?.read).toBe(false);
     expect(launches?.detail).toContain("no dispatcher state");
-    expect(answer.sources.forgeCalls).toBe(3);
+    // One of them reads the ledger author's repository permission.
+    expect(answer.sources.forgeCalls).toBe(4);
     expect(answer.sources.trackerCalls).toBe(0);
     // Every forge call is a read: the budget's one lookup of the quota
     // owner (`api user`) and the reads with their headers.

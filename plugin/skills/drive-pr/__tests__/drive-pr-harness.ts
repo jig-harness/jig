@@ -1910,6 +1910,9 @@ for a in "$@"; do
       login="\${login##*/}"
       if [ "$login" = other ] && [ ! -f "$F/read-only-announcer" ]; then
         printf '%s' '{"permission":"write"}'
+      elif [ "$login" = drive-user ]; then
+        # The credential the stub signs in as can write to the repository.
+        printf '%s' '{"permission":"write"}'
       elif jq -e --arg login "$login" 'index($login) != null' "$F/writers.json" >/dev/null; then
         printf '%s' '{"permission":"write"}'
       else

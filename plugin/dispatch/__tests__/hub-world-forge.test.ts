@@ -277,7 +277,7 @@ describe("an enrolled tick's forge part", () => {
     expect(making(calls, FORGE_PART)).toEqual([]);
   }, 120_000);
 
-  it("lists on the forge a merge's comments by a person the copy reads as untrusted, and no other merge's", async () => {
+  it("uses the hub's copy of a merge's comments when the copy reports a different author association", async () => {
     const direct = await directOutcome();
     const { receipt, calls } = await hubTick((copy) => {
       const marker = copy.get("pull:6")?.facts["comment:601"] as
@@ -288,10 +288,12 @@ describe("an enrolled tick's forge part", () => {
       return fromCopy(copy);
     });
     expect(outcome(receipt)).toEqual(direct);
-    expect(making(calls, MERGE_PART)).toHaveLength(1);
-    expect(
-      making(calls, ["issues/6/comments", "DispatchComments"]),
-    ).toHaveLength(1);
+    // The host verifies each author's repository permission itself, so an
+    // association the copy reads otherwise sends no listing to the forge.
+    expect(making(calls, MERGE_PART)).toEqual([]);
+    expect(making(calls, ["issues/6/comments", "DispatchComments"])).toEqual(
+      [],
+    );
   }, 120_000);
 
   it("reads 50 pull requests in byte-bounded hub pages without a forge listing", async () => {

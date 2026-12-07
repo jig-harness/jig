@@ -149,6 +149,7 @@ describe("the world view's direct implementation", () => {
     expect(ghCalls(w).toSorted()).toEqual([
       "api --paginate --slurp repos/example-org/example-repo/issues/5/comments?per_page=100",
       "api rate_limit",
+      "api repos/example-org/example-repo/collaborators/maintainer/permission",
       "api repos/example-org/example-repo/git/ref/heads/main",
       "api repos/example-org/example-repo/pulls/7/files?per_page=100&page=1",
       "api repos/example-org/example-repo/pulls/8/files?per_page=100&page=1",
@@ -183,8 +184,14 @@ describe("a tick over a world view its caller supplies", () => {
     // each tick reads the wanted pickup's footprint itself, outside the view, as Control's reads are.
     const second = calls(w).slice(calls(w).indexOf(SECOND_TICK) + 1);
     expect(second.length).toBeGreaterThan(0);
-    for (const match of COVERED_CALLS)
+    for (const match of COVERED_CALLS.filter((m) => m !== "api user"))
       expect(second.filter((c) => c.includes(match))).toEqual([]);
+    // The comment listings the view does not cover are verified against their
+    // authors' repository permissions, which reads the credential's own login
+    // once: in a direct tick the forge part's read of it serves both.
+    expect(second.filter((c) => c.includes("api user"))).toEqual([
+      "api user --jq .login",
+    ]);
     expect(w.trackerOps().toSorted()).toEqual([
       "TrackerAssignedBy",
       "TrackerCollaborator",
