@@ -20,12 +20,15 @@
  * request is not held (`not-held`) when a fact is missing or was written
  * before the copy kept the field the query reads (a check's link on its head;
  * a check or status on an earlier head is not read), when two
- * checks of one name on its head have no suite, when it
- * holds more checks or threads than one page of the query, or no thread
+ * checks of one name on its head have no suite, when it holds no thread
  * inventory, when it is closed or merged in the copy although the
  * repository lists it as open, or when its mergeability was read for another
  * head than the one it holds. It is `malformed` when a fact it holds does
- * not read. The caller then reads the forge itself. Its comments alone are
+ * not read. The caller then reads the forge itself. A copy the hub read
+ * whole serves every check and thread it holds, however many: the hub pages
+ * through them all and marks a read it held at its limits
+ * (`PULL_READ_INCOMPLETE`), which is not served, so a copy past one page of
+ * the query is more complete than the query's own first page. Its comments alone are
  * listed on the forge when the copy holds none of them (`commentsHeld`
  * false), one without its link, or one by a person whose association in the
  * copy is not trusted (`heldComments`): the only facts here judged by an
@@ -44,9 +47,6 @@ import {
 } from "../../shared/trusted-authors.ts";
 import type { HubHeld } from "./hub-tick.ts";
 import type { MergedPr } from "./types.ts";
-
-/** The most checks, review threads and closing references one pull request's page of the query holds. */
-const QUERY_ITEMS = 100;
 
 /** The value of `held`'s fact `name`; `undefined` when it holds none. */
 const fact = (held: HubHeld, name: string): unknown => held.facts[name]?.value;
@@ -208,9 +208,8 @@ const notHeld = (number: number, why: string): Held<never> =>
  * The head commit's checks as the query's rollup gives them: the latest
  * run of each name in each suite, and each status context; `undefined` when
  * the head reports none, as the query gives no rollup then. Not held when
- * one on the head was kept before the copy kept its link, or there are more
- * than one page of the query holds; malformed when a check or status the
- * copy holds does not read.
+ * one on the head was kept before the copy kept its link; malformed when a
+ * check or status the copy holds does not read.
  */
 function rollup(
   held: HubHeld,
@@ -229,20 +228,16 @@ function rollup(
   if (runs === null || contexts === null)
     return notHeld(number, "holds its checks only in part");
   const all = [...runs, ...contexts];
-  if (all.length > QUERY_ITEMS)
-    return notHeld(number, "holds its checks only in part");
   return ok(all.length === 0 ? undefined : all);
 }
 
-/** How many of the review threads are unresolved; not held without an inventory, or with more than one page of the query holds. */
+/** How many of the review threads are unresolved; not held without an inventory. */
 function unresolved(held: HubHeld, number: number): Held<number> {
   if (fact(held, "threadInventory") === undefined)
     return notHeld(number, "holds no thread inventory");
   const threads = family(held, "thread:");
   if (threads === null)
     return failed("malformed", `a thread of PR #${number} does not read`);
-  if (threads.length > QUERY_ITEMS)
-    return notHeld(number, "holds more threads than a page of the query");
   return ok(threads.filter(([, thread]) => thread.resolved === false).length);
 }
 
