@@ -12,7 +12,6 @@ import {
 } from "../../core/host-crypto.ts";
 import {
   approveJoin,
-  type Authorized,
   offerRotation,
   openJoin,
   redeemJoin,
@@ -31,7 +30,6 @@ import {
 import { listenerHandlers } from "../../core/routes.ts";
 import type { UnitContext } from "../../core/unit.ts";
 import { hostWorldReader } from "../../core/world-host-read.ts";
-import type { worldReader } from "../../core/world-reader.ts";
 import {
   readWorldTargets,
   takeDueRead,
@@ -40,81 +38,20 @@ import {
 import { startListener } from "../../process/listeners.ts";
 import { openHubSqlite } from "../../process/sqlite.ts";
 import { createStorage } from "../storage.ts";
+import {
+  fixture,
+  host,
+  REPO,
+  saveStalePull,
+  upstream,
+} from "./world-host-read-fixtures.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "hub-host-read-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-const REPO = "example/repository";
 const TARGET = { kind: "pull", repository: REPO, pull: 1 };
 const ISSUE_ID = "0f1f30f9-a264-448a-8bb4-d9bf9fad7a20";
 const ISSUE_TARGET = `linear:${ISSUE_ID}`;
-
-function host(id: string): Authorized {
-  return {
-    host: id,
-    request: {
-      name: id,
-      user: "example",
-      machineId: id,
-      publicKey: "test",
-      releaseAt: 0,
-      version: "0.0.0",
-      repositories: [REPO],
-      queues: ["ENG"],
-    },
-    scope: { repositories: [REPO], queues: ["ENG"] },
-    kind: "host",
-    nextExpiresAt: null,
-    revokedAt: null,
-    enrolledAt: 0,
-    expiresAt: Number.MAX_SAFE_INTEGER,
-  };
-}
-
-function fixture() {
-  const sqlite = openHubSqlite(":memory:");
-  if (!sqlite.ok) throw new Error(sqlite.failure.reason);
-  const ports = fakePorts();
-  const context: UnitContext = {
-    unit: "host:read",
-    signal: new AbortController().signal,
-    deadlineAt: ports.clock.now() + 1_000,
-  };
-  return {
-    ports: { ...ports, storage: createStorage(sqlite.value.db, sqlite.value) },
-    context,
-    close: () => sqlite.value.close(),
-  };
-}
-
-function upstream(
-  read: ReturnType<typeof worldReader>["read"],
-): ReturnType<typeof worldReader> {
-  return {
-    read,
-    inventory: async () => ok({ writes: [], next: null }),
-  };
-}
-
-async function saveStalePull(
-  ports: ReturnType<typeof fixture>["ports"],
-  context: UnitContext,
-) {
-  const at = ports.clock.now();
-  const saved = await ports.storage.run(
-    context,
-    repositoryPartition(REPO),
-    writeWorld,
-    {
-      writes: [{ target: "pull:1", kind: "pull", facts: [] }],
-      read: { at: at - 1, swept: false },
-      now: at - 1,
-      applied: [],
-    },
-  );
-  expect(saved.ok).toBe(true);
-  return at;
-}
 
 test("a host read defers copies that fit alone and marks copies that cannot", async () => {
   const { ports, context, close } = fixture();
