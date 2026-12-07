@@ -270,12 +270,12 @@ const COMPOUND_COMMAND_PREFIXES = new Set([
   "do",
 ]);
 
-function nestedCommandWords(values: string[]): string[][] {
+function nestedCommandWords(values: string[], segment: string): string[][] {
   return [
     values,
     ...compoundCommandWords(values),
-    ...dollarSubstitutionWords(values),
-    ...processSubstitutionWords(values),
+    ...dollarSubstitutionWords(segment),
+    ...processSubstitutionWords(segment),
     ...envSplitStringWords(values),
   ];
 }
@@ -298,17 +298,18 @@ function compoundCommandWords(values: string[]): string[][] {
   return candidates;
 }
 
-function dollarSubstitutionWords(values: string[]): string[][] {
-  return substitutionWords(values.join(" "), ["$("]);
+function dollarSubstitutionWords(segment: string): string[][] {
+  return substitutionWords(segment, ["$("]);
 }
 
 /** Return every executable substitution, including nested substitutions. */
 function substitutionWords(text: string, openers: string[]): string[][] {
   const commands: string[][] = [];
+  let quote: "'" | '"' | null = null;
   for (let index = 0; index < text.length; index++) {
-    const skipped = skippedShellTextEnd(text, index);
-    if (skipped !== index) {
-      index = skipped - 1;
+    const quoted = quotedTextEnd(text, index, quote);
+    if (quoted !== null) {
+      ({ index, quote } = quoted);
       continue;
     }
     const opener = openers.find((candidate) =>
@@ -326,10 +327,11 @@ function substitutionWords(text: string, openers: string[]): string[][] {
 
 function matchingParenthesis(text: string, start: number): number | null {
   let depth = 1;
+  let quote: "'" | '"' | null = null;
   for (let index = start; index < text.length; index++) {
-    const skipped = skippedShellTextEnd(text, index);
-    if (skipped !== index) {
-      index = skipped - 1;
+    const quoted = quotedTextEnd(text, index, quote);
+    if (quoted !== null) {
+      ({ index, quote } = quoted);
       continue;
     }
     const current = text[index] ?? "";
@@ -339,16 +341,8 @@ function matchingParenthesis(text: string, start: number): number | null {
   return null;
 }
 
-/** Skip text that cannot begin a substitution in the shell grammar we read. */
-function skippedShellTextEnd(text: string, index: number): number {
-  if (text[index] === "\\") return index + 2;
-  if (text[index] !== "'") return index;
-  const closing = text.indexOf("'", index + 1);
-  return closing < 0 ? text.length : closing + 1;
-}
-
-function processSubstitutionWords(values: string[]): string[][] {
-  return substitutionWords(values.join(" "), ["<(", ">("]);
+function processSubstitutionWords(segment: string): string[][] {
+  return substitutionWords(segment, ["<(", ">("]);
 }
 
 function envSplitStringWords(values: string[]): string[][] {
@@ -406,7 +400,7 @@ function refusalInText(command: string): string | null {
   for (const segment of segments(command)) {
     const values = words(segment);
     for (const argv of [
-      ...nestedCommandWords(values),
+      ...nestedCommandWords(values, segment),
       ...backtickCommands(segment),
     ]) {
       const refusal = refusalForArgv(commandWordsFromValues(argv));

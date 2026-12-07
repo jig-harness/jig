@@ -181,3 +181,9 @@ test("a backtick inside double quotes remains executable", () => {
     "refusing direct git push",
   );
 });
+
+test("an apostrophe inside double quotes does not hide a substitution", () => {
+  expect(refusalFor('echo "it\'s $(git push origin HEAD)"', pass)).toContain(
+    "refusing direct git push",
+  );
+});
