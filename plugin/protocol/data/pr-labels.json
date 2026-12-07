@@ -102,7 +102,7 @@
       "kind": "command",
       "name": "hold",
       "writers": null,
-      "meaning": "A person stands the dispatcher down from this pull request, its follow-up after the merge included; its readiness still shows"
+      "meaning": "A person stands the dispatcher and its follow-up down; its readiness still shows"
     }
   ]
 }
