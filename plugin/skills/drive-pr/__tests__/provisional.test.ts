@@ -214,6 +214,31 @@ describe("provisional-reply.ts", () => {
     },
   );
 
+  it("refuses recovery evidence from an untrusted author", async () => {
+    const forge = fakeForge(UNATTENDED);
+    forge.thread("PRRT_p", [FINDING, { ...PROVISIONAL, association: "NONE" }]);
+    const r = await runIn(
+      forge,
+      join(SCRIPTS, "drive-state.ts"),
+      ["record-decision", "12"],
+      {
+        env: { ...DRIVER, DRIVE_PR_POLICY_BASE: "" },
+        stdin: JSON.stringify({
+          class: "provisional-reply",
+          what: "kept the configured retry budget",
+          record: "https://example.invalid/PRRT_p/comment-1",
+          reverse: "comment on the thread as an owner, member or collaborator",
+          key: "PRRT_p",
+          outcome: "wont-fix",
+          recovered: true,
+        }),
+      },
+    );
+    expectSpawnExit(r, 3);
+    expect(r.stderr).toContain("existing provisional reply");
+    expect((await decisions(forge)).decisions).toEqual([]);
+  });
+
   it("a retry records but never resolves a reply a person commented after, and the sweep parks its reversal", async () => {
     const forge = fakeForge(WIDE);
     await rule(forge, { verdict: "escalate", class: "escalated" });

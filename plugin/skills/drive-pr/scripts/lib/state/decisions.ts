@@ -37,6 +37,7 @@ import { layeredConfig } from "../../../../../shared/consumer.ts";
 import { fail } from "../cli.ts";
 import { isProvisionalReply, PROVISIONAL_OUTCOMES } from "../outcome.ts";
 import { threadComments } from "../thread-comments.ts";
+import { TRUSTED_ASSOCIATIONS } from "../../summary-findings.ts";
 import type { StateStore } from "./store.ts";
 import { currentIso, parseMs } from "../../../../../shared/time.ts";
 
@@ -273,7 +274,9 @@ async function recoveredReplyAt(
   const thread = await threadComments(input.key);
   const reply = thread?.comments.find(
     (comment) =>
-      comment.url === input.record && isProvisionalReply(comment.body),
+      comment.url === input.record &&
+      TRUSTED_ASSOCIATIONS.has(comment.association) &&
+      isProvisionalReply(comment.body),
   );
   if (reply === undefined)
     fail(
