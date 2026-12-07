@@ -149,7 +149,8 @@ function* accountWallFiles(
 /**
  * The wall in effect on the account, including a failed credential resolution.
  * A reader that must change nothing passes `prune: false`, which leaves the
- * files whose reset has passed in place.
+ * files whose reset has passed in place and reads the state database without
+ * creating, migrating or writing it.
  */
 export function accountWall(
   account: WallAccount,
@@ -160,7 +161,7 @@ export function accountWall(
   const mine: Wall[] = [];
   for (const { wall } of accountWallFiles(account, root, nowMs, prune))
     mine.push(wall);
-  const command = credentialCommandWall(account, nowMs, root);
+  const command = credentialCommandWall(account, nowMs, root, !prune);
   if (command !== null) mine.push({ account: account.name, ...command });
   return latestOf(mine);
 }
