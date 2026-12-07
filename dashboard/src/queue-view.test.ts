@@ -134,6 +134,45 @@ describe("the queue", () => {
     expect(group?.items[0]?.wait).toBeNull();
   });
 
+  it("shows a merged pull request a hold keeps off as a held follow-up that names the merge, apart from Held", () => {
+    const why =
+      "follow-up held: a person's hold label is still on this merged pull request and stands its follow-up down until a person releases the hold; without it the tick would followup: merged 2026-11-01T10:00:00Z with no follow-up marker";
+    const groups = queueGroups(
+      {
+        ...lineOf("quiet"),
+        queue: [
+          { ...ITEM, source: "held", group: "held", why: "a person held it" },
+          {
+            ...ITEM,
+            target: "PR #8",
+            pr: 8,
+            source: "merged",
+            group: "followup-held",
+            why,
+          },
+        ],
+      },
+      CLOCK,
+    );
+    expect(groups.map((g) => g.title)).toEqual([
+      "Held",
+      "Follow-up held (merged)",
+    ]);
+    const [held, followup] = groups;
+    expect(held?.items.map((i) => i.target)).toEqual(["PR #7"]);
+    expect(followup?.note).toBe(
+      "Merged with a hold label still on: each follow-up waits until a person releases the hold.",
+    );
+    expect(followup?.keepNote).toBe(true);
+    expect(followup?.items[0]).toMatchObject({
+      target: "PR #8",
+      followup: "Follow-up held",
+      happens: "Follow-up held (merged)",
+      why,
+    });
+    expect(followup?.items[0]?.why).toContain("merged 2026-11-01T10:00:00Z");
+  });
+
   it("gives a reported group one sentence from the first launch that says one, and keeps it visible", () => {
     const reported = queueGroups(lineOf("queue"), CLOCK).find(
       (g) => g.group === "reported",

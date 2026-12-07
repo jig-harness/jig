@@ -88,6 +88,7 @@ export function facetsFor(view: ViewId): readonly Facet[] {
 const QUEUE_GROUPS = [
   "starts",
   "held",
+  "followup-held",
   "reported",
   "never",
 ] as const satisfies readonly QueueGroup[];

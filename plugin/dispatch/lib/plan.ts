@@ -367,7 +367,11 @@ function serialBack(
  * Move every action on a pull request a `hold` label carries out of the
  * plan, into its report. Under `only_labeled` (`inScope` given) an action
  * on a pull request not positively known to be labelled is withheld, so a
- * listing that failed or never held the pull request leaves it alone.
+ * listing that failed or never held the pull request leaves it alone. A
+ * merged pull request's hold, whether set before the merge or after it,
+ * stands its follow-up down until a person releases it, and its reason says
+ * so: the line shows it as a held follow-up, apart from the open pull
+ * requests a hold keeps off.
  */
 export function holdBack(
   plan: Pick<Plan, "actions" | "held"> & { withheld?: string[] },
@@ -390,7 +394,10 @@ export function holdBack(
       plan.held.push({
         target: action.target,
         stage: action.stage,
-        reason: `a person's hold label stands the dispatcher down from it; without it the tick would ${action.stage}: ${action.reason}`,
+        reason:
+          action.stage === "followup"
+            ? `follow-up held: a person's hold label is still on this merged pull request and stands its follow-up down until a person releases the hold; without it the tick would followup: ${action.reason}`
+            : `a person's hold label stands the dispatcher down from it; without it the tick would ${action.stage}: ${action.reason}`,
         ...(action.cause === undefined ? {} : { cause: action.cause }),
       });
       plan.withheld?.push(action.target);

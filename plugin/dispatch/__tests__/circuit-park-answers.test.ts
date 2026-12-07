@@ -76,8 +76,12 @@ const answer = (body: string, createdAt = "2026-10-30T22:00:00Z") => {
   };
 };
 
-/** The class of a ledger parked on `parked`, answered by `bodies`. */
-async function classify(parked: ParkedItem[], bodies: string[]) {
+/** The class of a ledger parked on `parked`, answered by `bodies`, its pull request as `forge` reads it. */
+async function classify(
+  parked: ParkedItem[],
+  bodies: string[],
+  forge?: Parameters<typeof classifyLedger>[4],
+) {
   const ledger = stoppedLedger(7, DRIVE_EXIT.HITL_PARKED, { parked });
   const park = await readPark(
     7,
@@ -85,8 +89,15 @@ async function classify(parked: ParkedItem[], bodies: string[]) {
     SLUG,
     bodies.map((body) => answer(body)),
   );
-  return classifyLedger(ledger, NOW, WINDOW, park);
+  return classifyLedger(ledger, NOW, WINDOW, park, forge);
 }
+
+const HEAD = "a".repeat(40);
+const conflicting = (base: string, head = HEAD) => ({
+  head,
+  mergeable: "CONFLICTING",
+  base: { oid: base },
+});
 
 describe("a circuit park answered to keep the drive stopped", () => {
   it.each([
@@ -197,6 +208,15 @@ describe("a circuit park answered to keep the drive stopped", () => {
     expect(placed.class).toBe("stopped-by-person");
   });
 
+  it("keeps the drive stopped beside an unanswered ordinary park", async () => {
+    const placed = await classify(
+      [ordinary, divergence],
+      [`answer ${DIVERGENCE_PARK}: choose Finish by hand`],
+      conflicting("b".repeat(40)),
+    );
+    expect(placed.class).toBe("stopped-by-person");
+  });
+
   it("keeps the drive stopped beside an override answer to the round ceiling", async () => {
     const placed = await classify(
       [ceiling, divergence],
@@ -233,5 +253,52 @@ describe("a circuit park answered to drive on", () => {
       [`answer ${ordinary.key}: Keep three retries.`],
     );
     expect(placed.class).toBe("re-armable");
+  });
+});
+
+describe("a circuit park on a pull request that conflicts with its base", () => {
+  for (const park of [ceiling, divergence])
+    it(`is parked, not re-driven, while ${park.key} waits, whichever head its base or the pull request moves to`, async () => {
+      for (const forge of [
+        conflicting("c".repeat(40)),
+        conflicting("d".repeat(40)),
+        conflicting("d".repeat(40), "e".repeat(40)),
+      ]) {
+        const placed = await classify([park], [], forge);
+        expect(placed.class).toBe("parked");
+        expect(placed.stale).toBeUndefined();
+        expect(placed.why).toContain(
+          `its pull request conflicts with its base, which the drive settles once the ${park.key} park is answered`,
+        );
+      }
+    });
+
+  it("is parked while it waits beside an ordinary park", async () => {
+    const placed = await classify(
+      [ordinary, ceiling],
+      [],
+      conflicting("c".repeat(40)),
+    );
+    expect(placed.class).toBe("parked");
+  });
+
+  it("re-arms once the park is answered with the option that drives on", async () => {
+    for (const [park, body] of [
+      [ceiling, `answer ${ROUND_CEILING_PARK}: choose Allow one more budget`],
+      [divergence, `answer ${DIVERGENCE_PARK}: choose Continue driving`],
+    ] as const) {
+      const placed = await classify(
+        [park],
+        [body],
+        conflicting("c".repeat(40)),
+      );
+      expect(placed.class).toBe("re-armable");
+    }
+  });
+
+  it("re-drives an ordinary park once for its head", async () => {
+    const placed = await classify([ordinary], [], conflicting("c".repeat(40)));
+    expect(placed.class).toBe("stale");
+    expect(placed.stale?.change).toBe(`head ${HEAD}, parked on a conflict`);
   });
 });
