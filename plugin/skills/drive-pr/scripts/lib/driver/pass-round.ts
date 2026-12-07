@@ -181,7 +181,9 @@ function observePassOutput(
       const passEnded = !result.timedOut && !result.spawnFailed;
       return {
         ...result,
-        providerWall: passEnded ? (wall?.finish() ?? null) : null,
+        providerWall: passEnded
+          ? (wall?.finish(result.code === 0) ?? null)
+          : null,
         permissionRequest: passEnded && result.code !== 0 ? request : null,
       };
     },

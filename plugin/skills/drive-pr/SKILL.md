@@ -4121,7 +4121,22 @@ on the answer:
   on another account. A review pass and a repair pass (conflict, CI repair,
   CI diagnosis, backlog verification) both read it; a repair pass refused
   this way did no work, so it is not charged to its repair budget. It is
-  the only wall a repair pass reads.
+  the only subscription-account wall a repair pass reads.
+
+On an OpenCode provider account, the driver reads refusals from the pass's
+JSON output. `provider.rate-limit` and `provider.go-limit` are usage limits.
+The driver sleeps through a reported reset within the sleep bound, or records
+a quota park and exits `16`. Only a failed pass's refusal counts: one a pass
+printed and then recovered from before exiting successfully is not a wall.
+A spent-credit refusal outranks a later rate limit in the same pass, because
+waiting does not clear it. A credit refusal or a credential refusal at
+startup also parks the drive; a repair pass refused at startup is not charged
+to its repair budget, like the transcript-read sign-in above. A
+conflict-resolution pass's wall is slept through only while its repair budget
+has another attempt — once that is spent the drive parks instead, so a re-arm
+after the reset starts a fresh budget rather than holding this drive's locks
+through the wait. The same quota handling applies after a failed review or
+repair pass.
 
 The asymmetry is deliberate and every uncertainty resolves toward stopping:
 sleeping when we should have stopped strands a drive — and its locks, and
