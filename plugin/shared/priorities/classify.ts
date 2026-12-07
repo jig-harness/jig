@@ -3,7 +3,7 @@
  * level ([design](../../../design/priorities-and-overview.md#computed-ranking-proposes-a-shortlist)).
  * An Urgent item is `urgent`, bug or not. An assigned bug is `bug-high` at
  * High priority and `bug-other` otherwise, whatever objective it also belongs
- * to. Other work's lane is its allocation owner's class: the first objective,
+ * to, unless objective-bug allocation is enabled for Medium and Low bugs. Other work's lane is its allocation owner's class: the first objective,
  * in record order, whose selectors match the item or one of its ancestors.
  * Every other membership is reported only. Owners at different levels must
  * name the same class, or the item is an allocation conflict and excluded;
@@ -53,10 +53,11 @@ export function classify(
   items: readonly SnapshotItem[],
   records: readonly PrioritiesRecord[],
   allocationBlocked: string | null,
+  objectiveBugs = false,
 ): Classified[] {
   const byKey = new Map(items.map((i) => [`${i.scope}#${i.key}`, i]));
   return items.map((item) =>
-    classifyOne(item, byKey, records, allocationBlocked),
+    classifyOne(item, byKey, records, allocationBlocked, objectiveBugs),
   );
 }
 
@@ -65,6 +66,7 @@ function classifyOne(
   byKey: Map<string, SnapshotItem>,
   records: readonly PrioritiesRecord[],
   allocationBlocked: string | null,
+  objectiveBugs: boolean,
 ): Classified {
   const base = { item, owners: {}, placement: null, alsoIn: [] as string[] };
   if (item.priority === 1)
@@ -79,7 +81,7 @@ function classifyOne(
       )
     : [];
   const alsoIn = memberships.map((m) => refKey(m.level, m.scope, m.objective));
-  if (item.type === "bug" && item.assigned === true)
+  if (assignedBugKeepsLane(item, objectiveBugs, memberships, allocationBlocked))
     return { ...base, ...bugLane(item), alsoIn };
   if (item.isEpic)
     return {
@@ -107,6 +109,22 @@ function classifyOne(
           : "outside every objective and not a bug",
     };
   return place(base, memberships, alsoIn, records);
+}
+
+function assignedBugKeepsLane(
+  item: SnapshotItem,
+  objectiveBugs: boolean,
+  memberships: readonly Placement[],
+  allocationBlocked: string | null,
+): boolean {
+  return (
+    item.type === "bug" &&
+    item.assigned === true &&
+    (item.priority === 2 ||
+      !objectiveBugs ||
+      memberships.length === 0 ||
+      allocationBlocked !== null)
+  );
 }
 
 function bugLane(item: SnapshotItem): { lane: Lane; why: string } {

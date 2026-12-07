@@ -701,6 +701,39 @@ describe("an account", () => {
     expect(view.usage).toBe(
       "Usage read 7 min ago: rolling 42%, resets 18:45; weekly 61.5%, resets 23:45; monthly 100%, spent, resets Nov 20 16:45",
     );
+    const reset = accountView(
+      {
+        ...ACCOUNT,
+        usage: {
+          readAt: iso(16, 40),
+          windows: [
+            {
+              name: "rolling",
+              status: "rate-limited",
+              percent: 100,
+              resetsAt: new Date(NOW).toISOString(),
+            },
+            {
+              name: "weekly",
+              status: "reset",
+              percent: null,
+              resetsAt: iso(16, 45),
+            },
+            {
+              name: "monthly",
+              status: "ok",
+              percent: 40,
+              resetsAt: iso(23, 45),
+            },
+          ],
+          failure: null,
+        },
+      },
+      CLOCK,
+    );
+    expect(reset.usage).toContain(
+      "rolling reset, awaiting next read; weekly reset, awaiting next read; monthly 40%, resets 23:45",
+    );
     expect(accountView(ACCOUNT, CLOCK).usage).toBeNull();
   });
 
