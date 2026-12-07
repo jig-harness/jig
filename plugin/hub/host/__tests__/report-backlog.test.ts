@@ -759,3 +759,77 @@ test("a drain the caller defers is marked deferred while records wait; a failed 
   expect(counts?.deferred).toBeUndefined();
   expect(counts?.waiting).toBe(0);
 });
+
+test("an offline tick stages and expires records before hello reconciles the scope", async () => {
+  const path = root();
+  const now = currentMs();
+  receipt(path, now - RECEIPT_RETENTION_MS + 60_000);
+  const pages: ReportPage[] = [];
+  expect((await reportHostTick(path, hello, async () => "deferred")).ok).toBe(
+    true,
+  );
+  outcome(path, "offline");
+  receipt(path, now);
+  const counts: HubReportCounts[] = [];
+  const clock = spyOn(Temporal.Now, "instant").mockReturnValue(
+    Temporal.Instant.fromEpochMilliseconds(now + 120_000),
+  );
+  try {
+    expect(
+      (
+        await reportHostTick(
+          path,
+          { offlineRepositories: [REPO] },
+          undefined,
+          (value) => counts.push(value),
+        )
+      ).ok,
+    ).toBe(true);
+  } finally {
+    clock.mockRestore();
+  }
+  expect(counts).toEqual([
+    expect.objectContaining({
+      staged: expect.objectContaining({ records: 2 }),
+      expired: 1,
+      acknowledgement: 0,
+      waiting: 2,
+      deferred: true,
+    }),
+  ]);
+
+  expect(
+    (
+      await reportHostTick(
+        path,
+        {
+          ...hello,
+          knownIncarnation: true,
+          repositories: [],
+        },
+        acknowledgeAll(pages),
+      )
+    ).ok,
+  ).toBe(true);
+  expect(pages).toEqual([]);
+});
+
+test("hello can acknowledge a numbered receipt after an offline tick", async () => {
+  const path = root();
+  receipt(path, currentMs());
+  let revision = 0;
+  await reportHostTick(path, hello, async ({ records }) => {
+    revision = records.at(-1)?.revision ?? 0;
+    return null;
+  });
+  expect(revision).toBeGreaterThan(0);
+
+  await reportHostTick(path, { offlineRepositories: [REPO] }, undefined);
+  const pages: ReportPage[] = [];
+  await reportHostTick(
+    path,
+    { ...hello, knownIncarnation: true, acknowledgement: revision },
+    acknowledgeAll(pages),
+  );
+  expect(pages).toEqual([]);
+});

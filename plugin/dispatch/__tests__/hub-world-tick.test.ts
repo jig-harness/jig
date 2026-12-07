@@ -161,7 +161,13 @@ async function reportTicks(
     seed = 1_001,
     ticks = 1,
     breakObservations = false,
-  }: { seed?: number; ticks?: number; breakObservations?: boolean } = {},
+    failHello = false,
+  }: {
+    seed?: number;
+    ticks?: number;
+    breakObservations?: boolean;
+    failHello?: boolean;
+  } = {},
 ): Promise<ReportTick[]> {
   const entry = join(w.root, "report-ticks.ts");
   const client = resolve(import.meta.dir, "../../hub/host/client.ts");
@@ -188,6 +194,7 @@ mock.module(client, () => ({
   callHub: async (_target, call, body, options) => {
     if (call === "hello") {
       hellos++;
+      ${failHello ? 'return { ok: false, failure: { code: "unreachable" } };' : ""}
       now += 100;
       return { ok: true, value: { fingerprint, body: {
         knownIncarnation: true,
@@ -342,6 +349,24 @@ describe("an enrolled tick's world view", () => {
     // The next tick says hello and reports again instead of staying local.
     expect(second?.hellos).toBe(2);
     expect(second?.pages).toEqual([2_000]);
+  }, 90_000);
+
+  it("measures the queued report when hello fails", async () => {
+    const [offline] = await reportTicks(
+      fixture(),
+      "return acknowledge(body);",
+      {
+        failHello: true,
+      },
+    );
+    expect(offline?.hellos).toBe(1);
+    expect(offline?.status?.code).toBe("unreachable");
+    expect(offline?.pages).toEqual([]);
+    expect(offline?.hubReport).toMatchObject({
+      acknowledgement: 0,
+      waiting: 1_001,
+      deferred: true,
+    });
   }, 90_000);
 
   it("records a failure staging the tick's observations on the receipt, without holding the hub off the next tick", async () => {
