@@ -1,4 +1,5 @@
 import { attempt, ok, type Outcome } from "../../shared/outcome.ts";
+import { BUDGET_COUNTS_CAPABILITY, budgetCounts } from "./budget-counts.ts";
 import { hashText, type HostIdentity } from "./host-crypto.ts";
 import {
   directory,
@@ -10,6 +11,7 @@ import {
 import {
   authenticateHost,
   type Authorized,
+  listHosts,
   offerRotation,
   promoteHostCredential,
   readCheckpoint,
@@ -109,12 +111,16 @@ async function hello({
     { incarnation: value.incarnation },
   );
   if (!checkpoint.ok) return checkpoint;
+  // The hosts that share each budget, from the approved scopes alone.
+  const hosts = await directory(ports.storage, context)(listHosts, null);
+  if (!hosts.ok) return hosts;
   const result = {
     host: auth.host,
     capabilities: [
       "report-v1",
       DRIVE_POLLS_CAPABILITY,
       LINE_PART_CAPABILITY,
+      BUDGET_COUNTS_CAPABILITY,
       ...(readWorld ? ["read-v1"] : []),
       ...(changes ? ["changes-v1"] : []),
     ],
@@ -124,6 +130,12 @@ async function hello({
     queues: value.queues.filter((queue) => auth.scope.queues.includes(queue)),
     knownIncarnation: checkpoint.value !== null,
     acknowledgement: checkpoint.value ?? 0,
+    budgets: budgetCounts(
+      auth.host,
+      auth.scope,
+      hosts.value,
+      request.receivedAt,
+    ),
   };
   if (auth.expiresAt - request.receivedAt > ROTATE_MS)
     return ok(hostJson(result));

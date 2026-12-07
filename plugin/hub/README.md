@@ -268,6 +268,19 @@ Its `report` sends the counts as
 whose `hello` answer names `report-drive-polls-v1`; a hub on an earlier
 release is never sent one.
 
+A `hello` answer that names `budget-counts-v1` carries `budgets`: for
+`forge` and `tracker`, `hosts`, the enrolled hosts approved for any of the
+service's scopes (the asking host always counted), and `scopes`, one
+`{scope, hosts}` for each forge owner and tracker queue in the host's
+approved scope. Revoked and expired hosts do not count. The hub counts
+from the approved scopes only; the host sends nothing about its
+credentials. The host keeps the service counts beside its hub retry record
+(`hub-budgets-<fingerprint>.json` in the dispatcher's state directory), and
+while the hub does not answer, its tick and its change probes divide the
+dispatcher's share and the probe share of each GitHub, Linear or Jira
+budget by the service's count. A hub on an earlier release sends no
+`budgets`, and the host then reads with its whole share.
+
 ## Enrolling a dispatcher
 
 On the hub, run `jig hub status` as its OS user and give the joining

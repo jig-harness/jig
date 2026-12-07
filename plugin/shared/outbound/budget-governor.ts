@@ -694,7 +694,7 @@ export function budgetGovernorWith(
   store: BudgetStore,
   opts: {
     clock?: () => number;
-    share?: () => number | null;
+    share?: (adapter: string) => number | null;
     keepGraphqlPollFloor?: boolean;
   } = {},
 ): BudgetGovernor {
@@ -718,7 +718,7 @@ export function budgetGovernorWith(
           const refusal = refusalFor(
             adapter,
             current,
-            share(),
+            share(adapter),
             now,
             opts.windows ?? DEFAULT_WINDOWS,
           );

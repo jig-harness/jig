@@ -28,6 +28,7 @@ import { openReadOnly } from "../records/db.ts";
 import { callerForChild, currentLedgerPath, withCaller } from "./ledger.ts";
 import { BUDGET_MIGRATIONS } from "./schema.ts";
 import { type OutboundFailure, outboundFailure } from "./failure.ts";
+import { fallbackDivisor } from "./fallback-share.ts";
 
 /** The caller every change probe's request is recorded under. */
 export const PROBE_CALLER = "probe";
@@ -44,9 +45,13 @@ export function setProbeShare(share: number | null): void {
   probeShare = share;
 }
 
-/** The probes' part of each allowance in this process. */
-function currentProbeShare(): number {
-  return probeShare ?? DEFAULT_PROBE_SHARE;
+/**
+ * The probes' part of `system`'s allowance in this process: divided, while
+ * the host reads for itself, by the hub's count of the hosts that share the
+ * service's budget (`fallback-share.ts`).
+ */
+function currentProbeShare(system: string): number {
+  return (probeShare ?? DEFAULT_PROBE_SHARE) / fallbackDivisor(system);
 }
 
 /** Run `fn` as a probe: every request it makes is recorded and admitted as the probe's. */
@@ -224,7 +229,7 @@ export function admitProbeRequest(request: {
             request.window === "complexity" ? 2 : 1,
             Math.ceil(perRequest ?? 0),
           ),
-    share: currentProbeShare(),
+    share: currentProbeShare(request.system),
     now,
   });
 }

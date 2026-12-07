@@ -1,7 +1,6 @@
 /** The optional hub session for one dispatcher tick. Local reads remain available throughout. */
 import { randomInt, randomUUID } from "node:crypto";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   READ_DEFERRED,
   READ_OVERSIZED,
@@ -23,6 +22,7 @@ import { hubVersion } from "../../hub/host/version.ts";
 import { isMapping } from "../../shared/config-layers.ts";
 import { errnoCode, swallow } from "../../shared/errors.ts";
 import type { OutboundFailure } from "../../shared/outbound/failure.ts";
+import type { FallbackCounts } from "../../shared/outbound/fallback-share.ts";
 import { log } from "../../shared/log.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import {
@@ -30,6 +30,12 @@ import {
   stateRoot,
   type TickReceipt,
 } from "../receipts.ts";
+import {
+  helloFallbackCounts,
+  hubRetryPath,
+  keepFallbackCounts,
+  useFallbackCounts,
+} from "./hub-budget-counts.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import type { TickBound } from "./sources/bounded.ts";
 
@@ -55,6 +61,8 @@ interface Hello {
   repositories: string[];
   /** What the hub serves beside reports, including `read-v1` for world-view reads. */
   capabilities: string[];
+  /** How many enrolled hosts share each service's budget; `null` from a hub that does not count them. */
+  budgets: FallbackCounts | null;
   credential?: string;
   expiresAt?: number;
 }
@@ -388,8 +396,15 @@ function readHello(body: unknown): Hello | null {
     expiresAt,
   } = body;
   const capabilities = capabilitiesOf(body.capabilities);
+  const budgets = helloFallbackCounts(body.budgets);
   if (credential === undefined && expiresAt === undefined)
-    return { knownIncarnation, acknowledgement, repositories, capabilities };
+    return {
+      knownIncarnation,
+      acknowledgement,
+      repositories,
+      capabilities,
+      budgets,
+    };
   if (
     typeof credential !== "string" ||
     credential.length === 0 ||
@@ -402,6 +417,7 @@ function readHello(body: unknown): Hello | null {
     acknowledgement,
     repositories,
     capabilities,
+    budgets,
     credential,
     expiresAt,
   };
@@ -451,7 +467,7 @@ export async function beginHubTick(
   if (machine === null || machine.hub === undefined) return undefined;
   const target = machine.hub;
   const root = stateRoot();
-  const path = join(root, `hub-retry-${target.fingerprint}.json`);
+  const path = hubRetryPath(root, target.fingerprint);
   let failure = readFailure(path);
   let firstReadFailure: HubStatus | undefined;
   let sizeFailure: HubStatus | undefined;
@@ -523,7 +539,13 @@ export async function beginHubTick(
       }
     },
   };
-  if (failure !== undefined && currentMs() < failure.retryAt) return local;
+  // While the hub does not answer, the host reads for itself with its part
+  // of each shared budget: its share divided by the last count `hello` gave.
+  const fallBack = (): HubTick => {
+    useFallbackCounts(root, target.fingerprint, true);
+    return local;
+  };
+  if (failure !== undefined && currentMs() < failure.retryAt) return fallBack();
   let spent = 0;
   let hello: Hello;
   const credentials = readHubCredentials();
@@ -534,7 +556,7 @@ export async function beginHubTick(
     credentials.value.fingerprint !== target.fingerprint
   ) {
     stop("credentials-unavailable");
-    return local;
+    return fallBack();
   }
   let credential = credentials.value.credential;
 
@@ -727,7 +749,7 @@ export async function beginHubTick(
     const parsed = readHello(answer);
     if (parsed === null) {
       if (failure === undefined) stop("invalid-hello");
-      return local;
+      return fallBack();
     }
     hello = {
       ...parsed,
@@ -743,7 +765,7 @@ export async function beginHubTick(
       );
       if (!updated.ok) {
         stop("credentials-unwritable");
-        return local;
+        return fallBack();
       }
       credential = updated.value.credential;
     }
@@ -756,13 +778,15 @@ export async function beginHubTick(
       );
     }
     firstFailure = undefined;
+    keepFallbackCounts(root, target.fingerprint, hello.budgets);
+    useFallbackCounts(root, target.fingerprint, false);
   } catch (error) {
     swallow(
       error,
       "the hub could not start a session, so dispatch stays local",
     );
     stop("hello-unavailable");
-    return local;
+    return fallBack();
   }
 
   return {
