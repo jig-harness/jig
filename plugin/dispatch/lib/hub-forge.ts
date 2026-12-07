@@ -193,7 +193,9 @@ async function readPages(
     unheld: new Map(),
     notes: new Map(),
   };
-  const why = (pull: number) => hub.unheld?.(repository, `pull:${pull}`);
+  // Each part's own reasons: the open pulls' read of a pull request that
+  // merged mid-tick never explains a merges page's missing copy.
+  const why = (pull: number) => hub.unheld?.(repository, `pull:${pull}`, part);
   // Open pulls can defer a page's worth of single-copy continuations. Let
   // that wave fit in its read window. Merge pages share their own smaller
   // pool with the initial merge reads, leaving room for open pulls.

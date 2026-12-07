@@ -6,8 +6,12 @@
 import { describe, expect, it } from "bun:test";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
-import { MERGE_READ_TARGETS, readHubMerges } from "../lib/hub-forge.ts";
-import type { HubHeld, HubTick } from "../lib/hub-tick.ts";
+import {
+  type HubReads,
+  MERGE_READ_TARGETS,
+  readHubMerges,
+} from "../lib/hub-forge.ts";
+import { type HubHeld, type HubTick, unheldBook } from "../lib/hub-tick.ts";
 import type { TickReceipt } from "../receipts.ts";
 import { openPr, TICK_CONFIG, TICK_STAGES, world } from "./fixtures.ts";
 import {
@@ -58,6 +62,56 @@ describe("the merges' pages", () => {
     expect(MERGE_READ_TARGETS).toBe(10);
     expect(asked).toEqual(
       [10, 10, 5].map((size) => [size, 0, undefined, "merges", bound]),
+    );
+  });
+
+  it("names a missing merge's reason from the merges' reads alone, whatever the open pulls' read said of it", async () => {
+    const now = currentMs();
+    const repository = "example-org/example-repo";
+    const fact = (value: unknown) => ({ value, confirmedAt: now });
+    const repo: HubHeld = {
+      target: "repo",
+      open: true,
+      confirmedAt: now,
+      facts: {
+        recentMerges: fact([5]),
+        mergesSince: fact(0),
+        recentMergeTimes: fact({ "5": now }),
+      },
+    };
+    const target = { kind: "pull" as const, repository, pull: 5 };
+    const book = unheldBook();
+    // The open pulls' read, beside the merges', answered PR #5 stale.
+    book.remember(
+      repository,
+      [target],
+      {
+        targets: [{ target: "pull:5", open: true, confirmedAt: 1, facts: {} }],
+        failures: [{ index: 0, code: "unreachable", cause: "refresh-late" }],
+      },
+      now,
+      undefined,
+    );
+    const hub: HubReads = {
+      read: async (targets, notOlderThan, _active, part) => {
+        const slots = targets.map(() => null);
+        book.remember(
+          repository,
+          targets,
+          { targets: slots },
+          notOlderThan,
+          part,
+        );
+        return slots;
+      },
+      unheld: book.get,
+    };
+    const merges = await readHubMerges(hub, repository, repo, {
+      start: "2026-01-01T00:00:00Z",
+      owed: new Map(),
+    });
+    expect(!merges.ok && merges.failure.reason).toBe(
+      "the hub holds no copy of merged PR #5 inside its bound: the hub holds no copy of it",
     );
   });
 
