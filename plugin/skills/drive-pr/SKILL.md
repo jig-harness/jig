@@ -1232,8 +1232,10 @@ Replacing a driver that still holds its locks is a **takeover**:
 bun "${CLAUDE_SKILL_DIR}/scripts/drive.ts" <PR> --take-over --bots-only -- claude -p "/jig:drive-pr --bots-only <PR>"
 ```
 
-It reads the holder's `drives.ts` `--doctor` verdict and is admitted only
-against a holder that is `WEDGED`, or whose process is confirmed gone by its
+It reads the `drives.ts` doctor verdict for this pull request and limits
+ledger recovery to the same pull request. A failed read refuses the takeover
+and reports the helper's exit code, whether its deadline fired and the first
+lines of standard error when present. A takeover is admitted only against a holder that is `WEDGED`, or whose process is confirmed gone by its
 recorded identity (its pid answers no signal, or now belongs to a process
 with another start time on POSIX, or another boot; Windows refuses a PID
 that still answers when its identity cannot be verified) with nothing left
