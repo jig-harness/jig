@@ -137,6 +137,9 @@ function intakeRoutes(
       sources: served,
       secrets: async (_context, source) => secrets(source),
       linearQueues: sources.linear?.queues ?? [],
+      ...(sources.github?.owners === undefined
+        ? {}
+        : { githubOwners: sources.github.owners }),
     }),
   };
 }
@@ -234,6 +237,17 @@ function openHubStores(
   return ok({ sqlite: opened.value, hostSqlite: hostOpened.value });
 }
 
+function outboundSettings(settings: HubSettings, uid: number) {
+  const tokenFile = settings.webhookSources.linear?.tokenFile;
+  const github = settings.webhookSources.github;
+  return {
+    app: github?.app ?? null,
+    ...(github?.owners === undefined ? {} : { githubOwners: github.owners }),
+    uid,
+    ...(tokenFile === undefined ? {} : { linearTokenFile: tokenFile }),
+  };
+}
+
 /** Starts the hub; it runs until `options.stop` aborts. */
 export async function startHub(
   options: HubOptions,
@@ -255,15 +269,8 @@ export async function startHub(
   if (!opened.ok) return opened;
   const { sqlite, hostSqlite } = opened.value;
   const jobs = options.jobs ?? { module: HUB_JOBS, names: JOB_NAMES };
-  const app = settings.webhookSources.github?.app ?? null;
   const linear = settings.webhookSources.linear;
-  const outboundSetup = {
-    app,
-    uid: options.identity.uid,
-    ...(linear?.tokenFile === undefined
-      ? {}
-      : { linearTokenFile: linear.tokenFile }),
-  };
+  const outboundSetup = outboundSettings(settings, options.identity.uid);
   const { changes, runner } = wakingWorker(
     { clock: systemClock },
     file,

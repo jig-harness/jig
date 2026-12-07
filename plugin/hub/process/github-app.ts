@@ -28,6 +28,10 @@ import { type CallRecord, recordCall } from "../../shared/outbound/ledger.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { linkNext } from "../../shared/outbound/paging.ts";
 import { currentMs } from "../../shared/time.ts";
+import {
+  INSTALLATION_OWNER_OPERATION,
+  installationId,
+} from "../core/github-owners.ts";
 import type {
   OutboundAnswer,
   OutboundOutcome,
@@ -73,6 +77,7 @@ export interface AppOutboundOptions {
   /** The database directory, where the budget store and ledger are kept. */
   readonly database: string;
   readonly listener?: boolean;
+  readonly owners?: readonly string[];
   /** For a test: the key, the fetch, the budget and the ledger. */
   readonly key?: KeyObject;
   readonly fetch?: (url: string, init: RequestInit) => Promise<Response>;
@@ -160,6 +165,66 @@ async function graph(
     : answered;
 }
 
+function readOwnerRequest(
+  installations: ReturnType<typeof githubInstallations>,
+  context: UnitContext,
+  request: OutboundRequest,
+): Promise<OutboundOutcome<OutboundAnswer>> {
+  const match = /^\/app\/installations\/([1-9]\d*)$/.exec(request.path);
+  const id = installationId(Number(match?.[1]));
+  return id === undefined || request.method !== "GET"
+    ? Promise.resolve({
+        ok: false,
+        failure: outboundFailure(
+          "invalid",
+          "no installation id was given for an owner read",
+        ),
+      })
+    : installations.readOwner(context, id);
+}
+
+async function rest(
+  transport: ReturnType<typeof githubFetchTransport>,
+  call: Pick<UnitContext, "signal" | "deadlineAt"> & {
+    operation: string;
+    repository: string | null;
+  },
+  request: OutboundRequest,
+): Promise<OutboundOutcome<OutboundAnswer>> {
+  const answered = await transport.rest({
+    ...call,
+    method: request.method,
+    path: request.path,
+    ...(request.body === undefined ? {} : { body: request.body }),
+    ...(request.conditional === undefined
+      ? {}
+      : { conditional: request.conditional }),
+  });
+  if (!answered.ok) return answered;
+  const body = parsed(
+    answered.value.body,
+    request.method === "GET" &&
+      request.path.split("?", 1)[0] === "/app/hook/deliveries",
+  );
+  if (!body.ok)
+    return {
+      ok: false,
+      failure: outboundFailure("invalid", body.failure.reason),
+    };
+  const next = nextPath(answered.value.headers);
+  if (!next.ok)
+    return {
+      ok: false,
+      failure: outboundFailure("invalid", next.failure.reason),
+    };
+  return ok({
+    status: answered.value.status,
+    body: body.value,
+    notModified: answered.value.notModified,
+    next: next.value,
+  });
+}
+
 /**
  * The outbound port for the App; a key that cannot be read fails every
  * call `unauthorized` with the reason, rather than failing the hub's start.
@@ -192,9 +257,10 @@ export function githubAppOutbound(options: AppOutboundOptions): OutboundPort {
     caller: "hub",
     now,
   });
-  const installationFor = githubInstallations({
+  const installations = githubInstallations({
     app: transport,
     appId: options.app.id,
+    ...(options.owners === undefined ? {} : { owners: options.owners }),
     governor,
     record,
     fetch: fetchApi,
@@ -215,6 +281,8 @@ export function githubAppOutbound(options: AppOutboundOptions): OutboundPort {
             `the App's transport reaches GitHub only, not ${request.system}`,
           ),
         };
+      if (request.operation === INSTALLATION_OWNER_OPERATION)
+        return readOwnerRequest(installations, context, request);
       const call = {
         signal: context.signal,
         deadlineAt: context.deadlineAt,
@@ -224,44 +292,15 @@ export function githubAppOutbound(options: AppOutboundOptions): OutboundPort {
       // App delivery redrive and inventory probes use the App's JWT.
       // Repository world reads use the installation that can see the repo.
       const credential =
-        request.conditional === true || request.path === "/graphql"
-          ? await installationFor(context, request)
+        request.conditional === true ||
+        request.path === "/graphql" ||
+        (options.owners !== undefined && request.repository !== null)
+          ? await installations.forRepository(context, request)
           : ok(transport);
       if (!credential.ok) return credential;
       if (request.path === "/graphql")
         return graph(credential.value, call, request);
-      const answered = await credential.value.rest({
-        ...call,
-        method: request.method,
-        path: request.path,
-        ...(request.body === undefined ? {} : { body: request.body }),
-        ...(request.conditional === undefined
-          ? {}
-          : { conditional: request.conditional }),
-      });
-      if (!answered.ok) return answered;
-      const body = parsed(
-        answered.value.body,
-        request.method === "GET" &&
-          request.path.split("?", 1)[0] === "/app/hook/deliveries",
-      );
-      if (!body.ok)
-        return {
-          ok: false,
-          failure: outboundFailure("invalid", body.failure.reason),
-        };
-      const next = nextPath(answered.value.headers);
-      if (!next.ok)
-        return {
-          ok: false,
-          failure: outboundFailure("invalid", next.failure.reason),
-        };
-      return ok({
-        status: answered.value.status,
-        body: body.value,
-        notModified: answered.value.notModified,
-        next: next.value,
-      });
+      return rest(credential.value, call, request);
     },
   };
 }

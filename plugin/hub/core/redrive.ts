@@ -17,6 +17,11 @@
  * or unreadable older page allows work from the pages already read, with the
  * mark left in place for the next run.
  */
+import {
+  installationId,
+  readInstallationOwner,
+  servesGithubOwner,
+} from "./github-owners.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import type { FailureClass } from "../../shared/outbound/failure.ts";
@@ -124,6 +129,7 @@ interface Attempt {
   readonly ok: boolean;
   readonly redelivery: boolean;
   readonly at: number;
+  readonly installation: number | null;
 }
 
 function attemptOf(entry: unknown): Outcome<Attempt, "invalid"> {
@@ -145,12 +151,20 @@ function attemptOf(entry: unknown): Outcome<Attempt, "invalid"> {
     return failed("invalid", "status must be a non-empty string");
   if (typeof redelivery !== "boolean")
     return failed("invalid", "redelivery must be a boolean");
-  return ok({ id: String(id), guid, ok: status === "OK", redelivery, at });
+  return ok({
+    id: String(id),
+    guid,
+    ok: status === "OK",
+    redelivery,
+    at,
+    installation: installationId(entry.installation_id) ?? null,
+  });
 }
 
 export interface RedriveOptions {
   /** Whether the hub has a GitHub App to read the log as; without one, a run reports that and does nothing. */
   readonly configured: boolean;
+  readonly githubOwners?: readonly string[];
   /** This run's holder id, for a test; a fresh random one when absent. */
   readonly holder?: string;
 }
@@ -204,7 +218,7 @@ export function redriveHandler(
       },
       async (unit, stored) => {
         if (started && stored !== null)
-          return redriveStep(ports, unit, stored, scan);
+          return redriveStep(ports, unit, stored, scan, options.githubOwners);
         const progress = await fresh(ports, unit, stored);
         if (!progress.ok) return progress;
         started = true;
@@ -281,6 +295,7 @@ function redriveStep(
   context: UnitContext,
   progress: RedriveProgress,
   scan: Scan,
+  owners: readonly string[] | undefined,
 ): Promise<Step> {
   const cutoff = ports.clock.now() - SWEEP_MS;
   if (progress.next !== null) {
@@ -299,7 +314,7 @@ function redriveStep(
     expired: progress.expired + progress.pending.length - pending.length,
   };
   if (pending.length > 0 && at.requested < REDELIVERIES_PER_RUN)
-    return askNext(ports, context, at);
+    return askNext(ports, context, at, owners);
   return finishRun(ports, context, at);
 }
 
@@ -343,16 +358,54 @@ async function finishRun(
   });
 }
 
+async function canRedeliver(
+  ports: RedrivePorts,
+  context: UnitContext,
+  owners: readonly string[] | undefined,
+  installation: number | null,
+): Promise<Outcome<boolean, string>> {
+  if (owners === undefined) return ok(true);
+  if (installation === null || owners.length === 0) return ok(false);
+  const owner = await readInstallationOwner(
+    ports.outbound,
+    context,
+    installation,
+  );
+  return owner.ok ? ok(servesGithubOwner(owners, owner.value)) : owner;
+}
+
+function redeliveryRefused(
+  ports: RedrivePorts,
+  context: UnitContext,
+  guid: string,
+  failure: { readonly code: string; readonly reason: string },
+): void {
+  ports.observability.event(context, {
+    name: "hub.webhook.redelivery-refused",
+    at: ports.clock.now(),
+    code: failure.code,
+    fields: { delivery: guid, reason: failure.reason },
+  });
+}
+
 /** Asks GitHub to send the first pending delivery again; a refusal of that delivery alone is recorded and passed, any other failure fails the step. */
 async function askNext(
   ports: RedrivePorts,
   context: UnitContext,
   at: RedriveProgress,
+  owners: readonly string[] | undefined,
 ): Promise<Step> {
   const [ask, ...rest] = at.pending as [Ask, ...Ask[]];
-  const [id, guid, originalAt, attemptAt, redeliveryIds] = ask;
+  const [id, guid, originalAt, attemptAt, redeliveryIds, installation] = ask;
   const redeliveries = redeliveriesOf(redeliveryIds, own(at.asked, guid));
   reportPending(ports, context, at.pending.length);
+  const served = await canRedeliver(ports, context, owners, installation);
+  if (!served.ok) {
+    if (served.failure.code !== "not-found") return served;
+    redeliveryRefused(ports, context, guid, served.failure);
+  }
+  if (!served.ok || !served.value)
+    return ok({ progress: { ...at, pending: rest }, done: false });
   const sent = await ports.outbound.call(context, {
     system: "github",
     operation: REDELIVER_OPERATION,
@@ -362,20 +415,13 @@ async function askNext(
     path: `/app/hook/deliveries/${id}/attempts`,
   });
   if (!sent.ok && !REFUSES_DELIVERY.has(sent.failure.code)) return sent;
-  const now = ports.clock.now();
   if (sent.ok)
     ports.observability.event(context, {
       name: "hub.webhook.redelivered",
-      at: now,
+      at: ports.clock.now(),
       fields: { delivery: guid },
     });
-  else
-    ports.observability.event(context, {
-      name: "hub.webhook.redelivery-refused",
-      at: now,
-      code: sent.failure.code,
-      fields: { delivery: guid, reason: sent.failure.reason },
-    });
+  else redeliveryRefused(ports, context, guid, sent.failure);
   return ok({
     progress: {
       ...at,
@@ -548,6 +594,7 @@ function gather(
             origin,
             attempt.at,
             !attempt.redelivery,
+            attempt.installation,
           ]
         : [
             known[0],
@@ -556,6 +603,7 @@ function gather(
             origin === null ? known[3] : Math.min(known[3] ?? origin, origin),
             known[4],
             known[5] || !attempt.redelivery,
+            known[6],
           ];
   }
   return gathered;
@@ -600,7 +648,8 @@ async function toAsk(
   const carried: [string, Seen][] = [];
   let expired = 0;
   for (const [guid, seen] of candidates) {
-    const [id, , redeliveryIds, readAt, newestAt, originalRead] = seen;
+    const [id, , redeliveryIds, readAt, newestAt, originalRead, installation] =
+      seen;
     const asked = own(at.asked, guid);
     const original = readAt ?? asked?.[1] ?? null;
     if (held.value.has(guid) || original === null) continue;
@@ -617,7 +666,8 @@ async function toAsk(
         fields: { delivery: guid, redeliveries },
       });
     else if (!originalRead) carried.push([guid, seen]);
-    else pending.push([id, guid, original, newestAt, redeliveryIds]);
+    else
+      pending.push([id, guid, original, newestAt, redeliveryIds, installation]);
   }
   pending.sort((left, right) => right[2] - left[2]);
   return ok({ pending, carried: Object.fromEntries(carried), expired });

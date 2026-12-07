@@ -4,7 +4,7 @@
  * it has asked for of each delivery, and where its older pages resume.
  */
 
-/** What the window holds of one GUID: its newest attempt's id, whether that failed, the ids of its redeliveries, its original time, its newest attempt's time and whether its original attempt was read. */
+/** What the window holds of one GUID: its newest attempt's id, whether that failed, the ids of its redeliveries, its original time, its newest attempt's time, whether its original attempt was read and its installation. */
 export type Seen = readonly [
   id: string,
   failed: boolean,
@@ -12,15 +12,17 @@ export type Seen = readonly [
   originalAt: number | null,
   newestAt: number,
   originalRead: boolean,
+  installation: number | null,
 ];
 
-/** A delivery to ask for: the failed attempt's id, its GUID, its original time, that attempt's time and the redeliveries read. */
+/** A delivery to ask for: the failed attempt's id, its GUID, its original time, that attempt's time, the redeliveries read and its installation. */
 export type Ask = readonly [
   id: string,
   guid: string,
   originalAt: number,
   attemptAt: number,
   redeliveryIds: readonly string[],
+  installation: number | null,
 ];
 
 /** What the job has asked for of one GUID: its redeliveries so far, its original time and the attempt last asked about. */
@@ -72,6 +74,7 @@ export function mergeSeen(
       newer[3] ?? older[3],
       newer[4],
       newer[5] || older[5],
+      newer[6] ?? older[6],
     ]);
   }
   return Object.fromEntries(merged);
@@ -84,10 +87,20 @@ export function unfinishedWork(
   pending: readonly Ask[],
 ): Record<string, Seen> {
   const waiting = Object.fromEntries(
-    pending.map(([id, guid, originalAt, attemptAt, redeliveryIds]) => [
-      guid,
-      [id, true, redeliveryIds, originalAt, attemptAt, true] satisfies Seen,
-    ]),
+    pending.map(
+      ([id, guid, originalAt, attemptAt, redeliveryIds, installation]) => [
+        guid,
+        [
+          id,
+          true,
+          redeliveryIds,
+          originalAt,
+          attemptAt,
+          true,
+          installation,
+        ] satisfies Seen,
+      ],
+    ),
   );
   return Object.fromEntries(
     Object.entries(mergeSeen(mergeSeen(carried, waiting), seen)).filter(

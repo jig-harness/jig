@@ -399,10 +399,11 @@ so it must never reach the hub's settings or its database.
    either file is readable by another user. For each webhook source the
    settings serve it also checks the secrets file (present, 0600, one or
    two secrets), the GitHub App's permissions (read-only, never Contents),
-   the App's subscription (it fails when most of the last hour's
-   deliveries failed), and a delivery probe: it signs a `ping` with the
-   newest secret and sends it to the running hub's webhook listener, which
-   must acknowledge it. Linear's subscription is not checked, since the
+   the App's installations and subscription, and a delivery probe. The
+   subscription check fails when most of the last hour's deliveries failed.
+   The probe signs a `ping` with the newest secret and sends it to the
+   running hub's webhook listener, which must acknowledge it.
+   Linear's subscription is not checked, since the
    hub holds no Linear credential to read it with; the check says so as a
    warning.
 
@@ -420,7 +421,8 @@ for the sources the settings name:
 webhooks:
   listen: 127.0.0.1:7462
   github:
-    app:                               # leave out to take deliveries without the redrive
+    owners: [example-org, example-user] # optional, serve every owner if omitted
+    app:                               # required with owners
       id: 123456
       private_key: /home/jig-hub/.jig/hub/secrets/github-app.pem   # mode 0600
   linear:
@@ -448,6 +450,9 @@ fails:
    comment on an issue the hub does not hold yet, is dropped too, since
    the hub keeps nothing it cannot place in a served team; the
    reconciliation sweep brings such an issue in.
+6. when `webhooks.github.owners` is set, a GitHub App delivery belongs
+   to an installation of a listed owner. A signed delivery from any other
+   owner is acknowledged and counted as a drop, with no body kept.
 
 A delivery that passes is admitted once by its delivery id and
 acknowledged at once; a delivery whose id, or whose exact body, the hub
@@ -525,6 +530,28 @@ hub serves:
   pull request's `synchronize` event and the check events.
 - Generate a **private key**, save it as the file `webhooks.github.app.private_key`
   names, mode 0600, and set `webhooks.github.app.id` to the App's id.
+
+Set the App to public when it needs installations under more than one
+owner. A public App can be installed by any GitHub account that finds its
+page, even when the App stays off the Marketplace.
+
+Set `webhooks.github.owners` to the GitHub organization and user logins
+whose installations the hub serves. The setting requires
+`webhooks.github.app`. Logins are matched without regard to case. If the
+setting is omitted, the hub serves every installation. An empty list
+serves none.
+
+The list limits which installations can use the hub's storage and
+background jobs or add entries to its shared view. The hub skips repository
+reads and redelivery requests for installations outside the list. An
+installation granted access to all repositories of a listed owner is
+served for all those repositories. Choose selected repositories in
+GitHub when the hub should serve only part of an owner's repositories.
+
+`jig doctor hub` lists each installation's owner and whether it covers
+all or selected repositories. It fails when an installation's owner is
+outside the configured list. Uninstall the App from that account or add
+the owner's login to the list.
 
 GitHub does not resend a delivery that failed. With the App configured,
 the hub reads the App's delivery log every 10 minutes, signed in as the App
