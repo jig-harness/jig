@@ -52,6 +52,7 @@ import {
   implement,
   type Implementation,
 } from "./prepared.ts";
+import { expiredStagedParts } from "./line-staging.ts";
 import { reportOperations } from "./reports.ts";
 import {
   hubEnrollmentAudit,
@@ -641,6 +642,12 @@ const trimExpiredImpl = implement(
       return trimReportBodies(db, partition, before, limit);
     if (table === "hub_reports" && column === "retired_at")
       return trimRetiredReports(db, partition, before, limit);
+    if (table === "hub_reports" && column === "staged_reported_at")
+      return deleteOldest(
+        db,
+        hubReports,
+        expiredStagedParts(db, partition, before, limit),
+      );
     if (table === "world_targets" && column === "closed_at")
       return trimClosedWork(db, partition, before, limit);
     if (table === "change_log" && column === "at")
