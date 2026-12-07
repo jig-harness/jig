@@ -711,6 +711,18 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   { additive: true, sql: CREDENTIAL_STATE_SQL },
   {
+    // Equal-weight turns outlive the launch rows their cursors were read from (`account-cursor.ts`).
+    additive: true,
+    sql: `CREATE TABLE account_rotation_cursors (
+      repo TEXT NOT NULL,
+      stage TEXT NOT NULL,
+      account TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      record_id TEXT NOT NULL,
+      PRIMARY KEY (repo, stage)
+    );`,
+  },
+  {
     // Retention (`state-retention.ts`): a steward run keeps the SHA-256 and length of its whole digest, and when `jig gc` cut the digest to what later reads check; a pickup read keeps when it was last read or written, so `jig gc` removes those nothing reads any more. Rows from before this step count as used when it ran.
     additive: true,
     sql: `
@@ -725,18 +737,6 @@ export const MIGRATIONS: readonly Migration[] = [
     // Retention scans pickup reads by their last use time.
     additive: true,
     sql: "CREATE INDEX pickup_reads_used_at_ms ON pickup_reads (used_at_ms);",
-  },
-  {
-    // Equal-weight turns outlive the launch rows their cursors were read from (`account-cursor.ts`).
-    additive: true,
-    sql: `CREATE TABLE account_rotation_cursors (
-      repo TEXT NOT NULL,
-      stage TEXT NOT NULL,
-      account TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      record_id TEXT NOT NULL,
-      PRIMARY KEY (repo, stage)
-    );`,
   },
 ];
 

@@ -9,6 +9,7 @@
  */
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -221,6 +222,114 @@ describe("the state database", () => {
     ).toEqual(before);
     const reopened = openDatabase(older);
     expect(reopened.ok).toBe(true);
+    closeDatabase(path);
+  });
+
+  it("upgrades a v0.378.2 (migration 62) database with account_rotation_cursors forward cleanly", () => {
+    const released62 = {
+      additive: true,
+      sql: `CREATE TABLE account_rotation_cursors (
+      repo TEXT NOT NULL,
+      stage TEXT NOT NULL,
+      account TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      record_id TEXT NOT NULL,
+      PRIMARY KEY (repo, stage)
+    );`,
+    } as const;
+    const expectedDigest =
+      "cd7daaf79f5197b827047a9008996ec44b6dc98f8e9254547a8c11a9dd35b133";
+    const digestOf = (step: { sql: string; additive: boolean }) =>
+      createHash("sha256")
+        .update(JSON.stringify([step.sql, step.additive]))
+        .digest("hex");
+
+    expect(digestOf(released62)).toBe(expectedDigest);
+
+    const w = fixture();
+    const path = statePath(dispatchState(w));
+    mkdirSync(dirname(path), { recursive: true });
+    cleanups.push(() => closeDatabase(path));
+
+    const legacy = openDatabase({
+      path,
+      migrations: [...MIGRATIONS.slice(0, 61), released62],
+    });
+    expect(legacy).toMatchObject({ ok: true });
+    if (!legacy.ok) return;
+    legacy.value
+      .query(
+        "INSERT INTO account_rotation_cursors (repo, stage, account, created_at, record_id) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(SLUG, "pickup", "acct-a", "2026-12-01T00:00:00.000Z", "rec-1");
+    legacy.value
+      .query("INSERT INTO pickup_reads (key, value) VALUES (?, ?)")
+      .run("versioned:k", "1");
+    legacy.value
+      .query(
+        "INSERT INTO steward_runs (id, repo, hash, at_ms, digest, submitted) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run("run-1", SLUG, "h", 1_000, "{}", 0);
+    expect(
+      legacy.value
+        .query("SELECT digest FROM db_migrations WHERE version = 62")
+        .get(),
+    ).toEqual({ digest: expectedDigest });
+    closeDatabase(path);
+
+    const upgraded = openDatabase({ path, migrations: MIGRATIONS });
+    expect(upgraded).toMatchObject({ ok: true });
+    if (!upgraded.ok) return;
+    expect(MIGRATIONS[61]).toBeDefined();
+    expect(digestOf(MIGRATIONS[61] as (typeof MIGRATIONS)[number])).toBe(
+      expectedDigest,
+    );
+    expect(upgraded.value.query("PRAGMA user_version").get()).toEqual({
+      user_version: SCHEMA_VERSION,
+    });
+    expect(
+      upgraded.value
+        .query("SELECT digest FROM db_migrations WHERE version = 62")
+        .get(),
+    ).toEqual({ digest: expectedDigest });
+    expect(
+      upgraded.value
+        .query(
+          "SELECT repo, stage, account, created_at, record_id FROM account_rotation_cursors",
+        )
+        .all(),
+    ).toEqual([
+      {
+        repo: SLUG,
+        stage: "pickup",
+        account: "acct-a",
+        created_at: "2026-12-01T00:00:00.000Z",
+        record_id: "rec-1",
+      },
+    ]);
+    const stewardColumns = (
+      upgraded.value
+        .query("SELECT name FROM pragma_table_info('steward_runs')")
+        .all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(stewardColumns).toEqual(
+      expect.arrayContaining([
+        "digest_sha256",
+        "digest_bytes",
+        "trimmed_at_ms",
+      ]),
+    );
+    const pickupRead = upgraded.value
+      .query("SELECT key, used_at_ms FROM pickup_reads WHERE key = ?")
+      .get("versioned:k") as { key: string; used_at_ms: number | null } | null;
+    expect(pickupRead?.used_at_ms).toBeGreaterThan(0);
+    expect(
+      upgraded.value
+        .query(
+          "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'pickup_reads_used_at_ms'",
+        )
+        .get(),
+    ).toEqual({ name: "pickup_reads_used_at_ms" });
     closeDatabase(path);
   });
 });
