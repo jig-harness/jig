@@ -1396,19 +1396,19 @@ fields:
   routing.model_tiers:
     type: map
     values_type: { type: map, values_type: { type: map } }
-    read_by: [do-item, drive-pr, dispatch]
+    read_by: [do-item, drive-pr, dispatch, review, work-batch]
     since: 0.311.0
   routing.stages:
     type: map
     values_type:
       type: map
       values_type: { type: map, values_type: { type: map, values_type: string } }
-    read_by: [do-item, drive-pr, dispatch, work-batch]
+    read_by: [do-item, drive-pr, dispatch, review, work-batch]
     since: 0.311.0
   routing.subagents:
     type: map
     values_type: { type: map, values_type: string }
-    read_by: [do-item, drive-pr, review]
+    read_by: [do-item, drive-pr, review, work-batch]
     since: next
   routing.efforts:
     type: map

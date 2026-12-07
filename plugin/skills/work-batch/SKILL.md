@@ -53,7 +53,7 @@ model at launch. To select the same model before starting an interactive
 batch session, resolve it for the intended runtime from the repository root:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/resolve-role.ts" work_batch "<runtime>"
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../dispatch/bunfig.toml" "${CLAUDE_SKILL_DIR}/../do-item/scripts/resolve-role.ts" work_batch "<runtime>"
 ```
 
 Pass the returned model to the harness at launch when one is returned.

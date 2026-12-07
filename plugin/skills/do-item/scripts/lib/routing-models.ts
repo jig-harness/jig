@@ -555,12 +555,32 @@ export function parseModels(
       reported.push(
         `routing.${key}.${formatField([runtime])}.${formatField([family])} reads ${formatField([family])} as a ${tier} family: ${formatDisplayValue(reason)}`,
       );
+  const subagents = parseSubagents(subagentsRaw, familyTiers);
+  validateSubagentTierModels(subagents, models, stages);
   return {
     models,
     stages,
-    subagents: parseSubagents(subagentsRaw, familyTiers),
+    subagents,
     reported,
   };
+}
+
+function validateSubagentTierModels(
+  subagents: SubagentModels,
+  models: Record<string, ModelRow>,
+  stages: StageModels,
+): void {
+  for (const [role, runtimes] of Object.entries(subagents))
+    for (const [runtime, model] of Object.entries(runtimes)) {
+      const tier = tierNamed(model);
+      if (
+        tier !== undefined &&
+        modelCell({ models, stages }, runtime, tier) === undefined
+      )
+        throw new RoutingError(
+          `routing.subagents.${role}.${runtime}: no model is configured for the ${tier} tier on ${runtime}`,
+        );
+    }
 }
 
 /** A model a tier runs on, and the field that named it. */

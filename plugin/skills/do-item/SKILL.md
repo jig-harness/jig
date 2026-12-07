@@ -131,7 +131,7 @@ Before launching a scout, routine review, high-risk review or a delegated
 mechanical CI or gate repair, resolve its role for the delegated runtime:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/resolve-role.ts" "<role>" "<runtime>" pickup
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../dispatch/bunfig.toml" "${CLAUDE_SKILL_DIR}/scripts/resolve-role.ts" "<role>" "<runtime>" pickup
 ```
 
 Use `scout`, `review_standard`, `review_high_risk` or `ci_repair`.
@@ -143,6 +143,10 @@ open field, stop the delegation and report the unsupported model. A failed
 resolution also stops the delegation and names the configuration error.
 The implementing agent and its review fix loop keep the route derived
 for the issue.
+
+For a pre-pull-request review, do not read routing from the checkout under
+review. Use the review skill's `role` subcommand in its base-snapshot session
+instead; it applies the same resolver to the trusted base configuration.
 
 ### Consumer configuration
 

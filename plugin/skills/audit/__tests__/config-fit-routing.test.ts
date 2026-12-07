@@ -67,9 +67,19 @@ test.each([
     "routing.subagents.review_standard.codex",
   ],
   [
+    "an unknown subagent role",
+    "routing:\n  subagents:\n    reviewer_standard: {codex: sol}\n",
+    "routing.subagents.reviewer_standard",
+  ],
+  [
     "an unclassified model for work-batch",
     "routing:\n  stages:\n    work_batch:\n      models:\n        codex: {standard: unclassified-model}\n",
     "routing.stages.work_batch.models.codex.standard",
+  ],
+  [
+    "a tier without a model for a subagent runtime",
+    "routing:\n  subagents:\n    ci_repair: {other: standard}\n",
+    "routing.subagents.ci_repair.other",
   ],
 ])("%s is refused as do-item refuses it", (_, config, field) => {
   expect(rejection(findings(config))).toContain(field);

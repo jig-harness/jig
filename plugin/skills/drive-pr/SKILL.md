@@ -1863,8 +1863,11 @@ Then:
   using the shared helper:
 
   ```bash
-  bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/resolve-role.ts" ci_repair "<runtime>" rearm
+  bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../dispatch/bunfig.toml" "${CLAUDE_SKILL_DIR}/../do-item/scripts/resolve-role.ts" ci_repair "<runtime>" <stage>
   ```
+
+  Substitute `<stage>` only when the trusted pass context supplies one;
+  otherwise omit that final argument.
 
   Use the returned `model` if the delegated harness accepts it and the
   effective agent definition leaves it open. A null result or pinned

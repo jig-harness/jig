@@ -61,8 +61,11 @@ base snapshot's instruction files, and the shape findings come back in.
 Each lens is its own reviewer, so one lens's conclusion does not steer
 another's. Resolve the review role from the base snapshot as the
 [review skill](../SKILL.md#step-3-run-tiered-checks) describes. Apply its
-model to the subagent or agent command using the harness's model option.
-Use the first of these the harness offers:
+model to the subagent or agent command only when the agent definition leaves
+its model open and the resolver returned one. Keep a pinned model, omit model
+selection when the same-session fallback runs, and stop rather than launching
+when the selected harness cannot accept the resolved model. Use the first of
+these the harness offers:
 
 1. **Subagents.** One subagent per lens, all started at once, each told to
    read its brief and follow it. Claude Code's Agent tool is one.
