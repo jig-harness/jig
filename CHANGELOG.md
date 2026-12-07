@@ -404,6 +404,36 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.377.6] - 2026-12-07
+
+### Fixed
+
+- A drive takeover diagnoses and recovers ledgers only for its own pull
+  request. This avoids spending the helper deadline on unrelated diagnoses.
+  A failed doctor read reports the helper's exit code, deadline status and
+  first lines of standard error.
+
+## [0.377.5] - 2026-12-07
+
+### Fixed
+
+- Equal-weight dispatcher accounts take turns within each repository and stage. Launches elsewhere and pruning old launch records no longer starve accounts restricted to particular stages or providers. **Consumer action:** none.
+
+## [0.377.4] - 2026-12-07
+
+### Fixed
+
+- OpenCode provider rate limits and OpenCode Go allowance limits now stop
+  failed review and repair passes as quota walls. A drive waits through a
+  short reported reset and records a quota park when it cannot wait.
+- A refusal a pass recovered from before exiting successfully is no longer
+  treated as a wall, so a successful repair is not slept on or parked.
+- A spent-credit refusal survives a later rate limit in the same pass, so
+  the drive records the credit park instead of retrying an exhausted account.
+- A repair pass refused its credential at startup parks without spending its
+  repair budget, and a conflict-resolution pass with no attempt left parks
+  rather than sleeping through a window nothing can use.
+
 ## [0.377.3] - 2026-12-07
 
 ### Fixed
@@ -13522,7 +13552,10 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.377.3...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.377.6...HEAD
+[0.377.6]: https://github.com/jig-harness/jig/compare/v0.377.5...v0.377.6
+[0.377.5]: https://github.com/jig-harness/jig/compare/v0.377.4...v0.377.5
+[0.377.4]: https://github.com/jig-harness/jig/compare/v0.377.3...v0.377.4
 [0.377.3]: https://github.com/jig-harness/jig/compare/v0.377.2...v0.377.3
 [0.377.2]: https://github.com/jig-harness/jig/compare/v0.377.1...v0.377.2
 [0.377.1]: https://github.com/jig-harness/jig/compare/v0.377.0...v0.377.1
