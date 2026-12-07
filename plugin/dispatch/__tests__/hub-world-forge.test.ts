@@ -692,7 +692,7 @@ describe("an enrolled tick's forge part", () => {
       }),
       expect.objectContaining({
         pull: 9,
-        reason: "the copy of PR #9 holds more threads than a page of the query",
+        reason: "the copy of PR #9 holds no thread inventory",
       }),
       expect.objectContaining({
         pull: 10,
