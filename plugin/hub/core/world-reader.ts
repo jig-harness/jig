@@ -1,11 +1,14 @@
 /** Authoritative reads for the hub's copy, through the governed outbound port. */
 import { ok } from "../../shared/outcome.ts";
 import { outboundFailure } from "../../shared/outbound/failure.ts";
+import { TRUSTED_ASSOCIATIONS } from "../../shared/trusted-authors.ts";
+import { ledgerBodyMayBeActive } from "../../skills/drive-pr/scripts/lib/state/ledger-activity.ts";
 import type { OutboundAnswer, OutboundOutcome } from "./outbound.ts";
 import { parsePartition } from "./partitions.ts";
 import type { HubPorts } from "./ports.ts";
 import type { UnitContext } from "./unit.ts";
 import {
+  DRIVE_ACTIVITY,
   issueTarget,
   PULL_READ_INCOMPLETE,
   type FactWrite,
@@ -496,22 +499,16 @@ export function worldReader(
     )
       return invalid("the hub's pull request answer lacks its head or version");
 
-    const family = await pullResources(
-      context,
-      repository,
-      number,
-      head,
-      input.active,
-    );
-    const read = family.ok
-      ? await pullFacts(context, repository, number, input, {
+    const resources = await pullResources(context, repository, number, head);
+    const read = resources.ok
+      ? await completePull(context, repository, number, input, {
           answer: answer.value,
           header,
           head,
           startedAt,
-          family: family.value,
+          family: resources.value,
         })
-      : family;
+      : resources;
     if (read.ok || read.failure.cause !== FIXED_CAP) return read;
     return ok({
       writes: [
@@ -531,12 +528,60 @@ export function worldReader(
     });
   }
 
+  async function completePull(
+    context: UnitContext,
+    repository: string,
+    number: number,
+    input: WorldReadTarget,
+    reading: PullReading,
+  ): Promise<OutboundOutcome<WorldReadAnswer>> {
+    const { items } = reading.family;
+    // A ledger from an author the forge vouches for can tighten refreshes.
+    // The host still identifies its canonical ledger with its own login.
+    const ledgerActive = items.issueComments.some((row) => {
+      const comment = record(row);
+      return (
+        typeof comment?.body === "string" &&
+        typeof comment.author_association === "string" &&
+        TRUSTED_ASSOCIATIONS.has(comment.author_association) &&
+        ledgerBodyMayBeActive(comment.body)
+      );
+    });
+    const active =
+      input.active ||
+      ledgerActive ||
+      items.labels.some((row) => record(row)?.name === "drive");
+    if (active) {
+      const comments = await pages(
+        context,
+        repository,
+        `/repos/${repository}/pulls/${number}/comments?per_page=100`,
+      );
+      if (!comments.ok) return comments;
+      items.comments = comments.value.items;
+      reading = {
+        ...reading,
+        family: {
+          items,
+          notModified: reading.family.notModified && comments.value.notModified,
+        },
+      };
+    }
+    return pullFacts(
+      context,
+      repository,
+      number,
+      { ...input, active },
+      reading,
+      ledgerActive,
+    );
+  }
+
   async function pullResources(
     context: UnitContext,
     repository: string,
     number: number,
     head: string,
-    active: boolean,
   ) {
     const api = `/repos/${repository}`;
     const route = `${api}/pulls/${number}`;
@@ -568,11 +613,6 @@ export function worldReader(
         path: `${api}/issues/${number}/comments?per_page=100`,
       },
     ];
-    if (active)
-      requests.push({
-        key: "comments",
-        path: `${route}/comments?per_page=100`,
-      });
     let notModified = true;
     for (const request of requests) {
       const result = await pages(
@@ -594,6 +634,7 @@ export function worldReader(
     number: number,
     input: WorldReadTarget,
     reading: PullReading,
+    ledgerActive: boolean,
   ): Promise<OutboundOutcome<WorldReadAnswer>> {
     const { answer, header, family } = reading;
     const labelVersion = header.open?.version;
@@ -613,6 +654,11 @@ export function worldReader(
       value: labels.value.includes("drive"),
       version: labels.version,
     };
+    facts.set(DRIVE_ACTIVITY, {
+      fact: DRIVE_ACTIVITY,
+      value: ledgerActive,
+      version: reading.startedAt,
+    });
     facts.set(PULL_READ_INCOMPLETE, {
       fact: PULL_READ_INCOMPLETE,
       value: false,

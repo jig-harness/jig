@@ -75,7 +75,7 @@ import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { outboundOf } from "../../shared/outbound/failure.ts";
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { snapshotFromListing } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
-import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
+import { driveMayBeActive } from "../../skills/drive-pr/scripts/lib/state/ledger-activity.ts";
 import { PAGE, readOpenPull, type RepositoryRead } from "./forge-batch.ts";
 import type { TickBound } from "./sources/bounded.ts";
 import {
@@ -295,12 +295,6 @@ export function readHubPulls(
   });
 }
 
-/** The exits whose drive another instance holds: the `refused` class. */
-const HELD_ELSEWHERE: ReadonlySet<number> = new Set([
-  DRIVE_EXIT.SINGLE_INSTANCE_LOCK,
-  DRIVE_EXIT.DRIVE_HELD_BY_OTHER_WORKTREE,
-]);
-
 /**
  * Whether a pull request's drive may run or be armed, by its comments as
  * `login` trusts them: every ledger the observe phase could class `driven`,
@@ -312,28 +306,18 @@ export function mayBeActive(
   login: string | null,
 ): boolean {
   if (listing === null) return true;
-  const parsed = snapshotFromListing(listing, login).canonical?.parsed;
-  if (parsed?.kind !== "ledger") return false;
-  const { state, exit } = parsed.ledger.driver;
-  return (
-    state === "running" || (exit !== undefined && HELD_ELSEWHERE.has(exit))
+  return driveMayBeActive(
+    snapshotFromListing(listing, login).canonical?.parsed,
   );
 }
 
-/**
- * Whether `held`'s drive may run or be armed: by its comments where the copy
- * holds them (`mayBeActive`), else by the hub's world view, which holds a pull
- * request active for its `drive` label or a drive a host reported recently. A
- * pull request the world view holds idle is served inside the background
- * bound, its comments listed on the forge; one the hub says nothing of may be
- * active.
- */
+/** An incomplete or untrusted listing cannot establish that the drive is idle. */
 function heldMayBeActive(
   held: HubHeld,
   listing: readonly unknown[] | null,
   login: string | null,
 ): boolean {
-  return listing === null ? held.active !== false : mayBeActive(listing, login);
+  return held.active === true || mayBeActive(listing, login);
 }
 
 /**

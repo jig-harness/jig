@@ -44,12 +44,13 @@ a repository, `{kind: "pull", repository, pull}` for a pull request,
 Linear issue `id` is its universally unique identifier (UUID).
 An optional `activeNotOlderThan` sets a stricter confirmation time for
 pull requests the hub sees as active: open, with the `drive` label or a
-drive a host reported in the last 20 minutes. Each pull request's copy
+drive a host reported in the last 20 minutes, or a possibly active drive
+ledger in the forge conversation. Each pull request's copy
 carries an `active` flag, and a refresh of an active one always reads its
 review threads and review comments too. The dispatcher checks the
 timestamps against its own view of which drives may run or be armed, read
 from the drive ledger in the copy's comments; where the copy does not hold
-a pull request's comments, it takes the hub's `active` instead.
+a complete trusted conversation, it uses the active bound.
 
 The answer gives `targets` in the same order, with `null` for an
 unavailable copy. The signed JSON body fits within 1 MiB of UTF-8. A

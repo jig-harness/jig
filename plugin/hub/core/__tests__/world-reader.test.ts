@@ -102,6 +102,7 @@ test("a repository read publishes its open inventory and seeds each pull target"
 test("revalidates every REST resource and reads threads on every active pull refresh", async () => {
   const calls: OutboundRequest[] = [];
   let reviewState = "APPROVED";
+  let labels: typeof pull.labels = [];
   const reader = worldReader(
     {
       clock: { now: () => now },
@@ -115,7 +116,7 @@ test("revalidates every REST resource and reads threads on every active pull ref
             );
           let body: unknown = [];
           if (request.path.endsWith("/pulls/7")) body = pull;
-          if (request.path.includes("/labels?")) body = pull.labels;
+          if (request.path.includes("/labels?")) body = labels;
           if (request.path.includes("/check-runs?")) body = { check_runs: [] };
           if (request.path.includes("/reviews?"))
             body = [{ id: 8, state: reviewState, submitted_at: at }];
@@ -180,6 +181,22 @@ test("revalidates every REST resource and reads threads on every active pull ref
     calls.every((request) => request.method === "GET" && request.conditional),
   ).toBe(true);
   calls.length = 0;
+  labels = pull.labels;
+  const newlyActive = await reader.read(context, {
+    ...input,
+    active: false,
+    held,
+  });
+  expect(
+    newlyActive.ok &&
+      newlyActive.value.writes[0]?.facts.some(
+        (fact) => fact.fact === "reviewComments",
+      ),
+  ).toBe(true);
+  expect(
+    calls.some((request) => request.path.includes("/pulls/7/comments?")),
+  ).toBe(true);
+  calls.length = 0;
   await reader.read(context, { ...input, active: true, held });
   expect(calls.filter((request) => request.path === "/graphql")).toHaveLength(
     1,
@@ -189,6 +206,63 @@ test("revalidates every REST resource and reads threads on every active pull ref
   expect(calls.filter((request) => request.path === "/graphql")).toHaveLength(
     2,
   );
+});
+
+test("a trusted running ledger triggers active details even when its conversation is too large to keep", async () => {
+  const calls: OutboundRequest[] = [];
+  const reader = worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          calls.push(request);
+          if (request.path === "/graphql") return detailsAnswer();
+          let body: unknown = [];
+          if (request.path.endsWith("/pulls/7")) body = { ...pull, labels: [] };
+          if (request.path.includes("/check-runs?")) body = { check_runs: [] };
+          if (request.path.includes("/issues/7/comments?")) {
+            body = Array.from({ length: 500 }, (_, id) => ({
+              id: id + 1,
+              body:
+                id === 0
+                  ? '<!-- drive-pr-ledger -->\n<!-- drive-pr-ledger-data\n{"driver":{"state":"running"}}\n-->'
+                  : "A conversation comment.",
+              updated_at: at,
+              author_association: "MEMBER",
+            }));
+          }
+          return ok({ body, status: 200, notModified: false });
+        },
+      },
+    },
+    [],
+  );
+  const answer = await reader.read(context, {
+    kind: "pull",
+    target: "pull:7",
+    partition,
+    active: false,
+  });
+  expect(answer).toMatchObject({
+    ok: true,
+    value: {
+      writes: [
+        {
+          facts: expect.arrayContaining([
+            expect.objectContaining({
+              fact: "driveLedgerMayBeActive",
+              value: true,
+            }),
+            expect.objectContaining({ fact: "commentsHeld", value: false }),
+            expect.objectContaining({ fact: "reviewComments" }),
+          ]),
+        },
+      ],
+    },
+  });
+  expect(
+    calls.some((request) => request.path.includes("/pulls/7/comments?")),
+  ).toBe(true);
 });
 
 test("Linear inventory pages use the full served queue and preserve source versions", async () => {

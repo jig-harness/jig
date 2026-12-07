@@ -1,11 +1,8 @@
 /**
  * dispatch: which bound an enrolled tick holds an open pull request's copy
  * to (`lib/hub-forge.ts`). A pull request whose drive may run or be armed is
- * held to the active bound; one whose comments the copy does not hold (too
- * many, or one by a person the hub's view does not trust) is judged by the
- * hub's world view, which says whether it is active. An idle one is served
- * from a copy inside the background bound, its comments listed on the
- * forge, so a repository with many such pull requests stays on the copy.
+ * held to the active bound, as is one whose comments are capped or untrusted.
+ * A complete trusted listing with no running drive can use the background bound.
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
@@ -172,10 +169,10 @@ describe("the bound an enrolled tick holds an open pull request's copy to", () =
   const idle = Array.from({ length: 2 * STALE_ON_FORGE }, (_, at) => at + 1);
   const half = idle.length / 2;
 
-  it("serves idle pull requests whose comments the copy does not hold from the copy inside the background bound, their comments listed on the forge", async () => {
+  it("serves fresh pull requests with capped or untrusted comments, listing their comments on the forge", async () => {
     const now = currentMs();
     const copy = copyOf(idle.length + 2);
-    confirm(copy, idle, now, 30 * MINUTE_MS, false);
+    confirm(copy, idle, now, 5 * MINUTE_MS, false);
     notHeld(copy, idle.slice(0, half));
     untrusted(copy, idle.slice(half), now - 30 * MINUTE_MS);
     const { answer, report, forge } = await served(copy, now);
@@ -206,10 +203,10 @@ describe("the bound an enrolled tick holds an open pull request's copy to", () =
     );
   });
 
-  it("holds to the active bound pull requests whose comments the copy does not hold when the hub does not say whether they are active", async () => {
+  it("holds to the active bound pull requests whose comments the copy does not hold even when the hub recalls no evidence of activity", async () => {
     const now = currentMs();
     const copy = copyOf(idle.length);
-    confirm(copy, idle, now, 15 * MINUTE_MS);
+    confirm(copy, idle, now, 15 * MINUTE_MS, false);
     notHeld(copy, idle);
     const { answer } = await served(copy, now);
     expect(answer.ok).toBe(false);
