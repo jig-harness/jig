@@ -1,4 +1,4 @@
-import { isStringArray } from "../../shared/guards.ts";
+import { isRecord, isStringArray } from "../../shared/guards.ts";
 import {
   DRIVE_POLLS_CAPABILITY,
   DRIVE_POLLS_KIND,
@@ -22,24 +22,54 @@ export interface ReportState {
   capabilities: string;
 }
 
+/** Whether a hello proved support, or an offline upgrade still leaves it unknown. */
+type ReportCapabilities = Readonly<Record<string, boolean | null>>;
+const CAPABILITY_NAMES = [
+  LINE_PART_CAPABILITY,
+  DRIVE_POLLS_CAPABILITY,
+] as const;
+
 export type ReportSession =
   | ReportHello
   | { offlineRepositories: readonly string[] };
 
-// Preserve the wire formats already present when upgrading during an outage.
-export const REPORT_CAPABILITIES_MIGRATION = `ALTER TABLE report_state ADD COLUMN capabilities TEXT NOT NULL DEFAULT '[]';
-        UPDATE report_state SET capabilities = (
-          SELECT json_group_array(capability) FROM (
-            SELECT '${LINE_PART_CAPABILITY}' AS capability
-            WHERE EXISTS (SELECT 1 FROM report_records WHERE kind = '${LINE_PART_KIND}')
-            UNION ALL SELECT '${DRIVE_POLLS_CAPABILITY}'
-            WHERE EXISTS (SELECT 1 FROM report_records WHERE kind = '${DRIVE_POLLS_KIND}')
-          )
+// A queued kind proves support; its absence during an offline upgrade does not
+// prove refusal. Preserve that distinction until the next hello answers it.
+export const REPORT_CAPABILITIES_MIGRATION = `ALTER TABLE report_state ADD COLUMN capabilities TEXT NOT NULL DEFAULT '{}';
+        UPDATE report_state SET capabilities = json_object(
+          '${LINE_PART_CAPABILITY}',
+          CASE WHEN EXISTS (SELECT 1 FROM report_records WHERE kind = '${LINE_PART_KIND}')
+            THEN json('true') ELSE json('null') END,
+          '${DRIVE_POLLS_CAPABILITY}',
+          CASE WHEN EXISTS (SELECT 1 FROM report_records WHERE kind = '${DRIVE_POLLS_KIND}')
+            THEN json('true') ELSE json('null') END
         );`;
 
 function storedNames(json: string | undefined): string[] {
   const names: unknown = JSON.parse(json ?? "[]");
   return isStringArray(names) ? names : [];
+}
+
+function storedCapabilities(json: string | undefined): ReportCapabilities {
+  const value: unknown = JSON.parse(json ?? "{}");
+  const stored = isRecord(value) ? value : {};
+  return Object.fromEntries(
+    CAPABILITY_NAMES.map((name) => {
+      const state = stored[name];
+      return [name, state === true ? true : state === false ? false : null];
+    }),
+  );
+}
+
+function helloCapabilities(
+  capabilities: readonly string[] | undefined,
+): ReportCapabilities {
+  return Object.fromEntries(
+    CAPABILITY_NAMES.map((name) => [
+      name,
+      capabilities?.includes(name) === true,
+    ]),
+  );
 }
 
 export function reportScope(
@@ -53,7 +83,7 @@ export function reportScope(
     return {
       scope: JSON.stringify(repositories),
       approved: new Set(repositories),
-      capabilities: session.capabilities ?? [],
+      capabilities: helloCapabilities(session.capabilities),
       acknowledgement: session.knownIncarnation ? session.acknowledgement : 0,
       receivedHello: true,
       hubReset: !session.knownIncarnation,
@@ -70,7 +100,7 @@ export function reportScope(
     approved: new Set(
       storedNames(scope).filter((repo) => configured.has(repo)),
     ),
-    capabilities: storedNames(previous?.capabilities),
+    capabilities: storedCapabilities(previous?.capabilities),
     acknowledgement: previous?.acknowledgement ?? 0,
     receivedHello: false,
     hubReset: false,

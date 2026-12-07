@@ -38,6 +38,7 @@ import {
   DAY_MS,
   DRIVE_POLLS_CAPABILITY,
   DRIVE_POLLS_KIND,
+  LINE_PART_CAPABILITY,
   RECEIPT_RETENTION_MS,
   REPORT_BYTES as MAX_BYTES,
   REPORT_LIMIT as MAX_RECORDS,
@@ -53,15 +54,14 @@ import {
 } from "./report-bound.ts";
 import { REPORT_DATABASE, reclaimFreedSpace } from "./report-health.ts";
 import {
-  anyReceiptRejected,
   expireReceipts,
   numberWaitingReceipts,
+  receiptCoverage,
   returnUnacknowledgedReceipts,
   stageReceipt,
   PENDING_DROP_MIGRATION,
   RECEIPT_LOOKUP_MIGRATION,
   REJECTED_RECEIPT_REPOS_MIGRATION,
-  receiptStaged,
   rejectReceipt,
   WAITING_RECEIPTS_MIGRATION,
   waitingRecords,
@@ -484,9 +484,9 @@ interface Trim {
 }
 
 /**
- * Drop what the outbox no longer sends, and put receipts numbered but not
- * acknowledged back among the waiting ones. Returns how many receipts were
- * dropped for their age.
+ * Drop what the outbox no longer sends. A fresh hello also puts receipts
+ * numbered but not acknowledged back among the waiting ones; an offline tick
+ * preserves their revisions. Returns how many receipts were dropped for age.
  */
 function trimOutbox(outbox: Database, trim: Trim): number {
   if (!trim.sameIncarnation) {
@@ -566,19 +566,19 @@ function stageReports(
       acknowledgement,
     });
     const reuse = previous?.scope === scope;
-    // A receipt file is read while it can still change a row. A run no
-    // staged row and no rejection covers was never read; a run whose every
-    // row was dropped or rejected holds nothing to stage, so it is not read
-    // again however its file changes. A run that still holds a staged row is
-    // read only inside the settle window, so an amendment reaches the
-    // surviving rows: the rejections are per repository and run, and a row
-    // dropped for the bound is not staged again from a file read for another
-    // repository's amendment.
+    // A receipt file is read whenever an approved repository has neither a
+    // staged nor a rejected row, even when another repository's row already
+    // covers the same run and the file is settled. Once every approved
+    // repository is covered, a run with only rejections is never read again;
+    // one with a staged row is read inside the settle window for amendments.
     const settled = now - RECEIPT_SETTLE_MS;
-    const skipReceipt = (runId: string, path: string): boolean =>
-      reuse &&
-      (anyReceiptRejected(outbox, runId) || receiptStaged(outbox, runId)) &&
-      (fileMtimeMs(path) < settled || !receiptStaged(outbox, runId));
+    const skipReceipt = (runId: string, path: string): boolean => {
+      if (!reuse) return false;
+      const coverage = receiptCoverage(outbox, runId, approved);
+      return (
+        coverage.complete && (!coverage.staged || fileMtimeMs(path) < settled)
+      );
+    };
     const put = outbox.query(`INSERT INTO report_records
       (repository, kind, key, generation, revision, body, observed_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -645,11 +645,13 @@ function stageReports(
       if (changed > 0) count();
       else refresh.run(observedAt, repository, kind, key, observedAt);
     };
+    // An unknown offline capability is staged optimistically: an oversized
+    // line would otherwise be discarded before hello could prove support.
     const stageObserved = observedReportStager(
       outbox,
       incarnation,
       acknowledgement,
-      capabilities,
+      capabilities[LINE_PART_CAPABILITY] !== false,
       approved,
     );
     for (const record of observedRecords(
@@ -668,9 +670,9 @@ function stageReports(
       cutoff,
     ))
       remember(record);
-    // A hub that does not name the kind refuses any page carrying it, so
-    // the counts wait on this host until a hub that accepts them.
-    if (capabilities.includes(DRIVE_POLLS_CAPABILITY)) {
+    // Offline support can be unknown: stage speculatively, but send nothing
+    // until hello. A hello that positively refuses the kind removes it.
+    if (capabilities[DRIVE_POLLS_CAPABILITY] !== false) {
       const polls = drivePollRecords(root, cutoff);
       if (polls.ok) for (const record of polls.value) remember(record);
       else swallow(polls.failure.cause, polls.failure.reason);
