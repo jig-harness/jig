@@ -293,6 +293,42 @@ function writeUsage(
   );
 }
 
+/** The budget settlement fields derived from one completed provider pass. */
+function budgetEnd(
+  record: ProviderRecord,
+  ran: ProviderRun,
+  usage: PassUsage | null,
+  cost: ReturnType<typeof passCost>,
+  zone: string,
+  at: number,
+) {
+  return {
+    launch: record.id,
+    costMicros: cost.costMicros ?? cost.reportedMicros ?? null,
+    source: cost.source,
+    model: usage?.model ?? ran.model ?? null,
+    inputTokens: usage?.inputTokens ?? null,
+    outputTokens: usage?.outputTokens ?? null,
+    zone,
+    at,
+  };
+}
+
+/** Settle the provider budget before recording the matching usage row. */
+function settleBudget(
+  record: ProviderRecord,
+  account: MachineAccount | undefined,
+  ran: ProviderRun,
+  usage: PassUsage | null,
+  cost: ReturnType<typeof passCost>,
+  nowMs: number,
+): void {
+  settlePass(
+    budgetEnd(record, ran, usage, cost, parkZone(account), nowMs),
+    fallbackRow(record, account, nowMs),
+  );
+}
+
 /** Record what the launch cost, on the budget record and the ledger. */
 function settleCost(
   record: ProviderRecord,
@@ -303,19 +339,7 @@ function settleCost(
   const { nowMs } = at;
   const { read, cost, partial } = costOf(record, account, ran, at);
   const usage = read.usage;
-  settlePass(
-    {
-      launch: record.id,
-      costMicros: cost.costMicros ?? cost.reportedMicros ?? null,
-      source: cost.source,
-      model: usage?.model ?? ran.model ?? null,
-      inputTokens: usage?.inputTokens ?? null,
-      outputTokens: usage?.outputTokens ?? null,
-      zone: parkZone(account),
-      at: nowMs,
-    },
-    fallbackRow(record, account, nowMs),
-  );
+  settleBudget(record, account, ran, usage, cost, nowMs);
   const billing = account?.provider?.billing ?? "pay-per-token";
   const row = { read, billing, costMicros: cost.costMicros, partial };
   // The launch was settled before: its hour already counts it.
