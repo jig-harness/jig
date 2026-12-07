@@ -584,6 +584,10 @@ test("a pull request's comment is kept from its delivery, edited in place and cl
   });
   expect(await apply()).toEqual(ok(undefined));
   expect((await held())?.value).toMatchObject({ body: "ledger v1" });
+  const observed = await world(REPO, ["pull:7"]);
+  expect(
+    observed.ok && observed.value[0]?.facts["driveLedgerActivityObserved"],
+  ).toMatchObject({ value: true, version: at });
   ports.advance(1_000);
   await harness.github(
     comment(ports.clock.now(), "edited", "ledger v2"),
@@ -626,7 +630,9 @@ test("a comment delivery marks an unheld conversation newer without retaining it
   expect(seeded.ok).toBe(true);
   ports.advance(1_000);
   await harness.github(
-    comment(ports.clock.now(), "created", "ledger v1"),
+    // GitHub's source timestamp can precede receipt while still describing
+    // an observation that arrived after the assessment.
+    comment(at, "created", "ledger v1"),
     "c1",
     { event: "issue_comment" },
   );
@@ -637,6 +643,9 @@ test("a comment delivery marks an unheld conversation newer without retaining it
   expect(
     read.ok && read.value[0]?.facts["driveLedgerActivityObserved"]?.value,
   ).toBe(true);
+  expect(
+    read.ok && read.value[0]?.facts["driveLedgerActivityObserved"]?.version,
+  ).toBe(ports.clock.now());
 });
 
 test("an issue that is not a pull request is kept as a GitHub issue, and a deleted one is marked to be read", async () => {
