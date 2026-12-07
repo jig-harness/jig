@@ -26,7 +26,9 @@
  * checked for the same prerequisites before they are filed alone, and an
  * unmet choice of theirs is filled from the areas as a filed label's is,
  * while the search for a label combination is bounded and says so when it
- * stops before every one.
+ * stops before every one. No set is returned, and no family filled, with
+ * two labels of one group: the conflict is reported as the filing check
+ * reports it, never filed or left for a batch to fail on.
  */
 import { listed } from "../../../do-item/scripts/lib/tracker/facets/complete.ts";
 import {
@@ -231,8 +233,9 @@ function settledWithBound(
 /**
  * Fills, in `labels`, each required family the projection supplies a label
  * of — or a flag that lifts one's requirement — until none is left, or why
- * none of the families still missing is derivable. `labels` is filled in
- * place; `null` says every family is filled.
+ * none of the families still missing is derivable, or the shared search
+ * budget is spent and the still-missing family is reported beside the bound.
+ * `labels` is filled in place; `null` says every family is filled.
  */
 function fillFamilies(
   labels: string[],
@@ -244,56 +247,153 @@ function fillFamilies(
   for (;;) {
     const remaining = lackedBy(labels, taxonomy, type);
     if (remaining.length === 0) return null;
-    const present = new Set(type === undefined ? labels : [...labels, type]);
-    const plans = remaining.map((id) =>
-      deriveFamily(id, taxonomy, present, projection, search),
+    // The budget is shared with every family's derivation: once it is
+    // spent, a family's derivation returns what it filed so far — nothing,
+    // when its seed was never reached — and filing that repeats with the
+    // same missing family forever instead of reporting the bound.
+    if (search.exhausted)
+      return { why: `${lackingOf(remaining[0])}; ${searchNote()}` };
+    const pass = familyPass(
+      labels,
+      remaining,
+      taxonomy,
+      type,
+      projection,
+      search,
     );
-    const candidates = plans.flatMap((plan) =>
-      "labels" in plan ? [plan.labels] : [],
-    );
-    const fillable =
-      candidates.find(
-        (candidate) =>
-          labelPrerequisiteErrors([...labels, ...candidate], taxonomy, type)
-            .length === 0,
-      ) ?? candidates[0];
-    // Filling another family may supply a prerequisite or lift a requirement.
-    if (fillable === undefined) {
-      // No family's own label is derivable: a projected flag that lifts one
-      // of their requirements is still a filing the areas supply.
-      const lift = liftedBy(remaining, taxonomy, present, projection);
-      if (lift !== undefined) {
-        labels.push(
-          ...carriedPrerequisites(
+    if ("why" in pass) return pass;
+    labels.push(...pass.file);
+  }
+}
+
+/**
+ * What one pass over the still-missing families files beside `labels`: the
+ * first candidate that settles, or a flag that lifts a missing family's
+ * requirement when no family's own label is derivable. A pass that files
+ * nothing says why — the search's bound when its budget is spent, the
+ * families' own reasons when it is not.
+ */
+function familyPass(
+  labels: string[],
+  remaining: string[],
+  taxonomy: Taxonomy,
+  type: string | undefined,
+  projection: AreaProjection,
+  search: SearchBudget,
+): { file: string[] } | { why: string } {
+  const present = new Set(type === undefined ? labels : [...labels, type]);
+  const plans = remaining.map((id) =>
+    deriveFamily(id, taxonomy, present, projection, search),
+  );
+  const candidates = plans.flatMap((plan) =>
+    "labels" in plan ? [plan.labels] : [],
+  );
+  const fillable =
+    candidates.find((candidate) =>
+      settlesBeside(labels, candidate, taxonomy, type),
+    ) ?? candidates[0];
+  // Filling another family may supply a prerequisite or lift a requirement.
+  if (fillable === undefined) {
+    // No family's own label is derivable: a projected flag that lifts one
+    // of their requirements is still a filing the areas supply.
+    const lift = liftedBy(remaining, taxonomy, present, projection);
+    return lift === undefined
+      ? { why: planWhys(plans) }
+      : {
+          file: carriedPrerequisites(
             [lift],
             taxonomy,
             present,
             projection,
             search,
           ),
-        );
-        continue;
-      }
-      return {
-        why: plans.flatMap((p) => ("why" in p ? [p.why] : [])).join("; "),
-      };
-    }
-    labels.push(...fillable);
+        };
   }
+  // A pass that files no label repeats with the same missing family and
+  // the same plans; a derivation that filed nothing is that pass.
+  return fillable.length === 0
+    ? { why: unfiledWhy(remaining, plans, search) }
+    : { file: fillable };
+}
+
+/** `it lacks <family> label`, the complaint an unfilled family opens with. */
+const lackingOf = (id: string | undefined): string =>
+  `it lacks ${article(id)} ${id} label`;
+
+/** The reasons the derivations that produced no candidate give. */
+const planWhys = (plans: ({ labels: string[] } | { why: string })[]): string =>
+  plans.flatMap((p) => ("why" in p ? [p.why] : [])).join("; ");
+
+/**
+ * Why a pass that filed nothing stops: the search's bound when its budget
+ * is spent, the families' own reasons — or the lacking itself — when it is
+ * not.
+ */
+const unfiledWhy = (
+  remaining: string[],
+  plans: ({ labels: string[] } | { why: string })[],
+  search: SearchBudget,
+): string => {
+  const lacking = lackingOf(remaining[0]);
+  return search.exhausted
+    ? `${lacking}; ${searchNote()}`
+    : planWhys(plans) || lacking;
+};
+
+/**
+ * Whether filing `candidate` beside `labels` leaves every group
+ * single-valued and every prerequisite met: the same complete-set check the
+ * settled labels are held to, applied before a candidate is chosen.
+ */
+function settlesBeside(
+  labels: string[],
+  candidate: string[],
+  taxonomy: Taxonomy,
+  type: string | undefined,
+): boolean {
+  const both = [...labels, ...candidate];
+  return (
+    groupConflictOf(both, taxonomy) === undefined &&
+    labelPrerequisiteErrors(both, taxonomy, type).length === 0
+  );
 }
 
 /**
- * `labels` when each of them meets its own prerequisites, or why one does
- * not: the check an entry's own labels are held to before they are filed
- * alone, and a derived set after its families are filled.
+ * `labels` when each of them meets its own prerequisites and no group
+ * carries two of them, or why one does not: the check an entry's own labels
+ * are held to before they are filed alone, and a derived set after its
+ * families are filled. The group check is the filing check's own, so a
+ * derived set that overfills a group is reported here — never returned for
+ * a caller to file or create a batch with.
  */
 export function settledLabels(
   labels: string[],
   taxonomy: Taxonomy,
   type?: string,
 ): { labels: string[] } | { why: string } {
+  const conflict = groupConflictOf(labels, taxonomy);
+  if (conflict !== undefined) return { why: conflict };
   const errors = labelPrerequisiteErrors(labels, taxonomy, type);
   return errors.length === 0 ? { labels } : { why: errors.join("; ") };
+}
+
+/**
+ * The group a set of labels overfills, or none, spelt as the filing check
+ * spells it: every complete set this module returns is held to the same
+ * single-valued groups an issue's labels are.
+ */
+function groupConflictOf(
+  labels: string[],
+  taxonomy: Taxonomy,
+): string | undefined {
+  for (const group of taxonomy.groups) {
+    const found = group.labels.filter((l) =>
+      labels.some((x) => x.toLowerCase() === l.toLowerCase()),
+    );
+    if (found.length > 1)
+      return `more than one label of group '${group.id}': ${found.join(", ")} (pick one)`;
+  }
+  return undefined;
 }
 
 /**
