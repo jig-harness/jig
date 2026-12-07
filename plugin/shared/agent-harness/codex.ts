@@ -228,6 +228,20 @@ function route(request: {
   return routeWords(request, model, effort);
 }
 
+/** The dedicated provider for a machine-pinned Responses endpoint. */
+export function codexResponsesConfig(baseUrl: string): string {
+  return [
+    'model_provider = "jig-profile"',
+    "",
+    "[model_providers.jig-profile]",
+    'name = "Jig provider profile"',
+    `base_url = ${JSON.stringify(baseUrl)}`,
+    'env_key = "OPENAI_API_KEY"',
+    'wire_api = "responses"',
+    "",
+  ].join("\n");
+}
+
 const environment: HarnessEnvironment = {
   directoryVariable: "CODEX_HOME",
   accountVariables: (configDir) => ({ CODEX_HOME: configDir }),

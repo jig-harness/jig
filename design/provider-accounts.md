@@ -214,10 +214,21 @@ setting without showing its value.
 | `opencode` | `opencode-go` | `OPENCODE_API_KEY` | none | the provider pin |
 | `opencode` | `openrouter` | `OPENROUTER_API_KEY` | none | the provider pin |
 
-A pair the table lacks (`gemini` on `claude-code`, `openrouter` on `codex`)
-loads and is reported as configured and not admitted, naming the pair; a
-launch never reaches one. A new pair is a new row, with the test that proves
-its harness authenticates that way.
+Machine-file [provider profiles](../plugin/CONFIGURATION.md#compatible-provider-profiles)
+extend this table for compatible endpoints. A profile binds a new provider
+name to one protocol, one harness credential variable, and a list of pinned
+hosts. Claude Code uses `anthropic-messages` with the same bearer route as
+OpenRouter. Codex uses `openai-responses` with a dedicated Responses adapter in the account directory and
+`OPENAI_API_KEY` as its credential variable. For example, OpenScale exposes Messages at
+`https://api.openscale.so/anthropic` and Responses at
+`https://api.openscale.so/v1`. Every profile account names its base URL
+explicitly and goes through the existing URL checks. The repository's
+allow list matches the profile name. The launch record carries the protocol
+so the wrapper can check it against the machine configuration before
+resolving the credential.
+
+A pair without a built-in route or a matching profile is held out of
+admission. OpenCode's built-in routes continue to use its provider pin.
 
 <a id="the-provider-pin"></a>**The provider pin.** A harness that is a
 vendor's own program reaches that vendor; OpenCode 2.x (`>= 2.4.4`) reaches
