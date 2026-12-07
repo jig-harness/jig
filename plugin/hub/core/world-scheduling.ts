@@ -1,5 +1,14 @@
-import { noteUnreadable, targetUnavailable } from "./world-sweep-retry.ts";
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import {
+  failedToReleaseRead,
+  noteUnreadable,
+  targetUnavailable,
+} from "./world-sweep-retry.ts";
+import {
+  failed,
+  ok,
+  type Failure,
+  type Outcome,
+} from "../../shared/outcome.ts";
 import { listHosts } from "./host-operations.ts";
 import { MARKED_JOB } from "./world-marked.ts";
 import { readJobProgress, runJob, type StepResult } from "./jobs.ts";
@@ -265,16 +274,21 @@ function finish(startedAt: number): Move {
   return ok({ progress: idle(startedAt), done: true, retainProgress: true });
 }
 
-/** A target read that ran out of its own time is left for the next walk. */
+/**
+ * A target read that ran out of its own time is left for the next walk. A
+ * read that could not release its lease still fails the run, since it
+ * leaves the target leased and no other report carries that.
+ */
 function unconfirmed(
   ports: WorldJobPorts,
   context: UnitContext,
   label: string,
-  code: string,
+  failure: Failure,
 ): boolean {
-  if (code !== "deadline-passed")
-    return targetUnavailable(ports, context, label, code);
-  noteUnreadable(ports, context, label, code);
+  if (failedToReleaseRead(failure)) return false;
+  if (failure.code !== "deadline-passed")
+    return targetUnavailable(ports, context, label, failure.code);
+  noteUnreadable(ports, context, label, failure.code);
   return true;
 }
 
@@ -324,7 +338,7 @@ async function readRepositories(
       ports,
       context,
       `${partition}/${target.target}`,
-      read.failure.code,
+      read.failure,
     )
       ? ok({
           progress: { ...progress, after: target.target, missed: true },

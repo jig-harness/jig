@@ -68,7 +68,7 @@ async function retryMarkedRead(
     name: "hub.world.marked-read-failed",
     at,
     code: failure.code,
-    fields: { partition, target, retryBudgetExpired },
+    fields: { partition, target, retryBudgetExpired, reason: failure.reason },
   });
   // A target the forge does not show (gone, or in a repository the App
   // cannot see) backs off like a timed-out read, so the job goes on to other

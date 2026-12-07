@@ -408,3 +408,64 @@ test("re-validation yields before a read could overrun its 30-second chunk", asy
     close();
   }
 });
+
+test("re-validation leaves a read that ran out of its own time for the next walk, unless its lease stayed held", async () => {
+  const { close, context, events, job, ports, put } = fixture();
+  try {
+    const drive = { driveLabel: { value: true, version: START } };
+    expect((await put(REPOSITORY, [pull(1, drive), pull(2, drive)])).ok).toBe(
+      true,
+    );
+    const reads: string[] = [];
+    let release = false;
+    const reader: WorldReader = {
+      read: async (_unit, input) => {
+        reads.push(input.target);
+        if (input.target !== "pull:1")
+          return ok({ writes: [pull(2, drive)], notModified: true });
+        // What `readWithin` answers when the read's own 20-second timer
+        // fires: the forge port never answers this code itself, and the
+        // fixture's clock does not drive that real timer.
+        const ranOut = release
+          ? failed("deadline-passed", "the read ran out of time", {
+              primary: undefined,
+              release: { code: "busy", reason: "the store was locked" },
+            })
+          : failed("deadline-passed", "the read ran out of time");
+        return ranOut as unknown as Awaited<ReturnType<WorldReader["read"]>>;
+      },
+      inventory: async () => ok({ writes: [], next: null }),
+    };
+    const active = reconciliationHandler(
+      ports,
+      reader,
+      setup([REPOSITORY]),
+      true,
+    );
+    const run = () =>
+      active(context(), { job: ACTIVE_JOB, dueAt: ports.clock.now() });
+
+    expect(await run()).toMatchObject({
+      ok: false,
+      failure: { code: "stale" },
+    });
+    expect(reads).toEqual(["pull:1", "pull:2"]);
+    expect((await job(ACTIVE_JOB))?.finishedAt).toBe(ports.clock.now());
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        name: "hub.world.target-unreadable",
+        code: "deadline-passed",
+      }),
+    );
+
+    release = true;
+    ports.advance(10 * MINUTE);
+    expect(await run()).toMatchObject({
+      ok: false,
+      failure: { code: "deadline-passed" },
+    });
+    expect(reads).toEqual(["pull:1", "pull:2", "pull:1"]);
+  } finally {
+    close();
+  }
+});

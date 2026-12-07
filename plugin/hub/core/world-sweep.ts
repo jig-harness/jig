@@ -27,6 +27,7 @@ import {
 import {
   batchReadFailure,
   failedToReleaseRead,
+  noteContended,
   sweepReadResult,
   type ReadResult,
   type Retry,
@@ -480,15 +481,11 @@ async function turnOrPause(
       ports.storage.thrownClass?.(thrown) !== "busy"
     )
       throw thrown;
-    stepped = failed("busy", String(thrown));
+    const message = thrown instanceof Error ? thrown.message : String(thrown);
+    stepped = failed("busy", message, thrown);
   }
   if (stepped.ok || !contended(stepped.failure)) return stepped;
-  ports.observability.event(context, {
-    name: "hub.world.sweep-contended",
-    at: ports.clock.now(),
-    code: stepped.failure.code,
-    fields: { reason: stepped.failure.reason },
-  });
+  noteContended(ports, context, "walk", stepped.failure);
   return ok(pauseWalk(walk));
 }
 
