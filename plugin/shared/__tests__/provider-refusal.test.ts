@@ -144,6 +144,37 @@ test("a known harness accepts only its own refusal format", () => {
 });
 
 describe("OpenCode 2.x error events", () => {
+  test.each([429, 200, undefined])(
+    "reads a Go allowance refusal with status %s",
+    (status) => {
+      const event = (detail: Record<string, unknown> = {}) =>
+        JSON.stringify({
+          type: "error",
+          error: {
+            type: "provider.go-limit",
+            status,
+            message: "Request refused.",
+            ...detail,
+          },
+        });
+      for (const [detail, resetAtMs] of [
+        [{}, null],
+        [{ retryAfterMs: 45_000 }, AT + 45_000],
+        [{ response: { headers: { "retry-after": "120" } } }, AT + 120_000],
+        [
+          { message: "Resets at 2026-11-29T10:00:00Z" },
+          parseMs("2026-11-29T10:00:00Z"),
+        ],
+      ] as const) {
+        expect(classifyProviderRefusal(event(detail), AT)).toMatchObject({
+          class: "rate-limited",
+          status: 429,
+          resetAtMs,
+        });
+      }
+    },
+  );
+
   test("classify v2.4.4 flat provider.auth, provider.quota and provider.rate-limit JSONL events", () => {
     expect(
       classifyProviderRefusal(
