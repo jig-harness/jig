@@ -43,6 +43,7 @@
  *
  * Nothing is kept in memory between deliveries.
  */
+import { githubDeliveryOwner } from "./github-owners.ts";
 import { ok, type Outcome } from "../../shared/outcome.ts";
 import type { Field } from "./observability.ts";
 import { DIRECTORY_PARTITION } from "./partitions.ts";
@@ -115,6 +116,7 @@ export interface WebhookIntake {
   ): Promise<Outcome<readonly string[], string>>;
   /** The Linear teams whose issues the hub serves, by key in upper case (`ENG`). */
   readonly linearQueues: readonly string[];
+  readonly githubOwners?: readonly string[];
   /** The bytes of bodies one partition holds at most; `BODY_BUDGET` when absent. */
   readonly bodyBudget?: number;
 }
@@ -125,6 +127,7 @@ type Outcomes =
   | "admitted-reread"
   | "ping"
   | "filtered"
+  | "owner-not-served"
   | "departure"
   | "refused"
   | "rate-limited";
@@ -375,6 +378,19 @@ async function admitGithub(
   if (event === "ping") {
     count(ports, context, "github", "ping");
     return ok(acknowledged(200, "ping", deliveryId));
+  }
+  if (intake.githubOwners !== undefined) {
+    const owner = await githubDeliveryOwner(
+      ports.outbound,
+      context,
+      intake.githubOwners,
+      payload.installation,
+    );
+    if (!owner.ok) return unavailable(ports, context, "github", owner.failure);
+    if (owner.value !== "served") {
+      count(ports, context, "github", "owner-not-served", owner.value);
+      return ok(acknowledged(200, "owner-not-served", deliveryId));
+    }
   }
   const partition = githubPartition(payload);
   const admitted = await ports.storage.run(context, partition, admitDelivery, {

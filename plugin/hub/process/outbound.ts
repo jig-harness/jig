@@ -11,6 +11,7 @@ export interface OutboundSetup {
   readonly app?: GithubAppSettings | null;
   /** The hub user's uid, which must own the credentials. */
   readonly uid?: number;
+  readonly githubOwners?: readonly string[];
   /** A private file holding the Linear application's OAuth access token. */
   readonly linearTokenFile?: string;
   /** The database file; the outbound budget and ledger sit beside it. */
@@ -30,6 +31,9 @@ export function outboundPort(setup: OutboundSetup): OutboundPort {
           identity: { uid },
           database: directory,
           listener: setup.listener === true,
+          ...(setup.githubOwners === undefined
+            ? {}
+            : { owners: setup.githubOwners }),
         });
   const linear = linearAppOutbound(
     setup.linearTokenFile,

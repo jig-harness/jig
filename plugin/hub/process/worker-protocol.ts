@@ -13,6 +13,7 @@ export interface WorkerData {
   readonly app?: { readonly id: number; readonly privateKey: string } | null;
   /** The hub user's uid, which owns the App's key. */
   readonly uid?: number;
+  readonly githubOwners?: readonly string[];
   readonly linearTokenFile?: string;
   readonly linearQueues?: readonly string[];
 }

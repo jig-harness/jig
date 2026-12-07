@@ -9,7 +9,17 @@ import { outboundFailure } from "../../shared/outbound/failure.ts";
 import { githubFetchTransport } from "../../shared/outbound/github-fetch.ts";
 import type { CallRecord } from "../../shared/outbound/ledger.ts";
 import { parseMs } from "../../shared/time.ts";
-import type { OutboundOutcome, OutboundRequest } from "../core/outbound.ts";
+import {
+  INSTALLATION_OWNER_OPERATION,
+  installationId,
+  installationOwner,
+  servesGithubOwner,
+} from "../core/github-owners.ts";
+import type {
+  OutboundAnswer,
+  OutboundOutcome,
+  OutboundRequest,
+} from "../core/outbound.ts";
 import type { UnitContext } from "../core/unit.ts";
 
 type Transport = ReturnType<typeof githubFetchTransport>;
@@ -27,6 +37,7 @@ const EXPIRY_MARGIN_MS = 60_000;
 interface InstallationsOptions {
   readonly app: Transport;
   readonly appId: number;
+  readonly owners?: readonly string[];
   readonly governor: BudgetGovernor;
   readonly record: (call: CallRecord) => void;
   readonly fetch: (url: string, init: RequestInit) => Promise<Response>;
@@ -44,7 +55,15 @@ function object(text: string): Record<string, unknown> | null {
 }
 
 export function githubInstallations(options: InstallationsOptions) {
-  const installationByRepo = new Map<string, { id: number; until: number }>();
+  const installationByRepo = new Map<
+    string,
+    { id: number; owner: string | undefined; until: number }
+  >();
+  const ownerByInstallation = new Map<
+    number,
+    { owner: string; until: number }
+  >();
+  const identifying = new Map<number, Promise<unknown>>();
   const tokenByInstallation = new Map<number, Token>();
   const finding = new Map<string, Promise<unknown>>();
   const minting = new Map<number, Promise<unknown>>();
@@ -126,10 +145,9 @@ export function githubInstallations(options: InstallationsOptions) {
   async function find(
     context: UnitContext,
     repository: string,
-  ): Promise<OutboundOutcome<number>> {
+  ): Promise<OutboundOutcome<{ id: number; owner: string | undefined }>> {
     const cached = installationByRepo.get(repository);
-    if (cached !== undefined && cached.until > options.now())
-      return ok(cached.id);
+    if (cached !== undefined && cached.until > options.now()) return ok(cached);
     return authenticate(context, finding, repository, async (auth) => {
       const found = await options.app.rest({
         ...auth,
@@ -138,8 +156,9 @@ export function githubInstallations(options: InstallationsOptions) {
         operation: "hub.installation.find",
       });
       if (!found.ok) return found;
-      const id = object(found.value.body)?.id;
-      if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1)
+      const installation = object(found.value.body);
+      const id = installationId(installation?.id);
+      if (id === undefined)
         return {
           ok: false,
           failure: outboundFailure(
@@ -147,12 +166,54 @@ export function githubInstallations(options: InstallationsOptions) {
             "GitHub's installation answer lacks an id",
           ),
         };
+      const owner = installationOwner(installation);
+      const until = options.now() + EXPIRY_MARGIN_MS;
       trimCache(installationByRepo);
-      installationByRepo.set(repository, {
-        id,
+      installationByRepo.set(repository, { id, owner, until });
+      if (owner !== undefined) {
+        trimCache(ownerByInstallation);
+        ownerByInstallation.set(id, { owner, until });
+      }
+      return ok({ id, owner });
+    });
+  }
+
+  async function readOwner(
+    context: UnitContext,
+    id: number,
+  ): Promise<OutboundOutcome<OutboundAnswer>> {
+    const found = ownerByInstallation.get(id);
+    const answer = (owner: string) =>
+      ok({
+        status: 200,
+        body: { account: { login: owner } },
+        notModified: false,
+      });
+    if (found !== undefined && found.until > options.now())
+      return answer(found.owner);
+    return authenticate(context, identifying, id, async (auth) => {
+      const read = await options.app.rest({
+        ...auth,
+        repository: null,
+        operation: INSTALLATION_OWNER_OPERATION,
+        path: `/app/installations/${id}`,
+      });
+      if (!read.ok) return read;
+      const owner = installationOwner(object(read.value.body));
+      if (owner === undefined)
+        return {
+          ok: false,
+          failure: outboundFailure(
+            "invalid",
+            "GitHub's installation answer lacks an owner",
+          ),
+        };
+      trimCache(ownerByInstallation);
+      ownerByInstallation.set(id, {
+        owner,
         until: options.now() + EXPIRY_MARGIN_MS,
       });
-      return ok(id);
+      return answer(owner);
     });
   }
 
@@ -198,7 +259,7 @@ export function githubInstallations(options: InstallationsOptions) {
     });
   }
 
-  return async function installationFor(
+  async function forRepository(
     context: UnitContext,
     request: OutboundRequest,
   ): Promise<OutboundOutcome<Transport>> {
@@ -213,7 +274,15 @@ export function githubInstallations(options: InstallationsOptions) {
       };
     const installed = await find(context, repository);
     if (!installed.ok) return installed;
-    const id = installed.value;
+    const { id, owner } = installed.value;
+    if (!servesGithubOwner(options.owners, owner))
+      return {
+        ok: false,
+        failure: outboundFailure(
+          "unauthorized",
+          "the GitHub installation owner is outside webhooks.github.owners or could not be established",
+        ),
+      };
     const access = await mint(context, repository, id);
     if (!access.ok) return access;
     const token = access.value.token;
@@ -234,5 +303,6 @@ export function githubInstallations(options: InstallationsOptions) {
         },
       }),
     };
-  };
+  }
+  return { forRepository, readOwner };
 }

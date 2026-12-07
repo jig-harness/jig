@@ -58,6 +58,9 @@ else {
   const module = (await import(data.jobs)) as JobModule;
   const handlers = module.jobHandlers(ports, sqlite, {
     githubApp: data.app != null,
+    ...(data.githubOwners === undefined
+      ? {}
+      : { githubOwners: data.githubOwners }),
     linearQueues: data.linearQueues ?? [],
     linearRead: data.linearTokenFile !== undefined,
   });
