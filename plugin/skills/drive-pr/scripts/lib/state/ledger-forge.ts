@@ -356,6 +356,10 @@ export async function readCompleteLedgerSnapshot(
   return snapshotFromComments(comments, selfLogin);
 }
 
+/** How a snapshot read begins its reason when a ledger or claim author's repository permission could not be read. */
+export const AUTHOR_PERMISSION_UNREAD =
+  "a ledger author permission could not be read";
+
 function snapshotFromComments(
   comments: ForgeComment[] | string,
   selfLogin: string | null,
@@ -364,7 +368,7 @@ function snapshotFromComments(
     return `the comments could not be read (${comments})`;
   const snapshot = snapshotFrom(comments, selfLogin);
   if (snapshot.unreadable.length > 0)
-    return `a ledger author permission could not be read (comment ids ${snapshot.unreadable.map((comment) => comment.id).join(", ")})`;
+    return `${AUTHOR_PERMISSION_UNREAD} (comment ids ${snapshot.unreadable.map((comment) => comment.id).join(", ")})`;
   return snapshot;
 }
 
