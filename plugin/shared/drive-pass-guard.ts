@@ -306,12 +306,7 @@ function unquotedHereDocBodies(command: string): string[] {
   return result;
 }
 
-/** Why a pass command is refused, or null when no guarded action was found. */
-export function refusalFor(
-  command: string,
-  env: Record<string, string | undefined> = process.env,
-): string | null {
-  if (env[PASS_GUARD_ENV] !== "1") return null;
+function refusalInText(command: string): string | null {
   for (const segment of segments(command)) {
     const values = words(segment);
     for (const argv of nestedCommandWords(values)) {
@@ -319,15 +314,24 @@ export function refusalFor(
       if (refusal !== null) return refusal;
     }
   }
+  return null;
+}
+
+function refusalInUnquotedHereDocs(command: string): string | null {
   for (const body of unquotedHereDocBodies(command)) {
-    for (const segment of segments(body)) {
-      for (const argv of nestedCommandWords(words(segment))) {
-        const refusal = refusalForArgv(commandWordsFromValues(argv));
-        if (refusal !== null) return refusal;
-      }
-    }
+    const refusal = refusalInText(body);
+    if (refusal !== null) return refusal;
   }
   return null;
+}
+
+/** Why a pass command is refused, or null when no guarded action was found. */
+export function refusalFor(
+  command: string,
+  env: Record<string, string | undefined> = process.env,
+): string | null {
+  if (env[PASS_GUARD_ENV] !== "1") return null;
+  return refusalInText(command) ?? refusalInUnquotedHereDocs(command);
 }
 
 const SHELL_TOOLS = new Set(["Bash", "exec_command", "functions.exec_command"]);
