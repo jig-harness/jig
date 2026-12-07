@@ -95,12 +95,38 @@ test.each([
   'bun "x/shared/command.ts" -- git push origin HEAD',
   'bun "x/shared/command.ts" -- gh pr merge 42',
   'bun "x/shared command/shared/command.ts" -- git -C "tree with spaces" push origin HEAD',
+  'bun "x/shared/command.ts" git push origin HEAD',
 ])(
   "the governed command wrapper cannot bypass the pass guard (%s)",
   (command) => {
     expect(refusalFor(command, pass)).not.toBeNull();
   },
 );
+
+test.each([
+  "if git push origin HEAD; then :; fi",
+  'echo "$(git push origin HEAD)"',
+])("a drive pass refuses direct shell compound commands (%s)", (command) =>
+  expect(refusalFor(command, pass)).toContain("refusing direct git push"),
+);
+
+test("a drive pass refuses gh api's implicit write method", () => {
+  expect(
+    refusalFor(
+      "gh api repos/example/project/merges -f base=main -f head=branch",
+      pass,
+    ),
+  ).toContain("refusing direct forge merge");
+});
+
+test("an explicit GET remains readable even with gh api fields", () => {
+  expect(
+    refusalFor(
+      "gh api repos/example/project/merges --method GET -f base=main",
+      pass,
+    ),
+  ).toBeNull();
+});
 
 test("an unrelated executable cannot claim the governed wrapper shape", () => {
   expect(

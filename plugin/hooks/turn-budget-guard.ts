@@ -658,9 +658,16 @@ if (import.meta.main) {
     main();
   } catch (error) {
     if (!(error instanceof CouldNotCheck)) throw error;
-    process.stderr.write(
-      `turn-budget guard: could not check — ${error.message}\n`,
-    );
-    process.exitCode = 1;
+    if (process.env[PASS_GUARD_ENV] === "1") {
+      process.stderr.write(
+        `drive pass guard: refusing an unreadable hook payload — ${error.message}\n`,
+      );
+      process.exitCode = 2;
+    } else {
+      process.stderr.write(
+        `turn-budget guard: could not check — ${error.message}\n`,
+      );
+      process.exitCode = 1;
+    }
   }
 }

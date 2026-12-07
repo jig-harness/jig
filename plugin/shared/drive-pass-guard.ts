@@ -94,8 +94,7 @@ function programName(path: string): string {
     .replace(/\.(?:exe|cmd)$/, "");
 }
 
-function commandWords(segment: string): string[] {
-  const values = words(segment);
+function commandWordsFromValues(values: string[]): string[] {
   let index = 0;
   while (
     index < values.length &&
@@ -114,7 +113,7 @@ function unwrapGovernedCommand(argv: string[]): string[] {
   if (script < 0 || !/(?:^|\/)shared\/command\.ts$/.test(argv[script] ?? ""))
     return argv;
   const separator = argv.indexOf("--", script + 1);
-  return separator < 0 ? argv : argv.slice(separator + 1);
+  return separator < 0 ? argv.slice(script + 1) : argv.slice(separator + 1);
 }
 
 function gitSubcommand(args: string[]): string[] {
@@ -132,13 +131,22 @@ function githubApiMerge(args: string[]): boolean {
       arg,
     ),
   );
-  const write = args.some(
+  const explicitWrite = args.some(
     (arg, index) =>
       /^(?:--method=|-X)(?:PUT|POST)$/i.test(arg) ||
       (["--method", "-X"].includes(arg) &&
         /^(?:PUT|POST)$/i.test(args[index + 1] ?? "")),
   );
-  return mergeEndpoint && write;
+  const explicitGet = args.some(
+    (arg, index) =>
+      /^--method=GET$/i.test(arg) ||
+      (["--method", "-X"].includes(arg) &&
+        /^GET$/i.test(args[index + 1] ?? "")),
+  );
+  const fields = args.some((arg) =>
+    ["--field", "-f", "--raw-field", "-F", "--input"].includes(arg),
+  );
+  return mergeEndpoint && (explicitWrite || (!explicitGet && fields));
 }
 
 function refuseGit(args: string[]): string | null {
@@ -170,6 +178,33 @@ function refusalForArgv([program, ...args]: string[]): string | null {
   return null;
 }
 
+const COMPOUND_COMMAND_PREFIXES = new Set([
+  "if",
+  "then",
+  "elif",
+  "else",
+  "while",
+  "until",
+]);
+
+function nestedCommandWords(values: string[]): string[][] {
+  const candidates = [values];
+  for (let index = 1; index < values.length; index++) {
+    const previous = values[index - 1] ?? "";
+    const current = values[index] ?? "";
+    if (COMPOUND_COMMAND_PREFIXES.has(previous) || /^\$?\(+/.test(current))
+      candidates.push(
+        /^\$?\(+/.test(current)
+          ? [
+              ...words(current.replace(/^\$?\(+/, "").replace(/\)+$/, "")),
+              ...values.slice(index + 1),
+            ]
+          : values.slice(index),
+      );
+  }
+  return candidates;
+}
+
 /** Why a pass command is refused, or null when no guarded action was found. */
 export function refusalFor(
   command: string,
@@ -177,8 +212,11 @@ export function refusalFor(
 ): string | null {
   if (env[PASS_GUARD_ENV] !== "1") return null;
   for (const segment of segments(command)) {
-    const refusal = refusalForArgv(commandWords(segment));
-    if (refusal !== null) return refusal;
+    const values = words(segment);
+    for (const argv of nestedCommandWords(values)) {
+      const refusal = refusalForArgv(commandWordsFromValues(argv));
+      if (refusal !== null) return refusal;
+    }
   }
   return null;
 }
