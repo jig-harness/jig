@@ -1935,7 +1935,7 @@ the installed plugin copy, outside a Git checkout.
 | Setting in the user file's `gc` section | Default / meaning |
 |----------------------------------------|-------------------|
 | `repositories` | Empty; installer-written entries containing `path`, `remote`, `remote_url`, `base_branch`, and `bounds` (the confirmed declaration) |
-| `disabled` | Empty; kinds the machine will skip, the machine kinds `receipts` and `orca-terminals` included; cannot enable undeclared repository kinds |
+| `disabled` | Empty; kinds the machine will skip, the machine kinds `receipts`, `orca-terminals` and `dispatch-state` included; cannot enable undeclared repository kinds |
 | `idle_days` | Mapping of repository kind to idle guard, default 7 days; allowed range 7–365, so machine policy can only tighten the default |
 | `receipts` | `false`; enable collection of old receipts |
 | `receipts_days` | 30; positive days to retain receipts; each kind's latest receipt is always kept |

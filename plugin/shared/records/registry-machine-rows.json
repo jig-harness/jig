@@ -196,7 +196,7 @@
       "dispatch-pickup-read",
       "dispatch/lib/pickup-reads.ts",
       "pickup_reads",
-      "What a tick's reads keep for the next tick: an item's assignment, which a changed tracker timestamp invalidates, the page size a forge query read at, and the comments of parked review threads, until their pull request closes."
+      "What a tick's reads keep for the next tick: an item's assignment, which a changed tracker timestamp invalidates, the page size a forge query read at, and the comments of parked review threads, until their pull request closes, each with the time a tick last read or wrote it; `jig gc` removes entries unused for seven days, never the delegated merge's journal."
     ],
     [
       "dispatch-load-sample",
@@ -232,7 +232,7 @@
       "dispatch-steward-run",
       "dispatch/lib/steward.ts",
       "steward_runs",
-      "A steward pass the tick launched: the digest it was handed, its hash and when it started, and whether its one submission has been made."
+      "A steward pass the tick launched: the digest it was handed, its backlog hash, the whole digest's SHA-256 and length, when it started, and whether its one submission has been made. Once a newer run of the same repository replaced it and its pass no longer runs, `jig gc` cuts the digest to its backlog, remit, refused orders and the entries its own records name."
     ],
     [
       "dispatch-steward-record",
