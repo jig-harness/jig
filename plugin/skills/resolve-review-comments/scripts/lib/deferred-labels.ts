@@ -23,7 +23,10 @@
  * family's own — a category's or a flag's prerequisites — brings
  * the labels it requires that the areas carry, while one the areas do not
  * carry is reported, never guessed. The labels an entry already has are
- * checked for the same prerequisites before they are filed alone.
+ * checked for the same prerequisites before they are filed alone, and an
+ * unmet choice of theirs is filled from the areas as a filed label's is,
+ * while the search for a label combination is bounded and says so when it
+ * stops before every one.
  */
 import { listed } from "../../../do-item/scripts/lib/tracker/facets/complete.ts";
 import {
@@ -63,14 +66,80 @@ export function unfilledGroups(
 export type FindingFile = { path: string } | { none: string };
 
 /**
+ * How much of the search for a label combination one derivation may spend.
+ * The counter covers every queue step across all its alternatives, so an
+ * unsatisfiable set of choices costs the bound, not a step per combination.
+ */
+interface SearchBudget {
+  steps: number;
+  exhausted: boolean;
+}
+
+/** The bound on a derivation's search for projected alternatives. */
+const SEARCH_STEPS = 2000;
+
+/** What a bounded search says when it stopped before every combination. */
+const searchNote = () =>
+  `the search for projected alternatives stopped at its bound of ${SEARCH_STEPS} steps, so a label combination beyond it was not tried`;
+
+/**
+ * Whether `labels` carry a `requires_one_of` no member meets: a choice the
+ * finding's areas may still supply, so a caller reads the thread's file for
+ * the projection. An unmet `requires` is not one: it is reported, never
+ * resolved from the areas.
+ */
+export function unmetChoice(
+  labels: string[],
+  taxonomy: Taxonomy,
+  type?: string,
+): boolean {
+  const present = new Set(type === undefined ? labels : [...labels, type]);
+  const carries = (choices: string[]) =>
+    choices.some((label) => present.has(label));
+  return (
+    taxonomy.flags.some(
+      (flag) =>
+        present.has(flag.id) &&
+        flag.requiresOneOf.length > 0 &&
+        !carries(flag.requiresOneOf),
+    ) ||
+    taxonomy.categories.some(
+      (category) =>
+        category.requiresOneOf.length > 0 &&
+        labels.some((l) => inCategory(l, category)) &&
+        !carries(category.requiresOneOf),
+    )
+  );
+}
+
+/** The seed areas' labels as a projection over the finding's `path`. */
+function projectionOf(
+  path: string,
+  areas: string[],
+  catalog: ChangeAreaCatalog,
+): AreaProjection {
+  const areaLabels = areas.flatMap((id) => {
+    const area = catalog.get(id);
+    return area === undefined ? [] : [...area.trackerLabels, ...area.flags];
+  });
+  return {
+    areaLabels,
+    folded: new Set(areaLabels.map((l) => l.toLowerCase())),
+    path,
+    location: `${path} (${listed(areas)})`,
+  };
+}
+
+/**
  * The labels an entry on `file` is filed with, or why a person files it:
  * `label`, then the one label the file's seed areas carry of each required
  * group `label` leaves unfilled, compared ignoring case and spelt as the
  * taxonomy spells it — or a flag the areas carry that lifts the group's
  * requirement, with what that flag requires beside it. With no taxonomy,
  * `label` alone; with none of its required groups unfilled, the same labels
- * once each of them meets its own prerequisites, and the catalog is not
- * read either way.
+ * once each of them meets its own prerequisites — or, where one carries an
+ * unmet choice, those labels with whatever alternative the areas supply —
+ * and the catalog is not read when the labels settle as they stand.
  */
 export function entryLabels(
   label: string,
@@ -83,7 +152,8 @@ export function entryLabels(
   const initial = [...new Set([label, ...present])];
   if (taxonomy === null) return { labels: initial };
   const missing = lackedBy(initial, taxonomy, type);
-  if (missing.length === 0) return settledLabels(initial, taxonomy, type);
+  if (missing.length === 0)
+    return choseFromAreas(initial, file, taxonomy, catalog, type);
   const lacks = `it lacks ${article(missing[0])} ${listed(missing)} label`;
   if ("none" in file)
     return {
@@ -97,20 +167,65 @@ export function entryLabels(
     return {
       why: `${lacks}: no area of the change-area catalog covers ${path}`,
     };
-  const areaLabels = areas.flatMap((id) => {
-    const area = source.catalog.get(id);
-    return area === undefined ? [] : [...area.trackerLabels, ...area.flags];
-  });
-  const projection = {
-    areaLabels,
-    folded: new Set(areaLabels.map((l) => l.toLowerCase())),
-    path,
-    location: `${path} (${listed(areas)})`,
-  };
+  const projection = projectionOf(path, areas, source.catalog);
   const labels = initial;
-  const filled = fillFamilies(labels, taxonomy, type, projection);
+  const search: SearchBudget = { steps: 0, exhausted: false };
+  const filled = fillFamilies(labels, taxonomy, type, projection, search);
   if (filled !== null) return filled;
-  return settledLabels(labels, taxonomy, type);
+  return settledWithBound(labels, taxonomy, type, search);
+}
+
+/**
+ * The entry's own labels when no family is missing: as they stand when each
+ * of them meets its prerequisites — the catalog is not read — or, where one
+ * carries an unmet choice, with whatever alternative the areas supply. An
+ * unmet `requires` is reported, never resolved from the areas; so is a
+ * choice the areas carry none of.
+ */
+function choseFromAreas(
+  initial: string[],
+  file: FindingFile,
+  taxonomy: Taxonomy,
+  catalog: () => CatalogSource,
+  type: string | undefined,
+): { labels: string[] } | { why: string } {
+  const settled = settledLabels(initial, taxonomy, type);
+  if ("labels" in settled) return settled;
+  if (!unmetChoice(initial, taxonomy, type)) return settled;
+  if ("none" in file) return settled;
+  const source = catalog();
+  if (source.catalog === null) return settled;
+  const areas = areasOf(file.path, source.catalog);
+  if (areas.length === 0) return settled;
+  const search: SearchBudget = { steps: 0, exhausted: false };
+  const added = carriedPrerequisites(
+    [],
+    taxonomy,
+    new Set(type === undefined ? initial : [...initial, type]),
+    projectionOf(file.path, areas, source.catalog),
+    search,
+  );
+  const resettle = settledLabels([...initial, ...added], taxonomy, type);
+  if ("labels" in resettle) return resettle;
+  return "why" in resettle && search.exhausted
+    ? { why: `${settled.why}; ${searchNote()}` }
+    : settled;
+}
+
+/**
+ * `labels` settled, with the search's bound named when it stopped before
+ * every combination of alternatives.
+ */
+function settledWithBound(
+  labels: string[],
+  taxonomy: Taxonomy,
+  type: string | undefined,
+  search: SearchBudget,
+): { labels: string[] } | { why: string } {
+  const settled = settledLabels(labels, taxonomy, type);
+  return "why" in settled && search.exhausted
+    ? { why: `${settled.why}; ${searchNote()}` }
+    : settled;
 }
 
 /**
@@ -124,13 +239,14 @@ function fillFamilies(
   taxonomy: Taxonomy,
   type: string | undefined,
   projection: AreaProjection,
+  search: SearchBudget,
 ): { why: string } | null {
   for (;;) {
     const remaining = lackedBy(labels, taxonomy, type);
     if (remaining.length === 0) return null;
     const present = new Set(type === undefined ? labels : [...labels, type]);
     const plans = remaining.map((id) =>
-      deriveFamily(id, taxonomy, present, projection),
+      deriveFamily(id, taxonomy, present, projection, search),
     );
     const candidates = plans.flatMap((plan) =>
       "labels" in plan ? [plan.labels] : [],
@@ -148,7 +264,13 @@ function fillFamilies(
       const lift = liftedBy(remaining, taxonomy, present, projection);
       if (lift !== undefined) {
         labels.push(
-          ...carriedPrerequisites([lift], taxonomy, present, projection),
+          ...carriedPrerequisites(
+            [lift],
+            taxonomy,
+            present,
+            projection,
+            search,
+          ),
         );
         continue;
       }
@@ -204,6 +326,7 @@ function deriveFamily(
   taxonomy: Taxonomy,
   present: ReadonlySet<string>,
   projection: AreaProjection,
+  search: SearchBudget,
 ): { labels: string[] } | { why: string } {
   const group = taxonomy.groups.find((g) => g.id === id);
   const category = taxonomy.categories.find((c) => c.id === id);
@@ -230,7 +353,9 @@ function deriveFamily(
     return {
       why: `${lacking}: it requires '${unmet}' beside it, which no area covering ${projection.location} carries`,
     };
-  return { labels: carriedPrerequisites(found, taxonomy, present, projection) };
+  return {
+    labels: carriedPrerequisites(found, taxonomy, present, projection, search),
+  };
 }
 
 /**
@@ -252,43 +377,92 @@ function exemptingFlag(
   return undefined;
 }
 
+/** Whether `labels` carry at most one label of every group. */
+function singleValued(
+  taxonomy: Taxonomy,
+  labels: ReadonlySet<string>,
+): boolean {
+  return taxonomy.groups.every(
+    (group) => group.labels.filter((l) => labels.has(l)).length < 2,
+  );
+}
+
+/**
+ * Files `label` with what it requires that the areas carry: dropped when the
+ * filing already carries it or the areas do not, its `requires` and the
+ * labels of its `requires_category` queued.
+ */
+function fileLabel(
+  label: string,
+  filed: string[],
+  queue: string[],
+  taxonomy: Taxonomy,
+  projection: AreaProjection,
+): void {
+  if (filed.includes(label)) return;
+  if (!projection.folded.has(label.toLowerCase())) return;
+  filed.push(label);
+  const { required } = projectedPrerequisites(label, taxonomy, projection);
+  queue.push(...required);
+}
+
+/**
+ * The alternatives of `label`'s unmet one-of that the areas carry and that
+ * keep every group single-valued: none when a choice is already available —
+ * a type among them met by the type facet the caller added to the present
+ * labels — or the areas carry none.
+ */
+function projectedChoices(
+  label: string,
+  available: ReadonlySet<string>,
+  taxonomy: Taxonomy,
+  projection: AreaProjection,
+): string[] {
+  const { choices } = projectedPrerequisites(label, taxonomy, projection);
+  if (choices.some((choice) => available.has(choice))) return [];
+  return choices.filter(
+    (choice) =>
+      !taxonomy.types.includes(choice) &&
+      projection.folded.has(choice.toLowerCase()) &&
+      singleValued(taxonomy, new Set([...available, choice])),
+  );
+}
+
 /**
  * The labels to file beside what the filing already carries: `seeds`, then
  * what each of them requires that the areas carry — a flag's `requires` and
  * the labels of each of its `requires_category`, a category label's
  * `requires`, and an available alternative from `requires_one_of` — until a
- * pass adds none. The filing check reports any unmet prerequisites.
+ * pass adds none. A label the filing already carries is filed no second
+ * time, but an unmet choice of its own is filled from the areas as a filed
+ * label's is; its `requires` stay reported rather than resolved. The filing
+ * check reports any unmet prerequisites. The search over alternatives is
+ * bounded: past `SEARCH_STEPS` it stops and the caller's report says so.
  */
 function carriedPrerequisites(
   seeds: string[],
   taxonomy: Taxonomy,
   present: ReadonlySet<string>,
   projection: AreaProjection,
+  search: SearchBudget,
 ): string[] {
-  const compatible = (labels: ReadonlySet<string>) =>
-    taxonomy.groups.every(
-      (group) => group.labels.filter((l) => labels.has(l)).length < 2,
-    );
   const collect = (queue: string[], filed: string[]): string[] => {
     while (queue.length > 0) {
+      if (++search.steps > SEARCH_STEPS) {
+        search.exhausted = true;
+        return filed;
+      }
       const label = queue.shift();
       if (label === undefined) break;
-      if (present.has(label) || filed.includes(label)) continue;
-      if (!projection.folded.has(label.toLowerCase())) continue;
-      filed.push(label);
-      const { required, choices } = projectedPrerequisites(
+      // A label the filing already carries is not filed again; only an
+      // unmet choice of its own is looked for in the areas.
+      if (!present.has(label))
+        fileLabel(label, filed, queue, taxonomy, projection);
+      const projected = projectedChoices(
         label,
+        new Set([...present, ...filed, ...queue]),
         taxonomy,
         projection,
-      );
-      queue.push(...required);
-      const available = new Set([...present, ...filed, ...queue]);
-      if (choices.some((choice) => available.has(choice))) continue;
-      const projected = choices.filter(
-        (choice) =>
-          !taxonomy.types.includes(choice) &&
-          projection.folded.has(choice.toLowerCase()) &&
-          compatible(new Set([...available, choice])),
       );
       if (projected.length < 2) {
         queue.push(...projected);
@@ -306,18 +480,19 @@ function carriedPrerequisites(
   ) => {
     let first: string[] | undefined;
     for (const choice of choices) {
+      if (search.exhausted) break;
       const candidate = collect([...queue, choice], [...filed]);
       first ??= candidate;
       const proposed = new Set([...present, ...candidate]);
       if (
-        compatible(proposed) &&
+        singleValued(taxonomy, proposed) &&
         !labelPrerequisiteErrors([...proposed], taxonomy).length
       )
         return candidate;
     }
     return first ?? filed;
   };
-  return collect([...seeds], []);
+  return collect([...seeds, ...present], []);
 }
 
 /** The applicable prerequisites and the required labels the areas supply. */

@@ -144,7 +144,8 @@ with a scope and a rule for when it applies, every group with labels,
 every category with a prefix that no other prefix begins and with labels
 or an open pattern that compiles, no type, flag or group label inside a
 category's prefix, every `requires` and `requires_one_of` naming labels of
-the file outside field-only categories, every `requires_category` naming a
+the file outside field-only categories and a present `requires_one_of`
+naming at least one of them, every `requires_category` naming a
 category that is not field-only, every
 `color` six hex digits written as text (`cfd3d7`, no `#`: the colour the
 label shows in the tracker, recorded so it does not drift), and no unknown
@@ -178,7 +179,8 @@ one group or none of a required group or category, a label with an unmet prerequ
 it requires. Given the issue's own tracker type (`--native-type`, or the
 `nativeType` of the issue JSON it reads), an issue of a type
 `issue_tracker.labels.epic_types` lists is checked as if it carried the epic
-label, which can satisfy either prerequisite rule. It warns, without
+label, which can satisfy either prerequisite rule; a prerequisite naming
+the issue's type or size is met by that facet. It warns, without
 failing, above a category's `max` and when
 a recommended category is absent. A label of a field-only category is
 known, not rejected: it warns that the value is set on the tracker field

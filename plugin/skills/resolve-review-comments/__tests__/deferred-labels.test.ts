@@ -23,7 +23,10 @@ import { checkedTracker } from "../../do-item/scripts/lib/tracker/facets/complet
 import { resolveFacets } from "../../do-item/scripts/lib/tracker/facets/config.ts";
 import type { NewIssue } from "../../do-item/scripts/lib/tracker/port.ts";
 import { parseCatalog } from "../../drive-pr/scripts/lib/change-areas-catalog.ts";
-import type { Taxonomy } from "../../file-issue/scripts/lib/taxonomy.ts";
+import type {
+  LabelFlag,
+  Taxonomy,
+} from "../../file-issue/scripts/lib/taxonomy.ts";
 import { fileDeferred } from "../scripts/file-deferred.ts";
 import {
   type CatalogSource,
@@ -112,7 +115,7 @@ function fakeForge(
 }
 
 /** The GitHub adapter over a fake transport, every filing checked against `tax`. */
-function checkedGitHub(tax: Taxonomy) {
+function checkedGitHub(tax: Taxonomy, ...extraLabels: string[]) {
   let next = 40;
   const { t } = gitHub(
     (c) => {
@@ -134,6 +137,7 @@ function checkedGitHub(tax: Taxonomy) {
           "pr-followup",
           "repo:web",
           "repo:api",
+          ...extraLabels,
           ...JIG_TAXONOMY.types,
           ...JIG_TAXONOMY.sizes,
           ...["urgent", "high", "medium", "low"].map((p) => `priority: ${p}`),
@@ -254,6 +258,45 @@ describe("file-deferred.ts fills a required group from the catalog", () => {
     expect(asked.map((i) => i.labels)).toEqual([["pr-followup"]]);
     expect(forge.pathReads).toBe(0);
     expect(catalogReads).toBe(0);
+  });
+
+  test("fills an unmet choice of the followup label from the thread's file", async () => {
+    const forge = fakeForge(bodyWith(thread(1)), { [thread(1)]: "web/app.ts" });
+    const choosing: Taxonomy = {
+      ...taxonomy(false),
+      flags: [
+        {
+          id: "pr-followup",
+          requires: [],
+          requiresOneOf: ["frontend", "backend"],
+          requiresCategory: [],
+        },
+        {
+          id: "frontend",
+          requires: [],
+          requiresOneOf: [],
+          requiresCategory: [],
+        },
+      ],
+    };
+    const catalog: CatalogSource = {
+      catalog: parseCatalog({
+        areas: {
+          web: { paths: ["web/**"], tracker: { flags: ["Frontend"] } },
+        },
+      }),
+    };
+    const { tracker, asked } = checkedGitHub(choosing, "frontend");
+    const r = await fileDeferred(forge, tracker, "42", {
+      label: "pr-followup",
+      facets: FACETS,
+      taxonomy: choosing,
+      catalog: () => catalog,
+    });
+    expect(r.why).toBeNull();
+    expect(r.forPerson).toEqual([]);
+    expect(asked.map((i) => i.labels)).toEqual([["pr-followup", "frontend"]]);
+    expect(forge.pathReads).toBe(1);
   });
 
   test("without the derived label the filing check refuses the finding", async () => {
@@ -766,5 +809,125 @@ describe("a projected flag that lifts or requires", () => {
     expect(lookup(["Frontend"], "feature")).toEqual({
       why: "'frontend' requires one of 'chore', 'design' beside it",
     });
+  });
+
+  test("fills an unmet choice of the entry's own labels, whatever families are missing", () => {
+    const choosing = (flags: LabelFlag[], required: boolean): Taxonomy => ({
+      ...taxonomy(required),
+      flags: [
+        {
+          id: "pr-followup",
+          requires: [],
+          requiresOneOf: ["frontend", "backend"],
+          requiresCategory: [],
+        },
+        ...flags,
+      ],
+    });
+    const catalog = (flags: string[]): CatalogSource => ({
+      catalog: parseCatalog({
+        areas: {
+          web: { paths: ["web/**"], tracker: { labels: ["repo:web"], flags } },
+        },
+      }),
+    });
+    const blank: LabelFlag = {
+      id: "frontend",
+      requires: [],
+      requiresOneOf: [],
+      requiresCategory: [],
+    };
+    // No family missing: the choice is filled straight from the areas.
+    expect(
+      entryLabels(
+        "pr-followup",
+        { path: "web/a.ts" },
+        choosing([blank], false),
+        () => catalog(["Frontend"]),
+      ),
+    ).toEqual({ labels: ["pr-followup", "frontend"] });
+    // A family missing beside it: filling it carries the choice too.
+    expect(
+      entryLabels(
+        "pr-followup",
+        { path: "web/a.ts" },
+        choosing([blank], true),
+        () => catalog(["Frontend"]),
+      ),
+    ).toEqual({ labels: ["pr-followup", "repo:web", "frontend"] });
+    // An area carrying no alternative leaves the choice to a person, and
+    // the labels that settle as they stand still read no catalog.
+    expect(
+      entryLabels(
+        "pr-followup",
+        { path: "web/a.ts" },
+        choosing([blank], false),
+        () => catalog([]),
+      ),
+    ).toEqual({
+      why: "'pr-followup' requires one of 'frontend', 'backend' beside it",
+    });
+    expect(
+      entryLabels(
+        "pr-followup",
+        { path: "web/a.ts" },
+        choosing([blank], false),
+        () => {
+          throw new Error("the catalog is not read");
+        },
+        ["backend"],
+      ),
+    ).toEqual({ labels: ["pr-followup", "backend"] });
+  });
+
+  test("bounds the search for a label combination and says so when it stops", () => {
+    const depth = 18;
+    const step = (id: string, i: number): LabelFlag => ({
+      id,
+      requires: [],
+      requiresOneOf: i === depth ? ["nowhere"] : [`f${i + 1}`, `b${i + 1}`],
+      requiresCategory: [],
+    });
+    const bounded: Taxonomy = {
+      ...taxonomy(false),
+      categories: [{ ...areaCategory, requiresOneOf: ["nowhere"] }],
+      flags: [
+        step("pr-followup", 0),
+        ...Array.from({ length: depth }, (_, i) => step(`f${i + 1}`, i + 1)),
+        ...Array.from({ length: depth }, (_, i) => step(`b${i + 1}`, i + 1)),
+      ],
+    };
+    const catalog: CatalogSource = {
+      catalog: parseCatalog({
+        areas: {
+          web: {
+            paths: ["web/**"],
+            tracker: {
+              labels: ["area:ui"],
+              flags: [
+                ...Array.from({ length: depth }, (_, i) => `F${i + 1}`),
+                ...Array.from({ length: depth }, (_, i) => `B${i + 1}`),
+              ],
+            },
+          },
+        },
+      }),
+    };
+    // Every combination the areas can file leaves the area label's choice
+    // unmet, so a full search would try them all before reporting it.
+    const result = entryLabels(
+      "pr-followup",
+      { path: "web/a.ts" },
+      bounded,
+      () => catalog,
+    );
+    expect(result).toHaveProperty(
+      "why",
+      expect.stringContaining("requires one of"),
+    );
+    expect(result).toHaveProperty(
+      "why",
+      expect.stringContaining("stopped at its bound"),
+    );
   });
 });

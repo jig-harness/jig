@@ -320,9 +320,28 @@ function readFlag({ id, entry }: Entry, problems: string[]): LabelFlag {
   return {
     id,
     requires: values("requires") ?? [],
-    requiresOneOf: values("requires_one_of") ?? [],
+    requiresOneOf: oneOfField(what, entry, values, problems),
     requiresCategory: values("requires_category") ?? [],
   };
+}
+
+/**
+ * A flag's `requires_one_of`: a present key that names nothing is as wrong
+ * as one that names a value the file does not define — `null`, `[]` and an
+ * empty text all read as no alternatives.
+ */
+function oneOfField(
+  what: string,
+  entry: Record<string, unknown>,
+  values: (name: string) => string[] | undefined,
+  problems: string[],
+): string[] {
+  const oneOf = values("requires_one_of");
+  if (Object.hasOwn(entry, "requires_one_of") && oneOf?.length === 0)
+    problems.push(
+      `${what} has an empty 'requires_one_of:' (a one-of rule names at least one alternative; drop the key to have none)`,
+    );
+  return oneOf ?? [];
 }
 
 /** `required:` and `not_required_on:`, as a group or a category declares them. */
@@ -453,6 +472,17 @@ function readCategory(read: Entry, problems: string[]): LabelCategory {
         required: requirement.required,
       }),
     );
+  // A present one-of rule that names nothing is as wrong as one that names a
+  // value the file does not define: `null` and `[]` read as no alternatives.
+  const oneOfValues = textValues(entry.requires_one_of);
+  if (oneOfValues === undefined)
+    problems.push(
+      `${what} has a 'requires_one_of:' that is not a text or a list of non-empty texts`,
+    );
+  else if (oneOfValues.length === 0 && Object.hasOwn(entry, "requires_one_of"))
+    problems.push(
+      `${what} has an empty 'requires_one_of:' (a one-of rule names at least one alternative; drop the key to have none)`,
+    );
   return {
     id,
     prefix,
@@ -462,7 +492,7 @@ function readCategory(read: Entry, problems: string[]): LabelCategory {
     recommended,
     ...requirement,
     requires: texts(problems, what, entry, "requires"),
-    requiresOneOf: texts(problems, what, entry, "requires_one_of"),
+    requiresOneOf: oneOfValues ?? [],
     fieldOnly,
   };
 }
