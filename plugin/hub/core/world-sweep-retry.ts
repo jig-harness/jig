@@ -37,7 +37,8 @@ export function targetUnavailable(
   return true;
 }
 
-function noteUnreadable(
+/** Report a target whose read could not confirm it. */
+export function noteUnreadable(
   ports: WorldJobPorts,
   context: UnitContext,
   target: string,
@@ -48,6 +49,21 @@ function noteUnreadable(
     at: ports.clock.now(),
     code,
     fields: { target },
+  });
+}
+
+/** Report a store too locked to answer, which the sweep waits out. */
+export function noteContended(
+  ports: WorldJobPorts,
+  context: UnitContext,
+  target: string,
+  failure: Failure,
+): void {
+  ports.observability.event(context, {
+    name: "hub.world.sweep-contended",
+    at: ports.clock.now(),
+    code: failure.code,
+    fields: { target, reason: failure.reason },
   });
 }
 
@@ -99,6 +115,11 @@ export function sweepReadResult(
   if (read.ok) return ok({ kind: read.value ? "done" : "busy" });
   if (failedToReleaseRead(read.failure)) return read;
   const { code } = read.failure;
+  // A locked store is contention: the target waits as a leased one does.
+  if (code === "busy") {
+    noteContended(ports, context, label, read.failure);
+    return ok({ kind: "busy" });
+  }
   if (code !== "rate-limited" && code !== "deadline-passed")
     return targetUnavailable(ports, context, label, code)
       ? ok({ kind: "missed" })

@@ -3,11 +3,14 @@
  * store: a host's authorization, the store and its ports, and an upstream
  * reader the test answers for.
  */
+import { expect } from "bun:test";
 import { ok } from "../../../shared/outcome.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
 import type { Authorized } from "../../core/host-operations.ts";
+import { repositoryPartition } from "../../core/partitions.ts";
 import type { UnitContext } from "../../core/unit.ts";
 import type { worldReader } from "../../core/world-reader.ts";
+import { writeWorld } from "../../core/world-operations.ts";
 import { openHubSqlite } from "../../process/sqlite.ts";
 import { createStorage } from "../storage.ts";
 
@@ -59,6 +62,26 @@ export function upstream(
     read,
     inventory: async () => ok({ writes: [], next: null }),
   };
+}
+
+export async function saveStalePull(
+  ports: ReturnType<typeof fixture>["ports"],
+  context: UnitContext,
+) {
+  const at = ports.clock.now();
+  const saved = await ports.storage.run(
+    context,
+    repositoryPartition(REPO),
+    writeWorld,
+    {
+      writes: [{ target: "pull:1", kind: "pull", facts: [] }],
+      read: { at: at - 1, swept: false },
+      now: at - 1,
+      applied: [],
+    },
+  );
+  expect(saved.ok).toBe(true);
+  return at;
 }
 
 /** `ports` with every event it emits kept in `events`. */

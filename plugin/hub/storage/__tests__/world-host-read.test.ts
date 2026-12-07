@@ -42,35 +42,16 @@ import {
   fixture,
   host,
   REPO,
+  saveStalePull,
   TARGET,
   upstream,
-} from "./world-host-read-fixture.ts";
+} from "./world-host-read-fixtures.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "hub-host-read-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const ISSUE_ID = "0f1f30f9-a264-448a-8bb4-d9bf9fad7a20";
 const ISSUE_TARGET = `linear:${ISSUE_ID}`;
-
-async function saveStalePull(
-  ports: ReturnType<typeof fixture>["ports"],
-  context: UnitContext,
-) {
-  const at = ports.clock.now();
-  const saved = await ports.storage.run(
-    context,
-    repositoryPartition(REPO),
-    writeWorld,
-    {
-      writes: [{ target: "pull:1", kind: "pull", facts: [] }],
-      read: { at: at - 1, swept: false },
-      now: at - 1,
-      applied: [],
-    },
-  );
-  expect(saved.ok).toBe(true);
-  return at;
-}
 
 test("a host read defers copies that fit alone and marks copies that cannot", async () => {
   const { ports, context, close } = fixture();
@@ -444,7 +425,15 @@ test("a host answers all fifty held copies while a writer owns the database", as
     const reader = upstream(async () => {
       throw new Error("a locked refresh cannot reach upstream");
     });
-    const read = hostWorldReader(ports, reader, (thrown) => {
+    const loads: unknown[] = [];
+    const storage: typeof ports.storage = {
+      ...ports.storage,
+      run: (unit, partition, op, input) => {
+        if (op.name === readWorldTargets.name) loads.push(input);
+        return ports.storage.run(unit, partition, op, input);
+      },
+    };
+    const read = hostWorldReader({ ...ports, storage }, reader, (thrown) => {
       const code = listener.value.classify(thrown);
       return code === "busy" || code === "unavailable" ? code : null;
     });
@@ -486,6 +475,11 @@ test("a host answers all fifty held copies while a writer owns the database", as
           .slice(25)
           .map((_, index) => ({ index: index + 25, code: "unreachable" })),
       });
+      expect(loads).toEqual([
+        expect.objectContaining({
+          targets: targets.map(({ pull }) => `pull:${pull}`),
+        }),
+      ]);
       expect(ports.defects).toEqual([]);
 
       const write = await fetch(`${bound.value.address}/v1/report`, {
@@ -539,6 +533,43 @@ test("a busy lease release preserves the successfully refreshed copy", async () 
       targets: [{ target: "pull:1", confirmedAt: at }],
     });
     expect(answer.ok && JSON.parse(answer.value.body).failures).toBeUndefined();
+  } finally {
+    close();
+  }
+});
+
+test("the first copy read batches a partition and preserves missing and repeated slots", async () => {
+  const { ports, context, close } = fixture();
+  try {
+    const at = await saveStalePull(ports, context);
+    const loads: unknown[] = [];
+    const storage: typeof ports.storage = {
+      ...ports.storage,
+      run: (unit, partition, op, input) => {
+        if (op.name === readWorldTargets.name) loads.push({ partition, input });
+        return ports.storage.run(unit, partition, op, input);
+      },
+    };
+    const read = hostWorldReader(
+      { ...ports, storage },
+      upstream(async () => {
+        throw new Error("a copy-only read cannot refresh");
+      }),
+    );
+    const answer = await read(context, host("a"), {
+      targets: [{ ...TARGET, pull: 2 }, TARGET, TARGET],
+      notOlderThan: at,
+      copyOnly: true,
+    });
+    expect(answer.ok && JSON.parse(answer.value.body)).toMatchObject({
+      targets: [null, { target: "pull:1" }, { target: "pull:1" }],
+    });
+    expect(loads).toEqual([
+      {
+        partition: repositoryPartition(REPO),
+        input: expect.objectContaining({ targets: ["pull:2", "pull:1"] }),
+      },
+    ]);
   } finally {
     close();
   }

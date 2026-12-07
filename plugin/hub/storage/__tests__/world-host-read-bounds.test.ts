@@ -18,7 +18,7 @@ import {
   REPO,
   TARGET,
   upstream,
-} from "./world-host-read-fixture.ts";
+} from "./world-host-read-fixtures.ts";
 
 const MINUTE = 60_000;
 

@@ -774,9 +774,12 @@ hub serves the copies the hosts reported.
   missing information on the forge. The hub tries again on a new mark
   from a delivery or head change, or on its hourly sweep. A complete read
   clears the hold. These holds appear as `hub.world.pull-read-held` events
-  with the partition, target and reason. A marked read whose upstream
-  request times out retries after one minute, doubling the delay for
-  that target up to 15 minutes. A new mark resets the delay.
+  with the partition, target and reason; a held pull request counts as
+  read, so it never leaves a sweep unconfirmed. A marked read whose
+  upstream request times out, or whose target the forge does not find,
+  retries after one minute, doubling the delay for that target up to 15
+  minutes, while the job reads the other due targets. A new mark resets
+  the delay.
 - **Every delivery is verified, then admitted, then applied.** The hub
   checks the delivery's signature with the secret its configuration holds
   (GitHub's and Linear's both sign the body with a shared secret) and
@@ -830,9 +833,13 @@ hub serves the copies the hosts reported.
   queues, reading a bounded batch of pull requests or a page of issues on
   each turn. A rate-limited read can wait for the reset while the sweep
   continues with other work. Each chunk stops admitting reads before its
-  30-second deadline so it can save progress and release the job lease.
-  A sweep that cannot confirm every target within 15 minutes reports
-  which repositories and queues it left unconfirmed. Each change,
+  30-second deadline so it can save progress and release the job lease,
+  and a store too locked to answer ends the chunk the same way, keeping
+  the progress saved so far. The active targets' re-validation also
+  starts a read only while its chunk has room for the read and the
+  checkpoint. A sweep that cannot confirm every target within 15 minutes
+  reports which repositories and queues it left unconfirmed, and still
+  ends for the hour. Each change,
   thread-state transition or deletion the sweep finds that no
   delivery brought is counted as drift
   ([Observability](#observability)). A tracker whose deliveries the hub

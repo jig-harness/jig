@@ -19,6 +19,21 @@ import { join } from "node:path";
 import { userInfo } from "node:os";
 import { dropped, reportDroppedWith } from "../../../shared/dropped.ts";
 import { ok } from "../../../shared/outcome.ts";
+import { currentMs } from "../../../shared/time.ts";
+import { hashText, randomToken } from "../../core/host-crypto.ts";
+import {
+  approveJoin,
+  openJoin,
+  redeemJoin,
+} from "../../core/host-operations.ts";
+import { NONCE_HEADER, SIGNATURE_HEADER } from "../../core/host-wire.ts";
+import {
+  DIRECTORY_PARTITION,
+  repositoryPartition,
+} from "../../core/partitions.ts";
+import { writeWorld } from "../../core/world-operations.ts";
+import { createStorage } from "../../storage/storage.ts";
+import { DATABASE_FILE } from "../backup.ts";
 import type { HubEvent } from "../../core/observability.ts";
 import type { HubRoutes } from "../../core/routes.ts";
 import { emptyRoutes } from "../../core/routes.ts";
@@ -324,7 +339,78 @@ test("hubs that stop out of installation order leave the reporter that preceded 
   expect(seen).toEqual(["after both hubs"]);
 });
 
-test("the hub takes a signed GitHub delivery on its webhook listener, and refuses an unsigned one", async () => {
+async function seedRead(
+  writer: Extract<ReturnType<typeof openHubSqlite>, { ok: true }>["value"],
+) {
+  const storage = createStorage(writer.db, writer);
+  const now = currentMs();
+  const context = {
+    unit: "seed",
+    signal: new AbortController().signal,
+    deadlineAt: now + 5_000,
+  };
+  const repository = "acme/widgets";
+  const scope = { repositories: [repository], queues: [] };
+  const request = {
+    ...scope,
+    name: "test",
+    user: "test",
+    machineId: "test",
+    publicKey: "test",
+    version: "0.0.0",
+    releaseAt: 0,
+  };
+  const code = "ABCD2345";
+  const grant = "grant";
+  const expiresAt = now + 60_000;
+  const credential = randomToken();
+  expect(
+    await storage.run(context, DIRECTORY_PARTITION, openJoin, {
+      code,
+      request,
+      expiresAt,
+      pollHash: "poll",
+      address: "127.0.0.1",
+    }),
+  ).toEqual(ok(true));
+  expect(
+    await storage.run(context, DIRECTORY_PARTITION, approveJoin, {
+      code,
+      now,
+      grant,
+      scope,
+      actor: "admin",
+      refused: false,
+      fingerprint: "key",
+    }),
+  ).toEqual(ok(true));
+  expect(
+    await storage.run(context, DIRECTORY_PARTITION, redeemJoin, {
+      code,
+      now,
+      grant,
+      scope,
+      host: "test",
+      request,
+      credentialHash: await hashText(credential),
+      watchHash: await hashText(randomToken()),
+      expiresAt,
+    }),
+  ).toEqual(ok(true));
+  expect(
+    (
+      await storage.run(context, repositoryPartition(repository), writeWorld, {
+        writes: [{ target: "pull:1", kind: "pull", facts: [] }],
+        now,
+        read: { at: now, swept: false },
+        applied: [],
+      })
+    ).ok,
+  ).toBe(true);
+  return { credential, target: { kind: "pull", repository, pull: 1 } };
+}
+
+test("a signed webhook waits durably for a writer while the host listener serves a copy", async () => {
   const root = join(scratch, `hub-${++made}`);
   mkdirSync(root, { mode: 0o700 });
   const file = join(root, "settings.yaml");
@@ -367,8 +453,53 @@ feed:
     "x-github-delivery": "d-1",
     "x-hub-signature-256": `sha256=${await signBody(rotated.value.secret, body)}`,
   };
-  const admitted = await fetch(endpoint, { method: "POST", headers, body });
-  expect(admitted.status).toBe(202);
+  const writer = openHubSqlite(join(parsed.value.database, DATABASE_FILE));
+  if (!writer.ok) throw new Error(writer.failure.reason);
+  try {
+    const { credential, target } = await seedRead(writer.value);
+    writer.value.client.run("BEGIN IMMEDIATE");
+    const release = setTimeout(
+      () => writer.value.client.run("ROLLBACK"),
+      3_000,
+    );
+    const startedAt = performance.now();
+    const delivery = fetch(endpoint, { method: "POST", headers, body });
+    // Schedule this traffic after intake has had a chance to hit the lock.
+    const hostRead = Bun.sleep(50).then(async () => {
+      const answer = await fetch(`${url(started.value, "host")}/v1/read`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${credential}`,
+          "content-type": "application/json",
+          [NONCE_HEADER]: randomToken(),
+        },
+        body: JSON.stringify({
+          targets: [target],
+          notOlderThan: 0,
+          copyOnly: true,
+        }),
+        signal: AbortSignal.timeout(2_000),
+      });
+      const payload: unknown = await answer.json();
+      return { answer, payload, elapsed: performance.now() - startedAt };
+    });
+    try {
+      const [admitted, { answer, payload, elapsed }] = await Promise.all([
+        delivery,
+        hostRead,
+      ]);
+      expect(elapsed).toBeLessThan(1_500);
+      expect(answer.status).toBe(200);
+      expect(answer.headers.has(SIGNATURE_HEADER)).toBe(true);
+      expect(payload).toMatchObject({ targets: [{ target: "pull:1" }] });
+      expect(admitted.status).toBe(202);
+    } finally {
+      clearTimeout(release);
+      await Promise.allSettled([delivery, hostRead]);
+    }
+  } finally {
+    writer.value.close();
+  }
   const { "x-hub-signature-256": _, ...unsigned } = headers;
   const refused = await fetch(endpoint, {
     method: "POST",
@@ -383,7 +514,9 @@ feed:
       })
     ).status,
   ).toBe(404);
-});
+  stop.abort();
+  await started.value.stopped;
+}, 12_000);
 
 test("a host receives a retryable refusal when SQLite is locked", async () => {
   const { database } = settingsIn(SOCKET_FEED);
