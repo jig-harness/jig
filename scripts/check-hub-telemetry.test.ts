@@ -83,7 +83,7 @@ test("an event a registered runtime family builds where its expression is bound 
   expect(
     checkHubTelemetry(
       copy(
-        `function emit(outcome: Outcomes) {\n  port.event(unit, { name: \`hub.webhook.\${outcome}\`, at: 1 });\n}\n`,
+        `import type { Outcomes } from "./core/webhooks.ts";\nfunction emit(outcome: Outcomes) {\n  port.event(unit, { name: \`hub.webhook.\${outcome}\`, at: 1 });\n}\n`,
       ),
     ),
   ).toBe(0);
@@ -101,9 +101,26 @@ test("an event a registered runtime family builds where its expression is bound 
   ).toBe(1);
 });
 
+test("a runtime family binds the closed set's own declaration, not a same-named type from another scope", () => {
+  expect(
+    checkHubTelemetry(
+      copy(
+        `import type { Outcomes } from "./core/webhooks.ts";\nfunction emit(outcome: Outcomes) {\n  port.event(unit, { name: \`hub.webhook.\${outcome}\`, at: 1 });\n}\n`,
+      ),
+    ),
+  ).toBe(0);
+  expect(
+    checkHubTelemetry(
+      copy(
+        `type Outcomes = "undeclared";\nfunction emit(outcome: Outcomes) {\n  port.event(unit, { name: \`hub.webhook.\${outcome}\`, at: 1 });\n}\n`,
+      ),
+    ),
+  ).toBe(1);
+});
+
 test("a webhook outcome the schema does not declare fails", () => {
   const dir = copy(
-    `function emit(outcome: Outcomes) {\n  port.event(unit, { name: \`hub.webhook.\${outcome}\`, at: 1 });\n}\n`,
+    `import type { Outcomes } from "./core/webhooks.ts";\nfunction emit(outcome: Outcomes) {\n  port.event(unit, { name: \`hub.webhook.\${outcome}\`, at: 1 });\n}\n`,
   );
   const path = registry(dir, "event-schema.yaml");
   writeFileSync(
@@ -151,18 +168,83 @@ test("a spread after the name property that may define name fails, and one that 
   ).toBe(0);
 });
 
-test("an event a traced constant constructs with a static name passes, and an undeclared one fails", () => {
+test("an event a traced constant constructs is refused: a binding proves nothing about later writes", () => {
   expect(
     checkHubTelemetry(
       copy(
         `const event = { name: "hub.webhook.ping", at: 1, fields: {} };\nport.event(unit, event);\n`,
       ),
     ),
-  ).toBe(0);
+  ).toBe(1);
   expect(
     checkHubTelemetry(
       copy(
         `const event = { name: "hub.undeclared.event", at: 1, fields: {} };\nport.event(unit, event);\n`,
+      ),
+    ),
+  ).toBe(1);
+});
+
+test("a computed key that statically names name overrides an earlier name, and one that may name it is refused", () => {
+  expect(
+    checkHubTelemetry(
+      copy(
+        `port.event(unit, { name: "hub.webhook.ping", ["name"]: "hub.undeclared", at: 1, fields: {} });\n`,
+      ),
+    ),
+  ).toBe(1);
+  expect(
+    checkHubTelemetry(
+      copy(
+        `port.event(unit, { name: "hub.webhook.ping", at: 1, fields: {}, [key]: 1 });\n`,
+      ),
+    ),
+  ).toBe(1);
+  expect(
+    checkHubTelemetry(
+      copy(
+        `port.event(unit, { name: "hub.webhook.ping", at: 1, fields: {}, ["at"]: 2 });\n`,
+      ),
+    ),
+  ).toBe(0);
+});
+
+test("an event a constant constructs is refused, because a later write cannot be ruled out", () => {
+  expect(
+    checkHubTelemetry(
+      copy(
+        `const event = { name: "hub.webhook.ping", at: 1, fields: {} };\nport.event(unit, event);\n`,
+      ),
+    ),
+  ).toBe(1);
+  expect(
+    checkHubTelemetry(
+      copy(
+        `const event = { name: "hub.webhook.ping", at: 1, fields: {} };\nevent.name = "hub.undeclared";\nport.event(unit, event);\n`,
+      ),
+    ),
+  ).toBe(1);
+});
+
+test("a HubEvent-typed parameter forwards an event only when every caller in the file passes an inventoried one", () => {
+  expect(
+    checkHubTelemetry(
+      copy(
+        `function forward(event: HubEvent) {\n  port.event(unit, event);\n}\nforward({ name: "hub.webhook.ping", at: 1, fields: {} });\n`,
+      ),
+    ),
+  ).toBe(0);
+  expect(
+    checkHubTelemetry(
+      copy(
+        `function forward(event: HubEvent) {\n  port.event(unit, event);\n}\nforward(makeEvent());\n`,
+      ),
+    ),
+  ).toBe(1);
+  expect(
+    checkHubTelemetry(
+      copy(
+        `export function forward(event: HubEvent) {\n  port.event(unit, event);\n}\nforward({ name: "hub.webhook.ping", at: 1, fields: {} });\n`,
       ),
     ),
   ).toBe(1);

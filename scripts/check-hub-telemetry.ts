@@ -10,18 +10,24 @@
 //      object literal carrying the event's own mandatory keys — `name`,
 //      `at`, `fields`; a telemetry record, which a `kind` key marks, is
 //      built downstream of the port, not constructed) and at every
-//      emission through the observability port, resolving the final name
-//      in source order, so a later spread that may define `name` counts
-//      against an earlier one. An emission whose event value is not an
-//      object literal must trace to one, or forward through a channel the
-//      inventory recognizes — the port's own members, a `HubEvent`-typed
-//      parameter, the telemetry message channel — and anything else is
-//      refused. A runtime family (`WEBHOOK_OUTCOME_EVENTS` for
+//      emission through the observability port. Properties resolve in
+//      source order, so a later spread or computed key that may define
+//      `name` counts against an earlier one, and a computed key the parser
+//      cannot read statically is refused rather than skipped. An
+//      emission's event value must be an object literal written at the
+//      site, or forward through a channel the inventory can prove: the
+//      port's own `event` member, the telemetry message channel's payload,
+//      or a `HubEvent`-typed parameter of a function whose every call site
+//      in the file passes a value this rule accepts. A constant binding is
+//      not proof — it can be written or escaped after its initializer — so
+//      it is refused. A runtime family (`WEBHOOK_OUTCOME_EVENTS` for
 //      `hub.webhook.${outcome}`) exempts a template only where its
-//      expressions are bound to the closed set's own type, so a
-//      same-shaped template naming an unrelated value is refused. An
-//      event that names itself any other way — an identifier, a call, an
-//      unbound template — cannot pass without a schema declaration;
+//      expressions are bound to the closed set's type as declared in the
+//      module that defines it — imported from there, or written in that
+//      module itself — so a same-shaped template over an unrelated type of
+//      the same name is refused. An event that names itself any other way —
+//      an identifier, a call, an unbound template — cannot pass without a
+//      schema declaration;
 //   3. the cadence registry reads as M11's heartbeat classifier reads one,
 //      and declares exactly the jobs the hub runs (JOB_NAMES).
 //
@@ -45,6 +51,17 @@ import { main as checkMetrics } from "../modules/M11-process-observability/refer
 import { JOB_NAMES } from "../plugin/hub/process/jobs.ts";
 import { WEBHOOK_OUTCOME_EVENTS } from "../plugin/hub/core/webhooks.ts";
 import { type AstNode, isNode } from "./check-throws.ts";
+import {
+  annotationOf,
+  finalName,
+  isEventConstruction,
+  nearestParameter,
+  propertyKey,
+  staticKeys,
+  templateExpressions,
+  treeNodes,
+  unwrap,
+} from "../lib/hub-event-names.ts";
 
 const TELEMETRY = "plugin/hub/telemetry";
 const HUB = "plugin/hub";
@@ -59,94 +76,27 @@ export function declaredEvents(schemaText: string): Set<string> {
   return declared;
 }
 
-/** Every node in a parsed tree, depth-first, with its ancestors (root
- * first, the node itself excluded). */
-function* treeNodes(
-  node: unknown,
-  ancestors: readonly AstNode[] = [],
-): Generator<{ node: AstNode; ancestors: readonly AstNode[] }> {
-  if (Array.isArray(node)) {
-    for (const child of node) yield* treeNodes(child, ancestors);
-    return;
-  }
-  if (!isNode(node)) return;
-  yield { node, ancestors };
-  const below = [...ancestors, node];
-  for (const [key, value] of Object.entries(node))
-    if (key !== "parent" && key !== "type") yield* treeNodes(value, below);
-}
-
-/** Whether a property's key reads as `name`. */
-function keyIsName(key: AstNode): boolean {
-  return (
-    (key.type === "Identifier" && key.name === "name") ||
-    (key.type === "Literal" && key.value === "name")
-  );
-}
-
-/**
- * The static text a `name:` value carries: a string literal of either
- * quote style, or a template literal. An expression of any other shape —
- * an identifier, a member access, a call — reads as null: no static
- * inventory can see what it names.
- */
-function staticName(
-  value: AstNode,
-  source: string,
-): { kind: "literal" | "template"; text: string } | null {
-  if (value.type === "Literal" && typeof value.value === "string")
-    return { kind: "literal", text: value.value };
-  if (value.type !== "TemplateLiteral") return null;
-  const expressions = value.expressions as AstNode[];
-  if (expressions.length === 0)
-    return {
-      kind: "literal",
-      text: cookedOf((value.quasis as AstNode[])[0]),
-    };
-  return { kind: "template", text: templateText(value, source) };
-}
-
-/** A template element's cooked text. */
-function cookedOf(quasi: AstNode | undefined): string {
-  return String((quasi?.value as { cooked?: string })?.cooked ?? "");
-}
-
-/** A template literal's source text, its expressions held in `${…}`. */
-function templateText(value: AstNode, source: string): string {
-  const quasis = value.quasis as AstNode[];
-  const expressions = value.expressions as AstNode[];
-  let text = "";
-  for (let at = 0; at < expressions.length; at++) {
-    const expression = expressions[at];
-    if (expression === undefined) break;
-    text += cookedOf(quasis[at]);
-    text += `\${${source.slice(expression.start, expression.end)}}`;
-  }
-  return text + cookedOf(quasis[expressions.length]);
-}
-
-/** The interpolated expressions of a template value. */
-function templateExpressions(value: AstNode): readonly AstNode[] {
-  return ((value.expressions as AstNode[] | undefined) ?? []).filter(isNode);
-}
-
 /**
  * The runtime-built event-name families: a template the source writes,
  * with the closed set of names it can build and the type that holds the
- * closed set. The family exempts a template only where each interpolated
- * expression is bound to that type — a parameter of the enclosing
- * function, or a constant of it — so a same-shaped template naming an
- * unrelated value is refused rather than exempted.
+ * closed set, in the module that declares it. The family exempts a template
+ * only where each interpolated expression is bound to that type — a
+ * parameter of the enclosing function annotated with it, in a file that
+ * imports it from, or is, the declaring module — so a same-shaped template
+ * naming an unrelated type of the same name is refused rather than
+ * exempted.
  */
 const RUNTIME_FAMILIES: readonly {
   readonly template: string;
   readonly names: readonly string[];
   readonly setType: string;
+  readonly setModule: string;
 }[] = [
   {
     template: `hub.webhook.\${outcome}`,
     names: WEBHOOK_OUTCOME_EVENTS,
     setType: "Outcomes",
+    setModule: "plugin/hub/core/webhooks.ts",
   },
 ];
 
@@ -154,9 +104,9 @@ const RUNTIME_FAMILIES: readonly {
  * The forwarding channels an emission may pass an untraced event through,
  * each recognized structurally, never by name: the observability port's
  * own members (an object literal implementing all four forwards its
- * `event` parameter), a parameter typed as the event itself, and the
- * telemetry message channel's payload. An emission whose argument is none
- * of these is refused.
+ * `event` parameter), a `HubEvent`-typed parameter whose callers in the
+ * file all pass an inventoried event, and the telemetry message channel's
+ * payload. An emission whose argument is none of these is refused.
  */
 const PORT_MEMBERS = ["event", "metric", "span", "defect"] as const;
 const EVENT_PARAMETER_TYPE = "HubEvent";
@@ -166,233 +116,6 @@ const MESSAGE_MEMBER = "payload";
 /** The 1-based line of an offset in the source. */
 function lineAt(source: string, at: number): number {
   return source.slice(0, at).split("\n").length;
-}
-
-/** The properties an object literal names, whatever their kind. */
-function propertiesOf(object: AstNode): readonly AstNode[] {
-  return ((object.properties as AstNode[] | undefined) ?? []).filter(isNode);
-}
-
-/** The string key a non-computed property names, null when it names none. */
-function propertyKey(property: AstNode): string | null {
-  if (property.type !== "Property" || property.computed) return null;
-  const key = isNode(property.key) ? property.key : null;
-  if (key === null) return null;
-  if (key.type === "Identifier") return String(key.name);
-  return key.type === "Literal" && typeof key.value === "string"
-    ? key.value
-    : null;
-}
-
-/** The non-computed string keys an object literal names, in source order. */
-function nonComputedKeys(object: AstNode): readonly string[] {
-  const keys: string[] = [];
-  for (const property of propertiesOf(object)) {
-    const key = propertyKey(property);
-    if (key !== null) keys.push(key);
-  }
-  return keys;
-}
-
-/**
- * An object literal the event's own mandatory keys shape — `name`, `at`,
- * `fields` — is a construction of a hub event: its name the inventory must
- * read or refuse. A literal carrying a `kind` key is a telemetry record
- * (the export type's own discriminator; an event has no `kind`), built
- * downstream of the port from an event the inventory already read.
- */
-function isEventConstruction(object: AstNode): boolean {
-  const keys = new Set(nonComputedKeys(object));
-  if (keys.has("kind")) return false;
-  return keys.has("name") && keys.has("at") && keys.has("fields");
-}
-
-/** The expression inside any parentheses written around it. */
-function unwrap(expression: AstNode): AstNode {
-  let current = expression;
-  while (
-    current.type === "ParenthesizedExpression" &&
-    isNode(current.expression)
-  )
-    current = current.expression;
-  return current;
-}
-
-/** The name a resolution carries, or null when it does not settle on one. */
-type NameResolution =
-  | {
-      readonly kind: "literal" | "template";
-      readonly text: string;
-      readonly value: AstNode;
-    }
-  | { readonly kind: "unreadable" }
-  | { readonly kind: "none" };
-
-function sameName(one: NameResolution, other: NameResolution): boolean {
-  return (
-    one.kind !== "unreadable" &&
-    one.kind !== "none" &&
-    one.kind === other.kind &&
-    one.text === (other as { text?: string }).text
-  );
-}
-
-/**
- * Whether a spread's argument can set `name`, and the name it sets when
- * the inventory can read it: an object literal names itself, a conditional
- * names what both its branches agree on, and anything else an
- * identifier, a call, a member access — reads as unreadable.
- */
-function spreadName(argument: AstNode, source: string): NameResolution | null {
-  const expression = unwrap(argument);
-  if (expression.type === "ObjectExpression")
-    return literalSpreadName(expression, source);
-  if (expression.type === "ConditionalExpression")
-    return conditionalSpreadName(expression, source);
-  return { kind: "unreadable" };
-}
-
-/** The name a spread of an object literal sets, null when it sets none. */
-function literalSpreadName(
-  literal: AstNode,
-  source: string,
-): NameResolution | null {
-  const resolution = finalName(literal, source);
-  return resolution.kind === "none" ? null : resolution;
-}
-
-/**
- * The name a spread of a conditional sets: what both its branches agree
- * on, null when neither can set `name`, `unreadable` when they disagree
- * or either cannot be read.
- */
-function conditionalSpreadName(
-  expression: AstNode,
-  source: string,
-): NameResolution | null {
-  const whenTrue = isNode(expression.consequent)
-    ? spreadName(expression.consequent, source)
-    : null;
-  const whenFalse = isNode(expression.alternate)
-    ? spreadName(expression.alternate, source)
-    : null;
-  if (whenTrue === null && whenFalse === null) return null;
-  if (whenTrue !== null && whenFalse !== null && sameName(whenTrue, whenFalse))
-    return whenTrue;
-  return { kind: "unreadable" };
-}
-
-/**
- * The final `name` an object literal carries. Properties resolve in
- * source order — the last `name` property wins — and a spread that may
- * define `name` overwrites whatever came before it: with what it names
- * when the inventory can read that, `unreadable` when it cannot.
- */
-function finalName(object: AstNode, source: string): NameResolution {
-  let current: NameResolution = { kind: "none" };
-  for (const property of propertiesOf(object)) {
-    const set =
-      spreadResolution(property, source) ?? nameResolution(property, source);
-    if (set !== null) current = set;
-  }
-  return current;
-}
-
-/** The name a spread property sets, null when it cannot set `name`. */
-function spreadResolution(
-  property: AstNode,
-  source: string,
-): NameResolution | null {
-  if (property.type !== "SpreadElement") return null;
-  const argument = isNode(property.argument) ? property.argument : null;
-  return argument === null ? null : spreadName(argument, source);
-}
-
-/** The name a `name:` property sets, null when the property names no
- * `name` or its value is not a node. */
-function nameResolution(
-  property: AstNode,
-  source: string,
-): NameResolution | null {
-  const key =
-    property.type === "Property" && !property.computed && isNode(property.key)
-      ? property.key
-      : null;
-  if (key === null || !keyIsName(key) || !isNode(property.value)) return null;
-  const read = staticName(unwrap(property.value), source);
-  return read === null
-    ? { kind: "unreadable" }
-    : { kind: read.kind, text: read.text, value: property.value };
-}
-
-/** A variable declarator the inventory can name: what it binds, if a
- * literal, and its type annotation's source text. */
-interface Declarator {
-  readonly name: string;
-  readonly init: AstNode | null;
-  readonly annotation: string | null;
-}
-
-/** The source text of a binding's type annotation, null when it has none. */
-function annotationOf(binding: AstNode, source: string): string | null {
-  const annotation = binding.typeAnnotation as AstNode | null | undefined;
-  if (!isNode(annotation)) return null;
-  return source.slice(annotation.start, annotation.end);
-}
-
-/** Every declarator a parsed program binds, whatever its scope. */
-function declaratorsOf(root: unknown, source: string): readonly Declarator[] {
-  const found: Declarator[] = [];
-  for (const { node } of treeNodes(root)) {
-    if (node.type !== "VariableDeclarator" || !isNode(node.id)) continue;
-    if (node.id.type !== "Identifier") continue;
-    found.push({
-      name: String(node.id.name),
-      init: isNode(node.init) ? node.init : null,
-      annotation: annotationOf(node.id, source),
-    });
-  }
-  return found;
-}
-
-/** The enclosing functions of a node, nearest first. */
-function enclosingFunctions(ancestors: readonly AstNode[]): readonly AstNode[] {
-  const found: AstNode[] = [];
-  for (let at = ancestors.length - 1; at >= 0; at--) {
-    const node = ancestors[at];
-    if (node === undefined) continue;
-    if (
-      node.type === "FunctionDeclaration" ||
-      node.type === "FunctionExpression" ||
-      node.type === "ArrowFunctionExpression"
-    )
-      found.push(node);
-  }
-  return found;
-}
-
-/** A function's parameters, as identifier nodes. */
-function parameters(fn: AstNode): readonly AstNode[] {
-  return ((fn.params as AstNode[] | undefined) ?? []).filter(
-    (parameter) => isNode(parameter) && parameter.type === "Identifier",
-  );
-}
-
-/**
- * The nearest enclosing function's parameter of this name — the binding a
- * template's expression resolves to — with its type annotation's source
- * text, or null when no enclosing function takes that parameter.
- */
-function nearestParameter(
-  name: string,
-  ancestors: readonly AstNode[],
-  source: string,
-): { readonly annotation: string | null } | null {
-  for (const fn of enclosingFunctions(ancestors))
-    for (const parameter of parameters(fn))
-      if (String(parameter.name) === name)
-        return { annotation: annotationOf(parameter, source) };
-  return null;
 }
 
 /**
@@ -437,7 +160,7 @@ function declaredAnnotationNames(
 ): boolean {
   if (node.type !== "VariableDeclarator" || !isNode(node.id)) return false;
   const annotation = annotationOf(node.id, source);
-  return annotation !== null && annotation.includes(declared);
+  return annotation?.includes(declared) ?? false;
 }
 
 /**
@@ -448,7 +171,7 @@ function declaredAnnotationNames(
 function insidePortForward(ancestors: readonly AstNode[]): boolean {
   const member = portEventMember(ancestors);
   if (member === null) return false;
-  const keys = new Set(nonComputedKeys(member));
+  const keys = new Set(staticKeys(member));
   return PORT_MEMBERS.every((one) => keys.has(one));
 }
 
@@ -470,23 +193,94 @@ function portEventMember(ancestors: readonly AstNode[]): AstNode | null {
 /**
  * Whether a template's expression is bound to a runtime family's closed
  * set: a parameter of an enclosing function annotated with the closed
- * set's own type, or — when no enclosing function takes that name — a
- * constant every binding of which in the file carries that annotation.
+ * set's own type, in a file that binds that type to the module declaring
+ * it. The annotation's text alone is no proof — a same-named type in
+ * another file is a different type — so the binding is checked too.
  */
 function boundToClosedSet(
   name: string,
-  setType: string,
+  family: {
+    readonly setType: string;
+    readonly setModule: string;
+  },
   ancestors: readonly AstNode[],
-  declarators: readonly Declarator[],
+  rel: string,
+  imports: readonly ImportBinding[],
   source: string,
 ): boolean {
-  const annotation = `: ${setType}`;
   const parameter = nearestParameter(name, ancestors, source);
-  if (parameter !== null) return parameter.annotation === annotation;
-  const bound = declarators.filter((one) => one.name === name);
-  return (
-    bound.length > 0 && bound.every((one) => one.annotation === annotation)
+  if (parameter === null) return false;
+  if (parameter.annotation !== `: ${family.setType}`) return false;
+  return bindsClosedSetModule(rel, family, imports);
+}
+
+/** One name a file imports, and the module specifier it comes from. */
+interface ImportBinding {
+  readonly name: string;
+  readonly from: string;
+}
+
+/** Every name a parsed program imports, type-only imports included. */
+function importsOf(root: unknown): readonly ImportBinding[] {
+  const found: ImportBinding[] = [];
+  for (const { node } of treeNodes(root)) {
+    const from = importSource(node);
+    if (from === null) continue;
+    for (const specifier of (node.specifiers as AstNode[] | undefined) ?? []) {
+      const name = importedName(specifier);
+      if (name !== null) found.push({ name, from });
+    }
+  }
+  return found;
+}
+
+/** The module an import declaration reads, null when the node is not an
+ * import with a string specifier. */
+function importSource(node: AstNode): string | null {
+  if (node.type !== "ImportDeclaration" || !isNode(node.source)) return null;
+  return typeof node.source.value === "string" ? node.source.value : null;
+}
+
+/** The local name an import specifier binds, null when it binds none this
+ * inventory can name. */
+function importedName(specifier: unknown): string | null {
+  if (!isNode(specifier)) return null;
+  const local = isNode(specifier.local) ? specifier.local : null;
+  return local !== null && local.type === "Identifier"
+    ? String(local.name)
+    : null;
+}
+
+/**
+ * Whether the file is the module declaring the closed set, or imports the
+ * set's type from it: only that binding makes the annotation name this
+ * repository's closed set.
+ */
+function bindsClosedSetModule(
+  rel: string,
+  family: { readonly setType: string; readonly setModule: string },
+  imports: readonly ImportBinding[],
+): boolean {
+  if (rel === family.setModule) return true;
+  return imports.some(
+    (one) =>
+      one.name === family.setType &&
+      resolveModule(rel, one.from) === family.setModule,
   );
+}
+
+/** The repository-relative path a relative module specifier names, null
+ * when the specifier is not relative. */
+function resolveModule(fromRel: string, specifier: string): string | null {
+  if (!specifier.startsWith(".")) return null;
+  const dir = fromRel.slice(0, fromRel.lastIndexOf("/"));
+  const parts: string[] = [];
+  for (const part of `${dir}/${specifier}`.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") parts.pop();
+    else parts.push(part);
+  }
+  return parts.join("/");
 }
 
 /**
@@ -531,20 +325,21 @@ function inventoryFile(
     );
     return;
   }
-  const declarators = declaratorsOf(parsed.program, source);
+  const imports = importsOf(parsed.program);
   for (const { node, ancestors } of treeNodes(parsed.program)) {
     if (node.type === "ObjectExpression")
-      inventoryLiteral(
+      inventoryLiteral(node, ancestors, source, rel, imports, names, refusals);
+    else if (node.type === "CallExpression")
+      checkEmission(
         node,
         ancestors,
         source,
         rel,
-        declarators,
+        parsed.program,
+        imports,
         names,
         refusals,
       );
-    else if (node.type === "CallExpression")
-      checkEmission(node, ancestors, source, rel, declarators, names, refusals);
   }
 }
 
@@ -556,7 +351,7 @@ function inventoryLiteral(
   ancestors: readonly AstNode[],
   source: string,
   rel: string,
-  declarators: readonly Declarator[],
+  imports: readonly ImportBinding[],
   names: Map<string, string>,
   refusals: string[],
 ): void {
@@ -582,9 +377,9 @@ function inventoryLiteral(
     resolution,
     ancestors,
     source,
-    declarators,
-    names,
     rel,
+    imports,
+    names,
     (message) => {
       refusals.push(`${rel}:${at} ${message}`);
     },
@@ -606,9 +401,9 @@ function inventoryTemplate(
   },
   ancestors: readonly AstNode[],
   source: string,
-  declarators: readonly Declarator[],
-  names: Map<string, string>,
   rel: string,
+  imports: readonly ImportBinding[],
+  names: Map<string, string>,
   refuse: (message: string) => void,
 ): void {
   const family = RUNTIME_FAMILIES.find(
@@ -626,9 +421,10 @@ function inventoryTemplate(
       expression.type === "Identifier" &&
       boundToClosedSet(
         String(expression.name),
-        family.setType,
+        family,
         ancestors,
-        declarators,
+        rel,
+        imports,
         source,
       ),
   );
@@ -646,15 +442,16 @@ function inventoryTemplate(
 /**
  * The emission boundary: a call of the observability port's `event`. The
  * event argument must be an object literal whose final name the inventory
- * reads, or trace to one through a constant, or forward through a
- * recognized channel — anything else is refused.
+ * reads, or forward through a channel the inventory proves — anything
+ * else is refused.
  */
 function checkEmission(
   node: AstNode,
   ancestors: readonly AstNode[],
   source: string,
   rel: string,
-  declarators: readonly Declarator[],
+  program: unknown,
+  imports: readonly ImportBinding[],
   names: Map<string, string>,
   refusals: string[],
 ): void {
@@ -665,8 +462,9 @@ function checkEmission(
     rel,
     at: lineAt(source, node.start),
     source,
+    program,
+    imports,
     ancestors,
-    declarators,
     names,
     refusals,
   };
@@ -686,8 +484,9 @@ interface EmissionSite {
   readonly rel: string;
   readonly at: number;
   readonly source: string;
+  readonly program: unknown;
+  readonly imports: readonly ImportBinding[];
   readonly ancestors: readonly AstNode[];
-  readonly declarators: readonly Declarator[];
   readonly names: Map<string, string>;
   readonly refusals: string[];
 }
@@ -695,8 +494,17 @@ interface EmissionSite {
 /** Why an emission the inventory cannot trace is refused. */
 const UNTRACEABLE =
   "an event emission this check cannot trace to a literal construction; " +
-  "emit an object literal, or forward through a typed HubEvent parameter " +
-  "or the port itself";
+  "emit an object literal, or forward through a HubEvent-typed parameter " +
+  "whose callers in this file all emit one, or the port itself";
+
+/** Why an emission forwarding a typed parameter is refused: the annotation
+ * proves the type, not the value, and this file's callers are not all
+ * inventoried. */
+const FORWARD_UNPROVEN =
+  "an event emission through a HubEvent-typed parameter whose callers this " +
+  "check cannot inventory; emit an object literal at the call site, or keep " +
+  "the forwarding function local with every caller passing an inventoried " +
+  "event";
 
 /** Whether a call expression reads as the observability port's `event`. */
 function callsEvent(node: AstNode): boolean {
@@ -730,74 +538,204 @@ function literalArgument(emitted: AstNode, site: EmissionSite): void {
 }
 
 /**
- * An identifier an emission passes: every constant this file binds it to
- * must be a literal the inventory reads, and failing that a parameter of
- * an enclosing function — a forwarded event, when a typed one or the
- * port itself receives it.
+ * An identifier an emission passes: a parameter of an enclosing function
+ * forwards an event, and only two channels prove what it forwards — the
+ * port's own `event` member, which emits the value it was handed at a call
+ * site this check reads, and a `HubEvent`-typed parameter whose every call
+ * site in the file passes an inventoried event. A constant binding is
+ * refused: its initializer says nothing about later writes or escapes.
  */
 function identifierArgument(emitted: AstNode, site: EmissionSite): void {
-  const traced = site.declarators.filter(
-    (one) => one.name === String(emitted.name),
-  );
-  if (traced.length > 0) {
-    tracedLiterals(traced, site);
-    return;
-  }
   const parameter = nearestParameter(
     String(emitted.name),
     site.ancestors,
     site.source,
   );
-  // A typed event parameter, or the port's own `event` member, forwards
-  // an event constructed elsewhere: the inventory walk read that
-  // construction's name.
-  if (
-    parameter?.annotation === `: ${EVENT_PARAMETER_TYPE}` ||
-    (parameter !== null && insidePortForward(site.ancestors))
-  )
+  if (parameter === null) {
+    refuseEmission(site, UNTRACEABLE);
     return;
-  refuseEmission(site, UNTRACEABLE);
+  }
+  if (insidePortForward(site.ancestors)) return;
+  if (parameter.annotation !== `: ${EVENT_PARAMETER_TYPE}`) {
+    refuseEmission(site, UNTRACEABLE);
+    return;
+  }
+  if (!forwardedCallsInventoried(parameter, site, 0))
+    refuseEmission(site, FORWARD_UNPROVEN);
 }
 
-/** The literals an emission's constant binds: each must name itself. */
-function tracedLiterals(
-  traced: readonly Declarator[],
+/** A parameter, and the function that declares it. */
+interface ForwardParameter {
+  readonly fn: AstNode;
+  readonly index: number;
+}
+
+/** How deep a chain of forwarding functions the inventory follows. */
+const MAX_FORWARD_DEPTH = 8;
+
+/**
+ * Whether every call site of a forwarding function in this file passes an
+ * event value the inventory accepts at the parameter's position. A function
+ * exported, aliased, passed as a value or called through a member has
+ * callers this file cannot enumerate, so its forwarding proves nothing.
+ */
+function forwardedCallsInventoried(
+  parameter: ForwardParameter,
   site: EmissionSite,
-): void {
-  for (const one of traced) {
-    if (one.init === null || one.init.type !== "ObjectExpression") {
-      refuseEmission(site, UNTRACEABLE);
-      return;
-    }
-    // A construction's name is the inventory walk's to read or refuse.
-    if (isEventConstruction(one.init)) continue;
-    if (
-      !readEmissionLiteral(one.init, {
-        ...site,
-        at: lineAt(site.source, one.init.start),
-      })
-    )
-      return;
+  depth: number,
+): boolean {
+  if (depth > MAX_FORWARD_DEPTH) return false;
+  const binding = functionBinding(parameter.fn, site);
+  if (binding === null) return false;
+  const calls = localCallSites(binding, site);
+  if (calls === null || calls.length === 0) return false;
+  return calls.every((call) => {
+    const argument = (call.node.arguments as AstNode[])[parameter.index];
+    if (!isNode(argument)) return false;
+    return inventoriedValue(unwrap(argument), call.ancestors, site, depth);
+  });
+}
+
+/** An event value the inventory accepts: an object literal, the telemetry
+ * message channel's payload, or another forwarding parameter that passes
+ * the same proof. */
+function inventoriedValue(
+  value: AstNode,
+  ancestors: readonly AstNode[],
+  site: EmissionSite,
+  depth: number,
+): boolean {
+  if (value.type === "ObjectExpression")
+    return finalName(value, site.source).kind !== "unreadable";
+  if (value.type === "Identifier") {
+    const parameter = nearestParameter(
+      String(value.name),
+      ancestors,
+      site.source,
+    );
+    if (parameter === null) return false;
+    if (parameter.annotation !== `: ${EVENT_PARAMETER_TYPE}`) return false;
+    return forwardedCallsInventoried(parameter, site, depth + 1);
   }
+  return isMessagePayload(value, ancestors, site);
+}
+
+/** The name a function is bound to in its file, and whether that binding is
+ * exported; null for a function bound to nothing this file can name. */
+interface FunctionBinding {
+  readonly name: string;
+  readonly exported: boolean;
+}
+
+function functionBinding(
+  fn: AstNode,
+  site: EmissionSite,
+): FunctionBinding | null {
+  for (const { node, ancestors } of treeNodes(site.program)) {
+    const name = declaredFunctionName(node, fn);
+    if (name === null) continue;
+    return { name, exported: bindingIsExported(ancestors) };
+  }
+  return null;
+}
+
+/** The name a declarator or declaration binds this function to, null when
+ * the node binds it to nothing. */
+function declaredFunctionName(node: AstNode, fn: AstNode): string | null {
+  if (node.type === "FunctionDeclaration")
+    return node === fn && isNode(node.id) ? String(node.id.name) : null;
+  if (node.type !== "VariableDeclarator" || node.init !== fn) return null;
+  return isNode(node.id) && node.id.type === "Identifier"
+    ? String(node.id.name)
+    : null;
+}
+
+/** Whether a binding's own declaration is exported. An outer exported
+ * function does not export the functions it declares. */
+function bindingIsExported(ancestors: readonly AstNode[]): boolean {
+  return ancestors
+    .slice(-2)
+    .some(
+      (one) =>
+        one.type === "ExportNamedDeclaration" ||
+        one.type === "ExportDefaultDeclaration",
+    );
+}
+
+/** A call of a file-local binding, with the ancestors it sits in. */
+interface CallSite {
+  readonly node: AstNode;
+  readonly ancestors: readonly AstNode[];
 }
 
 /**
- * A member an emission passes: the telemetry message channel forwards
- * its payload; any other member is refused.
+ * Every direct call of a file-local binding, null when the binding is
+ * exported or referenced in any other way — as a value, an alias, a
+ * member's receiver — so its callers cannot be enumerated from this file.
  */
-function memberArgument(emitted: AstNode, site: EmissionSite): void {
+function localCallSites(
+  binding: FunctionBinding,
+  site: EmissionSite,
+): readonly CallSite[] | null {
+  if (binding.exported) return null;
+  const calls: CallSite[] = [];
+  for (const { node, ancestors } of treeNodes(site.program)) {
+    if (node.type !== "Identifier" || String(node.name) !== binding.name)
+      continue;
+    const kind = referenceKind(node, ancestors);
+    if (kind === "declaration") continue;
+    if (kind === "other") return null;
+    const parent = ancestors[ancestors.length - 1];
+    if (parent === undefined) return null;
+    calls.push({ node: parent, ancestors });
+  }
+  return calls;
+}
+
+/** Whether an identifier names a binding's declaration, is a call's direct
+ * callee, or is used some other way. */
+function referenceKind(
+  node: AstNode,
+  ancestors: readonly AstNode[],
+): "declaration" | "callee" | "other" {
+  const parent = ancestors[ancestors.length - 1];
+  if (parent === undefined) return "other";
+  if (parent.type === "CallExpression")
+    return parent.callee === node ? "callee" : "other";
+  if (parent.type === "VariableDeclarator")
+    return parent.id === node ? "declaration" : "other";
   if (
-    emitted.type === "MemberExpression" &&
-    !emitted.computed &&
-    isNode(emitted.object) &&
-    emitted.object.type === "Identifier" &&
-    isNode(emitted.property) &&
-    emitted.property.type === "Identifier" &&
-    emitted.property.name === MESSAGE_MEMBER &&
-    messageChannel(String(emitted.object.name), site)
+    parent.type === "FunctionDeclaration" ||
+    parent.type === "FunctionExpression"
   )
-    return;
+    return parent.id === node ? "declaration" : "other";
+  return "other";
+}
+
+/** A member an emission passes: the telemetry message channel forwards
+ * its payload; any other member is refused. */
+function memberArgument(emitted: AstNode, site: EmissionSite): void {
+  if (isMessagePayload(emitted, site.ancestors, site)) return;
   refuseEmission(site, UNTRACEABLE);
+}
+
+/** Whether a member expression reads the telemetry message channel's
+ * payload at this site. */
+function isMessagePayload(
+  value: AstNode,
+  ancestors: readonly AstNode[],
+  site: EmissionSite,
+): boolean {
+  if (value.type !== "MemberExpression" || value.computed) return false;
+  if (!isNode(value.object) || value.object.type !== "Identifier") return false;
+  const property = isNode(value.property) ? value.property : null;
+  if (
+    property === null ||
+    property.type !== "Identifier" ||
+    property.name !== MESSAGE_MEMBER
+  )
+    return false;
+  return messageChannel(String(value.object.name), ancestors, site.source);
 }
 
 /**
@@ -805,10 +743,14 @@ function memberArgument(emitted: AstNode, site: EmissionSite): void {
  * parameter of an enclosing function typed as the message, named at the
  * parameter or by the handler's own declared type.
  */
-function messageChannel(name: string, site: EmissionSite): boolean {
-  const parameter = nearestParameter(name, site.ancestors, site.source);
+function messageChannel(
+  name: string,
+  ancestors: readonly AstNode[],
+  source: string,
+): boolean {
+  const parameter = nearestParameter(name, ancestors, source);
   if (parameter?.annotation === `: ${MESSAGE_TYPE}`) return true;
-  return declaredMessageParameter(name, site.ancestors, site.source);
+  return declaredMessageParameter(name, ancestors, source);
 }
 
 /**
@@ -836,9 +778,9 @@ function readEmissionLiteral(object: AstNode, site: EmissionSite): boolean {
     resolution,
     site.ancestors,
     site.source,
-    site.declarators,
-    site.names,
     site.rel,
+    site.imports,
+    site.names,
     (message) => refuseEmission(site, message),
   );
   return true;

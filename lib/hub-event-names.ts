@@ -1,0 +1,328 @@
+// Scope: the syntax-level half of the hub telemetry inventory
+// (scripts/check-hub-telemetry.ts) — resolving an event literal's final
+// name, and the AST shapes that resolution needs. Kept out of the gate
+// script so each file stays reviewable; nothing here knows what an
+// emission is.
+import { type AstNode, isNode } from "../scripts/check-throws.ts";
+
+/** Every node in a parsed tree, depth-first, with its ancestors (root
+ * first, the node itself excluded). */
+export function* treeNodes(
+  node: unknown,
+  ancestors: readonly AstNode[] = [],
+): Generator<{ node: AstNode; ancestors: readonly AstNode[] }> {
+  if (Array.isArray(node)) {
+    for (const child of node) yield* treeNodes(child, ancestors);
+    return;
+  }
+  if (!isNode(node)) return;
+  yield { node, ancestors };
+  const below = [...ancestors, node];
+  for (const [key, value] of Object.entries(node))
+    if (key !== "parent" && key !== "type") yield* treeNodes(value, below);
+}
+
+/** The statically written text a key expression names, or null when the
+ * key is not statically written. */
+function staticKeyText(key: AstNode): string | null {
+  if (key.type === "Identifier") return String(key.name);
+  return computedKeyText(key);
+}
+
+/** A property's key: its text when statically written, `unknown` when a
+ * computed key may be any string — `name` included — and null when the
+ * node is not a property (a spread). */
+type KeyResolution =
+  | { readonly kind: "static"; readonly text: string }
+  | { readonly kind: "unknown" };
+
+function propertyKeyOf(property: AstNode): KeyResolution | null {
+  if (property.type !== "Property") return null;
+  const key = isNode(property.key) ? property.key : null;
+  const text =
+    key === null
+      ? null
+      : property.computed
+        ? computedKeyText(key)
+        : staticKeyText(key);
+  return text === null ? { kind: "unknown" } : { kind: "static", text };
+}
+
+/** The statically written text a computed key names, null when the key's
+ * value cannot be read. */
+function computedKeyText(key: AstNode): string | null {
+  if (key.type === "Literal")
+    return typeof key.value === "string" ? key.value : null;
+  if (key.type === "TemplateLiteral" && templateExpressions(key).length === 0)
+    return cookedOf((key.quasis as AstNode[])[0]);
+  return null;
+}
+
+/** The string key a statically written property names, null when it names
+ * none. */
+export function propertyKey(property: AstNode): string | null {
+  const key = propertyKeyOf(property);
+  return key !== null && key.kind === "static" ? key.text : null;
+}
+
+/**
+ * The static text a `name:` value carries: a string literal of either
+ * quote style, or a template literal. An expression of any other shape —
+ * an identifier, a member access, a call — reads as null: no static
+ * inventory can see what it names.
+ */
+function staticName(
+  value: AstNode,
+  source: string,
+): { kind: "literal" | "template"; text: string } | null {
+  if (value.type === "Literal" && typeof value.value === "string")
+    return { kind: "literal", text: value.value };
+  if (value.type !== "TemplateLiteral") return null;
+  const expressions = value.expressions as AstNode[];
+  if (expressions.length === 0)
+    return {
+      kind: "literal",
+      text: cookedOf((value.quasis as AstNode[])[0]),
+    };
+  return { kind: "template", text: templateText(value, source) };
+}
+
+/** A template element's cooked text. */
+function cookedOf(quasi: AstNode | undefined): string {
+  return String((quasi?.value as { cooked?: string })?.cooked ?? "");
+}
+
+/** A template literal's source text, its expressions held in `${…}`. */
+function templateText(value: AstNode, source: string): string {
+  const quasis = value.quasis as AstNode[];
+  const expressions = value.expressions as AstNode[];
+  let text = "";
+  for (let at = 0; at < expressions.length; at++) {
+    const expression = expressions[at];
+    if (expression === undefined) break;
+    text += cookedOf(quasis[at]);
+    text += `\${${source.slice(expression.start, expression.end)}}`;
+  }
+  return text + cookedOf(quasis[expressions.length]);
+}
+
+/** The interpolated expressions of a template value. */
+export function templateExpressions(value: AstNode): readonly AstNode[] {
+  return ((value.expressions as AstNode[] | undefined) ?? []).filter(isNode);
+}
+
+/** The properties an object literal names, whatever their kind. */
+function propertiesOf(object: AstNode): readonly AstNode[] {
+  return ((object.properties as AstNode[] | undefined) ?? []).filter(isNode);
+}
+
+/** The statically written string keys an object literal names, in source
+ * order. */
+export function staticKeys(object: AstNode): readonly string[] {
+  const keys: string[] = [];
+  for (const property of propertiesOf(object)) {
+    const key = propertyKeyOf(property);
+    if (key !== null && key.kind === "static") keys.push(key.text);
+  }
+  return keys;
+}
+
+/**
+ * An object literal the event's own mandatory keys shape — `name`, `at`,
+ * `fields` — is a construction of a hub event: its name the inventory must
+ * read or refuse. A computed key the parser cannot read may name `name`,
+ * so a literal carrying `at` and `fields` and such a key is a construction
+ * too. A literal carrying a `kind` key is a telemetry record (the export
+ * type's own discriminator; an event has no `kind`), built downstream of
+ * the port from an event the inventory already read.
+ */
+export function isEventConstruction(object: AstNode): boolean {
+  const keys = new Set(staticKeys(object));
+  if (keys.has("kind")) return false;
+  const mayName =
+    keys.has("name") ||
+    propertiesOf(object).some((property) => {
+      const key = propertyKeyOf(property);
+      return key !== null && key.kind === "unknown";
+    });
+  return mayName && keys.has("at") && keys.has("fields");
+}
+
+/** The expression inside any parentheses written around it. */
+export function unwrap(expression: AstNode): AstNode {
+  let current = expression;
+  while (
+    current.type === "ParenthesizedExpression" &&
+    isNode(current.expression)
+  )
+    current = current.expression;
+  return current;
+}
+
+/** The name a resolution carries, or null when it does not settle on one. */
+export type NameResolution =
+  | {
+      readonly kind: "literal" | "template";
+      readonly text: string;
+      readonly value: AstNode;
+    }
+  | { readonly kind: "unreadable" }
+  | { readonly kind: "none" };
+
+function sameName(one: NameResolution, other: NameResolution): boolean {
+  return (
+    one.kind !== "unreadable" &&
+    one.kind !== "none" &&
+    one.kind === other.kind &&
+    one.text === (other as { text?: string }).text
+  );
+}
+
+/**
+ * Whether a spread's argument can set `name`, and the name it sets when
+ * the inventory can read it: an object literal names itself, a conditional
+ * names what both its branches agree on, and anything else an
+ * identifier, a call, a member access — reads as unreadable.
+ */
+function spreadName(argument: AstNode, source: string): NameResolution | null {
+  const expression = unwrap(argument);
+  if (expression.type === "ObjectExpression")
+    return literalSpreadName(expression, source);
+  if (expression.type === "ConditionalExpression")
+    return conditionalSpreadName(expression, source);
+  return { kind: "unreadable" };
+}
+
+/** The name a spread of an object literal sets, null when it sets none. */
+function literalSpreadName(
+  literal: AstNode,
+  source: string,
+): NameResolution | null {
+  const resolution = finalName(literal, source);
+  return resolution.kind === "none" ? null : resolution;
+}
+
+/**
+ * The name a spread of a conditional sets: what both its branches agree
+ * on, null when neither can set `name`, `unreadable` when they disagree
+ * or either cannot be read.
+ */
+function conditionalSpreadName(
+  expression: AstNode,
+  source: string,
+): NameResolution | null {
+  const whenTrue = isNode(expression.consequent)
+    ? spreadName(expression.consequent, source)
+    : null;
+  const whenFalse = isNode(expression.alternate)
+    ? spreadName(expression.alternate, source)
+    : null;
+  if (whenTrue === null && whenFalse === null) return null;
+  if (whenTrue !== null && whenFalse !== null && sameName(whenTrue, whenFalse))
+    return whenTrue;
+  return { kind: "unreadable" };
+}
+
+/**
+ * The final `name` an object literal carries. Properties resolve in
+ * source order — the last `name` property wins — and a spread that may
+ * define `name` overwrites whatever came before it: with what it names
+ * when the inventory can read that, `unreadable` when it cannot.
+ */
+export function finalName(object: AstNode, source: string): NameResolution {
+  let current: NameResolution = { kind: "none" };
+  for (const property of propertiesOf(object)) {
+    const spread = spreadResolution(property, source);
+    if (spread !== null) {
+      current = spread;
+      continue;
+    }
+    const key = propertyKeyOf(property);
+    if (key === null) continue;
+    if (key.kind === "unknown") {
+      current = { kind: "unreadable" };
+      continue;
+    }
+    if (key.text !== "name") continue;
+    const set = nameResolution(property, source);
+    if (set !== null) current = set;
+  }
+  return current;
+}
+
+/** The name a spread property sets, null when it cannot set `name`. */
+function spreadResolution(
+  property: AstNode,
+  source: string,
+): NameResolution | null {
+  if (property.type !== "SpreadElement") return null;
+  const argument = isNode(property.argument) ? property.argument : null;
+  return argument === null ? null : spreadName(argument, source);
+}
+
+/** The name a `name:` property sets, null when the property's value is not
+ * a node. */
+function nameResolution(
+  property: AstNode,
+  source: string,
+): NameResolution | null {
+  if (property.type !== "Property" || !isNode(property.value)) return null;
+  const read = staticName(unwrap(property.value), source);
+  return read === null
+    ? { kind: "unreadable" }
+    : { kind: read.kind, text: read.text, value: property.value };
+}
+
+/** The source text of a binding's type annotation, null when it has none. */
+export function annotationOf(binding: AstNode, source: string): string | null {
+  const annotation = binding.typeAnnotation as AstNode | null | undefined;
+  if (!isNode(annotation)) return null;
+  return source.slice(annotation.start, annotation.end);
+}
+
+/** The enclosing functions of a node, nearest first. */
+function enclosingFunctions(ancestors: readonly AstNode[]): readonly AstNode[] {
+  const found: AstNode[] = [];
+  for (let at = ancestors.length - 1; at >= 0; at--) {
+    const node = ancestors[at];
+    if (node === undefined) continue;
+    if (
+      node.type === "FunctionDeclaration" ||
+      node.type === "FunctionExpression" ||
+      node.type === "ArrowFunctionExpression"
+    )
+      found.push(node);
+  }
+  return found;
+}
+
+/**
+ * The nearest enclosing function's parameter of this name — the binding a
+ * template's expression or an emission's value resolves to — with the
+ * function that declares it and the parameter's type annotation's source
+ * text, or null when no enclosing function takes that parameter.
+ */
+export function nearestParameter(
+  name: string,
+  ancestors: readonly AstNode[],
+  source: string,
+): {
+  readonly fn: AstNode;
+  readonly index: number;
+  readonly annotation: string | null;
+} | null {
+  for (const fn of enclosingFunctions(ancestors)) {
+    const declared = ((fn.params as AstNode[] | undefined) ?? []).map(
+      (parameter, index) => ({ parameter, index }),
+    );
+    for (const { parameter, index } of declared)
+      if (isNode(parameter) && parameter.type === "Identifier")
+        if (String(parameter.name) === name)
+          return {
+            fn,
+            index,
+            annotation: annotationOf(parameter, source),
+          };
+  }
+  return null;
+}
