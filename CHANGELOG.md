@@ -404,6 +404,62 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.378.0] - 2026-12-07
+
+Repositories can focus enforced pickup starts on their objectives.
+
+### Added
+
+- Configure a repository's unallocated starts and bug lane independently, with host-local overrides and reasons for held work.
+- Keep conflicting off-objective pull requests parked when the repository policy holds their work and only the base changes.
+
+## [0.377.7] - 2026-12-07
+
+### Fixed
+
+- An enrolled dispatcher tick no longer reads a whole repository's open pull
+  requests on the forge because the hub's copy holds one of them only in part
+  or out of date (its checks or threads past a page of the query, a read held
+  at its limits, a mergeability read for an earlier head). Such a pull request
+  is read on its own on the forge, with its comments, and the rest come from
+  the copy, up to the same five pull requests as those without a copy inside
+  their bound; past five together, the whole repository is read on the forge
+  as before. The receipt's `hubNotServed` names each one.
+- The hub's copy of a pull request is no longer refused for its checks because
+  a check or status kept for an earlier head lacks its link or suite: only the
+  current head's are read. A check or status the copy holds that does not read
+  at all is now reported as `malformed` rather than as a copy held in part.
+
+## [0.377.6] - 2026-12-07
+
+### Fixed
+
+- A drive takeover diagnoses and recovers ledgers only for its own pull
+  request. This avoids spending the helper deadline on unrelated diagnoses.
+  A failed doctor read reports the helper's exit code, deadline status and
+  first lines of standard error.
+
+## [0.377.5] - 2026-12-07
+
+### Fixed
+
+- Equal-weight dispatcher accounts take turns within each repository and stage. Launches elsewhere and pruning old launch records no longer starve accounts restricted to particular stages or providers. **Consumer action:** none.
+
+## [0.377.4] - 2026-12-07
+
+### Fixed
+
+- OpenCode provider rate limits and OpenCode Go allowance limits now stop
+  failed review and repair passes as quota walls. A drive waits through a
+  short reported reset and records a quota park when it cannot wait.
+- A refusal a pass recovered from before exiting successfully is no longer
+  treated as a wall, so a successful repair is not slept on or parked.
+- A spent-credit refusal survives a later rate limit in the same pass, so
+  the drive records the credit park instead of retrying an exhausted account.
+- A repair pass refused its credential at startup parks without spending its
+  repair budget, and a conflict-resolution pass with no attempt left parks
+  rather than sleeping through a window nothing can use.
+
 ## [0.377.3] - 2026-12-07
 
 ### Fixed
@@ -13522,7 +13578,12 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.377.3...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.378.0...HEAD
+[0.378.0]: https://github.com/jig-harness/jig/compare/v0.377.7...v0.378.0
+[0.377.7]: https://github.com/jig-harness/jig/compare/v0.377.6...v0.377.7
+[0.377.6]: https://github.com/jig-harness/jig/compare/v0.377.5...v0.377.6
+[0.377.5]: https://github.com/jig-harness/jig/compare/v0.377.4...v0.377.5
+[0.377.4]: https://github.com/jig-harness/jig/compare/v0.377.3...v0.377.4
 [0.377.3]: https://github.com/jig-harness/jig/compare/v0.377.2...v0.377.3
 [0.377.2]: https://github.com/jig-harness/jig/compare/v0.377.1...v0.377.2
 [0.377.1]: https://github.com/jig-harness/jig/compare/v0.377.0...v0.377.1

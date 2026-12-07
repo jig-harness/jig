@@ -382,13 +382,24 @@ async function repairPermissionStop(
   };
 }
 
-/** The refused sign-in a failed repair pass's own transcript records, read at `now`; `null` for any other failure. */
+/** The refused sign-in a failed repair pass met — the startup credential refusal it printed, else its own transcript's — read at `now`; `null` for any other failure. */
 function signInRefusal(
   since: Temporal.Instant,
   snapshot: QuotaSnapshot,
   prepared: PreparedSpawn | null,
+  streamWall: QuotaBlock | null,
 ): { block: QuotaBlock; now: Temporal.Instant } | null {
   const now = Temporal.Now.instant();
+  // A harness with no transcript wall reader (`opencode`) reports its refusal
+  // on the pass's own output instead; the observer marks the one that came
+  // before every model turn (`atStartup`), which is the same rule the
+  // transcript readers apply below.
+  if (
+    streamWall !== null &&
+    refusedSignIn(streamWall) &&
+    streamWall.atStartup === true
+  )
+    return { block: streamWall, now };
   const block = detectQuotaBlock(
     {
       cwd: process.cwd(),
@@ -413,7 +424,7 @@ function signInRefusal(
  * lost its lock, or failed for any other reason.
  */
 async function stopIfSignInRefused(
-  res: { code: number; timedOut: boolean },
+  res: { code: number; timedOut: boolean; providerWall?: QuotaBlock | null },
   task: RepairTask,
   spawned: {
     since: Temporal.Instant;
@@ -428,6 +439,7 @@ async function stopIfSignInRefused(
     spawned.since,
     spawned.snapshot,
     spawned.prepared,
+    res.providerWall ?? null,
   );
   if (refusal === null) return null;
   const { block, now } = refusal;
