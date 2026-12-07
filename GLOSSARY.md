@@ -2667,6 +2667,14 @@ make, use the entry's term instead.
   day for credit that is spent
   ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#provider-accounts),
   [design/provider-accounts.md](design/provider-accounts.md)).
+- **Compatible provider profile** — a machine-file declaration that adds a
+  named provider route for an Anthropic Messages or OpenAI Responses
+  endpoint. It binds that protocol to its harness credential variable and a
+  list of allowed hosts; each account names an explicit base URL on one of
+  them. This is a protocol and host pin, not a *harness profile* or a
+  *transport profile*. A compatible-profile account is configured, not
+  admitted until its harness request path can refuse cross-host redirects
+  ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#compatible-provider-profiles)).
 - **Credential reference** — the name of a secret in a store, such as
   `op://Vault/item/field`, written in configuration where the secret itself
   would otherwise go. A command the host configures turns the reference

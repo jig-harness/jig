@@ -32,6 +32,7 @@ import type {
 } from "./port.ts";
 
 const NAME = "codex";
+export const CODEX_NAME = NAME;
 
 type Env = Record<string, string | undefined>;
 
@@ -226,6 +227,20 @@ function route(request: {
   effort?: string | null;
 }): string[] {
   return routeWords(request, model, effort);
+}
+
+/** The dedicated provider for a machine-pinned Responses endpoint. */
+export function codexResponsesConfig(baseUrl: string): string {
+  return [
+    'model_provider = "jig-profile"',
+    "",
+    "[model_providers.jig-profile]",
+    'name = "Jig provider profile"',
+    `base_url = ${JSON.stringify(baseUrl)}`,
+    'env_key = "OPENAI_API_KEY"',
+    'wire_api = "responses"',
+    "",
+  ].join("\n");
 }
 
 const environment: HarnessEnvironment = {
