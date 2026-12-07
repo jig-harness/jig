@@ -4,10 +4,7 @@
  * ordinary park, conflicting with its base or not.
  */
 import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
-import {
-  DIVERGENCE_PARK,
-  ROUND_CEILING_PARK,
-} from "../../../skills/drive-pr/scripts/lib/driver/circuit-park.ts";
+import { isCircuitPark } from "./circuit-parks.ts";
 import { conflictPair, readFacts } from "./ledger-facts.ts";
 import { undecided } from "./ledger-undecided.ts";
 import type { Classified, PrFacts } from "./ledgers.ts";
@@ -38,17 +35,6 @@ export function parkClass(
   );
 }
 
-/** The circuit parks (`round-ceiling`, `divergence-stop`): each asks a person whether the pull request is driven any further. */
-const CIRCUIT_PARKS: ReadonlySet<string> = new Set([
-  ROUND_CEILING_PARK,
-  DIVERGENCE_PARK,
-]);
-
-/** Whether a park's key names a circuit park. */
-export function isCircuitPark(key: string): boolean {
-  return CIRCUIT_PARKS.has(key);
-}
-
 /** The unanswered circuit park a parked ledger waits on, or `null`. */
 function waitingCircuitPark(
   park: Exclude<ParkReading, { unreadable: string }>,
@@ -56,7 +42,7 @@ function waitingCircuitPark(
   const keys =
     park.parks?.map((p) => p.key) ??
     park.waiting.map((w) => w.slice(w.indexOf(" ") + 1));
-  return keys.find((key) => CIRCUIT_PARKS.has(key)) ?? null;
+  return keys.find(isCircuitPark) ?? null;
 }
 
 /**
