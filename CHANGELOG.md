@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.376.0] - 2026-12-07
+
+### Security
+
+- Limit a hub's GitHub App to the installation owners in `webhooks.github.owners`. The hub drops other owners' webhook deliveries and skips their repository reads and redelivery requests. `jig doctor hub` inventories the App's installations and flags owners outside the list.
+
 ## [0.375.0] - 2026-12-06
 
 ### Added
@@ -13460,7 +13466,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.375.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.376.0...HEAD
+[0.376.0]: https://github.com/jig-harness/jig/compare/v0.375.0...v0.376.0
 [0.375.0]: https://github.com/jig-harness/jig/compare/v0.374.1...v0.375.0
 [0.374.1]: https://github.com/jig-harness/jig/compare/v0.374.0...v0.374.1
 [0.374.0]: https://github.com/jig-harness/jig/compare/v0.373.0...v0.374.0
