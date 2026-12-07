@@ -7,6 +7,7 @@
  * | --- | --- | --- |
  * | `launches` | session the dispatcher started | the record's id; its wrapper `claim`, `exit` and `result` each fill an empty column; a headless claim's pending supervisor and child identities are each acknowledged once by their owner; a pass that recorded `waits` has `result` `failed`, the time it waits until in `result_until` and what it waits for (a rate limit, or a follow-up's arm still pending) in `result_wait`; a pass that recorded `failed --decision` has the decision in `result_decision`, and reads as `parked` (`launch-result.ts`); a pickup's `refusal` is written with its `result`; `report`, the run's closing report, is replaced by each later one that passes the check; a drive's driver appends each round's pass session id to `sessions` |
  * | `account_startup` | vendor account configuration | its current sign-in or repeated startup failure and consecutive quick deaths |
+ * | `account_rotation_cursors` | repository and launching stage | the equal-weight rotation's last admitted account and launch, saved before launch-history pruning removes that launch |
  * | `thread_samples` | drive and ledger round | the count recorded the first tick that sees the round |
  * | `waiting_episodes` | interactive session and wall | a later wall is a new episode, the same one is read again |
  * | `notices` | repository and notification cause | once per cause, until the cause goes; its first send, and its last, which a repeat is timed from |
@@ -724,6 +725,18 @@ export const MIGRATIONS: readonly Migration[] = [
     // Retention scans pickup reads by their last use time.
     additive: true,
     sql: "CREATE INDEX pickup_reads_used_at_ms ON pickup_reads (used_at_ms);",
+  },
+  {
+    // Equal-weight turns outlive the launch rows their cursors were read from (`account-cursor.ts`).
+    additive: true,
+    sql: `CREATE TABLE account_rotation_cursors (
+      repo TEXT NOT NULL,
+      stage TEXT NOT NULL,
+      account TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      record_id TEXT NOT NULL,
+      PRIMARY KEY (repo, stage)
+    );`,
   },
 ];
 
