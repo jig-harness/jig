@@ -206,9 +206,15 @@ workspace opens holds its account's slot as a **reservation**, a file
 under `reservations/` naming the tick, the account and the kind of
 launch, which every tick's admission counts against the account's slots
 and the host's load. A reservation that cannot be written keeps the open
-under the act lock. Once the call is over, the tick takes the act lock
-back (waiting as long as its deadline allows; a tick that cannot is
-stopped as a defect, admits nothing more, and acts on nothing more), removes its reservation
+under the act lock. A reservation also counts for the follow-ups' lane
+(`followup_concurrency`) and for the validation runs the load forecasts,
+and one that does not read stops the reading tick's launches, as an
+unreadable launch record does. Once the call is over, the tick takes the
+act lock back (waiting as long as its deadline allows). A tick that cannot
+is stopped as a defect: it admits and launches nothing more and starts no
+further repository step, though the step already in progress runs its
+remaining stages, which can still write labels and notices. The tick then
+removes its reservation
 before it writes the launch's record or gives the launch up, and reads the
 launch records and reservations other ticks wrote meanwhile: their slots
 and load count against what it admits next, and a reservation since gone
@@ -231,8 +237,9 @@ nor another checkout of it, nor one whose launch group is in progress and
 suspended for its turn), so a wake-up for one of them reads and acts on
 it. It takes them back before the act lock, in the order every tick takes
 its locks; a repository another tick holds then, or one another tick wrote
-a launch record or reservation for meanwhile, is left to that tick for the
-rest of this one, and its report says so (`left`). A tick for the same
+a launch record or reservation for or otherwise acted on meanwhile (each
+`--apply` tick marks the repositories it acts on, under `acted/`), is left
+to that tick for the rest of this one, and its report says so (`left`). A tick for the same
 repository as the call still finds it held, so two ticks never launch for
 one pull request or item.
 

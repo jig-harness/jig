@@ -70,6 +70,8 @@ export interface TickLending {
 export interface Lent {
   slug: string;
   retake(): string | null;
+  /** Whether another tick acted on the repository since it was lent. */
+  actedOn(): boolean;
 }
 
 /** How a tick gives up and takes back its act lock. */
@@ -145,18 +147,24 @@ function retakeLent(deps: ActYieldDeps, lent: readonly Lent[]): Lent[] {
   });
 }
 
-/** The repositories taken back that another tick launched for meanwhile, left to it. */
+/** The repositories taken back that another tick launched for or otherwise acted on meanwhile, left to it. */
 function leaveChanged(
   deps: ActYieldDeps,
   back: readonly Lent[],
   changed: ReadonlySet<string>,
 ): void {
-  for (const l of back)
-    if (changed.has(l.slug))
+  for (const l of back) {
+    const did = changed.has(l.slug)
+      ? "launched for"
+      : l.actedOn()
+        ? "acted on"
+        : null;
+    if (did !== null)
       deps.lending?.leave(
         l.slug,
-        "another tick launched for it while this tick's launch ran outside the act lock",
+        `another tick ${did} it while this tick's launch ran outside the act lock`,
       );
+  }
 }
 
 /** A slow call's answer or its failure, so the act lock is taken back before either is passed on. */
@@ -261,7 +269,7 @@ function shiftReserved(
   const slots = state.table.find((s) => s.account.name === reservation.account);
   if (slots !== undefined) slots.held = Math.max(0, slots.held + sign);
   if (state.load !== undefined)
-    shiftOutstanding(state.load, reservation.kind, sign);
+    shiftOutstanding(state.load, reservation.kind, reservation.repo, sign);
 }
 
 /** Count a holding record another tick wrote on the slot of its account. */
@@ -276,15 +284,29 @@ function countRecord(state: ApplyState, record: LaunchRecord): void {
     )
   )
     slots.held += 1;
-  if (state.load !== undefined) shiftOutstanding(state.load, kindOf(record), 1);
+  if (state.load !== undefined)
+    shiftOutstanding(state.load, kindOf(record), record.repo, 1);
+}
+
+/** Give back the slots of the counted reservations that are gone. */
+function giveBackGone(
+  state: ApplyState,
+  foreign: Map<string, Reservation>,
+  live: ReadonlySet<string>,
+): void {
+  for (const [id, reservation] of foreign)
+    if (!live.has(id)) {
+      foreign.delete(id);
+      shiftReserved(state, reservation, -1);
+    }
 }
 
 /**
  * The launch records and reservations other ticks wrote while this one
  * waited outside the act lock, folded into its apply state: a new holding
  * record and a new reservation take their slot and their load, a
- * reservation since gone gives its back. A record that does not read
- * stops this tick's launches, since no slot can be told free. Returns the
+ * reservation since gone gives its back. A record or reservation that does
+ * not read stops this tick's launches, since no slot can be told free. Returns the
  * repositories (slugs) another tick launched or reserved for.
  */
 export async function refreshApply(
@@ -305,13 +327,11 @@ export async function refreshApply(
   }
   state.foreign ??= new Map();
   const foreign = state.foreign;
-  const live = liveReservations(root).filter((r) => r.run !== run);
-  const ids = new Set(live.map((r) => r.id));
-  for (const [id, reservation] of foreign)
-    if (!ids.has(id)) {
-      foreign.delete(id);
-      shiftReserved(state, reservation, -1);
-    }
+  const reserved = liveReservations(root);
+  const live = reserved.live.filter((r) => r.run !== run);
+  if (reserved.unread.length > 0)
+    state.halted ??= `the slot reservations do not read (${reserved.unread[0]}), so no slot can be told free`;
+  else giveBackGone(state, foreign, new Set(live.map((r) => r.id)));
   for (const reservation of live) {
     if (foreign.has(reservation.id)) continue;
     foreign.set(reservation.id, reservation);

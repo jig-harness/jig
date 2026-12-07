@@ -15,6 +15,7 @@ import {
   takeTickLock,
   type TickReceipt,
 } from "../receipts.ts";
+import { actedSince, markActed } from "./act-marks.ts";
 import {
   type ActYield,
   actYield,
@@ -117,6 +118,7 @@ export function actLocks(input: {
         for (const key of keys) giveUp(key);
         return {
           slug,
+          actedOn: () => actedSince(root, slug, input.runId),
           retake: () => {
             for (const key of keys) {
               const lock = key.startsWith(REPOSITORY_LOCK_PREFIX)
@@ -183,6 +185,9 @@ export function actLocks(input: {
     attach: async (ctx) => {
       if (ctx.apply === null) return;
       ctx.apply.actYield = yielder;
+      // Under the act lock, so a tick that lent one of these sees this one acted on it.
+      for (const slug of new Set(slugOf.values()))
+        markActed(root, slug, input.runId);
       // Slots another tick reserved for a workspace still opening count from the start.
       await refreshApply(ctx.apply, input.runId, root);
     },

@@ -368,6 +368,14 @@ export const DISPATCHER: RecordKind[] = [
   ),
   plain(
     "machine",
+    "dispatch-act-mark",
+    "dispatch/lib/act-marks.ts",
+    `${DISPATCH_DIR}acted/<16 hex>`,
+    0,
+    "The run id of the tick that last acted on a repository. A tick that lent the repository's observe locks leaves it once another tick's id is there.",
+  ),
+  plain(
+    "machine",
     "dispatch-wake",
     "shared/wake.ts",
     `${DISPATCH_DIR}wake/<digest>/pending/<request>, waiter, started, last-run.log`,

@@ -26,6 +26,8 @@ import {
   unreserveSlot,
 } from "../lib/act-reservations.ts";
 import type { ApplyState } from "../lib/actions/launch.ts";
+import { laneCapWait } from "../lib/actions/followup-lane.ts";
+import { markActed } from "../lib/act-marks.ts";
 import type { PendingRepository } from "../lib/apply-order.ts";
 import { type LaunchRecord, writeRecord } from "../lib/launches.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
@@ -160,17 +162,17 @@ describe("a launch's slow runtime call", () => {
       repo: "o/a",
       target: "PR #9",
     };
-    let during: ReturnType<typeof liveReservations> = [];
+    let during: ReturnType<typeof liveReservations>["live"] = [];
     await expect(
       yielder.outside(state, { slug: "o/a", admitting }, async () => {
-        during = liveReservations(root);
+        during = liveReservations(root).live;
         throw new Error("the workspace could not be opened");
       }),
     ).rejects.toThrow("the workspace could not be opened");
     expect(during.map((r) => [r.run, r.account, r.target])).toEqual([
       ["this-tick", "a", "PR #9"],
     ]);
-    expect(liveReservations(root)).toEqual([]);
+    expect(liveReservations(root)).toEqual({ live: [], unread: [] });
     expect(existsSync(tickLock(root))).toBe(true);
     yielder.release();
   });
@@ -226,7 +228,7 @@ describe("a lock that cannot be read or written again", () => {
     ).rejects.toBeInstanceOf(Defect);
     expect(yielder.lost()).toContain("EMFILE");
     expect(state.halted).toContain("EMFILE");
-    expect(liveReservations(root)).toEqual([]);
+    expect(liveReservations(root)).toEqual({ live: [], unread: [] });
   });
 });
 
@@ -272,6 +274,74 @@ describe("another tick's launches, read again under the act lock", () => {
   });
 });
 
+const reservedBy = (kind: "pickup" | "followup") => ({
+  id: "r-1",
+  run: "other-tick",
+  account: "a",
+  kind,
+  repo: "o/b",
+  target: "#12",
+});
+
+describe("another tick's reservation", () => {
+  it("that does not read stops this tick's launches, and gives no counted slot back", async () => {
+    const root = tempRoot();
+    const state = applyOn(root);
+    reserveSlot(root, reservedBy("pickup"));
+    await refreshApply(state, "this-tick", root);
+    expect(state.halted).toBeUndefined();
+    writeFileSync(join(root, "reservations", "r-1.json"), "{");
+    await refreshApply(state, "this-tick", root);
+    expect(state.halted).toContain("the slot reservations do not read");
+    expect(state.table[0]?.held).toBe(1);
+  });
+
+  it("in a directory that does not read stops this tick's launches", async () => {
+    const root = tempRoot();
+    const state = applyOn(root);
+    writeFileSync(join(root, "reservations"), "not a directory");
+    await refreshApply(state, "this-tick", root);
+    expect(state.halted).toContain("the slot reservations do not read");
+  });
+
+  it("holds a place in the follow-ups' lane before its record is written", async () => {
+    const root = tempRoot();
+    const state = {
+      ...applyOn(root),
+      machine: { followupConcurrency: 1, unclaimedAfterMs: 60_000 },
+    } as unknown as ApplyState;
+    const sessions = { ok: true as const, source: "test", workspaces: [] };
+    expect(laneCapWait(state, sessions, "o/a")).toBeNull();
+    reserveSlot(root, reservedBy("followup"));
+    await refreshApply(state, "this-tick", root);
+    expect(laneCapWait(state, sessions, "o/a")).toContain("runs 1 follow-ups");
+  });
+
+  it("counts its pass's validation runs in the load's forecast until it is gone", async () => {
+    const root = tempRoot();
+    const validation = {
+      admittedRuns: 0,
+      measured: { kinds: { pickup: { runsPerPass: 3 } } },
+    };
+    const state = {
+      ...applyOn(root),
+      load: {
+        validation,
+        outstandingBytes: 0,
+        accounts: { held: 0, capacity: 2 },
+        reservations: [],
+        settings: { reservations: { pickup: 1 } },
+      },
+    } as unknown as ApplyState;
+    reserveSlot(root, reservedBy("pickup"));
+    await refreshApply(state, "this-tick", root);
+    expect(validation.admittedRuns).toBe(3);
+    unreserveSlot(root, "r-1");
+    await refreshApply(state, "this-tick", root);
+    expect(validation.admittedRuns).toBe(0);
+  });
+});
+
 describe("a reservation whose writer is gone", () => {
   it("holds nothing and is removed by the next reader", () => {
     const root = tempRoot();
@@ -291,7 +361,7 @@ describe("a reservation whose writer is gone", () => {
     const text = JSON.parse(readFileSync(path, "utf8"));
     text.holder = JSON.stringify({ ...JSON.parse(text.holder), pid: dead });
     writeFileSync(path, JSON.stringify(text));
-    expect(liveReservations(root)).toEqual([]);
+    expect(liveReservations(root)).toEqual({ live: [], unread: [] });
     expect(readdirSync(join(root, "reservations"))).toEqual([]);
   });
 });
@@ -421,6 +491,19 @@ describe("the observe locks of a tick's act phase", () => {
       otherRecord(root, "rec-b", "o/b");
     });
     expect(reportB.left).toContain("launched for it");
+    bound.yielder.release();
+  });
+
+  it("leaves a lent repository another tick acted on meanwhile, though it launched nothing for it", async () => {
+    const root = tempRoot();
+    const { context, state, bound, reportB } = twoRepositories(root);
+    await bound.attach(context);
+    bound.scope(context, ["/repos/a", "/repos/b"]);
+    bound.yielder.lend(true);
+    await bound.yielder.outside(state, { slug: "o/a" }, async () => {
+      markActed(root, "o/b", "other-tick");
+    });
+    expect(reportB.left).toContain("acted on it");
     bound.yielder.release();
   });
 

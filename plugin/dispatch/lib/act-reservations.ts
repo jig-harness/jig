@@ -11,7 +11,9 @@
  * or gives up the launch, so a tick holding the act lock sees either the
  * reservation or the record, never both and never neither while the slot is
  * taken. One whose writer is gone (judged dead, or from before the host last
- * restarted) holds nothing and is removed by the next reader.
+ * restarted) holds nothing and is removed by the next reader. One that cannot
+ * be read, or that this version cannot understand, is reported to the reader,
+ * which can then tell no slot free.
  */
 import {
   mkdirSync,
@@ -28,7 +30,7 @@ import {
   isAliveSync,
   lockIdentity,
 } from "../../shared/liveness.ts";
-import { swallow } from "../../shared/errors.ts";
+import { errnoCode, swallow } from "../../shared/errors.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { failureText } from "./text.ts";
 import type { LoadKind } from "./dashboard-contract.ts";
@@ -103,46 +105,59 @@ function writerGone(holder: unknown): boolean {
 /** The fields a reservation names, each a string. */
 const FIELDS = ["id", "run", "account", "kind", "repo", "target"] as const;
 
-function parsed(text: string): (Reservation & { holder: unknown }) | null {
-  const value: unknown = JSON.parse(text);
-  if (typeof value !== "object" || value === null) return null;
-  const v = value as Record<string, unknown>;
-  if (!FIELDS.every((field) => typeof v[field] === "string")) return null;
-  if (!(LOAD_KINDS as readonly unknown[]).includes(v.kind)) return null;
-  return { ...(v as unknown as Reservation), holder: v.holder };
+function understood(v: Record<string, unknown>): boolean {
+  return (
+    FIELDS.every((field) => typeof v[field] === "string") &&
+    (LOAD_KINDS as readonly unknown[]).includes(v.kind)
+  );
+}
+
+/** What one reservation file says: a live reservation, nothing (removed, or its writer gone), or why it cannot be told. */
+function readOne(path: string): Reservation | { unread: string } | null {
+  try {
+    const value: unknown = JSON.parse(readFileSync(path, "utf8"));
+    const v = (value ?? {}) as Record<string, unknown>;
+    if (writerGone(v.holder)) {
+      rmSync(path, { force: true });
+      return null;
+    }
+    if (!understood(v)) return { unread: `${path} is not a reservation` };
+    const { holder: _holder, ...kept } = v;
+    return kept as unknown as Reservation;
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return null;
+    return { unread: `${path}: ${failureText(error)}` };
+  }
+}
+
+/** The reservations a read established, and why any could not be. */
+export interface Reservations {
+  live: Reservation[];
+  unread: string[];
 }
 
 /**
  * The reservations whose writers still run; a reservation whose writer is
- * gone is removed. One that does not read, or names a kind of launch this
- * version does not know, is counted by no one.
+ * gone is removed. A directory or file that does not read, and a file this
+ * version does not understand, is listed as unread: its slot cannot be told.
  */
-export function liveReservations(root: string): Reservation[] {
+export function liveReservations(root: string): Reservations {
+  const out: Reservations = { live: [], unread: [] };
   let names: string[];
   try {
     names = readdirSync(directory(root));
   } catch (error) {
-    swallow(error, "no slot reservation has been written");
-    return [];
+    // No directory: no reservation has been written.
+    if (errnoCode(error) !== "ENOENT")
+      out.unread.push(`${directory(root)}: ${failureText(error)}`);
+    return out;
   }
-  const out: Reservation[] = [];
   for (const name of names) {
     if (!name.endsWith(".json")) continue;
-    const path = join(directory(root), name);
-    let reservation: ReturnType<typeof parsed>;
-    try {
-      reservation = parsed(readFileSync(path, "utf8"));
-    } catch (error) {
-      swallow(error, `the slot reservation ${path} does not read`);
-      continue;
-    }
-    if (reservation === null) continue;
-    if (writerGone(reservation.holder)) {
-      rmSync(path, { force: true });
-      continue;
-    }
-    const { holder: _holder, ...kept } = reservation;
-    out.push(kept);
+    const read = readOne(join(directory(root), name));
+    if (read === null) continue;
+    if ("unread" in read) out.unread.push(read.unread);
+    else out.live.push(read);
   }
   return out;
 }
