@@ -17,11 +17,17 @@ import { outboundFailure } from "../../shared/outbound/failure.ts";
 import { currentMs } from "../../shared/time.ts";
 import type { ForgeFacts } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
-import { previouslyAttempted } from "../lib/merge-journal.ts";
+import { rowsFor } from "../lib/log.ts";
+import {
+  armMergeVerification,
+  previouslyAttempted,
+  recordMergeSuccess,
+} from "../lib/merge-journal.ts";
 import type { MergeStageIo } from "../lib/merge-stage-io.ts";
 import { readSection } from "../lib/section.ts";
 import type { TickContext } from "../lib/tick-context.ts";
 import { applyDelegatedMerge } from "../lib/tick-merge.ts";
+import { tickComments } from "../lib/tick-comments.ts";
 import type { RepoObservation } from "../lib/tick-observe.ts";
 import { unreadable } from "../lib/merge-transport-app.ts";
 import type { SummaryReport } from "../../skills/drive-pr/scripts/summary-findings.ts";
@@ -35,6 +41,10 @@ export interface MergeStageScenario {
   authority?: "allow" | "refuse" | "unreachable" | "unreadable";
   /** PR #6, whose listed head moved since its drive converged, is tried first. */
   earlier?: boolean;
+  /** What an earlier real merge of PR #5 left owed: an attempt with no verified answer, or a verified merge with its audit pending. */
+  owed?: "verification" | "audit";
+  /** The mode the fresh read of the default branch finds, where it differs from the one the tick opened with. */
+  freshMode?: "merge" | "shadow";
   /** The one way the pull request differs from an eligible one. */
   change?:
     | "commit-type"
@@ -57,6 +67,8 @@ export interface MergeStageResult {
   pauseFile: boolean;
   /** Whether the merge journal holds an attempt at the head. */
   journal: boolean;
+  /** The journal's events for PR #5, the earlier merge. */
+  earlierEvents: string[];
   /** What the stage threw, if it did. */
   threw: string | null;
 }
@@ -206,7 +218,10 @@ function io(
   scenario: MergeStageScenario,
   calls: { transport: number; authority: number },
 ): MergeStageIo {
-  const text = config(scenario);
+  const text = config({
+    ...scenario,
+    mode: scenario.freshMode ?? scenario.mode,
+  });
   return {
     readMergeFacts: async () =>
       ok({
@@ -303,6 +318,49 @@ function observation(scenario: MergeStageScenario): RepoObservation {
   } as unknown as RepoObservation;
 }
 
+const listedComments = () =>
+  tickComments({ list: async () => ({ ok: true, value: [] }) });
+
+async function owe(owed: "verification" | "audit"): Promise<void> {
+  const attempt = armMergeVerification(
+    SLUG,
+    5,
+    "example-merger[bot]",
+    {
+      className: "routine",
+      head: HEAD,
+      method: "squash",
+      checks: ["gates"],
+      certificate: { head: HEAD, at: CERTIFIED_AT },
+    },
+    { name: "main", head: BASE },
+    "jig:auto-merged",
+  );
+  if (attempt === null) throw new Error("the earlier attempt was not recorded");
+  if (owed === "verification") return;
+  // With no identity the first audit stays pending, due again at once.
+  await recordMergeSuccess(
+    SLUG,
+    attempt,
+    {
+      comments: listedComments(),
+      login: null,
+      bound: {
+        deadline: currentMs() + 30_000,
+        signal: AbortSignal.timeout(30_000),
+      },
+      unread: () => undefined,
+    },
+    0,
+  );
+}
+
+function events(): string[] {
+  const rows = rowsFor(SLUG, "PR #5");
+  if (!rows.ok) throw new Error(rows.failure.reason);
+  return rows.value.flatMap((row) => (row.kind === "event" ? [row.event] : []));
+}
+
 async function main(): Promise<void> {
   const scenario = JSON.parse(process.argv[2] ?? "{}") as MergeStageScenario;
   const pause = join(jigHome(), "merge.pause");
@@ -311,11 +369,12 @@ async function main(): Promise<void> {
     writeFileSync(pause, "a person stopped delegated merges on this host\n", {
       mode: 0o600,
     });
+  if (scenario.owed !== undefined) await owe(scenario.owed);
   const obs = observation(scenario);
   const calls = { transport: 0, authority: 0 };
   const context = {
     apply: { tick: 0 },
-    reads: { comments: new Map() },
+    reads: { comments: listedComments() },
     bound: {
       deadline: currentMs() + 60_000,
       signal: AbortSignal.timeout(60_000),
@@ -333,6 +392,7 @@ async function main(): Promise<void> {
     ...calls,
     pauseFile: existsSync(pause),
     journal: previouslyAttempted(SLUG, PR, HEAD),
+    earlierEvents: events(),
     threw,
   };
   process.stdout.write(JSON.stringify(result));

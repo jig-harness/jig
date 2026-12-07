@@ -10,7 +10,7 @@ import {
 } from "../../shared/outbound/github.ts";
 import { currentMs } from "../../shared/time.ts";
 import { ghCall } from "../../skills/drive-pr/scripts/lib/proc.ts";
-import { refused, unreadable } from "./merge-transport-app.ts";
+import { asUnread, refused, unreadable } from "./merge-transport-app.ts";
 import { ended, secondsLeft, type TickBound } from "./sources/bounded.ts";
 import type { RepoTarget } from "./types.ts";
 
@@ -104,9 +104,9 @@ function bypassActors(value: unknown, id: number, appId: number): Called<void> {
         (actor.actor_type !== "Integration" || validId(actor.actor_id)),
     )
   )
-    return refused(
-      "unauthorized",
+    return unreadable(
       `the bypass actors of ruleset ${id} could not be verified`,
+      "unauthorized",
     );
   if (
     value.bypass_actors.some(
@@ -154,8 +154,13 @@ export async function verifyProtection(
   repo: RepoTarget,
   appId: number,
   appLogin: string,
-  read: ProtectionRead,
+  send: ProtectionRead,
 ): Promise<Called<void>> {
+  // A protection endpoint that does not answer leaves the check unread, whatever the class.
+  const read: ProtectionRead = async (at) => {
+    const answer = await send(at);
+    return answer.ok ? answer : asUnread(answer.failure);
+  };
   const path = `repos/${repo.slug}`;
   const branch = encodeURIComponent(repo.defaultBranch);
   const classic = await read(`${path}/branches/${branch}/protection`);
@@ -176,8 +181,7 @@ export async function verifyProtection(
   const visible = visibleRulesetIds(rulesets.value);
   if (!visible.ok) return visible;
   if ([...active.value].some((id) => !visible.value.has(id)))
-    return refused(
-      "invalid",
+    return unreadable(
       "an active rule names a ruleset outside the visible listing",
     );
 

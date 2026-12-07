@@ -1,7 +1,8 @@
 /**
- * The delegated merge stage's forge and tracker calls, as one seam: the
- * stage reads its evidence and sends its one write through these, so a test
- * can answer each read and fail on the write.
+ * The delegated merge stage's admission reads and its merge, as one seam, so
+ * a test can answer each read and fail on the write. The Ready timeline, the
+ * drive ledger re-read and the journal's recovery and audits use their own
+ * forge clients and are outside it.
  */
 import { readMergeFacts } from "../../skills/drive-pr/scripts/lib/merge-facts.ts";
 import { readAutomationFacts } from "../../skills/drive-pr/scripts/lib/trusted-automation-read.ts";

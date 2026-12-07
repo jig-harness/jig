@@ -160,7 +160,9 @@ export function renderAnswer(a: AskAnswer): string {
       ? []
       : field(
           "shadow",
-          a.shadow.map((verdict) => `shadow merge: ${verdict}`),
+          a.shadow.map(
+            (v) => `shadow merge${v.read ? "" : " (failed read)"}: ${v.detail}`,
+          ),
         )),
     ...field("last", [lastLine(a.last)]),
     ...(a.last === null

@@ -814,6 +814,45 @@ describe("the read-only merge authority check", () => {
     expect(await check({ noKey: true })).toBe(false);
   });
 
+  test("reaches no App and reads no protection for a target a merge would not send", async () => {
+    const { events, deps } = fixture();
+    const checked = await checkMergeAuthority(
+      { ...repo, slug: "example/.." },
+      identity,
+      false,
+      undefined,
+      deps,
+    );
+    expect(checked).toMatchObject({ ok: false, failure: { code: "invalid" } });
+    expect(events).toEqual([]);
+  });
+
+  test("calls a protection endpoint that fails, or a ruleset outside the listing, unread", async () => {
+    const answers: Record<string, unknown> = {
+      "repos/example/project/rules/branches/main?per_page=100": [
+        { type: "pull_request", ruleset_id: 17 },
+      ],
+      "repos/example/project/rulesets?includes_parents=true&per_page=100": [],
+    };
+    const unlisted = await verifyProtection(
+      repo,
+      25,
+      "example-merger[bot]",
+      async (path) => ok(answers[path] ?? null),
+    );
+    const refusedRead = await verifyProtection(
+      repo,
+      25,
+      "example-merger[bot]",
+      async () => ({
+        ok: false,
+        failure: outboundFailure("unauthorized", "not visible"),
+      }),
+    );
+    for (const checked of [unlisted, refusedRead])
+      expect(!checked.ok && answerUnread(checked.failure)).toBe(true);
+  });
+
   test("reads the App and the protection a merge reads, and writes nothing", async () => {
     const { events, deps } = fixture();
     const protection: string[] = [];

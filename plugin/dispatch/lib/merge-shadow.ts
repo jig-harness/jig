@@ -4,7 +4,10 @@
  * the merge it records what it would do instead. Nothing reaches the forge:
  * no merge, no outcome label, no merge journal entry, no pause file.
  */
-import type { FailureClass } from "../../shared/outbound/failure.ts";
+import type {
+  FailureClass,
+  OutboundFailure,
+} from "../../shared/outbound/failure.ts";
 import { currentMs } from "../../shared/time.ts";
 import type { MergeAdmission, MergeIdentity } from "./merge-policy.ts";
 import type { MergeStageIo } from "./merge-stage-io.ts";
@@ -47,6 +50,8 @@ const UNANSWERED: ReadonlySet<FailureClass> = new Set([
 export interface ShadowRecord {
   detail: string;
   ok: boolean;
+  /** Why the checks did not read, for the tick's wait and notice policy. */
+  failure?: OutboundFailure;
 }
 
 /**
@@ -69,25 +74,29 @@ export async function shadowVerdict(
     identity === null
       ? null
       : await check(repo, identity, attempt.workflowChanges, bound);
-  if (expired()) return null;
   const { grant } = attempt;
   const would = `would merge PR #${attempt.pr} at ${grant.head} under class ${grant.className}`;
-  if (checked === null) return { detail: `${would}; ${NO_APP}`, ok: true };
-  if (checked.ok)
+  // A failed read is kept however old the admission is: the system is not asked again this tick.
+  if (checked !== null && !checked.ok && didNotRead(checked.failure)) {
+    const { code, reason } = checked.failure;
     return {
-      detail: `${would}; the merge App and branch protection would allow it`,
-      ok: true,
+      detail: `${would}, but the merge App and branch protection checks did not read (${code}): ${reason}`,
+      ok: false,
+      failure: checked.failure,
     };
-  const { code, reason } = checked.failure;
-  return UNANSWERED.has(code) || answerUnread(checked.failure)
-    ? {
-        detail: `${would}, but the merge App and branch protection checks did not read (${code}): ${reason}`,
-        ok: false,
-      }
-    : {
-        detail: `${would}; the merge App or branch protection would refuse it: ${reason}`,
-        ok: true,
-      };
+  }
+  if (expired()) return null;
+  if (checked === null) return { detail: `${would}; ${NO_APP}`, ok: true };
+  return {
+    detail: checked.ok
+      ? `${would}; the merge App passed eligibility and the protection checks found no bypass or required merge queue`
+      : `${would}; the merge App or branch protection would refuse it: ${checked.failure.reason}`,
+    ok: true,
+  };
+}
+
+function didNotRead(failure: OutboundFailure): boolean {
+  return UNANSWERED.has(failure.code) || answerUnread(failure);
 }
 
 /** Mark the stage's records from index `from` on as a shadow's. */

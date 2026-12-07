@@ -322,18 +322,33 @@ interface MergeHooks {
   recordIntent: (appLogin: string) => boolean;
 }
 
+const positiveId = (value: number): boolean =>
+  Number.isSafeInteger(value) && value > 0;
+
+const UNREAD_REQUEST =
+  "the certified merge target or App identity does not read";
+
+/** The forge, repository and App a merge may reach the App for: checked before any App access. */
+function validAuthorityTarget(
+  repo: RepoTarget,
+  identity: MergeIdentity,
+): boolean {
+  return (
+    githubHost() === "github.com" &&
+    /^[a-z0-9][a-z0-9-]*\/[a-z0-9._-]+$/i.test(repo.slug) &&
+    ![".", ".."].includes(repo.slug.split("/")[1] ?? "") &&
+    [identity.appId, identity.installationId].every(positiveId)
+  );
+}
+
 function validRequest(
   repo: RepoTarget,
   identity: MergeIdentity,
   target: CertifiedMergeRequest,
 ): boolean {
   return (
-    githubHost() === "github.com" &&
-    /^[a-z0-9][a-z0-9-]*\/[a-z0-9._-]+$/i.test(repo.slug) &&
-    ![".", ".."].includes(repo.slug.split("/")[1] ?? "") &&
-    [identity.appId, identity.installationId, target.pr].every(
-      (number) => Number.isSafeInteger(number) && number > 0,
-    ) &&
+    validAuthorityTarget(repo, identity) &&
+    positiveId(target.pr) &&
     [target.head, target.base.head].every((head) =>
       /^[0-9a-f]{40}$/i.test(head),
     ) &&
@@ -378,12 +393,7 @@ export async function mergeAtCertifiedHead(
   dependencies?: MergeTransportDependencies,
 ): Promise<CertifiedMergeOutcome> {
   if (!validRequest(repo, identity, target))
-    return preflight(
-      refused(
-        "invalid",
-        "the certified merge target or App identity does not read",
-      ).failure,
-    );
+    return preflight(refused("invalid", UNREAD_REQUEST).failure);
 
   // The final comparison reads one page. Refuse a larger admitted rollup before minting App credentials.
   if (target.checks.length > CHECK_PAGE_SIZE)
@@ -478,6 +488,8 @@ export async function checkMergeAuthority(
   dependencies?: AppDependencies &
     Partial<Pick<MergeTransportDependencies, "readProtection">>,
 ): Promise<Called<void>> {
+  if (!validAuthorityTarget(repo, identity))
+    return refused("invalid", UNREAD_REQUEST);
   const deps = dependencies ?? productionAppDependencies();
   const call = mergeCall(repo.slug, deps.now, bound);
   const app = await authorizedApp(

@@ -6,14 +6,22 @@
  * pause file or a merge journal entry is read from there.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { ok } from "../../shared/outcome.ts";
 import { outboundFailure } from "../../shared/outbound/failure.ts";
 import { parseMergePolicy } from "../lib/merge-policy.ts";
 import { markShadow, shadowVerdict } from "../lib/merge-shadow.ts";
+import { MERGE_EVIDENCE_MAX_AGE_MS } from "../lib/merge-transport.ts";
 import { unreadable } from "../lib/merge-transport-app.ts";
 import type { RecordRead } from "../lib/types.ts";
 import type {
@@ -32,11 +40,25 @@ afterEach(() => {
     rmSync(home, { recursive: true, force: true });
 });
 
-function stage(scenario: MergeStageScenario): MergeStageResult {
+/** A `gh` that logs what it is asked and answers a labelled pull request. */
+const GH = `#!/bin/sh
+printf '%s\\n' "$*" >> "$HOME/gh.log"
+case "$*" in
+  *"--json labels"*) echo '{"labels":[]}' ;;
+  *) echo '{}' ;;
+esac
+`;
+
+function stage(
+  scenario: MergeStageScenario,
+): MergeStageResult & { gh: string } {
   const home = mkdtempSync(join(tmpdir(), "jig-merge-stage-"));
   homes.push(home);
   const checkout = join(home, "checkout");
   mkdirSync(checkout);
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  writeFakeProgram(join(bin, "gh"), GH);
   const run = Bun.spawnSync(
     [process.execPath, CHILD, JSON.stringify(scenario)],
     {
@@ -47,6 +69,7 @@ function stage(scenario: MergeStageScenario): MergeStageResult {
         USERPROFILE: home,
         JIG_HOME: join(home, ".jig"),
         JIG_USER_LAYER: "off",
+        PATH: `${bin}${delimiter}${process.env.PATH}`,
       },
       stdout: "pipe",
       stderr: "pipe",
@@ -57,7 +80,11 @@ function stage(scenario: MergeStageScenario): MergeStageResult {
   // A record that names a path names it in this run's home.
   for (const record of result.records)
     record.detail = record.detail.replaceAll(home, "<home>");
-  return result;
+  const log = join(home, "gh.log");
+  return {
+    ...result,
+    gh: existsSync(log) ? readFileSync(log, "utf8") : "",
+  };
 }
 
 function details(records: readonly RecordRead[]): string[] {
@@ -76,6 +103,7 @@ describe("a shadow policy with an eligible candidate", () => {
         detail: `would merge PR #7 at ${HEAD} under class routine; no merge App is configured, so its eligibility and branch protection were not checked`,
         ok: true,
         shadow: true,
+        pr: 7,
       },
     ]);
     // The same candidate is one the merging stage sends.
@@ -102,7 +130,7 @@ describe("a shadow policy with an eligible candidate", () => {
     });
     expect(allowed.authority).toBe(1);
     expect(details(allowed.records)).toEqual([
-      `would merge PR #7 at ${HEAD} under class routine; the merge App and branch protection would allow it`,
+      `would merge PR #7 at ${HEAD} under class routine; the merge App passed eligibility and the protection checks found no bypass or required merge queue`,
     ]);
     const refused = stage({
       mode: "shadow",
@@ -140,6 +168,10 @@ describe("a shadow whose App check did not read", () => {
           detail: `would merge PR #7 at ${HEAD} under class routine, but the merge App and branch protection checks did not read ${says}`,
           ok: false,
           shadow: true,
+          pr: 7,
+          failure: {
+            class: authority === "unreachable" ? "unreachable" : "invalid",
+          },
         },
       ]);
     },
@@ -162,8 +194,51 @@ describe("a shadow stage that stops on a defect", () => {
         detail: "PR #6 has no fresh evidence at the certified head",
         ok: false,
         shadow: true,
+        pr: 6,
       },
     ]);
+  });
+});
+
+describe("a shadow tick that owes an earlier merge's work", () => {
+  test("recovers an unverified merge, and marks none of it as a shadow's", () => {
+    const shadow = stage({
+      mode: "shadow",
+      identity: true,
+      owed: "verification",
+    });
+    expect(shadow.pauseFile).toBe(true);
+    expect(shadow.earlierEvents).toContain("delegated merge mismatch");
+    expect(shadow.actions.map((a) => a.cause)).toEqual(["needs-person"]);
+    expect(shadow.records.some((r) => r.shadow === true)).toBe(false);
+    expect(shadow.authority).toBe(0);
+    expect(shadow.transport).toBe(0);
+  });
+
+  test("finishes a pending audit's comment and label, then runs the shadow", () => {
+    const shadow = stage({ mode: "shadow", identity: false, owed: "audit" });
+    expect(shadow.gh).toContain("repos/example/project/issues/5/comments");
+    expect(shadow.gh).toContain("--add-label jig:auto-merged");
+    expect(shadow.earlierEvents).toContain("delegated merge audited");
+    expect(details(shadow.records)).toEqual([
+      expect.stringContaining("would merge PR #7"),
+    ]);
+    expect(shadow.transport).toBe(0);
+  });
+});
+
+describe("a default branch whose mode changed since the tick opened", () => {
+  test.each([
+    ["shadow", "merge"],
+    ["merge", "shadow"],
+  ] as const)("from %s to %s sends and checks nothing", (mode, freshMode) => {
+    const run = stage({ mode, freshMode, identity: true });
+    expect(run.transport).toBe(0);
+    expect(run.authority).toBe(0);
+    expect(details(run.records)).toEqual([
+      "default branch configuration changed or could not be read. The next tick reads it again",
+    ]);
+    expect(run.records[0]?.ok).toBe(false);
   });
 });
 
@@ -204,29 +279,38 @@ describe("a shadow verdict", () => {
   const repo = { slug: "example/project", path: "/w", defaultBranch: "main" };
   const bound = { deadline: 0, signal: new AbortController().signal };
   const attempt = { pr: 7, grant, workflowChanges: true, readStartedAt: 0 };
+  const identity = { appId: 17, installationId: 42 };
+  const expiry = MERGE_EVIDENCE_MAX_AGE_MS;
 
   test("is stale past the admission window, before and after the App check", async () => {
     const never = async () => {
       throw new Error("the App check ran on stale evidence");
     };
     expect(
-      await shadowVerdict(repo, null, attempt, bound, never, () => 60_000),
+      await shadowVerdict(repo, identity, attempt, bound, never, () => expiry),
     ).toBeNull();
     let now = 1_000;
     const slow = async () => {
-      now = 61_000;
+      now = expiry + 1;
       return ok(undefined);
     };
     expect(
-      await shadowVerdict(
-        repo,
-        { appId: 17, installationId: 42 },
-        attempt,
-        bound,
-        slow,
-        () => now,
-      ),
+      await shadowVerdict(repo, identity, attempt, bound, slow, () => now),
     ).toBeNull();
+  });
+
+  test("keeps a failed read that arrives past the admission window", async () => {
+    let now = 1_000;
+    const failure = outboundFailure("rate-limited", "the quota is spent", {
+      until: 90_000,
+    });
+    const slow = async () => {
+      now = expiry + 1;
+      return { ok: false as const, failure };
+    };
+    expect(
+      await shadowVerdict(repo, identity, attempt, bound, slow, () => now),
+    ).toMatchObject({ ok: false, failure });
   });
 
   test("asks the App check for the change's workflow permission", async () => {
@@ -251,6 +335,7 @@ describe("a shadow verdict", () => {
     expect(verdict).toEqual({
       detail: `would merge PR #7 at ${HEAD} under class routine, but the merge App and branch protection checks did not read (unreachable): GitHub did not answer`,
       ok: false,
+      failure: outboundFailure("unreachable", "GitHub did not answer"),
     });
   });
 

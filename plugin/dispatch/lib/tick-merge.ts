@@ -33,14 +33,15 @@ import {
 } from "./merge-policy.ts";
 import { filePaths, workflowPath } from "./merge-policy-paths.ts";
 import {
+  hostStop,
   mergeVerificationNeed,
-  pauseReason,
   recoverMergeVerification,
 } from "./merge-pause.ts";
 import { markShadow, mergeSource, shadowVerdict } from "./merge-shadow.ts";
 import { MERGE_STAGE_IO, type MergeStageIo } from "./merge-stage-io.ts";
 import type { CertifiedMergeOutcome } from "./merge-transport.ts";
 import { mergeNeedNotice } from "./notices.ts";
+import { readFailureOf } from "./read-failures.ts";
 import { readSection } from "./section.ts";
 import {
   ended,
@@ -52,12 +53,24 @@ import { tickBound, type TickContext } from "./tick-context.ts";
 import type { RepoObservation } from "./tick-observe.ts";
 import type { DrivenPr } from "./types.ts";
 
-function reportMerge(obs: RepoObservation, detail: string, ok = false): void {
+/** One of the stage's records; `ok` is false unless it is a verdict that read, and `pr` names the pull request it is about. */
+function reportMerge(
+  obs: RepoObservation,
+  detail: string,
+  {
+    pr,
+    ok = false,
+    failure,
+  }: { pr?: number; ok?: boolean; failure?: OutboundFailure | undefined } = {},
+): void {
+  const read = failure === undefined ? undefined : readFailureOf(failure);
   obs.opened.report.records.push({
     record: "forge",
     source: mergeSource(obs.opened.repo.slug),
     detail,
     ok,
+    ...(pr === undefined ? {} : { pr }),
+    ...(read === undefined ? {} : { failure: read }),
   });
 }
 
@@ -348,6 +361,7 @@ function candidateFacts(
     reportMerge(
       obs,
       `PR #${drive.number} has no fresh evidence at the certified head`,
+      { pr: drive.number },
     );
     return null;
   }
@@ -355,6 +369,7 @@ function candidateFacts(
     reportMerge(
       obs,
       `PR #${drive.number} no longer carries a dispatcher label`,
+      { pr: drive.number },
     );
     return null;
   }
@@ -384,6 +399,7 @@ async function admit(
     reportMerge(
       obs,
       `PR #${drive.number} has no complete comparison at the certified head. ${compared.reason}`,
+      { pr: drive.number },
     );
     return null;
   }
@@ -400,6 +416,7 @@ async function admit(
     reportMerge(
       obs,
       `PR #${drive.number} tracker evidence did not read. ${tracked.failure.reason}`,
+      { pr: drive.number },
     );
     return null;
   }
@@ -422,6 +439,7 @@ async function admit(
     reportMerge(
       obs,
       `PR #${drive.number} Ready timeline evidence did not read. ${timeline.reason}`,
+      { pr: drive.number },
     );
     return null;
   }
@@ -446,7 +464,8 @@ async function admit(
     reportMerge(
       obs,
       `PR #${drive.number} waits for a person. ${admitted.failure.reason}`,
-      true,
+      // Evidence that did not read is a failed read, not the policy's refusal.
+      { pr: drive.number, ok: !admitted.failure.code.endsWith("-unreadable") },
     );
     return null;
   }
@@ -460,6 +479,7 @@ async function admit(
     reportMerge(
       obs,
       `PR #${drive.number} reviewer evidence is not an ordered successful attempt completed before the drive converged; a new convergence round is required`,
+      { pr: drive.number },
     );
     return null;
   }
@@ -468,6 +488,7 @@ async function admit(
     reportMerge(
       obs,
       `PR #${drive.number} waits for a person. ${summary.reason}`,
+      { pr: drive.number },
     );
     return null;
   }
@@ -560,7 +581,9 @@ function auditIo(context: TickContext, obs: RepoObservation, bound: TickBound) {
     login: obs.forge.login,
     bound,
     unread: (pr: number, reason: string) =>
-      reportMerge(obs, `PR #${pr} merge audit still pending. ${reason}`),
+      reportMerge(obs, `PR #${pr} merge audit still pending. ${reason}`, {
+        pr,
+      }),
   };
 }
 
@@ -610,9 +633,9 @@ async function sendMerge(
         ),
       recordIntent(app) {
         if (ended(bound)) return false;
-        const stop = pauseReason();
+        const stop = hostStop();
         if (stop !== null) {
-          reportMerge(obs, stop, true);
+          reportMerge(obs, stop.reason, { ok: stop.read });
           return false;
         }
         intent.value = armMergeVerification(
@@ -638,7 +661,7 @@ async function sendMerge(
   reportMerge(
     obs,
     `PR #${drive.number} merged at certified head ${grant.head} under class ${grant.className}`,
-    true,
+    { pr: drive.number, ok: true },
   );
   return "settled";
 }
@@ -681,6 +704,7 @@ function reportFailedMerge(
   reportMerge(
     obs,
     `PR #${drive.number} merge refused. ${merged.failure.reason}`,
+    { pr: drive.number },
   );
   if (merged.failure.code === "unauthorized")
     needsPerson(obs, drive, merged.failure.reason, grant.head);
@@ -713,6 +737,7 @@ function pauseUnverifiedMerge(
   reportMerge(
     obs,
     `PR #${target.number} merge verification failed. ${action.reason}`,
+    { pr: target.number },
   );
 }
 
@@ -772,6 +797,9 @@ export async function applyDelegatedMerge(
 ): Promise<void> {
   const { opened, forge } = obs;
   if (context.apply === null || !opened.owner) return;
+  // Recovery and the journal's audits are owed by merges already sent, so they
+  // run before the mode is read, write as they do in `merge` mode, and are
+  // never marked as a shadow's.
   if (reportRecoveredVerification(obs) || !opened.listed || !forge.ok) return;
   const selected = mergeStageSelection(opened.stages);
   if (!selected.reconcile) return;
@@ -807,9 +835,9 @@ async function mergeOne(
   bound: TickBound,
   io: MergeStageIo,
 ): Promise<void> {
-  const stop = pauseReason();
+  const stop = hostStop();
   if (stop !== null) {
-    reportMerge(obs, stop, true);
+    reportMerge(obs, stop.reason, { ok: stop.read });
     return;
   }
   const picked = pickedDrives(obs, context.apply?.tick ?? 0);
@@ -848,7 +876,8 @@ async function sendAdmitted(
     io.checkMergeAuthority,
   );
   if (verdict === null) return "stale";
-  reportMerge(obs, verdict.detail, verdict.ok);
+  const { detail, ok, failure } = verdict;
+  reportMerge(obs, detail, { pr: candidate.drive.number, ok, failure });
   return "settled";
 }
 
@@ -889,7 +918,7 @@ async function tryCandidates(
         unavailable: "expired admission could not be refreshed",
         stale: "merge admission expired again",
       }[sent];
-      reportMerge(obs, `PR #${drive.number} ${detail}`);
+      reportMerge(obs, `PR #${drive.number} ${detail}`, { pr: drive.number });
     }
     return;
   }

@@ -839,6 +839,6 @@ export function repoRow(
     slug: r.slug ?? retainedSlug(r) ?? r.path,
     note: [r.stages.join(", "), ...details].filter((x) => x !== "").join(". "),
     kept: trackerKeptNote(r, clockNow),
-    shadow: r.shadowMerges ?? [],
+    shadow: (r.shadowMerges ?? []).map((v) => v.detail),
   };
 }

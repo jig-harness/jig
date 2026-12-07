@@ -393,16 +393,21 @@ class and every admission check, and the 60-second admission window. Where
 it would send the merge, it records one line instead:
 `would merge PR #<n> at <head> under class <class>`. Like a merge, it stops
 at the first candidate it would merge, so at most one per repository per
-tick.
+tick. A tick evaluates a pull request only when the repository has a turn
+with the `rearm` stage, among at most ten candidates taken in rotation, and
+only until one is admitted; a head with an earlier real merge attempt is not
+a candidate.
 
 A shadow records refusals and failed reads exactly as the merging stage
 does, with the same wording. A refusal the policy decides (no class, a
-label, a path, a hold) is a verdict; a read that fails, such as a fresh
-snapshot, comparison or tracker read that does not answer, stays a failed
-read and fails the tick as it does in `merge` mode.
+label, a path, a hold) is a verdict; evidence that does not read, such as a
+fresh snapshot, comparison, tracker, commit or trusted-bot read that does
+not answer, or a stop file that cannot be read, stays a failed read and
+fails the tick as it does in `merge` mode.
 
-A shadow stops where the merge would be sent, so it skips the last checks
-the merge makes just before its write: the re-read of the linked tracker
+A shadow stops where the merge would be sent, so it skips what the merge
+transport checks before its write: the request itself, the limit of 100
+check contexts on the certified head, the re-read of the linked tracker
 facts, the drive's convergence certificate, the review summary and Ready
 timeline, the final read of the pull request, and the host stop check
 before the attempt is recorded. A `would merge` line means the admission
@@ -410,15 +415,23 @@ passed, not that every one of those last checks would.
 
 A shadow needs no App. When `identity` names one, it also checks the App's
 installation and token and the default branch's protection against it, and
-the line says whether they would allow the merge, or why they would refuse
-it. A check that gets no answer, or an answer that does not read, is
+the line says that the App passed eligibility and no bypass or required
+merge queue was found, or why they would refuse it. That is not proof the
+branch would permit the merge: classic push restrictions, for example, are
+not evaluated. A check that gets no answer, or an answer that does not read, is
 recorded as a failed read (`… but the merge App and branch protection
 checks did not read (<class>): <reason>`), not as a refusal. A shadow sends
 no merge, adds no `jig:auto-merged` label, writes no merge journal entry
 and never writes `$JIG_HOME/merge.pause` or raises a need.
 
-Because a shadow writes no journal entry, it evaluates an eligible pull
-request again on every apply tick. Each tick costs the admission reads (the
+Switching a repository from `merge` to `shadow` does not drop what its
+earlier real merges still owe. A tick in either mode first recovers an
+unverified merge (writing `$JIG_HOME/merge.pause`, recording the mismatch and
+raising a need) and finishes pending audits (their comment and
+`jig:auto-merged` label). Those records are not marked as a shadow's.
+
+Because a shadow writes no journal entry, an eligible pull request stays a
+candidate on later ticks. Each evaluation costs the admission reads (the
 default branch snapshot, the comparison, the linked tracker items, the
 review summary, and the Ready timeline where draft-skipping reviewers are
 configured) and, with an App named, the App reads: its installation, two

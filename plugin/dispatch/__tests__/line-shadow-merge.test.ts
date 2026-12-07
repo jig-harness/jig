@@ -20,6 +20,7 @@ it("lists a shadow policy's verdicts apart from its failed reads, which stay fai
               ok: false,
               detail: "PR #7 has no fresh evidence at the certified head",
               shadow: true,
+              pr: 7,
             },
             {
               record: "forge",
@@ -27,6 +28,7 @@ it("lists a shadow policy's verdicts apart from its failed reads, which stay fai
               ok: true,
               detail: `would merge PR #8 at ${"a".repeat(40)} under class routine`,
               shadow: true,
+              pr: 8,
             },
             {
               record: "forge",
@@ -51,6 +53,7 @@ it("lists a shadow policy's verdicts apart from its failed reads, which stay fai
           source: `shadow delegated merge at ${REPO}`,
           detail: "PR #7 has no fresh evidence at the certified head",
           shadow: true,
+          pr: 7,
         },
         {
           record: "forge",
@@ -60,7 +63,10 @@ it("lists a shadow policy's verdicts apart from its failed reads, which stay fai
       ],
       notes: [],
       shadowMerges: [
-        `would merge PR #8 at ${"a".repeat(40)} under class routine`,
+        {
+          detail: `would merge PR #8 at ${"a".repeat(40)} under class routine`,
+          pr: 8,
+        },
       ],
     },
   ]);

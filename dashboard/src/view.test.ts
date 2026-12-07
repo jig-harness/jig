@@ -942,7 +942,7 @@ describe("a repository", () => {
       {
         ...REPO,
         shadowMerges: [
-          "would merge PR #7 at abc under class routine; the merge App and branch protection would allow it",
+          { pr: 7, detail: "would merge PR #7 at abc under class routine" },
         ],
       },
       CLOCK,
@@ -967,7 +967,7 @@ describe("a repository", () => {
       "rearm, notify. shadow merge: PR #6 has no fresh evidence at the certified head",
     );
     expect(row.shadow).toEqual([
-      "would merge PR #7 at abc under class routine; the merge App and branch protection would allow it",
+      "would merge PR #7 at abc under class routine",
     ]);
     expect(repoRow(REPO, CLOCK).shadow).toEqual([]);
   });

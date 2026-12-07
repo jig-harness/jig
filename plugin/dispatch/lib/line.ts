@@ -594,7 +594,12 @@ function repoOf(
         record: r.record,
         source: r.source,
         detail: r.detail,
-        ...(r.shadow === true ? { shadow: true as const } : {}),
+        ...(r.shadow === true
+          ? {
+              shadow: true as const,
+              ...(r.pr === undefined ? {} : { pr: r.pr }),
+            }
+          : {}),
       })),
     ...waitingReadFailures(report, input),
     notes: [
@@ -612,7 +617,10 @@ function repoOf(
 function shadowMerges(report: RepoReport): Pick<LineRepo, "shadowMerges"> {
   const shadow = report.records
     .filter((r) => r.shadow === true && r.ok)
-    .map((r) => r.detail);
+    .map((r) => ({
+      detail: r.detail,
+      ...(r.pr === undefined ? {} : { pr: r.pr }),
+    }));
   return shadow.length === 0 ? {} : { shadowMerges: shadow };
 }
 

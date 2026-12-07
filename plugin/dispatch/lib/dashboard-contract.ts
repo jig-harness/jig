@@ -433,13 +433,15 @@ export interface LineRepo {
     source: string;
     detail: string;
     shadow?: true;
+    /** A shadow's read about one pull request: its number. */
+    pr?: number;
   }>;
   /** Reads that could hide a waiting card, with the affected targets. */
   waitingUnread?: string[];
   /** What each record's read said about what this repository has, such as no pickups. */
   notes: string[];
   /** What its delegated merge policy, in shadow mode, decided at the newest tick: each candidate's refusal, or the merge it would have sent. A read the shadow failed stays in `failedReads`, marked `shadow`. Absent when the shadow decided nothing. */
-  shadowMerges?: string[];
+  shadowMerges?: Array<{ detail: string; pr?: number }>;
   /** Why the board read did not place its converged pull requests at the newest tick; `null` when it did, absent when it did not run. */
   boardUnread?: string | null;
   /** Cards beyond the line's per-repository bound; absent before Ready was read. */
