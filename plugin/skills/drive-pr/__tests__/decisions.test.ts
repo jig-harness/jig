@@ -77,7 +77,7 @@ describe("record-decision", () => {
     expect(JSON.parse(stateAfterRefusal.stdout).decisions ?? []).toEqual([]);
   });
 
-  it("recovers an already-recorded provisional decision when policy is unreadable", async () => {
+  it("refuses an unverified recovered provisional decision when policy is unreadable", async () => {
     const d = stateDirFor("unreadable-policy-recovery");
     const result = await state(
       d,
@@ -92,11 +92,12 @@ describe("record-decision", () => {
         recovered: true,
       }),
     );
-    expectSpawnExit(result, 0);
+    expectSpawnExit(result, 3);
+    expect(result.stderr).toContain(
+      "only for an existing provisional thread reply",
+    );
     const stateAfterRecovery = await state(d, ["get", "999"]);
-    expect(JSON.parse(stateAfterRecovery.stdout).decisions).toMatchObject([
-      { class: "decide-provisional", key: "parser-split", level: "wide" },
-    ]);
+    expect(JSON.parse(stateAfterRecovery.stdout).decisions ?? []).toEqual([]);
   });
 
   it("records the level, class, record and how to reverse it", async () => {

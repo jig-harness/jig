@@ -35,7 +35,8 @@ import {
 } from "../../../../../shared/autonomy.ts";
 import { layeredConfig } from "../../../../../shared/consumer.ts";
 import { fail } from "../cli.ts";
-import { PROVISIONAL_OUTCOMES } from "../outcome.ts";
+import { isProvisionalReply, PROVISIONAL_OUTCOMES } from "../outcome.ts";
+import { threadComments } from "../thread-comments.ts";
 import type { StateStore } from "./store.ts";
 import { currentIso, parseMs } from "../../../../../shared/time.ts";
 
@@ -251,6 +252,38 @@ function parseInput(raw: string, usage: string): Record<string, unknown> {
 }
 
 /**
+ * A recovery is justified only by the already-published provisional reply it
+ * records.  In particular, a caller cannot manufacture the wide exception
+ * with a key and a URL that merely look plausible.
+ */
+async function recoveredReplyAt(
+  input: Record<string, unknown>,
+): Promise<string | null> {
+  if (input.recovered !== true) return null;
+  if (input.class !== "provisional-reply")
+    fail(
+      3,
+      "record-decision: recovery is only for an existing provisional thread reply; decide-provisional must be recorded under the policy in force.",
+    );
+  if (!oneLine(input.key) || !isRecordUrl(input.record) || input.record === "")
+    fail(
+      3,
+      "record-decision: recovery needs the provisional reply's thread key and record URL.",
+    );
+  const thread = await threadComments(input.key);
+  const reply = thread?.comments.find(
+    (comment) =>
+      comment.url === input.record && isProvisionalReply(comment.body),
+  );
+  if (reply === undefined)
+    fail(
+      3,
+      "record-decision: recovery record is not an existing provisional reply on its thread.",
+    );
+  return reply.at;
+}
+
+/**
  * `record-decision [PR]`: append one decision, read as JSON on stdin
  * (`{ "class", "what", "reverse", "record"?, "level"?, "key"?, "outcome"?,
  * "recovered"? }`), at the `level` the caller captured, else the level in
@@ -267,16 +300,10 @@ export async function recordDecision(
     raw,
     'record-decision reads one JSON object on stdin: {"class", "what", "reverse", "record"?, "level"?, "key"?, "outcome"?}',
   );
-  // A recovery records an already-published, wide-level provisional decision
-  // after a crash or a policy-read failure. It needs the durable decision
-  // record and reversal key; a caller's old `posted` assertion alone never
-  // creates this exception.
-  const recovering =
-    input.recovered === true &&
-    PROVISIONAL_CLASSES.has(input.class as DecisionClass) &&
-    oneLine(input.key) &&
-    isRecordUrl(input.record) &&
-    input.record !== "";
+  // A recovery is only the completion of a provisional reply that the forge
+  // already holds. Its original publication time is the reversal boundary.
+  const recoveredAt = await recoveredReplyAt(input);
+  const recovering = recoveredAt !== null;
   // Otherwise the level the action was authorized under, when the caller
   // captured it: the configuration can change between the action and this
   // command.
@@ -297,7 +324,7 @@ export async function recordDecision(
     );
   await store.update((s) => {
     const entry = {
-      at: currentIso(),
+      at: recoveredAt ?? currentIso(),
       round: s.rounds,
       level,
       class: input.class,

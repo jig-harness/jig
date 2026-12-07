@@ -206,7 +206,11 @@ describe("provisional-reply.ts", () => {
       expect(forge.resolved()).toEqual(["PRRT_p"]);
       const { decisions: d } = await decisions(forge);
       expect(d).toHaveLength(1);
-      expect(d[0]).toMatchObject({ level: "wide", outcome: "wont-fix" });
+      expect(d[0]).toMatchObject({
+        at: "2026-10-27T00:01:00.000Z",
+        level: "wide",
+        outcome: "wont-fix",
+      });
     },
   );
 
