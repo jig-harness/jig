@@ -98,11 +98,13 @@ export interface HubTick {
    * when to refresh its active targets. Null entries name absent or stale
    * copies. String entries mark copies deferred to another page or too large
    * for an answer on their own. A failed call or exhausted read deadline
-   * returns null. The `merges` part shares its round's deadline, but its
-   * failure is its own: it holds no later read of the repository's other part
-   * and leaves the receipt's hub status alone, is answered from the copy alone
-   * (the hub reads nothing through for it) and ends with the tick's `bound`.
-   * A `continuation` asks again for deferred copies, in a window of its own.
+   * returns null. The `merges` part is answered in pages from a pool
+   * (`hub-forge.ts`), so each page asks with a call budget of its own from
+   * when it runs, not the round's shared deadline; its failure is its own: it
+   * holds no later read of the repository's other part and leaves the
+   * receipt's hub status alone, is answered from the copy alone (the hub
+   * reads nothing through for it) and ends with the tick's `bound`. A
+   * `continuation` asks again for deferred copies, in a window of its own.
    */
   read(
     targets: readonly HubReadTarget[],
@@ -574,8 +576,16 @@ export async function beginHubTick(
     if (!hello.repositories.includes(repository))
       return targets.map(() => null);
     const began = performance.now();
+    // Merge pages queue behind the merges' pool (`hub-forge.ts`), so a page's
+    // call budget starts when it runs: the round's shared deadline would
+    // expire while a page still waits for a slot and leave it answered null.
+    // The tick's bound still caps every call.
     const timeoutMs = Math.min(
-      roundTimeLeft(targets, repository, began, continuation),
+      part === "merges"
+        ? continuation
+          ? CONTINUATION_MS
+          : CALL_MS
+        : roundTimeLeft(targets, repository, began, continuation),
       bound === undefined
         ? Number.POSITIVE_INFINITY
         : Math.floor(bound.deadline - currentMs()),

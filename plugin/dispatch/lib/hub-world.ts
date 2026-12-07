@@ -60,10 +60,12 @@ import {
   type HubCopies,
   type HubReads,
   hubForgeReads,
+  MERGE_READ_CONCURRENCY,
   readHubMerges,
   readHubPulls,
 } from "./hub-forge.ts";
 import type { HubHeld, HubTick } from "./hub-tick.ts";
+import { pool } from "./pool.ts";
 import { secondsLeft, type TickBound } from "./sources/bounded.ts";
 import { releaseStationOn } from "./release-handoff.ts";
 import { readForge } from "./tick-forge.ts";
@@ -231,6 +233,7 @@ export function hubWorldView(
     string,
     Promise<Held<Map<number, HubHeld>> | null>
   >();
+  const mergePages = pool(MERGE_READ_CONCURRENCY);
   const lookup = (name: string) => {
     let read = repositories.get(name);
     if (read === undefined) {
@@ -288,6 +291,7 @@ export function hubWorldView(
             repo.held,
             followupWindow(repo.slug, since, tickMs),
             own?.bound,
+            mergePages,
           );
     });
   // The open pulls and the window's merges: one round, asked together.
