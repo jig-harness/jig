@@ -7,6 +7,7 @@ import { runJob } from "./jobs.ts";
 import { DIRECTORY_PARTITION, repositoryPartition } from "./partitions.ts";
 import type { JobHandler } from "./scheduling.ts";
 import type { UnitContext } from "./unit.ts";
+import { failedToReleaseRead } from "./world-sweep-retry.ts";
 import {
   completeDueRead,
   takeDueRead,
@@ -68,9 +69,17 @@ async function retryMarkedRead(
     name: "hub.world.marked-read-failed",
     at,
     code: failure.code,
-    fields: { partition, target, retryBudgetExpired },
+    fields: { partition, target, retryBudgetExpired, reason: failure.reason },
   });
-  if (retryBudgetExpired || failure.code === "too-costly") {
+  // A target the forge does not show (gone, or in a repository the App
+  // cannot see) backs off like a timed-out read, so the job goes on to other
+  // due targets instead of taking it again as soon as its claim lapses.
+  if (
+    !failedToReleaseRead(failure) &&
+    (retryBudgetExpired ||
+      failure.code === "too-costly" ||
+      failure.code === "not-found")
+  ) {
     const deferred = await ports.storage.run(unit, partition, completeDueRead, {
       target,
       recoverAt,

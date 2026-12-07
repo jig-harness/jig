@@ -1,4 +1,10 @@
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import {
+  Defect,
+  failed,
+  ok,
+  type Failure,
+  type Outcome,
+} from "../../shared/outcome.ts";
 import { listHosts } from "./host-operations.ts";
 import { readJobProgress, runJob, type StepResult } from "./jobs.ts";
 import { DIRECTORY_PARTITION, repositoryPartition } from "./partitions.ts";
@@ -21,6 +27,7 @@ import {
 import {
   batchReadFailure,
   failedToReleaseRead,
+  noteContended,
   sweepReadResult,
   type ReadResult,
   type Retry,
@@ -217,6 +224,8 @@ async function readQueue(
       lane.retry,
     );
     if (!read.ok) return read;
+    if (read.value.kind === "busy")
+      return ok({ next: lane, progressed: false });
     return ok(
       read.value.kind === "retry"
         ? waitForRetry(lane, read.value.retry)
@@ -418,6 +427,10 @@ type Chunk = {
   outcome: Outcome<void>;
 };
 
+/**
+ * End the walk: the job finishes and waits for the next hour whatever it
+ * confirmed, and the run still reports the lanes it left unconfirmed.
+ */
 function finishWalk(
   job: string,
   walk: Walk,
@@ -426,14 +439,12 @@ function finishWalk(
   const missed = [
     ...new Set([...walk.missed, ...walk.pending.map(laneName)]),
   ].sort((a, b) => a.localeCompare(b));
-  const progress = idle(walk.startedAt);
-  if (missed.length === 0)
-    return { progress, done: true, retainProgress: true };
-  chunk.outcome = failed(
-    "stale",
-    `${job} left targets unconfirmed in ${missed.join(", ")}`,
-  );
-  return { progress, done: false, yield: true };
+  if (missed.length > 0)
+    chunk.outcome = failed(
+      "stale",
+      `${job} left targets unconfirmed in ${missed.join(", ")}`,
+    );
+  return { progress: idle(walk.startedAt), done: true, retainProgress: true };
 }
 
 /**
@@ -444,6 +455,46 @@ function finishWalk(
  */
 function pauseWalk(walk: Walk): StepResult<Progress> {
   return { progress: walk, done: false, yield: true };
+}
+
+function contended(ports: WorldJobPorts, failure: Failure): boolean {
+  if (failure.code === "busy") return !failedToReleaseRead(failure);
+  // `readWithin` turns a store throw into a Defect outcome before it reaches
+  // this boundary. Recover the storage classification from that cause so a
+  // locked read yields the checkpoint just like a returned busy failure.
+  return (
+    failure.code === "defect" &&
+    failure.cause instanceof Defect &&
+    ports.storage.thrownClass?.(failure.cause.cause) === "busy"
+  );
+}
+
+/**
+ * Run one turn of the walk. A locked store is contention, not a failure of
+ * the walk: the chunk keeps the checkpoint the last turn saved, releases the
+ * job lease and lets a later chunk take the turn again.
+ */
+async function turnOrPause(
+  ports: WorldJobPorts,
+  context: UnitContext,
+  walk: Walk,
+  turn: () => Promise<Outcome<StepResult<Progress>>>,
+): Promise<Outcome<StepResult<Progress>>> {
+  let stepped: Outcome<StepResult<Progress>>;
+  try {
+    stepped = await turn();
+  } catch (thrown) {
+    if (
+      thrown instanceof Defect ||
+      ports.storage.thrownClass?.(thrown) !== "busy"
+    )
+      throw thrown;
+    const message = thrown instanceof Error ? thrown.message : String(thrown);
+    stepped = failed("busy", message, thrown);
+  }
+  if (stepped.ok || !contended(ports, stepped.failure)) return stepped;
+  noteContended(ports, context, "walk", stepped.failure);
+  return ok(pauseWalk(walk));
 }
 
 function advanceWalk(
@@ -539,28 +590,30 @@ export function sweepHandler(
         if (lane === undefined)
           return ok({ progress: walk, done: false, yield: true });
         if (sliceReached(ports, unit)) return ok(pauseWalk(walk));
-        const result = await (lane.kind === "repo"
-          ? readRepository(ports, reader, unit, lane, walk.startedAt)
-          : readQueue(ports, reader, unit, lane, walk.startedAt));
-        if (!result.ok) return result;
-        const remaining = walk.pending.filter((entry) => entry !== lane);
-        const progress = advanceWalk(
-          walk,
-          lane,
-          remaining,
-          result.value,
-          chunk,
-        );
-        return ok(
-          shouldYield(
-            progress,
+        return turnOrPause(ports, unit, walk, async () => {
+          const result = await (lane.kind === "repo"
+            ? readRepository(ports, reader, unit, lane, walk.startedAt)
+            : readQueue(ports, reader, unit, lane, walk.startedAt));
+          if (!result.ok) return result;
+          const remaining = walk.pending.filter((entry) => entry !== lane);
+          const progress = advanceWalk(
+            walk,
+            lane,
+            remaining,
+            result.value,
             chunk,
-            sliceReached(ports, unit),
-            ports.clock.now(),
-          )
-            ? pauseWalk(progress)
-            : { progress, done: false },
-        );
+          );
+          return ok(
+            shouldYield(
+              progress,
+              chunk,
+              sliceReached(ports, unit),
+              ports.clock.now(),
+            )
+              ? pauseWalk(progress)
+              : { progress, done: false },
+          );
+        });
       },
     );
     return ran.ok ? chunk.outcome : ran;

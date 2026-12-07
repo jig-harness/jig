@@ -256,7 +256,7 @@ test("the sweep re-reads a merged pull request the copy still holds, one whose m
   }
 });
 
-test("an unreachable target leaves the sweep stale while later targets are read", async () => {
+test("an unreachable target leaves the sweep stale while later targets are read, and the walk still finishes for the hour", async () => {
   const { close, context, metrics, ports, put } = fixture();
   try {
     expect((await put([pull(1, false), pull(2, false)])).ok).toBe(true);
@@ -285,7 +285,11 @@ test("an unreachable target leaves the sweep stale while later targets are read"
       readJob,
       { job: SWEEP_JOB },
     );
-    expect(held.ok && held.value?.finishedAt).toBeNull();
+    expect(held.ok && held.value?.finishedAt).toBe(START);
+    ports.advance(2_000);
+    expect(
+      await handler(context(), { job: SWEEP_JOB, dueAt: ports.clock.now() }),
+    ).toEqual(ok(undefined));
   } finally {
     close();
   }

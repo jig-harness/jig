@@ -3,7 +3,11 @@ import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
 import { outboundFailure } from "../../../shared/outbound/failure.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
 import type { HubEvent } from "../../core/observability.ts";
-import { readJob, takeInFlightRead } from "../../core/operations.ts";
+import {
+  readJob,
+  releaseInFlightRead,
+  takeInFlightRead,
+} from "../../core/operations.ts";
 import {
   DIRECTORY_PARTITION,
   repositoryPartition,
@@ -307,6 +311,53 @@ test("an individual read can expire and release its lease within the parent time
         ok("confirmed"),
       ),
     ).toEqual(ok({ taken: true, value: "confirmed" }));
+  } finally {
+    close();
+  }
+});
+
+test("a timed-out read reports a failed lease release from the actual boundaries", async () => {
+  const { close, context, ports } = fixture();
+  try {
+    const partition = repositoryPartition(LARGE);
+    const releaseFailure = {
+      ...ports,
+      storage: {
+        ...ports.storage,
+        run: (async (unit, storedPartition, op, input) => {
+          if (op === releaseInFlightRead)
+            return failed("busy", "the fixture's store is locked");
+          return ports.storage.run(unit, storedPartition, op, input);
+        }) as typeof ports.storage.run,
+      },
+    };
+    const result = await withWorldReadLease(
+      releaseFailure,
+      context(),
+      partition,
+      "pull:1",
+      (unit) =>
+        readWithin(
+          releaseFailure,
+          unit,
+          1,
+          (bounded) =>
+            new Promise<Outcome<void, "unreachable">>((resolve) => {
+              bounded.signal.addEventListener(
+                "abort",
+                () => resolve(failed("unreachable", "stopped")),
+                { once: true },
+              );
+            }),
+        ),
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      failure: {
+        code: "deadline-passed",
+        cause: { release: { code: "busy" } },
+      },
+    });
   } finally {
     close();
   }
