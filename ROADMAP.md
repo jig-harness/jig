@@ -25,7 +25,7 @@ usually uses the login of the person who started the drive. Only its
 instructions stop it from a few things it must never do. It could answer a
 question it left for a person, push while a person holds pushes, or merge.
 It could also loosen a check, resolve a review thread nobody answered, or
-edit the records the dispatcher reads and the plugin copy its timers run.
+edit the plugin copy its timers run.
 Each of these gets a mechanism that runs instead: a hook, a permission rule
 or a credential of its own. The
 [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)

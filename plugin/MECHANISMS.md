@@ -1000,9 +1000,17 @@ stops a model. A team that runs passes unattended should know which:
   the session from following one.
 - **The machine's state folders.** Launch records, walls, receipts, the
   outcome log and the drive's state are files under `~/.local/state/jig/`,
-  writable by every session the same user runs. Leases and tokens fence the
-  scripts that write them (`jig dispatch result` checks its record's token);
-  nothing fences a direct write.
+  writable by unrestricted sessions running as the same operating-system
+  user. Leases and tokens fence the scripts that write them
+  (`jig dispatch result` checks its record's token). When loading launches
+  for scheduling or for the launch report, the dispatcher compares each
+  record's identifier, repository, action, pull request, item and creation
+  time with the corresponding SQLite columns. It refuses a record when
+  these copies disagree and reports the mismatch. This catches accidental
+  edits to either copy of those fields. The ability of an unrestricted
+  session to change both the state and the data used to check it is an
+  accepted risk. Revisit it if the state writer or verification data can
+  be protected from the pass.
 - **Sending a person's command.** `jig send` refuses a person's commands
   in a session the line started (`JIG_LAUNCH`), but in a person's own
   session it cannot tell their yes from the model's: that the operator

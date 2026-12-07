@@ -115,6 +115,8 @@ export { targetOf } from "./launch-target.ts";
 import type { SessionResult } from "./session-result-types.ts";
 import { type ControlRows, controlRows, EMPTY } from "./launch-control-rows.ts";
 import { settleStewardRequestInTx } from "./steward-requests.ts";
+import { matchesLaunchIdentity, type LaunchRow } from "./launch-identity.ts";
+export type { LaunchRow } from "./launch-identity.ts";
 import { isoOf, parseMs } from "../../shared/time.ts";
 
 /** What a launch starts: a re-arm of a stopped drive, a takeover of a wedged one, a pickup's `do-item` session, or a merge's follow-up pass. */
@@ -514,35 +516,22 @@ function isExit(value: unknown): value is LaunchExit {
   );
 }
 
-/** One record's row as the table holds it. */
-export interface LaunchRow {
-  id: string;
-  record: string;
-  claim: string | null;
-  exit: string | null;
-  result: string | null;
-  result_next?: string | null;
-  /** A pickup that waits on a tracker's rate limit: when it may start again. */
-  result_until?: string | null;
-  /** What a `waits` result waits for, as JSON (`wait-for.ts`). */
-  result_wait?: string | null;
-  refusal?: string | null;
-  /** A pass's framed decision, kept beside its `failed` result, which reads as `parked` (`framed-result.ts`). */
-  result_decision?: string | null;
-  report?: string | null;
-  sessions?: string | null;
-}
-
 /** The tick's part of a row, with its samples and episodes; `null` when it does not read as a record. */
 export function recordOf(
   row: LaunchRow,
   root: string,
   control?: Map<string, ControlRows>,
   db: Database = stateDb(root),
+  onIdentityMismatch?: () => void,
 ): LaunchRecord | null {
   const value = parseJson(row.record, `launch record ${row.id}`);
-  // A record whose embedded id names another row would read that row's claim and exit.
-  if (!isLaunchRecord(value) || value.id !== row.id) return null;
+  // The indexed identity is written with the record and remains fixed on rewrites.
+  // Disagreement means a reader cannot trust either representation of its target.
+  if (!isLaunchRecord(value)) return null;
+  if (!matchesLaunchIdentity(row, value)) {
+    onIdentityMismatch?.();
+    return null;
+  }
   // A supplied map is authoritative: a launch it lacks has no samples or episodes.
   const rows =
     control === undefined
@@ -767,9 +756,14 @@ export async function readLaunches(
   const records: ReadRecord[] = [];
   const unreadable: string[] = [];
   for (const row of all) {
-    const record = recordOf(row, root, control, db);
+    let identityMismatch = false;
+    const record = recordOf(row, root, control, db, () => {
+      identityMismatch = true;
+    });
     if (record === null) {
-      unreadable.push(`launch record ${row.id} in ${statePath(root)}`);
+      unreadable.push(
+        `launch record ${row.id} in ${statePath(root)}${identityMismatch ? ": indexed identity does not match" : ""}`,
+      );
       continue;
     }
     records.push({

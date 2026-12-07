@@ -81,10 +81,19 @@ async function runWrapper(w: World, id: string, token: string) {
  * on the pull request the launch claim this host posted for it, with no end.
  * The drive it starts exits `EXIT`. Returns this host as its claims name it.
  */
-function launched(w: World): string {
+function launched(
+  w: World,
+  fields: Partial<Parameters<typeof earlierRecord>[1]> = {},
+): string {
   w.setConfig(CONFIG);
   machineFile(w, [account(w, "a", "a@example.com")]);
-  earlierRecord(w, { id: ID, account: "a", token: TOKEN, facts: FACTS });
+  earlierRecord(w, {
+    id: ID,
+    account: "a",
+    token: TOKEN,
+    facts: FACTS,
+    ...fields,
+  });
   const host = hostOf(dispatchState(w));
   const draft: LaunchDraft = {
     stage: "drive",
@@ -166,11 +175,8 @@ describe("the wrapper ends its launch's shared claim", () => {
   it("ends a hostless follow-up marker naming its local record and stamps its host", async () => {
     const w = world();
     current = w;
-    const host = launched(w);
-    earlierRecord(w, {
-      id: ID,
-      account: "a",
-      token: TOKEN,
+    const host = launched(w, {
+      facts: "",
       action: "followup",
       command: "/followup",
       routineTags: true,
@@ -196,11 +202,8 @@ describe("the wrapper ends its launch's shared claim", () => {
   it("ends a follow-up pass it stopped at its deadline with its own report, and the marker carries its writer and cause, never its text", async () => {
     const w = world();
     current = w;
-    launched(w);
-    earlierRecord(w, {
-      id: ID,
-      account: "a",
-      token: TOKEN,
+    launched(w, {
+      facts: "",
       action: "followup",
       command: "/followup",
       routineTags: true,
@@ -239,11 +242,8 @@ describe("the wrapper ends its launch's shared claim", () => {
   it("leaves a hostless follow-up marker for another launch untouched", async () => {
     const w = world();
     current = w;
-    launched(w);
-    earlierRecord(w, {
-      id: ID,
-      account: "a",
-      token: TOKEN,
+    launched(w, {
+      facts: "",
       action: "followup",
       command: "/followup",
       routineTags: true,

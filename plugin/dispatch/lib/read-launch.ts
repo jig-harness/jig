@@ -1,6 +1,11 @@
 /** Read one launch without creating or migrating dispatcher state. */
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { isLaunchRecord, type LaunchRecord } from "./launches.ts";
+import {
+  isLaunchRecord,
+  type LaunchRecord,
+  type LaunchRow,
+} from "./launches.ts";
+import { matchesLaunchIdentity } from "./launch-identity.ts";
 import { readOnlyStateDb } from "./state.ts";
 
 export function readLaunch(
@@ -13,15 +18,21 @@ export function readLaunch(
   const { db } = opened.value;
   try {
     const row = db
-      .query<{ record: string }, [string]>(
-        "SELECT record FROM launches WHERE id = ?",
-      )
+      .query<LaunchRow, [string]>("SELECT * FROM launches WHERE id = ?")
       .get(id);
     if (row === null) return ok(null);
     const record: unknown = JSON.parse(row.record);
-    return isLaunchRecord(record) && record.id === id
+    if (!isLaunchRecord(record))
+      return failed(
+        "launch-unreadable",
+        "the dispatch launch record is invalid",
+      );
+    return matchesLaunchIdentity(row, record)
       ? ok(record)
-      : failed("launch-unreadable", "the dispatch launch record is invalid");
+      : failed(
+          "launch-unreadable",
+          "the dispatch launch record's indexed identity does not match",
+        );
   } catch (error) {
     return failed(
       "launch-unreadable",
