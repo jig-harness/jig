@@ -13,6 +13,7 @@ import { closeStateDb, stateDb } from "../lib/state.ts";
 import {
   expiredPickupReads,
   PICKUP_READ_REUSE_DAYS,
+  recordNames,
   removeExpiredPickupReads,
   trimmedDigest,
   trimSupersededDigests,
@@ -166,32 +167,59 @@ const RECORDS: Array<[string, unknown]> = [
   ["cause out", { kind: "cause", record: "u2" }],
 ];
 
+/** The entries a tick reads again for a record, by the record's own names, in every list that holds them. */
+function namedEntries(digest: StewardDigest, record: Record<string, unknown>) {
+  const names = recordNames([record]).names;
+  return {
+    drives: digest.drives.filter((d) => names.has(`PR #${d.number}`)),
+    needs: digest.needs.filter((n) => names.has(n.target)),
+    queue: digest.queue.filter((i) => names.has(i.identifier)),
+    passes: digest.passes.filter((p) => names.has(p.record)),
+    unreported: (digest.unreported ?? []).filter((r) => names.has(r.record)),
+    targets: (digest.targets ?? []).filter((t) => names.has(t.target)),
+    releases: (digest.releases ?? []).filter((r) => names.has(r.target)),
+    backlog: digest.backlog,
+    refused: digest.refused,
+    remit: digest.remit,
+  };
+}
+
 describe("a trimmed steward digest", () => {
-  test("answers every record kind's membership as the whole digest does", () => {
+  test("keeps whole, and answers membership for, every entry the run's own records name", () => {
     const whole = fullDigest();
-    const trimmed = trimmedDigest(whole);
-    for (const [label, record] of RECORDS) {
-      const expected = label.endsWith(" in");
+    for (const [label, record] of RECORDS.filter(([l]) => l.endsWith(" in"))) {
+      const trimmed = trimmedDigest(whole, recordNames([record]));
       const r = record as StewardRecord;
-      expect([label, recordBelongsToDigest(r, whole)]).toEqual([
+      expect([label, recordBelongsToDigest(r, whole)]).toEqual([label, true]);
+      expect([label, recordBelongsToDigest(r, trimmed)]).toEqual([label, true]);
+      const kept = record as Record<string, unknown>;
+      expect([label, namedEntries(trimmed, kept)]).toEqual([
         label,
-        expected,
-      ]);
-      expect([label, recordBelongsToDigest(r, trimmed)]).toEqual([
-        label,
-        expected,
+        namedEntries(whole, kept),
       ]);
     }
   });
 
-  test("keeps the backlog and refusals and drops the output", () => {
-    const text = JSON.stringify(trimmedDigest(fullDigest()));
+  test("keeps the history only for a run that re-arms", () => {
+    const whole = fullDigest();
+    const rearm = trimmedDigest(whole, recordNames([RECORDS[0]?.[1]]));
+    expect(rearm.history).toEqual(whole.history);
+    const need = trimmedDigest(
+      whole,
+      recordNames([{ kind: "need", target: "#5" }]),
+    );
+    expect(need.history).toBeUndefined();
+  });
+
+  test("keeps the backlog and refusals and drops every entry no record names", () => {
+    const text = JSON.stringify(trimmedDigest(fullDigest(), recordNames([])));
     expect(text).toContain('"followup-failed"');
     expect(text).toContain('"refusal":"held"');
     for (const dropped of [
       "transcript",
       "out out",
       "long reason",
+      "long text",
       "h h",
       '"said":"said"',
     ])
@@ -241,6 +269,35 @@ describe("trimming superseded runs", () => {
     expect(rows.find((r) => r.id === "a1")?.submitted).toBe(1);
     expect(rows.find((r) => r.id === "a2")?.submitted).toBe(0);
     expect(trimSupersededDigests(10 * DAY, dir).runs).toBe(0);
+  });
+
+  test("a cut run keeps whole what its submitted records name", () => {
+    const dir = root();
+    const db = stateDb(dir);
+    keepStewardRun("old", fullDigest(), 0, dir);
+    keepStewardRun("new", fullDigest(), DAY, dir);
+    db.query(
+      "INSERT INTO steward_records (run, repo, value) VALUES ('old', 'o/r', ?), ('old', 'o/r', ?)",
+    ).run(
+      JSON.stringify({ kind: "need", target: "PR #3", reason: "r" }),
+      JSON.stringify({
+        kind: "settle",
+        target: "#10",
+        action: "close",
+        pr: "PR #21",
+        reason: "r",
+      }),
+    );
+    db.query("UPDATE steward_runs SET submitted = 1").run();
+    expect(trimSupersededDigests(2 * DAY, dir).runs).toBe(1);
+    const cut = readStewardDigest("old", dir);
+    if (!cut.ok) throw new Error(cut.failure.reason);
+    const whole = fullDigest();
+    expect(cut.value.drives).toEqual(
+      whole.drives.filter((d) => d.number === 3),
+    );
+    expect(cut.value.targets).toEqual(whole.targets);
+    expect(cut.value.queue).toEqual([]);
   });
 
   test("a trimmed run still reads as a digest and its backlog still counts as judged", () => {
@@ -308,7 +365,7 @@ describe("pickup read retention", () => {
     put.run("delegated-merge:o/r:1:abc", old);
     put.run("delegated-merge-cursor:o/r:audit", old);
     put.run("legacy", null);
-    expect(expiredPickupReads(now, dir).rows).toBe(1);
+    expect(expiredPickupReads(db, now).rows).toBe(1);
     expect(removeExpiredPickupReads(now, dir)).toBe(1);
     const keys = (
       db.query("SELECT key FROM pickup_reads ORDER BY key").all() as Array<{

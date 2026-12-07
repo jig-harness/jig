@@ -158,7 +158,7 @@ export const gcCommand = command(
   } as const),
   {
     brief: message`Report and collect what agent sessions leave on this machine.`,
-    description: message`Reports the scratch directories, tool state, worktrees, old receipts and idle Orca run tabs (the repository's kinds, and the machine's Orca kind, which the user's gc.orca.command enables), with the evidence that their owners have finished, and writes a receipt for the run. Nothing is removed unless the run collects: with --collect, or with --scheduled on the configured collection weekday or under disk pressure.`,
+    description: message`Reports the scratch directories, tool state, worktrees, old receipts, idle Orca run tabs and the dispatcher's state past its retention (the repository's kinds, the machine's Orca kind, which the user's gc.orca.command enables, and its dispatch-state kind), with the evidence that their owners have finished, and writes a receipt for the run. Nothing is removed unless the run collects: with --collect, or with --scheduled on the configured collection weekday or under disk pressure.`,
   },
 );
 

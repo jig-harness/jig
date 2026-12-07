@@ -5,11 +5,15 @@
  *
  * - **Steward digests.** A pass's digest is its whole input, often over a
  *   megabyte. Once a newer pass of the same repository has replaced it and
- *   its own pass no longer runs, the digest is cut to what later reads
- *   check: the facts each record kind's membership reads, the backlog the
- *   judged-members read takes and the refused orders the refusal count
- *   reads. The run keeps its time, its submitted flag, its records and the
- *   SHA-256 and length of the whole digest.
+ *   its own pass no longer runs, no record can join the run any more, so the
+ *   digest is cut to what later reads take from it: the backlog, the remit
+ *   and the refused orders, and every entry one of the run's own records
+ *   names (a drive, a need, a queue item, a target, a release, a pass, an
+ *   unreported run), kept whole, with the history when a record re-arms. Each
+ *   tick reads a record's run digest again only by that record's own names,
+ *   so it reads the same entries as before. The run keeps its time, its
+ *   submitted flag, its records and the SHA-256 and length of the whole
+ *   digest.
  * - **Pickup reads.** A cached read nothing has read or written for
  *   `PICKUP_READ_REUSE_DAYS` can no longer be reused: every live key is read
  *   on the tick that needs it. The merge journal's durable entries are never
@@ -19,11 +23,12 @@
  */
 import type { Database } from "bun:sqlite";
 import { existsSync, statSync } from "node:fs";
-import { attempt, ok } from "../../shared/outcome.ts";
-import { reclaimFreedSpace } from "../../shared/records/reclaim.ts";
 import { swallow } from "../../shared/errors.ts";
-import { inTransaction, stateDb, statePath } from "./state.ts";
+import { isRecord } from "../../shared/guards.ts";
+import { attempt } from "../../shared/outcome.ts";
+import { reclaimFreedSpace } from "../../shared/records/reclaim.ts";
 import { MERGE_JOURNAL_KEY_PREFIX } from "./pickup-reads.ts";
+import { inTransaction, stateDb, statePath } from "./state.ts";
 import {
   digestFingerprint,
   isStewardDigest,
@@ -41,83 +46,79 @@ const UNREADABLE_TRIMMED = JSON.stringify({
   trimmed: "unreadable digest removed once a newer run replaced it",
 });
 
-/** The digest cut to the fields `MEMBERSHIP` (`steward.ts`) and the backlog and refusal reads take. */
-export function trimmedDigest(digest: StewardDigest): StewardDigest {
-  const trimmed = {
+/** What a run's records name: their targets and the passes or runs they name. */
+export interface RecordNames {
+  names: ReadonlySet<string>;
+  rearms: boolean;
+}
+
+/** The names the run's record values carry, read without judging the records. */
+export function recordNames(values: readonly unknown[]): RecordNames {
+  const names = new Set<string>();
+  let rearms = false;
+  for (const value of values) {
+    if (!isRecord(value)) continue;
+    if (value.kind === "rearm") rearms = true;
+    for (const field of ["target", "record"])
+      if (typeof value[field] === "string") names.add(value[field] as string);
+    if (Array.isArray(value.targets))
+      for (const t of value.targets) if (typeof t === "string") names.add(t);
+  }
+  return { names, rearms };
+}
+
+/**
+ * The digest cut to what later reads take: the backlog, remit and refused
+ * orders, and each entry the run's records name, whole.
+ */
+export function trimmedDigest(
+  digest: StewardDigest,
+  { names, rearms }: RecordNames,
+): StewardDigest {
+  const named = <T>(list: readonly T[] | undefined, name: (t: T) => string) =>
+    (list ?? []).filter((entry) => names.has(name(entry)));
+  return {
     version: 1,
     repo: digest.repo,
     ...(digest.backlog === undefined ? {} : { backlog: digest.backlog }),
     ...(digest.remit === undefined ? {} : { remit: digest.remit }),
-    drives: digest.drives.map((drive) => ({
-      number: drive.number,
-      class: drive.class,
-      ...(drive.stewardRedrive === undefined
-        ? {}
-        : { stewardRedrive: drive.stewardRedrive }),
-    })),
-    needs: digest.needs.map((need) => ({ target: need.target })),
-    queue: digest.queue.map((issue) => ({
-      identifier: issue.identifier,
-      assignee: issue.assignee,
-    })),
-    passes: digest.passes.map((pass) => ({
-      record: pass.record,
-      action: pass.action,
-      target: pass.target,
-      question: null,
-      said: null,
-    })),
+    drives: named(digest.drives, (drive) => `PR #${drive.number}`),
+    needs: named(digest.needs, (need) => need.target),
+    queue: named(digest.queue, (issue) => issue.identifier),
+    passes: named(digest.passes, (pass) => pass.record),
     failures: [],
     load: null,
+    ...(rearms && digest.history !== undefined
+      ? { history: digest.history }
+      : {}),
     ...(digest.unreported === undefined
       ? {}
-      : {
-          unreported: digest.unreported.map((run) => ({ record: run.record })),
-        }),
+      : { unreported: named(digest.unreported, (run) => run.record) }),
     ...(digest.targets === undefined
       ? {}
-      : {
-          targets: digest.targets.map((target) => ({
-            target: target.target,
-            pullRequests: target.pullRequests.ok
-              ? ok(
-                  target.pullRequests.value.map((pr) => ({
-                    number: pr.number,
-                  })),
-                )
-              : target.pullRequests,
-          })),
-        }),
+      : { targets: named(digest.targets, (target) => target.target) }),
     ...(digest.releases === undefined
       ? {}
-      : {
-          releases: digest.releases.map((release) => ({
-            target: release.target,
-            checkRuns: release.checkRuns.ok
-              ? ok({ runs: release.checkRuns.value.runs })
-              : release.checkRuns,
-          })),
-        }),
+      : { releases: named(digest.releases, (release) => release.target) }),
     ...(digest.refused === undefined ? {} : { refused: digest.refused }),
   };
-  // The cut keeps every field the readers of a superseded run take; the rest of the type stays unset on purpose.
-  return trimmed as unknown as StewardDigest;
 }
 
-/** The text a superseded run keeps in place of `text`. */
-function trimmedText(text: string): string {
+/** The text a superseded run keeps in place of `text`, or `null` when it does not read as a digest. */
+function trimmedText(text: string, names: RecordNames): string | null {
   const parsed = attempt("unreadable", "the steward digest does not read", () =>
     JSON.parse(text),
   );
   return parsed.ok && isStewardDigest(parsed.value)
-    ? JSON.stringify(trimmedDigest(parsed.value))
-    : UNREADABLE_TRIMMED;
+    ? JSON.stringify(trimmedDigest(parsed.value, names))
+    : null;
 }
 
 /**
  * The runs whose whole digest no later read needs: a newer run of the same
  * repository exists, and no launch of its own still runs (a launch row with
- * no exit), nor is it still being started (no launch row yet, kept within
+ * no exit, which a pass that died without one keeps until the tick prunes
+ * its row), nor is it still being started (no launch row yet, kept within
  * the hour).
  */
 const TRIMMABLE = `
@@ -127,46 +128,75 @@ const TRIMMABLE = `
     AND NOT EXISTS (SELECT 1 FROM launches l WHERE l.id = s.id AND l.exit IS NULL)
     AND (s.at_ms <= ? OR EXISTS (SELECT 1 FROM launches l WHERE l.id = s.id))`;
 
-/** How many superseded runs still hold their whole digest, and its bytes. */
+/** How many superseded runs still hold their whole digest, and its bytes; `db` may be read-only. */
 export function trimmableDigests(
+  db: Database,
   nowMs: number,
-  root?: string,
 ): { runs: number; bytes: number } {
-  const row = stateDb(root)
+  return db
     .query(
       `SELECT count(*) AS runs, coalesce(sum(length(CAST(s.digest AS BLOB))), 0) AS bytes ${TRIMMABLE}`,
     )
     .get(nowMs - STARTING_MS) as { runs: number; bytes: number };
-  return row;
+}
+
+/** What one cut gave up; `unreadable` counts digests that did not read and were replaced whole. */
+export interface TrimResult {
+  runs: number;
+  bytes: number;
+  unreadable: number;
 }
 
 /**
  * Cut each superseded run's digest, one run per transaction so a tick waits
  * at most one row's rewrite. The run keeps the whole digest's SHA-256 and
  * length (from the insert, or computed here for a run an earlier release
- * kept). Returns the runs cut and the bytes their digests gave up.
+ * kept).
  */
 export function trimSupersededDigests(
   nowMs: number,
   root?: string,
-): { runs: number; bytes: number } {
+): TrimResult {
   const db = stateDb(root);
   const ids = db
     .query(`SELECT s.id AS id ${TRIMMABLE} ORDER BY s.at_ms`)
     .all(nowMs - STARTING_MS) as Array<{ id: string }>;
-  let runs = 0;
-  let bytes = 0;
+  const result: TrimResult = { runs: 0, bytes: 0, unreadable: 0 };
   for (const { id } of ids) {
-    const freed = inTransaction(db, () => trimRun(db, id, nowMs));
-    if (freed === null) continue;
-    runs++;
-    bytes += freed;
+    const cut = inTransaction(db, () => trimRun(db, id, nowMs));
+    if (cut === null) continue;
+    result.runs++;
+    result.bytes += cut.bytes;
+    if (cut.unreadable) {
+      result.unreadable++;
+      swallow(
+        new Error(`steward run ${id} kept a digest that does not read`),
+        "its text is removed with the superseded digests",
+      );
+    }
   }
-  return { runs, bytes };
+  return result;
 }
 
-/** Cut one run's digest, when it is still whole; the bytes it gave up. */
-function trimRun(db: Database, id: string, nowMs: number): number | null {
+/** The values of the records a run submitted, each parsed or `null`. */
+function runRecordValues(db: Database, id: string): unknown[] {
+  const rows = db
+    .query("SELECT value FROM steward_records WHERE run = ?")
+    .all(id) as Array<{ value: string }>;
+  return rows.map((row) => {
+    const parsed = attempt("unreadable", "the record does not read", () =>
+      JSON.parse(row.value),
+    );
+    return parsed.ok ? parsed.value : null;
+  });
+}
+
+/** Cut one run's digest, when it is still whole. */
+function trimRun(
+  db: Database,
+  id: string,
+  nowMs: number,
+): { bytes: number; unreadable: boolean } | null {
   const row = db
     .query(
       "SELECT digest, digest_sha256 AS sha256, digest_bytes AS bytes FROM steward_runs WHERE id = ? AND trimmed_at_ms IS NULL",
@@ -181,32 +211,37 @@ function trimRun(db: Database, id: string, nowMs: number): number | null {
     row.sha256 === null || row.bytes === null
       ? digestFingerprint(row.digest)
       : { sha256: row.sha256, bytes: row.bytes };
-  const next = trimmedText(row.digest);
+  const cut = trimmedText(row.digest, recordNames(runRecordValues(db, id)));
+  const next = cut ?? UNREADABLE_TRIMMED;
   db.query(
     "UPDATE steward_runs SET digest = ?, digest_sha256 = ?, digest_bytes = ?, trimmed_at_ms = ? WHERE id = ?",
   ).run(next, whole.sha256, whole.bytes, nowMs, id);
-  return Math.max(0, Buffer.byteLength(row.digest) - Buffer.byteLength(next));
+  return {
+    bytes: Math.max(0, Buffer.byteLength(row.digest) - Buffer.byteLength(next)),
+    unreadable: cut === null,
+  };
 }
 
+/** Keys outside the merge journal, used before the cutoff. */
 const EXPIRED_READS = `
   FROM pickup_reads
   WHERE used_at_ms IS NOT NULL AND used_at_ms <= ?
-    AND NOT (key >= ? AND key < ?)`;
+    AND substr(key, 1, ?) <> ?`;
 
-function expiredArgs(nowMs: number): [number, string, string] {
+function expiredArgs(nowMs: number): [number, number, string] {
   return [
     nowMs - PICKUP_READ_REUSE_DAYS * DAY_MS,
+    MERGE_JOURNAL_KEY_PREFIX.length,
     MERGE_JOURNAL_KEY_PREFIX,
-    `${MERGE_JOURNAL_KEY_PREFIX}￿`,
   ];
 }
 
-/** How many pickup reads are past their reuse window, and their bytes. */
+/** How many pickup reads are past their reuse window, and their bytes; `db` may be read-only. */
 export function expiredPickupReads(
+  db: Database,
   nowMs: number,
-  root?: string,
 ): { rows: number; bytes: number } {
-  return stateDb(root)
+  return db
     .query(
       `SELECT count(*) AS rows, coalesce(sum(length(CAST(value AS BLOB)) + length(CAST(key AS BLOB))), 0) AS bytes ${EXPIRED_READS}`,
     )
@@ -222,8 +257,8 @@ export function removeExpiredPickupReads(nowMs: number, root?: string): number {
   const db = stateDb(root);
   return inTransaction(db, () => {
     db.query(
-      "UPDATE pickup_reads SET used_at_ms = ? WHERE used_at_ms IS NULL AND NOT (key >= ? AND key < ?)",
-    ).run(nowMs, MERGE_JOURNAL_KEY_PREFIX, `${MERGE_JOURNAL_KEY_PREFIX}￿`);
+      "UPDATE pickup_reads SET used_at_ms = ? WHERE used_at_ms IS NULL AND substr(key, 1, ?) <> ?",
+    ).run(nowMs, MERGE_JOURNAL_KEY_PREFIX.length, MERGE_JOURNAL_KEY_PREFIX);
     return db.query(`DELETE ${EXPIRED_READS}`).run(...expiredArgs(nowMs))
       .changes;
   });
@@ -241,12 +276,13 @@ export function stateFileBytes(root?: string): number {
 /**
  * Give the pages a removal freed back to the disk, then fold the
  * write-ahead log into the file and truncate it. Best effort: a database a
- * reader holds keeps its pages until a later run. Returns the file's bytes
- * before and after.
+ * reader holds keeps its pages, and its log, until a later run, which
+ * `checkpointBusy` reports. Returns the file's bytes before and after.
  */
 export function compactStateDb(root?: string): {
   before: number;
   after: number;
+  checkpointBusy: boolean;
 } {
   const before = stateFileBytes(root);
   const db = stateDb(root);
@@ -254,10 +290,14 @@ export function compactStateDb(root?: string): {
     db,
     "the dispatch state database keeps its free pages until a later gc run",
   );
+  let checkpointBusy = true;
   try {
-    db.query("PRAGMA wal_checkpoint(TRUNCATE)").all();
+    const [row] = db.query("PRAGMA wal_checkpoint(TRUNCATE)").all() as Array<{
+      busy: number;
+    }>;
+    checkpointBusy = row === undefined || row.busy !== 0;
   } catch (error) {
     swallow(error, "the dispatch state database's log is folded in later");
   }
-  return { before, after: stateFileBytes(root) };
+  return { before, after: stateFileBytes(root), checkpointBusy };
 }

@@ -148,10 +148,11 @@ type Membership = {
 };
 
 /**
- * Whether the digest a pass was handed holds what its record acts on.
- * Retention keeps only the fields these checks read in a superseded run's
- * digest (`trimmedDigest` in `state-retention.ts`): a check that reads
- * another field adds it there.
+ * Whether the digest a pass was handed holds what its record acts on. Each
+ * check, and each later read of a record's run digest, finds entries by the
+ * record's own names: retention keeps exactly those entries of a superseded
+ * run (`trimmedDigest` in `state-retention.ts`), so a read that needs
+ * another field of the digest adds it there.
  */
 const MEMBERSHIP: Membership = {
   rearm: (record, digest) => {

@@ -226,7 +226,7 @@
       "dispatch-steward-run",
       "dispatch/lib/steward.ts",
       "steward_runs",
-      "A steward pass the tick launched: the digest it was handed, its backlog hash, the whole digest's SHA-256 and length, when it started, and whether its one submission has been made. Once a newer run of the same repository replaced it and its pass no longer runs, `jig gc` cuts the digest to the facts its records are checked against."
+      "A steward pass the tick launched: the digest it was handed, its backlog hash, the whole digest's SHA-256 and length, when it started, and whether its one submission has been made. Once a newer run of the same repository replaced it and its pass no longer runs, `jig gc` cuts the digest to its backlog, remit, refused orders and the entries its own records name."
     ],
     [
       "dispatch-steward-record",
