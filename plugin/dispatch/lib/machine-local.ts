@@ -1,12 +1,21 @@
 /** Apply the host's live overrides to a separately validated machine file. */
 import { randomUUID } from "node:crypto";
-import { renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+  existsSync,
+  realpathSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { isMapping } from "../../shared/config-layers.ts";
-import { readHostLocalFile } from "../../shared/host-local-file.ts";
+import { tryFileLockSync } from "../../shared/file-lock.ts";
+import {
+  hostLocalTrackingProblem,
+  readHostLocalFile,
+} from "../../shared/host-local-file.ts";
 import { ok } from "../../shared/outcome.ts";
 import { load } from "../../shared/yaml.ts";
-import { accountName } from "./account-fields.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import { type Checked, invalid } from "./machine-values.ts";
 import { listedProviderModel } from "./provider-account.ts";
@@ -16,7 +25,7 @@ type Parse = (values: unknown) => Checked<MachineConfig>;
 type Edit = {
   path: string;
   section: string;
-  account?: string;
+  account: string | undefined;
   key: string;
   value: unknown;
 };
@@ -34,7 +43,9 @@ const SETTINGS: Record<string, readonly string[]> = {
   ],
 };
 
-function readOverlay(file: string): Checked<Mapping | null> {
+type Overlay = { text: string; settings: Mapping };
+
+function readOverlay(file: string): Checked<Overlay | null> {
   const read = readHostLocalFile(file);
   if (!read.ok) return invalid(read.failure.reason);
   if (read.value === null) return ok(null);
@@ -44,7 +55,9 @@ function readOverlay(file: string): Checked<Mapping | null> {
   } catch (error) {
     return invalid(`invalid YAML: ${(error as Error).message.split("\n")[0]}`);
   }
-  return isMapping(value) ? ok(value) : invalid("expected a mapping");
+  return isMapping(value)
+    ? ok({ text: read.value.text, settings: value })
+    : invalid("expected a mapping");
 }
 
 function addEdits(
@@ -68,88 +81,104 @@ function addEdits(
   return ok(true);
 }
 
+function addAccounts(
+  edits: Edit[],
+  raw: unknown,
+  base?: MachineConfig,
+): Checked<true> {
+  if (!isMapping(raw)) return invalid("accounts must be a mapping");
+  for (const [account, settings] of Object.entries(raw)) {
+    if (base && !base.accounts.some((entry) => entry.name === account))
+      return invalid(`accounts.${account} does not name a base account`);
+    const added = addEdits(edits, "accounts", settings, account);
+    if (!added.ok) return added;
+  }
+  return ok(true);
+}
+
 function overlayEdits(overlay: Mapping, base?: MachineConfig): Checked<Edit[]> {
   const edits: Edit[] = [];
   for (const [section, raw] of Object.entries(overlay)) {
     if (section === "wall_backoff") {
-      edits.push({ path: section, section, key: section, value: raw });
-    } else if (section === "accounts") {
-      if (!isMapping(raw)) return invalid("accounts must be a mapping");
-      for (const [account, settings] of Object.entries(raw)) {
-        if (base && !base.accounts.some((entry) => entry.name === account))
-          return invalid(`accounts.${account} does not name a base account`);
-        const added = addEdits(edits, section, settings, account);
-        if (!added.ok) return added;
-      }
-    } else if (Object.hasOwn(SETTINGS, section)) {
-      const added = addEdits(edits, section, raw);
-      if (!added.ok) return added;
-    } else {
-      return invalid(`unknown key ${section}`);
+      edits.push({
+        path: section,
+        section,
+        account: undefined,
+        key: section,
+        value: raw,
+      });
+      continue;
     }
+    if (!Object.hasOwn(SETTINGS, section))
+      return invalid(`unknown key ${section}`);
+    const added =
+      section === "accounts"
+        ? addAccounts(edits, raw, base)
+        : addEdits(edits, section, raw);
+    if (!added.ok) return added;
   }
   return ok(edits);
+}
+
+function applyHostEdit(result: Mapping, { section, key, value }: Edit): void {
+  if (section === "wall_backoff") {
+    result[section] = value;
+    return;
+  }
+  const base = result[section];
+  result[section] = { ...(isMapping(base) ? base : {}), [key]: value };
+}
+
+function accountLabels(reason: string, base: MachineConfig): string {
+  return reason.replace(
+    /accounts\[(\d+)\](?: \([^)]+\))?/g,
+    (label, index: string) => {
+      const account = base.accounts[Number(index)];
+      return account ? `accounts.${account.name}` : label;
+    },
+  );
+}
+
+function modelProblem(edits: Edit[], config: MachineConfig): string | null {
+  for (const { key, account, path } of edits) {
+    if (key !== "model") continue;
+    const provider = config.accounts.find(
+      (entry) => entry.name === account,
+    )?.provider;
+    if (provider?.model === undefined || provider.models === null) continue;
+    if (listedProviderModel(provider, provider.model) === undefined)
+      return `${path} must name a model in the account's models list`;
+  }
+  return null;
 }
 
 function applyEdits(
   values: unknown,
   edits: Edit[],
+  base: MachineConfig,
   parse: Parse,
 ): Checked<MachineConfig> {
   const result = isMapping(values) ? { ...values } : {};
-  const accounts: unknown[] = Array.isArray(result.accounts)
+  const accounts: Mapping[] = Array.isArray(result.accounts)
     ? [...result.accounts]
     : [];
-  for (const { account, section, key, value } of edits) {
-    if (account !== undefined) {
-      const index = accounts.findIndex((entry) => {
-        if (!isMapping(entry)) return false;
-        const name = accountName(entry.name, "account");
-        return name.ok && name.value === account;
-      });
-      if (index < 0)
-        return invalid(`accounts.${account} does not name a base account`);
-      const entry = accounts[index];
-      if (!isMapping(entry))
-        return invalid(`accounts.${account} does not name a base account`);
-      accounts[index] = { ...entry, [key]: value };
-      result.accounts = accounts;
-    } else if (section === "wall_backoff") {
-      result[section] = value;
-    } else {
-      const base = result[section];
-      result[section] = { ...(isMapping(base) ? base : {}), [key]: value };
+  for (const edit of edits) {
+    if (edit.account === undefined) {
+      applyHostEdit(result, edit);
+      continue;
     }
+    const index = base.accounts.findIndex(
+      (entry) => entry.name === edit.account,
+    );
+    if (index < 0)
+      return invalid(`accounts.${edit.account} does not name a base account`);
+    accounts[index] = { ...accounts[index], [edit.key]: edit.value };
+    result.accounts = accounts;
   }
   const parsed = parse(result);
-  if (!parsed.ok) {
-    return invalid(
-      parsed.failure.reason.replace(
-        /accounts\[(\d+)\](?: \([^)]+\))?/g,
-        (label, index: string) => {
-          const entry: unknown = accounts[Number(index)];
-          return isMapping(entry) && typeof entry.name === "string"
-            ? `accounts.${entry.name.trim()}`
-            : label;
-        },
-      ),
-    );
-  }
-  for (const edit of edits) {
-    if (edit.key !== "model") continue;
-    const provider = parsed.value.accounts.find(
-      (entry) => entry.name === edit.account,
-    )?.provider;
-    if (
-      provider?.model !== undefined &&
-      provider.models !== null &&
-      listedProviderModel(provider, provider.model) === undefined
-    )
-      return invalid(
-        `${edit.path} must name a model in the account's models list`,
-      );
-  }
-  return parsed;
+  if (!parsed.ok) return invalid(accountLabels(parsed.failure.reason, base));
+  const problem = modelProblem(edits, parsed.value);
+  return problem === null ? parsed : invalid(problem);
 }
 
 function record(
@@ -183,28 +212,62 @@ function record(
   };
 }
 
-/** Only validated tuning values are persisted. Readers see a whole old or new snapshot. */
-function remember(cache: string, overlay: Mapping | null): string | null {
+/** Publish the validated source under the lock, provided it still matches the live file. */
+function publish(
+  local: string,
+  cache: string,
+  overlay: Overlay | null,
+  clear: boolean,
+): string | null {
+  const current = readHostLocalFile(local);
+  if (!current.ok || current.value?.text !== overlay?.text) return null;
+  const previous = readHostLocalFile(cache);
+  if (!previous.ok) return previous.failure.reason;
+  if (clear && previous.value === null) return null;
+  const settings = clear ? null : JSON.stringify(overlay?.settings);
+  if (previous.value?.text === settings) return null;
+  const tracked = hostLocalTrackingProblem(cache);
+  if (tracked !== null) return tracked;
+  if (settings === null) {
+    unlinkSync(cache);
+    return null;
+  }
   const temporary = `${cache}.${randomUUID()}.tmp`;
   try {
-    if (overlay === null) {
-      unlinkSync(cache);
-    } else {
-      writeFileSync(temporary, JSON.stringify(overlay), {
-        mode: 0o600,
-        flag: "wx",
-      });
-      renameSync(temporary, cache);
-    }
-    return null;
+    writeFileSync(temporary, settings, { mode: 0o600, flag: "wx" });
+    renameSync(temporary, cache);
+  } finally {
+    if (existsSync(temporary)) unlinkSync(temporary);
+  }
+  return null;
+}
+
+/** Never let a reader that saw older settings replace a newer snapshot. */
+function remember(
+  local: string,
+  cache: string,
+  overlay: Overlay | null,
+  clear: boolean,
+): string | null {
+  if (clear && !existsSync(cache)) return null;
+  const deadline = performance.now() + 2000;
+  try {
+    const root = realpathSync(dirname(cache));
+    const key = join(root, basename(cache));
+    do {
+      const saved = tryFileLockSync(
+        key,
+        () => publish(local, cache, overlay, clear),
+        {
+          root,
+          name: "dispatch-local-settings",
+        },
+      );
+      if (saved !== null) return saved.value;
+      Bun.sleepSync(25);
+    } while (performance.now() < deadline);
+    return `could not lock the last valid settings at ${cache}`;
   } catch (error) {
-    if (overlay === null && (error as NodeJS.ErrnoException).code === "ENOENT")
-      return null;
-    try {
-      unlinkSync(temporary);
-    } catch {
-      // The failed write may have left no temporary file.
-    }
     return `could not update the last valid settings at ${cache}: ${(error as Error).message}`;
   }
 }
@@ -215,26 +278,33 @@ function fallback(
   parse: Parse,
   cache: string,
   local: string,
-): MachineConfig {
+): { config: MachineConfig; problems: string[] } {
   const cached = readOverlay(cache);
-  if (!cached.ok || cached.value === null) return base;
-  const edits = overlayEdits(cached.value);
-  if (!edits.ok) return base;
+  if (!cached.ok)
+    return { config: base, problems: [`${cache}: ${cached.failure.reason}`] };
+  if (cached.value === null) return { config: base, problems: [] };
+  const edits = overlayEdits(cached.value.settings);
+  if (!edits.ok)
+    return { config: base, problems: [`${cache}: ${edits.failure.reason}`] };
   const source = `${local} (last valid settings)`;
-  const all = applyEdits(values, edits.value, parse);
-  if (all.ok) return record(all.value, edits.value, source);
+  const all = applyEdits(values, edits.value, base, parse);
+  if (all.ok)
+    return { config: record(all.value, edits.value, source), problems: [] };
 
-  // The machine file can change during fallback. Keep edits that still
-  // validate so an obsolete model or removed account cannot release a hold.
+  // Retain every saved edit the current machine file still permits.
   const accepted: Edit[] = [];
+  const problems: string[] = [];
   let config = base;
   for (const edit of edits.value) {
-    const next = applyEdits(values, [...accepted, edit], parse);
-    if (!next.ok) continue;
-    accepted.push(edit);
-    config = next.value;
+    const next = applyEdits(values, [...accepted, edit], base, parse);
+    if (next.ok) {
+      accepted.push(edit);
+      config = next.value;
+    } else {
+      problems.push(`saved setting ${edit.path}: ${next.failure.reason}`);
+    }
   }
-  return record(config, accepted, source);
+  return { config: record(config, accepted, source), problems };
 }
 
 function validateOverlay(
@@ -242,15 +312,15 @@ function validateOverlay(
   values: unknown,
   base: MachineConfig,
   parse: Parse,
-): Checked<{ overlay: Mapping | null; edits: Edit[]; config: MachineConfig }> {
+): Checked<{ overlay: Overlay | null; edits: Edit[]; config: MachineConfig }> {
   const overlay = readOverlay(local);
   if (!overlay.ok) return overlay;
-  const edits = overlayEdits(overlay.value ?? {}, base);
+  const edits = overlayEdits(overlay.value?.settings ?? {}, base);
   if (!edits.ok) return edits;
   const config =
     edits.value.length === 0
       ? ok(base)
-      : applyEdits(values, edits.value, parse);
+      : applyEdits(values, edits.value, base, parse);
   if (!config.ok) return config;
   return ok({
     overlay: overlay.value,
@@ -270,18 +340,21 @@ export function readMachineLocal(
   const live = validateOverlay(local, values, base, parse);
   if (live.ok) {
     const { config, edits, overlay } = live.value;
-    const problem = remember(cache, edits.length === 0 ? null : overlay);
+    const problem = remember(local, cache, overlay, edits.length === 0);
     const effective = record(config, edits, local);
     return problem === null
       ? effective
       : { ...effective, localProblem: `${local}: ${problem}` };
   }
-  const config = fallback(values, base, parse, cache, local);
+  const { config, problems } = fallback(values, base, parse, cache, local);
   const source = config.localSources
     ? "last valid local settings where applicable"
     : "machine settings";
   return {
     ...config,
-    localProblem: `${local}: ${live.failure.reason}; using ${source}`,
+    localProblem: [
+      `${local}: ${live.failure.reason}; using ${source}`,
+      ...problems,
+    ].join("; "),
   };
 }

@@ -1,9 +1,20 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { readMachineConfig } from "../lib/machine-config.ts";
+import { load } from "../../shared/yaml.ts";
+import {
+  parseMachineConfigText,
+  readMachineConfig,
+} from "../lib/machine-config.ts";
+import { readMachineLocal } from "../lib/machine-local.ts";
 import {
   admitRearm,
   admitHostDriverTakeover,
@@ -103,6 +114,7 @@ for (const [yaml, key] of [
   ["other: true", "other"],
   ["accounts: {account-a: {stages: []}}", "stages"],
   ["accounts: {account-a: {stages: [notify]}}", "stages"],
+  ["accounts: {account-a: {stages: [{toString: false}]}}", "stages"],
   ["wall_backoff: invalid", "wall_backoff"],
   ["load: {lock_waiters: 1.5}", "load.lock_waiters"],
   ["load: {forge_floor: 0.5}", "load.forge_floor"],
@@ -453,6 +465,75 @@ localTest(
         },
         localProblem: expect.stringContaining(local),
       },
+    });
+  },
+);
+
+for (const removed of [false, true]) {
+  localTest(
+    `refuses to publish over a tracked snapshot (removed: ${removed})`,
+    () => {
+      const { dir, file, local } = fixture("    max_per_account: 2\n");
+      const cache = `${local}.last-valid.json`;
+      const original = '{"accounts":{"account-a":{"max_per_account":1}}}';
+      writeFileSync(cache, original, { mode: 0o600 });
+      for (const args of [
+        ["init", "-q"],
+        ["add", "dispatch.local.yaml.last-valid.json"],
+      ]) {
+        expectSpawnExit(Bun.spawnSync(["git", "-C", dir, ...args]), 0);
+      }
+      if (removed) rmSync(cache);
+
+      writeFileSync(local, "accounts: {account-a: {max_per_account: 0}}", {
+        mode: 0o600,
+      });
+      const read = readMachineConfig(file);
+      expect(read).toMatchObject({
+        ok: true,
+        value: { accounts: [{ maxPerAccount: 0 }] },
+      });
+      if (!read.ok) return;
+      expect(read.value?.localProblem).toContain(cache);
+      expect(read.value?.localProblem).toContain("tracked");
+      if (removed) {
+        expect(existsSync(cache)).toBe(false);
+      } else {
+        expect(readFileSync(cache, "utf8")).toBe(original);
+      }
+    },
+  );
+}
+
+localTest(
+  "an older reader cannot replace a newer snapshot after validating",
+  () => {
+    const { file, local } = fixture("    max_per_account: 2\n");
+    const text = readFileSync(file, "utf8");
+    const base = parseMachineConfigText(text, file);
+    if (!base.ok) throw new Error(base.failure.reason);
+
+    writeFileSync(local, "accounts: {account-a: {max_per_account: 1}}", {
+      mode: 0o600,
+    });
+    const older = readMachineLocal(load(text), base.value, file, (values) => {
+      // Interleave a second reader after the first has read the older file,
+      // before it can finish validating and publish its snapshot.
+      writeFileSync(local, "accounts: {account-a: {max_per_account: 0}}");
+      expect(readMachineConfig(file)).toMatchObject({
+        ok: true,
+        value: { accounts: [{ maxPerAccount: 0 }] },
+      });
+      const parsed = parseMachineConfigText(JSON.stringify(values), file);
+      if (!parsed.ok) throw new Error(parsed.failure.reason);
+      return parsed;
+    });
+    expect(older.accounts[0]?.maxPerAccount).toBe(1);
+
+    writeFileSync(local, "accounts: [");
+    expect(readMachineConfig(file)).toMatchObject({
+      ok: true,
+      value: { accounts: [{ maxPerAccount: 0 }] },
     });
   },
 );

@@ -2699,8 +2699,9 @@ The local file accepts these settings:
 - `accounts.<name>.max_per_account`, `accounts.<name>.stages` and
   `accounts.<name>.model`. Each account must exist in the machine file.
   A slot cap of `0` prevents new launches on the account. Stage names and
-  model choices follow the machine file's rules, including the provider
-  prefix for OpenCode and the account's `models` list where present.
+  a provider account's model choices follow the machine file's rules,
+  including the provider prefix for OpenCode and the account's `models` list
+  where present.
 - The host-wide `wall_backoff` and `priorities.enforce`.
 - `load.enforce`, `load.load_per_core`, `load.memory_free`, `load.lock_waiters`,
   `load.validation` and `load.disk_free_gb`, with the same validation rules

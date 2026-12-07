@@ -151,7 +151,7 @@ function readOpen(
   if (owner !== null) return unsafe(owner);
   const swapped = identityProblem(realPath, opened);
   if (swapped !== null) return swapped;
-  const tracked = gitProblem(realPath, options.git ?? "git");
+  const tracked = hostLocalTrackingProblem(realPath, options.git);
   if (tracked !== null) return unsafe(tracked);
   const after = identityProblem(realPath, opened);
   if (after !== null) return after;
@@ -242,7 +242,10 @@ function statProblem(
 }
 
 /** Why Git tracks the file or cannot say, or `null` when it does not track it. */
-function gitProblem(realPath: string, git: string): string | null {
+export function hostLocalTrackingProblem(
+  realPath: string,
+  git = "git",
+): string | null {
   const env: Record<string, string> = {};
   // A Git variable in the environment could point the check at another
   // repository; the locale is pinned so Git's messages read in English.
