@@ -26,6 +26,7 @@
  * output is redacted for it before the exit is recorded. Closing the launch
  * (`endLaunch`) forgets it.
  */
+import { codexResponsesConfig } from "../../shared/agent-harness/codex.ts";
 import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import { redactExact } from "../../shared/credentials.ts";
 import { Defect, swallow } from "../../shared/errors.ts";
@@ -92,6 +93,9 @@ function providerRecordOf(
     : {
         provider: provider.provider,
         harness: provider.harness,
+        ...(provider.protocol === undefined
+          ? {}
+          : { protocol: provider.protocol }),
         baseUrl: provider.baseUrl,
         identity: account.identity,
         ...(provider.model === undefined ? {} : { model: provider.model }),
@@ -137,16 +141,19 @@ function admittedAccount(
   const account = machine.accounts.find((a) => a.name === record.account);
   const provider = account?.provider;
   // The canonical launch fields: what the stage's environment is built from.
-  const same =
-    provider !== undefined &&
-    hasVerifiedRoute(account) &&
-    account?.identity === record.provider.identity &&
-    provider.harness === record.provider.harness &&
-    provider.baseUrl === record.provider.baseUrl &&
-    provider.provider === record.provider.provider &&
-    provider.model === record.provider.model &&
-    account.configDir === record.configDir;
-  return same ? account : undefined;
+  if (provider === undefined || !hasVerifiedRoute(account)) return undefined;
+  const admitted = record.provider;
+  const sameRoute =
+    provider.harness === admitted.harness &&
+    provider.protocol === admitted.protocol &&
+    provider.baseUrl === admitted.baseUrl &&
+    provider.provider === admitted.provider;
+  return sameRoute &&
+    account?.identity === admitted.identity &&
+    provider.model === admitted.model &&
+    account?.configDir === record.configDir
+    ? account
+    : undefined;
 }
 
 /** A failed command holds the account, marked when its hold could not be written. */
@@ -177,17 +184,13 @@ function unresolved(
  */
 function writeProfile(
   name: string,
-  account: Pick<MachineAccount, "vendor" | "configDir">,
+  account: Pick<MachineAccount, "vendor" | "configDir" | "provider">,
   provider: string,
   headless: boolean,
 ): string | null {
   const environment = harnessNamed(account.vendor)?.environment;
   if (environment === undefined) return null;
-  const pinFiles = environment.providerPinFiles(provider, headless);
-  if (
-    pinFiles !== null &&
-    !materializeProviderPinFiles(account.configDir, pinFiles)
-  )
+  if (!writeProviderPin(account, provider, headless))
     return `${name}'s provider pin files could not be written`;
   const hostFiles = environment.hostFiles?.(process.env);
   const mirrored =
@@ -202,6 +205,25 @@ function writeProfile(
     environment.skillsDirectory,
   );
   return skills.ok ? null : `${name}: ${skills.failure.reason}`;
+}
+
+function writeProviderPin(
+  account: Pick<MachineAccount, "vendor" | "configDir" | "provider">,
+  provider: string,
+  headless: boolean,
+): boolean {
+  const route = account.provider;
+  if (route?.protocol === "openai-responses" && route.baseUrl !== null)
+    return materializeProviderPinFiles(
+      account.configDir,
+      { "config.toml": codexResponsesConfig(route.baseUrl) },
+      true,
+    );
+  const files = harnessNamed(account.vendor)?.environment.providerPinFiles(
+    provider,
+    headless,
+  );
+  return files == null || materializeProviderPinFiles(account.configDir, files);
 }
 
 /**

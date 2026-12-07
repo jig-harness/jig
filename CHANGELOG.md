@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.381.0] - 2026-12-07
+
+### Added
+
+- Configure Anthropic Messages endpoints for Claude Code and OpenAI Responses endpoints for Codex in the machine file, including OpenScale. Each profile pins its endpoint hosts and requires its own entry in the repository's provider allow list. Compatible-profile accounts remain configured, not admitted until their harness request path can refuse cross-host redirects.
+
 ## [0.380.2] - 2026-12-07
 
 ### Fixed
@@ -13667,7 +13673,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.380.2...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.381.0...HEAD
+[0.381.0]: https://github.com/jig-harness/jig/compare/v0.380.2...v0.381.0
 [0.380.2]: https://github.com/jig-harness/jig/compare/v0.380.1...v0.380.2
 [0.380.1]: https://github.com/jig-harness/jig/compare/v0.380.0...v0.380.1
 [0.380.0]: https://github.com/jig-harness/jig/compare/v0.379.1...v0.380.0
