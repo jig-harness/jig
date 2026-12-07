@@ -10,6 +10,12 @@ import type {
 import type { UnitContext } from "../unit.ts";
 import type { HeldTarget } from "../world-operations.ts";
 import { worldReader } from "../world-reader.ts";
+import { worldReader as processWorldReader } from "../../process/world-reader.ts";
+import {
+  ledgerFromState,
+  renderLedger,
+} from "../../../skills/drive-pr/scripts/lib/state/ledger.ts";
+import { freshState } from "../../../skills/drive-pr/scripts/lib/state/schema.ts";
 import { MERGE_PAGES } from "../world-repository.ts";
 import { repositoryAnswer } from "./fake-ports.ts";
 
@@ -265,9 +271,25 @@ test("a trusted running ledger triggers active details even when its conversatio
   ).toBe(true);
 });
 
-test("running ledgers from bots and contributors trigger active details", async () => {
-  const runningLedger =
-    '<!-- drive-pr-ledger -->\n<!-- drive-pr-ledger-data\n{"driver":{"state":"running"}}\n-->';
+test("the process reader classifies running, idle and malformed ledgers", async () => {
+  const ledger = (state: "running" | "stopped") => {
+    const rendered = renderLedger(
+      ledgerFromState(freshState(7), {
+        generation: 1,
+        driver: {
+          actor: "drive-bot",
+          clone: "clone",
+          heartbeat: at,
+          state,
+        },
+        narrative: [],
+        claims: [],
+      }),
+    );
+    if ("error" in rendered) throw new Error(rendered.error);
+    return rendered.body;
+  };
+  const runningLedger = ledger("running");
   const by = (login: string, association: string) => ({
     id: 1,
     body: runningLedger,
@@ -276,7 +298,7 @@ test("running ledgers from bots and contributors trigger active details", async 
     user: { login },
   });
   let comments: unknown[] = [by("drive-bot[bot]", "NONE")];
-  const reader = worldReader(
+  const reader = processWorldReader(
     {
       clock: { now: () => now },
       outbound: {
@@ -308,7 +330,21 @@ test("running ledgers from bots and contributors trigger active details", async 
   // A bot's association is `NONE` for every reader, and a host may drive under
   // a bot login; the host still identifies its canonical ledger as its own.
   expect(await activity()).toBe(true);
+  comments = [
+    {
+      ...by("drive-bot[bot]", "NONE"),
+      body: ledger("stopped"),
+    },
+  ];
+  expect(await activity()).toBe(false);
   comments = [by("private-member", "CONTRIBUTOR")];
+  expect(await activity()).toBe(true);
+  comments = [
+    {
+      ...by("private-member", "CONTRIBUTOR"),
+      body: runningLedger.replace('"ledgerVersion":2', '"ledgerVersion":9'),
+    },
+  ];
   expect(await activity()).toBe(true);
   comments = [
     {

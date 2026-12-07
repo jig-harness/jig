@@ -248,6 +248,10 @@ describe("the bound an enrolled tick holds an open pull request's copy to", () =
         ...activity,
         value: true,
       };
+      facts.driveLedgerActivityObserved = {
+        ...activity,
+        value: true,
+      };
     }
     const { answer, report } = await served(copy, now);
     expect(answer.ok).toBe(true);

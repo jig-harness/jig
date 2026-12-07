@@ -601,7 +601,7 @@ test("a pull request's comment is kept from its delivery, edited in place and cl
   expect((await held())?.value).toBeNull();
 });
 
-test("a comment delivery adds no fact to a pull request whose copy holds none of its comments", async () => {
+test("a comment delivery marks an unheld conversation newer without retaining its comment", async () => {
   harness = intakeHarness();
   const { ports } = harness;
   const at = ports.clock.now();
@@ -634,6 +634,9 @@ test("a comment delivery adds no fact to a pull request whose copy holds none of
   const read = await world(REPO, ["pull:7"]);
   expect(read.ok && read.value[0]?.facts["commentsHeld"]?.value).toBe(false);
   expect(read.ok && read.value[0]?.facts["comment:41"]).toBeUndefined();
+  expect(
+    read.ok && read.value[0]?.facts["driveLedgerActivityObserved"]?.value,
+  ).toBe(true);
 });
 
 test("an issue that is not a pull request is kept as a GitHub issue, and a deleted one is marked to be read", async () => {

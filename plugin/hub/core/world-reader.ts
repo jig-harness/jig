@@ -12,6 +12,7 @@ import type { UnitContext } from "./unit.ts";
 import {
   DRIVE_ACTIVITY,
   DRIVE_ACTIVITY_ALL_AUTHORS,
+  DRIVE_ACTIVITY_OBSERVED,
   issueTarget,
   PULL_READ_INCOMPLETE,
   type FactWrite,
@@ -660,6 +661,11 @@ export function worldReader(
     });
     facts.set(DRIVE_ACTIVITY_ALL_AUTHORS, {
       fact: DRIVE_ACTIVITY_ALL_AUTHORS,
+      value: true,
+      version: reading.startedAt,
+    });
+    facts.set(DRIVE_ACTIVITY_OBSERVED, {
+      fact: DRIVE_ACTIVITY_OBSERVED,
       value: true,
       version: reading.startedAt,
     });

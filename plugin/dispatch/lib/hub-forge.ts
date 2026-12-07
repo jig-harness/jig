@@ -72,6 +72,7 @@
 import {
   DRIVE_ACTIVITY,
   DRIVE_ACTIVITY_ALL_AUTHORS,
+  DRIVE_ACTIVITY_OBSERVED,
 } from "../../hub/core/world-operations.ts";
 import {
   READ_DEFERRED,
@@ -336,6 +337,7 @@ function heldMayBeActive(
   if (listing !== null) return mayBeActive(listing, login);
   const activity = held.facts[DRIVE_ACTIVITY];
   const allAuthors = held.facts[DRIVE_ACTIVITY_ALL_AUTHORS];
+  const observed = held.facts[DRIVE_ACTIVITY_OBSERVED];
   // Older hub reads excluded some authors. Require the complete assessment
   // from the same observation before trusting the hub's idle flag.
   return (
@@ -343,7 +345,10 @@ function heldMayBeActive(
     activity?.value !== false ||
     allAuthors?.value !== true ||
     activity.version === undefined ||
-    activity.version !== allAuthors.version
+    activity.version !== allAuthors.version ||
+    observed?.value !== true ||
+    observed.version === undefined ||
+    activity.version < observed.version
   );
 }
 

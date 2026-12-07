@@ -29,6 +29,7 @@ import {
   statusFact,
 } from "./world-facts.ts";
 import {
+  DRIVE_ACTIVITY_OBSERVED,
   type FactWrite,
   githubIssueTarget,
   issueTarget,
@@ -303,7 +304,18 @@ async function commentWrites(
     pulls.map(
       (target): TargetWrite =>
         unheld.has(target)
-          ? { target, kind: "pull", facts: [], moved: ["comments"] }
+          ? {
+              target,
+              kind: "pull",
+              facts: [
+                {
+                  fact: DRIVE_ACTIVITY_OBSERVED,
+                  value: true,
+                  version: fact.version,
+                },
+              ],
+              moved: ["comments"],
+            }
           : pullUpdate(target, fact, head),
     ),
   );
