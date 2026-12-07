@@ -345,6 +345,7 @@ const TOP_KEYS = [
   "credential_timeout",
   "credential_env",
   "provider_hosts",
+  "provider_profiles",
   ...HOLDER_KEYS,
 ];
 const FAILURES_KEYS = [

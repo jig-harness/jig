@@ -2719,12 +2719,65 @@ harness it names. Its keys are below; any other key is refused, as anywhere
 in the file. A provider account is admitted only for a harness and provider
 pair the dispatcher knows how to authenticate: `anthropic` and `openrouter`
 on `claude-code`, `openai` on `codex`, and `melious`, `opencode-go` and
-`openrouter` on `opencode`. Any other pair (`gemini` on
-`claude-code`, for example) loads, and is reported on every run as
-configured and not admitted, naming the pair, and nothing is launched on
-it. Its spend cap, the cost of its passes and a provider's refusals are
+`openrouter` on `opencode`. The machine file can also declare a compatible
+provider profile; its accounts are configured, not admitted while the
+harness request path cannot enforce the profile's host pin across redirects.
+An unmapped pair without a profile (`gemini` on `claude-code`, for example)
+loads, and is reported on every run as configured and not admitted, naming
+the pair, and nothing is launched on it. Its spend cap, the cost of its passes and a provider's refusals are
 enforced at admission and as a pass ends
 ([below](#the-spend-cap-a-passs-cost-and-a-providers-refusal)).
+
+#### Compatible provider profiles
+
+Set `provider_profiles` in the machine file to add a provider by name.
+Each profile requires `protocol`, `credential_env` and a nonempty
+`allowed_hosts` list of bare host names. An account using a profile must
+set an explicit `base_url` on one of those hosts. The usual URL checks
+apply, including HTTPS except on pinned loopback addresses. The profile's
+host list is the complete pin for its accounts. The account directory
+settings must agree with the pinned route.
+
+A compatible-profile account is configured, not admitted until its harness
+request path can refuse cross-host redirects. This keeps a redirect from
+sending the repository content or credential to a host outside the profile's
+pin. For a Codex Responses profile, use a dedicated account directory without
+a pre-existing `config.toml`. Jig writes that file with the profile
+endpoint and checks it on subsequent launches. When changing the
+endpoint, use a fresh account directory.
+
+| Protocol | Harness | Required `credential_env` | Example base URL |
+| --- | --- | --- | --- |
+| `anthropic-messages` | `claude-code` | `ANTHROPIC_AUTH_TOKEN` | `https://api.openscale.so/anthropic` |
+| `openai-responses` | `codex` | `OPENAI_API_KEY` | `https://api.openscale.so/v1` |
+
+For example, this declares an OpenScale profile and provider account in the
+machine file.
+
+```yaml
+provider_profiles:
+  openscale:
+    protocol: anthropic-messages
+    credential_env: ANTHROPIC_AUTH_TOKEN
+    allowed_hosts: [api.openscale.so]
+accounts:
+  - name: openscale-claude
+    kind: provider
+    harness: claude-code
+    provider: openscale
+    base_url: https://api.openscale.so/anthropic
+    credential: op://Jig/OpenScale/credential
+    billing: pay-per-token
+    spend_cap: {daily: "20.00"}
+```
+
+The repository must name `openscale` in `dispatch.allowed_providers`, read
+from its default branch. Each profile name selects one protocol. To use
+both endpoints on the same host, declare two profile names and list each
+name the repository permits. OpenCode uses its built-in provider routes.
+The profile's `credential_env` selects the documented harness variable.
+The top-level `credential_env` still lists variables passed only to the
+credential command.
 
 | Key | Default / meaning |
 |-----|-------------------|
@@ -2732,7 +2785,7 @@ enforced at admission and as a pass ends
 | `accounts[].kind` | Required: `provider` |
 | `accounts[].harness` | Required; the program its passes run in: `claude-code`, `codex` or `opencode` (OpenCode 2.x, `>= 2.4.4`; a launch refuses another major release, whose policy and configuration the pins below may not hold). An `opencode` launch is held to the account's provider and base URL: before the stage starts, the wrapper writes global `policies` into `$XDG_CONFIG_HOME/opencode/opencode.json` (denying all providers except the account's own and denying all plugins, outranking any repository `opencode.json`), sets native V2 settings in `OPENCODE_CONFIG_CONTENT` (`providers.<provider>.settings.baseURL`, `share: "disabled"`, `update: "disable"`), removes every `OPENCODE_…` variable the host sets but the account's own key, keeps OpenCode's state in the XDG base directories beneath `config_dir` (`config`, `data`, `state`, `cache`), so its warm dependency cache stays across passes and the host's own OpenCode login is never read, and sets `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` so the host's `~/.claude/CLAUDE.md` never leaks to the provider (in OpenCode 2.x this skips all `CLAUDE.md` files, including repository `CLAUDE.md`, while `AGENTS.md` and skills stay read). The launch points `gh`, `mise` and, where the host keeps its global Git configuration only in its XDG file, `git` back at the host's own, and copies Git's default ignore and attributes files (`git/ignore`, `git/attributes`) from the host's XDG configuration directory into the account's before each launch, so the pass's Git honours them without the rest of the host's XDG configuration. Once the launch ends, the wrapper deletes its sessions' rows from the account's OpenCode database with `opencode session delete`. An `opencode` pass is admitted only on a host that opted in to unattended runs ([a host's opt-in](#a-hosts-opt-in-to-bypass)), which adds `--auto` to its command, and it takes no host pass words. |
 | `accounts[].provider` | Required; the provider it bills, in lowercase letters, digits and dashes, spelled as a repository's [`dispatch.allowed_providers`](#dispatch) spells it (`openrouter`, `gemini`, `anthropic`) |
-| `accounts[].base_url` | Required unless the provider is the harness's own default (`anthropic` on `claude-code`, `openai` on `codex`). When omitted, the dispatcher checks the route in the account's harness settings before admission. Always required on `opencode` (`https://api.melious.ai/v1` for Melious, for example). Where the harness sends its requests, as the URL parser normalizes it (a path keeps its final slash and only the root path's is dropped), written plainly: a path with a `.` or `..` segment, a backslash, a space or a control character is refused, and so the whole machine file fails to load. An `https://` URL (plain `http://` only on a loopback address) with no user name, password, query or fragment, a path with no percent escape (`%`) and no credential-shaped value, on a host the provider's own API answers on (`api.anthropic.com` for `anthropic`, `api.openai.com` for `openai`, `openrouter.ai` for `openrouter`, `generativelanguage.googleapis.com` for `gemini`, `api.melious.ai` for `melious`, `opencode.ai` for `opencode-go`) or one `provider_hosts` names for the provider |
+| `accounts[].base_url` | Required unless the provider is the harness's own default (`anthropic` on `claude-code`, `openai` on `codex`). When omitted, the dispatcher checks the route in the account's harness settings before admission. Always required on `opencode` (`https://api.melious.ai/v1` for Melious, for example). Where the harness sends its requests, as the URL parser normalizes it (a path keeps its final slash and only the root path's is dropped), written plainly: a path with a `.` or `..` segment, a backslash, a space or a control character is refused, and so the whole machine file fails to load. An `https://` URL (plain `http://` only on a loopback address) with no user name, password, query or fragment, a path with no percent escape (`%`) and no credential-shaped value, on a host the provider's own API answers on (`api.anthropic.com` for `anthropic`, `api.openai.com` for `openai`, `openrouter.ai` for `openrouter`, `generativelanguage.googleapis.com` for `gemini`, `api.melious.ai` for `melious`, `opencode.ai` for `opencode-go`) or one `provider_hosts` names for the provider. A compatible profile uses its own `allowed_hosts` list |
 | `accounts[].credential` | Required; a **credential reference**, never the credential: a scheme, `://` and a path with no whitespace (`op://Vault/item/field`), in which nothing reads as a credential. A key written here is refused when the file loads, and the reason withholds it |
 | `accounts[].billing` | `pay-per-token`; how the account is billed. A `pay-per-token` key carries `spend_cap`. A `flat-rate` plan (one whose vendor sells usage windows for a fixed fee) takes no `spend_cap`: its own windows bound it, through the account's [wall](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) and `max_per_account`, as a subscription account's do |
 | `accounts[].spend_cap.daily` | Required for `pay-per-token`; the day's spend cap in US dollars, written as a quoted decimal string (`"20.00"`), more than zero |
