@@ -57,8 +57,45 @@ test("an event the source emits that the schema does not declare fails", () => {
   ).toBe(1);
 });
 
+test("an event the source emits in single quotes that the schema does not declare fails", () => {
+  expect(
+    checkHubTelemetry(copy("emit({ name: 'hub.undeclared.event' });\n")),
+  ).toBe(1);
+});
+
+test("an emission whose name a separately named constant carries fails", () => {
+  expect(
+    checkHubTelemetry(
+      copy(
+        'const name = "hub.webhook.ping";\nport.event(unit, { name, at: 1 });\n',
+      ),
+    ),
+  ).toBe(1);
+});
+
+test("an emission without a static name property fails", () => {
+  expect(
+    checkHubTelemetry(copy("port.event(unit, { ...event, at: 1 });\n")),
+  ).toBe(1);
+});
+
+test("an event a registered runtime family builds at an emission site passes, and one an unregistered template builds fails", () => {
+  expect(
+    checkHubTelemetry(
+      copy(`port.event(unit, { name: \`hub.webhook.\${outcome}\`, at: 1 });\n`),
+    ),
+  ).toBe(0);
+  expect(
+    checkHubTelemetry(
+      copy(`port.event(unit, { name: \`hub.undeclared.\${kind}\`, at: 1 });\n`),
+    ),
+  ).toBe(1);
+});
+
 test("a webhook outcome the schema does not declare fails", () => {
-  const dir = copy();
+  const dir = copy(
+    `port.event(unit, { name: \`hub.webhook.\${outcome}\`, at: 1 });\n`,
+  );
   const path = registry(dir, "event-schema.yaml");
   writeFileSync(
     path,
