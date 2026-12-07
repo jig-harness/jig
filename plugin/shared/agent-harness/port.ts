@@ -314,12 +314,12 @@ export interface AgentHarness {
   /**
    * The transcripts the session's subagents wrote apart from the session's
    * own at `path`, for a harness that files them so; absent where a harness
-   * writes none apart.
+   * writes none apart; `null` when they could not be listed whole.
    */
   subagentTranscripts?(
     path: string,
     walk: TranscriptQuery["walk"],
-  ): SubagentTranscript[];
+  ): SubagentTranscript[] | null;
   /** The tokens, model and cost a pass reported. */
   usage(output: string): Outcome<HarnessUsage, NotSupplied>;
   /** An exit and its output as one of the closed failure classes. */

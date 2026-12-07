@@ -44,8 +44,8 @@ before each launch (`plugin/dispatch/lib/usage-windows.ts`,
 `plugin/shared/outbound/opencode-go-usage.ts`). Every dispatched pass, on a
 subscription account and a provider account alike, also gets one
 pass-usage row at its end (`plugin/dispatch/lib/pass-usage.ts`): its
-uncached, cache-written and cache-read input and its output, its
-subagents' tokens apart and by role where the harness files their
+uncached, cache-written and cache-read input and its output, the share of
+them its subagents used, by role, where the harness files their
 transcripts apart, its stage, account, harness, model, duration and how it
 ended. A subscription pass's row carries no cost and takes no reservation,
 so a report can price its tokens from a rate card; usage that could not be

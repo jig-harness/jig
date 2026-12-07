@@ -992,6 +992,7 @@ export function removeRecordIf(
     if (seen.record != null && seen.state !== undefined)
       settleStewardRequestInTx(db, seen.record, seen.state);
     db.query("DELETE FROM nudges WHERE record = ?").run(id);
+    db.query("DELETE FROM pass_usage WHERE launch = ?").run(id);
     removeUnwritten(root, [id]);
     return true;
   });

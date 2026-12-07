@@ -215,24 +215,31 @@ function subagentRole(path: string): string | null {
 /**
  * The transcripts of the session's subagents: Claude Code files each beside
  * the session's own, under `<session>/subagents/agent-<id>.jsonl`, with the
- * role it ran as in `agent-<id>.meta.json`.
+ * role it ran as in `agent-<id>.meta.json`. `null` when the directory
+ * could not be listed whole: a failed read, or more entries than
+ * `SUBAGENT_ENTRIES`.
  */
 function subagentTranscripts(
   path: string,
   walk: TranscriptQuery["walk"],
-): SubagentTranscript[] {
+): SubagentTranscript[] | null {
   if (!path.endsWith(".jsonl")) return [];
   const dir = join(path.slice(0, -".jsonl".length), "subagents");
   const found: SubagentTranscript[] = [];
   let entries = 0;
-  walk(dir, (entry) => {
-    if (++entries > SUBAGENT_ENTRIES) return false;
+  let cut = false;
+  const whole = walk(dir, (entry) => {
+    if (++entries > SUBAGENT_ENTRIES) {
+      cut = true;
+      return false;
+    }
     if (entry.isFile() && entry.name.endsWith(".jsonl")) {
       const file = join(dir, entry.name);
       found.push({ path: file, role: subagentRole(file) });
     }
     return true;
   });
+  if (!whole || cut) return null;
   return found.sort((a, b) => a.path.localeCompare(b.path));
 }
 

@@ -52,7 +52,7 @@ export function launchSessions(
   return [...sessions];
 }
 
-/** What a launch's subagents used, apart from its sessions' own requests: their tokens, and by the role each ran as where it was recorded. */
+/** What a launch's subagents used: their share of the launch's tokens (counted in its usage too, never on top of it), and that share by the role each ran as where it was recorded. */
 export interface SubagentUsage {
   tokens: number;
   byRole: Record<string, number>;
@@ -85,16 +85,17 @@ function subagentUsage(
   subagents: readonly { text: string; role: string | null }[],
 ): SubagentUsage | null {
   if (subagents.length === 0) return null;
-  const byRole: Record<string, number> = {};
+  const byRole = new Map<string, number>();
   let tokens = 0;
   for (const subagent of subagents) {
+    // A subagent whose transcript holds no request used nothing.
     const used = read(subagent.text);
     if (used === null) continue;
     const role = subagent.role ?? UNKNOWN_ROLE;
-    byRole[role] = (byRole[role] ?? 0) + tokensOf(used);
+    byRole.set(role, (byRole.get(role) ?? 0) + tokensOf(used));
     tokens += tokensOf(used);
   }
-  return { tokens, byRole };
+  return { tokens, byRole: Object.fromEntries(byRole) };
 }
 
 type Harness = NonNullable<ReturnType<typeof harnessNamed>>;
@@ -127,8 +128,13 @@ function sessionTexts(
   const text = readText(path);
   if (text === null) return null;
   const subagents: SessionTexts["subagents"] = [];
-  for (const subagent of harness.subagentTranscripts?.(path, forEachDirEntry) ??
-    []) {
+  const listed =
+    harness.subagentTranscripts === undefined
+      ? []
+      : harness.subagentTranscripts(path, forEachDirEntry);
+  // Subagents that could not be listed leave the launch's usage unknown, never undercounted.
+  if (listed === null) return null;
+  for (const subagent of listed) {
     const sub = readText(subagent.path);
     if (sub === null) return null;
     subagents.push({ text: sub, role: subagent.role });

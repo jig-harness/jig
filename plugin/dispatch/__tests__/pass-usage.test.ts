@@ -334,6 +334,44 @@ describe("usage that cannot be read", () => {
   });
 });
 
+describe("usage that cannot be read whole", () => {
+  it("is unavailable when a Codex pass's rollout is missing", () => {
+    const root = temp("pass-usage-state-");
+    const record = subscriptionLaunch(
+      "codex",
+      temp("pass-usage-codex-none-"),
+      null,
+    );
+    settleProviderEnd(
+      record,
+      { code: 0, head: `session id: ${CODEX_SESSION}\n` },
+      { root },
+    );
+    expect(passUsageOf(record.id, root)).toMatchObject({
+      harness: "codex",
+      usage: "unavailable",
+      inputTokens: null,
+      outputTokens: null,
+    });
+  });
+
+  it("is unavailable when a session's subagents cannot all be listed, never counted from some of them", () => {
+    const configDir = temp("pass-usage-claude-many-");
+    claudeTranscripts(configDir, []);
+    const dir = join(configDir, "projects", "work-tree", SESSION, "subagents");
+    for (let i = 0; i <= 1000; i++)
+      writeFileSync(join(dir, `agent-${i}.meta.json`), "{}");
+    const root = temp("pass-usage-state-");
+    const record = subscriptionLaunch("claude", configDir, SESSION);
+    settleProviderEnd(record, { code: 0, output: "" }, { root });
+    expect(passUsageOf(record.id, root)).toMatchObject({
+      usage: "unavailable",
+      inputTokens: null,
+      subagentTokens: null,
+    });
+  });
+});
+
 describe("a provider pass's usage", () => {
   it("records an OpenCode pass's tokens by kind beside its cost", () => {
     const { account, record } = providerLaunch();
@@ -431,6 +469,24 @@ describe("a pass-usage row", () => {
     expect(passUsageOf(record.id, root)?.outcome).toBe("succeeded");
     removeRecord(record.id, root);
     expect(usageRows(root)).toBe(0);
+  });
+
+  it("keeps a subagent role named like an object's own property as any other role", () => {
+    const configDir = temp("pass-usage-claude-role-");
+    claudeTranscripts(configDir, [
+      {
+        id: "c1",
+        role: "constructor",
+        usage: { input_tokens: 3, output_tokens: 4 },
+      },
+    ]);
+    const root = temp("pass-usage-state-");
+    const record = subscriptionLaunch("claude", configDir, SESSION);
+    settleProviderEnd(record, { code: 0, output: "" }, { root });
+    expect(passUsageOf(record.id, root)).toMatchObject({
+      subagentTokens: 7,
+      subagentRoles: { constructor: 7 },
+    });
   });
 
   it("classes how a pass ended", () => {

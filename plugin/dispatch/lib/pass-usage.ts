@@ -63,6 +63,7 @@ export interface PassUsageRow {
   cacheWriteTokens: number | null;
   cacheReadTokens: number | null;
   outputTokens: number | null;
+  /** The subagents' share of the four counts above, already counted in them; `null` where no subagent transcript was read. */
   subagentTokens: number | null;
   subagentRoles: Record<string, number> | null;
   billing: "subscription" | "pay-per-token" | "flat-rate";
