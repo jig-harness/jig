@@ -834,6 +834,14 @@ mechanical state rather than on anyone's judgement:
   conflict-resolution pass, the dispatcher parks that account and reports
   the credit problem. It can re-arm the drive on another eligible account
   or use the original account once its park lifts.
+  OpenCode provider rate limits, including the OpenCode Go allowance, use
+  the same quota handling when a review or repair pass fails. The drive
+  waits when the provider gives a reset within the sleep bound and parks
+  when the reset is unknown or farther away, or when the refusing repair has
+  no attempt left to use the reopened window. A refusal a pass recovered
+  from and then exited successfully is not a wall. A spent-credit refusal is
+  not overridden by a later rate limit in the same pass, and a repair pass
+  refused its credential at startup parks without spending its budget.
 - **Round budget spent ([`MAX_ROUNDS`](../../protocol/drive-exits.md)).** Read the handoff file for what keeps the review
   open first. A re-arm with `--rearm-budget` grants one more round budget:
   `drive.max_rounds` (or `--max-rounds`) more distinct heads, counting the

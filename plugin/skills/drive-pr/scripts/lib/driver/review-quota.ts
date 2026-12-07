@@ -207,10 +207,17 @@ export async function handleRepairProviderWall(
   block: QuotaBlock,
   context: DriveRoundContext,
   identity?: AccountIdentity,
+  sleepUnusableReason?: string,
 ): Promise<number | "continue"> {
   context.passIdentity = identity ?? resolveAccountIdentity(context.agent);
   const round = await repairRound(context.pr);
-  return await handleQuotaBlock(block, Temporal.Now.instant(), round, context);
+  return await handleQuotaBlock(
+    block,
+    Temporal.Now.instant(),
+    round,
+    context,
+    sleepUnusableReason,
+  );
 }
 
 export async function handleQuotaBlock(
@@ -218,6 +225,14 @@ export async function handleQuotaBlock(
   now: Temporal.Instant,
   round: number,
   context: DriveRoundContext,
+  /**
+   * Why sleeping through a short window cannot pay off here — a repair whose
+   * own budget has no attempt left to spend after the reset. The window is
+   * then parked on like any un-sleepable wall, so a re-arm starts a fresh
+   * budget instead of this drive holding its locks for hours to reach the stop
+   * it would have reached anyway.
+   */
+  sleepUnusableReason?: string,
 ): Promise<number | "continue"> {
   const plan = planFor(block, now);
   console.error(
@@ -229,6 +244,13 @@ export async function handleQuotaBlock(
   console.error(`  ${describeQuota(block)}`);
   console.error(`  evidence read from ${block.source}`);
   if (plan.action === "sleep") {
+    if (sleepUnusableReason !== undefined)
+      return await parkOnWall(block, sleepUnusableReason, {
+        pr: context.pr,
+        agent: context.agent,
+        identity: wallIdentity(context),
+        mailboxCheckpoint: context.mailboxCheckpoint,
+      });
     return await handleSleepableQuota(round, context, plan, block);
   }
   return await parkOnWall(block, plan.why, {
