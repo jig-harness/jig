@@ -31,6 +31,8 @@ import { currentMs } from "../../../shared/time.ts";
  * cannot hold the lane until a person clears it. A stuck record whose
  * target has a session running, or whose sessions cannot be told, keeps its
  * place: that wrapper may run its stage without having claimed the record.
+ * A follow-up another tick reserved a slot for, its workspace still opening
+ * and its record not yet written, has its place too (`act-yield.ts`).
  * `sessions` is the fresh listing of repository `repo`; a record of another
  * repository is judged by the listing its own observation read this tick
  * (`state.sessionsOf`), and keeps its place when there is none.
@@ -57,9 +59,12 @@ export function laneCapWait(
       holding(seen, joinedTo(r.record)).kind === "free"
     );
   }).length;
-  return running < cap
+  const opening = [...(state.foreign?.values() ?? [])].filter(
+    (r) => r.kind === "followup",
+  ).length;
+  return running + opening < cap
     ? null
-    : `the host runs ${running} follow-ups, the ${cap} its followup_concurrency allows; a later tick starts this one`;
+    : `the host runs ${running + opening} follow-ups, the ${cap} its followup_concurrency allows; a later tick starts this one`;
 }
 
 /** Why the tick has opened every workspace `followup_opens_per_tick` covers; `null` while one is left. */

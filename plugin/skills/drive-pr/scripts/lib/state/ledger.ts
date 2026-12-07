@@ -106,9 +106,14 @@ import { decisionAnswerLines } from "./park-frame.ts";
 import { parseMs } from "../../../../../shared/time.ts";
 import * as circuit from "./circuit-breaker.ts";
 
-export const LEDGER_MARKER = "<!-- drive-pr-ledger -->";
+import {
+  LEDGER_DATA,
+  LEDGER_DATA_OPEN,
+  LEDGER_MARKER,
+  opensWith,
+} from "./ledger-activity.ts";
+export { LEDGER_MARKER, opensWith } from "./ledger-activity.ts";
 export const CLAIM_MARKER = "<!-- drive-pr-takeover-claim -->";
-const LEDGER_DATA = "drive-pr-ledger-data";
 const CLAIM_DATA = "drive-pr-takeover-claim-data";
 
 /** The ledger's kind in the records registry (`shared/records/registry.ts`). */
@@ -383,7 +388,7 @@ function closingLines(l: Ledger, writer: Writer): string[] {
       "",
       `Cut to the forge's size limit: ${l.cut.join(", ")} dropped.`,
     );
-  lines.push("", `<!-- ${LEDGER_DATA}`, ledgerData(l, writer), "-->");
+  lines.push("", LEDGER_DATA_OPEN, ledgerData(l, writer), "-->");
   return lines;
 }
 
@@ -487,11 +492,6 @@ export function renderLedger(
   return {
     error: `the parked decisions alone need ${bytes(body)} bytes, exceeding the forge's ${limit}-byte comment limit; the ledger was not written`,
   };
-}
-
-/** Does this comment open with the marker (a quotation mid-body does not)? */
-export function opensWith(body: string, marker: string): boolean {
-  return body.replaceAll("\r", "").trimStart().startsWith(marker);
 }
 
 /** A driver's timestamps are instants as well as strings in its JSON shape. */

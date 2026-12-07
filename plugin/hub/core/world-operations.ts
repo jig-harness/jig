@@ -190,6 +190,9 @@ export const completeDueRead = operation<
 >("completeDueRead", "change");
 
 /** The reason a pull request is held in part, or false after a complete read. */
+/** Whether the last complete forge listing held a possibly active drive ledger. */
+export const DRIVE_ACTIVITY = "driveLedgerMayBeActive";
+
 export const PULL_READ_INCOMPLETE = "pullReadIncomplete";
 
 /** One target as the re-validation and the sweep list it. */

@@ -110,6 +110,7 @@ const KIND_NAMES = [
   "tool-state",
   "receipts",
   "orca-terminals",
+  "dispatch-state",
 ];
 /** Retention orders these as text, which is chronological only in this form. */
 function isDate(value: unknown): boolean {

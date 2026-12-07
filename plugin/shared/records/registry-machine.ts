@@ -18,7 +18,7 @@ const STATE_DIR = "~/.local/state/jig/drive-pr/<clone>/";
 const DRIVE_DB_FILE = "~/.local/state/jig/drive-pr/state.sqlite";
 const DISPATCH_DIR = "~/.local/state/jig/dispatch/";
 /** The dispatcher's database schema version (`dispatch/lib/state.ts`'s `SCHEMA_VERSION`). */
-const DISPATCH_DB = 62;
+const DISPATCH_DB = 64;
 /** The drive's database schema version (`skills/drive-pr/scripts/lib/state/db.ts`'s `DRIVE_DB_VERSION`). */
 const DRIVE_DB = 11;
 const REFLECT = "skills/reflect/scripts/";
@@ -357,6 +357,22 @@ export const DISPATCHER: RecordKind[] = [
     `${DISPATCH_DIR}claude-sign-in/<40 hex>.json`,
     0,
     "The time and outcome class of the last sign-in probe for an account. A later tick reuses a fresh answer before sending another request.",
+  ),
+  plain(
+    "machine",
+    "dispatch-slot-reservation",
+    "dispatch/lib/act-reservations.ts",
+    `${DISPATCH_DIR}reservations/<uuid>.json`,
+    0,
+    "An admitted launch's account slot while its workspace opens outside the act lock. Every tick's admission counts it until the open is over; one whose writer is gone holds nothing.",
+  ),
+  plain(
+    "machine",
+    "dispatch-act-mark",
+    "dispatch/lib/act-marks.ts",
+    `${DISPATCH_DIR}acted/<16 hex>`,
+    0,
+    "The run id of the tick that last acted on a repository. A tick that lent the repository's observe locks leaves it once another tick's id is there.",
   ),
   plain(
     "machine",

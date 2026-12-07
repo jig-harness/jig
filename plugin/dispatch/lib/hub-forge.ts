@@ -78,7 +78,7 @@ import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { outboundOf } from "../../shared/outbound/failure.ts";
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { snapshotFromListing } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
-import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
+import { driveMayBeActive } from "../../skills/drive-pr/scripts/lib/state/ledger-activity.ts";
 import { PAGE, readOpenPull, type RepositoryRead } from "./forge-batch.ts";
 import type { TickBound } from "./sources/bounded.ts";
 import {
@@ -193,7 +193,9 @@ async function readPages(
     unheld: new Map(),
     notes: new Map(),
   };
-  const why = (pull: number) => hub.unheld?.(repository, `pull:${pull}`);
+  // Each part's own reasons: the open pulls' read of a pull request that
+  // merged mid-tick never explains a merges page's missing copy.
+  const why = (pull: number) => hub.unheld?.(repository, `pull:${pull}`, part);
   // Open pulls can defer a page's worth of single-copy continuations. Let
   // that wave fit in its read window. Merge pages share their own smaller
   // pool with the initial merge reads, leaving room for open pulls.
@@ -299,45 +301,34 @@ export function readHubPulls(
   });
 }
 
-/** The exits whose drive another instance holds: the `refused` class. */
-const HELD_ELSEWHERE: ReadonlySet<number> = new Set([
-  DRIVE_EXIT.SINGLE_INSTANCE_LOCK,
-  DRIVE_EXIT.DRIVE_HELD_BY_OTHER_WORKTREE,
-]);
-
 /**
  * Whether a pull request's drive may run or be armed, by its comments as
  * `login` trusts them: every ledger the observe phase could class `driven`,
- * `silent` or `refused` (`sources/ledgers.ts`), and one whose comments the
- * copy does not hold. Wider than those classes, never narrower.
+ * `silent`, `refused` or `unplaced` over a failed read (`sources/ledgers.ts`),
+ * and one whose comments the copy does not hold. Wider than those classes,
+ * never narrower.
  */
 export function mayBeActive(
   listing: readonly unknown[] | null,
   login: string | null,
 ): boolean {
   if (listing === null) return true;
-  const parsed = snapshotFromListing(listing, login).canonical?.parsed;
-  if (parsed?.kind !== "ledger") return false;
-  const { state, exit } = parsed.ledger.driver;
-  return (
-    state === "running" || (exit !== undefined && HELD_ELSEWHERE.has(exit))
-  );
+  const snapshot = snapshotFromListing(listing, login);
+  const parsed = snapshot.canonical?.parsed;
+  // A ledger that does not read is an unreadable drive, not evidence that none
+  // runs: the observe phase classes a damaged or unknown-version ledger
+  // `unplaced` over a failed read.
+  if (parsed === undefined) return snapshot.malformed.length > 0;
+  return parsed.kind !== "ledger" || driveMayBeActive(parsed);
 }
 
-/**
- * Whether `held`'s drive may run or be armed: by its comments where the copy
- * holds them (`mayBeActive`), else by the hub's world view, which holds a pull
- * request active for its `drive` label or a drive a host reported recently. A
- * pull request the world view holds idle is served inside the background
- * bound, its comments listed on the forge; one the hub says nothing of may be
- * active.
- */
+/** An incomplete or untrusted listing cannot establish that the drive is idle. */
 function heldMayBeActive(
   held: HubHeld,
   listing: readonly unknown[] | null,
   login: string | null,
 ): boolean {
-  return listing === null ? held.active !== false : mayBeActive(listing, login);
+  return held.active === true || mayBeActive(listing, login);
 }
 
 /**

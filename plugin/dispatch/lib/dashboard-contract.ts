@@ -201,9 +201,10 @@ export interface LineWall {
 export interface LineUsageWindow {
   /** `rolling` (five hours), `weekly` or `monthly`. */
   name: string;
-  /** `rate-limited` once the window is spent. */
+  /** `rate-limited` once the window is spent, or `reset` after the stored window ends. */
   status: string;
-  percent: number;
+  /** Null when the cached utilization expired. */
+  percent: number | null;
   resetsAt: string;
 }
 

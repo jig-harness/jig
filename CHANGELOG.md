@@ -404,6 +404,38 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.379.0] - 2026-12-07
+
+### Added
+
+- `jig gc` has a machine kind, `dispatch-state`, that bounds the dispatcher's state database. A steward run's digest is cut once a newer run of the same repository replaced it and its own pass no longer runs: it keeps its backlog, remit and refused orders and, whole, each entry its own records name, and the run keeps when it ran, whether it submitted, its records and the SHA-256 and length of the whole digest. Cached pickup reads no tick has read or written for seven days are removed; entries from before use-time tracking begin their window when collection first finds them, and the delegated merge's journal is never removed by age. The file is compacted after removal and keeps a reclaim resource while free pages remain. `gc.disabled` turns the kind off; a machine with a dispatcher's state database keeps its gc job for it. Each table's retention is listed in [RECORDS.md](plugin/RECORDS.md#how-long-the-dispatch-state-database-keeps-its-rows).
+
+### Fixed
+
+- A tick receipt no longer says the hub reads a stale copy in the background
+  when the hub could not schedule that read. The hub's read answer now marks
+  such a target's `failures` entry with `marked: false`, and the dispatcher
+  names the unscheduled read in the target's reason instead.
+- A tick's receipt no longer mixes the hub's merge reads into the reasons it
+  gives for open pull requests read on the forge. The two reads run together
+  and can name the same pull request; each now keeps its own reasons,
+  whichever finishes first.
+- The dispatcher's state database no longer grows without bound: on a busy host it reached half a gigabyte in three weeks, almost all of it steward digests and cached reads that were never removed, and slowed every reader of the file, the dispatch dashboard's snapshot included.
+
+## [0.378.2] - 2026-12-07
+
+### Fixed
+
+- A dispatching host's ticks no longer wait behind one tick's slow workspace open or launch. `jig dispatch` holds its act lock (`tick.lock`) only while it decides what to launch and writes what holds it; a workspace's open and a launch's runtime call run outside it, so a woken tick for another repository acts meanwhile instead of ending as held after two minutes. A launch admitted before its workspace opens holds its account slot through a reservation every tick counts, and is given back when the open fails or the tick ends, so `max_per_account`, `followup_concurrency` and the host's load, its validation forecast included, stay enforced across ticks. A tick that cannot read another's reservation launches nothing more, and a tick that cannot mark the repositories it acts on stops before it acts. A repository's observe locks are given up once its own launches and close are done, and are lent to other ticks while another repository's launch runs; a repository another tick acted on meanwhile is left to that tick. **Consumer action:** none.
+
+## [0.378.1] - 2026-12-07
+
+### Fixed
+
+- Resume interrupted webhook delivery scans from a checkpoint that remembers the attempts already covered.
+- Apply the active freshness bound to pull requests with possible running drives, including when their comment listing exceeds the hub's copy limit.
+- Show elapsed OpenCode Go usage windows as reset in the budget command, dispatch line and dashboard while preserving the readings for active windows.
+
 ## [0.378.0] - 2026-12-07
 
 Repositories can focus enforced pickup starts on their objectives.
@@ -13578,7 +13610,10 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.378.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.379.0...HEAD
+[0.379.0]: https://github.com/jig-harness/jig/compare/v0.378.2...v0.379.0
+[0.378.2]: https://github.com/jig-harness/jig/compare/v0.378.1...v0.378.2
+[0.378.1]: https://github.com/jig-harness/jig/compare/v0.378.0...v0.378.1
 [0.378.0]: https://github.com/jig-harness/jig/compare/v0.377.7...v0.378.0
 [0.377.7]: https://github.com/jig-harness/jig/compare/v0.377.6...v0.377.7
 [0.377.6]: https://github.com/jig-harness/jig/compare/v0.377.5...v0.377.6

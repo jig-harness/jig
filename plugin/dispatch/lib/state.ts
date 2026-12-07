@@ -45,7 +45,7 @@
  *
  * The database is opened through the shared `shared/records/db.ts`, in WAL
  * mode, so `jig dispatch dashboard` and `jig dispatch log` read while a tick
- * writes. Ticks act one at a time, under the act lock; a tick's observe
+ * writes. Ticks decide one at a time, under the act lock; a tick's observe
  * phase writes only rows of the repositories it holds the observe lock of,
  * and the wrapper's claim and exit and a session's result are single
  * statements, all of which SQLite's own write lock orders, each waiting for
@@ -710,6 +710,22 @@ export const MIGRATIONS: readonly Migration[] = [
     sql: PROGRESS_REVIEW_TABLES_SQL,
   },
   { additive: true, sql: CREDENTIAL_STATE_SQL },
+  {
+    // Retention (`state-retention.ts`): a steward run keeps the SHA-256 and length of its whole digest, and when `jig gc` cut the digest to what later reads check; a pickup read keeps when it was last read or written, so `jig gc` removes those nothing reads any more. Rows from before this step count as used when it ran.
+    additive: true,
+    sql: `
+    ALTER TABLE steward_runs ADD COLUMN digest_sha256 TEXT;
+    ALTER TABLE steward_runs ADD COLUMN digest_bytes INTEGER;
+    ALTER TABLE steward_runs ADD COLUMN trimmed_at_ms INTEGER;
+    ALTER TABLE pickup_reads ADD COLUMN used_at_ms INTEGER;
+    UPDATE pickup_reads SET used_at_ms = CAST(strftime('%s', 'now') AS INTEGER) * 1000;
+  `,
+  },
+  {
+    // Retention scans pickup reads by their last use time.
+    additive: true,
+    sql: "CREATE INDEX pickup_reads_used_at_ms ON pickup_reads (used_at_ms);",
+  },
   {
     // Equal-weight turns outlive the launch rows their cursors were read from (`account-cursor.ts`).
     additive: true,

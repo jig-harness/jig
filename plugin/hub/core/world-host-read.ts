@@ -10,6 +10,8 @@
  * unbudgeted pull request, GitHub issue or repository is marked to be read
  * in the background (`takeDueRead`), without the call's deadline, so the
  * host's next tick finds it confirmed; one being read is not marked again.
+ * When that mark fails, the entry carries `marked: false`, so the answer
+ * never promises a background read nothing scheduled.
  */
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import {
@@ -135,6 +137,8 @@ interface ReadStatus {
   readonly failure?: FailureClass;
   readonly resetAt?: number;
   readonly cause?: StaleCause;
+  /** False when the mark that schedules the background read failed; absent otherwise. */
+  readonly marked?: false;
 }
 
 interface ReadResult extends ReadStatus {
@@ -171,12 +175,13 @@ interface FailureEntry {
   code: FailureClass;
   resetAt?: number;
   cause?: StaleCause;
+  marked?: false;
 }
 
 /** The `failures` entry of the target at `index`, read as `read`; null when its refresh did not fail. */
 function failureEntry(
   index: number,
-  { failure, resetAt, cause }: ReadResult,
+  { failure, resetAt, cause, marked }: ReadResult,
 ): FailureEntry | null {
   if (failure === undefined) return null;
   return {
@@ -184,6 +189,7 @@ function failureEntry(
     code: failure,
     ...(resetAt === undefined ? {} : { resetAt }),
     ...(cause === undefined ? {} : { cause }),
+    ...(marked === false ? { marked } : {}),
   };
 }
 
@@ -244,14 +250,15 @@ async function readQueue(
  * Mark `target`, whose refresh did not happen inside the call for `cause`,
  * to be read in the background, and say so. A Linear target is left to the
  * sweep: a queue's inventory is no target the marked-read job reads. A mark
- * that fails is observed and never fails the read.
+ * that fails is observed and never fails the read; false then, so the answer
+ * does not promise a background read nothing scheduled.
  */
 async function markLate(
   ports: ReadPorts,
   context: UnitContext,
   target: ReadTarget,
   cause: StaleCause,
-): Promise<void> {
+): Promise<boolean> {
   const { partition } = target;
   const marked =
     target.kind === "linear"
@@ -280,6 +287,7 @@ async function markLate(
           }),
     },
   });
+  return marked === null || marked.ok;
 }
 
 /**
@@ -369,17 +377,18 @@ export function hostWorldReader(
     );
   }
 
-  /** One target's answer, counted by how it was served; a late or unbudgeted refresh marks it for the background. */
+  /** One target's answer, counted by how it was served; a late or unbudgeted refresh marks it for the background, and says when that mark failed. */
   async function one(
     ...args: TraceRest<Parameters<typeof readOne>>
   ): Promise<Outcome<ReadResult>> {
     const trace: ReadTrace = { through: false };
     const answer = await readOne(trace, ...args);
-    const cause = answer.ok ? answer.value.cause : undefined;
     countServed(ports, args[0], args[1], answer, trace);
-    if (cause !== undefined && marks(cause))
-      await markLate(ports, args[0], args[2], cause);
-    return answer;
+    if (!answer.ok) return answer;
+    const { cause } = answer.value;
+    if (cause === undefined || !marks(cause)) return answer;
+    const marked = await markLate(ports, args[0], args[2], cause);
+    return marked ? answer : ok({ ...answer.value, marked: false });
   }
 
   async function readOne(
