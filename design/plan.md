@@ -39,13 +39,10 @@ check. Both risks are accepted. For each boundary the map lists, one pull
 request adds a hook, permission rule or separate credential, or records any
 risk that stays.
 
-- **The push and the merge**: inside a drive pass, a push that does not go
-  through `plugin/skills/drive-pr/scripts/guarded-push.ts` and every merge
-  command are refused by something that runs (a plugin hook, a deny rule
-  the drive installs for its pass, or a pre-push check that sees every
-  push), and the refusal reaches the pass. A raw `git push` then no longer
-  escapes a person's `hold-push`, and a person's own session is not
-  affected.
+- **Pass commands outside the hook**: extend push and merge enforcement to
+  OpenCode and other pass commands that lack the Claude Code and Codex
+  pre-tool hook. A runtime that holds the forge credential still needs a
+  boundary at the credential or process when commands run outside its hook.
 - **The machine's state**: the dispatch and drive records under
   `~/.local/state/jig/` that a script decides from are verified when read,
   or a direct edit is otherwise detected, and the reader's report names the
@@ -77,9 +74,7 @@ this item: no pass runs there. It waits on nothing, and delegated merge
 
 Done when each boundary `plugin/MECHANISMS.md` lists as instruction-only for
 an unattended pass is enforced by a mechanism or recorded there as an
-accepted risk, and the map says which: a park answer a pass posts under the
-person's login is not taken as the person's, and a raw `git push` or a merge
-command from a pass is refused.
+accepted risk, and the map says which.
 
 ### 33. The dispatcher: a tick that starts the execution line's stages
 

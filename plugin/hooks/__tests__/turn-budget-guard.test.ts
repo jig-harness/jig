@@ -718,6 +718,39 @@ test("what it cannot check lets the call through and says so", () => {
   expect(blocked.stderr).toContain("state directory");
 });
 
+test("a drive pass refuses only an unreadable payload, not budget failures", () => {
+  const s = session();
+  const budgetFailure = call(
+    s,
+    {
+      transcript_path: join(s.stateDir, "none"),
+      tool_input: { command: "git status" },
+    },
+    { JIG_DRIVE_PASS_GUARD: "1" },
+  );
+  expectSpawnExit(budgetFailure, 1, "unreadable transcript");
+  expect(budgetFailure.stderr).toContain("turn-budget guard: could not check");
+
+  const malformed = Bun.spawnSync([process.execPath, hook], {
+    stdin: Buffer.from("not json"),
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { ...process.env, JIG_DRIVE_PASS_GUARD: "1" },
+  });
+  expectSpawnExit(
+    {
+      ...malformed,
+      stdout: malformed.stdout.toString(),
+      stderr: malformed.stderr.toString(),
+    },
+    2,
+    "unreadable payload",
+  );
+  expect(malformed.stderr.toString()).toContain(
+    "refusing an unreadable hook payload",
+  );
+});
+
 test("a transcript in another format is reported once, then left alone", () => {
   const s = session();
   for (let i = 0; i < UNSUPPORTED_AFTER; i++)

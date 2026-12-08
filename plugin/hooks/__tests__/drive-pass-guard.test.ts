@@ -1,0 +1,472 @@
+import { expect, test } from "bun:test";
+import {
+  commandFromPayload,
+  refusalFor,
+  refusalFromPayload,
+} from "../../shared/drive-pass-guard.ts";
+
+const pass = { JIG_DRIVE_PASS_GUARD: "1" };
+
+test.each(["git push origin HEAD", "git -C /tmp/tree push origin HEAD"])(
+  "a drive pass refuses a raw push (%s)",
+  (command) => {
+    expect(refusalFor(command, pass)).toBe(
+      "drive pass guard: refusing direct git push; push only through guarded-push.ts",
+    );
+  },
+);
+
+test("the guard does not change a person's session", () => {
+  expect(refusalFor("git push origin HEAD", {})).toBeNull();
+  expect(refusalFor("git merge main", {})).toBeNull();
+});
+
+test("a drive pass refuses a git merge", () => {
+  expect(refusalFor("git merge main", pass)).toBe(
+    "drive pass guard: refusing direct git merge; use base-sync.ts for the local base merge",
+  );
+});
+
+test.each([
+  "gh pr merge 42",
+  "glab mr merge 42",
+  "gh api repos/example/project/pulls/42/merge --method PUT",
+])("a drive pass refuses a forge merge (%s)", (command) =>
+  expect(refusalFor(command, pass)).toBe(
+    "drive pass guard: refusing direct forge merge; a person merges the pull request",
+  ),
+);
+
+test("a drive pass can still read whether a pull request merged", () => {
+  expect(
+    refusalFor("gh api repos/example/project/pulls/42/merge", pass),
+  ).toBeNull();
+});
+
+test("ordinary multiline tool calls inspect each command", () => {
+  expect(refusalFor("git status\ngit push origin HEAD", pass)).toContain(
+    "refusing direct git push",
+  );
+  expect(refusalFor("git merge --abort\ngh pr merge 42", pass)).toContain(
+    "refusing direct forge merge",
+  );
+});
+
+test("a heredoc is data and commands after its delimiter are still checked", () => {
+  const prose = "cat <<'TEXT'\ngit push origin HEAD\nunfinished 'quote\nTEXT";
+  expect(refusalFor(prose, pass)).toBeNull();
+  expect(refusalFor(`${prose}\ngh pr merge 42\nprintf 'text'`, pass)).toContain(
+    "refusing direct forge merge",
+  );
+});
+
+test.each(["git merge --abort", "git -C /tmp/tree merge --quit"])(
+  "merge cleanup remains available to a drive pass (%s)",
+  (command) => expect(refusalFor(command, pass)).toBeNull(),
+);
+
+test("the payload parser handles both runtime command fields", () => {
+  expect(
+    commandFromPayload({ tool_input: { command: "git push origin HEAD" } }),
+  ).toBe("git push origin HEAD");
+  expect(commandFromPayload({ input: { command: "git merge main" } })).toBe(
+    "git merge main",
+  );
+  expect(
+    refusalFromPayload(
+      { tool_input: { command: "git push origin HEAD" } },
+      pass,
+    ),
+  ).toBe(
+    "drive pass guard: refusing direct git push; push only through guarded-push.ts",
+  );
+});
+
+test("an unreadable shell payload is refused while a file tool is allowed", () => {
+  expect(
+    refusalFromPayload({ tool_name: "Bash", tool_input: {} }, pass),
+  ).toContain("no readable command");
+  expect(
+    refusalFromPayload({ tool_name: "Read", tool_input: {} }, pass),
+  ).toBeNull();
+});
+
+test.each([
+  'bun "x/shared/command.ts" -- git push origin HEAD',
+  'bun "x/shared/command.ts" -- gh pr merge 42',
+  'bun "x/shared command/shared/command.ts" -- git -C "tree with spaces" push origin HEAD',
+  'bun "x/shared/command.ts" git push origin HEAD',
+])(
+  "the governed command wrapper cannot bypass the pass guard (%s)",
+  (command) => {
+    expect(refusalFor(command, pass)).not.toBeNull();
+  },
+);
+
+test.each([
+  "if git push origin HEAD; then :; fi",
+  "(git push origin HEAD)",
+  "for x in 1; do git push origin HEAD; done",
+  'echo "$(git push origin HEAD)"',
+  "echo `git push origin HEAD`",
+  "{ git push origin HEAD; }",
+  "! git push origin HEAD",
+  'echo "result: $(git push origin HEAD)"',
+])("a drive pass refuses direct shell compound commands (%s)", (command) =>
+  expect(refusalFor(command, pass)).toContain("refusing direct git push"),
+);
+
+test("a drive pass refuses gh api's implicit write method", () => {
+  expect(
+    refusalFor(
+      "gh api repos/example/project/merges -f base=main -f head=branch",
+      pass,
+    ),
+  ).toContain("refusing direct forge merge");
+});
+
+test.each([
+  "gh api repos/example/project/merges -fbase=main -fhead=branch",
+  "gh api repos/example/project/merges -Fbase=main -Fhead=branch",
+  "gh api repos/example/project/merges --field=base=main --field=head=branch",
+])("a drive pass refuses gh api attached write fields (%s)", (command) =>
+  expect(refusalFor(command, pass)).toContain("refusing direct forge merge"),
+);
+
+test.each([
+  "gh api repos/example/project/merges -if base=main -if head=branch",
+  "gh api repos/example/project/merges -ifbase=main",
+  "gh api repos/example/project/pulls/42/merge -iXPUT",
+  "gh api repos/example/project/pulls/42/merge -iX PUT",
+  "gh api repos/example/project/pulls/42/merge -X=PUT",
+  'gh api repos/example/project/pulls/42/merge -X "$METHOD"',
+  "gh api repos/example/project/pulls/42/merge $FLAGS",
+  "gh api $FLAGS repos/example/project/pulls/42/merge",
+])(
+  "a drive pass refuses a write however its flags are spelled (%s)",
+  (command) =>
+    expect(refusalFor(command, pass)).toContain("refusing direct forge merge"),
+);
+
+test("an explicit GET remains readable even with gh api fields", () => {
+  expect(
+    refusalFor(
+      "gh api repos/example/project/merges --method GET -f base=main",
+      pass,
+    ),
+  ).toBeNull();
+});
+
+test("an unrelated executable cannot claim the governed wrapper shape", () => {
+  expect(
+    refusalFor('helper "x/shared/command.ts" -- git push origin HEAD', pass),
+  ).toBeNull();
+});
+
+test.each([
+  "cat <<EOF\n$(git push origin HEAD)\nEOF",
+  'echo "$(if git push origin HEAD; then :; fi)"',
+  "cat <<EOF\n'`git push origin HEAD`'\nEOF",
+  "env -i git push origin HEAD",
+  "sudo -u user git push origin HEAD",
+  "bun shared/command.ts --cwd /tmp git push origin HEAD",
+  "env -S 'git push origin HEAD'",
+  "env -S git push origin HEAD",
+  "bun shared/command.ts -- env git push origin HEAD",
+  'echo "$(printf \'%s\' \\"$(git push origin HEAD)\\")"',
+  'echo "$(true; git push origin HEAD)"',
+  "cat <(git push origin HEAD)",
+  "cat >(git push origin HEAD)",
+  "echo `if git push origin HEAD; then :; fi`",
+  'echo "`while git push origin HEAD; do :; done`"',
+  "echo `env -S 'git push origin HEAD'`",
+  "echo `(git push origin HEAD)`",
+  "echo $(if git push origin HEAD; then :; fi)",
+  "echo $(while git push origin HEAD; do :; done)",
+  "(if git push origin HEAD; then :; fi)",
+  "cat <(if git push origin HEAD; then :; fi)",
+  "case x in x) git push origin HEAD;; esac",
+  "time git push origin HEAD",
+  "nohup git push origin HEAD",
+])(
+  "a drive pass refuses a push hidden behind syntax or a wrapper (%s)",
+  (command) =>
+    expect(refusalFor(command, pass)).toContain("refusing direct git push"),
+);
+
+test("a quoted heredoc remains data", () => {
+  expect(
+    refusalFor("cat <<'EOF'\n$(git push origin HEAD)\nEOF", pass),
+  ).toBeNull();
+});
+
+test("a backtick inside single quotes remains data", () => {
+  expect(refusalFor("echo '`git push origin HEAD`'", pass)).toBeNull();
+});
+
+test("a backtick inside double quotes remains executable", () => {
+  expect(refusalFor("echo \"'`git push origin HEAD`'\"", pass)).toContain(
+    "refusing direct git push",
+  );
+});
+
+test("an apostrophe inside double quotes does not hide a substitution", () => {
+  expect(refusalFor('echo "it\'s $(git push origin HEAD)"', pass)).toContain(
+    "refusing direct git push",
+  );
+});
+
+test.each([
+  `echo "$(printf '%s' ')'; git push origin HEAD)"`,
+  `echo "$(printf '%s' ")"; git push origin HEAD)"`,
+  `echo "$(case x in x) git push origin HEAD;; esac)"`,
+  'echo "$(# comment )\ngit push origin HEAD)"',
+  "echo \"$(cat <<'EOF'\n)\nEOF\ngit push origin HEAD)\"",
+  `echo "\${x:-$(git push origin HEAD)}"`,
+  `echo "$(echo "\${x:-")"}"; git push origin HEAD)"`,
+])(
+  "quoted or nested syntax cannot terminate a substitution early (%s)",
+  (command) => {
+    expect(refusalFor(command, pass)).toContain("refusing direct git push");
+  },
+);
+
+test(`quoted parenthesis inside a substitution still blocks forge merges`, () => {
+  expect(
+    refusalFor(`echo "$(printf '%s' ')'; gh pr merge 42)"`, pass),
+  ).toContain("refusing direct forge merge");
+});
+
+test.each([
+  ">/tmp/push.log git push origin HEAD",
+  "> /tmp/push.log git push origin HEAD",
+  "2>&1 >/tmp/push.log git push origin HEAD",
+  "&>/tmp/push.log git push origin HEAD",
+  "git >/tmp/push.log push origin HEAD",
+  "git -C /tmp 2>/dev/null push origin HEAD",
+  "FOO=1 >/tmp/push.log git push origin HEAD",
+  'echo ok >"$(git push origin HEAD)"',
+  'cat <<< "$(git push origin HEAD)"',
+])(
+  "redirections before or inside a command do not bypass the guard (%s)",
+  (command) => {
+    expect(refusalFor(command, pass)).toContain("refusing direct git push");
+  },
+);
+
+test("leading redirections also block forge merges", () => {
+  expect(refusalFor(">/tmp/merge.log gh pr merge 42", pass)).toContain(
+    "refusing direct forge merge",
+  );
+});
+
+test.each([
+  "sh -c 'git push origin HEAD'",
+  "sh -c - 'git push origin HEAD'",
+  "bash --rcfile /tmp/rc -c 'git push origin HEAD'",
+  "(( 1 << 2 ))\ngit push origin HEAD",
+  "(( $(git push origin HEAD) ))",
+  "f() { git push origin HEAD; }; f",
+  "sudo env -S 'git push origin HEAD'",
+  "sudo -Eu user git push origin HEAD",
+  "env -S'git push origin HEAD'",
+  "env -iS 'git push origin HEAD'",
+  "env -S '-i git push origin HEAD'",
+  "args=($(git push origin HEAD))",
+  "'git' push origin HEAD",
+  "bun --cwd /tmp shared/command.ts -- git push origin HEAD",
+  "cat <<EOF\n'$(git push origin HEAD)'\nEOF",
+])(
+  "shell sub-invocations, arithmetic, functions, and quoted executables are guarded (%s)",
+  (command) => {
+    expect(refusalFor(command, pass)).toContain("refusing direct git push");
+  },
+);
+
+test("shell -c and forge flags refuse forge merges and allow benign commands", () => {
+  expect(refusalFor("bash -lc 'gh pr merge 42'", pass)).toContain(
+    "refusing direct forge merge",
+  );
+  expect(refusalFor("gh -R example/project pr merge 42", pass)).toContain(
+    "refusing direct forge merge",
+  );
+  expect(refusalFor("sh -eu -c 'echo ok'", pass)).toBeNull();
+});
+
+test.each([
+  "echo '$(git push origin HEAD)'",
+  "printf '%s\\n' '$(git push origin HEAD)'",
+  "echo '<(git push origin HEAD)'",
+  "echo '>(git push origin HEAD)'",
+  "echo $'$(git push origin HEAD)'",
+  `echo "$(printf '%s' ')')"`,
+  "cat <<EOF\ngit push origin HEAD\nEOF",
+  "cat <<EOF > notes.md\ngit push origin HEAD\nEOF",
+  "cat <<EOF\n\\$(git push origin HEAD)\nEOF",
+  "cat <<EOF\n\\`git push origin HEAD\\`\nEOF",
+  "cat <<\\EOF\n$(git push origin HEAD)\nEOF",
+  'cat <<< "git push origin HEAD"',
+  "echo if git push origin HEAD",
+  "gh api repos/example/project/merges -XGET -f base=main",
+  "echo ok # ; git push origin HEAD",
+  "args=(git push origin HEAD)",
+  "command -v git",
+  "sh <<'EOF'\necho ok\nEOF",
+  "sh <<< 'echo ok'",
+  "bash --version",
+  "gh api graphql -f query='query { viewer { login } }'",
+  "gh api graphql -f query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
+])(
+  "literal data, comments, non-command keywords, and read-only queries are allowed (%s)",
+  (command) => {
+    expect(refusalFor(command, pass)).toBeNull();
+  },
+);
+
+test.each([
+  "sh <<'EOF'\ngit push origin HEAD\nEOF",
+  "sh <<EOF\ngit push origin HEAD\nEOF",
+  "sh -s arg1 <<'EOF'\ngit push origin HEAD\nEOF",
+  "sh <<'EOF'; echo done\ngit push origin HEAD\nEOF",
+  "env sh <<'EOF'\ngit push origin HEAD\nEOF",
+  "sh <<< 'git push origin HEAD'",
+])("shell stdin heredocs and here-strings are inspected (%s)", (command) => {
+  expect(refusalFor(command, pass)).toContain("refusing direct git push");
+});
+
+test.each([
+  "echo 'git push origin HEAD' | sh",
+  "echo 'gh pr merge 42' | bash -s",
+  "sh < /tmp/commands.sh",
+  "env bash < /tmp/commands.sh",
+])("uninspectable shell stdin scripts fail closed (%s)", (command) => {
+  expect(refusalFor(command, pass)).toContain(
+    "uninspectable script from stdin",
+  );
+});
+
+test.each([
+  "gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { pullRequest { merged } } }'",
+  "gh api /graphql -F query='mutation { enablePullRequestAutoMerge(input:{pullRequestId:\"x\"}) { clientMutationId } }'",
+  "gh api graphql --input /tmp/query.json",
+  "gh api graphql -F query=@/tmp/query.graphql",
+  "gh api graphql --raw-field=query=@/tmp/query.graphql",
+])(
+  "GraphQL merge mutations and uninspectable GraphQL payloads are refused (%s)",
+  (command) => {
+    expect(refusalFor(command, pass)).toContain("refusing direct forge merge");
+  },
+);
+
+test.each([
+  'gh api graphql -f query="$QUERY"',
+  "gh api graphql -f query=$QUERY",
+  'gh api graphql -F query="$(cat /tmp/query.graphql)"',
+  'gh api graphql --field="query=$QUERY"',
+  'gh api graphql -fquery="$QUERY"',
+  'gh api graphql -if query="$QUERY"',
+  'gh api graphql -f "$FIELD"',
+  'gh api graphql "$@"',
+])("a GraphQL query built by an expansion fails closed (%s)", (command) => {
+  expect(refusalFor(command, pass)).toContain(
+    "GraphQL query built by an expansion",
+  );
+});
+
+test.each([
+  "gh api graphql -f query='query($o:String!){ repositoryOwner(login:$o){ id } }' -f o=\"$OWNER\"",
+  'gh api graphql -f query="query(\\$o:String!){ viewer { login } }" -F o="$OWNER"',
+  "gh api graphql -f query='query { viewer { login } }' --jq \"$FILTER\"",
+  'gh api repos/example/project/issues -f title="$TITLE"',
+])("expanded GraphQL variables and options are allowed (%s)", (command) => {
+  expect(refusalFor(command, pass)).toBeNull();
+});
+
+test("excessive nesting fails closed instead of treating the command as clear", () => {
+  const deepSub = `${"$(".repeat(36)}git push origin HEAD${")".repeat(36)}`;
+  expect(refusalFor(`echo "${deepSub}"`, pass)).toContain(
+    "inspection depth limit",
+  );
+  const deepEnv = `${"env ".repeat(36)}git push origin HEAD`;
+  expect(refusalFor(deepEnv, pass)).toContain("inspection depth limit");
+});
+
+test.each([
+  'sh <<< "$(cat /tmp/commands.sh)"',
+  'bash <<< "$SCRIPT"',
+  'bash -c "$(cat /tmp/commands.sh)"',
+  `sh -c \${SCRIPT}`,
+  "sh -c `cat /tmp/commands.sh`",
+  "bash <(cat /tmp/commands.sh)",
+  "sh <<EOF\n$(cat /tmp/commands.sh)\nEOF",
+  "sh <<EOF; echo done\n$SCRIPT\nEOF",
+])("a shell script built by an expansion fails closed (%s)", (command) => {
+  expect(refusalFor(command, pass)).toContain("built by an expansion");
+});
+
+test.each([
+  "bash -c 'echo \"$HOME\"'",
+  "sh <<'EOF'\necho \"$HOME\"\nEOF",
+  "sh <<EOF\necho \\$HOME costs 5$\nEOF",
+  'bash -c "echo costs 5$"',
+  "bash $SKILL_DIR/check.sh",
+  "echo $'git\\x20push'",
+])("literal scripts and expanded data are allowed (%s)", (command) => {
+  expect(refusalFor(command, pass)).toBeNull();
+});
+
+test.each([
+  "sh <<EOF\n\\$(git push origin HEAD)\nEOF",
+  "bash -c $'git\\x20push origin HEAD'",
+  "bash -c $'git\\040push origin HEAD'",
+  "bash -c $'git\\u0020push origin HEAD'",
+  "bash -c $'echo\\ngit push origin HEAD'",
+  "$'\\x67it' push origin HEAD",
+  "cat <<$END\ntext\n$END\ngit push origin HEAD",
+])("a push is read as the shell rewrites it (%s)", (command) => {
+  expect(refusalFor(command, pass)).toContain("refusing direct git push");
+});
+
+test.each(["--stdin-file", "--input"])(
+  "a governed shell reading a file through %s fails closed",
+  (option) => {
+    const command = `bun shared/command.ts ${option} /tmp/commands.sh -- sh`;
+    expect(refusalFor(command, pass)).toContain(
+      "uninspectable script from stdin",
+    );
+  },
+);
+
+test.each([
+  ["( ", " )"],
+  ["case x in x) ", " ;; esac"],
+  ["echo ${a:-", "}"],
+  ["echo $((", "))"],
+])("deeply nested %s constructs fail closed", (open, close) => {
+  const command = `${open.repeat(5000)}git push${close.repeat(5000)}`;
+  expect(refusalFor(command, pass)).toContain("inspection depth limit");
+});
+
+test.each([
+  'gh api "$ENDPOINT" -f query="$QUERY"',
+  'gh api -H "Accept: x" "$ENDPOINT" -f query="$QUERY"',
+  'gh api "$ENDPOINT" -X PUT',
+  'gh api "https://$HOST/graphql" -f query="$QUERY"',
+  'gh api "repos/$REPO/pulls/42/merge" -X PUT',
+  ['gh api "$', '{ENDPOINT}" -X PUT'].join(""),
+  'gh api "$(cat endpoint)" -X PUT',
+  "gh api `cat endpoint` -X PUT",
+  'gh api "repos/o/r/pulls/42/$X/issues" -X PUT',
+  'gh api "repos/$REPO/issues/42/comments" -f body=done',
+])("an API write to an unreadable endpoint fails closed (%s)", (command) => {
+  expect(refusalFor(command, pass)).toContain("built by an expansion");
+});
+
+test.each([
+  'gh api "$ENDPOINT"',
+  'gh api "repos/$REPO/pulls/42"',
+  'gh api "repos/o/r/issues/42/comments" -f body="$BODY"',
+  'gh api "repos/o/r/pulls?head=$HEAD" -X GET -f state=open',
+])("reads and readable write targets stay allowed (%s)", (command) => {
+  expect(refusalFor(command, pass)).toBeNull();
+});
