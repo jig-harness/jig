@@ -35,6 +35,34 @@ afterEach(() => {
 });
 
 describe("a drive's round sessions on its launch record", () => {
+  it("accepts a legacy record with matching identity and only its drive fields", () => {
+    const w = world();
+    current = w;
+    const root = dispatchState(w);
+    earlierRecord(w, { id: ID, account: "a", token: TOKEN, pr: 7 });
+    stateDb(root)
+      .query(
+        "UPDATE launches SET record = json_remove(record, '$.token') WHERE id = ?",
+      )
+      .run(ID);
+    expect(recordRoundSession(ID, 7, 1, "session-1", root)).toBeNull();
+  });
+  it("refuses an identity mismatch without changing kept sessions", () => {
+    const w = world();
+    current = w;
+    const root = dispatchState(w);
+    earlierRecord(w, { id: ID, account: "a", token: TOKEN, pr: 7 });
+    const db = stateDb(root);
+    db.query(
+      "UPDATE launches SET record = json_set(record, '$.repo', ?) WHERE id = ?",
+    ).run("other/repo", ID);
+    expect(recordRoundSession(ID, 7, 1, "session-1", root)).toBe(
+      "it is not this drive's record",
+    );
+    expect(
+      db.query("SELECT sessions FROM launches WHERE id = ?").get(ID),
+    ).toEqual({ sessions: null });
+  });
   it("are added round by round, on the drive's own record only", () => {
     const w = world();
     current = w;

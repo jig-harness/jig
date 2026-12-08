@@ -265,6 +265,22 @@ const SAMPLES: Record<string, readonly Sample[]> = {
         "hub_reports USING INTEGER PRIMARY KEY (rowid=?)",
       ],
     },
+    {
+      partition: hostPartition("reporting-host"),
+      input: {
+        table: "hub_reports",
+        column: "staged_reported_at",
+        before: T0,
+        limit: 500,
+      },
+      // The expired parts through the (partition, kind, time) index, each
+      // line's published manifest by its key, then each part by its row id.
+      searches: [
+        "head USING INDEX sqlite_autoindex_hub_reports_1 (partition=? AND incarnation=? AND repository=? AND kind=? AND key=?)",
+        "hub_reports USING INDEX hub_reports_kind_time (partition=? AND kind=? AND reported_at<?)",
+        "hub_reports USING INTEGER PRIMARY KEY (rowid=?)",
+      ],
+    },
     ...WEBHOOK_TRIM_SAMPLES,
     ...WORLD_TRIM_SAMPLES,
     ...CHANGE_TRIM_SAMPLES,

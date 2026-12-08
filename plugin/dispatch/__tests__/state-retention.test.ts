@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { TICK_FORGE_LOGIN_KEY } from "../lib/pickup-reads.ts";
 import { closeStateDb, stateDb } from "../lib/state.ts";
 import {
   expiredPickupReads,
@@ -370,6 +371,7 @@ describe("pickup read retention", () => {
     put.run("delegated-merge:o/r:1:abc", old);
     put.run("delegated-merge-cursor:o/r:audit", old);
     put.run("red-base:o/r", old);
+    put.run(TICK_FORGE_LOGIN_KEY, old);
     put.run("legacy", null);
     expect(expiredPickupReads(db, now).rows).toBe(1);
     expect(removeExpiredPickupReads(now, dir)).toBe(1);
@@ -383,6 +385,7 @@ describe("pickup read retention", () => {
       "delegated-merge:o/r:1:abc",
       "legacy",
       "red-base:o/r",
+      TICK_FORGE_LOGIN_KEY,
       "versioned:recent",
     ]);
     // An entry written without its use time counts from the run that found it.

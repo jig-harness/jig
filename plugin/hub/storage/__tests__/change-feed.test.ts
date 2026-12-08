@@ -688,6 +688,7 @@ test("a host holds its scope call and 31 watch calls, and its 33rd held call is 
       "report-v1",
       "report-drive-polls-v1",
       "report-line-parts-v1",
+      "budget-counts-v1",
       "read-v1",
       "changes-v1",
     ],
@@ -723,6 +724,37 @@ test("a split line over the part limit is acknowledged and reported", async () =
         parts: 17,
       },
     },
+  ]);
+});
+
+test("a split line refused at the hub is acknowledged, named in the answer and reported", async () => {
+  const store = contendedStore();
+  const { call } = await feed(store.ports);
+  const answer = await call("report", {
+    incarnation: "test",
+    records: [
+      {
+        repository: REPOSITORY,
+        kind: "line-part",
+        key: "latest",
+        generation: 1,
+        revision: 2,
+        body: { count: 1, digest: "0".repeat(64) },
+      },
+    ],
+  });
+  const refused = { repository: REPOSITORY, generation: 1 };
+  expect(answer).toMatchObject({
+    status: 200,
+    body: {
+      acknowledgement: 2,
+      refused: [{ ...refused, reason: "incomplete-line" }],
+    },
+  });
+  expect(
+    store.events.filter((event) => event.name === "hub.report.line-refused"),
+  ).toMatchObject([
+    { code: "incomplete-line", fields: { host: "host", ...refused } },
   ]);
 });
 

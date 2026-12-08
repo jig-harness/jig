@@ -235,6 +235,35 @@ describe("a provider pass's cost", () => {
     });
   });
 
+  it("never prices tokens a transcript names no model for at the launch's model", () => {
+    const metered = account("unnamed-tokens", "pay-per-token");
+    const project = join(metered.configDir, "projects", "work-tree");
+    mkdirSync(project, { recursive: true });
+    const usage = {
+      input_tokens: 1_000,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+      output_tokens: 200,
+    };
+    writeFileSync(
+      join(project, `${SESSION}.jsonl`),
+      JSON.stringify({ type: "assistant", message: { id: "m1", usage } }),
+    );
+    const record = launchOn(metered);
+    settleProviderEnd(
+      record,
+      { code: 0, model: "some-model" },
+      { readMachine: machine(metered), root: temp("provider-end-state-") },
+    );
+    expect(launchPass(record.id)).toMatchObject({
+      source: "unknown",
+      costMicros: null,
+      inputTokens: 1_000,
+      reservedMicros: 2_000_000,
+    });
+    expect(spendOf(metered, currentMs())?.usedMicros).toBe(2_000_000);
+  });
+
   it("is unknown with no transcript, and keeps the reservation for the day", () => {
     const metered = account("router", "pay-per-token");
     const record = launchOn(metered);

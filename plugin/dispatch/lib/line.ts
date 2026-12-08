@@ -594,6 +594,12 @@ function repoOf(
         record: r.record,
         source: r.source,
         detail: r.detail,
+        ...(r.shadow === true
+          ? {
+              shadow: true as const,
+              ...(r.pr === undefined ? {} : { pr: r.pr }),
+            }
+          : {}),
       })),
     ...waitingReadFailures(report, input),
     notes: [
@@ -603,7 +609,19 @@ function repoOf(
       ...stewardNote(report.steward),
     ],
     ...boardUnread(report),
+    ...shadowMerges(report),
   };
+}
+
+/** What a delegated merge policy in shadow mode decided this tick; its failed reads stay among the failed reads. */
+function shadowMerges(report: RepoReport): Pick<LineRepo, "shadowMerges"> {
+  const shadow = report.records
+    .filter((r) => r.shadow === true && r.ok)
+    .map((r) => ({
+      detail: r.detail,
+      ...(r.pr === undefined ? {} : { pr: r.pr }),
+    }));
+  return shadow.length === 0 ? {} : { shadowMerges: shadow };
 }
 
 /** Whether the steward started on the judgment backlog this tick, and if not, why. */

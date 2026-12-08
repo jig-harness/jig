@@ -44,6 +44,7 @@ import {
   unfinishedWork,
 } from "./redrive-checkpoint.ts";
 import type { JobHandler, SchedulingFailureCode } from "./scheduling.ts";
+import { METRIC } from "./signals.ts";
 import type { UnitContext } from "./unit.ts";
 import {
   readAdmittedDeliveries,
@@ -423,13 +424,19 @@ async function askNext(
     path: `/app/hook/deliveries/${id}/attempts`,
   });
   if (!sent.ok && !REFUSES_DELIVERY.has(sent.failure.code)) return sent;
-  if (sent.ok)
+  if (sent.ok) {
     ports.observability.event(context, {
       name: "hub.webhook.redelivered",
       at: ports.clock.now(),
       fields: { delivery: guid },
     });
-  else redeliveryRefused(ports, context, guid, sent.failure);
+    ports.observability.metric(context, {
+      name: METRIC.webhookRedriven,
+      value: 1,
+      at: ports.clock.now(),
+      labels: { source: "github" },
+    });
+  } else redeliveryRefused(ports, context, guid, sent.failure);
   return ok({
     progress: {
       ...at,
@@ -450,7 +457,7 @@ function reportPending(
   at: RedriveProgress,
 ) {
   ports.observability.metric(context, {
-    name: "hub_webhook_redrive_pending",
+    name: METRIC.webhookRedrivePending,
     at: ports.clock.now(),
     value: at.pending.length + Object.keys(at.carried).length,
     labels: { source: "github" },
