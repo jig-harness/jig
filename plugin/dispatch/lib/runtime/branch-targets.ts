@@ -1,7 +1,7 @@
 import { keyFromBranch } from "../../../skills/do-item/scripts/lib/tracker/keys.ts";
 import { run, type RunResult } from "../../../shared/proc.ts";
 import { followupBranch, isCommitOid } from "./followup-checkout.ts";
-import { diagnostic } from "./process-diagnostic.ts";
+import { diagnostic, omissions } from "./process-diagnostic.ts";
 import type { JoinTargets } from "./port.ts";
 
 type Pull = JoinTargets["pullRequests"][number];
@@ -42,6 +42,7 @@ function runDiagnostic(result: RunResult): string {
       : `exited ${result.code}`;
   return diagnostic(
     `git merge-base ${state}${result.stderrTail === "" ? "" : `: ${result.stderrTail}`}`,
+    omissions(process.env),
   );
 }
 

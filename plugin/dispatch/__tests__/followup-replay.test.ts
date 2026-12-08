@@ -153,7 +153,7 @@ describe("a follow-up whose launch never ran after its marker was posted", () =>
     expect(recordIds(w)).toEqual([]);
   });
 
-  it("does not replay the record when its workspace no longer joins the merge", async () => {
+  it("defers replay when its workspace cannot verify the merged head", async () => {
     const w = fixture();
     const record = await stoppedBeforeTheAnswer(w);
     w.setWorkspaces([{ branch: "feature/9-done", path: join(w.root, "ws-9") }]);
@@ -167,9 +167,9 @@ describe("a follow-up whose launch never ran after its marker was posted", () =>
 
     expect(launches(await applyTick(w, false))).toContainEqual(
       expect.objectContaining({
-        outcome: "refused",
+        outcome: "waits",
         record: record.id,
-        detail: expect.stringContaining("workspace is no longer joined"),
+        detail: expect.stringContaining("git merge-base exited"),
       }),
     );
     expect(claudeRuns(w)).toEqual([]);

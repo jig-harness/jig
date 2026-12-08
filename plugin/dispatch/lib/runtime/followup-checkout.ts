@@ -3,7 +3,10 @@ import { failed, ok } from "../../../shared/outcome.ts";
 import { run } from "../../../shared/proc.ts";
 import { currentMs } from "../../../shared/time.ts";
 import type { PullRequestTarget } from "./port.ts";
-import { diagnostic as sanitizeDiagnostic } from "./process-diagnostic.ts";
+import {
+  diagnostic as sanitizeDiagnostic,
+  omissions,
+} from "./process-diagnostic.ts";
 
 export function followupBranch(pr: number, commit: string): string {
   return `jig-followup/pr-${pr}-${commit}`;
@@ -32,6 +35,7 @@ export async function followupCheckout(
   const diagnostic = (what: string, result: Awaited<ReturnType<typeof run>>) =>
     sanitizeDiagnostic(
       `${what} ${result.spawnFailed ? "could not start" : result.timedOut ? "timed out" : `exited ${result.code}`}${result.stderrTail === "" ? "" : `: ${result.stderrTail}`}`,
+      omissions(process.env),
     );
   const present = () =>
     run(["git", "cat-file", "-e", `${commit}^{commit}`], {

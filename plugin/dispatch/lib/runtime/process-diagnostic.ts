@@ -22,7 +22,7 @@ export const OMITTED = "[omitted]";
 
 /** What a run's diagnostic must never carry: its environment's values and its secrets. */
 export function omissions(
-  env: Record<string, string> | undefined,
+  env: Record<string, string | undefined> | undefined,
   ...values: (string | null | undefined)[]
 ): string[] {
   const all = [...Object.values(env ?? {}), ...values];
