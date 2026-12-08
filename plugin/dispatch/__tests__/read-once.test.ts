@@ -844,17 +844,19 @@ describe("the tick's comment listings", () => {
           readPermission: async () => permission,
         }),
     });
-    const writer = async () => {
-      const read = await comments.read(SLUG, 7);
+    const writer = async (pr: number) => {
+      const read = await comments.read(SLUG, pr);
       return read.ok
         ? (read.value[0] as { authorRepositoryWriter?: boolean })
             .authorRepositoryWriter
         : read;
     };
-    expect(await writer()).toBe(true);
+    expect(await writer(7)).toBe(true);
+    expect(await writer(8)).toBe(true);
     permission = "read";
     comments.forget(SLUG, 7);
-    expect(await writer()).toBe(false);
+    expect(await writer(7)).toBe(false);
+    expect(await writer(8)).toBe(false);
   });
 
   it("keeps ordinary discussion readable when its author's permission cannot be checked", async () => {

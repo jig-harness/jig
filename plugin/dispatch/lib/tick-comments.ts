@@ -174,10 +174,12 @@ export function tickComments(
     },
     forget(repo, pr) {
       listings.delete(keyOf(repo, pr));
-      verified.delete(keyOf(repo, pr));
       started.delete(keyOf(repo, pr));
-      // A permission may have changed since it was kept: ask again.
+      // A permission may have changed since it was kept: ask again, and drop
+      // every listing of the repository that was verified with the old answers.
       trustByRepo.delete(repo);
+      for (const key of verified.keys())
+        if (key.startsWith(`${repo}#`)) verified.delete(key);
       forgotten.set(keyOf(repo, pr), currentMs());
       options.written?.(repo, pr);
     },
