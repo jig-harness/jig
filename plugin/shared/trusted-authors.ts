@@ -161,7 +161,7 @@ export type RepositoryAuthorTrust = (
  * answers per login, including unreadable answers; an answered permission is
  * held no longer than `PERMISSION_TTL_MS` from when it was read, however long
  * the read lasts. A permission kept from an
- * earlier read of the repository with the same credential is reused while it
+ * earlier read of the repository under the same credential key is reused while it
  * is fresh (`permission-cache.ts`); an app's bot is no writer without asking.
  * Each other lookup reads a single permission through the governed forge
  * transport under a short deadline, and keeps what GitHub answered.

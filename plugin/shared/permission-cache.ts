@@ -6,8 +6,14 @@
  * within that bound. Only a permission GitHub answered is kept: an
  * unreadable answer is asked again on the next read.
  *
- * An answer is kept under the credential that read it, the repository and
- * the login, so it never reaches another credential or another repository.
+ * A kept answer is a fact about the login on the repository, the same
+ * whichever account reads it; a read the account may not make is
+ * unreadable, so nothing is kept. It is kept under the host, the credential
+ * key (`githubCredential`), the repository and the login. That key keeps
+ * hosts, tokens, configuration directories and a stored login's active
+ * accounts apart, but it cannot name the account a client that picks one
+ * per repository sends as: after such a choice changes, an answer the
+ * earlier account read is reused until it expires.
  * Entries live beside the forge's conditional-request cache
  * (`ghCacheDir()`), in a directory of their own, owner-only and bounded.
  */
