@@ -21,15 +21,14 @@ programs.
 
 An agent that works one round of a pull request's review with nobody
 watching, a [drive pass](plugin/MECHANISMS.md#the-two-kinds-of-part),
-usually uses the login of the person who started the drive. Only its
-instructions stop it from a few things it must never do. It could answer a
-question it left for a person, push while a person holds pushes, or merge.
-It could also loosen a check, resolve a review thread nobody answered, or
-edit the records the dispatcher reads and the plugin copy its timers run.
-Each of these gets a mechanism that runs instead: a hook, a permission rule
-or a credential of its own. The
+usually uses the login of the person who started the drive. The shared
+login leaves two accepted risks. A script can trust a comment from the
+agent as if the person wrote it, and an agent's commit can loosen a check.
+This work addresses pushes and merges, unanswered review threads, and
+changes to the records, installed software, and site sync record that
+Jig relies on. The
 [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
-then names what holds each one, or records its risk as accepted.
+records which safeguards enforce those limits and which risks are accepted.
 
 ### 33. The dispatcher: a tick that starts the execution line's stages
 

@@ -8,6 +8,7 @@ import { failureOf } from "../../shared/outbound/failure.ts";
 import type { BudgetWindow } from "../../shared/outbound/budget.ts";
 import {
   DEFAULT_PROBE_SHARE,
+  effectiveProbeShare,
   inProbe,
 } from "../../shared/outbound/probe-share.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
@@ -401,7 +402,7 @@ async function runJiraProbe(
       scopes,
       kept,
       now,
-      machine.probeShare ?? DEFAULT_PROBE_SHARE,
+      effectiveProbeShare("jira", machine.probeShare),
       deps.allowance,
     );
     if (waiting !== null) return { ...report, status: "waiting", ...waiting };

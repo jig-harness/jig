@@ -40,6 +40,11 @@ import {
   budgetGovernorWith,
 } from "./budget-governor.ts";
 import { recordFromText } from "./budget-shape.ts";
+import {
+  fallbackCountsForChild,
+  fallbackDivisor,
+  inheritFallbackCounts,
+} from "./fallback-share.ts";
 import { BUDGET_MIGRATIONS } from "./schema.ts";
 
 export {
@@ -156,11 +161,14 @@ export function setDispatcherShare(share: number | null): void {
 /** The variable that hands this process's share to an outbound-capable child it starts on the dispatcher's behalf. */
 const DISPATCHER_SHARE_ENV = "JIG_OUTBOUND_SHARE";
 
-/** The share to hand a child, for `DISPATCHER_SHARE_ENV`; absent when this process's requests use all of the budget. */
+/** The share to hand a child, for `DISPATCHER_SHARE_ENV`, with the fall-back counts it is divided by; absent when this process's requests use all of the budget. */
 export function shareForChild(): Record<string, string> {
   return dispatcherShare === null
     ? {}
-    : { [DISPATCHER_SHARE_ENV]: String(dispatcherShare) };
+    : {
+        [DISPATCHER_SHARE_ENV]: String(dispatcherShare),
+        ...fallbackCountsForChild(),
+      };
 }
 
 /** Take the share a parent handed this process: the child's requests stay inside the dispatcher's, whatever the parent's own process held. Nothing is changed when none was handed or it does not read as a share between 0 and 1. */
@@ -168,13 +176,21 @@ export function inheritDispatcherShare(
   env: Record<string, string | undefined> = process.env,
 ): void {
   const share = Number(env[DISPATCHER_SHARE_ENV] ?? Number.NaN);
-  if (Number.isFinite(share) && share >= 0 && share <= 1)
-    setDispatcherShare(share);
+  if (!Number.isFinite(share) || share < 0 || share > 1) return;
+  setDispatcherShare(share);
+  inheritFallbackCounts(env);
 }
 
-/** The share this process's requests may use; `null` for all of it. */
-function currentShare(): number | null {
-  return dispatcherShare;
+/**
+ * The share of `adapter`'s windows this process's requests may use; `null`
+ * for all of it. While the host reads for itself with a hub's count of the
+ * hosts that share the service's budget, the dispatcher's share is divided
+ * by that count (`fallback-share.ts`).
+ */
+function currentShare(adapter: string): number | null {
+  return dispatcherShare === null
+    ? null
+    : dispatcherShare / fallbackDivisor(adapter);
 }
 
 /** A governor over `store`; `clock` and `share` are for tests, and `share` is this process's dispatcher share when left out. */
@@ -182,7 +198,7 @@ export function budgetGovernor(
   store: BudgetStore,
   opts: {
     clock?: () => number;
-    share?: () => number | null;
+    share?: (adapter: string) => number | null;
     keepGraphqlPollFloor?: boolean;
   } = {},
 ): BudgetGovernor {
