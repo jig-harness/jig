@@ -63,7 +63,13 @@ import {
 } from "../../shared/records/shared.ts";
 import { digest, localWriter } from "../../shared/records/writer.ts";
 import { stateRoot } from "../receipts.ts";
-import { factsOf, settledConflict, spentWords } from "./actions/drive-hold.ts";
+import {
+  factsOf,
+  refusalWait,
+  sameRefusalFacts,
+  settledConflict,
+  spentWords,
+} from "./actions/drive-hold.ts";
 import { redrivesAllowed } from "./redrive-config.ts";
 import type { LaunchClaimer } from "./actions/launch.ts";
 import type { FollowupOutcome } from "./followup-outcomes.ts";
@@ -249,13 +255,13 @@ function refusedOn(
   if (
     latest === null ||
     refused === null ||
-    !sameFacts(latest.says.value.facts, factsOf(pr))
+    !sameRefusalFacts(pr, latest.says.value.facts, latest.says.value.change)
   )
     return null;
   return {
     kind: "refused",
     claim: latest,
-    why: `${claimWords(latest)} ended ${refused}, drive.ts's refusal, on these same ledger facts; it is not ${again} again until they change`,
+    why: `${claimWords(latest)} ended ${refused}, drive.ts's refusal, on these same ledger facts; it is not ${again} again ${refusalWait(pr)}`,
   };
 }
 
@@ -284,6 +290,8 @@ export function foreignHold(
       claim: latest,
       why: `${claimWords(latest)} holds its launch: that host has not written its end`,
     };
+  if (pr.evidence.rearm === true && pr.class !== "unarmed")
+    return { kind: "none" };
   return (
     (pr.evidence.rearm === true ? null : refusedOn(pr, latest, "launched")) ??
     armedOrRedriven(pr, theirs) ?? { kind: "none" }

@@ -97,6 +97,12 @@ const isTests = (value: unknown, each: (item: unknown) => boolean) =>
   Array.isArray(value) && value.every(each);
 
 /** Whether `value` is a whole result as classify.ts writes it. */
+/** Whether a result's lists of tests are each well formed. */
+const listsTests = (value: Record<string, unknown>) =>
+  isTests(value.newFailures, isTest) &&
+  isTests(value.knownFailures, isTest) &&
+  isTests(value.stale, isStale);
+
 function isResult(value: unknown): value is NightlyResult {
   if (!isRecord(value)) return false;
   const named = typeof value.job === "string";
@@ -106,15 +112,7 @@ function isResult(value: unknown): value is NightlyResult {
   const ended =
     Number.isInteger(value.status) && VERDICTS.includes(String(value.verdict));
   const said = value.detail === undefined || typeof value.detail === "string";
-  return (
-    named &&
-    where &&
-    ended &&
-    said &&
-    isTests(value.newFailures, isTest) &&
-    isTests(value.knownFailures, isTest) &&
-    isTests(value.stale, isStale)
-  );
+  return named && where && ended && said && listsTests(value);
 }
 
 /** Every result file in `dir`; one that cannot be read is named in `unreadable`. */
@@ -260,7 +258,7 @@ export function buildReport(input: ReportInput): {
   if (stale.length)
     out.push(
       "",
-      "### Recorded failures that passed",
+      "### Recorded failures that passed or are gone",
       "",
       "Remove these entries from `.config/nightly-baseline.yaml`:",
       "",

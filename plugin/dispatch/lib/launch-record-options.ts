@@ -125,6 +125,7 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
       "batchStageRoute",
       "codexBypass",
       "headless",
+      "expeditedPickup",
       "routineTags",
       "launchCalled",
       "relaunchLockWait",

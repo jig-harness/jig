@@ -2,7 +2,7 @@
   "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
   "schema": 1,
   "latestRelease": {
-    "version": "0.382.0",
+    "version": "0.388.1",
     "date": "2026-12-08"
   },
   "releases": [
@@ -657,6 +657,33 @@
           "description": "Check the Claude Code and Codex account settings before admitting a provider account that relies on its harness's default endpoint. Hold the account when its configured route cannot be verified against the provider's approved hosts.",
           "instruction": "When a provider account no longer starts, correct or remove the unapproved endpoint in its settings, or add the intended host to `provider_hosts`.",
           "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.384.0",
+      "actions": [
+        {
+          "id": "0.384.0#a850e5a2",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "Before a scheduled job (`jig gc`, the dispatcher, a woken tick) runs anything from the installed plugin copy, its launcher checks that the copy is a release: the copy's git tree id (the hash git gives its file paths, git modes and bytes) must equal what the clone of the `jig` marketplace that Claude Code or Codex keeps holds in its current commit, or in a commit that records the copy's version, unless a rollback withdrew that version. A marketplace pinned at a tag or following `main` keeps working. A copy that was edited after it was installed, one whose version the clone no longer records, one whose marketplace is registered from a local folder and one that cannot be checked are refused with a named reason (`modified-copy`, `no-release-record`, `unverifiable`) on the job's error output and in a `refusal.json` file beside the launcher. The scheduled upgrade checks the installed copy before it runs it, and the job's copy is checked again after the upgrade. `jig doctor` fails the job's launcher check while that record stands, naming the reason beside the launcher check's own result; the next run that passes the check clears the record. The check starts with a launcher copy that has it: a scheduled upgrade refreshes the copies. The `jig` command you run yourself is not checked.",
+          "instruction": "After the release reaches a host, run `jig upgrade --jobs-only` if the host has upgrades off or is pinned, then `jig doctor`. When it names a refused copy, do what the reason says: for `modified-copy`, delete the folder it names and reinstall the plugin through the agent tool; otherwise run `jig upgrade`.",
+          "hints": []
+        },
+        {
+          "id": "0.384.0#da171dc6",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "**Breaking:** A plugin that Claude Code loads in place from a local folder, or that either tool installs from a marketplace registered from a local folder, no longer runs the scheduled jobs: the launcher refuses it (`loaded-in-place`, `no-release-record`).",
+          "instruction": "On a host whose jobs run from such a plugin, remove the local `jig` marketplace and install the plugin from a release channel, following \"Switching channels\" under \"Release channels\" in `plugin/README.md`; `jig upgrade` alone keeps the local registration.",
+          "hints": [
+            {
+              "kind": "plugin-source",
+              "value": "path"
+            }
+          ]
         }
       ],
       "retracts": []

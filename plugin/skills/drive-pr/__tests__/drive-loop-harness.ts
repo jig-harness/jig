@@ -7,7 +7,7 @@ import { fixtureStateTree } from "./scoped-state-dir.ts";
 
 import { expect } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join, delimiter } from "node:path";
 import {
@@ -52,6 +52,27 @@ export async function awaitFixtureMarker(marker: string): Promise<boolean> {
   const deadline = Date.now() + budgetMs;
   while (!existsSync(marker) && Date.now() < deadline) await Bun.sleep(25);
   return existsSync(marker);
+}
+
+/** Wait until a fixture marker contains the spawned process's numeric id. */
+export async function awaitFixturePidMarker(marker: string): Promise<boolean> {
+  const budgetMs = Number(
+    byPlatform(
+      "native Windows must launch the CLI and Git Bash fixture chain before a pass can announce itself",
+      { windows: "60000", posix: "25000" },
+    ),
+  );
+  const deadline = Date.now() + budgetMs;
+  while (Date.now() < deadline) {
+    if (existsSync(marker)) {
+      // A writer creates the marker before it writes the process id. Do not
+      // let a reader race that write and use an empty or partial identity.
+      const pid = readFileSync(marker, "utf8").trim();
+      if (/^[1-9][0-9]*$/.test(pid)) return true;
+    }
+    await Bun.sleep(25);
+  }
+  return false;
 }
 
 /**

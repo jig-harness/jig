@@ -289,8 +289,8 @@ function pickupResultLines(
 ): string[] {
   const refused =
     record.batchItems === undefined
-      ? `- the claim was refused by the repository's start rules (exit 3 with "why": "preflight" and an "updatedAt" in its JSON): ${resultCommand(record, "failed")} --refused <its updatedAt> --reason "<its reason>"`
-      : `- a member's claim was refused by the repository's start rules (exit 3 with "why": "preflight" and an "updatedAt" in its JSON): ${resultCommand(record, "failed")} --refused <its updatedAt> --key <its issue> --reason "<its reason>", repeating the three for each member refused; only those members are held`;
+      ? `- the claim was refused by the repository's start rules (exit 3 with an "updatedAt" in its JSON): ${resultCommand(record, "failed")} --refused <its updatedAt> --reason "<its reason>"`
+      : `- a member's claim was refused by the repository's start rules (exit 3 with an "updatedAt" in its JSON): ${resultCommand(record, "failed")} --refused <its updatedAt> --key <its issue> --reason "<its reason>", repeating the three for each member refused; only those members are held`;
   return [
     "Record how the pickup ended, once, as soon as you know it:",
     `- its pull request is open and its drive armed: ${resultCommand(record, "done")} --pr <the pull request number>; record this as soon as the drive is armed, then go on`,
@@ -494,7 +494,7 @@ function routineLines(record: LaunchRecord): string[] {
 function unattendedLines(record: LaunchRecord): string[] {
   const offered = new Set(offeredClasses(record).map((q) => q.id));
   const owed = offered.has("person-owed")
-    ? "A step the merge owes that only a person can take or authorize (a live check against a real service, a rollout to another repository, an organization's setting, an operational action, a release gate that failed) is no reason to stop: report it as owed by a person, file it as an item where your authority covers filing, and count its arm settled."
+    ? "A step the merge owes that only a person can take or authorize (a live check against a real service, a rollout to another repository, an organization's setting, an operational action, a release gate that failed) is no reason to stop: report it as owed by a person, file it as an item where your authority covers filing, unless the skill's item plan keeps a merged item open as that step's home (then that item tracks it, and nothing more is filed), and count its arm settled."
     : null;
   const drafted = offered.has("drafted-items")
     ? `Filing the follow-up items you drafted needs nobody's leave${owed === null ? "" : " either"}.`
@@ -540,6 +540,7 @@ function followupPrompt(record: LaunchRecord): string {
     `- an arm is still pending, with nothing else left you may carry out now (a release run still going, a deploy not started): ${resultCommand(record, "waits")} --until <when to look again> --reason pending --arm "<the arm and what it waits for>", with --until at most a day ahead; ask no question, the dispatcher starts the follow-up again after that time, and tells a person if the arm is still pending once dispatch.followup_within has passed since the first pass that found it so; name the release tag the arm waits for in --arm, as settle prints it, or the link of the deploy run it waits for (https://github.com/<owner>/<repo>/actions/runs/<id>), so the dispatcher can read it again before it tells a person; a deploy run that cannot start (its workflow's queue held, as the skill's deploy-run reads it) is no pending arm: report it as a step owed by a person`,
     `- you stopped short of that (a question, a failure, an earlier marker): ${resultCommand(record, "failed")}, with --decision <file> when you framed the question`,
     UNWRITTEN_LINE,
+    "Name in your closing report each merged item the skill's settle lists as left open, with its state and who closes it, so a follow-up that leaves one open never reads as a plain settled merge.",
     ...reportLines(record),
   ].join("\n");
 }

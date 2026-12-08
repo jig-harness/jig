@@ -27,7 +27,7 @@ import {
   writeFixture,
 } from "./drive-pr-harness.ts";
 import { runDrive, runDriveIn, PASS_NOOP } from "./drive-loop-harness.ts";
-import { readState } from "./state-rows.ts";
+import { readState, seedRounds, writeState } from "./state-rows.ts";
 
 useDrivePrSuite();
 
@@ -427,6 +427,42 @@ describe("drive.ts's closing report", () => {
       cause: "14",
       reasons: { missing: 1, passes: 3 },
     });
+  }, 120_000);
+
+  it("names the circuit park a person's answer keeps the drive stopped on", async () => {
+    const { file, env } = dispatched();
+    const { dir, stateDir } = writeFixture(
+      { threads: [{ id: "PRRT_a", path: "a.ts", bot: true }] },
+      scratchClean.dir,
+    );
+    seedRounds(stateDir, 1, scratchClean.head);
+    writeState(stateDir, "999", {
+      ...(readState(stateDir, "999") ?? {}),
+      circuitStop: {
+        key: "divergence-stop",
+        choice: "Finish by hand",
+        at: "2026-09-10T10:00:00Z",
+      },
+    });
+    const r = await runDriveIn(
+      dir,
+      stateDir,
+      ["--no-head-sync", "--", ...PASS_NOOP],
+      undefined,
+      { env: { ...env, DRIVE_PR_LEDGER: "off" } },
+    );
+    expectSpawnExit({ ...r, stdout: null }, 1);
+    const report = written(file);
+    expect(report.person_stop).toEqual({
+      park: "divergence-stop",
+      choice: "Finish by hand",
+    });
+    expect(report.cause).toBe("needs-person");
+    expect(report.concluded).toStartWith(
+      "PR #999's drive stopped by a person: the divergence-stop park was answered with Finish by hand",
+    );
+    expect(report.suggested_next.owner).toBe("person");
+    expect(report.suggested_next.step).toContain("999 --past-ceiling");
   }, 120_000);
 
   it("is not written for a drive no wrapper named a file for", async () => {

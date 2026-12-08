@@ -283,7 +283,7 @@ describe("jig dispatch --apply re-drives a drive that stopped on a conflict", ()
     expect(later.repos[0]?.quiet).toContainEqual({
       target: "PR #7",
       class: "refused",
-      why: `launch record ${record} ended 11, drive.ts's refusal, on these same ledger facts; it is not launched again until they change`,
+      why: `launch record ${record} ended 11, drive.ts's refusal, on these same ledger facts; it is not launched again until its head, base, mergeability or ledger changes`,
     });
   }, 90_000);
 

@@ -30,24 +30,15 @@ dispatched run may use.
 
 A drive pass runs with no person at its terminal, usually signed in as the
 person who armed the drive and, on a host that opted in, with its
-permission prompts off. Where a script checks what the pass does, the pass
-cannot get past a person. Where only the pass's instructions say what it
-must not do, nothing that runs stops it;
-[the mechanism map](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
-lists those places. What it will build: each boundary the map lists as
-held only by an instruction for an unattended pass gets a mechanism
-instead (a hook, a permission rule or a separate credential), one pull
-request per boundary, in this order:
+permission prompts off. The
+[mechanism map](../plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions)
+records every boundary held only by instructions, including the risks of a
+shared login. Scripts can trust comments a pass posts under the person's
+login, and the ratchet can accept a trailer from the pass that loosens a
+check. Both risks are accepted. For each boundary the map lists, one pull
+request adds a hook, permission rule or separate credential, or records any
+risk that stays.
 
-- **Comments trusted by their author**: a park answer, a ledger entry, a
-  takeover claim and a follow-up marker count only when they can be told
-  apart from a comment a pass posted under the person's login, through a
-  pass identity of its own, a token only the driver holds, or a mark on the
-  pass's own comments that the readers refuse as an answer, where the mark
-  is imposed and protected outside the pass's control (a pass holding the
-  person's credential could otherwise post an unmarked comment) or the pass
-  has a separate credential, decided in one place, `plugin/shared/trusted-authors.ts`. A pass then cannot answer its
-  own park or write the drive ledger.
 - **The push and the merge**: inside a drive pass, a push that does not go
   through `plugin/skills/drive-pr/scripts/guarded-push.ts` and every merge
   command are refused by something that runs (a plugin hook, a deny rule
@@ -55,15 +46,6 @@ request per boundary, in this order:
   push), and the refusal reaches the pass. A raw `git push` then no longer
   escapes a person's `hold-push`, and a person's own session is not
   affected.
-- **A loosened ratchet**: a `Ratchet-Loosen` trailer counts only with
-  evidence a person gave it, such as a commit the person signed or an
-  approval recorded on the pull request, and the ratchet says which
-  evidence it read.
-- **The machine's state**: the dispatch and drive records under
-  `~/.local/state/jig/` that a script decides from are verified when read,
-  or a direct edit is otherwise detected, and the reader's report names the
-  refusal. Which records need it, and whether detection is enough, is part
-  of the work.
 - **Resolving a thread**:
   `plugin/skills/resolve-review-comments/scripts/resolve-thread.ts` refuses,
   with a named exit, a thread that carries no reply from the resolving
@@ -73,25 +55,23 @@ request per boundary, in this order:
   check where the credential is used or records that bypass as an accepted
   risk, and the script's check is not called mechanical enforcement until
   it does.
-- **The installed copy**: before a scheduled job runs, the launcher
-  (`plugin/runtime/launcher.ts`) confirms that the plugin copy matches a
-  released version, for example by a digest the release records, and
-  refuses with a named reason in the job's receipt otherwise.
 - **The site's sync record**: in Jig, the gates fail a change to
   `website/content-sync.yaml` that `scripts/website-sync.ts --advance` did
   not make.
 
 How each boundary is held is part of its work. A boundary no mechanism can
-hold stays, and the map records it as an accepted risk. A person's command
+hold stays, and the map records it as an accepted risk. One accepted risk is
+that an unrestricted session can change the machine's state and its
+integrity metadata under the same operating-system user. A person's command
 sent from their own session (`jig send`, through the operator) is outside
 this item: no pass runs there. It waits on nothing, and delegated merge
 (item 9) waits on it.
 
-Done when each boundary `plugin/MECHANISMS.md` lists as instruction-only
-for an unattended pass is enforced by a mechanism or recorded there as an
+Done when each boundary `plugin/MECHANISMS.md` lists as instruction-only for
+an unattended pass is enforced by a mechanism or recorded there as an
 accepted risk, and the map says which: a park answer a pass posts under the
-person's login is not taken as the person's, and a raw `git push` or a
-merge command from a pass is refused.
+person's login is not taken as the person's, and a raw `git push` or a merge
+command from a pass is refused.
 
 ### 33. The dispatcher: a tick that starts the execution line's stages
 
@@ -194,8 +174,6 @@ plans parallel by default, holds and order stated as relation statements,
 and a plan kept current, its mechanical edits applied and its judgment
 edits approved. What it will build, one pull request per step:
 
-- **The tracker interface removes a relation**, on GitHub Issues, Linear
-  and Jira.
 - **The planner moves in** as `/jig:plan-epic`, with its tests, and the
   consumer's copy is deleted in the same rollout.
 - **Filing hands its epic to the planner**: `/jig:file-issue`'s split ends

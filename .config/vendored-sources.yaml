@@ -1,0 +1,16 @@
+# The published bytes of the installed dependency files that vendored copies
+# are made from. `bun scripts/vendored-sources.ts verify <package>` checks the
+# installed files against this record before a copy or its freshness check
+# runs, so a modified installed file is never copied into the repository.
+#
+# After bumping a dependency here, run
+# `bun scripts/vendored-sources.ts record <package>`: it downloads the
+# published tarball, checks it against bun.lock's integrity and rewrites the
+# package's entry. Then run the copy command of the catalog entry.
+
+packages:
+  js-yaml:
+    integrity: sha512-SFNOvSJ+Dgf/9An904Yx+CgSlIPCkIpao4qo51lpee25TIRejdH3rhR4EZMGoNx3/TP3O+wzWuiTFl4sqbltzA==
+    files:
+      LICENSE: a07bc24468b9654ce76a547d47a2db282d07733b715db4c73a98bd63961f9550
+      dist/js-yaml.mjs: cea276c7e15f409a1adbe5d177aba7824398a474f7cf702bd57962c7d570636f

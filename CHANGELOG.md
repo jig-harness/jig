@@ -404,6 +404,202 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.388.1] - 2026-12-08
+
+### Fixed
+
+- A refused re-drive of a converged pull request can run again when the head
+  changes or when a conflict has a new base commit. `jig ask` names a standing
+  refusal, and `jig send … rearm` can request a retry for a stale converged drive.
+
+## [0.388.0] - 2026-12-08
+
+### Added
+
+- Operators can choose an account's stages and model and tune the host's
+  wall backoff and load thresholds in `dispatch.local.yaml`. The
+  dispatcher keeps running with the last valid local settings when an edit
+  fails validation, and reports what needs fixing. When it cannot save or
+  read those settings, it stops new launches until a valid edit is saved.
+- The plugin's shared JUnit reader keeps a failed case's failure message,
+  the `message` attribute of its first `<failure>` or `<error>`, beside its
+  result, so a gate that reads a report can tell two failures under one
+  name apart.
+
+## [0.387.1] - 2026-12-08
+
+### Fixed
+
+- Drive lock recovery tests keep their pass and quota fixtures active while waiting for takeover, so a delayed CI runner can still observe the transition.
+- Keep the bundled YAML parser aligned with its installed source.
+
+## [0.387.0] - 2026-12-08
+
+### Added
+
+- `followup.ts item <issue.json>...` plans where each item the merge closes
+  ends: its state, whether it stays open, and whether the out-of-tree arm
+  files the owed steps or the item holds them. `settle` refuses a merge
+  whose items have no plan, and its report (`leftOpen` in `--json`) lists
+  every merged item the follow-up leaves open, with its state, what it
+  waits on and who closes it. A dispatched follow-up names those items in
+  its closing report.
+
+### Changed
+
+- `/jig:do-item` and `/jig:drive-pr` now tell a pass never to edit an
+  installed dependency (a file under `node_modules` or in the package
+  manager's cache), because an edit there can change that dependency in every
+  other worktree on the machine. They name the declared routes instead: a
+  version bump in the manifest and lockfile, or a patch committed to the
+  repository (`bun patch <package>` and `bun patch --commit <package>` with Bun), and
+  say that a check reporting a modified installed dependency is answered by
+  reinstalling from a clean cache, not by refreshing a vendored copy from
+  it. **Consumer action:** none.
+
+### Fixed
+
+- A serialized area whose converged leader has failing checks can drive an expedited fix when the rest of the group has converged and no drive is active.
+- The dispatcher starts the first drive of a pull request opened by a pickup on Orca, as it does for a pickup under the process runtime.
+- A systemd wake can load a file-backed credential from a source using supported unit specifiers such as `%h`. An unsupported specifier is named in the refusal, and the request stays pending for the timer.
+- A drive that stops because a person's answer to its `round-ceiling` or `divergence-stop` park keeps it stopped no longer reports a tool failure. Its closing report and stop line name the park and the answer, with cause `needs-person` and a next step that carries the answer out or arms the drive with `--past-ceiling`. A drive that stops on a real exit-1 failure still reports `tool-failed` and asks a person to read the log.
+- Dry-run circuit checks leave the drive's in-process stop markers untouched, so later evaluations report the stop they actually reach.
+- The post-merge follow-up (`/jig:followup`) no longer reopens an item its
+  merge closed to park it in `ops_pending` beside the item it files for an
+  unchecked out-of-tree step. Each step a person owes is now tracked in one
+  open item: an item carrying the manual-operations label stays open in
+  `ops_pending` as the steps' home, and nothing else is filed for them; any
+  other item ends at the repository's post-merge state (`done` by default)
+  while each step gets an item of its own.
+
+## [0.386.1] - 2026-12-08
+
+### Fixed
+
+- `jig dispatch check` rejects special files before reading them and applies the inline size limit to the target of an internal link. Git's line-ending conversion still works for unchanged files.
+
+## [0.386.0] - 2026-12-08
+
+### Changed
+
+- An enrolled dispatcher reads the refs and files the hub cannot keep
+  through its checkout's own clone with Git, as it already read its
+  configuration: one `git ls-remote` a tick answers every branch tip and
+  tag of a repository, so the base branch heads that serialization and a
+  stopped drive's conflict compare against, and the tags the release
+  station waits for, cost no API request, however many base branches a
+  tick reads; the change-area catalog is fetched through the clone too. A
+  clone that cannot be trusted to reach the forge itself (several remote
+  URLs, a URL rewrite, another repository), a listing that fails or a
+  branch it does not name is read on the forge, as without a hub.
+- An enrolled dispatcher counts its running drives' unresolved review
+  threads (the thread samples, and serialization's thread counts) from the
+  hub's thread inventory of each pull request the hub's copy served whole
+  and current, sending the forge no GraphQL count for them; a pull request
+  the copy does not serve is counted on the forge.
+- The hub keeps each open pull request's changed files as the forge lists
+  them at its head (one conditional request per 100 files, under the App's
+  Pull requests permission), and an enrolled dispatcher's serialization
+  reads them from the copy instead of listing each pull request's files on
+  the forge, while the base branch's tip, read in the clone, is still the
+  base commit the listing was read at. A pull request whose base branch has
+  moved since, and a listing at an earlier head or base, cut at the forge's
+  3,000-file limit, read while the pull request moved or that the hub could
+  not read, is read on the forge.
+- [ADR-0016](docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-08--routes-of-the-reads-outside-the-world-view-v17)
+  names the reads an enrolled dispatcher still makes on the forge: the
+  board read and the release tag reads before a write, as checks at use,
+  and park threads, reviewer-failure check runs, plan merge proofs and
+  pickup-condition liveness until each moves to the hub, in the order of
+  the cost the outbound-call ledger measures. The hub's GitHub App keeps
+  its permissions: no Contents.
+
+## [0.385.1] - 2026-12-08
+
+### Fixed
+
+- Restored the bundled YAML parser to match Jig's pinned dependency, including its rejection of non-scalar mapping keys. **Consumer action:** none.
+
+## [0.385.0] - 2026-12-08
+
+### Added
+
+- The tracker interface removes a `blocks` relation: `unrelate(key, "blocks", target)`
+  on GitHub Issues (its issue dependency), Linear (its relation) and Jira (each
+  link of a type `issue_tracker.jira.link_types.blocks` lists), and
+  `tracker.ts unrelate <issue-key> blocks <target-key>`, which prints
+  `removed: false` and writes nothing when the tracker holds no such relation.
+  Each removal goes through the adapter's transport and is counted in the cost
+  ledger. Nothing calls it yet; the epic planner will.
+
+## [0.384.0] - 2026-12-08
+
+The scheduled jobs now run only a plugin copy that is a release.
+
+### Added
+
+- The hub says how it is doing. `health` answers each scheduled job's class (green, degraded, red, stale or running), each webhook source's and enrolled host's feed age, each budget, each threshold the design sets (apply lag, webhook acknowledgement, host-protocol and change-feed latency, change-to-host latency, the read-through share, drift, a budget's remaining share, spend against one host's baseline, a late sweep or re-validation) and its optional sinks' last results, with an overall class. Hosts read it with `POST /v1/health`, the feed listener serves `GET /health`, and the hub keeps it in `health.json` beside its database. See [Observing it](plugin/hub/README.md#observing-it).
+- The hub's events, metrics and job cadences are declared in `plugin/hub/telemetry/`, after [M11](modules/M11-process-observability/README.md)'s event schema, metric registry and cadence registry, and the hub emits the signals the design names: webhook intake per source, the sweep and re-validation, reads per host, the change feed, change-to-host latency, quota per credential, repository and operation, host report ages, host-protocol latency and coded failures, and defects per boundary. A job's runs in the worker thread now reach the serve process's log and metrics.
+- Optional `observability` settings: an OTLP collector (`collector.endpoint` and `headers`) that receives the hub's logs and metrics, an external heartbeat monitor (`monitor.url`) pinged when the hub starts and after each sweep, and `spend_baseline`, one host's GitHub requests a day per repository. Each is off by default, sent through the governed transport, and checked when set: `health` is degraded while its last attempt failed. An export that failed has not delivered its batch — a retryable failure puts it back for the next flush, and what cannot be retried is counted as dropped — and a 200 whose body reports rejected records or points (OTLP's partial success) is a failed export whose rejected records are counted as dropped, never re-sent.
+- `jig doctor hub` checks what the running hub observed: its health, each sink that is set (failing until one export or heartbeat has succeeded), the sweep's progress, the change feed's subscriptions, and whether admitted deliveries are being applied. A sink result read while the hub is not running says so: it names the settings the hub last ran with, which a later edit may have replaced.
+
+### Changed
+
+- Before a scheduled job (`jig gc`, the dispatcher, a woken tick) runs anything from the installed plugin copy, its launcher checks that the copy is a release: the copy's git tree id (the hash git gives its file paths, git modes and bytes) must equal what the clone of the `jig` marketplace that Claude Code or Codex keeps holds in its current commit, or in a commit that records the copy's version, unless a rollback withdrew that version. A marketplace pinned at a tag or following `main` keeps working. A copy that was edited after it was installed, one whose version the clone no longer records, one whose marketplace is registered from a local folder and one that cannot be checked are refused with a named reason (`modified-copy`, `no-release-record`, `unverifiable`) on the job's error output and in a `refusal.json` file beside the launcher. The scheduled upgrade checks the installed copy before it runs it, and the job's copy is checked again after the upgrade. `jig doctor` fails the job's launcher check while that record stands, naming the reason beside the launcher check's own result; the next run that passes the check clears the record. The check starts with a launcher copy that has it: a scheduled upgrade refreshes the copies. The `jig` command you run yourself is not checked. **Consumer action:** advised at machine. After the release reaches a host, run `jig upgrade --jobs-only` if the host has upgrades off or is pinned, then `jig doctor`. When it names a refused copy, do what the reason says: for `modified-copy`, delete the folder it names and reinstall the plugin through the agent tool; otherwise run `jig upgrade`.
+- **Breaking:** A plugin that Claude Code loads in place from a local folder, or that either tool installs from a marketplace registered from a local folder, no longer runs the scheduled jobs: the launcher refuses it (`loaded-in-place`, `no-release-record`). **Consumer action:** required at machine. On a host whose jobs run from such a plugin, remove the local `jig` marketplace and install the plugin from a release channel, following "Switching channels" under "Release channels" in `plugin/README.md`; `jig upgrade` alone keeps the local registration. **Detect:** `plugin-source:path`.
+- Every hub log line goes through one check before it is written or exported: a field that holds a body, a header, a token or comment text is dropped, a secret is redacted and prose becomes `[text]`. A failure's reason stays in the local log, scrubbed; an export carries only its code. An event under a name the event schema does not declare is refused, logged and counted as a defect instead. The world view's drift metric is now named `hub_world_drift`.
+
+### Fixed
+
+- Served queues honor the repository's claim start states before launching
+  pickups, including for children that inherit an epic's assignment.
+  Start-state refusals stay quiet on the line. The audit flags served queue
+  states that the claim excludes.
+- A pull request drive refuses to record an unattended decision when its base-branch autonomy policy is unreadable, and only recovers a provisional reply from the same pull request and repository.
+- The dispatcher reports and skips launch records whose stored identity
+  disagrees with their database columns, catching accidental edits to either
+  copy of those fields. The launch report still reads such a record whose
+  indexed creation time was edited out of its window, and the dispatcher
+  keeps counting a pickup as a possible successor of another after its
+  indexed identity is edited, whether the edit came before or after the
+  upgrade and however often the record is rewritten.
+- Enrolled dispatchers can use the hub's background freshness bound for idle
+  pull requests even when their comments must be listed on the forge. The hub
+  checks all authors' comments for possible drive activity before the dispatcher
+  can rely on its idle flag.
+- A choice to continue driving or allow one more round budget takes effect even when it includes a note. The next pass receives the note as guidance. Dispatch names the park and the answer when a person chooses to keep the drive stopped.
+
+## [0.383.0] - 2026-12-08
+
+### Added
+
+- The hub's `hello` answer counts the enrolled hosts that share each forge owner's and tracker queue's budget, and each service's, from the scopes it approved (`budget-counts-v1`); the host sends nothing about its credentials. While the hub does not answer, a host's ticks and change probes divide their share of each GitHub, Linear or Jira budget by the service's count, so the hosts that share one quota do not each spend a whole share of it.
+- Every dispatched pass now records what it used, on a subscription account
+  as on a provider account: one row per launch in the dispatcher's state
+  database (`pass_usage`), with its uncached, cache-written and cache-read
+  input and its output, the share of them its subagents used, by role, where
+  Claude Code files their transcripts apart, and its stage, account, harness,
+  model, duration and how it ended. A subscription pass's row carries no
+  cost and takes no spend reservation; usage that could not be read is kept
+  as unavailable or partial, never as zero; a launch settled twice keeps one
+  row and adds one request to the cost ledger. A provider pass's cost now
+  also counts the requests of Claude Code subagents whose transcripts sit
+  beside their session's, each request once; a pass more than one model ran
+  is priced model by model, and its cost is unknown when one of them has no
+  configured price or some of its
+  tokens name no model in the transcript. **Consumer action:** none.
+
+### Changed
+
+- Stop a host's dispatcher (`jig uninstall dispatch --machine --yes` on that host) before `jig hub revoke`: revoking does not stop it, and a revoked host is not counted among those sharing a budget. The command now says so.
+
+### Fixed
+
+- Dispatcher ticks reuse the authenticated GitHub login on the host for up to an hour while the credential stays the same, saving a repeated forge request.
+- The mechanism map explains the accepted risks when a review pass shares
+  a person's login, without treating delegated-merge admission as a
+  safeguard for those risks.
+
 ## [0.382.0] - 2026-12-08
 
 ### Added
@@ -13712,7 +13908,17 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.382.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.388.1...HEAD
+[0.388.1]: https://github.com/jig-harness/jig/compare/v0.388.0...v0.388.1
+[0.388.0]: https://github.com/jig-harness/jig/compare/v0.387.1...v0.388.0
+[0.387.1]: https://github.com/jig-harness/jig/compare/v0.387.0...v0.387.1
+[0.387.0]: https://github.com/jig-harness/jig/compare/v0.386.1...v0.387.0
+[0.386.1]: https://github.com/jig-harness/jig/compare/v0.386.0...v0.386.1
+[0.386.0]: https://github.com/jig-harness/jig/compare/v0.385.1...v0.386.0
+[0.385.1]: https://github.com/jig-harness/jig/compare/v0.385.0...v0.385.1
+[0.385.0]: https://github.com/jig-harness/jig/compare/v0.384.0...v0.385.0
+[0.384.0]: https://github.com/jig-harness/jig/compare/v0.383.0...v0.384.0
+[0.383.0]: https://github.com/jig-harness/jig/compare/v0.382.0...v0.383.0
 [0.382.0]: https://github.com/jig-harness/jig/compare/v0.381.1...v0.382.0
 [0.381.1]: https://github.com/jig-harness/jig/compare/v0.381.0...v0.381.1
 [0.381.0]: https://github.com/jig-harness/jig/compare/v0.380.2...v0.381.0

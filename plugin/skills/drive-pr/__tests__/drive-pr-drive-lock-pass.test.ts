@@ -35,8 +35,10 @@ import {
   plantClaim,
   pollUntil,
   awaitFixtureMarker,
+  awaitFixturePidMarker,
   simulateTakeover,
 } from "./drive-loop-harness.ts";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { byPlatform } from "../../../../lib/test-helpers/windows-skip.ts";
@@ -92,66 +94,19 @@ describe("drive.ts loop control", () => {
       expect(lockHeld(worktree)).toBe(false);
     });
 
-    /**
-     * A pass that outlives the claim it is working under.
-     *
-     * Announces itself, then leaves a GRANDCHILD to write a second marker
-     * `LATE_GRANDCHILD_SECONDS` later. The grandchild is what makes the
-     * assertion about the process GROUP rather than about the pass process:
-     * signalling the pass alone leaves it running, and it writes `late`
-     * regardless. The driver stops the group within a heartbeat (100ms) or
-     * on the test's own signal, so two seconds is a wide margin for the
-     * group to be stopped while the grandchild still sleeps.
-     */
-    const LATE_GRANDCHILD_SECONDS = 2;
-    const passWithLateGrandchild = (dir: string) =>
-      byPlatform(
-        "Windows tree termination is witnessed by captured identities; POSIX also checks the late write",
-        { windows: "captured", posix: "late-write" },
-      ) === "captured"
-        ? portablePassTree(dir)
-        : [
-            "sh",
-            "-c",
-            `: pass for 999; : > ${JSON.stringify(join(dir, "pass-started"))}; ` +
-              `(sleep ${LATE_GRANDCHILD_SECONDS}; : > ${JSON.stringify(join(dir, "pass-late"))}) & wait`,
-          ];
-
-    /**
-     * Poll for the pass's own announcement, so the window is not guessed.
-     * Returns when it was seen, the clock `outwaitGrandchild` counts from.
-     */
-    async function awaitPassStart(dir: string): Promise<number> {
-      const started = join(dir, "pass-started");
-      expect(await awaitFixtureMarker(started)).toBe(true);
-      return performance.now();
-    }
-
-    /**
-     * Wait until a grandchild that started sleeping when the pass announced
-     * itself would have written its marker had it survived, plus half a
-     * second for a slow fork. Counted from the announcement rather than from
-     * the driver's exit, so the wait covers the grandchild's sleep and no
-     * more.
-     */
-    async function outwaitGrandchild(startedAt: number, seconds: number) {
-      await Bun.sleep(
-        Math.max(0, startedAt + (seconds + 0.5) * 1000 - performance.now()),
-      );
+    /** Wait for the pass to announce that its child has been spawned. */
+    async function awaitPassStart(dir: string): Promise<void> {
+      expect(await awaitFixtureMarker(join(dir, "pass-started"))).toBe(true);
     }
 
     async function capturePassTree(dir: string) {
-      const native =
-        byPlatform(
-          "native Windows teardown requires creation-bound descendant witnesses",
-          { windows: "true", posix: "false" },
-        ) === "true";
-      if (!native) return null;
+      expect(await awaitFixturePidMarker(join(dir, "pass-started"))).toBe(true);
       const captured = await captureProcessTree(
         Number(readFileSync(join(dir, "pass-started"), "utf8")),
       );
-      expect(captured).not.toBeNull();
-      return captured;
+      // A leader alone cannot witness whether takeover stops its whole tree.
+      expect(captured?.length ?? 0).toBeGreaterThan(1);
+      return captured ?? [];
     }
 
     it("stops the RUNNING pass when the lock is recovered mid-pass", async () => {
@@ -165,18 +120,11 @@ describe("drive.ts loop control", () => {
       const proc = tree.spawn(
         dir,
         stateDir,
-        [
-          "--no-head-sync",
-          "--max-rounds",
-          "1",
-          "--",
-          ...passWithLateGrandchild(dir),
-        ],
+        ["--no-head-sync", "--max-rounds", "1", "--", ...portablePassTree(dir)],
         {
           DRIVE_PR_LOCK_HEARTBEAT_REFRESH_MS: "100",
         },
       );
-      const startedAt = await awaitPassStart(dir);
       const captured = await capturePassTree(dir);
       // A successor recovering this lock is indistinguishable, from here, from
       // the generation simply no longer being ours — which is exactly what the
@@ -186,16 +134,10 @@ describe("drive.ts loop control", () => {
         new Response(proc.stderr).text(),
         proc.exited,
       ]);
-      expect(exitCode).toBe(11);
+      expectSpawnExit({ stdout: null, stderr, exitCode }, 11);
       expect(stderr).toContain("stopping the active pass");
       expect(stderr).toContain("recovered by another driver");
-      // Past the grandchild's own sleep: nothing in the pass tree survived.
-      if (captured !== null)
-        expect(await identityTargetsGone(captured)).toBe(true);
-      else {
-        await outwaitGrandchild(startedAt, LATE_GRANDCHILD_SECONDS);
-        expect(existsSync(join(dir, "pass-late"))).toBe(false);
-      }
+      expect(await identityTargetsGone(captured)).toBe(true);
     }, 60000);
 
     it("stops rotating the driver log once another driver recovers the lock", async () => {
@@ -209,18 +151,11 @@ describe("drive.ts loop control", () => {
       const proc = tree.spawn(
         dir,
         stateDir,
-        [
-          "--no-head-sync",
-          "--max-rounds",
-          "1",
-          "--",
-          ...passWithLateGrandchild(dir),
-        ],
+        ["--no-head-sync", "--max-rounds", "1", "--", ...portablePassTree(dir)],
         {
           DRIVE_PR_LOCK_HEARTBEAT_REFRESH_MS: "100",
         },
       );
-      const startedAt = await awaitPassStart(dir);
       const captured = await capturePassTree(dir);
       // Full, so the next line the old driver writes would rotate the file.
       // Filled BEFORE the takeover is published: once it is, the driver's
@@ -233,13 +168,11 @@ describe("drive.ts loop control", () => {
         new Response(proc.stderr).text(),
         proc.exited,
       ]);
-      expect(exitCode).toBe(11);
+      expectSpawnExit({ stdout: null, stderr, exitCode }, 11);
       expect(stderr).toContain("recovered by another driver");
       expect(existsSync(`${logPath}.1`)).toBe(false);
       expect(statSync(logPath).size).toBeGreaterThan(DRIVER_LOG_MAX_BYTES);
-      if (captured !== null)
-        expect(await identityTargetsGone(captured)).toBe(true);
-      else await outwaitGrandchild(startedAt, LATE_GRANDCHILD_SECONDS);
+      expect(await identityTargetsGone(captured)).toBe(true);
     }, 60000);
 
     it("does not attribute a PRE-EXISTING session's wall to the pass it spawned", async () => {
@@ -437,15 +370,7 @@ describe("drive.ts loop control", () => {
       expect(exitCode).toBe(QUOTA_PARKED_EXIT);
     });
 
-    /**
-     * One full attempt at the quota-wall-sleep-interrupt scenario: write a
-     * fresh fixture, spawn `drive.ts` against a pass that writes a
-     * recognisable quota-wall transcript record, and race a live stderr read
-     * against the process's own exit to catch the "SLEEPING" marker while
-     * the sleep is actually in progress. Returns what happened rather than
-     * asserting on it, so the caller (below) can retry a genuine miss
-     * without asserting on a not-yet-final attempt.
-     */
+    /** Interrupt the waiting drive once its quota park has been recorded. */
     async function attemptQuotaWallSleepInterrupt(
       interrupt: "takeover" | "mailbox-stop" = "takeover",
     ): Promise<{
@@ -472,27 +397,15 @@ describe("drive.ts loop control", () => {
       const mailboxDir = join(dir, "mailbox");
       // The spawn below stands in `tree.dir`, whose worktree lock
       // (`tree.lock`) is what `lockDirs`/`simulateTakeover` address.
-      // Realpath'd so the `cwd` this test writes into the transcript
-      // record matches what the SPAWNED process reports as its own
-      // `process.cwd()` bit for bit — `belongsToWorktree` is a
-      // prefix/equality test with no symlink resolution of its own, and a
-      // bare tmp dir can differ from its realpath (e.g. macOS's `/tmp` →
-      // `/private/tmp`).
       const { proc, passDonePath } = spawnQuotaPass(dir, stateDir, 2, {
         DRIVE_PR_LOCK_HEARTBEAT_REFRESH_MS: "100",
         DRIVE_PR_MAILBOX_DIR: mailboxDir,
       });
 
+      const deadline = setTimeout(() => proc.kill(), 50_000);
       try {
-        await awaitFixtureMarker(passDonePath);
-        const passRan = existsSync(passDonePath);
-
-        // Read stderr live rather than waiting for the process to exit —
-        // the whole point is to fire the takeover WHILE the sleep is in
-        // progress, not after. The "SLEEPING" line prints synchronously
-        // with no `await` before `quotaSleepAbort` is assigned, so by the
-        // time it is observable here the controller this test is about to
-        // abort already exists.
+        // The driver announces the quota wait before persisting the park.
+        // Wait for that write before interrupting the regular sleep path.
         const reader = proc.stderr.getReader();
         const decoder = new TextDecoder();
         let allStderr = "";
@@ -502,6 +415,9 @@ describe("drive.ts loop control", () => {
           const { value, done } = await reader.read();
           if (value) allStderr += decoder.decode(value, { stream: true });
           if (!takeoverFired && !stopFired && allStderr.includes("SLEEPING")) {
+            expect(
+              await pollUntil(() => readQuotaPark(stateDir), 800),
+            ).toBeTruthy();
             if (interrupt === "takeover") {
               takeoverFired = true;
               simulateTakeover(worktree, "successor02");
@@ -515,7 +431,7 @@ describe("drive.ts loop control", () => {
 
         const exitCode = await proc.exited;
         return {
-          passRan,
+          passRan: existsSync(passDonePath),
           takeoverFired,
           stopFired,
           exitCode,
@@ -523,32 +439,15 @@ describe("drive.ts loop control", () => {
           stateDir,
         };
       } finally {
+        clearTimeout(deadline);
         proc.kill();
+        await proc.exited;
       }
     }
 
     /**
-     * The SAME quota-wall scenario as `attemptQuotaWallSleepInterrupt`, but
-     * racing the takeover into the narrower, earlier window that sibling
-     * function cannot reach at all: WHILE `recordQuotaPark`'s own subprocess
-     * is still in flight, before `quotaSleepAbort` even exists.
-     * `attemptQuotaWallSleepInterrupt`'s own comment records why
-     * its trigger point — right as "SLEEPING" appears — lands AFTER that
-     * subprocess has already resolved in practice: the controller it aborts
-     * already exists by the time its takeover fires. That leaves the earlier
-     * window provably untested, and it is exactly the window a takeover
-     * detected there used to be silently swallowed in (`touchLock`'s own
-     * `if (compromised !== '') return;` guard skips firing the abort again
-     * on every later heartbeat tick, so a controller created AFTER the
-     * takeover was already lost never receives one).
-     *
-     * `DRIVE_PR_QUOTA_PARK_TEST_DELAY` forces the overlap deterministically
-     * — the same reasoning `DRIVE_PR_CLAIM_HELD_TEST_DELAY` documents for
-     * its own caller: two events merely close together race real scheduling
-     * jitter and, on a fast machine, may simply not overlap. Held well under
-     * the 5s test cap and comfortably above the 100ms heartbeat interval, so
-     * the heartbeat is guaranteed at least one tick while the subprocess is
-     * still sleeping.
+     * Recover the lock as the driver enters its delayed quota-park write.
+     * This exercises the check before it starts waiting between passes.
      */
     async function attemptQuotaWallTakeoverDuringRecordQuotaPark(): Promise<{
       passRan: boolean;
@@ -561,24 +460,14 @@ describe("drive.ts loop control", () => {
       const { dir, stateDir, worktree } = tree.fixture({
         threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
       });
-      const { proc, passDonePath } = spawnQuotaPass(
-        dir,
-        stateDir,
-        2,
-        {
-          DRIVE_PR_LOCK_HEARTBEAT_REFRESH_MS: "100",
-          DRIVE_PR_QUOTA_PARK_TEST_DELAY: "1",
-        },
-        // Reset text drops seconds. Ninety seconds keeps even the truncated
-        // sleep above this scenario’s ten-second bound.
-        90_000,
-      );
+      const { proc, passDonePath } = spawnQuotaPass(dir, stateDir, 2, {
+        DRIVE_PR_LOCK_HEARTBEAT_REFRESH_MS: "100",
+        DRIVE_PR_QUOTA_PARK_TEST_DELAY: "3",
+      });
 
       let takeoverAt = 0;
+      const deadline = setTimeout(() => proc.kill(), 50_000);
       try {
-        await awaitFixtureMarker(passDonePath);
-        const passRan = existsSync(passDonePath);
-
         const reader = proc.stderr.getReader();
         const decoder = new TextDecoder();
         let allStderr = "";
@@ -586,10 +475,6 @@ describe("drive.ts loop control", () => {
         for (;;) {
           const { value, done } = await reader.read();
           if (value) allStderr += decoder.decode(value, { stream: true });
-          // Fired the instant "SLEEPING" appears — BEFORE `recordQuotaPark`
-          // is even awaited, let alone resolved — so the injected 1s delay
-          // guarantees the heartbeat observes `compromised` while that
-          // subprocess is still in flight, not after.
           if (!takeoverFired && allStderr.includes("SLEEPING")) {
             takeoverAt = Date.now();
             takeoverFired = true;
@@ -601,7 +486,7 @@ describe("drive.ts loop control", () => {
         const exitCode = await proc.exited;
         const elapsedMs = Date.now() - takeoverAt;
         return {
-          passRan,
+          passRan: existsSync(passDonePath),
           takeoverFired,
           exitCode,
           elapsedMs,
@@ -609,7 +494,9 @@ describe("drive.ts loop control", () => {
           stateDir,
         };
       } finally {
+        clearTimeout(deadline);
         proc.kill();
+        await proc.exited;
       }
     }
 
@@ -619,22 +506,26 @@ describe("drive.ts loop control", () => {
       stateDir: string,
       rounds: number,
       env: Record<string, string> = {},
-      resetOffsetMs = 20_000,
     ) {
-      // Match the spawned process’s cwd, including platforms where /tmp is a symlink.
-      const cwdDir = realpathSync(tree.dir);
       const claudeProjectsDir = join(dir, "claude-projects");
+      const projectDir = join(claudeProjectsDir, "proj");
+      mkdirSync(projectDir, { recursive: true });
       const passDonePath = join(dir, "quota-pass-done");
-      const helperPath = join(dir, "write-quota-transcript.mjs");
-      writeFileSync(
-        helperPath,
+      const helperPath = writeFakeProgram(
+        join(dir, "claude"),
         [
-          "import { mkdirSync, writeFileSync } from 'node:fs';",
+          "#!/usr/bin/env bun",
+          "import { writeFileSync } from 'node:fs';",
           "import { join } from 'node:path';",
-          "const [, , projDir, cwdArg, doneMarker] = process.argv;",
-          "mkdirSync(projDir, { recursive: true });",
+          "const args = process.argv.slice(2);",
+          "const sessionId = args[args.indexOf('--session-id') + 1];",
+          `const projDir = ${JSON.stringify(projectDir)};`,
+          `const doneMarker = ${JSON.stringify(passDonePath)};`,
+          "if (!args.includes('--session-id') || !sessionId) process.exit(2);",
           "const now = new Date();",
-          `const target = new Date(now.getTime() + ${resetOffsetMs});`,
+          // The notice only carries minutes. Leave at least four minutes
+          // after rounding down so CI scheduling cannot erase the wait.
+          "const target = new Date(now.getTime() + 5 * 60_000);",
           "const h = target.getUTCHours();",
           "const m = target.getUTCMinutes();",
           "const h12 = h % 12 === 0 ? 12 : h % 12;",
@@ -642,7 +533,8 @@ describe("drive.ts loop control", () => {
           "const resetClause = `resets ${h12}:${String(m).padStart(2, '0')}${ampm} (UTC)`;",
           "const record = {",
           "  type: 'assistant',",
-          "  cwd: cwdArg,",
+          "  cwd: process.cwd(),",
+          "  sessionId,",
           "  timestamp: now.toISOString(),",
           "  error: 'rate_limit',",
           "  isApiErrorMessage: true,",
@@ -653,7 +545,7 @@ describe("drive.ts loop control", () => {
           "    ],",
           "  },",
           "};",
-          "writeFileSync(join(projDir, 'session.jsonl'), `${JSON.stringify(record)}\\n`);",
+          "writeFileSync(join(projDir, `${sessionId}.jsonl`), `${JSON.stringify(record)}\\n`);",
           "writeFileSync(doneMarker, String(Date.now()));",
           "process.exit(1);",
         ].join("\n"),
@@ -667,11 +559,7 @@ describe("drive.ts loop control", () => {
           "--max-rounds",
           String(rounds),
           "--",
-          "bun",
           helperPath,
-          join(claudeProjectsDir, "proj"),
-          cwdDir,
-          passDonePath,
           "--pr-999",
         ],
         { DRIVE_PR_CLAUDE_PROJECTS_DIR: claudeProjectsDir, ...env },
@@ -697,18 +585,12 @@ describe("drive.ts loop control", () => {
       });
       const { proc, passDonePath } = spawnQuotaPass(dir, stateDir, 2, {});
 
+      const deadline = setTimeout(() => proc.kill(), 50_000);
       try {
-        await awaitFixtureMarker(passDonePath);
-        const passRan = existsSync(passDonePath);
-
         const reader = proc.stderr.getReader();
         const decoder = new TextDecoder();
         let allStderr = "";
         let sleeping = false;
-        // Bounded read loop, NOT "until the stream closes" — this process
-        // is deliberately left running (a 20s sleep), so waiting for `done`
-        // here would wait out the whole sleep. Stop the instant "SLEEPING"
-        // appears; the `finally` below kills the process either way.
         while (!sleeping) {
           const { value, done } = await reader.read();
           if (value) allStderr += decoder.decode(value, { stream: true });
@@ -723,14 +605,12 @@ describe("drive.ts loop control", () => {
         // session lease and queue for the per-PR state mutex before it
         // writes anything. Poll for the write rather than guessing a settle
         // interval a loaded CI machine can exceed.
-        for (let i = 0; i < 200; i++) {
-          const s = readState(stateDir, "999");
-          if (s !== null && s.quotaPark !== null) break;
-          await Bun.sleep(25);
-        }
-        return { passRan, sleeping, stateDir };
+        await pollUntil(() => readQuotaPark(stateDir), 800);
+        return { passRan: existsSync(passDonePath), sleeping, stateDir };
       } finally {
+        clearTimeout(deadline);
         proc.kill();
+        await proc.exited;
       }
     }
 
@@ -755,13 +635,16 @@ describe("drive.ts loop control", () => {
       const { proc, passDonePath } = spawnQuotaPass(dir, stateDir, 1, {});
 
       try {
-        await awaitFixtureMarker(passDonePath);
-        const passRan = existsSync(passDonePath);
         const [allStderr, exitCode] = await Promise.all([
           new Response(proc.stderr).text(),
           proc.exited,
         ]);
-        return { passRan, exitCode, allStderr, stateDir };
+        return {
+          passRan: existsSync(passDonePath),
+          exitCode,
+          allStderr,
+          stateDir,
+        };
       } finally {
         proc.kill();
       }
@@ -794,13 +677,16 @@ describe("drive.ts loop control", () => {
       });
 
       try {
-        await awaitFixtureMarker(passDonePath);
-        const passRan = existsSync(passDonePath);
         const [allStderr, exitCode] = await Promise.all([
           new Response(proc.stderr).text(),
           proc.exited,
         ]);
-        return { passRan, exitCode, allStderr, stateDir };
+        return {
+          passRan: existsSync(passDonePath),
+          exitCode,
+          allStderr,
+          stateDir,
+        };
       } finally {
         proc.kill();
       }
@@ -815,112 +701,52 @@ describe("drive.ts loop control", () => {
     }
 
     it("interrupts a quota-wall sleep when the lock is recovered mid-sleep", async () => {
-      let attempt = await attemptQuotaWallSleepInterrupt();
-      if (attempt.passRan && !attempt.takeoverFired) {
-        // This exact scenario has been observed to fail on GitHub
-        // Actions (Blacksmith runners) — the driver's pass ran and exited as
-        // expected, but the process went on to exit WITHOUT ever printing
-        // "SLEEPING", so `takeoverFired` never got a chance to fire. It has
-        // never reproduced locally (including under heavy artificial spawn
-        // contention) or on the dedicated remote-gates host across repeated
-        // runs, which is the signature of a CI-runner-only timing margin
-        // rather than a logic bug in `drive.ts` — see the issue for the full
-        // investigation. One retry with a COMPLETELY FRESH fixture absorbs a
-        // transient environment miss without weakening what a genuine
-        // regression still has to prove: a second consecutive miss still
-        // fails the assertions below for real.
-        attempt = await attemptQuotaWallSleepInterrupt();
-      }
+      const attempt = await attemptQuotaWallSleepInterrupt();
+      expectSpawnExit(
+        { stdout: null, exitCode: attempt.exitCode, stderr: attempt.allStderr },
+        11,
+      );
       expect(attempt.passRan).toBe(true);
       expect(attempt.takeoverFired).toBe(true);
-      expect(attempt.exitCode).toBe(11);
       expect(attempt.allStderr).toContain("recovered by another driver");
-    }, 30000);
+    }, 60000);
 
     it("honors a mailbox stop during quota sleep without waiting for the quota window", async () => {
-      let attempt = await attemptQuotaWallSleepInterrupt("mailbox-stop");
-      if (attempt.passRan && !attempt.stopFired) {
-        attempt = await attemptQuotaWallSleepInterrupt("mailbox-stop");
-      }
+      const attempt = await attemptQuotaWallSleepInterrupt("mailbox-stop");
+      expectSpawnExit(
+        { stdout: null, exitCode: attempt.exitCode, stderr: attempt.allStderr },
+        MAILBOX_STOPPED_EXIT,
+      );
       expect(attempt.passRan).toBe(true);
       expect(attempt.stopFired).toBe(true);
-      expect(attempt.exitCode).toBe(MAILBOX_STOPPED_EXIT);
       expect(attempt.allStderr).toContain("stop requested");
     }, 120000);
 
     it("a takeover detected WHILE recordQuotaPark is still in flight ends the drive promptly, not after the full sleep", async () => {
-      // Without the fix this reproduces: `quotaSleepAbort` did not exist
-      // yet when `touchLock` observed the takeover, so the abort it fired
-      // was a no-op, and `touchLock`'s own `if (compromised !== '') return;`
-      // guard meant it never fired again on a later heartbeat tick against
-      // the FRESH controller created once `recordQuotaPark` resolved. The
-      // drive would then sleep for the full ~20s the transcript's `resetAt`
-      // describes before its post-sleep check ever saw `compromised`. The
-      // fix re-checks immediately after that await, so a takeover landing
-      // in this window ends the drive in roughly the 1s injected delay,
-      // not the ~20s wall.
-      let attempt = await attemptQuotaWallTakeoverDuringRecordQuotaPark();
-      for (
-        let retriesLeft = 2;
-        attempt.passRan && !attempt.takeoverFired && retriesLeft > 0;
-        retriesLeft--
-      ) {
-        // The same CI-runner-only timing margin documented on the
-        // sibling `attemptQuotaWallSleepInterrupt` test above — the driver's
-        // pass ran and exited as expected, but the process went on to exit
-        // without ever printing "SLEEPING", so `takeoverFired` never got a
-        // chance to fire. Never reproduced locally (5/5 local runs pass). A
-        // single retry itself missed twice in a row on two independent,
-        // unrelated CI runs (neither touching drive.ts's
-        // quota-wall/takeover code at all) — direct measured evidence the
-        // CI-runner's margin has tightened further, not a hypothesis. Two
-        // retries with a COMPLETELY FRESH fixture each time absorb that
-        // without weakening what a genuine regression still has to prove: a
-        // THIRD consecutive miss (three independent fixtures, three
-        // independent spawns) still fails the assertions below for real.
-        attempt = await attemptQuotaWallTakeoverDuringRecordQuotaPark();
-      }
+      // A takeover can arrive before the quota sleep controller exists.
+      // The driver must notice it when the quota-park write completes.
+      const attempt = await attemptQuotaWallTakeoverDuringRecordQuotaPark();
+      expectSpawnExit(
+        { stdout: null, exitCode: attempt.exitCode, stderr: attempt.allStderr },
+        11,
+      );
       expect(attempt.passRan).toBe(true);
       expect(attempt.takeoverFired).toBe(true);
-      expect(attempt.exitCode).toBe(11);
       expect(attempt.allStderr).toContain("recovered by another driver");
-      // Measured from the takeover, excluding CLI startup. Comfortably above
-      // the injected delay and below the ≥~30s full sleep a regression would
-      // take (see the fixture's own comment on the 90s nominal target and
-      // its minute-truncation floor) — a REGRESSION fails this bound long
-      // before the test's outer timeout would.
+      // The bound covers the injected write delay. A full quota wait would
+      // exceed it even after the notice's minute precision rounds it down.
       expect(attempt.elapsedMs).toBeLessThan(10_000);
     }, 120000);
 
     it("recordQuotaPark writes the park on the SLEEP path, observed WITHOUT racing a concurrent takeover", async () => {
-      // Deliberately uses `attemptQuotaWallSleepStart`, NOT the sibling
-      // `attemptQuotaWallSleepInterrupt` above — an earlier version of this
-      // test reused that racier fixture and reproducibly (2/2 remote-gates
-      // runs) observed `quotaPark: null` immediately after a takeover-forced
-      // exit, even with a retry. Reusing the interrupt race conflated two
-      // different questions: "does the write happen at all" (this test) and
-      // "does an interrupt reach the driver correctly" (the sibling test,
-      // which passed reliably in the SAME remote runs). This fixture asks
-      // only the first question, so it has nothing to race against a fast
-      // heartbeat's takeover detection.
-      let attempt = await attemptQuotaWallSleepStart();
-      if (attempt.passRan && !attempt.sleeping) {
-        // The same CI-runner-only timing margin documented on the
-        // sleep-interrupt/takeover/final-round siblings elsewhere in this
-        // describe block — the pass ran and exited as expected, but the
-        // stderr reader closed (`done`) without this attempt ever observing
-        // "SLEEPING". Never reproduced locally. One retry with a COMPLETELY
-        // FRESH fixture absorbs a transient environment miss without
-        // weakening what a genuine regression still has to prove: a second
-        // consecutive miss still fails the assertions below for real.
-        attempt = await attemptQuotaWallSleepStart();
-      }
+      // Observe the durable park while the driver still holds its locks.
+      const attempt = await attemptQuotaWallSleepStart();
       expect(attempt.passRan).toBe(true);
       expect(attempt.sleeping).toBe(true);
       const park = readQuotaPark(attempt.stateDir);
       expect(park).not.toBeNull();
       expect(park?.vendor).toBe("claude");
-    }, 30000);
+    }, 60000);
 
     it("recordQuotaPark ALSO writes the park when the wall lands on the LAST allowed round, which never sleeps", async () => {
       // This branch used to `return 6` before either `recordQuotaPark` call
@@ -929,25 +755,12 @@ describe("drive.ts loop control", () => {
       // quota evidence at all (UNKNOWN instead of QUOTA_PARKED for a drive
       // that hit a genuine, real wall — see `lib/doctor.ts`'s own precedence
       // header for why that distinction matters).
-      let attempt = await attemptQuotaWallOnFinalRound();
-      if (attempt.passRan && attempt.exitCode !== 6) {
-        // The same CI-runner-only timing margin documented on the
-        // sleep-interrupt/takeover siblings above, one detection stage
-        // earlier — the pass ran and wrote its transcript, but
-        // `detectQuotaBlock` did not see it in time on THIS attempt (the
-        // driver falls through to an ordinary `exit 1` pass failure
-        // instead of the quota-park `exit 6`), so `attempt.exitCode` never
-        // gets a chance to be 6. Never reproduced locally (10/10 local runs
-        // pass) and passed on the immediately preceding CI run of this same
-        // suite against unchanged production code — the signature of a
-        // transient environment miss, not a logic regression. One retry
-        // with a COMPLETELY FRESH fixture absorbs it without weakening what
-        // a genuine regression still has to prove: a second consecutive
-        // miss still fails the assertions below for real.
-        attempt = await attemptQuotaWallOnFinalRound();
-      }
+      const attempt = await attemptQuotaWallOnFinalRound();
       expect(attempt.passRan).toBe(true);
-      expect(attempt.exitCode).toBe(6);
+      expectSpawnExit(
+        { stdout: null, exitCode: attempt.exitCode, stderr: attempt.allStderr },
+        6,
+      );
       expect(attempt.allStderr).toContain(
         "was already the last of --max-rounds",
       );
@@ -964,16 +777,12 @@ describe("drive.ts loop control", () => {
       // own unconditional `quotaPark: null`, erases the park this same
       // round just recorded — the drive exits 6 with a state file that
       // shows no quota evidence at all for a genuine wall.
-      let attempt = await attemptQuotaWallOnFinalRoundWithDelayedProgress();
-      if (attempt.passRan && attempt.exitCode !== 6) {
-        // Same CI-runner-only detection-timing margin as the
-        // sibling fixture's retry immediately above — see that comment for
-        // the full diagnosis. One retry with a COMPLETELY FRESH fixture; a
-        // second consecutive miss still fails for real.
-        attempt = await attemptQuotaWallOnFinalRoundWithDelayedProgress();
-      }
+      const attempt = await attemptQuotaWallOnFinalRoundWithDelayedProgress();
       expect(attempt.passRan).toBe(true);
-      expect(attempt.exitCode).toBe(6);
+      expectSpawnExit(
+        { stdout: null, exitCode: attempt.exitCode, stderr: attempt.allStderr },
+        6,
+      );
       expect(attempt.allStderr).toContain(
         "was already the last of --max-rounds",
       );
@@ -983,8 +792,13 @@ describe("drive.ts loop control", () => {
     }, 30000);
 
     function portablePassTree(dir: string): string[] {
-      const childCode = `setInterval(() => {}, 1000);`;
-      const code = `import {writeFileSync} from 'node:fs'; const child = Bun.spawn([process.execPath, '-e', ${JSON.stringify(childCode)}], {stdout:'inherit',stderr:'inherit'}); writeFileSync(${JSON.stringify(join(dir, "pass-started"))}, String(process.pid)); setInterval(() => {}, 1000);`;
+      // Keep the process tree alive past the test's deadline. A residual
+      // child exits on its own if the test fails before it can clean up.
+      // Keep a broken fixture bounded below this test's deadline. Its output
+      // must not inherit the driver's pipes: a surviving child would otherwise
+      // keep stderr open and hide the failed process-identity assertion.
+      const childCode = `setTimeout(() => {}, 30_000);`;
+      const code = `import {writeFileSync} from 'node:fs'; const child = Bun.spawn([process.execPath, '-e', ${JSON.stringify(childCode)}], {stdout:'ignore',stderr:'ignore'}); writeFileSync(${JSON.stringify(join(dir, "pass-started"))}, String(process.pid)); await child.exited;`;
       return [process.execPath, "-e", code, "999"];
     }
 
@@ -1070,9 +884,8 @@ describe("drive.ts loop control", () => {
       // IGNORES SIGTERM then survives while `exited` resolves, telling the
       // driver the pass is gone.
       // The leader here exits promptly; the grandchild traps TERM and would
-      // write its marker four seconds later if only the timer stood behind it
-      // — longer than the stop's two-second escalation grace, so a group
-      // SIGKILL that does fire lands while it still sleeps.
+      // stay alive until group escalation kills it. Capture the tree only
+      // after the descendant has installed its TERM handler.
       const { dir, stateDir, worktree } = tree.fixture({
         threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
       });
@@ -1086,7 +899,7 @@ describe("drive.ts loop control", () => {
           : [
               "sh",
               "-c",
-              `: pass for 999; sh -c 'trap "" TERM; sleep 4; : > ${JSON.stringify(join(dir, "pass-late"))}' & : > ${JSON.stringify(join(dir, "pass-started"))}; wait`,
+              `: pass for 999; sh -c 'trap "" TERM; printf "%s" "$1" > "$2"; n=0; while [ "$n" -lt 30 ]; do sleep 1; n=$((n+1)); done' child "$$" ${JSON.stringify(join(dir, "pass-started"))} >/dev/null 2>&1 & wait`,
             ];
       const proc = tree.spawn(
         dir,
@@ -1096,25 +909,14 @@ describe("drive.ts loop control", () => {
           DRIVE_PR_LOCK_HEARTBEAT_REFRESH_MS: "100",
         },
       );
-      const startedAt = await awaitPassStart(dir);
-      const captured =
-        mode === "captured"
-          ? await captureProcessTree(
-              Number(readFileSync(join(dir, "pass-started"), "utf8")),
-            )
-          : null;
-      if (mode === "captured") expect(captured).not.toBeNull();
+      const captured = await capturePassTree(dir);
       simulateTakeover(worktree, "successor02");
-      const [, exitCode] = await Promise.all([
+      const [stderr, exitCode] = await Promise.all([
         new Response(proc.stderr).text(),
         proc.exited,
       ]);
-      expect(exitCode).toBe(11);
-      if (mode === "leader-first") {
-        await outwaitGrandchild(startedAt, 4);
-        expect(existsSync(join(dir, "pass-late"))).toBe(false);
-      } else if (captured !== null)
-        expect(await identityTargetsGone(captured)).toBe(true);
+      expectSpawnExit({ stdout: null, stderr, exitCode }, 11);
+      expect(await identityTargetsGone(captured)).toBe(true);
     }, 60000);
 
     it("forced or repeated shutdown retains the locks while cancellation settles", async () => {

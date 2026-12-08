@@ -366,8 +366,14 @@ export async function claimServedIssue(
       reason: `${key} could not be read, so its state is not known to be in claim_from`,
     };
   return (
-    claimFromRefusal(tracker, key, start.state.name, claimFrom, start) ??
-    claimServed(tracker, key, options)
+    claimFromRefusal(
+      tracker,
+      key,
+      start.state.name,
+      claimFrom,
+      start,
+      start.updatedAt,
+    ) ?? claimServed(tracker, key, options)
   );
 }
 
@@ -412,6 +418,7 @@ async function stateBeforeAssignment(
           current.state.name,
           options.claimFrom,
           current,
+          current.updatedAt,
         )
       : null)
   );
@@ -438,7 +445,14 @@ function startStateRefusal(
     };
   if (blocked) return blocked;
   const outside = options.claimFrom
-    ? claimFromRefusal(tracker, key, issue.state.name, options.claimFrom, issue)
+    ? claimFromRefusal(
+        tracker,
+        key,
+        issue.state.name,
+        options.claimFrom,
+        issue,
+        issue.updatedAt,
+      )
     : null;
   if (!outside || !(options.ancestor || options.blocking)) return outside;
   return {

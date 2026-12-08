@@ -222,21 +222,21 @@ function trimRun(
   };
 }
 
-/** Cached reads outside durable safety state, used before the cutoff. */
+/** Cached reads outside durable state, used before the cutoff. */
+const EXCLUDE_DURABLE_READS = DURABLE_PICKUP_READ_KEY_PREFIXES.map(
+  () => "AND substr(key, 1, ?) <> ?",
+).join(" ");
+const DURABLE_READ_ARGS = DURABLE_PICKUP_READ_KEY_PREFIXES.flatMap((prefix) => [
+  prefix.length,
+  prefix,
+]);
 const EXPIRED_READS = `
   FROM pickup_reads
   WHERE used_at_ms IS NOT NULL AND used_at_ms <= ?
-    AND substr(key, 1, ?) <> ?
-    AND substr(key, 1, ?) <> ?`;
+    ${EXCLUDE_DURABLE_READS}`;
 
-function expiredArgs(nowMs: number): [number, number, string, number, string] {
-  return [
-    nowMs - PICKUP_READ_REUSE_DAYS * DAY_MS,
-    DURABLE_PICKUP_READ_KEY_PREFIXES[0].length,
-    DURABLE_PICKUP_READ_KEY_PREFIXES[0],
-    DURABLE_PICKUP_READ_KEY_PREFIXES[1].length,
-    DURABLE_PICKUP_READ_KEY_PREFIXES[1],
-  ];
+function expiredArgs(nowMs: number): (number | string)[] {
+  return [nowMs - PICKUP_READ_REUSE_DAYS * DAY_MS, ...DURABLE_READ_ARGS];
 }
 
 /** How many pickup reads are past their reuse window, and their bytes; `db` may be read-only. */
@@ -260,14 +260,8 @@ export function removeExpiredPickupReads(nowMs: number, root?: string): number {
   const db = stateDb(root);
   return inTransaction(db, () => {
     db.query(
-      "UPDATE pickup_reads SET used_at_ms = ? WHERE used_at_ms IS NULL AND substr(key, 1, ?) <> ? AND substr(key, 1, ?) <> ?",
-    ).run(
-      nowMs,
-      DURABLE_PICKUP_READ_KEY_PREFIXES[0].length,
-      DURABLE_PICKUP_READ_KEY_PREFIXES[0],
-      DURABLE_PICKUP_READ_KEY_PREFIXES[1].length,
-      DURABLE_PICKUP_READ_KEY_PREFIXES[1],
-    );
+      `UPDATE pickup_reads SET used_at_ms = ? WHERE used_at_ms IS NULL ${EXCLUDE_DURABLE_READS}`,
+    ).run(nowMs, ...DURABLE_READ_ARGS);
     return db.query(`DELETE ${EXPIRED_READS}`).run(...expiredArgs(nowMs))
       .changes;
   });
@@ -278,14 +272,9 @@ export function uninitializedPickupReads(db: Database): number {
   return (
     db
       .query(
-        "SELECT count(*) AS rows FROM pickup_reads WHERE used_at_ms IS NULL AND substr(key, 1, ?) <> ? AND substr(key, 1, ?) <> ?",
+        `SELECT count(*) AS rows FROM pickup_reads WHERE used_at_ms IS NULL ${EXCLUDE_DURABLE_READS}`,
       )
-      .get(
-        DURABLE_PICKUP_READ_KEY_PREFIXES[0].length,
-        DURABLE_PICKUP_READ_KEY_PREFIXES[0],
-        DURABLE_PICKUP_READ_KEY_PREFIXES[1].length,
-        DURABLE_PICKUP_READ_KEY_PREFIXES[1],
-      ) as {
+      .get(...DURABLE_READ_ARGS) as {
       rows: number;
     }
   ).rows;

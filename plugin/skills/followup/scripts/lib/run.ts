@@ -19,6 +19,7 @@ import { FOLLOWUP_VERDICTS } from "../../../../shared/repo-command-shapes.ts";
 import { currentIso } from "../../../../shared/time.ts";
 import { type ArmPlan, repoArmOf } from "./arms.ts";
 import type { Facts } from "./facts.ts";
+import type { ItemPlan } from "./item-status.ts";
 
 /** The verdicts, the same list a repository arm's check command prints from. */
 export const VERDICTS = FOLLOWUP_VERDICTS;
@@ -49,6 +50,8 @@ export interface RunFile {
   verdicts: Partial<Record<string, ArmVerdict>>;
   /** The marker comment `guard` last checked; null until it has. */
   marker: number | null;
+  /** Where each merged item ends, as `item` planned it; absent until it has. */
+  items?: Partial<Record<string, ItemPlan>>;
 }
 
 /** The folder the ledgers live in, under the repository's scratch space. */

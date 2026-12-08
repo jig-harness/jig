@@ -1144,10 +1144,12 @@ stops admit it on a mechanical state:
   recorded as `ceilingRaised` and published to the ledger: an answer to the
   park choosing **Allow one more budget**, read by the next re-arm, or
   `--past-ceiling` on `drive.ts` or `arm-drive.ts`, which implies
-  `--rearm-budget`. Any other answer to `round-ceiling`, and any answer to
+  `--rearm-budget`. A choice to drive on takes effect with or without a note.
+  The next pass receives the note as guidance. Any other answer to `round-ceiling`, and any answer to
   `divergence-stop` but **Continue driving**, keeps the drive stopped: the
   re-arm records it as `circuitStop` and stops with `INDETERMINATE`, asking
-  nothing again, until a person's `--past-ceiling`. The dispatcher reads the
+  nothing again, until a person's `--past-ceiling`; its closing report names
+  the park and the answer with cause `needs-person`, not a tool failure. The dispatcher reads the
   same answer and launches no re-arm for it: of the answered parks, only an
   ordinary one, **Continue driving** and **Allow one more budget** re-arm,
   and a stop-keeping circuit answer beside any other answers keeps the
@@ -3720,6 +3722,12 @@ reverse it, in one line each. A provisional reply is recorded by
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file .context/scratch/decision.json -- bun "${CLAUDE_SKILL_DIR}/scripts/drive-state.ts" record-decision [PR]
 ```
 
+If the base policy is unreadable, `record-decision` returns exit 3 with
+`POLICY_UNREADABLE`. Park a new decision under `human-decision`. Recovery of
+an already-recorded provisional decision passes `recovered: true` with its
+record URL and key; `provisional-reply.ts` supplies that only after it has
+found the standing reply.
+
 The level is recorded with it: the level in force when the command runs, or
 the one the object's optional `level` names. Capture the effective level at
 the decision point and pass that value, so a configuration change between the
@@ -4597,6 +4605,25 @@ see `mailbox.ts`'s own doc comment for why acking is not folded into
   is active, including one that lands during the pre-push hook — see § The
   drive mailbox. Do not work around that refusal with a
   bare `git push`; clear the hold instead.
+- **Never edit an installed dependency.** Do not change a file under
+  `node_modules` or in the package manager's cache: on most machines the
+  install links those files from one shared cache into every worktree, so an
+  edit there changes the dependency for every other worktree on the machine.
+  Change a dependency's behaviour only through a version bump in the
+  manifest and lockfile, or through a patch committed to the repository
+  (Bun: `bun patch <package>`, then `bun patch --commit <package>`; the private copy
+  `bun patch` makes may keep a read-only mode, and its files, no longer
+  shared, can be made writable before you edit them; other package
+  managers have equivalents, such as `pnpm patch`. For `patch-package`,
+  first make a private copy to edit, then generate the committed patch from
+  that copy; never edit the installed package).
+  When a check says an installed dependency is modified (it does not match
+  its published bytes), remove this worktree's `node_modules` and reinstall
+  with the repository's declared package manager from a clean source; never refresh a vendored
+  copy from it. Other worktrees holding the same modified file report it
+  the same way and reinstall too. A vendored copy that is stale against an
+  installed dependency that verifies, or that was just reinstalled, is
+  refreshed with its regenerate command as usual.
 - **Never hand-assemble the round finish.** `finish-round.ts` is step 6 — the
   push, the stamp, the head-sync wait, the drain — in one command, because
   each step of that ordering is one an agent gets wrong by hand.

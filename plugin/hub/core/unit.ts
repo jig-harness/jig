@@ -25,6 +25,7 @@ import {
   type Outcome,
 } from "../../shared/outcome.ts";
 import type { HubPorts } from "./ports.ts";
+import { METRIC } from "./signals.ts";
 
 /** What every port call receives: the unit's signal and its deadline. */
 export interface UnitContext {
@@ -69,14 +70,26 @@ function asDefect(thrown: unknown): Defect {
   return new Defect(`a unit threw: ${describe(thrown)}`, { cause: thrown });
 }
 
-/** Reports a defect; a reporter that fails or throws has nowhere further to report. */
+/** The kind of boundary a unit's name says it is: `webhook:github` is a `webhook`. */
+function boundaryOf(unit: string): string {
+  const colon = unit.indexOf(":");
+  return colon === -1 ? unit : unit.slice(0, colon);
+}
+
+/** Reports a defect and counts it by its boundary; a reporter that fails or throws has nowhere further to report. */
 function report(
-  ports: Pick<HubPorts, "observability">,
+  ports: Pick<HubPorts, "observability" | "clock">,
   context: UnitContext,
   defect: Defect,
 ): void {
   try {
     ports.observability.defect(context, defect);
+    ports.observability.metric(context, {
+      name: METRIC.defects,
+      value: 1,
+      at: ports.clock.now(),
+      labels: { boundary: boundaryOf(context.unit) },
+    });
   } catch {
     // The observability port is the last place a defect can go; a throw
     // from it leaves only the unit's failed outcome to say what happened.
@@ -101,7 +114,7 @@ function stoppedFailure(spec: UnitSpec): {
 
 /** The failure a unit answers with when it threw, reported once. */
 function defectFailure(
-  ports: Pick<HubPorts, "observability">,
+  ports: Pick<HubPorts, "observability" | "clock">,
   context: UnitContext,
   thrown: unknown,
 ): { ok: false; failure: Failure<"defect"> } {

@@ -20,7 +20,7 @@ import {
   notedPickupClaim,
 } from "../lib/pickup-claim.ts";
 import { planPickups } from "../lib/plan-pickups.ts";
-import { closeStateDb } from "../lib/state.ts";
+import { closeStateDb, stateDb } from "../lib/state.ts";
 import type { DispatchSection } from "../lib/types.ts";
 
 const ID = "20261111T060000Z-aaaaaaaa";
@@ -74,6 +74,27 @@ function pickup(over: Partial<LaunchRecord> = {}): LaunchRecord {
 const dispatched = { [LAUNCH_VARIABLE]: ID };
 
 describe("notePickupClaim", () => {
+  it("refuses to write or reuse a claim when the launch identity disagrees", () => {
+    const dir = root();
+    writeRecord(pickup(), dir);
+    expect(notePickupClaim("#7", dispatched, dir).ok).toBe(true);
+    const db = stateDb(dir);
+    db.query(
+      "UPDATE launches SET record = json_set(record, '$.repo', ?) WHERE id = ?",
+    ).run("other/repo", ID);
+    expect(notedPickupClaim("#7", dispatched, dir)).toBeNull();
+    const answer = notePickupClaim("#7", dispatched, dir);
+    expect(answer.ok && answer.value).toMatchObject({
+      noted: false,
+      why: expect.stringContaining("does not read"),
+    });
+    db.query("DELETE FROM pickup_claims WHERE launch = ?").run(ID);
+    const newClaim = notePickupClaim("#7", dispatched, dir);
+    expect(newClaim.ok && newClaim.value).toMatchObject({ noted: false });
+    expect(
+      db.query("SELECT item FROM pickup_claims WHERE launch = ?").all(ID),
+    ).toEqual([]);
+  });
   it("notes the claim on the pickup record the pass runs under", () => {
     const dir = root();
     writeRecord(pickup({ claimedItems: ["#7"] }), dir);

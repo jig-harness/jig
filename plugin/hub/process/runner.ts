@@ -5,6 +5,7 @@
  */
 import { Worker } from "node:worker_threads";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import type { TelemetryMessage } from "./telemetry-forward.ts";
 import type {
   RunMessage,
   WorkerData,
@@ -27,13 +28,15 @@ type Settle = (outcome: Outcome<void>) => void;
 /**
  * A runner over a worker thread with its own connection to `database`,
  * signing in as `setup.app` when one is set; `onMoved` hears the
- * partitions where the worker's runs committed bumps.
+ * partitions where the worker's runs committed bumps, and `onTelemetry`
+ * what its runs emitted.
  */
 export function workerRunner(
   database: string,
   jobs = HUB_JOBS,
   setup: Omit<WorkerData, "database" | "jobs"> = {},
   onMoved: (partitions: readonly string[]) => void = () => undefined,
+  onTelemetry: (message: TelemetryMessage) => void = () => undefined,
 ): JobRunner {
   let worker: Worker | null = null;
   let ready: Promise<Outcome<Worker, "unavailable">> | null = null;
@@ -54,6 +57,7 @@ export function workerRunner(
       started.on("message", (message: WorkerMessage) => {
         if (message.kind === "ready") resolve(ok(started));
         else if (message.kind === "moved") onMoved(message.partitions);
+        else if (message.kind === "telemetry") onTelemetry(message);
         else if (message.kind === "unavailable") {
           resolve(failed("unavailable", message.reason));
           void started.terminate();

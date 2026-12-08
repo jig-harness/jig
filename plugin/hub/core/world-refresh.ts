@@ -1,5 +1,6 @@
 import { ok, type Outcome } from "../../shared/outcome.ts";
 import type { HubPorts } from "./ports.ts";
+import { type CheckPass, METRIC } from "./signals.ts";
 import type { UnitContext } from "./unit.ts";
 import {
   PULL_READ_INCOMPLETE,
@@ -20,6 +21,7 @@ export const ACTIVE_INTERVAL_MS = 10 * 60_000;
 // Allow one missed report interval before an unlabelled target leaves this class.
 export const ACTIVE_REPORT_MS = 2 * ACTIVE_INTERVAL_MS;
 
+/** Facts a read found changed that no delivery brought: the measure of whether events can stay the main feed. */
 export function drift(
   ports: WorldJobPorts,
   context: UnitContext,
@@ -28,11 +30,42 @@ export function drift(
 ): void {
   if (count > 0)
     ports.observability.metric(context, {
-      name: "hub.world.drift",
+      name: METRIC.worldDrift,
       value: count,
       at: ports.clock.now(),
       labels: { partition },
     });
+}
+
+/** One target a pass checked, and whether its read found it unchanged. */
+function checked(
+  ports: WorldJobPorts,
+  context: UnitContext,
+  pass: CheckPass,
+  changed: number,
+): void {
+  ports.observability.metric(context, {
+    name: METRIC.worldChecks,
+    value: 1,
+    at: ports.clock.now(),
+    labels: { pass, result: changed > 0 ? "changed" : "unchanged" },
+  });
+}
+
+/** A walk over the world view (the sweep, the re-validation) finished: how long it took. */
+export function walkFinished(
+  ports: WorldJobPorts,
+  context: UnitContext,
+  job: string,
+  startedAt: number,
+): void {
+  const at = ports.clock.now();
+  ports.observability.metric(context, {
+    name: METRIC.worldWalkMs,
+    value: Math.max(0, at - startedAt),
+    at,
+    labels: { job },
+  });
 }
 
 export async function keepRead(
@@ -72,6 +105,11 @@ export async function refreshWorld(
   activeOnly = false,
   readTimeoutMs?: number,
 ): Promise<Outcome<boolean>> {
+  const pass: CheckPass = swept
+    ? "sweep"
+    : activeOnly
+      ? "revalidate"
+      : "marked";
   async function refresh(unit: UnitContext): Promise<Outcome<void>> {
     const at = ports.clock.now();
     const snapshot = await ports.storage.run(
@@ -105,6 +143,7 @@ export async function refreshWorld(
     );
     if (!saved.ok) return saved;
     drift(ports, unit, partition, saved.value.changed.length);
+    checked(ports, unit, pass, saved.value.changed.length);
     const reason = upstream.value.writes
       .find((write) => write.target === target)
       ?.facts.find((fact) => fact.fact === PULL_READ_INCOMPLETE)?.value;

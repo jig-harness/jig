@@ -1,0 +1,53 @@
+# The hub's cadence registry (M11 heartbeat): every scheduled job the hub
+# runs and how often it must produce a result, read by M11's heartbeat
+# classifier. `health` classifies the hub's jobs from the same cadences,
+# which plugin/hub/process/job-runs.ts holds (HUB_JOB_CADENCES); a test holds the
+# two together, and scripts/check-hub-telemetry.ts checks this file reads
+# as a registry. A job polled every few seconds is declared at a minute,
+# the shortest cadence the registry writes; the sweep's and the
+# re-validation's own walks are judged apart (an hour and ten minutes).
+version: 1
+jobs:
+  # Applies admitted deliveries to the world view, every 10 seconds and
+  # after each admission. Three failures in a row are red.
+  - id: webhooks:apply
+    cadence: 1m
+    grace: 1m
+    max_run: 1m
+    red_after: 3
+  # Reads the targets deliveries marked, polled every 2 seconds.
+  - id: world:marked
+    cadence: 1m
+    grace: 1m
+    max_run: 1m
+    red_after: 3
+  # Re-validates the active targets, polled every 2 seconds; a walk every 10 minutes.
+  - id: world:active
+    cadence: 1m
+    grace: 1m
+    max_run: 1m
+    red_after: 3
+  # The reconciliation sweep, polled every 2 seconds; a walk every hour.
+  - id: world:sweep
+    cadence: 1m
+    grace: 1m
+    max_run: 1m
+    red_after: 3
+  # Asks GitHub again for deliveries that failed, every 10 minutes.
+  - id: webhooks:redrive
+    cadence: 10m
+    grace: 5m
+    max_run: 10m
+    red_after: 2
+  # Trims rows past their retention, hourly.
+  - id: trim
+    cadence: 1h
+    grace: 15m
+    max_run: 15m
+    red_after: 2
+  # Backs up the enrollments, daily.
+  - id: backup
+    cadence: 1d
+    grace: 6h
+    max_run: 15m
+    red_after: 1
