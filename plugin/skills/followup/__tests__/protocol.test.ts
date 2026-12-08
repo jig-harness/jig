@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { CORE_ARMS, planArms } from "../scripts/lib/arms.ts";
 import { ACTS, authorityTable } from "../scripts/lib/authority.ts";
+import { planItem } from "../scripts/lib/item-status.ts";
 import { recordVerdict, type RunFile } from "../scripts/lib/run.ts";
 import { parseFollowupSettings } from "../scripts/lib/settings.ts";
 import { pendingArm, renderSettled, settle } from "../scripts/lib/settle.ts";
@@ -28,6 +29,16 @@ function runOf(over: Partial<RunFile> = {}): RunFile {
     arms: planArms(everything),
     verdicts: {},
     marker: 42,
+    // The item ends done, as `item` plans it for an item with nothing owed.
+    items: {
+      "ENG-12": planItem({
+        key: "ENG-12",
+        labels: [],
+        manualOpsLabel: "manual-ops",
+        outOfTree: facts.outOfTree,
+        policy: { state: "done", closer: null },
+      }),
+    },
     ...over,
   };
 }
