@@ -302,6 +302,7 @@ describe("claimed items read for a served person", () => {
           ? [
               {
                 ...issue("#7"),
+                assigneeCount: 1,
                 state: { id: "p", name: "In Progress", type: "started" },
               },
             ]
@@ -320,6 +321,8 @@ describe("claimed items read for a served person", () => {
         state: "In Progress",
         served: true,
         servedAssignee: "alex",
+        soleServedIdentity: "alex",
+        updatedAt: "v1",
         url: null,
       },
     ]);

@@ -25,6 +25,12 @@
       "The items a dispatched pickup claimed, joined to its launch record when the claim lands, so the tick knows an item in progress is that pickup's however soon the pass ends."
     ],
     [
+      "dispatch-pickup-claim-attempt",
+      "dispatch/lib/pickup-claim.ts",
+      "pickup_claim_attempts",
+      "One dispatched launch's intent to claim an item and its outcome. An indeterminate intent persists if a tracker write fails after it may have landed."
+    ],
+    [
       "dispatch-thread-sample",
       "dispatch/lib/expectations.ts",
       "thread_samples",

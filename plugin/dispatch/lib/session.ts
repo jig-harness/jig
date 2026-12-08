@@ -56,6 +56,15 @@ export const QUESTION_PREFIX = "Question:";
 
 const BUNFIG = resolve(import.meta.dir, "../bunfig.toml");
 const JIG = resolve(import.meta.dir, "../../jig.ts");
+const TRACKER_CLAIM = [
+  process.execPath,
+  "--no-env-file",
+  `--config=${BUNFIG}`,
+  resolve(import.meta.dir, "../../skills/do-item/scripts/tracker.ts"),
+  "claim",
+]
+  .map(shellQuote)
+  .join(" ");
 
 /**
  * The vendor session id a launch on `vendor` mints, so the quota adapters
@@ -328,7 +337,7 @@ function batchScopeLines(
           `This is a fixed served batch; its maximum scope is this JSON list of keys, tracker identities and ancestor epics: ${JSON.stringify(claimScope(record.batchItems))}. No member may be replaced or added.`,
           ...(record.stewardResume === undefined
             ? [
-                `Use the first named key as the proposal anchor and pass --fixed ${shellQuote(record.batchItems.map((i) => i.key).join(","))} --missing-priority ${record.missingPriority ?? "hold"}: that is the dispatch.missing_priority the dispatcher read from the default branch, which decides whether a member with no priority may start, never the workspace's own configuration. Ask no question about a member's size: claim no member the proposal leaves for its own pickup, except that when fewer than two members stay you follow the skill's fewer-than-two procedure: claim and work alone the member the proposal names to work alone, or, when it names none and lists the members held for their missing priority, claim none and record those refusals. Pass each identity and ancestor as separately quoted arguments to --for and --ancestor on each tracker.ts claim. A refusal stops the batch.`,
+                `Use the first named key as the proposal anchor and pass --fixed ${shellQuote(record.batchItems.map((i) => i.key).join(","))} --missing-priority ${record.missingPriority ?? "hold"}: that is the dispatch.missing_priority the dispatcher read from the default branch, which decides whether a member with no priority may start, never the workspace's own configuration. Ask no question about a member's size: claim no member the proposal leaves for its own pickup, except that when fewer than two members stay you follow the skill's fewer-than-two procedure: claim and work alone the member the proposal names to work alone, or, when it names none and lists the members held for their missing priority, claim none and record those refusals. Pass each identity and ancestor as separately quoted arguments to --for and --ancestor on each ${TRACKER_CLAIM} invocation. A refusal stops the batch.`,
               ]
             : []),
         ]),
@@ -363,7 +372,7 @@ function servedClaimLines(
     ...(record.servedPerson === undefined || continuesClaim(record)
       ? []
       : [
-          `${record.batchItems === undefined ? "Claim this served assignment" : `If the proposal keeps ${record.item ?? ""}, claim it`} using tracker.ts claim ${shellQuote(record.item ?? "")} --for ${shellQuote(record.servedPerson)}${record.ancestorEpic === undefined ? "" : ` --ancestor ${shellQuote(record.ancestorEpic)}`}${record.blockingFor === undefined ? "" : ` --blocking ${shellQuote(record.blockingFor)}`}; preserve the person as the only assignee. A refusal stops the ${record.batchItems === undefined ? "pickup" : "batch"}.`,
+          `${record.batchItems === undefined ? "Claim this served assignment" : `If the proposal keeps ${record.item ?? ""}, claim it`} using ${TRACKER_CLAIM} ${shellQuote(record.item ?? "")} --for ${shellQuote(record.servedPerson)}${record.ancestorEpic === undefined ? "" : ` --ancestor ${shellQuote(record.ancestorEpic)}`}${record.blockingFor === undefined ? "" : ` --blocking ${shellQuote(record.blockingFor)}`}; preserve the person as the only assignee. A refusal stops the ${record.batchItems === undefined ? "pickup" : "batch"}.`,
         ]),
   ];
 }
@@ -415,9 +424,16 @@ function pickupPassPrompt(
     ...(record.factoryAncestor === undefined || continuesClaim(record)
       ? []
       : [
-          `Claim this factory-inherited assignment using tracker.ts claim ${shellQuote(record.item ?? "")} --factory-ancestor ${shellQuote(record.factoryAncestor)}; validate the factory ancestor and assign the child to the credential identity. A refusal stops the pickup.`,
+          `Claim this factory-inherited assignment using ${TRACKER_CLAIM} ${shellQuote(record.item ?? "")} --factory-ancestor ${shellQuote(record.factoryAncestor)}; validate the factory ancestor and assign the child to the credential identity. A refusal stops the pickup.`,
         ]),
     ...servedClaimLines(record),
+    ...(record.servedPerson !== undefined ||
+    record.factoryAncestor !== undefined ||
+    continuesClaim(record)
+      ? []
+      : [
+          `Claim this assignment using ${TRACKER_CLAIM} ${shellQuote(record.item ?? "")}. A refusal stops the pickup.`,
+        ]),
     "",
     "jig dispatch started this headless pass for an item assigned to the factory identity, or for an unassigned item from the repository's ready pool, which your claim assigns; nobody is at the keyboard, and nobody can answer a question while it runs.",
     FOREGROUND_LINE,

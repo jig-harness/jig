@@ -130,3 +130,14 @@ describe("skills a dispatched Claude pass starts", () => {
     });
   }
 });
+
+it("names the tracker claim from the same plugin copy as the dispatcher", () => {
+  const prompt =
+    pickupPassArgv(
+      { ...record, action: "pickup", servedPerson: "someone" },
+      [],
+    ).at(-1) ?? "";
+  const tracker = join(SKILLS, "do-item/scripts/tracker.ts");
+  expect(prompt).toContain(`using ${process.execPath} --no-env-file`);
+  expect(prompt).toContain(`${tracker} claim '#1' --for someone`);
+});

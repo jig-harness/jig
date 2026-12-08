@@ -939,10 +939,12 @@ export async function inspectRow(
   root = stateRoot(),
   timeoutSec = 5,
   witness = hostWitness,
+  snapshot?: ProcessRow[] | null,
 ): Promise<InspectedRow | null> {
   const row = launchRow(id, root);
   if (row === null) return null;
-  const rows = await processTable(timeoutSec);
+  const rows =
+    snapshot === undefined ? await processTable(timeoutSec) : snapshot;
   const record = recordOf(row, root);
   const state = stateOf(row, rows, thisHost());
   return {

@@ -465,6 +465,7 @@ async function releasePickup(
   item: string,
   recordId: string | null,
   keep: (anchor: CarriedAnchor) => void,
+  unrecordedClaimAt: string | null,
 ): Promise<Outcome<string, "refused" | "carried">> {
   const ready = pickupTracker(inputs);
   if (!ready.ok) return ready;
@@ -477,6 +478,10 @@ async function releasePickup(
   const read = await readItem(inputs, tracker, item);
   if (!read.ok) return read;
   const current = read.value;
+  if (unrecordedClaimAt !== null && current.updatedAt !== unrecordedClaimAt)
+    return refused(
+      `${item} changed since the line verified the unrecorded claim`,
+    );
   const carried = carriedRefusal(
     inputs,
     { tracker, issue: current },
@@ -815,9 +820,13 @@ export function stationPorts(inputs: StationInputs): StationPorts {
       recordReleasesTaken(inputs.repo.slug, tags, decision, inputs.root),
     rerunFollowup: (pr, marker) => rerunFollowup(inputs, pr, marker),
     doneFollowup: (pr, marker) => doneFollowup(inputs, pr, marker),
-    releasePickup: (item, record = null) =>
-      releasePickup(inputs, item, record, (anchor) =>
-        anchors.set(`${item} ${record}`, anchor),
+    releasePickup: (item, record = null, unrecordedClaimAt = null) =>
+      releasePickup(
+        inputs,
+        item,
+        record,
+        (anchor) => anchors.set(`${item} ${record}`, anchor),
+        unrecordedClaimAt,
       ),
     continueBatch: (item, record) => {
       const kept = anchors.get(`${item} ${record}`);

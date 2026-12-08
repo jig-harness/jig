@@ -128,6 +128,8 @@ export async function cli(
     command?: "claim" | "comment" | "start";
     /** A key whose issue read fails at the transport. */
     inaccessible?: number;
+    /** A post-transition issue read fails after the tracker has applied the write. */
+    failReadAfterTransition?: boolean;
     /** Report a GraphQL cost for the assignment mutation. */
     assignmentCost?: number;
     /** Start with a kept default branch ref and no fetchable remote. */
@@ -153,6 +155,12 @@ export async function cli(
       const op = /(?:query|mutation)\s+(\w+)/.exec(query)?.[1];
       await extra.beforeReply?.(op);
       if (op === "TrackerIssue" && variables.number === extra.inaccessible)
+        return new Response("unavailable", { status: 503 });
+      if (
+        op === "TrackerIssue" &&
+        extra.failReadAfterTransition === true &&
+        writeOps.includes("TrackerAddLabels")
+      )
         return new Response("unavailable", { status: 503 });
       let data: unknown;
       if (op === "TrackerViewer") data = { viewer: user("factory") };
@@ -332,6 +340,7 @@ export async function cli(
         cwd: dir,
         env: {
           ...process.env,
+          JIG_LAUNCH: "",
           JIG_OVERLAY: overlay,
           JIG_USER_LAYER: "off",
           JIG_GITHUB_GRAPHQL_URL: `http://127.0.0.1:${server.port}/graphql`,
@@ -356,7 +365,15 @@ export async function cli(
     const seen = existsSync(join(dir, "seen.json"))
       ? readFileSync(join(dir, "seen.json"), "utf8")
       : null;
-    return { exitCode, stdout, stderr, writes: writeOps, seen };
+    return {
+      exitCode,
+      stdout,
+      stderr,
+      writes: writeOps,
+      seen,
+      state,
+      comments,
+    };
   } finally {
     server.stop(true);
     if (extra.cwd === undefined) rmSync(dir, { recursive: true, force: true });

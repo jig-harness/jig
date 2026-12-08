@@ -10,7 +10,11 @@ import {
   reportFramed,
   reportQuestion,
 } from "./report-needs.ts";
-import { endedHow, pickupClaimed } from "./actions/pickup-hold.ts";
+import {
+  endedHow,
+  pickupClaimed,
+  type PickupHold,
+} from "./actions/pickup-hold.ts";
 import { endedQuestion } from "./pickup-host-fault.ts";
 import { namedMembers } from "./batch-question.ts";
 import { unwrittenResult } from "./session-startup.ts";
@@ -18,6 +22,10 @@ import type { ReadRecord } from "./launches.ts";
 import type { PickupInput } from "./plan-pickups.ts";
 import { recoverablePickupFailure } from "./steward-recovery-failure.ts";
 import type { Action, ClaimedItem, WantedItem } from "./types.ts";
+import { refusalOf, unnotedClaimReason } from "./pickup-refusal.ts";
+import { inPrOpen, readLaunchPr } from "./stalled-pr.ts";
+import { readCarriage } from "./carried-pr.ts";
+import { parseMs } from "../../shared/time.ts";
 
 /**
  * The need an item raises when its latest pickup ended without a question
@@ -56,6 +64,81 @@ export function endedNeed(
     // The pass's ended row in the outcome log already holds how it ended.
     launched: true,
   };
+}
+
+/** Recognize an older pickup whose claim landed before the launch could record it. */
+export function unrecordedClaimNeed(
+  item: ClaimedItem,
+  input: PickupInput,
+  pickup: PickupHold,
+): Action | null {
+  if (
+    (pickup.kind !== "refused" && pickup.kind !== "ended") ||
+    item.soleServedIdentity === undefined ||
+    item.updatedAt === undefined ||
+    input.prOpen?.prs == null ||
+    inPrOpen(item, input.prOpen)
+  )
+    return null;
+  const latest = pickup.record;
+  const { record } = latest;
+  const served =
+    record.batchItems?.find((member) => member.key === item.key)?.person ??
+    record.servedPerson;
+
+  if (
+    record.repo !== input.slug ||
+    served?.toLowerCase() !== item.soleServedIdentity.toLowerCase() ||
+    pickupClaimed(record, item.key) ||
+    !claimRefusedAsStarted(latest, item)
+  )
+    return null;
+  const pr = readLaunchPr(item, input.launches, input.sessions, input.prOpen);
+  if (
+    pr.read.kind !== "none" ||
+    readCarriage(item, input.prOpen.carried).kind !== "none"
+  )
+    return null;
+  const why =
+    "its tracker claim landed but the pickup did not record it; Release returns the item to the pickup queue";
+  const need = endedNeed(input.slug, item, latest, why);
+  need.evidence.unrecordedClaim = why;
+  need.evidence.unrecordedClaimAt = item.updatedAt;
+  return need;
+}
+
+/** Match the refusal for this launch, including older refusals logged only in the report. */
+function claimRefusedAsStarted(latest: ReadRecord, item: ClaimedItem): boolean {
+  const legacyReason = `${item.key} is no longer open and not started`;
+  const noteFailure = unnotedClaimReason(latest.record.id, item.key);
+  if (latest.refusal != null) {
+    const refusal = refusalOf(latest.refusal, item.key);
+    return (
+      refusal !== null &&
+      item.updatedAt === refusal.updatedAt &&
+      (refusal.reason === legacyReason ||
+        refusal.reason.startsWith(noteFailure))
+    );
+  }
+  const report = latest.report;
+  if (
+    latest.result !== "failed" ||
+    report?.report.cause !== "refused" ||
+    item.updatedAt === undefined
+  )
+    return false;
+  const concluded = report.report.concluded.toLowerCase();
+  const namesItem = report.report.evidence?.includes(`item:${item.key}`);
+  const describesRefusal =
+    concluded.includes(noteFailure.toLowerCase()) ||
+    concluded.includes(legacyReason.toLowerCase()) ||
+    (namesItem === true && concluded.includes("refused it as already started"));
+  const updated = parseMs(item.updatedAt);
+  return (
+    describesRefusal &&
+    updated >= parseMs(latest.record.createdAt) &&
+    updated <= parseMs(report.at)
+  );
 }
 
 /** A claimed pickup eligible for a steward proposal once ordinary recovery has stopped. */

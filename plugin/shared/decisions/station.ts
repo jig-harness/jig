@@ -256,6 +256,7 @@ export type StationFacts =
       record: string;
       /** How its pass ended, as the record says; `null` when the need names none. */
       ended: string | null;
+      unrecordedClaim?: string | null;
       carriedBy: readonly number[] | null;
     }
   | {
@@ -441,6 +442,14 @@ function pickupEnded(
   f: Extract<StationFacts, { kind: "pickup-ended" }>,
 ): StationDecision {
   const { carried, free } = carriage(f.carriedBy);
+  if (free && f.unrecordedClaim != null)
+    return decision(
+      "pickup",
+      `Should ${f.item} be released back to the pickup queue?`,
+      "release",
+      "Release returns the item to the queue so a fresh pickup can claim it.",
+      `The refusal was recorded for launch ${f.record}. ${f.unrecordedClaim}.`,
+    );
   return decision(
     "pickup",
     `Should ${f.item} be picked up again after its pickup ended without moving it on?`,

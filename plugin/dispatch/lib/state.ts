@@ -97,6 +97,7 @@ import {
   schemaVersion,
 } from "../../shared/records/db.ts";
 import { stateRoot } from "../receipts.ts";
+import { PICKUP_CLAIM_ATTEMPTS_SQL } from "./pickup-claim-table.ts";
 import { ALLOCATION_TABLES_SQL } from "./allocation-store.ts";
 import { PROGRESS_REVIEW_TABLES_SQL } from "./progress-review-store.ts";
 import { ExitError } from "../../shared/cli.ts";
@@ -762,6 +763,7 @@ export const MIGRATIONS: readonly Migration[] = [
     sql: PASS_USAGE_SQL,
   },
   { additive: true, sql: LAUNCH_IDENTITY_SCHEMA },
+  { additive: true, sql: PICKUP_CLAIM_ATTEMPTS_SQL },
 ];
 
 /**

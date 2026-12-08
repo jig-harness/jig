@@ -57,6 +57,7 @@
 import {
   batchQuestionForSibling,
   endedNeed,
+  unrecordedClaimNeed,
   questionAsked,
 } from "./plan-pickup-questions.ts";
 import {
@@ -695,6 +696,13 @@ function planClaimed(
     input.nowMs,
     true,
   );
+  if (held.kind === "free") {
+    const need = unrecordedClaimNeed(item, input, pickup);
+    if (need !== null) {
+      plan.actions.push(need);
+      return;
+    }
+  }
   const why = outsideScope(item, input, pickup);
   if (why !== null) {
     plan.quiet.push({ target: item.key, class: "claimed-by-person", why });
