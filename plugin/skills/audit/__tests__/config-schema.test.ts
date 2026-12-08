@@ -81,6 +81,7 @@ import {
   COLUMN_ID,
 } from "../../../shared/orca-board.ts";
 import { DEFAULT_LABELS } from "../../../dispatch/lib/labels.ts";
+import { DEFAULT_MERGE_MODE } from "../../../dispatch/lib/merge-policy-config.ts";
 import { dispatchSection } from "../../../dispatch/lib/section.ts";
 import { DEFAULT_SCANNER_APPS } from "../../resolve-review-comments/scripts/lib/scanner-annotations.ts";
 import { DEFAULT_BLOCK } from "../../do-item/scripts/lib/execution-plan.ts";
@@ -605,6 +606,7 @@ describe("the reading skills", () => {
       ...priorityDefaults,
       "pull_requests.stacking": policy.stacking,
       "pull_requests.mark_ready": policy.markReady,
+      "pull_requests.merge.mode": DEFAULT_MERGE_MODE,
       "pull_requests.branch_name": policy.branchName,
       "pull_requests.issue_link": policy.issueLink,
       "drive.max_rounds": DEFAULT_MAX_ROUNDS,

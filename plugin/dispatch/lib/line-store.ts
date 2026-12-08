@@ -111,6 +111,9 @@ const ENTRY_FIELDS = {
     waitingUnread: (v) =>
       v === undefined || (Array.isArray(v) && v.every(isString)),
     notes: Array.isArray,
+    shadowMerges: (v) =>
+      v === undefined ||
+      (Array.isArray(v) && v.every((x) => isMapping(x) && isString(x.detail))),
   },
 } satisfies Record<string, Fields>;
 
