@@ -145,6 +145,37 @@ describe("a kept permission's bounds", () => {
     expect(reader.asked).toHaveLength(2);
   });
 
+  test("one trust instance asks again once its answer expires", async () => {
+    let answer = "write";
+    const reader = counted(() => answer);
+    const trusted = trustWith(reader, memoryStore());
+    const start = Date.parse("2026-12-08T10:00:00.000Z");
+    setSystemTime(start);
+    expect(await trusted("writer", "COLLABORATOR")).toBe(true);
+    answer = "read";
+    setSystemTime(start + PERMISSION_TTL_MS - 1000);
+    expect(await trusted("writer", "COLLABORATOR")).toBe(true);
+    setSystemTime(start + PERMISSION_TTL_MS);
+    expect(await trusted("writer", "COLLABORATOR")).toBe(false);
+    expect(reader.asked).toHaveLength(2);
+  });
+
+  test("a reused answer keeps the age it was first read at", async () => {
+    let answer = "write";
+    const reader = counted(() => answer);
+    const store = memoryStore();
+    const start = Date.parse("2026-12-08T10:00:00.000Z");
+    setSystemTime(start);
+    await trustWith(reader, store)("writer", "COLLABORATOR");
+    answer = "read";
+    const later = trustWith(reader, store);
+    setSystemTime(start + PERMISSION_TTL_MS - 1000);
+    expect(await later("writer", "COLLABORATOR")).toBe(true);
+    setSystemTime(start + PERMISSION_TTL_MS);
+    expect(await later("writer", "COLLABORATOR")).toBe(false);
+    expect(reader.asked).toHaveLength(2);
+  });
+
   test("an unreadable permission is never kept, nor trusted", async () => {
     let answer: string | null = null;
     const reader = counted(() => answer);

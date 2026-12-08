@@ -72,10 +72,16 @@ export function diskPermissionStore(
   };
 }
 
+/** A kept permission and the moment it stops being reused. */
+export interface KeptPermission {
+  permission: string;
+  expiresAt: number;
+}
+
 /** What a read of `repo`'s permissions reuses and keeps, under the credential `env` names. */
 export interface PermissionReuse {
   /** The fresh permission kept for `login`; `undefined` when none is. */
-  kept(login: string): string | undefined;
+  kept(login: string): KeptPermission | undefined;
   /** Keep a permission GitHub answered for `login`. */
   keep(login: string, permission: string): void;
 }
@@ -112,17 +118,17 @@ export function permissionReuse(
 function keptPermission(
   store: PermissionStore,
   key: string,
-): string | undefined {
+): KeptPermission | undefined {
   const entry = store.get(key);
   if (!isRecord(entry) || entry.v !== ENTRY_VERSION || entry.key !== key)
     return undefined;
   const { permission, at } = entry;
   if (typeof permission !== "string" || !fresh(at)) return undefined;
-  return permission;
+  return { permission, expiresAt: at + PERMISSION_TTL_MS };
 }
 
 /** Whether a kept answer written at `at` is younger than its bound. */
-function fresh(at: unknown): boolean {
+function fresh(at: unknown): at is number {
   if (typeof at !== "number") return false;
   const age = currentMs() - at;
   return age >= 0 && age < PERMISSION_TTL_MS;

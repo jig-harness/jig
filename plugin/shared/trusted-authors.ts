@@ -7,10 +7,12 @@ import { swallow } from "./errors.ts";
 import { ghRunFailure } from "./outbound/github.ts";
 import {
   diskPermissionStore,
+  PERMISSION_TTL_MS,
   permissionReuse,
   type PermissionStore,
 } from "./permission-cache.ts";
 import { ghCall } from "./proc.ts";
+import { currentMs } from "./time.ts";
 
 /** Whether a non-GitHub issue tracker's association is its membership signal. */
 export function isTrustedTrackerAssociation(association: string): boolean {
@@ -50,7 +52,9 @@ interface TrustOptions extends PermissionRead {
   ) => Promise<string | null>;
   /**
    * Where permissions are kept between reads (`permission-cache.ts`); the
-   * forge cache directory by default, `null` to keep none.
+   * forge cache directory by default, `null` to keep none. Answers are kept
+   * under the host and credential `env` names, so a `readPermission` that
+   * sends anywhere else passes `null`.
    */
   permissionStore?: PermissionStore | null;
 }
@@ -140,6 +144,12 @@ export async function readGitHubRepositoryLogin(
 
 const WRITE_PERMISSIONS = new Set(["write", "maintain", "admin"]);
 
+/** One login's answer within a read; pending and unreadable answers do not expire. */
+interface Held {
+  writer: Promise<boolean | null>;
+  expiresAt: number;
+}
+
 export type RepositoryAuthorTrust = (
   login: string,
   association: string,
@@ -148,7 +158,9 @@ export type RepositoryAuthorTrust = (
 
 /**
  * Resolve comment author permissions for one read. Share pending and finished
- * answers per login, including unreadable answers. A permission kept from an
+ * answers per login, including unreadable answers; an answered permission is
+ * held no longer than `PERMISSION_TTL_MS` from when it was read, however long
+ * the read lasts. A permission kept from an
  * earlier read of the repository with the same credential is reused while it
  * is fresh (`permission-cache.ts`); an app's bot is no writer without asking.
  * Each other lookup reads a single permission through the governed forge
@@ -170,12 +182,12 @@ export function repositoryAuthorTrust(
     () => permissionEnv(repo, credential.env) ?? process.env,
   );
   const budgetSec = Number.isFinite(timeoutSec) ? Math.min(timeoutSec, 20) : 20;
-  const writerByLogin = new Map<string, Promise<boolean | null>>();
+  const writerByLogin = new Map<string, Held>();
   // Every lookup receives its own bounded deadline. A tick can encounter a
   // new author long after it started, so a shared deadline would silently
   // turn that author's permission into a negative answer.
   const inSlot = lookupSlots(4);
-  async function check(login: string): Promise<boolean | null> {
+  async function check(login: string, held: Held): Promise<boolean | null> {
     if (credential.signal?.aborted === true) return null;
     try {
       const permission = await readPermission(repo, login, {
@@ -184,25 +196,37 @@ export function repositoryAuthorTrust(
       });
       if (permission === null) return null;
       reuse.keep(login, permission);
+      held.expiresAt = currentMs() + PERMISSION_TTL_MS;
       return WRITE_PERMISSIONS.has(permission);
     } catch (error) {
       swallow(error, "GitHub repository permission could not be read");
       return null;
     }
   }
-  function lookup(login: string): Promise<boolean | null> | null {
-    const permission = reuse.kept(login);
-    if (permission !== undefined)
-      return Promise.resolve(WRITE_PERMISSIONS.has(permission));
-    return budgetSec <= 0 ? null : inSlot(() => check(login));
+  function lookup(login: string): Held | null {
+    const kept = reuse.kept(login);
+    if (kept !== undefined)
+      return {
+        writer: Promise.resolve(WRITE_PERMISSIONS.has(kept.permission)),
+        expiresAt: kept.expiresAt,
+      };
+    if (budgetSec <= 0) return null;
+    const held: Held = { writer: Promise.resolve(null), expiresAt: Infinity };
+    held.writer = inSlot(() => check(login, held));
+    return held;
   }
   return async (login, association, self = null) => {
     if (isTrustedAuthor(login, association, self)) return true;
     if (login === "" || isAppBotLogin(login)) return false;
     const normalized = login.toLowerCase();
-    const writer = writerByLogin.get(normalized) ?? lookup(login);
-    if (writer !== null) writerByLogin.set(normalized, writer);
-    return writer;
+    const known = writerByLogin.get(normalized);
+    const held =
+      known !== undefined && currentMs() < known.expiresAt
+        ? known
+        : lookup(login);
+    if (held === null) return null;
+    writerByLogin.set(normalized, held);
+    return held.writer;
   };
 }
 
