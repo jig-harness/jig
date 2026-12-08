@@ -23,12 +23,17 @@ export async function branchTargets(
     )
       continue;
     if (merged !== undefined) {
-      if (path === "" || !isCommitOid(merged.headOid)) continue;
+      const commit =
+        branch === followupBranch(number)
+          ? (merged.mergeOid ?? merged.headOid)
+          : merged.headOid;
+      if (path === "" || !isCommitOid(commit)) continue;
       const ancestry = await run(
-        ["git", "merge-base", "--is-ancestor", merged.headOid, "HEAD"],
+        ["git", "merge-base", "--is-ancestor", commit, "HEAD"],
         {
           cwd: path,
           timeoutSec: 2,
+          env: { ...process.env, GIT_NO_LAZY_FETCH: "1" },
           ...(signal === undefined ? {} : { signal }),
         },
       );

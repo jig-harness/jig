@@ -214,21 +214,13 @@ async function open(
       return { ok: false, detail: resolved.failure.reason };
     const opened = openBranch(portOn(ctx, holders), {
       repo,
-      branch: options.branch,
+      ...options,
       name: options.dispatched.name,
       comment: options.dispatched.mark,
-      createFlags: options.createFlags,
       onDetached: (holder) => {
         left = holder;
       },
-      ...(options.base === undefined ? {} : { base: options.base }),
-      ...(options.expectedHead === undefined
-        ? {}
-        : { expectedHead: options.expectedHead }),
       ...(resolved?.ok ? { expectedHead: resolved.value } : {}),
-      ...(options.createHook === undefined
-        ? {}
-        : { createHook: options.createHook }),
     });
     return {
       ok: true,

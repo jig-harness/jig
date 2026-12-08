@@ -70,7 +70,7 @@ export interface JoinTargets {
   pullRequests: ReadonlyArray<{
     number: number;
     head: string;
-    merged?: { headOid?: string };
+    merged?: { headOid?: string; mergeOid?: string };
   }>;
 }
 
@@ -207,6 +207,8 @@ export interface PullRequestTarget {
   purpose?: "followup";
   /** The immutable head of the merged pull request. */
   headOid?: string;
+  /** The result of merging, when the forge read provides it. */
+  mergeOid?: string;
   dispatched: Dispatched;
 }
 

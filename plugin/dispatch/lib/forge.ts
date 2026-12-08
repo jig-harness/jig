@@ -308,6 +308,7 @@ export interface ListedPr {
   isCrossRepository?: boolean;
   createdAt?: string;
   mergedAt?: string;
+  mergeOid?: string;
   /** An open pull request's head commit, as the forge reports it. */
   headRefOid?: string;
   /** An open pull request's base branch. */
@@ -440,6 +441,9 @@ function listedPr(
       : {}),
     ...text("createdAt"),
     ...text("mergedAt"),
+    ...(isRecord(p.mergeCommit) && typeof p.mergeCommit.oid === "string"
+      ? { mergeOid: p.mergeCommit.oid }
+      : {}),
     ...text("headRefOid"),
     ...text("baseRefName"),
     ...text("baseRefOid"),
@@ -469,7 +473,7 @@ async function listPrs(
 ): Promise<Outcome<ListedPr[], "unreadable">> {
   const fields = [...LISTED];
   if (extra.includes("merged"))
-    fields.push("mergedAt", "updatedAt", "headRefOid");
+    fields.push("mergedAt", "updatedAt", "headRefOid", "mergeCommit");
   if (extra.includes("open")) fields.push(...OPEN_FIELDS);
   if (read.headRepository === true) fields.push("isCrossRepository");
   if (read.labels) fields.push("labels", "body");
@@ -674,6 +678,7 @@ export async function mergedSince(
       title: p.title,
       head: p.headRefName,
       ...(p.headRefOid === undefined ? {} : { headOid: p.headRefOid }),
+      ...(p.mergeOid === undefined ? {} : { mergeOid: p.mergeOid }),
       mergedAt: p.mergedAt as string,
       ...(p.createdAt === undefined ? {} : { createdAt: p.createdAt }),
       ...(p.updatedAt === undefined ? {} : { updatedAt: p.updatedAt }),

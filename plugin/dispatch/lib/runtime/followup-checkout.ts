@@ -1,4 +1,4 @@
-/** A fresh follow-up uses a branch of its own, pinned to the merged request's head. */
+/** A fresh follow-up uses a branch of its own, pinned to the merge result when available. */
 import { failed, ok } from "../../../shared/outcome.ts";
 import { run } from "../../../shared/proc.ts";
 import type { PullRequestTarget } from "./port.ts";
@@ -13,16 +13,17 @@ export function isCommitOid(oid: string | undefined): oid is string {
 
 export async function followupCheckout(
   path: string,
-  { pr, headOid }: PullRequestTarget,
+  { pr, headOid, mergeOid }: PullRequestTarget,
   timeoutMs: number,
 ) {
   const refuse = (why: string) =>
     failed("followup-head-unverified", `PR #${pr}: ${why}`);
-  if (!isCommitOid(headOid))
-    return refuse("the merged head commit did not read");
+  const commit = mergeOid ?? headOid;
+  if (!isCommitOid(commit))
+    return refuse("the merge and head commits did not read");
   const timeoutSec = Math.max(1, Math.ceil(timeoutMs / 1000));
   const present = () =>
-    run(["git", "cat-file", "-e", `${headOid}^{commit}`], {
+    run(["git", "cat-file", "-e", `${commit}^{commit}`], {
       cwd: path,
       timeoutSec,
     });
@@ -34,18 +35,16 @@ export async function followupCheckout(
         "--no-tags",
         "--no-write-fetch-head",
         "origin",
-        `refs/pull/${pr}/head`,
+        mergeOid ?? `refs/pull/${pr}/head`,
       ],
       { cwd: path, timeoutSec },
     );
     if (fetched.code !== 0 || (await present()).code !== 0)
-      return refuse(
-        `could not read merged head ${headOid} from the clone or its pull request ref`,
-      );
+      return refuse(`could not read commit ${commit} from the clone or origin`);
   }
   return ok({
     branch: followupBranch(pr),
-    base: headOid,
-    expectedHead: headOid,
+    base: commit,
+    expectedHead: commit,
   });
 }

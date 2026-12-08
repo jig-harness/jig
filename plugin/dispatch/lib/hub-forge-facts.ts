@@ -393,7 +393,7 @@ export function heldMerge(held: HubHeld, withLabels: boolean): Held<MergedPr> {
     url: t.url,
     title: t.title,
     head: t.headRef,
-    ...mergeHead(held),
+    ...mergeCommits(held),
     mergedAt: t.mergedAt,
     createdAt: t.created,
     ...(labelled.value === null
@@ -402,9 +402,13 @@ export function heldMerge(held: HubHeld, withLabels: boolean): Held<MergedPr> {
   });
 }
 
-function mergeHead(held: HubHeld): { headOid?: string } {
+function mergeCommits(held: HubHeld): { headOid?: string; mergeOid?: string } {
   const headOid = text(fact(held, "head"));
-  return headOid === null ? {} : { headOid };
+  const mergeOid = text(fact(held, "mergeCommit"));
+  return {
+    ...(headOid === null ? {} : { headOid }),
+    ...(mergeOid === null ? {} : { mergeOid }),
+  };
 }
 
 /** The texts a merged listing gives of PR `number`, from the copy; not held when one is missing. */

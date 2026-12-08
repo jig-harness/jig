@@ -307,7 +307,7 @@ if (args[0] === "worktree" && args[1] === "create") {
   // Listed by worktree ps from then on, on the branch git says it holds.
   const ps = JSON.parse(fs.readFileSync(F + "/orca-ps.json", "utf8"));
   const comment = args.includes("--comment") ? args[args.indexOf("--comment") + 1] : "";
-  ps.worktrees.push({ worktreeId: "repo-1::" + path, repoId: "repo-1", path, branch: "", gitBranch: true, isArchived: false, displayName: name, linkedPR: null, linkedIssue: null, linkedLinearIssue: null, linkedItems: [], comment, unread: false, unverifiableTerminalCount: 0, agents: [] });
+  ps.worktrees.push({ worktreeId: "repo-1::" + path, repoId: "repo-1", path, branch: "", gitBranch: true, isArchived: false, displayName: name, linkedPR: args.includes("--pr") ? { number: Number(args[args.indexOf("--pr") + 1]) } : null, linkedIssue: null, linkedLinearIssue: null, linkedItems: [], comment, unread: false, unverifiableTerminalCount: 0, agents: [] });
   ps.totalCount = ps.worktrees.length;
   fs.writeFileSync(F + "/orca-ps.json", JSON.stringify(ps));
   answer({ worktree: { id: "repo-1::" + path, path, branch: "refs/heads/orca/" + folder } });

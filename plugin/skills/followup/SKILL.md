@@ -378,7 +378,12 @@ settles like a core arm: one verdict with its evidence, and `settle` refuses
 to end while it has none. What it runs takes one of these forms:
 
 If an arm reports a missing file in the checkout, fetch the integration
-branch and check that exact path with `git cat-file -e "origin/<base>:<path>"`.
+branch and check that exact path:
+
+```bash
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git cat-file -e "origin/<base>:<path>"
+```
+
 Substitute the repository's base branch and the missing repository-relative
 path. If the file exists there, report that the checkout is stale and the arm
 needs to run in a current checkout. Reserve a diagnosis of broken arm tooling
