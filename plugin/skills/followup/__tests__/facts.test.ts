@@ -90,6 +90,33 @@ describe("the items a merge closes", () => {
     }
   });
 
+  test("reads only visible issue cells from a work-batch inventory", () => {
+    const body = [
+      "```markdown",
+      "| Issue | Commits | What changed |",
+      "| --- | --- | --- |",
+      "| Refs ENG-99 | `abc1234` | An example |",
+      "```",
+      "<!--",
+      "| Issue | Commits | What changed |",
+      "| --- | --- | --- |",
+      "| Refs ENG-98 | `abc1234` | Another example |",
+      "-->",
+      "| Issue | Commits | What changed |",
+      "| --- | --- | --- |",
+      "| Refs ENG-12 | `abc1234` | Refs ENG-97 for context |",
+    ].join("\n");
+    const read = itemOf(
+      {
+        issue_tracker: { adapter: "linear", team: "ENG" },
+        pull_requests: { issue_link: "closes" },
+      },
+      body,
+      "eng-12-batch",
+    );
+    expect(read.items.map((item) => item.key)).toEqual(["ENG-12"]);
+  });
+
   test("a refs-policy batch reads qualified GitHub issue-link lines", () => {
     const read = itemOf(
       {

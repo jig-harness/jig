@@ -34,6 +34,7 @@ import {
   qualifiedClosingKeys,
   referencedKeys,
 } from "../../../../dispatch/lib/work-links.ts";
+import { markdownVisibleTextLines } from "../../../../dispatch/lib/owed-steps.ts";
 import { trackerConfigFrom } from "../../../do-item/scripts/lib/tracker/config.ts";
 import {
   type IssueKeys,
@@ -337,6 +338,31 @@ function repositoryFromPullRequestUrl(url: string): string | undefined {
   return match?.[1];
 }
 
+const BATCH_INVENTORY_HEADER =
+  /^\s*\|\s*issue\s*\|\s*commits\s*\|\s*what changed\s*\|\s*$/i;
+const BATCH_INVENTORY_SEPARATOR = /^\s*\|[\s:|-]+\|\s*$/;
+
+/** The Issue cells in the consecutive table rows after an inventory header. */
+function inventoryIssueCellsAfter(lines: readonly string[]): string[] {
+  const issueCells: string[] = [];
+  for (const line of lines) {
+    if (!/^\s*\|/.test(line)) return issueCells;
+    const issue = /^\s*\|\s*([^|]*)\|/.exec(line)?.[1];
+    if (issue !== undefined) issueCells.push(issue);
+  }
+  return issueCells;
+}
+
+/** The visible Issue cells from each work-batch inventory table. */
+function batchInventoryIssueCells(lines: readonly string[]): string[] {
+  return lines.flatMap((line, index) =>
+    BATCH_INVENTORY_HEADER.test(line) &&
+    BATCH_INVENTORY_SEPARATOR.test(lines[index + 1] ?? "")
+      ? inventoryIssueCellsAfter(lines.slice(index + 2))
+      : [],
+  );
+}
+
 /** The item the merge closes and the epics it is part of. */
 function batchInventoryReferenceKeys(
   body: string,
@@ -344,21 +370,8 @@ function batchInventoryReferenceKeys(
   qualifiedRepository: string | undefined,
   includeBare: boolean,
 ): string[] {
-  const lines = body.split(/\r?\n/);
-  const header = /^\s*\|\s*issue\s*\|\s*commits\s*\|\s*what changed\s*\|\s*$/i;
-  const separator = /^\s*\|[\s:|-]+\|\s*$/;
-  const rows: string[] = [];
-  for (let index = 0; index < lines.length; index += 1) {
-    if (!header.test(lines[index] ?? "")) continue;
-    if (!separator.test(lines[index + 1] ?? "")) continue;
-    for (let row = index + 2; row < lines.length; row += 1) {
-      const line = lines[row] ?? "";
-      if (!/^\s*\|/.test(line)) break;
-      rows.push(line);
-    }
-  }
   return referencedKeys(
-    rows.join("\n"),
+    batchInventoryIssueCells(markdownVisibleTextLines(body)).join("\n"),
     keys,
     qualifiedRepository,
     includeBare,
