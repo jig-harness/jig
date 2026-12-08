@@ -47,7 +47,7 @@ import {
   type MachineConfigCode,
   readMachineConfig,
 } from "./machine-config.ts";
-import { providerHold } from "./provider-account.ts";
+import { providerAllowedHosts, providerHold } from "./provider-account.ts";
 import {
   type HeldFailure,
   heldRefusal,
@@ -88,18 +88,17 @@ function providerRecordOf(
   account: Pick<MachineAccount, "identity" | "provider">,
 ): LaunchRecord["provider"] {
   const provider = account.provider;
-  return provider === undefined
-    ? undefined
-    : {
-        provider: provider.provider,
-        harness: provider.harness,
-        ...(provider.protocol === undefined
-          ? {}
-          : { protocol: provider.protocol }),
-        baseUrl: provider.baseUrl,
-        identity: account.identity,
-        ...(provider.model === undefined ? {} : { model: provider.model }),
-      };
+  if (provider === undefined) return undefined;
+  const allowedHosts = providerAllowedHosts(provider);
+  return {
+    provider: provider.provider,
+    harness: provider.harness,
+    ...(provider.protocol === undefined ? {} : { protocol: provider.protocol }),
+    baseUrl: provider.baseUrl,
+    ...(allowedHosts.length === 0 ? {} : { allowedHosts }),
+    identity: account.identity,
+    ...(provider.model === undefined ? {} : { model: provider.model }),
+  };
 }
 
 /** Stamp `record` with its account's provider launch, or leave it a subscription account's. */
@@ -133,6 +132,35 @@ function hasVerifiedRoute(account: MachineAccount | undefined): boolean {
   return account?.provider !== undefined && providerHold(account) === null;
 }
 
+function sameHostList(
+  actual: readonly string[],
+  admitted: readonly string[] | undefined,
+  required: boolean,
+): boolean {
+  if (admitted === undefined) return !required;
+  return (
+    actual.length === admitted.length &&
+    actual.every((host, i) => admitted[i] === host)
+  );
+}
+
+function sameProviderRoute(
+  provider: NonNullable<MachineAccount["provider"]>,
+  admitted: ProviderLaunchRecord["provider"],
+): boolean {
+  return (
+    provider.harness === admitted.harness &&
+    provider.protocol === admitted.protocol &&
+    provider.baseUrl === admitted.baseUrl &&
+    provider.provider === admitted.provider &&
+    sameHostList(
+      providerAllowedHosts(provider),
+      admitted.allowedHosts,
+      provider.protocol !== undefined,
+    )
+  );
+}
+
 /** The machine file's account `record` was admitted on, as its canonical launch fields still describe it; `undefined` when it is no longer that account. */
 function admittedAccount(
   record: ProviderLaunchRecord,
@@ -143,12 +171,7 @@ function admittedAccount(
   // The canonical launch fields: what the stage's environment is built from.
   if (provider === undefined || !hasVerifiedRoute(account)) return undefined;
   const admitted = record.provider;
-  const sameRoute =
-    provider.harness === admitted.harness &&
-    provider.protocol === admitted.protocol &&
-    provider.baseUrl === admitted.baseUrl &&
-    provider.provider === admitted.provider;
-  return sameRoute &&
+  return sameProviderRoute(provider, admitted) &&
     account?.identity === admitted.identity &&
     provider.model === admitted.model &&
     account?.configDir === record.configDir
@@ -440,6 +463,7 @@ export function endLaunch(): void {
 export function stageEnvironment(
   base: Record<string, string | undefined>,
   record: LaunchRecord,
+  endpointOverride?: string,
 ): Record<string, string> {
   const withheld = withheldOf(record);
   if (record.provider === undefined)
@@ -456,6 +480,7 @@ export function stageEnvironment(
     held,
     withheld,
     !isDrive(record) && !isInteractive(record),
+    endpointOverride,
   );
 }
 
@@ -466,9 +491,13 @@ export function stageSecrets(record: { id: string }): string[] {
 }
 
 /** `ran` with the launch's credential and every exact secret this process holds replaced in the text it keeps. */
-export function redactedRan(ran: Ran, record: { id: string }): Ran {
+export function redactedRan(
+  ran: Ran,
+  record: { id: string },
+  extraSecrets: readonly string[] = [],
+): Ran {
   const mark = "<redacted>";
-  const secrets = stageSecrets(record);
+  const secrets = [...stageSecrets(record), ...extraSecrets];
   const out: Ran = { ...ran };
   for (const key of [
     "output",

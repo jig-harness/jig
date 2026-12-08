@@ -88,7 +88,10 @@ import {
   isPassVendor,
   onlyDeadlineBounds,
 } from "../../skills/drive-pr/scripts/lib/pass-command.ts";
-import { codexPassArgsProblem } from "../../skills/drive-pr/scripts/lib/codex-pass-args.ts";
+import {
+  codexPassArgsProblem,
+  codexProfileRoutingArgProblem,
+} from "../../skills/drive-pr/scripts/lib/codex-pass-args.ts";
 import {
   holds,
   type LaunchRecord,
@@ -115,6 +118,7 @@ import { outsideQuotaWall } from "./outside-quota.ts";
 import { accountWall, latestOf, type Wall } from "./walls.ts";
 import {
   interactiveProviderRefusal,
+  providerAllowedHosts,
   providerHold,
 } from "./provider-account.ts";
 import { isInteractive } from "./launch-kind.ts";
@@ -201,12 +205,14 @@ export function providerPassEnvironment(
   credential: string | null,
   withheld: readonly string[],
   headless = true,
+  endpointOverride?: string,
 ): Record<string, string> {
   return withProviderVariables(
     passEnvironment(base, account, withheld),
     launch,
     credential,
     headless,
+    endpointOverride,
   );
 }
 
@@ -214,17 +220,18 @@ export function providerPassEnvironment(
 export function providerLaunchOf(
   account: Pick<MachineAccount, "identity" | "provider">,
 ): ProviderLaunch | undefined {
-  return account.provider === undefined
-    ? undefined
-    : {
-        harness: account.provider.harness,
-        ...(account.provider.protocol === undefined
-          ? {}
-          : { protocol: account.provider.protocol }),
-        provider: account.provider.provider,
-        baseUrl: account.provider.baseUrl,
-        identity: account.identity,
-      };
+  if (account.provider === undefined) return undefined;
+  const allowedHosts = providerAllowedHosts(account.provider);
+  return {
+    harness: account.provider.harness,
+    ...(account.provider.protocol === undefined
+      ? {}
+      : { protocol: account.provider.protocol }),
+    provider: account.provider.provider,
+    baseUrl: account.provider.baseUrl,
+    ...(allowedHosts.length === 0 ? {} : { allowedHosts }),
+    identity: account.identity,
+  };
 }
 
 /** Whether this host opted in to Codex's bypass, with the extra words a Codex pass gets, and why not when it did not. */
@@ -324,6 +331,23 @@ function vendorRefusal(vendor: string, launch: LaunchKind): string | null {
   return null;
 }
 
+/** Why the host's Codex pass args cannot run on a redirect-guarded Codex compatible profile; `null` when compatible. */
+function codexProfileArgsRefusal(
+  account: Pick<MachineAccount, "provider">,
+  codex: CodexOptIn,
+): string | null {
+  if (
+    account.provider?.protocol !== "openai-responses" ||
+    !codex.on ||
+    codex.passArgs === undefined
+  )
+    return null;
+  const problem = codexProfileRoutingArgProblem(codex.passArgs);
+  return problem === undefined
+    ? null
+    : `configured, not admitted: drive.codex_pass_args ${problem}`;
+}
+
 /**
  * Why `account` is never admitted for `launch`, whatever its slots: the
  * provider accounts' hold, its vendor, or the repository's allow list;
@@ -335,6 +359,7 @@ function accountRefusal(
 ): string | null {
   return (
     providerHold(account) ??
+    codexProfileArgsRefusal(account, launch.codex) ??
     interactiveProviderRefusal(account, launch.interactive === true) ??
     vendorRefusal(account.vendor, launch) ??
     (launch.allowed === undefined
@@ -626,6 +651,7 @@ export function replaySlotBlock(
     return `${slots.account.name} no longer has the vendor and directory the launch was recorded with`;
   const refused =
     providerHold(slots.account) ??
+    codexProfileArgsRefusal(slots.account, codex) ??
     interactiveProviderRefusal(
       slots.account,
       record.action !== undefined &&

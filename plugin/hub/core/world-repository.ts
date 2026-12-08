@@ -35,6 +35,7 @@ import {
 import {
   githubIssueTarget,
   type FactWrite,
+  type HeldFact,
   type TargetWrite,
 } from "./world-operations.ts";
 
@@ -314,12 +315,58 @@ function heldListing(listing: Listing, fact: string, version: number): Listing {
   });
 }
 
+/** Whether two merge time records name the same merges at the same times. */
+function sameTimes(
+  held: unknown,
+  times: Readonly<Record<string, number>>,
+): boolean {
+  const was = record(held);
+  const names = Object.keys(times);
+  return (
+    was !== null &&
+    Object.keys(was).length === names.length &&
+    names.every((name) => was[name] === times[name])
+  );
+}
+
+/**
+ * The earliest merge time a merge listing from the retention's start
+ * (`since`) covers. It reaches back to the start the copy holds (`held`)
+ * when the read that confirmed it came at or after `since` and listed the
+ * same merges at the same times: a merge between the two starts would have
+ * happened before that read, which listed it, so this listing would name it
+ * too. An unchanged repository then keeps an unchanged start while the
+ * clock moves the retention's; one merge more or one aged out moves it.
+ */
+function coveredSince(
+  since: number,
+  numbers: unknown,
+  times: Readonly<Record<string, number>>,
+  held: Readonly<Record<string, HeldFact>> | undefined,
+): number {
+  const start = held?.mergesSince;
+  const merges = held?.recentMerges;
+  const at = held?.recentMergeTimes;
+  const confirmed = start?.confirmedAt;
+  const kept =
+    typeof start?.value === "number" &&
+    start.value <= since &&
+    typeof confirmed === "number" &&
+    confirmed >= since &&
+    merges?.confirmedAt === confirmed &&
+    at?.confirmedAt === confirmed &&
+    JSON.stringify(merges.value) === JSON.stringify(numbers) &&
+    sameTimes(at.value, times);
+  return kept ? start.value : since;
+}
+
 /** What a repository read adds beside its open pull requests: the repository's facts and the writes of its issues and merges. */
 export async function repositoryExtras(
   reads: RepositoryReads,
   context: UnitContext,
   repository: string,
   version: number,
+  held?: Readonly<Record<string, HeldFact>>,
 ): Promise<
   OutboundOutcome<{
     facts: FactWrite[];
@@ -347,12 +394,19 @@ export async function repositoryExtras(
   // starts later skips the merges before it, which the trimming job may
   // already have removed.
   const listed = merges.value.fact.value !== null;
+  const since = version - RETENTION.closedWorkFacts;
+  const from = merges.value.capped
+    ? (merges.value.from ?? since)
+    : coveredSince(
+        since,
+        merges.value.fact.value,
+        merges.value.times ?? {},
+        held,
+      );
   const covered: FactWrite[] = [
     {
       fact: "mergesSince",
-      value: listed
-        ? (merges.value.from ?? version - RETENTION.closedWorkFacts)
-        : null,
+      value: listed ? from : null,
       version,
     },
     {

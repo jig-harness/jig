@@ -58,7 +58,7 @@ describe("compatible provider profiles", () => {
     ["messages", "claude-code", "anthropic", "ANTHROPIC_AUTH_TOKEN"],
     ["responses", "codex", "v1", "OPENAI_API_KEY"],
   ] as const) {
-    it(`loads, holds and isolates a compatible ${harness} account`, () => {
+    it(`loads, admits and isolates a compatible ${harness} account`, () => {
       const config_dir = mkdtempSync(join(tmpdir(), "compatible-provider-"));
       try {
         const url = `https://api.openscale.so/${path}`;
@@ -71,7 +71,7 @@ describe("compatible provider profiles", () => {
         const [account] = parsed.value.accounts;
         expect(account).toBeDefined();
         if (account === undefined) return;
-        expect(providerHold(account)).toContain("cross-host redirects");
+        expect(providerHold(account)).toBeNull();
         const launch = providerLaunchOf(account);
         expect(launch).toBeDefined();
         if (launch === undefined) return;

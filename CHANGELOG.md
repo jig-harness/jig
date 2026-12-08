@@ -404,6 +404,36 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.391.0] - 2026-12-08
+
+### Added
+
+- Admit `anthropic-messages` (Claude Code) and `openai-responses` (Codex)
+  compatible provider profiles in `jig dispatch`, routing guarded launches
+  through an ephemeral per-launch loopback forwarder that enforces each
+  account's allowed hosts across redirects (`plugin/dispatch/lib/provider-forwarder.ts`).
+  The forwarder answers HTTP 504 when a provider sends no response headers
+  within 10 minutes.
+  Profiles whose harness lacks a redirect-guarded request path remain held
+  with the reason reported. **Consumer action:** none.
+
+### Security
+
+- Refuse HTTP provider redirects (`301`, `302`, `303`, `307`, `308`, and
+  unexpected `3xx` `Location` responses) to hosts outside the account's
+  allowed hosts, to different ports, carrying URL credentials, or
+  downgrading HTTPS to HTTP on guarded provider launches (`claude-code`,
+  `opencode`, and Codex `openai-responses` profiles), so neither the request
+  body nor the credential reaches an unapproved redirect target. Hold Claude
+  Code compatible profiles whose `settings.json` sets `env.ANTHROPIC_BASE_URL`
+  so account settings cannot bypass the forwarder. **Consumer action:** none.
+
+## [0.390.2] - 2026-12-08
+
+### Fixed
+
+- The hub's hourly sweep no longer reports unchanged work as changed on an active repository, so its `sweep-drift` health stops reading red there. A pull request's thread inventory now leaves out what GitHub embeds of its repositories (`pushed_at`, `open_issues_count`, `size`), so a push or an issue elsewhere in the repository no longer re-reads its review threads through GraphQL (a pull request nobody is driving still has them read again once they are 6 hours old, which repairs a thread resolved or an issue linked whose webhook was lost); and a repository whose merges did not change keeps its `mergesSince` instead of moving it with the clock, still covering every merge since that start. **Consumer action:** none.
+
 ## [0.390.1] - 2026-12-08
 
 ### Fixed
@@ -13993,7 +14023,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.390.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.391.0...HEAD
+[0.391.0]: https://github.com/jig-harness/jig/compare/v0.390.2...v0.391.0
+[0.390.2]: https://github.com/jig-harness/jig/compare/v0.390.1...v0.390.2
 [0.390.1]: https://github.com/jig-harness/jig/compare/v0.390.0...v0.390.1
 [0.390.0]: https://github.com/jig-harness/jig/compare/v0.389.2...v0.390.0
 [0.389.2]: https://github.com/jig-harness/jig/compare/v0.389.1...v0.389.2
