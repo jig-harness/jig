@@ -4542,6 +4542,9 @@ different points, which is the distinction worth stating precisely rather than
 naming one of them "the" mechanically enforced directive:
 
 **`hold-push` gates the push itself, from inside a pass — at two points.**
+The driver starts the pass with a command guard. When it refuses a direct
+push, complete the round through the guarded push. A refusal of a
+pull-request merge command leaves the merge to the authorized actor.
 `guarded-push.ts` checks it at the same last-possible-moment point as its
 session-lease fences, immediately before the actual `git push`: a live
 `hold-push` directive refuses the push (exit `17`, recoverable, not one of the
