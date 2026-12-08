@@ -2755,17 +2755,17 @@ restarted has died and frees its slot.
 
 Keep defaults in `$JIG_HOME/dispatch.yaml` and put live settings in
 `$JIG_HOME/dispatch.local.yaml` (`~/.jig/dispatch.local.yaml` by default).
-The dispatcher reads the local file on every tick. When the file is absent
-or empty, it uses the defaults from the machine file. Keep the local file
-outside version control. The same ownership and permissions checks apply
-as for the [individual priorities file](#the-individual-priorities-file).
-A present local file requires POSIX ownership and permission checks, so
-Windows refuses it.
+Jig reads the local file whenever it reads the machine file. When the local
+file is absent or empty, it uses the machine file's values. Keep the local
+file outside version control. The same ownership and permissions checks
+apply as for the [individual priorities file](#the-individual-priorities-file).
+A present local file requires POSIX ownership and permission checks.
 
 ```yaml
 accounts:
   account-a:
     max_per_account: 0
+wall_backoff: 1h
 priorities:
   enforce: true
 load:
@@ -2773,13 +2773,53 @@ load:
   load_per_core: 0.8
 ```
 
-These are the only settings the local file accepts. Account names must
-already exist in the machine file. A cap of `0` in either file prevents
-new launches on that account. The same defaults and validation rules
-apply to the effective settings. An invalid local file, an unknown key
-or account, or a file tracked by Git fails the tick and `jig doctor`.
-`jig doctor` and `jig dispatch line` name the local file as the source for
-each value it supplies.
+The local file accepts these settings:
+
+- `accounts.<name>.max_per_account`, `accounts.<name>.stages` and
+  `accounts.<name>.model`. Each account must exist in the machine file.
+  A slot cap of `0` prevents new launches on the account. Stage names and
+  a provider account's model choices follow the machine file's rules,
+  including the provider prefix for OpenCode and the account's `models` list
+  where present.
+- The host-wide `wall_backoff` and `priorities.enforce`.
+- `load.enforce`, `load.load_per_core`, `load.memory_free`, `load.lock_waiters`,
+  `load.validation` and `load.disk_free_gb`, with the same validation rules
+  as in the machine file.
+
+Every other key is refused by name. Keep account identity, connection and
+billing settings in the machine file. These include `vendor`, `kind`,
+`harness`, `config_dir`, `identity`, `provider`, `base_url`, `credential`,
+`billing`, `models` and all of `spend_cap`. Keep `credential_command`,
+`credential_timeout`, `credential_env`, `provider_hosts`, `runtime`,
+`process`, `serve` and `repositories` there as well.
+
+If the local file is invalid, dispatch continues with the last valid
+local settings that still validate against the current machine file.
+It uses the machine file's values if it has never saved any settings.
+
+Each read that finds a valid local file saves it, under a lock, as
+`dispatch.local.yaml.last-valid.json` beside it. Admission closes on every
+account (no new launches) when the dispatcher cannot trust that saved copy:
+
+- The read could not save the settings it validated. It also creates an
+  empty `dispatch.local.yaml.last-valid.json.admission-closed` marker,
+  which keeps admission closed on later reads that fall back. The next
+  read that saves the live settings removes the marker. It leaves anything
+  else at that name, such as a link, a file with content or a file Git
+  tracks, and admission stays closed until you remove it.
+- The saved copy cannot be read or no longer parses.
+
+Keeping admission closed across reads needs the directory to accept one
+write. If neither the saved copy nor the marker can be written, the read
+that validated the settings still closes admission and reports the
+failure. An invalid local file read after that falls back to the last copy
+that was saved.
+
+The dispatcher reports the local file and its validation error as a host
+need, and `jig doctor` fails with the diagnostic. Billing terms come from
+the machine file in all cases. `jig doctor` and `jig dispatch line` show the
+effective override values and their sources, including when the saved
+settings are in use.
 
 ### Provider accounts
 
