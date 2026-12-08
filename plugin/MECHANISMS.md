@@ -373,9 +373,11 @@ development and shipped as a version.
   as a headless pass on `/jig:do-item <key>` (or `work-batch` for a served
   batch), keeping its served-person claim context. It records the exit
   every way, with the last question of a follow-up pass that stopped short
-  of done; on a provider account it first records what the launch cost on
-  the budget record and the cost ledger (`dispatch/lib/provider-pass-end.ts`),
-  and then writes a drive's or a follow-up's end onto the
+  of done; first it records what the pass used, one row per launch, its
+  tokens by kind read through the harness's `usage` operation, on a
+  subscription account with no cost (`dispatch/lib/pass-usage.ts`), and on
+  a provider account also what the launch cost on the budget record and the
+  cost ledger (`dispatch/lib/provider-pass-end.ts`), and then writes a drive's or a follow-up's end onto the
   [shared claim](#shared-records-several-hosts-on-one-repository) the tick
   made for its launch. The claim is the wrapper's
   [process identity](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
@@ -1018,8 +1020,8 @@ stops a model. A team that runs passes unattended should know which:
   An option of a decision the dispatcher framed itself is a step the tick
   carries out, with no pass to interpret it.
 
-- **Comments a script trusts by their author.** A ledger and a takeover
-  claim count when the drive's own login or an owner, member or
+- **Comments a script trusts by their author (accepted risk).** A ledger and a
+  takeover claim count when the drive's own login or an owner, member or
   collaborator wrote them; a follow-up marker when the dispatcher's own
   login or one of those wrote it; a merge-ready announcement, an answer to a
   thread or a parked question when an owner, member or collaborator wrote
@@ -1035,8 +1037,12 @@ stops a model. A team that runs passes unattended should know which:
   same login as the person, or holding the person's tracker credential, can
   therefore post a comment those scripts would trust, and one holding the
   dispatcher's own login or tracker credential, shared or dedicated, can write
-  that record; only the instructions say it must not. A pickup's reuse of a
-  Scout Findings comment is the same rule on an issue: `list_comments.ts`
+  that record. Only the instructions prohibit those actions. Delegated-merge
+  admission does not compensate for this risk: it does not authenticate these
+  comments, and the App credential is readable by a pass running as the host
+  user. Revisit this boundary only when a pass has an identity that cannot act
+  as the person, the dispatcher or the merge App. A pickup applies the same author rule when
+  reusing a Scout Findings comment. The `list_comments.ts` script
   reports each comment's author login and the tracker's association for them
   (a workspace member's is `MEMBER` on Linear and Jira), and
   `select_scout_finding.ts` selects a comment only when
@@ -1080,10 +1086,15 @@ stops a model. A team that runs passes unattended should know which:
   ([a host's opt-in](CONFIGURATION.md#a-hosts-opt-in-to-bypass)).
   In Jig, `main`'s ruleset requires the gates and resolved threads but no
   approving review.
-- **A loosened ratchet.** The ratchet accepts a `Ratchet-Loosen` trailer in
-  any commit of the range; that only a person may ask for one is a rule of
-  the repository's instructions
+- **A loosened ratchet (accepted risk).** The ratchet accepts a
+  `Ratchet-Loosen` trailer in any commit of the range. A pass sharing the
+  person's login can commit a trailer that counts. Only the repository's
+  instructions reserve the decision to loosen a check for the person
   (`modules/M1-gates-enforcement-ladder/reference/ratchet/ratchet.ts`).
+  Delegated-merge admission does not compensate for this risk: it neither
+  authenticates the trailer nor prevents the pass from supplying one. Revisit
+  this boundary only when the ratchet verifies a person's authorization from
+  evidence a pass cannot create or alter.
 - **The installed copy.** The launcher refuses a plugin copy that does not
   match a release (`runtime/launcher.ts`, `runtime/released-copy.ts`), which
   holds against an edit to the copy alone. The marketplace clone it checks

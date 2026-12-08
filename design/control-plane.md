@@ -641,9 +641,20 @@ hub's identity key ([Reaching the hub](#reaching-the-hub-only-the-webhook-path-i
   capabilities and the repositories its machine file lists. The hub
   answers with its own capabilities, the repositories it serves for this
   host and, for each, the host that owns it
-  ([Owner duties](#owner-duties)), and, for each budget the host shares
-  with other enrolled hosts (one tracker user's keys, say), how many
-  hosts share it, which sets the host's share while it reads for itself.
+  ([Owner duties](#owner-duties)), and how many enrolled hosts share the
+  budgets it reads (`budget-counts-v1`): for the forge, the hosts
+  approved for a repository; for the tracker, the hosts approved for a
+  repository or a queue, since a repository names its own tracker; and, for
+  each forge owner and tracker queue in the host's approved scope, the
+  hosts approved for it. The hub counts from the approved scopes alone:
+  `hello` carries no login, key, token or hash of one
+  ([ADR-0028](../docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md)),
+  and every host that reads with one key or account must be approved for
+  what it reads, so each count is an upper bound on the hosts sharing any
+  one quota inside it. The service's count sets the host's share while
+  it reads for itself, since one quota can span scopes (a GitHub user's
+  limit covers every owner that user's tokens read, a Linear user's
+  every team).
   A tick calls `hello` first; a failed `hello` sends the whole tick to the
   level below.
 - **`changes(cursor, subscriptions)`**: the [change feed](#the-change-feed),
@@ -866,12 +877,30 @@ hub serves the copies the hosts reported.
 - **Hosts that fall back share what is shared.** When the hub stops, its
   hosts read for themselves, and a budget that belongs to one person or
   one organization (a tracker user's keys) is read by all of them at once.
-  So a host reading for itself spends at most its share of such a budget,
-  the remaining balance divided by the number of hosts `hello` last said
-  share it, and its change probes run again within that share and pause
-  while it is spent; its ticks still read at their interval, from the same
-  share. The App's budget is the hub's alone, so no host
-  falls back onto it.
+  So a host reading for itself spends at most its share of such a budget:
+  the dispatcher's share of each window, and the change probes' share,
+  divided by the count of the service's hosts that `hello` last gave.
+  Its change probes run within that share and pause while it is spent;
+  its ticks still read at their interval, from the same share, and pause
+  the same way. The host keeps the last count beside its retry record and
+  applies it while the hub does not answer; a host that never received a
+  count, or whose hub answered without one, reads with its whole share,
+  and so does a host whose hub answers `hello` but fails its reads. By the
+  count it was given, a host may get a smaller share than it needs, never
+  a larger one: hosts with quotas of their own pause earlier than they
+  must, and hosts on one quota whose answers report the quota's own
+  balance all stop at the divided floor together. The count is as old as
+  the host's last `hello`: a host that enrolled since then is not in it
+  until the next one, so a hub that stops in between leaves the earlier
+  hosts with the larger share. A revoked host is not counted, and
+  revoking it does not stop its dispatcher, so the person who revokes it
+  stops that dispatcher first (`jig uninstall dispatch --machine --yes` on
+  the host). One left running reads for itself with the last count it was
+  given, beside hosts whose count no longer includes it, so together they
+  can spend more than one share. Leaving the hub does not stop it either: a
+  host with no hub reads with its whole share. A host whose credential
+  expired is counted until it is revoked, since it still reads for itself.
+  The App's budget is the hub's alone, so no host falls back onto it.
 
 ### How fresh each fact is
 
@@ -1595,8 +1624,15 @@ external monitor for the stopped-host notice.
    Still its own: the tracker's queues, which the copy does not hold as the
    tracker adapters read them (a GitHub Issues queue's fields, types and
    board status, a Linear queue's relations, parents and labels, any Jira
-   queue); the forge's login; and the fall-back share, since `hello` names
-   no shared budget yet.
+   queue); and the forge's login, which the tick keeps on the host and
+   reuses for up to an hour while it can identify the same credential, so
+   that a renamed account stops being trusted under its old name. A login
+   cache miss
+   makes one governed GitHub REST request to `GET /user`. A cache hit
+   makes no network request. The fall-back share is built:
+   `hello` counts the hosts that share each service's budget from the
+   approved scopes, at no outbound cost (one read of the hub's own
+   directory), and a host reading for itself divides its shares by it.
 9. Drive passes on the change feed, built whatever drive polling's share
    of the busiest shared credential's spend (the measurement before the
    first wave tracks that share; it does not gate this step): the drive's

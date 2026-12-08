@@ -19,10 +19,14 @@ import { stateDb } from "./state.ts";
  */
 export const MERGE_JOURNAL_KEY_PREFIX = "delegated-merge";
 
-/** Durable safety readings which retention must leave for their owner to clear. */
+/** The tick replaces its recorded login when the active credential changes or the login ages out. */
+export const TICK_FORGE_LOGIN_KEY = "tick-forge-login:active";
+
+/** Readings whose lifetime is decided by their owner. */
 export const DURABLE_PICKUP_READ_KEY_PREFIXES = [
   MERGE_JOURNAL_KEY_PREFIX,
   "red-base:",
+  TICK_FORGE_LOGIN_KEY,
 ] as const;
 
 /** How stale an entry's last use may read before a read writes it again. */
