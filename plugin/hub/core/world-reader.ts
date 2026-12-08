@@ -2,16 +2,17 @@
 import { ok } from "../../shared/outcome.ts";
 import { outboundFailure } from "../../shared/outbound/failure.ts";
 import {
-  isBotAuthor,
-  TRUSTED_ASSOCIATIONS,
-} from "../../shared/trusted-authors.ts";
-import { ledgerBodyMayBeActive } from "../../skills/drive-pr/scripts/lib/state/ledger-activity.ts";
+  LEDGER_MARKER,
+  opensWith,
+} from "../../skills/drive-pr/scripts/lib/state/ledger-activity.ts";
 import type { OutboundAnswer, OutboundOutcome } from "./outbound.ts";
 import { parsePartition } from "./partitions.ts";
 import type { HubPorts } from "./ports.ts";
 import type { UnitContext } from "./unit.ts";
 import {
   DRIVE_ACTIVITY,
+  DRIVE_ACTIVITY_ALL_AUTHORS,
+  DRIVE_ACTIVITY_OBSERVED,
   issueTarget,
   PULL_READ_INCOMPLETE,
   type FactWrite,
@@ -95,22 +96,6 @@ const THREADS = `query HubWorldThreads($owner: String!, $repo: String!, $number:
 export function pullReadHold(held: HeldTarget | undefined): string | null {
   const reason = held?.facts[PULL_READ_INCOMPLETE]?.value;
   return typeof reason === "string" ? reason : null;
-}
-
-/**
- * Whether a REST comment's author may carry drive-activity evidence: one whose
- * association the forge vouches for, or a bot account. A bot's
- * `author_association` is `NONE` for every reader, and the login a host drives
- * under is commonly a bot, so judging by association alone would read that
- * host's running ledger as idle. The host still identifies its canonical
- * ledger with its own login, which the hub cannot see.
- */
-function activityAuthor(comment: Record<string, unknown>): boolean {
-  const author = record(comment.user)?.login;
-  return (
-    TRUSTED_ASSOCIATIONS.has(String(comment.author_association)) ||
-    (typeof author === "string" && isBotAuthor(author))
-  );
 }
 
 const invalid = (reason: string) => ({
@@ -383,6 +368,7 @@ function inventoryFacts(
 export function worldReader(
   ports: Pick<HubPorts, "outbound" | "clock">,
   queues: readonly string[],
+  ledgerMayBeActive = (body: string) => opensWith(body, LEDGER_MARKER),
 ): WorldReader {
   const graphql = (
     context: UnitContext,
@@ -555,16 +541,11 @@ export function worldReader(
     reading: PullReading,
   ): Promise<OutboundOutcome<WorldReadAnswer>> {
     const { items } = reading.family;
-    // A ledger from an author the forge vouches for, or a bot, can tighten
-    // refreshes: a bot's association reads as `NONE`, and a host driving under
-    // a bot login is the ordinary case.
+    // A host may trust a ledger from a private member whose association
+    // the App sees as CONTRIBUTOR. Any ledger can tighten refreshes.
     const ledgerActive = items.issueComments.some((row) => {
-      const comment = record(row);
-      return (
-        typeof comment?.body === "string" &&
-        activityAuthor(comment) &&
-        ledgerBodyMayBeActive(comment.body)
-      );
+      const body = record(row)?.body;
+      return typeof body === "string" && ledgerMayBeActive(body);
     });
     const active =
       input.active ||
@@ -676,6 +657,16 @@ export function worldReader(
     facts.set(DRIVE_ACTIVITY, {
       fact: DRIVE_ACTIVITY,
       value: ledgerActive,
+      version: reading.startedAt,
+    });
+    facts.set(DRIVE_ACTIVITY_ALL_AUTHORS, {
+      fact: DRIVE_ACTIVITY_ALL_AUTHORS,
+      value: true,
+      version: reading.startedAt,
+    });
+    facts.set(DRIVE_ACTIVITY_OBSERVED, {
+      fact: DRIVE_ACTIVITY_OBSERVED,
+      value: true,
       version: reading.startedAt,
     });
     facts.set(PULL_READ_INCOMPLETE, {

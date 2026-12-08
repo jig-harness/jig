@@ -29,6 +29,7 @@ import {
   statusFact,
 } from "./world-facts.ts";
 import {
+  DRIVE_ACTIVITY_OBSERVED,
   type FactWrite,
   githubIssueTarget,
   issueTarget,
@@ -218,6 +219,7 @@ function deliveredPullFacts(delivery: UnappliedDelivery) {
     fact:
       payload === null ? null : pullFact(event, payload, delivery.receivedAt),
     head: hint?.head ?? null,
+    receivedAt: delivery.receivedAt,
   };
 }
 
@@ -287,8 +289,9 @@ async function commentWrites(
   context: UnitContext,
   partition: string,
   pulls: readonly string[],
-  fact: FactWrite,
+  fact: FactWrite | null,
   head: string | null,
+  receivedAt: number,
 ): Promise<Outcome<readonly TargetWrite[]>> {
   const held = await ports.storage.run(context, partition, readWorldTargets, {
     targets: pulls,
@@ -300,12 +303,31 @@ async function commentWrites(
       .map((target) => target.target),
   );
   return ok(
-    pulls.map(
-      (target): TargetWrite =>
-        unheld.has(target)
-          ? { target, kind: "pull", facts: [], moved: ["comments"] }
-          : pullUpdate(target, fact, head),
-    ),
+    pulls.map((target): TargetWrite => {
+      // A comment can be created later in the same GitHub second as a
+      // completed assessment. Its source timestamp then cannot supersede
+      // the assessment. Reserve the next millisecond for delivery receipt
+      // order, so an equal-time assessment also cannot hide the comment.
+      const observed: FactWrite = {
+        fact: DRIVE_ACTIVITY_OBSERVED,
+        value: true,
+        version: receivedAt + 1,
+      };
+      if (unheld.has(target))
+        return {
+          target,
+          kind: "pull",
+          facts: [observed],
+          moved: ["comments"],
+        };
+      return {
+        target,
+        kind: "pull",
+        facts: fact === null ? [observed] : [fact, observed],
+        ...(fact === null ? { mark: true, moved: ["comments"] } : {}),
+        ...(head === null ? {} : { forHead: head }),
+      };
+    }),
   );
 }
 
@@ -317,9 +339,9 @@ function pullDeliveryWrites(
   event: string,
   delivered: ReturnType<typeof deliveredPullFacts>,
 ): Promise<Outcome<readonly TargetWrite[]>> | Outcome<readonly TargetWrite[]> {
-  const { payload, pulls, fact, head } = delivered;
-  return event === "issue_comment" && fact !== null
-    ? commentWrites(ports, context, partition, pulls, fact, head)
+  const { payload, pulls, fact, head, receivedAt } = delivered;
+  return event === "issue_comment"
+    ? commentWrites(ports, context, partition, pulls, fact, head, receivedAt)
     : ok(addressedPulls(pulls, event, payload, fact, head));
 }
 

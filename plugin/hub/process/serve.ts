@@ -23,7 +23,7 @@ import { hostChanges } from "../core/changes.ts";
 import { loadIdentity } from "../core/host-enrollment.ts";
 import { hostRoutes } from "../core/host-routes.ts";
 import { hostWorldReader } from "../core/world-host-read.ts";
-import { worldReader } from "../core/world-reader.ts";
+import { worldReader } from "./world-reader.ts";
 import { hubVersion } from "../host/version.ts";
 import { BACKUP_EVERY_MS, BACKUP_JOB, DATABASE_FILE } from "./backup.ts";
 import type { ObservabilityPort } from "../core/observability.ts";
