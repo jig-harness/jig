@@ -39,6 +39,7 @@ it("keeps an explicit link to a merged pull request only while the checkout hold
   const head = git(dir, "rev-parse", "HEAD");
   const join_ = {
     keys: null,
+    branchPattern: "",
     pullRequests: [
       { number: 7, head: "b", merged: { headOid: head } },
       { number: 8, head: "c" },
