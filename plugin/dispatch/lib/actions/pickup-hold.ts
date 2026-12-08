@@ -60,7 +60,7 @@ import { namedMembers, releaseNamedSiblings } from "../batch-question.ts";
 import { CONTINUATION_STEP } from "../station-answer-store.ts";
 import { holdsItem } from "../launch-pickups.ts";
 import { testLockNote } from "../test-lock-waits.ts";
-import { refusalOf } from "../pickup-refusal.ts";
+import { refusedStartState, refusalOf } from "../pickup-refusal.ts";
 import {
   endedQuestion,
   faultedAgain,
@@ -192,6 +192,7 @@ export function pickupHold(
   updatedAt?: string,
   nowMs = currentMs(),
   assignee?: string | true,
+  state?: string,
 ): PickupHold {
   const mine = recordsOf(item, records);
   const holding = mine.find((r) => holds(r.state));
@@ -224,7 +225,7 @@ export function pickupHold(
   if (stoppedOnWall(latest) && !wasClaimed(latest.record, item))
     return { kind: "none" };
   if (restartsAfterHostFault(latest, mine, item)) return { kind: "none" };
-  return stoppedHold(latest, item, updatedAt, assignee);
+  return stoppedHold(latest, item, updatedAt, assignee, state);
 }
 
 /** Whether a pickup of `item` alone claimed it: only such a pickup is relaunched in its tree. */
@@ -285,25 +286,30 @@ function stoppedHold(
   item: string,
   updatedAt: string | undefined,
   assignee: string | true | undefined,
+  state: string | undefined,
 ): PickupHold {
   const recorded = latest.refusal ?? null;
   const refusal = recorded === null ? null : refusalOf(recorded, item);
   // The pass named the members it refused, and this is not one of them.
   if (recorded !== null && refusal === null) return { kind: "none" };
   if (refusal === null && leftUnclaimed(latest, item)) return { kind: "none" };
-  if (refusal !== null && updatedAt !== undefined) {
-    if (changedSince(updatedAt, refusal.updatedAt)) return { kind: "none" };
+  if (refusal !== null) {
+    const refusedState = refusedStartState(refusal.reason, item);
+    if (
+      refusedState !== null &&
+      state !== undefined &&
+      state.trim().toLowerCase() !== refusedState.trim().toLowerCase()
+    )
+      return { kind: "none" };
+    if (updatedAt !== undefined && changedSince(updatedAt, refusal.updatedAt))
+      return { kind: "none" };
     return {
       kind: "refused",
       record: latest,
       why: `held: the repository's start rules refused its claim (launch record ${latest.record.id}): ${refusal.reason}; it is picked up again once the item changes (updated after ${refusal.updatedAt})`,
     };
   }
-  return {
-    kind: "ended",
-    record: latest,
-    why: endedWhy(latest, assignee),
-  };
+  return { kind: "ended", record: latest, why: endedWhy(latest, assignee) };
 }
 
 /** Why an ended record holds its item: the record, never released, and the assignment only when there is one. */
@@ -384,6 +390,7 @@ export function endedPassOver(
   identifier: string;
   updatedAt?: string;
   assignee?: { name: string } | null;
+  state?: { name: string };
 }) => string | null {
   const mine = records.filter((r) => r.record.repo === repo);
   return (issue) => {
@@ -393,6 +400,7 @@ export function endedPassOver(
       issue.updatedAt,
       nowMs,
       issue.assignee?.name,
+      issue.state?.name,
     );
     return hold.kind === "ended" || hold.kind === "refused" ? hold.why : null;
   };

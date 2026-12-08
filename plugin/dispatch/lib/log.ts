@@ -82,6 +82,7 @@ export const OUTCOME_CLASSES = [
   "startup breaker",
   "parked for a person",
   "arm pending",
+  "stopped by person",
   "stalled",
   "died",
   "refused",
@@ -567,11 +568,26 @@ function driveEndedClass(
     return { class: "stalled", reason: `taken over (${answer})` };
   if (s.kind !== "ended" || s.exit.code === null)
     return { class: "died", reason: answer };
+  const circuit = circuitExitClass(s.exit.code, r.report);
+  if (circuit !== null) return circuit;
   const probe = readProbeStop(s.exit.context ?? "");
   const placed = driveClass(s.exit.code, facts.merged, probe);
   return probe?.code === s.exit.code
     ? { ...placed, probeStopped: true }
     : placed;
+}
+
+/** A recorded circuit stop, as the driver's own report names it; pass output never does. */
+function circuitExitClass(
+  code: number,
+  report: ReadRecord["report"],
+): { class: OutcomeClass; reason: string } | null {
+  const stop = report?.by === "driver" ? report.report.person_stop : undefined;
+  if (code !== DRIVE_EXIT.INDETERMINATE || stop === undefined) return null;
+  return {
+    class: "stopped by person",
+    reason: `exit ${code}, ${stop.park} park answered with ${stop.choice}`,
+  };
 }
 
 /** A launch its wrapper refused before the stage: the account's park or hold, never a drive's exit. */

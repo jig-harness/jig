@@ -17,10 +17,35 @@
  * belongs to (the directory's own outside a git checkout), or the one a test
  * names (`scopedUpdateRedirect`); with `--json` it prints a result line
  * naming the directory it updated.
+ *
+ * Each tool also keeps its `jig` marketplace as a git clone beside the state
+ * file, holding what the channel has offered it (`release-record.ts`): the
+ * release it starts with, which `writeAgentFakes` records, and each release
+ * its marketplace update takes, which the fake records when it runs that
+ * command. The clone records a release as it was when it was offered, so a
+ * copy a test changes afterwards no longer matches it, as on a real machine.
+ * The default marketplace entry names the clone (`installLocation` for Claude
+ * Code, `root` for Codex); a test's own `marketplace` entry is printed as
+ * given.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { writeFakeProgram } from "../../lib/test-helpers/fake-program.ts";
+import {
+  copyClone,
+  recordRelease,
+} from "../../lib/test-helpers/release-record.ts";
+
+const RELEASE_RECORD = resolve(
+  import.meta.dir,
+  "../../lib/test-helpers/release-record.ts",
+);
 
 const SOURCE = "https://github.com/jig-harness/jig.git";
 
@@ -38,6 +63,8 @@ export type ToolState = Release & {
   marketplace?: Record<string, unknown>;
   /** Claude Code only: the folder the plugin is loaded from in place. */
   readFromFolder?: string;
+  /** The update installs the copy at this path in place of the release's own: a copy changed after the channel recorded the release. */
+  installsAs?: string;
   /** The message an update command fails with, exiting 1. */
   fail?: string;
   /** Claude Code reports the scoped update done without moving the install's record. */
@@ -70,9 +97,9 @@ if (line === "--version") console.log("2.1.300 (Claude Code)");
 else if (line === "plugin list --json")
   console.log(JSON.stringify([{ id: "jig@jig", scope: "user", version: tool.version, enabled: tool.enabled, installPath: tool.path, ...(tool.readFromFolder ? { readFromFolder: tool.readFromFolder } : {}) }, ...scoped.map((entry) => ({ id: "jig@jig", scope: entry.scope, version: entry.version, enabled: true, installPath: entry.installPath, projectPath: entry.projectPath }))]));
 else if (line === "plugin marketplace list --json")
-  console.log(JSON.stringify([tool.marketplace ?? { name: "jig", source: "git", url: SOURCE, ref: "stable" }]));
-else if (line === "plugin marketplace update jig") { failing(); tool.snapshot = state.newest; }
-else if (line === "plugin update jig@jig --scope user") { failing(); Object.assign(tool, tool.snapshot); }
+  console.log(JSON.stringify([{ installLocation: CLONE, ...(tool.marketplace ?? { name: "jig", source: "git", url: SOURCE, ref: "stable" }) }]));
+else if (line === "plugin marketplace update jig") { failing(); offer(state.newest); tool.snapshot = state.newest; }
+else if (line === "plugin update jig@jig --scope user") { failing(); Object.assign(tool, tool.snapshot, tool.installsAs ? { path: tool.installsAs } : {}); }
 else if (scopeUpdate) {
   failing();
   if (scopeUpdate[2] && tool.scopedUpdateNoJson) { console.error("error: unknown option '--json'"); process.exit(1); }
@@ -102,19 +129,22 @@ if (line === "--version") console.log("codex-cli 0.159.0");
 else if (line === "plugin list --json")
   console.log(JSON.stringify({ installed: [{ pluginId: "jig@jig", version: tool.version, enabled: tool.enabled }] }));
 else if (line === "plugin marketplace list --json")
-  console.log(JSON.stringify({ marketplaces: [tool.marketplace ?? { name: "jig", marketplaceSource: { sourceType: "git", source: SOURCE } }] }));
-else if (line === "plugin marketplace upgrade jig") { failing(); tool.snapshot = state.newest; }
-else if (line === "plugin add jig@jig") { failing(); Object.assign(tool, tool.snapshot); }
+  console.log(JSON.stringify({ marketplaces: [{ root: CLONE, ...(tool.marketplace ?? { name: "jig", marketplaceSource: { sourceType: "git", source: SOURCE } }) }] }));
+else if (line === "plugin marketplace upgrade jig") { failing(); offer(state.newest); tool.snapshot = state.newest; }
+else if (line === "plugin add jig@jig") { failing(); Object.assign(tool, tool.snapshot, tool.installsAs ? { path: tool.installsAs } : {}); }
 else refuse();
 `;
 
 function fakeSource(name: "claude" | "codex", state: string, log: string) {
+  const clone = cloneOf(state, name);
   return `#!/usr/bin/env bun
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { copyClone, recordRelease } from ${JSON.stringify(RELEASE_RECORD)};
 const SOURCE = ${JSON.stringify(SOURCE)};
+const CLONE = ${JSON.stringify(clone)};
 const line = process.argv.slice(2).join(" ");
 appendFileSync(${JSON.stringify(log)}, ${JSON.stringify(name)} + " " + line + "\\n");
 const state = JSON.parse(readFileSync(${JSON.stringify(state)}, "utf8"));
@@ -122,6 +152,29 @@ const tool = state[${JSON.stringify(name)}];
 function refuse() {
   console.error("unexpected: " + line);
   process.exit(2);
+}
+// Records a release the channel offers in the marketplace clone, once; fakes
+// that start together take turns.
+function offer(release) {
+  if (!existsSync(join(release.path, ".claude-plugin", "plugin.json"))) return;
+  const lock = CLONE + ".lock";
+  const deadline = Date.now() + 20000;
+  for (;;) {
+    try { mkdirSync(lock); break; } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      if (Date.now() > deadline) throw new Error("fake marketplace: still waiting after 20 s for the lock " + lock);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
+  try {
+    const marker = join(CLONE, ".git", "offered-" + encodeURIComponent(release.version + "@" + release.path));
+    if (!existsSync(marker)) {
+      recordRelease(CLONE, release.path);
+      writeFileSync(marker, "");
+    }
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
 }
 function failing() {
   if (!tool.fail) return;
@@ -131,6 +184,29 @@ function failing() {
 ${name === "claude" ? CLAUDE : CODEX}
 writeFileSync(${JSON.stringify(state)}, JSON.stringify(state));
 `;
+}
+
+/** Each tool's marketplace clone, beside the state file. */
+const cloneOf = (state: string, name: "claude" | "codex") =>
+  join(dirname(state), `marketplace-${name}`);
+
+/** The release both tools start with, recorded in their marketplace clones as it is now. */
+function recordInitial(options: { state: string; installed: Release }): void {
+  const { installed } = options;
+  if (!existsSync(join(installed.path, ".claude-plugin", "plugin.json")))
+    return;
+  recordRelease(cloneOf(options.state, "claude"), installed.path);
+  rmSync(cloneOf(options.state, "codex"), { recursive: true, force: true });
+  copyClone(cloneOf(options.state, "claude"), cloneOf(options.state, "codex"));
+  for (const name of ["claude", "codex"] as const)
+    writeFileSync(
+      join(
+        cloneOf(options.state, name),
+        ".git",
+        `offered-${encodeURIComponent(`${installed.version}@${installed.path}`)}`,
+      ),
+      "",
+    );
 }
 
 /**
@@ -148,6 +224,8 @@ export function writeAgentFakes(options: {
   read(): AgentState;
   update(change: (state: AgentState) => void): void;
   calls(): string[];
+  /** Records the plugin copy at `path`, as it is now, as a release both marketplace clones hold. */
+  publish(path: string): void;
 } {
   const { installed } = options;
   const initial: AgentState = {
@@ -157,6 +235,7 @@ export function writeAgentFakes(options: {
   };
   writeFileSync(options.state, JSON.stringify(initial));
   writeFileSync(options.log, "");
+  recordInitial(options);
   for (const name of ["claude", "codex"] as const)
     writeFakeProgram(
       join(options.bin, name),
@@ -178,5 +257,9 @@ export function writeAgentFakes(options: {
       writeFileSync(options.state, JSON.stringify(state));
     },
     calls: () => readFileSync(options.log, "utf8").split("\n").filter(Boolean),
+    publish: (path) => {
+      for (const name of ["claude", "codex"] as const)
+        recordRelease(cloneOf(options.state, name), path);
+    },
   };
 }

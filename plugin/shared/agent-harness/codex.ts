@@ -20,7 +20,7 @@ import { failed } from "../outcome.ts";
 import { isoFromMs } from "../time.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
 import { namedSkillPrompt, routeWords } from "./route-words.ts";
-import { codexUsage } from "./transcript-usage.ts";
+import { codexUsage, codexUsageBySource } from "./transcript-usage.ts";
 import { codexSessionFiles } from "./session-files.ts";
 import { codexTelemetryReader } from "./session-telemetry.ts";
 import type {
@@ -321,6 +321,7 @@ export const codex: AgentHarness = {
   sessionIdIn: codexSessionIn,
   transcript,
   usage: codexUsage,
+  usageBySource: codexUsageBySource,
   classifyStop: () => NOT_SUPPLIED("stop classification"),
   capabilities,
   telemetry: {

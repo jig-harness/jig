@@ -55,7 +55,7 @@ import type {
   ScopeChangeQuery,
 } from "./scope-probe.ts";
 
-type Pager = (
+export type Pager = (
   transport: LinearTransport,
   query: string,
   variables: Record<string, unknown>,

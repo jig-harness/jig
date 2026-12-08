@@ -20,8 +20,10 @@ import {
   carriedRelations,
   pulledNodes,
   servedClaim,
+  servedStartRefusal,
 } from "./served-walk-inputs.ts";
 import type {
+  CanonicalState,
   PoolIssue,
   Tracker,
 } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
@@ -98,6 +100,8 @@ export interface ServedReading {
   failures?: unknown[];
 }
 export interface ServedPolicy extends QueueHoldPolicy {
+  /** The default branch's allowed claim states, when configured. */
+  claimFrom?: readonly CanonicalState[] | null;
   mergeEvidence?: PlanMergeReader | undefined;
   executionPlanBlock?: string;
   /** This repository's label and the other repositories': an item carrying another's is not this checkout's to start. */
@@ -336,6 +340,8 @@ export async function freshServedPickup(
       !ready(issue, tracker.stateName("blocked", issue.nativeType ?? null))
     )
       return "the served item is no longer open and not started";
+    const refusal = servedStartRefusal(issue, tracker, policy);
+    if (refusal !== null) return refusal;
     if (isEpicPickup(issue)) return EPIC_PICKUP_REASON;
     if (policy.repoScope?.invalid !== undefined)
       return `the repository scope is invalid: ${policy.repoScope.invalid}`;
@@ -960,6 +966,7 @@ async function heldReason(
       manualOps: options.manualOps,
       repoScope: options.repoScope,
       canAssign: tracker.assignUnassigned !== undefined,
+      startRefusal: (item) => servedStartRefusal(item, tracker, options),
       blockedState: (item) =>
         tracker.stateName("blocked", item.nativeType ?? null),
     },

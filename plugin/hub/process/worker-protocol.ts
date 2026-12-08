@@ -1,7 +1,9 @@
 /**
  * The messages between the serve process and its worker thread: the
- * process asks for one run of a job, the worker answers when it ends.
+ * process asks for one run of a job, the worker answers when it ends, and
+ * carries its runs' telemetry to the process as it goes.
  */
+import type { TelemetryMessage } from "./telemetry-forward.ts";
 
 /** What the worker is started with. */
 export interface WorkerData {
@@ -27,10 +29,12 @@ export interface RunMessage {
 }
 
 /**
- * The worker says it is ready, could not start, how a run ended, or that
- * bumps committed in partitions, so the calls held on them wake.
+ * The worker says it is ready, could not start, how a run ended, that
+ * bumps committed in partitions, so the calls held on them wake, or what
+ * a run emitted.
  */
 export type WorkerMessage =
+  | TelemetryMessage
   | { readonly kind: "ready" }
   | { readonly kind: "moved"; readonly partitions: readonly string[] }
   | { readonly kind: "unavailable"; readonly reason: string }

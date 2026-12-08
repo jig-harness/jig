@@ -49,6 +49,7 @@ import type { Field } from "./observability.ts";
 import { DIRECTORY_PARTITION } from "./partitions.ts";
 import type { HubPorts } from "./ports.ts";
 import { codedResponse } from "./routes.ts";
+import { METRIC } from "./signals.ts";
 import type { HubRequest, HubResponse, RequestHandler } from "./serving.ts";
 import type { UnitContext } from "./unit.ts";
 import {
@@ -121,16 +122,22 @@ export interface WebhookIntake {
   readonly bodyBudget?: number;
 }
 
+/** Every outcome a delivery's counted event name is built from at runtime. */
+const OUTCOMES = [
+  "admitted",
+  "duplicate-id",
+  "replayed-body",
+  "admitted-reread",
+  "ping",
+  "filtered",
+  "owner-not-served",
+  "departure",
+  "refused",
+  "rate-limited",
+] as const;
+
 /** What became of a delivery, as the answer and the telemetry name it. */
-type Outcomes =
-  | Admission
-  | "admitted-reread"
-  | "ping"
-  | "filtered"
-  | "owner-not-served"
-  | "departure"
-  | "refused"
-  | "rate-limited";
+type Outcomes = (typeof OUTCOMES)[number];
 
 function acknowledged(
   status: number,
@@ -161,7 +168,7 @@ function count(
     fields,
   });
   ports.observability.metric(context, {
-    name: "hub_webhook_deliveries",
+    name: METRIC.webhookDeliveries,
     value: 1,
     at,
     labels: { source, outcome },
@@ -202,7 +209,7 @@ function unavailable(
     fields: { source, outcome: "unavailable", reason: failure.reason },
   });
   ports.observability.metric(context, {
-    name: "hub_webhook_deliveries",
+    name: METRIC.webhookDeliveries,
     value: 1,
     at,
     labels: { source, outcome: "unavailable" },
@@ -293,6 +300,7 @@ async function verify(
   source: WebhookSource,
   context: UnitContext,
   request: HubRequest,
+  onVerified?: () => void,
 ): Promise<{ verified: Verified } | Refusal> {
   const refuse = (status: number, code: string, reason: string) => ({
     answer: refused(ports, context, source, status, code, reason),
@@ -306,6 +314,11 @@ async function verify(
     refuse,
   );
   if (unsigned !== null) return unsigned;
+  // The signature verified: the source is delivering. Everything a later
+  // refusal says (the rate slot, the parse, the delivery id) is about this
+  // delivery, not about the source being live, so the verified count a
+  // source's feed age reads is emitted here, before those checks.
+  onVerified?.();
   const slot = await ports.storage.run(
     context,
     DIRECTORY_PARTITION,
@@ -408,7 +421,7 @@ async function admitGithub(
   const { admission, reread, heldBodyBytes } = admitted.value;
   if (heldBodyBytes !== null)
     ports.observability.metric(context, {
-      name: "hub_webhook_held_body_bytes",
+      name: METRIC.webhookHeldBodyBytes,
       value: heldBodyBytes,
       at: ports.clock.now(),
       labels: { source: "github", partition },
@@ -549,12 +562,30 @@ function intakeHandler(
   intake: WebhookIntake,
   source: WebhookSource,
 ): RequestHandler {
+  const tally = (context: UnitContext, name: string, value = 1) =>
+    ports.observability.metric(context, {
+      name,
+      value,
+      at: ports.clock.now(),
+      labels: { source },
+    });
   return async (context, request) => {
-    const checked = await verify(ports, intake, source, context, request);
-    if ("answer" in checked) return checked.answer;
-    return source === "github"
-      ? admitGithub(ports, intake, context, request, checked.verified)
-      : admitLinear(ports, intake, context, request, checked.verified);
+    tally(context, METRIC.webhookReceived);
+    const checked = await verify(ports, intake, source, context, request, () =>
+      tally(context, METRIC.webhookVerified),
+    );
+    const answer =
+      "answer" in checked
+        ? checked.answer
+        : await (source === "github"
+            ? admitGithub(ports, intake, context, request, checked.verified)
+            : admitLinear(ports, intake, context, request, checked.verified));
+    tally(
+      context,
+      METRIC.webhookAckMs,
+      Math.max(0, ports.clock.now() - request.receivedAt),
+    );
+    return answer;
   };
 }
 

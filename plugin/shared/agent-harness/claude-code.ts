@@ -16,7 +16,10 @@ import { swallow } from "../errors.ts";
 import { failed } from "../outcome.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
 import { routeWords } from "./route-words.ts";
-import { claudeCodeUsage } from "./transcript-usage.ts";
+import {
+  claudeCodeUsage,
+  claudeCodeUsageBySource,
+} from "./transcript-usage.ts";
 import { claudeCodeSessionFiles } from "./session-files.ts";
 import { claudeCodeTelemetryReader } from "./session-telemetry.ts";
 import type {
@@ -26,6 +29,7 @@ import type {
   HarnessEnvironment,
   InteractiveRequest,
   PassRequest,
+  SubagentTranscript,
   TranscriptQuery,
 } from "./port.ts";
 
@@ -187,6 +191,64 @@ function transcript(query: TranscriptQuery): string | null {
   return found;
 }
 
+/** The most entries a session's subagent directory is read for. */
+const SUBAGENT_ENTRIES = 1000;
+
+/** The longest subagent role kept; a longer one is no identifier and is not kept. */
+const ROLE_CHARS = 100;
+
+/** The role a subagent's metadata beside its transcript names (`agentType`); `null` when none is read. */
+function subagentRole(path: string): string | null {
+  try {
+    const meta: unknown = JSON.parse(
+      readFileSync(path.replace(/\.jsonl$/, ".meta.json"), "utf8"),
+    );
+    const role =
+      typeof meta === "object" && meta !== null && "agentType" in meta
+        ? meta.agentType
+        : null;
+    return typeof role === "string" &&
+      role.length <= ROLE_CHARS &&
+      /^[\w.:@/-]+$/.test(role)
+      ? role
+      : null;
+  } catch (error) {
+    swallow(error, "a subagent's metadata names no role that reads");
+    return null;
+  }
+}
+
+/**
+ * The transcripts of the session's subagents: Claude Code files each beside
+ * the session's own, under `<session>/subagents/agent-<id>.jsonl`, with the
+ * role it ran as in `agent-<id>.meta.json`. `null` when the directory
+ * could not be listed whole: a failed read, or more entries than
+ * `SUBAGENT_ENTRIES`.
+ */
+function subagentTranscripts(
+  path: string,
+  walk: TranscriptQuery["walk"],
+): SubagentTranscript[] | null {
+  if (!path.endsWith(".jsonl")) return [];
+  const dir = join(path.slice(0, -".jsonl".length), "subagents");
+  const found: SubagentTranscript[] = [];
+  let entries = 0;
+  let cut = false;
+  const whole = walk(dir, (entry) => {
+    if (++entries > SUBAGENT_ENTRIES) {
+      cut = true;
+      return false;
+    }
+    if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+      const file = join(dir, entry.name);
+      found.push({ path: file, role: subagentRole(file) });
+    }
+    return true;
+  });
+  if (!whole || cut) return null;
+  return found.sort((a, b) => a.path.localeCompare(b.path));
+}
+
 const NOT_SUPPLIED = (operation: string) =>
   failed(
     "not-supplied" as const,
@@ -233,7 +295,9 @@ export const claudeCode: AgentHarness = {
   wallReader: NAME,
   sessionIdIn: () => null,
   transcript,
+  subagentTranscripts,
   usage: claudeCodeUsage,
+  usageBySource: claudeCodeUsageBySource,
   classifyStop: () => NOT_SUPPLIED("stop classification"),
   capabilities,
   telemetry: {

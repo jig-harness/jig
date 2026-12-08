@@ -5,6 +5,10 @@ import type { RunHandle } from "./../proc.ts";
 interface DriverRuntime {
   /** The status probe report this driver stopped on. */
   stopProbe: ProbeStop | null;
+  /** The recorded circuit answer this driver stopped on, for its closing report; `null` for any other stop. */
+  personStop:
+    | import("../../../../../shared/closing-report.ts").PersonStop
+    | null;
   /** The retained locks carry the pass identity needed to recheck this stop. */
   retainedPassStop: boolean;
   /**
@@ -131,6 +135,7 @@ interface DriverRuntime {
 
 export const driverRuntime: DriverRuntime = {
   stopProbe: null,
+  personStop: null,
   retainedPassStop: false,
   stopLeftWork: null,
   reviewerFailure: null,

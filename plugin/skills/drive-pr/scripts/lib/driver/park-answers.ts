@@ -1,12 +1,9 @@
 /** Read every place an answer can be, then classify it through one parser. */
 import { ghObservedSlurp } from "../gh-conditional.ts";
-import { ghCall, ghRepoEnv } from "../proc.ts";
-import { ghRepoEnvFor } from "../../../../../shared/gh-repo-env.ts";
+import { ghRepoEnv } from "../proc.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
 import { swallow } from "../../../../../shared/errors.ts";
-import { currentMs, parseMs } from "../../../../../shared/time.ts";
-import type { OutboundFailure } from "../../../../../shared/outbound/failure.ts";
-import { ghRunFailure } from "../../../../../shared/outbound/github.ts";
+import { parseMs } from "../../../../../shared/time.ts";
 import type { ParkedItem } from "../state/schema.ts";
 import type { PendingAnswer, PendingVerdict } from "../state/pass-handoff.ts";
 import {
@@ -18,6 +15,12 @@ import {
   answerTime,
   answerDecision,
 } from "../answer-forms.ts";
+export {
+  parseThreadComments,
+  threadComments,
+  type ThreadComments,
+} from "../thread-comments.ts";
+import { threadComments, type ThreadComments } from "../thread-comments.ts";
 
 function text(v: unknown): string {
   return typeof v === "string" ? v : "";
@@ -30,104 +33,6 @@ function json(value: string): unknown {
     return null;
   }
 }
-const THREAD_QUERY =
-  "query($id:ID!){node(id:$id){... on PullRequestReviewThread{isResolved comments(first:100){pageInfo{hasNextPage} nodes{url author{login} authorAssociation createdAt lastEditedAt body}}}}}";
-
-/** A complete review-thread read, including its current resolution state. */
-export interface ThreadComments {
-  comments: CommentLike[];
-  isResolved: boolean | null;
-}
-
-/** One comment of a thread response; `null` when a field it is judged by is missing or unreadable. */
-function parseComment(comment: unknown): CommentLike | null {
-  if (
-    !isRecord(comment) ||
-    typeof comment.url !== "string" ||
-    !isRecord(comment.author) ||
-    typeof comment.author.login !== "string" ||
-    typeof comment.authorAssociation !== "string" ||
-    typeof comment.createdAt !== "string" ||
-    typeof comment.body !== "string" ||
-    Number.isNaN(parseMs(comment.createdAt))
-  )
-    return null;
-  const edited = comment.lastEditedAt ?? null;
-  if (
-    edited !== null &&
-    (typeof edited !== "string" || Number.isNaN(parseMs(edited)))
-  )
-    return null;
-  return {
-    author: comment.author.login,
-    association: comment.authorAssociation,
-    at: comment.createdAt,
-    editedAt: edited,
-    url: comment.url,
-    body: comment.body,
-  };
-}
-
-/** Decode a complete thread response without silently losing evidence. */
-export function parseThreadComments(value: unknown): ThreadComments | null {
-  let node = value;
-  for (const key of ["data", "node"])
-    node = isRecord(node) ? node[key] : undefined;
-  const comments = isRecord(node) ? node.comments : undefined;
-  if (
-    !isRecord(node) ||
-    !isRecord(comments) ||
-    !isRecord(comments.pageInfo) ||
-    comments.pageInfo.hasNextPage !== false ||
-    !Array.isArray(comments.nodes)
-  )
-    return null;
-  const parsed: CommentLike[] = [];
-  for (const raw of comments.nodes) {
-    const comment = parseComment(raw);
-    if (comment === null) return null;
-    parsed.push(comment);
-  }
-  return {
-    isResolved: typeof node.isResolved === "boolean" ? node.isResolved : null,
-    comments: parsed,
-  };
-}
-
-/**
- * A review thread's comments; `null` when they did not read, the failed
- * call's class told to `failed`. An incomplete thread can hide a dispute,
- * so never certify its answers.
- *
- * A node-id query names no repository, so a caller that runs outside the
- * pull request's checkout passes `repo` (`owner/name`): it goes to the forge
- * client as `GH_REPO`, where the account-routing wrapper and the governed
- * quota find which owner the call is for. Without it the call runs as the
- * default login, which cannot see another owner's private repository.
- */
-export async function threadComments(
-  key: string,
-  timeoutSec?: number,
-  failed?: (failure: OutboundFailure) => void,
-  repo?: string,
-): Promise<ThreadComments | null> {
-  const began = currentMs();
-  const res = await ghCall(
-    ["api", "graphql", "-f", `query=${THREAD_QUERY}`, "-f", `id=${key}`],
-    {
-      stderr: "pipe",
-      env: repo === undefined ? ghRepoEnv() : ghRepoEnvFor(repo),
-      ...(timeoutSec === undefined ? {} : { timeoutSec }),
-    },
-  );
-  if (res.code !== 0) {
-    const failure = ghRunFailure(res, currentMs() - began);
-    if (failure !== null) failed?.(failure);
-    return null;
-  }
-  return parseThreadComments(json(res.stdout));
-}
-
 /**
  * The pull request's conversation, read as a guarding read
  * (`paged-read.ts`): what it says re-arms a drive on a person's answer or

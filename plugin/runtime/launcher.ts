@@ -7,30 +7,48 @@
  * installed now and runs that copy's `jig.ts` with the arguments after `--`;
  * a plugin update therefore reaches them without a new install.
  *
+ * Before anything from the copy runs, the launcher checks that it is a
+ * released one (`released-copy.ts`, copied beside this file); a copy that is
+ * not is refused with a named reason, kept in `refusal.json` beside the
+ * launcher for `jig doctor`. The `jig` command a person runs is not checked.
+ *
  * Before a job runs, the launcher runs the installed copy's
  * `jig upgrade --scheduled` with the agent tools the job recorded, under its
  * own deadline, then asks again which copy is installed, so the job runs the
  * copy the upgrade installed. The upgrade's code is the installed copy's,
- * never the launcher's. An upgrade that fails, runs past its deadline or is
- * withheld never stops the job: the job runs on the copy that is there, and
+ * never the launcher's, and the copy it leaves is checked again before the
+ * job runs. An upgrade that fails, runs past its deadline or is withheld
+ * never stops the job by itself: the job runs on the copy that is there, and
  * gets the upgrade's line of JSON in `JIG_SCHEDULED_UPGRADE` for its receipt.
+ * A copy that fails the check does stop it.
+ *
  * The `jig` command's script sets `JIG_LAUNCHER_ROLE=command`, and a woken
  * dispatcher tick `wake`: neither is a timer's job, and neither upgrades.
  * A `dispatch` job is told what started it in `JIG_STARTED_BY`: that role,
  * or `timer` for a job that upgrades first; a value its caller already set
  * (the wake waiter's, another launcher's own name) is kept.
  *
- * It runs alone, from that copy: Bun's built-ins and `node:` modules only.
- * Copies written by earlier releases keep running, so what it passes to
- * `jig.ts` (`--config=<plugin>/gc/bunfig.toml`, then the arguments) stays.
+ * It runs alone, from that copy with `released-copy.ts`: Bun's built-ins and
+ * `node:` modules only. Copies written by earlier releases keep running, so
+ * what it passes to `jig.ts` (`--config=<plugin>/gc/bunfig.toml`, then the
+ * arguments) stays.
  *
  *   bun --no-env-file --config=<dir>/bunfig.toml <dir>/launcher.ts \
  *     [--claude=<program>] [--codex=<program>] -- gc --scheduled
  */
 import { spawn } from "node:child_process";
-import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, parse, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, sep } from "node:path";
+import { type Refusal, verifyReleased } from "./released-copy.ts";
 
 const PLUGIN_ID = "jig@jig";
 /** The separators of this platform's paths: a backslash is a filename character on POSIX. */
@@ -41,15 +59,31 @@ class LauncherError extends Error {
   override name = "LauncherError";
 }
 
+/** Where an install's plugin lives; in place when Claude Code loads it from a local folder. */
+type Install = { directory: string; inPlace: boolean; version?: string };
+
+/** `version` as a field, left out when the tool names none. */
+const reported = (version: unknown): { version?: string } =>
+  typeof version === "string" && version ? { version } : {};
+
+/** The user-scope install in `claude plugin list --json`. */
+function claudeInstall(list: unknown): Install | null {
+  const entry = Array.isArray(list)
+    ? list.find(
+        (plugin) => plugin?.id === PLUGIN_ID && plugin?.scope === "user",
+      )
+    : undefined;
+  const inPlace =
+    typeof entry?.readFromFolder === "string" && entry.readFromFolder !== "";
+  const directory = inPlace ? entry.readFromFolder : entry?.installPath;
+  return typeof directory === "string" && directory
+    ? { directory, inPlace, ...reported(entry.version) }
+    : null;
+}
+
 /** The plugin directory of the user-scope install in `claude plugin list --json`. */
 export function claudePluginDirectory(list: unknown): string | null {
-  if (!Array.isArray(list)) return null;
-  const entry = list.find(
-    (plugin) => plugin?.id === PLUGIN_ID && plugin?.scope === "user",
-  );
-  // A plugin loaded in place from a local marketplace has no cache copy.
-  const directory = entry?.readFromFolder ?? entry?.installPath;
-  return typeof directory === "string" && directory ? directory : null;
+  return claudeInstall(list)?.directory ?? null;
 }
 
 /** The cache directory of the install in `codex plugin list --json`. */
@@ -276,85 +310,158 @@ class LauncherStopped extends LauncherError {
 }
 
 /**
- * Asks one agent tool for its plugins. A tool that does not answer within
- * `timeoutMs`, or prints more than `maxBytes`, is killed with its process
- * group and the lookup fails; a stop signal ends the lookup and the launch.
+ * Runs one child to its end with its output captured; one past `timeoutMs`
+ * or `maxBytes` is killed with its group and fails the call, and a stop
+ * signal ends the call and the launch.
  */
-export async function listPlugins(
+async function captured(
+  command: string[],
+  timeoutMs: number,
+  maxBytes: number,
+  env?: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+): Promise<Outcome> {
+  const outcome = await supervise(command, {
+    deadlineMs: timeoutMs,
+    graceMs: 0,
+    captureBytes: maxBytes,
+    ...(env === undefined ? {} : { env }),
+    ...(signal === undefined ? {} : { signal }),
+  });
+  if (outcome.stopped === "deadline")
+    throw new LauncherError(`did not answer within ${timeoutMs / 1000}s`);
+  if (outcome.stopped === "output")
+    throw new LauncherError(`printed more than ${maxBytes} bytes`);
+  // The launcher aborts a lookup with the signal it was sent as the reason.
+  const named = typeof signal?.reason === "string" ? signal.reason : null;
+  if (outcome.stopped)
+    throw new LauncherStopped(`received ${named ?? outcome.stopped}`);
+  return outcome;
+}
+
+/** Asks one agent tool `<program> <words> --json`; the tool's answer is parsed. */
+async function askTool(
   program: string,
+  words: string[],
+  signal?: AbortSignal,
   timeoutMs = 30_000,
   maxBytes = 4 * 1024 * 1024,
   env?: NodeJS.ProcessEnv,
-  signal?: AbortSignal,
 ): Promise<unknown> {
-  const { code, stopped, stdout, stderr } = await supervise(
-    [program, "plugin", "list", "--json"],
-    {
-      deadlineMs: timeoutMs,
-      graceMs: 0,
-      captureBytes: maxBytes,
-      ...(env === undefined ? {} : { env }),
-      ...(signal === undefined ? {} : { signal }),
-    },
+  const { code, stdout, stderr } = await captured(
+    [program, ...words, "--json"],
+    timeoutMs,
+    maxBytes,
+    env,
+    signal,
   );
-  if (stopped === "deadline")
-    throw new LauncherError(`did not answer within ${timeoutMs / 1000}s`);
-  if (stopped === "output")
-    throw new LauncherError(`printed more than ${maxBytes} bytes`);
-  if (stopped) throw new LauncherStopped(`received ${stopped}`);
   if (code !== 0) throw new LauncherError(`exited ${code}: ${stderr.trim()}`);
   return JSON.parse(stdout);
 }
 
+/** Asks one agent tool for its plugins (`<program> plugin list --json`). */
+export function listPlugins(
+  program: string,
+  timeoutMs?: number,
+  maxBytes?: number,
+  env?: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  return askTool(program, ["plugin", "list"], signal, timeoutMs, maxBytes, env);
+}
+
+type Tool = "claude" | "codex";
+/** The plugin copy an agent tool names: its `jig.ts` (links resolved), the tool and program that named it. */
+export interface InstalledCopy {
+  entry: string;
+  tool: Tool;
+  program: string;
+  inPlace: boolean;
+  /** The version the tool reports, when it names one. */
+  version?: string;
+}
+
 /**
- * The installed plugin's `jig.ts`, from the first program that names a copy
- * outside every checkout. The programs are the absolute paths recorded at
- * install: the job's `PATH` never picks one.
+ * The installed plugin copy, from the first program that names one outside
+ * every checkout. The programs are the absolute paths recorded at install:
+ * the job's `PATH` never picks one.
  */
-export async function installedEntry(
+export async function installedCopy(
   programs: { claude?: string; codex?: string },
   list: PluginList = listPlugins,
   codexHome?: string,
-): Promise<string> {
+): Promise<InstalledCopy> {
   const failures: string[] = [];
   const candidates: [
-    string,
+    Tool,
     string | undefined,
-    (value: unknown) => string | null,
+    (value: unknown) => Install | null,
   ][] = [
-    ["claude", programs.claude, claudePluginDirectory],
+    ["claude", programs.claude, claudeInstall],
     [
       "codex",
       programs.codex,
-      (value) => codexPluginDirectory(value, codexHome),
+      (value) => {
+        const directory = codexPluginDirectory(value, codexHome);
+        // The cache folder is named after the version the tool reports.
+        return directory === null
+          ? null
+          : { directory, inPlace: false, version: basename(directory) };
+      },
     ],
   ];
-  for (const [name, program, directoryOf] of candidates) {
+  for (const [tool, program, installOf] of candidates) {
     if (!program) continue;
     try {
-      const directory = directoryOf(await list(program));
-      if (!directory) {
-        failures.push(`${name}: ${PLUGIN_ID} is not installed`);
+      const install = installOf(await list(program));
+      if (!install) {
+        failures.push(`${tool}: ${PLUGIN_ID} is not installed`);
         continue;
       }
-      const entry = join(directory, "jig.ts");
+      const entry = join(install.directory, "jig.ts");
       if (!existsSync(entry)) {
-        failures.push(`${name}: ${entry} does not exist`);
+        failures.push(`${tool}: ${entry} does not exist`);
         continue;
       }
       if (!outsideCheckout(entry)) {
-        failures.push(`${name}: ${entry} is inside a checkout`);
+        failures.push(`${tool}: ${entry} is inside a checkout`);
         continue;
       }
-      return realpathSync(entry);
+      return {
+        entry: realpathSync(entry),
+        tool,
+        program,
+        inPlace: install.inPlace,
+        ...reported(install.version),
+      };
     } catch (error) {
       if (error instanceof LauncherStopped) throw error;
-      failures.push(`${name}: ${(error as Error).message}`);
+      failures.push(`${tool}: ${(error as Error).message}`);
     }
   }
   throw new LauncherError(
     `Cannot find the installed jig plugin (${failures.join("; ") || "no agent tool recorded"}); run jig install again`,
   );
+}
+
+/** The installed plugin's `jig.ts`: `installedCopy`'s entry. */
+export async function installedEntry(
+  programs: { claude?: string; codex?: string },
+  list: PluginList = listPlugins,
+  codexHome?: string,
+): Promise<string> {
+  return (await installedCopy(programs, list, codexHome)).entry;
+}
+
+/**
+ * Why the installed copy is not a release, or null when it is
+ * (`released-copy.ts`), with this launcher's supervised runner.
+ */
+export function checkCopy(
+  copy: InstalledCopy,
+  signal?: AbortSignal,
+): Promise<Refusal | null> {
+  return verifyReleased(copy, captured, signal);
 }
 
 export function parseLauncherArguments(argv: string[]): {
@@ -367,7 +474,7 @@ export function parseLauncherArguments(argv: string[]): {
     const match = /^--(claude|codex)=(.+)$/.exec(argv[index] as string);
     if (!match)
       throw new LauncherError(`Unknown launcher argument: ${argv[index]}`);
-    programs[match[1] as "claude" | "codex"] = match[2] as string;
+    programs[match[1] as Tool] = match[2] as string;
   }
   return { programs, rest: argv.slice(index + 1) };
 }
@@ -613,23 +720,48 @@ async function scheduledUpgrade(
   return upgradeResult(outcome, deadlineMs);
 }
 
-/**
- * The job's entry once the upgrade ran: the copy installed now, or the one
- * it started with when the lookup fails, so a failed upgrade never stops it.
- */
-async function entryAfterUpgrade(
-  programs: { claude?: string; codex?: string },
-  before: string,
-): Promise<string> {
+/** The latest refusal, beside the launcher, for `jig doctor` to read. */
+const REFUSAL_RECORD = join(dirname(import.meta.path), "refusal.json");
+
+/** Writes the refusal record whole or not at all: a temporary file beside it, then a rename. */
+function writeRefusal(text: string): void {
+  const temporary = `${REFUSAL_RECORD}.${process.pid}.tmp`;
   try {
-    return await installedEntry(programs);
-  } catch (error) {
-    if (error instanceof LauncherStopped) throw error;
-    console.error(
-      `jig launcher: ${(error as Error).message}; running ${before}`,
-    );
-    return before;
+    writeFileSync(temporary, text);
+    renameSync(temporary, REFUSAL_RECORD);
+  } finally {
+    rmSync(temporary, { force: true });
   }
+}
+
+/**
+ * Whether the copy may run: a released one clears the refusal record; any
+ * other is refused on stderr and in the record. A record that cannot be
+ * written is said, never a reason to run the copy.
+ */
+async function mayRun(
+  copy: InstalledCopy,
+  rest: string[],
+  signal: AbortSignal,
+): Promise<boolean> {
+  const refusal = await checkCopy(copy, signal);
+  try {
+    if (refusal === null) rmSync(REFUSAL_RECORD, { force: true });
+    else {
+      console.error(`jig launcher: refused ${refusal.code}: ${refusal.reason}`);
+      writeRefusal(
+        `${JSON.stringify({
+          ...refusal,
+          copy: dirname(copy.entry),
+          job: rest,
+          at: Temporal.Now.instant().toString({ fractionalSecondDigits: 3 }),
+        })}\n`,
+      );
+    }
+  } catch (error) {
+    console.error(`jig launcher: ${(error as Error).message}`);
+  }
+  return refusal === null;
 }
 
 /**
@@ -649,14 +781,37 @@ export function upgradesFirst(rest: readonly string[]): boolean {
   );
 }
 
+/**
+ * Runs the scheduled upgrade; returns the copy to run the job on: the one
+ * installed after it, whatever the upgrade reported (another timer's upgrade
+ * can move it while this one is withheld), or, when the lookup fails, the one the job started
+ * with, so a failed upgrade never stops it. The copy is checked again
+ * whatever the upgrade came to, since the upgrade ran for as long as it
+ * took; null when `allowed` refuses it.
+ */
+async function upgraded(
+  copy: InstalledCopy,
+  programs: { claude?: string; codex?: string },
+  env: NodeJS.ProcessEnv,
+  list: PluginList,
+  allowed: (copy: InstalledCopy) => Promise<boolean>,
+): Promise<InstalledCopy | null> {
+  const result = await scheduledUpgrade(copy.entry, programs, env);
+  env[UPGRADE_RESULT] = result;
+  const moved = await installedCopy(programs, list).catch((error) => {
+    if (error instanceof LauncherStopped) throw error;
+    console.error(`jig launcher: ${error.message}; running ${copy.entry}`);
+    return copy;
+  });
+  return (await allowed(moved)) ? moved : null;
+}
+
 async function main(argv: string[]): Promise<number> {
   const stopped = new AbortController();
-  let received: NodeJS.Signals | undefined;
-  const onSignal = (signal: NodeJS.Signals) => {
-    received ??= signal;
-    stopped.abort();
-  };
+  const onSignal = (signal: NodeJS.Signals) => stopped.abort(signal);
   for (const signal of STOP_SIGNALS) process.on(signal, onSignal);
+  const list: PluginList = (program) =>
+    listPlugins(program, undefined, undefined, undefined, stopped.signal);
   try {
     const { programs, rest } = parseLauncherArguments(argv);
     const env = { ...process.env };
@@ -664,30 +819,18 @@ async function main(argv: string[]): Promise<number> {
     delete env[ROLE];
     delete env[UPGRADE_RESULT];
     nameStarter(env, rest, role);
-    let entry = await installedEntry(programs, async (program) => {
-      try {
-        return await listPlugins(
-          program,
-          undefined,
-          undefined,
-          undefined,
-          stopped.signal,
-        );
-      } catch (error) {
-        if (error instanceof LauncherStopped && received)
-          throw new LauncherStopped(`received ${received}`);
-        throw error;
-      }
-    });
-    if ((role === undefined || role === "") && upgradesFirst(rest)) {
-      const result = await scheduledUpgrade(entry, programs, env);
-      env[UPGRADE_RESULT] = result;
-      // Only an update, or a failure part-way through one, can move the installed copy.
-      if (["updated", "failed"].includes(JSON.parse(result).outcome))
-        entry = await entryAfterUpgrade(programs, entry);
+    // Only a job's copy is checked, not the `jig` command a person runs.
+    const allowed = async (copy: InstalledCopy) =>
+      role === "command" || (await mayRun(copy, rest, stopped.signal));
+    let copy = await installedCopy(programs, list);
+    if (!(await allowed(copy))) return 1;
+    if (!role && upgradesFirst(rest)) {
+      const moved = await upgraded(copy, programs, env, list, allowed);
+      if (moved === null) return 1;
+      copy = moved;
     }
     return await runCollector(
-      [...entryCommand(entry), ...rest],
+      [...entryCommand(copy.entry), ...rest],
       collectionDeadlineMs(),
       30_000,
       env,

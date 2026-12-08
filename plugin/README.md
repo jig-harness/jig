@@ -209,7 +209,8 @@ jig run       [COMPONENT...]
   install of it in Claude Code, with its directory and version, failing
   one older than the user-scope install or whose directory is gone; the
   `jig` command's launcher
-  copy; the latest scheduled upgrade, which fails while that upgrade failed,
+  copy; a job's launcher that last refused the installed plugin copy, with the reason;
+  the latest scheduled upgrade, which fails while that upgrade failed,
   naming it and the agent tool's error; for each component, or those named, its machine file, its job's
   launcher copy against the installed plugin's, the programs its job names
   and its last run's receipt (for the dispatcher, a failed last tick also
@@ -241,6 +242,29 @@ moving either. A file at `~/.local/bin/jig` that `jig install` did not
 write is never replaced or removed. The component forms `jig gc install`,
 `jig dispatch install`, `jig gc receipts` and `jig dispatch receipts` do
 the same as the commands above and keep working, unlisted in the help.
+
+A scheduled job runs only a plugin copy that is a release: before anything
+from the copy runs, its launcher computes the copy's git tree id (the hash
+git gives a folder's file paths, git modes and bytes) and compares it with the
+`jig` marketplace clone that Claude Code or Codex keeps. The copy must equal
+what the clone's current commit holds (so a marketplace
+[pinned](#update-pin-or-remove) at a tag, or following `main`, keeps working)
+or what a commit in the clone records for the copy's version, unless a
+rollback has withdrawn that version. A copy that was changed after it was
+installed, one whose version the clone no longer records, one that cannot be
+checked, one Claude Code loads in place from a local folder and one whose
+marketplace is registered from a local folder are refused. The launcher checks
+the copy of the first agent tool that names one (Claude Code before Codex)
+and does not fall back to the other tool's copy when it refuses it. A refused
+job runs nothing, prints `jig launcher: refused <reason>` and leaves a record
+that `jig doctor` reports until a later run passes the check. The reason says
+what to do: for a changed copy (`modified-copy`), delete the folder it names
+and reinstall the plugin through the agent tool, since an update keeps a copy
+of the same version; for a copy behind or ahead of its marketplace,
+`jig upgrade`. The `jig` command you run yourself is not checked. A job checks
+from the first run of a launcher copy that has the check: a scheduled upgrade
+refreshes the copies, and a machine with upgrades off or pinned needs
+`jig upgrade --jobs-only` once.
 
 `jig --help` (or `jig help <command>`) lists every command and its options,
 and `jig completion bash`, `zsh`, `fish`, `pwsh` or `nu` prints a completion
@@ -818,7 +842,8 @@ must decide, the `cause` when the run fell short (`needs-person`,
 `startup`, `usage-limit`, `crashed` or `unknown`), a `retry_safe` signal on a
 tool-failure stop the failing step itself classified as retry-safe (the
 dispatcher's bounded re-arm of an exit-1 stop requires it, so it is never
-inferred from the cause) and up to 10 `evidence` references
+inferred from the cause), a `person_stop` naming the circuit park and the
+answer that keeps a drive stopped (read only from the driver's own report) and up to 10 `evidence` references
 (`pr:#12`, `commit:<sha>`, `item:<key>`, `path:<path>`, `run:<CI run
 address>`), never contents. The prompt names the command,
 `jig dispatch report <record> <token> <file>`, and asks for the report as
@@ -1986,6 +2011,7 @@ whose configuration names the tracker.
 | `state` | the station's state in its own words: for a drive, `running`, the [terminal-state](protocol/drive-exits.md) name of its last stop (`HITL_PARKED`, `CONVERGED`, …), `not driven`, `merged` or `closed`; for a pick-up, `assigned`, `claimed`, `stalled`, `doubly claimed`, `held` (a person's pickup hold on the dispatching host, shown even when the item already has a holder or an open need, which stay in `holder` and `waitsOn`), `not assigned` or `closed`; for a follow-up, `claimed`, `done`, `failed`, `not claimed` or `not merged` |
 | `waitsOn` | `none`; `waiting`, with what it waits for, when it settles by itself (a dispatcher's next tick, another driver); or `person`, with the act that settles it, one of `answer`, `re-arm`, `inspect the holding worktree`, `release the CI hold`, `merge`, `approve`, `request a review`, `update the branch`, `re-run a check`, `mark it ready`, `remove the label`, `open the pull request`, `re-run the follow-up`, `choose the session that keeps the item`, `look at the stalled pickup`, `settle the pickup's question, then return the item to the dispatch states`, `pick the item up again or leave it`, `answer the waiting session`, `assign the item as someone who can write`, `re-run the epic's planner or remove its plan`, `authorize the account's tracker credential`, `sign in to the account again`, `investigate the account's startup failures`, `investigate the account's credential command`, `add credit with the provider, then clear the park`, `inspect the quota spending`, `inspect Jig state storage`, `configure an allowed provider account`, `inspect the failing caller`, `settle the launch that holds the drive`, `release the pickup hold` or `fix the base branch, or acknowledge its commit`; and `needAct`, what the person does as the dispatch dashboard groups it, one of [the acts](protocol/needs-and-answers.md#what-a-need-asks-of-a-person) (a park's comes from its decision class) |
 | `overlap`, `footprint` | for a pick-up still assigned, when the newest tick found it so: why it waits on [overlap](https://github.com/jig-harness/jig/blob/main/design/overlap-aware-admission.md#the-reason-a-person-sees) with the work in flight (the relation, `waits on overlap` or `waits on the overlap bound`; each pull request or pickup it waits on with its state and link; how many; and the sentence its `waitsOn` repeats), and the note on a footprint unknown or derived from area labels alone (`footprint unknown: …`). The dispatcher uses these tiers to order its pickup attempts |
+| `shadow` | for a pull request, when the repository's delegated merge policy is in [shadow mode](CONFIGURATION.md#shadow-mode): what the newest tick's shadow recorded about it: the merge it would have sent (`would merge PR #<n> at <head> under class <class>`), the reason a merging policy would refuse it, or a read it failed, each printed as `shadow merge: …` |
 | `last` | the last ended launch: its class from the [outcome log](#the-dispatcher)'s closed list and when, from this machine's outcome log or, elsewhere, from the end written on its launch claim; from the outcome log, its stage and its [closing report](#the-closing-report) (`last.report`: who wrote it, what it concluded, the next step it suggests and its cause, and for a run that left none the path of its transcript's copy, `transcript`), which the text prints as `last.run`: the stage, when it ended, what it concluded and the suggested next step, or that it ended without a report, naming the copy |
 | `sources` | every record kind the answer consulted, whether it was read and why not, and how many forge and tracker calls it made |
 
@@ -3113,7 +3139,9 @@ has the plugin; with neither, install with the commands above, or with
   the upgrade installed. A run already started keeps its files: each
   version is installed in a directory of its own. An upgrade that fails is
   not tried again inside the interval, and the job still runs on the copy
-  that is there. Each run's receipt carries an `upgrade` line (withheld,
+  that is there, unless that copy is not a release: then the job is refused,
+  writes no receipt and leaves `refusal.json` beside its launcher for
+  `jig doctor` to report. Each run's receipt carries an `upgrade` line (withheld,
   skipped, unchanged, `0.114.0 -> 0.115.0`, or failed with the tool's
   error), the [morning report](skills/drive-pr/README.md#the-morning-report)
   lists the updates and failures since the last report, and `jig doctor`
@@ -3122,8 +3150,9 @@ has the plugin; with neither, install with the commands above, or with
   failing tool's output is shortened in each line, so a flood of it never
   stops a job. A machine [pinned](#update-pin-or-remove)
   to a tag receives nothing. A plugin Claude Code loads in place from a
-  local marketplace folder is skipped, with the skip in the receipt, and
-  the folder is left to whoever maintains it. `jig install --no-upgrade`,
+  local marketplace folder is not a release: the job's launcher refuses it
+  before the upgrade or the job runs, and the folder is left to whoever
+  maintains it. `jig install --no-upgrade`,
   or `upgrade: off` in the user file, opts the machine out
   ([CONFIGURATION.md](CONFIGURATION.md#upgrade-user-file-only)). The `jig`
   command, a woken dispatcher tick and the dispatcher's change probe never
