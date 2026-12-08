@@ -33,4 +33,31 @@ describe("the items a merge closes", () => {
     expect(read.items.map((i) => i.key)).toEqual(["#12", "#15"]);
     expect(read.item).toEqual(read.items[0] ?? null);
   });
+
+  test("a refs-policy batch reads only issue-link lines", () => {
+    const read = itemOf(
+      {
+        issue_tracker: { adapter: "linear", team: "ENG" },
+        pull_requests: { issue_link: "refs" },
+      },
+      "Related context: Refs ENG-99\nRefs: ENG-12, ENG-13",
+      "eng-12-batch",
+    );
+    expect(read.items.map((item) => item.key)).toEqual(["ENG-12", "ENG-13"]);
+  });
+
+  test("a refs-policy batch reads qualified GitHub issue-link lines", () => {
+    const read = itemOf(
+      {
+        issue_tracker: {
+          adapter: "github",
+          github: { repository: "tracker-org/issues" },
+        },
+        pull_requests: { issue_link: "refs" },
+      },
+      "Refs tracker-org/issues#12, tracker-org/issues#13",
+      "12-batch",
+    );
+    expect(read.items.map((item) => item.key)).toEqual(["#12", "#13"]);
+  });
 });

@@ -357,7 +357,13 @@ export function itemOf(
   const closing = [
     ...new Set(
       issueLink === "refs"
-        ? referencedKeys(body, keys)
+        ? referencedKeys(
+            body,
+            keys,
+            trackerConfigFrom(values).adapter === "github"
+              ? (trackerConfigFrom(values).github.repository ?? undefined)
+              : undefined,
+          )
         : closingKeys(body, keys),
     ),
   ];

@@ -328,9 +328,39 @@ export function closingKeys(body: string, keys: IssueKeys): string[] {
   return descriptionKeys(body, keys, CLOSING);
 }
 
-/** The keys a description explicitly references as the pull request's work items. */
-export function referencedKeys(body: string, keys: IssueKeys): string[] {
-  return descriptionKeys(body, keys, "refs?");
+/**
+ * The keys a description explicitly references as the pull request's work
+ * items.  Unlike an incidental reference in prose, an issue-link line starts
+ * a line (or a table cell), as the PR-opening and linked-PR readers require.
+ * A GitHub tracker in another repository writes qualified references, so
+ * accept that form as well as the tracker's ordinary key shape.
+ */
+export function referencedKeys(
+  body: string,
+  keys: IssueKeys,
+  qualifiedRepository?: string,
+): string[] {
+  const sources = [keys.source];
+  if (qualifiedRepository !== undefined)
+    sources.push(
+      `(?<![\\w/.-])${escapeRe(qualifiedRepository)}#[1-9]\\d*(?!\\w)`,
+    );
+  const key = `(?:${sources.join("|")})`;
+  const line = new RegExp(
+    `(?:^|\\|)[ \\t]*refs?(?::[ \\t]*|[ \\t]+)(${key}(?:${SEP}${key})*)`,
+    "gim",
+  );
+  const found: string[] = [];
+  for (const match of assertedText(body).matchAll(line))
+    for (const one of (match[1] ?? "").matchAll(new RegExp(key, "gi"))) {
+      const text = one[0] ?? "";
+      const canonical = keys.normalize(
+        text.includes("#") ? text.slice(text.lastIndexOf("#")) : text,
+      );
+      if (canonical !== null && !found.includes(canonical))
+        found.push(canonical);
+    }
+  return found;
 }
 
 /** The keys a description says it is part of (`Part of <key>`): the epic a step belongs to, not an item it closes. */
