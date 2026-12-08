@@ -7,11 +7,7 @@ import { swallow } from "./errors.ts";
 import { ghRunFailure } from "./outbound/github.ts";
 import {
   diskPermissionStore,
-  keepPermission,
-  keptPermission,
-  keepsPermissionsOf,
-  permissionCredential,
-  permissionKey,
+  permissionReuse,
   type PermissionStore,
 } from "./permission-cache.ts";
 import { ghCall } from "./proc.ts";
@@ -63,7 +59,7 @@ interface TrustOptions extends PermissionRead {
  * Whether `login` is a GitHub App's bot account. The collaborators endpoint
  * refuses every such login as no user, so it can never write.
  */
-export function isAppBotLogin(login: string): boolean {
+function isAppBotLogin(login: string): boolean {
   return login.toLowerCase().endsWith("[bot]");
 }
 
@@ -168,28 +164,18 @@ export function repositoryAuthorTrust(
     permissionStore = diskPermissionStore(),
     ...credential
   } = options;
-  const store = keepsPermissionsOf(repo) ? permissionStore : null;
-  let credentialKey: string | null = null;
-  const keyOf = (login: string) => {
-    if (store === null) return null;
-    credentialKey ??= permissionCredential(
-      permissionEnv(repo, credential.env) ?? process.env,
-    );
-    return permissionKey(repo, login, credentialKey);
-  };
+  const reuse = permissionReuse(
+    repo,
+    permissionStore,
+    () => permissionEnv(repo, credential.env) ?? process.env,
+  );
   const budgetSec = Number.isFinite(timeoutSec) ? Math.min(timeoutSec, 20) : 20;
   const writerByLogin = new Map<string, Promise<boolean | null>>();
   // Every lookup receives its own bounded deadline. A tick can encounter a
   // new author long after it started, so a shared deadline would silently
   // turn that author's permission into a negative answer.
-  const slots: Array<Promise<boolean | null>> = Array.from({ length: 4 }, () =>
-    Promise.resolve(false),
-  );
-  let nextSlot = 0;
-  async function check(
-    login: string,
-    key: string | null,
-  ): Promise<boolean | null> {
+  const inSlot = lookupSlots(4);
+  async function check(login: string): Promise<boolean | null> {
     if (credential.signal?.aborted === true) return null;
     try {
       const permission = await readPermission(repo, login, {
@@ -197,36 +183,41 @@ export function repositoryAuthorTrust(
         timeoutSec: Math.min(10, budgetSec),
       });
       if (permission === null) return null;
-      if (key !== null && store !== null)
-        keepPermission(store, key, permission);
+      reuse.keep(login, permission);
       return WRITE_PERMISSIONS.has(permission);
     } catch (error) {
       swallow(error, "GitHub repository permission could not be read");
       return null;
     }
   }
+  function lookup(login: string): Promise<boolean | null> | null {
+    const permission = reuse.kept(login);
+    if (permission !== undefined)
+      return Promise.resolve(WRITE_PERMISSIONS.has(permission));
+    return budgetSec <= 0 ? null : inSlot(() => check(login));
+  }
   return async (login, association, self = null) => {
     if (isTrustedAuthor(login, association, self)) return true;
     if (login === "" || isAppBotLogin(login)) return false;
     const normalized = login.toLowerCase();
-    let writer = writerByLogin.get(normalized);
-    if (writer !== undefined) return writer;
-    const kept = keyOf(login);
-    const permission =
-      kept === null || store === null ? undefined : keptPermission(store, kept);
-    if (permission !== undefined) {
-      writer = Promise.resolve(WRITE_PERMISSIONS.has(permission));
-    } else {
-      if (budgetSec <= 0) return null;
-      const slot = nextSlot;
-      nextSlot = (slot + 1) % slots.length;
-      writer = (slots[slot] ?? Promise.resolve(false)).then(() =>
-        check(login, kept),
-      );
-      slots[slot] = writer;
-    }
-    writerByLogin.set(normalized, writer);
+    const writer = writerByLogin.get(normalized) ?? lookup(login);
+    if (writer !== null) writerByLogin.set(normalized, writer);
     return writer;
+  };
+}
+
+/** Run lookups `width` at a time: each waits for the one before it in its slot. */
+function lookupSlots(width: number) {
+  const slots: Array<Promise<unknown>> = Array.from({ length: width }, () =>
+    Promise.resolve(),
+  );
+  let next = 0;
+  return <T>(run: () => Promise<T>): Promise<T> => {
+    const slot = next;
+    next = (slot + 1) % width;
+    const result = (slots[slot] ?? Promise.resolve()).then(run);
+    slots[slot] = result;
+    return result;
   };
 }
 

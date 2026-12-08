@@ -20,6 +20,7 @@ import {
   writeJsonFile,
 } from "./gh-cache-storage.ts";
 import { ghCacheDir } from "./gh-conditional.ts";
+import { isRecord } from "./guards.ts";
 import { githubCredential } from "./outbound/github-credential.ts";
 import { currentMs } from "./time.ts";
 
@@ -61,49 +62,61 @@ export function diskPermissionStore(
   };
 }
 
-/** Whether answers about `repo` can be kept: the repository is named, not a `{owner}/{repo}` placeholder the client resolves. */
-export function keepsPermissionsOf(repo: string): boolean {
-  return /^[^/{}\s]+\/[^/{}\s]+$/.test(repo);
+/** What a read of `repo`'s permissions reuses and keeps, under the credential `env` names. */
+export interface PermissionReuse {
+  /** The fresh permission kept for `login`; `undefined` when none is. */
+  kept(login: string): string | undefined;
+  /** Keep a permission GitHub answered for `login`. */
+  keep(login: string, permission: string): void;
 }
 
-/** The credential key answers read with `env` are kept under (`outbound/github-credential.ts`). */
-export function permissionCredential(
-  env: Record<string, string | undefined>,
-): string {
-  return githubCredential(env);
-}
-
-/** The key of `login`'s permission on `repo` as read with `credential`. */
-export function permissionKey(
+/**
+ * Reuse for one repository. Nothing is kept when `store` is `null` or the
+ * repository is not named (a `{owner}/{repo}` placeholder the client
+ * resolves). The credential is read from `env` once, at the first use.
+ */
+export function permissionReuse(
   repo: string,
-  login: string,
-  credential: string,
-): string {
-  return [credential, repo.toLowerCase(), login.toLowerCase()].join("\n");
+  store: PermissionStore | null,
+  env: () => Record<string, string | undefined>,
+): PermissionReuse {
+  const active = /^[^/{}\s]+\/[^/{}\s]+$/.test(repo) ? store : null;
+  let credential: string | null = null;
+  const key = (login: string) => {
+    credential ??= githubCredential(env());
+    return [credential, repo.toLowerCase(), login.toLowerCase()].join("\n");
+  };
+  return {
+    kept: (login) =>
+      active === null ? undefined : keptPermission(active, key(login)),
+    keep(login, permission) {
+      if (active !== null) keepPermission(active, key(login), permission);
+    },
+  };
 }
 
 /** The kept permission under `key` while it is fresh; `undefined` otherwise. */
-export function keptPermission(
+function keptPermission(
   store: PermissionStore,
   key: string,
 ): string | undefined {
   const entry = store.get(key);
-  if (typeof entry !== "object" || entry === null) return undefined;
-  const { v, key: kept, permission, at } = entry as Record<string, unknown>;
-  if (
-    v !== ENTRY_VERSION ||
-    kept !== key ||
-    typeof permission !== "string" ||
-    typeof at !== "number" ||
-    !Number.isFinite(at)
-  )
+  if (!isRecord(entry) || entry.v !== ENTRY_VERSION || entry.key !== key)
     return undefined;
+  const { permission, at } = entry;
+  if (typeof permission !== "string" || !fresh(at)) return undefined;
+  return permission;
+}
+
+/** Whether a kept answer written at `at` is younger than its bound. */
+function fresh(at: unknown): boolean {
+  if (typeof at !== "number") return false;
   const age = currentMs() - at;
-  return age >= 0 && age < PERMISSION_TTL_MS ? permission : undefined;
+  return age >= 0 && age < PERMISSION_TTL_MS;
 }
 
 /** Keep a permission GitHub answered under `key`. */
-export function keepPermission(
+function keepPermission(
   store: PermissionStore,
   key: string,
   permission: string,
