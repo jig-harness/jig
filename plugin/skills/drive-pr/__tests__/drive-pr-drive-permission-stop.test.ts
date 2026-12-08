@@ -7,7 +7,8 @@ import { exitClass } from "../scripts/lib/status/exit-classes.ts";
 import { DRIVE_EXIT } from "../scripts/lib/status/terminal-states.ts";
 import { lastStopEvent } from "../scripts/lib/state/events.ts";
 import { stateDb } from "../../../dispatch/lib/state.ts";
-import { FAILING_RUN, runDriveIn, state } from "./drive-loop-harness.ts";
+import { FAILING_RUN, state } from "./drive-loop-harness.ts";
+import { runDriveIn } from "./scratch-policy.ts";
 import {
   DORMANT_ARM,
   makeScratchRepo,

@@ -40,39 +40,14 @@ import {
   FAILING_RUN,
   PASS_LOUD,
   PASS_TASK,
-  runDrive as rawRunDrive,
-  runDriveIn as rawRunDriveIn,
   state,
   skipLongDriveFixture,
 } from "./drive-loop-harness.ts";
+// These tests exercise CI behavior, not remote policy discovery.
+import { runDrive, runDriveIn } from "./scratch-policy.ts";
 
 const writeFixture = (f: Parameters<typeof rawFixture>[0]) =>
   rawFixture(f, scratchClean.dir);
-
-// These tests exercise CI behavior, not remote policy discovery. Give each
-// scratch driver a readable base commit while the real repair-policy reader
-// still selects the skill and model from it.
-const scratchPolicy = join(
-  import.meta.dir,
-  "fixtures",
-  "scratch-policy-preload.ts",
-);
-const runDrive: typeof rawRunDrive = (fixture, args, cwd, opts = {}) =>
-  rawRunDrive(fixture, args, cwd, {
-    ...opts,
-    preload: opts.preload ?? scratchPolicy,
-  });
-const runDriveIn: typeof rawRunDriveIn = (
-  dir,
-  stateDir,
-  args,
-  cwd,
-  opts = {},
-) =>
-  rawRunDriveIn(dir, stateDir, args, cwd, {
-    ...opts,
-    preload: opts.preload ?? scratchPolicy,
-  });
 
 useDrivePrSuite();
 
