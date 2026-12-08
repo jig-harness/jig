@@ -45,10 +45,11 @@ import {
   parseLedger,
 } from "../scripts/lib/state/ledger.ts";
 import { rearmGrant } from "../scripts/lib/state/round-grant.ts";
+import { DRIVE_EXIT } from "../scripts/lib/status/terminal-states.ts";
 import type { PendingVerdict } from "../scripts/lib/state/pass-handoff.ts";
 import { freshState } from "../scripts/lib/state/schema.ts";
 import { fakeForge, runIn, SCRIPTS } from "./provisional-fixtures.ts";
-import { writeState } from "./state-rows.ts";
+import { readState, writeState } from "./state-rows.ts";
 
 const spent = (rounds: number, headCounted = true) => ({ rounds, headCounted });
 
@@ -643,6 +644,102 @@ console.log(JSON.stringify({ override: pastCeilingAnswered(), history: state.rou
       key: ROUND_CEILING_PARK,
       choice: "Finish by hand",
     });
+  });
+
+  it("previews a ceiling override without recording it", async () => {
+    const forge = fakeForge();
+    const head = "a".repeat(40);
+    forge.write("pr-12.json", { headRefOid: head });
+    const state = {
+      ...freshState(12),
+      rounds: 9,
+      lastCountedHead: head,
+      attemptsHead: head,
+    };
+    writeState(forge.stateDir, "12", state);
+    const file = join(forge.dir, "preview.ts");
+    writeFileSync(
+      file,
+      `
+import { roundBudget } from ${JSON.stringify(join(LIB, "driver", "rearm-budget.ts"))};
+const result = await roundBudget("12", 8, { dryRun: true, pastCeiling: true, rearm: false });
+if (typeof result === "number") throw new Error("expected a budget preview");
+console.log(JSON.stringify({ rounds: result.rounds, ceiling: result.circuit.ceiling, raised: result.circuit.raised }));
+`,
+    );
+    const r = await runIn(forge, file, [], { env: { DRIVE_PR_TARGET: "12" } });
+    expectSpawnExit(r, 0);
+    expect(JSON.parse(r.stdout)).toEqual({
+      rounds: 16,
+      ceiling: 16,
+      raised: 8,
+    });
+    expect(readState(forge.stateDir, "12")).toEqual(state);
+  });
+
+  it("leaves existing runtime stop markers untouched during dry runs", async () => {
+    const forge = fakeForge();
+    const circuitStop = {
+      key: ROUND_CEILING_PARK,
+      choice: "Finish by hand",
+      at: "2026-01-01T00:00:00.000Z",
+    };
+    const measure = { leftWork: true, tree: "wt-aaaaaaaaaaaaaaaa@host" };
+    writeState(forge.stateDir, "12", {
+      ...freshState(12),
+      circuitStop,
+      events: [
+        {
+          kind: "stop",
+          cause: String(DRIVE_EXIT.MAX_ROUNDS),
+          at: circuitStop.at,
+          round: 1,
+          ...measure,
+        },
+      ],
+    });
+    const file = join(forge.dir, "probe.ts");
+    writeFileSync(
+      file,
+      `
+import { roundBudget } from ${JSON.stringify(join(LIB, "driver", "rearm-budget.ts"))};
+import { driverRuntime } from ${JSON.stringify(join(LIB, "driver", "runtime.ts"))};
+const evaluate = async (dryRun, pastCeiling) => {
+  const result = await roundBudget("12", 8, { dryRun, pastCeiling, rearm: false });
+  return {
+    result: typeof result === "number" ? result : result.rounds,
+    stop: driverRuntime.personStop,
+    work: driverRuntime.stopLeftWork,
+  };
+};
+driverRuntime.personStop = { park: "round-ceiling", choice: "existing marker" };
+driverRuntime.stopLeftWork = { leftWork: false, tree: "wt-existing@host" };
+console.log(JSON.stringify([
+  await evaluate(true, true),
+  await evaluate(true, false),
+  await evaluate(false, false),
+]));
+`,
+    );
+    const r = await runIn(forge, file, [], { env: { DRIVE_PR_TARGET: "12" } });
+    expectSpawnExit(r, 0);
+    expect(JSON.parse(r.stdout)).toEqual([
+      {
+        result: 8,
+        stop: { park: "round-ceiling", choice: "existing marker" },
+        work: { leftWork: false, tree: "wt-existing@host" },
+      },
+      {
+        result: DRIVE_EXIT.INDETERMINATE,
+        stop: { park: "round-ceiling", choice: "existing marker" },
+        work: { leftWork: false, tree: "wt-existing@host" },
+      },
+      {
+        result: DRIVE_EXIT.INDETERMINATE,
+        stop: { park: circuitStop.key, choice: circuitStop.choice },
+        work: measure,
+      },
+    ]);
   });
 });
 

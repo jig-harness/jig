@@ -6,6 +6,7 @@
  * Usage:
  *   bun followup.ts facts <PR>
  *   bun followup.ts arms [--pr <n>] [--json]
+ *   bun followup.ts item <issue.json>... [--pr <n>]
  *   bun followup.ts record <arm> <owed|not-owed|pending|unread> --evidence <text> [--item <ref>]... [--pr <n>]
  *   bun followup.ts check <arm> [--pr <n>]
  *   bun followup.ts instructions <arm> [--pr <n>]
@@ -21,6 +22,10 @@
  * - `arms` lists the arms the run settles: the core arms minus
  *   `followup.off`, with the repository's own (`followup.arms`) before the
  *   next step, and the ones it skips with why.
+ * - `item` plans where each merged item ends (`lib/item-status.ts`): the
+ *   state the tracker arm moves it to, and whether the out-of-tree arm files
+ *   the owed steps as items of their own or the item stays open as their
+ *   home. It takes `get_issue.ts`'s JSON for every item the merge closes.
  * - `record` writes one arm's verdict with its evidence; empty evidence is
  *   refused.
  * - `check` runs a repository arm's check command, as the integration
@@ -52,11 +57,13 @@
  * marker holds the follow-up. `deploy-run` exits 1 when the forge could not
  * be read and 5 when it refused for its rate limit.
  */
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fail, isDigits, runMain } from "../../../shared/cli.ts";
 import {
   consumerRoot,
+  layeredConfig,
   remoteName,
   siblingSkill,
 } from "../../../shared/consumer.ts";
@@ -125,6 +132,10 @@ import {
 import { mergeNotes, statusInCheckout } from "./lib/release.ts";
 import { type ForgeRead, readDeployRun, STUCK_AFTER_MS } from "./lib/deploy.ts";
 import { renderSettled, settle } from "./lib/settle.ts";
+import { issueOf, withItemPlans } from "./lib/item-status.ts";
+import { parsePostMerge } from "../../do-item/scripts/lib/post-merge.ts";
+import { trackerConfigFrom } from "../../do-item/scripts/lib/tracker/config.ts";
+
 import {
   shellArgv,
   validationPlanCommand,
@@ -133,6 +144,7 @@ import {
 const USAGE = [
   "usage: followup.ts facts <PR>",
   "       followup.ts arms [--pr <n>] [--json]",
+  "       followup.ts item <issue.json>... [--pr <n>]",
   "       followup.ts record <arm> <owed|not-owed|pending|unread> --evidence <text> [--item <ref>]... [--pr <n>]",
   "       followup.ts check <arm> [--pr <n>]",
   "       followup.ts instructions <arm> [--pr <n>]",
@@ -468,6 +480,45 @@ async function recordCommand(args: string[]): Promise<number> {
   return 0;
 }
 
+async function itemCommand(args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    options: { pr: { type: "string" } },
+    allowPositionals: true,
+    strict: true,
+  });
+  if (positionals.length === 0)
+    usage(
+      "item takes the get_issue.ts JSON file of every item the merge closes",
+    );
+  const issues = positionals.map((path) => {
+    const read = attempt("unreadable", `${path} is not readable JSON`, () =>
+      JSON.parse(readFileSync(path, "utf8")),
+    );
+    return must(issueOf(must(read, 2), path), 2);
+  });
+  // The working tree's layers, as tracker.ts reads them for the transition
+  // this plan feeds; a repository with no configuration file has the defaults.
+  const config = must(
+    attempt("config-invalid", "the tracker configuration", () => {
+      const overlay = layeredConfig().values;
+      return {
+        manualOps: trackerConfigFrom(overlay).labels.manualOps,
+        policy: parsePostMerge(overlay),
+      };
+    }),
+    2,
+  );
+  const { dir, run: loaded } = loadRun(values.pr);
+  const planned = must(
+    withItemPlans(loaded, issues, config.manualOps, config.policy),
+    2,
+  );
+  writeRun(dir, planned.run);
+  console.log(JSON.stringify(planned.plans, null, 2));
+  return 0;
+}
+
 /**
  * Repository arm `id` of the run, as the configuration declares it now (from
  * the integration branch where the clone has it), with the settings it was
@@ -799,6 +850,7 @@ async function deployRunCommand(args: string[]): Promise<number> {
 const COMMANDS: Record<string, (args: string[]) => Promise<number>> = {
   facts: factsCommand,
   arms: armsCommand,
+  item: itemCommand,
   record: recordCommand,
   check: checkCommand,
   instructions: instructionsCommand,

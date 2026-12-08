@@ -299,37 +299,32 @@ function hasControlCharacter(value: string): boolean {
   });
 }
 
-/** A literal source path is absolute and contains no control character. */
-function credentialFile(value: string): { id: string; source: string } | null {
-  const separator = value.indexOf(":");
-  if (separator < 1) return null;
-  const id = value.slice(0, separator);
-  const source = value.slice(separator + 1);
-  return CREDENTIAL_ID.test(id) &&
-    source.startsWith("/") &&
-    !hasControlCharacter(source)
-    ? { id, source }
-    : null;
-}
-
 function credentialProperties(
   credentials: NonNullable<JobState["credentials"]>,
+  specifiers: Specifiers,
 ): Outcome<FileCredential[], "unsupported"> {
   const properties: FileCredential[] = [];
   const ids = new Set<string>();
   for (const { key, value, path } of credentials) {
-    const credential = credentialFile(value);
+    const separator = value.indexOf(":");
+    const id = separator < 0 ? "" : value.slice(0, separator);
+    const source = expandSpecifiers(value.slice(separator + 1), specifiers);
+    const directive = `the drop-in ${path}: ${key}=`;
+    if (!source.ok)
+      return failed("unsupported", `${directive}: ${source.failure.reason}`);
     if (
-      credential === null ||
-      [".", "..", "--"].includes(credential.id) ||
-      ids.has(credential.id)
+      !CREDENTIAL_ID.test(id) ||
+      [".", "..", "--"].includes(id) ||
+      ids.has(id) ||
+      !source.value.startsWith("/") ||
+      hasControlCharacter(source.value)
     )
       return failed(
         "unsupported",
-        `the drop-in ${path}: ${key}= needs a unique credential name and a plain absolute file path for a systemd wake`,
+        `${directive} needs a unique credential name and an absolute file path for a systemd wake`,
       );
-    ids.add(credential.id);
-    properties.push({ ...credential, directive: key });
+    ids.add(id);
+    properties.push({ id, source: source.value, directive: key });
   }
   return ok(properties);
 }
@@ -484,7 +479,7 @@ export function effectiveJob(
   const unset = Object.keys(base.env).filter((name) => !(name in env));
   if (state.credentials === undefined)
     return ok({ command, env, changed, unset });
-  const credentials = credentialProperties(state.credentials);
+  const credentials = credentialProperties(state.credentials, specifiers);
   if (!credentials.ok) return credentials;
   const refusal =
     credentials.value.length > 0 ? transientRefusal(dropIns) : null;
