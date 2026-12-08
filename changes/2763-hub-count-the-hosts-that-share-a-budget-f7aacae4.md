@@ -8,4 +8,4 @@ release: minor
 
 ### Fixed
 
-- Dispatcher ticks reuse the authenticated GitHub login on the host until the credential changes, saving a repeated forge request.
+- Dispatcher ticks reuse the authenticated GitHub login on the host for up to an hour while the credential stays the same, saving a repeated forge request.

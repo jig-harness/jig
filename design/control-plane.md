@@ -1620,7 +1620,9 @@ external monitor for the stopped-host notice.
    tracker adapters read them (a GitHub Issues queue's fields, types and
    board status, a Linear queue's relations, parents and labels, any Jira
    queue); and the forge's login, which the tick keeps on the host and
-   reuses while it can identify the same credential. A login cache miss
+   reuses for up to an hour while it can identify the same credential, so
+   that a renamed account stops being trusted under its old name. A login
+   cache miss
    makes one governed GitHub REST request to `GET /user`. A cache hit
    makes no network request. The fall-back share is built:
    `hello` counts the hosts that share each service's budget from the

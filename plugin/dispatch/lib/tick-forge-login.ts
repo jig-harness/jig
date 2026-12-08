@@ -9,8 +9,15 @@ import {
 } from "../../shared/outbound/github-credential.ts";
 import { ghRunScope } from "../../shared/outbound/github-scope.ts";
 import { run } from "../../shared/proc.ts";
+import { currentMs } from "../../shared/time.ts";
 import { resolveLogin } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
 import { pickupReads, TICK_FORGE_LOGIN_KEY } from "./pickup-reads.ts";
+
+/**
+ * How long a kept login answers for its credential. An account can be renamed
+ * under an unchanged token, and the login decides whose comments are trusted.
+ */
+const LOGIN_LIFETIME_MS = 3_600_000;
 
 /**
  * Ask the same client which stored token it would use. In particular a
@@ -49,7 +56,14 @@ async function loginSlot(
   }
 }
 
-/** Keep the tick's successful login locally for the active credential and route. */
+/** Whether a login read at this time may still answer; a time ahead of the clock may not. */
+function isFresh(readAtMs: unknown): boolean {
+  if (typeof readAtMs !== "number") return false;
+  const age = currentMs() - readAtMs;
+  return age >= 0 && age < LOGIN_LIFETIME_MS;
+}
+
+/** Keep the tick's successful login locally, for a bounded time, for the active credential and route. */
 export async function tickForgeLogin(
   timeoutSec?: number,
   signal?: AbortSignal,
@@ -60,16 +74,18 @@ export async function tickForgeLogin(
   if (
     isMapping(held) &&
     held.slot === slot &&
+    isFresh(held.readAtMs) &&
     isGithubLogin(held.login, { bot: true, legacy: true })
   )
     return held.login;
 
+  const readAtMs = currentMs();
   const login = await resolveLogin(timeoutSec, signal);
   if (login === null || signal?.aborted) return login;
   // The login is kept only while the same credential still answers; one
   // read while the credential changed, or could not be identified again,
   // serves this tick alone, as a read without the cache would.
   if ((await loginSlot(timeoutSec, signal)) === slot)
-    pickupReads.set(TICK_FORGE_LOGIN_KEY, { slot, login });
+    pickupReads.set(TICK_FORGE_LOGIN_KEY, { slot, login, readAtMs });
   return login;
 }

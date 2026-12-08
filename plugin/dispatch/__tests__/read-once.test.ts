@@ -272,7 +272,12 @@ else if (args[0] === "api" && args[1] === "user") {
     writeFileSync(
       entry,
       `import { tickForgeLogin } from ${JSON.stringify(join(import.meta.dir, "../lib/tick-forge-login.ts"))};
+import { pickupReads, TICK_FORGE_LOGIN_KEY } from ${JSON.stringify(join(import.meta.dir, "../lib/pickup-reads.ts"))};
 process.chdir(${JSON.stringify(outside)});
+if (process.env.AGE_KEPT_LOGIN) {
+  const kept = pickupReads.get<{ readAtMs: number }>(TICK_FORGE_LOGIN_KEY)!;
+  pickupReads.set(TICK_FORGE_LOGIN_KEY, { ...kept, readAtMs: kept.readAtMs - 3_600_000 });
+}
 console.log(await tickForgeLogin());`,
     );
     const env = {
@@ -281,12 +286,17 @@ console.log(await tickForgeLogin());`,
       GITHUB_TOKEN: "",
       GH_REPO: "",
     };
-    for (let tick = 0; tick < 2; tick++) {
-      const result = await w.dispatch([], entry, env);
+    const tick = async (extra = {}) => {
+      const result = await w.dispatch([], entry, { ...env, ...extra });
       expectSpawnExit(result, 0);
       expect(result.stdout.trim()).toBe("stored");
-    }
+    };
+    await tick();
+    await tick();
     expect(ghCalls(w)).toEqual(["read"]);
+    // An hour on, the same credential is asked again: the account may be renamed.
+    await tick({ AGE_KEPT_LOGIN: "1" });
+    expect(ghCalls(w)).toEqual(["read", "read"]);
   });
 
   it("fails each repository's runtime record alike when Orca's host-wide listing fails", async () => {

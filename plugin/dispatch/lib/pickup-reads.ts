@@ -19,7 +19,7 @@ import { stateDb } from "./state.ts";
  */
 export const MERGE_JOURNAL_KEY_PREFIX = "delegated-merge";
 
-/** The tick replaces its recorded login when the active credential changes. */
+/** The tick replaces its recorded login when the active credential changes or the login ages out. */
 export const TICK_FORGE_LOGIN_KEY = "tick-forge-login:active";
 
 /** Readings whose lifetime is decided by their owner. */
