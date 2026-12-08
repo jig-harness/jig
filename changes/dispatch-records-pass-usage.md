@@ -16,4 +16,5 @@ release: minor
   also counts the requests of Claude Code subagents whose transcripts sit
   beside their session's, each request once; a pass more than one model ran
   is priced model by model, and its cost is unknown when one of them has no
-  configured price. **Consumer action:** none.
+  configured price or some of its
+  tokens name no model in the transcript. **Consumer action:** none.

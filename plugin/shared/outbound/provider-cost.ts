@@ -45,7 +45,7 @@ export interface PassUsage {
     cacheRead: number;
     output: number;
   };
-  /** Each model's input and output, where more than one used tokens. */
+  /** Each model's input and output, where more than one used tokens or some name no model. */
   byModel?: {
     model: string | null;
     inputTokens: number;

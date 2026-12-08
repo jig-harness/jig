@@ -227,7 +227,7 @@ export interface HarnessUsage {
   partlyReported?: PartlyReported;
   /** The same usage by kind of token, where the harness's output separates them; absent where it does not. */
   tokens?: TokenBuckets;
-  /** Each model's share of the usage, where more than one used tokens; absent otherwise. */
+  /** Each model's share of the usage, where more than one used tokens or some name no model; absent otherwise. */
   byModel?: ModelUsage[];
 }
 

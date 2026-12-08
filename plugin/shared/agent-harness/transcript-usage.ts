@@ -194,7 +194,12 @@ function codexModel(
   return last === undefined ? named : last.model;
 }
 
-/** Each model's share of `uses`; `undefined` where fewer than two used any tokens, and `model` and the totals then say it all. */
+/**
+ * Each model's share of `uses`; `undefined` where at most one named model used
+ * tokens, and `model` and the totals then say it all. Tokens no record names a
+ * model for keep their own share even alone, so settlement never prices them at
+ * the launch's model or a list's one entry.
+ */
 function byModelOf(uses: readonly ModelUsage[]): ModelUsage[] | undefined {
   const models = new Map<string | null, ModelUsage>();
   for (const use of uses) {
@@ -206,7 +211,7 @@ function byModelOf(uses: readonly ModelUsage[]): ModelUsage[] | undefined {
       outputTokens: (sum?.outputTokens ?? 0) + use.outputTokens,
     });
   }
-  return models.size > 1 ? [...models.values()] : undefined;
+  return models.size > 1 || models.has(null) ? [...models.values()] : undefined;
 }
 
 /** One request of the index, and the transcript that first held it. */
