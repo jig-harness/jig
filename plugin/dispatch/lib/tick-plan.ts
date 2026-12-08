@@ -539,6 +539,7 @@ function settleRecords(
       undefined,
       context.weights,
       driversOf(context.drivers),
+      context.apply.machine.wallBackoffMs,
     );
   return all.filter((r) => r.record.repo === repo);
 }

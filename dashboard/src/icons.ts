@@ -275,6 +275,7 @@ export const CAUSE_ICONS = {
   "state-storage": is(HardDrive, "Jig state storage"),
   "dispatch-local-settings": is(FileCog, "host-local dispatch settings"),
   "no-allowed-provider": is(ShieldBan, "no allowed provider account"),
+  "shared-account-quota": is(ShieldAlert, "shared account quota"),
 } satisfies Record<NeedCause, IconWord>;
 
 export const EVERYONE_ICONS = {

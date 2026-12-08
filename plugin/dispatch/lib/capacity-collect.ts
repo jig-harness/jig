@@ -94,9 +94,15 @@ function wallsOf(
   for (const account of accounts) {
     const wall = accountWall(account, nowMs, root, false);
     if (wall === null) continue;
+    const refusal =
+      wall.refusal === "rate-limited" ||
+      wall.refusal === "too-costly" ||
+      wall.refusal === "unauthorized"
+        ? wall.refusal
+        : null;
     walls.set(names.get(account.name) as string, {
       resetAt: isoFromMs(parseMs(wall.resetAt)),
-      refusal: wall.refusal ?? null,
+      refusal,
     });
   }
   return walls;

@@ -45,6 +45,10 @@ import {
 } from "./failure-groups.ts";
 import { failingNotice } from "./notices.ts";
 import { type AccountWeights, skippedAccountNames } from "./local-weights.ts";
+import {
+  sharedAccountQuotaActions,
+  standingSharedAccountQuotaKeys,
+} from "./shared-account-needs.ts";
 import type { TickContext } from "./tick-context.ts";
 import type { OpenedRepo } from "./tick-observe.ts";
 import type { Action, FailureCause, NotifyCause, RecordName } from "./types.ts";
@@ -337,6 +341,27 @@ export function standingWeightsKeys(
   return key === undefined ? [] : [key];
 }
 
+/** Combine standing host notice keys (weights skips + shared-account quota incidents). */
+export function standingHostNoticeKeys(
+  weights: AccountWeights | undefined,
+  machine: Pick<MachineConfig, "accounts" | "wallBackoffMs"> | null | undefined,
+  nowMs: number,
+  root: string,
+): string[] | null {
+  const weightKeys = standingWeightsKeys(weights, machine);
+  const quotaKeys =
+    machine == null
+      ? []
+      : standingSharedAccountQuotaKeys(
+          machine.accounts,
+          nowMs,
+          machine.wallBackoffMs,
+          root,
+        );
+  if (weightKeys === null) return null;
+  return [...weightKeys, ...quotaKeys];
+}
+
 /** The failure ledger's notifications for one opened repository, with `--apply` where this host notifies for it. */
 export function planFailureNotices(
   context: TickContext,
@@ -350,16 +375,23 @@ export function planFailureNotices(
     !opened.stages.has("notify")
   )
     return [];
-  const rows = readFailures(undefined, context.apply.root ?? stateRoot());
+  const root = context.apply.root ?? stateRoot();
+  const rows = readFailures(undefined, root);
   const actions = failureCauses(
     opened.repo.slug,
     opened.repo.path,
     rows,
     machine,
   );
-  const skipped =
-    homeOf(machine, rows) === resolve(opened.repo.path)
-      ? skippedWeightsCause(context.weights, machine)
-      : null;
-  return skipped === null ? actions : [...actions, skipped];
+  const atHome = homeOf(machine, rows) === resolve(opened.repo.path);
+  const skipped = atHome ? skippedWeightsCause(context.weights, machine) : null;
+  const sharedQuota = atHome
+    ? sharedAccountQuotaActions(
+        machine.accounts,
+        context.nowMs,
+        machine.wallBackoffMs,
+        root,
+      )
+    : [];
+  return [...actions, ...(skipped === null ? [] : [skipped]), ...sharedQuota];
 }

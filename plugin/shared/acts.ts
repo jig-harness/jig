@@ -191,6 +191,7 @@ const CAUSE_ACTS: Readonly<Record<string, NeedAct>> = {
   "probe-floor": "Investigate",
   "no-allowed-provider": "Do",
   "dispatch-local-settings": "Investigate",
+  "shared-account-quota": "Do",
 };
 
 /**

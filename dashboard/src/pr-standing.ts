@@ -72,6 +72,7 @@ const NEED_LABEL: Record<LineNeed["cause"], string> = {
   "state-storage": "Jig state storage needs attention",
   "dispatch-local-settings": "host-local dispatch settings are invalid",
   "no-allowed-provider": "no allowed provider account",
+  "shared-account-quota": "A shared account is near or at its quota limit",
 };
 
 const KIND_TONE: Record<StandingKind, StandingTone> = {

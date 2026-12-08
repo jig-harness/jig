@@ -77,6 +77,7 @@ export const PERSON_ACTS = [
   "settle the launch that holds the drive",
   "release the pickup hold",
   "fix the base branch, or acknowledge its commit",
+  "shift the outside consumer or add quota to the shared account",
 ] as const;
 export type PersonAct = (typeof PERSON_ACTS)[number];
 
@@ -120,6 +121,7 @@ const ACT_OF_PERSON: Record<PersonAct, NeedAct> = {
   "settle the launch that holds the drive": "Investigate",
   "release the pickup hold": "Authorize",
   "fix the base branch, or acknowledge its commit": "Investigate",
+  "shift the outside consumer or add quota to the shared account": "Do",
 };
 
 /** What a station waits on: nothing, something that settles by itself, or a person's act. */

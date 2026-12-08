@@ -177,6 +177,7 @@ export function isNeed(
     action.cause !== "waiting" &&
     action.cause !== "drifting" &&
     action.cause !== "ready" &&
+    action.cause !== "shared-account-quota" &&
     !isFailureCause(action.cause)
   );
 }

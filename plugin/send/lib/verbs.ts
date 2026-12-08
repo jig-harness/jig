@@ -39,6 +39,7 @@ export type Request =
   | { verb: "assign" }
   | { verb: "start" }
   | { verb: "retest" | "clear" }
+  | { verb: "quota-failure" }
   | { verb: LabelVerb }
   | AnswerRequest
   | { verb: Exclude<MailboxVerb, "resume"> }

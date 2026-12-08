@@ -107,6 +107,7 @@ them. `--dry-run` shows what a verb would write without writing it.
 | `start` | — | `steward` | yes | Ask the dispatcher of the host that owns the repository to start one steward pass on its next tick, whatever the judgment backlog holds: a request kept on that host, refused, with the rule named, while a steward pass holds the repository or the host's hourly steward budget is spent |
 | `retest` | — | `account` | yes | Ask the local dispatcher's next tick to run the provider account's credential command without waiting for its automatic retry time. This makes no model call |
 | `clear` | — | `account` | yes | Ask the local dispatcher's next tick to clear the provider account's credential need and credential wall |
+| `quota-failure` | `--consumer <name> [--window <window>] [--reset-at <iso>] [--reason <text>]` | `account` | no | Report that an outside consumer sharing the local account failed on its quota: writes a report under the dispatch state that walls the account until the reported reset (or wall_backoff) and raises an urgent shared-account-quota need |
 | `pause` | — | `drive` | no | Pause a running drive at its next round boundary: a directive in the mailbox of the working tree that holds the drive on this machine |
 | `resume` | `<hold-push\|pause\|stop>` | `drive` | no | Withdraw the mailbox directive it names, so the drive goes on past it |
 | `stop` | — | `drive` | no | Stop a running drive at its next round boundary: a mailbox directive |

@@ -23,6 +23,7 @@ import { namedSkillPrompt, routeWords } from "./route-words.ts";
 import { codexUsage, codexUsageBySource } from "./transcript-usage.ts";
 import { codexSessionFiles } from "./session-files.ts";
 import { codexTelemetryReader } from "./session-telemetry.ts";
+import { readCodexQuotaWindows } from "./codex-quota-windows.ts";
 import type {
   AccountIdentity,
   AgentHarness,
@@ -292,6 +293,7 @@ const capabilities: HarnessCapabilities = {
   usage: true,
   classifyStop: false,
   telemetry: true,
+  quotaWindows: true,
 };
 
 const NOT_SUPPLIED = (operation: string) =>
@@ -348,4 +350,5 @@ export const codex: AgentHarness = {
       codexSessionFiles(configDir, sinceMs, walk),
     reader: codexTelemetryReader,
   },
+  readQuotaWindows: readCodexQuotaWindows,
 };

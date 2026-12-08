@@ -63,6 +63,8 @@ const ACTS: Record<NeedCause, PersonAct> = {
   "state-storage": "inspect Jig state storage",
   "dispatch-local-settings": "correct the host-local dispatch settings",
   "no-allowed-provider": "configure an allowed provider account",
+  "shared-account-quota":
+    "shift the outside consumer or add quota to the shared account",
 };
 
 export function personAct(cause: NeedCause): PersonAct {

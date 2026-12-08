@@ -7,6 +7,7 @@
  */
 import { accountStartupNeeds } from "./account-startup.ts";
 import { creditNeeds } from "./provider-park.ts";
+import { sharedAccountQuotaNeeds } from "./shared-account-needs.ts";
 import { weightReport } from "./account-report.ts";
 import { attempt, ok, type Outcome } from "../../shared/outcome.ts";
 import { pluginVersion } from "../../shared/plugin-version.ts";
@@ -188,13 +189,14 @@ function storedFor(slug: string): RepoStored {
   };
 }
 
-function accountsOf(
-  machine: MachineConfig,
+export function accountsOf(
+  machine: Pick<MachineConfig, "accounts" | "wallBackoffMs">,
   records: ReadRecord[],
   nowMs: number,
   codexOptIn: CodexOptIn,
   weights?: import("./local-weights.ts").AccountWeights,
   drivers: readonly HostDriver[] = [],
+  root?: string,
 ): LineAccount[] {
   const refused = notAdmitted(
     machine.accounts,
@@ -205,9 +207,10 @@ function accountsOf(
     machine.accounts,
     records,
     nowMs,
-    undefined,
+    root,
     weights,
     drivers,
+    machine.wallBackoffMs,
   ).map((slots) => ({
     name: slots.account.name,
     weight: weightReport(
@@ -220,6 +223,12 @@ function accountsOf(
     ...(slots.account.stages === undefined
       ? {}
       : { stages: [...slots.account.stages] }),
+    ...(slots.account.outsideConsumers === undefined
+      ? {}
+      : { outsideConsumers: [...slots.account.outsideConsumers] }),
+    ...(slots.account.reserve === undefined
+      ? {}
+      : { reserve: { ...slots.account.reserve } }),
     wall:
       slots.wall === null
         ? null
@@ -227,7 +236,7 @@ function accountsOf(
     wallUnrecorded: slots.wallUnrecorded,
     notAdmitted:
       refused.find((r) => r.account === slots.account.name)?.reason ?? null,
-    ...usagePart(slots.account, nowMs),
+    ...usagePart(slots.account, nowMs, root),
   }));
 }
 
@@ -235,9 +244,10 @@ function accountsOf(
 function usagePart(
   account: MachineAccount,
   nowMs: number,
+  root?: string,
 ): { usage: LineUsage } | Record<never, never> {
   try {
-    const usage = lineUsage(account, undefined, nowMs);
+    const usage = lineUsage(account, root, nowMs);
     return usage === null ? {} : { usage };
   } catch (error) {
     swallow(error, `the usage windows of ${account.name} were not read`);
@@ -618,6 +628,28 @@ function updateHostHealthNeeds(
   });
 }
 
+/** Notification outcomes for shared-account quota needs from this tick's reports. */
+function sharedAccountNotified(
+  reports: readonly RepoReport[],
+  finishedAt: string,
+): Map<string, import("./dashboard-contract.ts").LineNotified> {
+  const map = new Map<string, import("./dashboard-contract.ts").LineNotified>();
+  for (const report of reports) {
+    for (const n of report.notifications) {
+      if (n.cause !== "shared-account-quota") continue;
+      map.set(n.key, {
+        at: n.outcome === "sent" || n.outcome === "already" ? finishedAt : null,
+        outcome: n.outcome,
+        workspace: n.workspace,
+        ...(n.outcome === "waits" || n.outcome === "lost"
+          ? { detail: n.detail }
+          : {}),
+      });
+    }
+  }
+  return map;
+}
+
 /** The merge of the line before with this tick's, read and written under the line's write lock. */
 function writeKept(
   receipt: TickReceipt,
@@ -680,6 +712,13 @@ function writeKept(
       fresh.needs.push(
         ...accountStartupNeeds(machine.accounts),
         ...creditNeeds(machine.accounts),
+        ...sharedAccountQuotaNeeds(
+          machine.accounts,
+          parseMs(receipt.finishedAt),
+          machine.wallBackoffMs,
+          undefined,
+          sharedAccountNotified(reports, receipt.finishedAt),
+        ),
       );
       // Even a whole tick merges: another tick may have written a newer part since this one read.
       // A first write leaves the part of a report that brought nothing out: there is no earlier part to keep.

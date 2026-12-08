@@ -138,6 +138,7 @@ const accountCauseWords: Partial<Record<LineNeed["cause"], string>> = {
   "account-credential-command": "credential command failed",
   "account-startup": "repeated startup failures",
   "account-credit": "credit spent",
+  "shared-account-quota": "shared account quota (urgent)",
 };
 
 /** What a work item's card with no link says. */
