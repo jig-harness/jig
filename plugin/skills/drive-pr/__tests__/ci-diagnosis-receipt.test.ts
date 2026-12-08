@@ -128,8 +128,35 @@ describe("readDiagnosis", () => {
   });
 
   it("reads the stand-down and stale-head markers", () => {
-    expect(read({ standDown: true })).toEqual({ standDown: true });
+    expect(read({ standDown: true })).toEqual({
+      standDown: true,
+      threads: [],
+    });
     expect(read({ staleHead: true })).toEqual({ staleHead: true });
+  });
+
+  it("keeps the well-formed threads a stand-down names, at most 20", () => {
+    expect(read({ standDown: true, threads: ["PRRT_a", "PRRT_b"] })).toEqual({
+      standDown: true,
+      threads: ["PRRT_a", "PRRT_b"],
+    });
+    expect(read({ standDown: true, threads: "PRRT_a" })).toEqual({
+      standDown: true,
+      threads: [],
+    });
+    expect(read({ standDown: true, threads: ["a b", 1, "PRRT_c"] })).toEqual({
+      standDown: true,
+      threads: ["PRRT_c"],
+    });
+    const many = Array.from({ length: 25 }, (_, i) => `PRRT_${i}`);
+    expect(read({ standDown: true, threads: many })).toEqual({
+      standDown: true,
+      threads: many.slice(0, 20),
+    });
+  });
+
+  it("refuses a stand-down carrying any other key", () => {
+    expect(read({ standDown: true, reason: "review" })).toBeNull();
   });
 
   it("refuses a missing or unparsable report", () => {
@@ -232,7 +259,13 @@ describe("judgeReceipt", () => {
   });
 
   it("passes the stand-down marker through", async () => {
-    expect(await judge({ standDown: true }, null)).toEqual({ standDown: true });
+    const marker = { standDown: true, threads: ["PRRT_a"] } as const;
+    expect(
+      await judge({ ...marker, threads: [...marker.threads] }, null),
+    ).toEqual({
+      standDown: true,
+      threads: ["PRRT_a"],
+    });
   });
 });
 

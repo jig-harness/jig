@@ -24,6 +24,27 @@ export function sourceVersion(value: unknown): number | null {
 }
 
 /**
+ * A pull request's answer without what its base and head embed of their
+ * repositories beyond who they are: the rest (`pushed_at`,
+ * `open_issues_count`, `size`) moves with any push or issue anywhere in the
+ * repository, which changes nothing of the pull request's own.
+ */
+export function pullOwnFields(body: unknown): unknown {
+  const pull = record(body);
+  if (pull === null) return body;
+  const side = (value: unknown) => {
+    const end = record(value);
+    if (end === null || !("repo" in end)) return value;
+    const repo = record(end.repo);
+    return {
+      ...end,
+      repo: repo && { id: repo.id ?? null, full_name: repo.full_name ?? null },
+    };
+  };
+  return { ...pull, base: side(pull.base), head: side(pull.head) };
+}
+
+/**
  * A pull request's own facts at its `updated_at`. Its mergeability is kept
  * as GitHub computed it, with the head it was computed for
  * (`mergeableHead`); `authoritative`, a read of the pull request itself,
