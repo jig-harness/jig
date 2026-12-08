@@ -440,8 +440,8 @@ While the hub answers, an enrolled dispatcher still makes these reads:
   waits for. The configuration file and the catalog are fetched the same
   way. These forge reads spend no API quota. When the clone cannot be
   trusted to reach the forge itself, the host reads them on the forge. The
-  App has no Contents permission. Revisit the split if the App is approved to read
-  those refs and files.
+  App has no Contents permission. Revisit the split if the App is approved
+  to read those refs and files.
 - **Fence read-backs and checks at use.** The host reads back its claims
   and checks each fact that gates a write on the system where it writes.
   These include the board read, which grants or withdraws the readiness
