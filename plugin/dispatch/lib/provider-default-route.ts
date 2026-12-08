@@ -1,10 +1,11 @@
 /** Read the routing settings a harness takes from its own account directory. */
+import { codexResponsesConfig } from "../../shared/agent-harness/codex.ts";
 import { join } from "node:path";
 import { isMapping } from "../../shared/config-layers.ts";
 import { readBoundedText } from "../../shared/driver-report.ts";
 import { attempt, ok } from "../../shared/outcome.ts";
 import { type Checked, invalid } from "./machine-values.ts";
-import type { Harness } from "./provider-environment.ts";
+import { type Harness, isRoutingVariable } from "./provider-environment.ts";
 
 const SETTINGS_LIMIT = 1024 * 1024;
 
@@ -34,21 +35,28 @@ function settingsOf(configDir: string, file: string): Checked<string | null> {
 }
 
 /** Codex loads a literal dotenv assignment before startup and expands its value. */
-function codexDotenvRefusal(configDir: string): string | null {
+function codexDotenvRefusal(configDir: string, pinned: boolean): string | null {
   const read = settingsOf(configDir, ".env");
   if (!read.ok) return read.failure.reason;
   // Match dotenvy's optional export prefix and Unicode whitespace, including
   // a leading BOM. Refuse the assignment without expanding or exposing its value.
   const assignment =
-    /^[\p{White_Space}\uFEFF]*(?:export\p{White_Space}+)?OPENAI_BASE_URL\p{White_Space}*=/iu;
-  return read.value?.split("\n").some((line) => assignment.test(line))
-    ? ".env sets OPENAI_BASE_URL; configure the endpoint in config.toml so the route can be verified"
-    : null;
+    /^[\p{White_Space}\uFEFF]*(?:export\p{White_Space}+)?([A-Z_][A-Z_0-9]*)\p{White_Space}*=/iu;
+  for (const line of read.value?.split("\n") ?? []) {
+    const name = assignment.exec(line)?.[1]?.toUpperCase();
+    if (name === undefined) continue;
+    if (name === "OPENAI_BASE_URL")
+      return ".env sets OPENAI_BASE_URL; configure the endpoint in config.toml so the route can be verified";
+    if (pinned && (isRoutingVariable(name) || name.startsWith("CODEX_")))
+      return ".env overrides a variable used by the compatible profile";
+  }
+  return null;
 }
 
 function claudeRouteRefusal(
   settings: Record<string, unknown>,
   check: EndpointRefusal,
+  pinned: boolean,
 ): string | null {
   const env = settings.env;
   if (env === undefined) return null;
@@ -62,6 +70,8 @@ function claudeRouteRefusal(
     }
     // Claude Code versions have disagreed about false-looking values here;
     // the only route we can verify across versions is one without a switch.
+    if (pinned && name !== "ANTHROPIC_BASE_URL" && isRoutingVariable(name))
+      return "settings.json env overrides a variable set by the compatible profile";
     if (CLAUDE_PROVIDER_SWITCHES.has(name))
       return `settings.json env.${name} can select a different provider`;
   }
@@ -133,11 +143,15 @@ export function defaultRouteRefusal(
   harness: Harness,
   configDir: string,
   check: EndpointRefusal,
+  pinnedEndpoint?: string,
 ): string | null {
   if (harness === "opencode") return null;
   const claude = harness === "claude-code";
   if (!claude) {
-    const dotenvRefusal = codexDotenvRefusal(configDir);
+    const dotenvRefusal = codexDotenvRefusal(
+      configDir,
+      pinnedEndpoint !== undefined,
+    );
     if (dotenvRefusal !== null) return dotenvRefusal;
   }
   const file = claude ? "settings.json" : "config.toml";
@@ -145,6 +159,10 @@ export function defaultRouteRefusal(
   if (!read.ok) return read.failure.reason;
   const source = read.value;
   if (source === null) return null;
+  if (!claude && pinnedEndpoint !== undefined)
+    return source === codexResponsesConfig(pinnedEndpoint)
+      ? null
+      : "config.toml differs from the profile's managed Responses configuration";
   const parsed = attempt<unknown, "route-settings-invalid">(
     "route-settings-invalid",
     file,
@@ -153,6 +171,6 @@ export function defaultRouteRefusal(
   if (!parsed.ok || !isMapping(parsed.value))
     return `${file} cannot be parsed to verify the route`;
   return claude
-    ? claudeRouteRefusal(parsed.value, check)
+    ? claudeRouteRefusal(parsed.value, check, pinnedEndpoint !== undefined)
     : codexRouteRefusal(parsed.value, check);
 }
