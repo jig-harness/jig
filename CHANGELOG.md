@@ -404,6 +404,13 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.387.1] - 2026-12-08
+
+### Fixed
+
+- Drive lock recovery tests keep their pass and quota fixtures active while waiting for takeover, so a delayed CI runner can still observe the transition.
+- Keep the bundled YAML parser aligned with its installed source.
+
 ## [0.387.0] - 2026-12-08
 
 ### Added
@@ -13879,7 +13886,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.387.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.387.1...HEAD
+[0.387.1]: https://github.com/jig-harness/jig/compare/v0.387.0...v0.387.1
 [0.387.0]: https://github.com/jig-harness/jig/compare/v0.386.1...v0.387.0
 [0.386.1]: https://github.com/jig-harness/jig/compare/v0.386.0...v0.386.1
 [0.386.0]: https://github.com/jig-harness/jig/compare/v0.385.1...v0.386.0
