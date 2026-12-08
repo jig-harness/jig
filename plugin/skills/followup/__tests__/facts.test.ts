@@ -46,7 +46,7 @@ describe("the items a merge closes", () => {
     expect(read.items.map((item) => item.key)).toEqual(["ENG-12", "ENG-13"]);
   });
 
-  test("reads explicit reference lines when the configured issue-link policy differs", () => {
+  test("does not treat reference lines as transition targets when the configured issue-link policy differs", () => {
     const read = itemOf(
       {
         issue_tracker: { adapter: "linear", team: "ENG" },
@@ -55,10 +55,10 @@ describe("the items a merge closes", () => {
       "Refs ENG-99",
       "eng-12-batch",
     );
-    expect(read.items.map((item) => item.key)).toEqual(["ENG-99"]);
+    expect(read.items.map((item) => item.key)).toEqual(["ENG-12"]);
   });
 
-  test("reads explicit reference lines when issue links are disabled", () => {
+  test("does not treat reference lines as transition targets when issue links are disabled", () => {
     const read = itemOf(
       {
         issue_tracker: { adapter: "linear", team: "ENG" },
@@ -67,7 +67,7 @@ describe("the items a merge closes", () => {
       "Refs ENG-99",
       "eng-12-batch",
     );
-    expect(read.items.map((item) => item.key)).toEqual(["ENG-99"]);
+    expect(read.items.map((item) => item.key)).toEqual(["ENG-12"]);
   });
 
   test("a refs-policy batch reads qualified GitHub issue-link lines", () => {
@@ -106,7 +106,7 @@ describe("the items a merge closes", () => {
     expect(read.items.map((item) => item.key)).toEqual(["#12", "#13"]);
   });
 
-  test("reads bare and qualified links for a GitHub tracker in the PR repository", () => {
+  test("does not treat reference links as transition targets for a GitHub tracker using closes", () => {
     const read = itemOf(
       {
         issue_tracker: {
@@ -123,11 +123,6 @@ describe("the items a merge closes", () => {
       "12-batch",
       "code-org/application",
     );
-    expect(read.items.map((item) => item.key)).toEqual([
-      "#12",
-      "#13",
-      "#14",
-      "#15",
-    ]);
+    expect(read.items.map((item) => item.key)).toEqual(["#12", "#13"]);
   });
 });
