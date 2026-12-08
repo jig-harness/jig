@@ -174,15 +174,20 @@ export async function applyCircuitAnswers(
  * The stop a person's answer to a circuit park asked for: print it and
  * return `INDETERMINATE`, a person's to act on, as the advisory-CI park's
  * manual answer does; `null` when no such answer is recorded. Only a
- * person's `--past-ceiling` lifts it.
+ * person's `--past-ceiling` lifts it. A dry run leaves the runtime stop
+ * marker alone.
  */
-export async function personsCircuitStop(pr: string): Promise<number | null> {
+export async function personsCircuitStop(
+  pr: string,
+  dryRun: boolean,
+): Promise<number | null> {
   const stop = (await openStore(pr)).read().state.circuitStop;
   if (stop === undefined) return null;
-  driverRuntime.personStop = {
-    park: stop.key === DIVERGENCE_PARK ? DIVERGENCE_PARK : ROUND_CEILING_PARK,
-    choice: stop.choice,
-  };
+  if (!dryRun)
+    driverRuntime.personStop = {
+      park: stop.key === DIVERGENCE_PARK ? DIVERGENCE_PARK : ROUND_CEILING_PARK,
+      choice: stop.choice,
+    };
   console.error(
     `circuit breaker: a person answered the ${stop.key} park of PR #${pr} with ${stop.choice} at ${stop.at}, so the drive stays stopped and asks nothing again. To drive it on, a person arms it with --past-ceiling: ${overrideCommand(pr)}`,
   );

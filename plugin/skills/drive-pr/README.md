@@ -22,7 +22,7 @@ A few behaviours worth knowing before you arm one:
 - **CI.** Before reporting success it waits for the repository's [required checks](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) in continuous integration (CI) to pass on the exact final commit. A repository whose CI is expensive can opt into a [CI hold](#ci-hold), which skips the heavy jobs between review rounds and runs them in full once at the end.
 - **Repairs.** When that final CI comes back red, or the PR conflicts with its base and no findings are left, it runs a bounded **repair round** (a CI repair, or a base merge with conflict resolution) and checks again, stopping only once that budget is spent. A CI repair first synchronizes any advanced base before reproducing the failure, so local validation includes the gates and configuration CI uses. A spent CI-repair budget starts one diagnosing session on that head to compare earlier attempts with the CI failure, track the recurring cause, and repair and push. If the diagnosis names an open parked decision and reports no replacement commit, the drive stops for the person's answer. A [standalone park](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), one that names no review thread or finding, also stops the ordinary review loop once the remaining work awaits a person. If the diagnosis instead names a tracker issue, the drive includes it in the handoff. A repair pass is told the failed workflow runs and, for a CI service that reports as commit statuses, each failing status with the page it links to. A cancelled check is not red, nor is a commit status in state `error` whose description says the build was aborted: the drive waits for a replacement and spends no repair pass on it. With no active replacement after a 30-second grace period, it requests one re-run per head, recorded durably across re-arms. Runs that a label write started, the drive's own state labels included, and that the workflow's concurrency cancelled, are re-run once per run attempt outside that budget, as is a run, such as a person's re-run, that they cancelled. For the head's budgeted re-run, or one a person's answer grants, the drive then judges the runs it re-ran, not the cancelled runs it finds again, and waits up to ten minutes for each to show a new attempt or result (a label-caused re-run keeps its own one-minute window); a refused request, or a re-run that never shows one, parks with the runs and recovery for a person; once the person answers the park ("Re-run safely", or an approval), the re-arm grants that head one more re-run, after the same head and CI-hold checks, and waits for its replacement. A failure that only cancelled runs carry, such as an always-run aggregator failing because a job it needs was cancelled, takes the same recovery first, provided no commit status fails and a cancelled job in those runs is unreplaced; a failed job in a cancelled run with no cancelled job is repaired. It never replays a run created under the CI hold, and never counts cancellation as passing. A job the runner stopped at its time limit (`timeout-minutes`) also reads as cancelled, but its check run's annotation says it exceeded the maximum execution time: that is a [timed-out job](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), repaired as a failure rather than re-run, and the repair pass is told the job, its limit and how long it ran. An aborted build has no run for it to request: it waits for a new status for as long as the final-CI witness wait allows (`DRIVE_PR_FINAL_CI_WITNESS_POLLS`), then stops with [`NOT_SETTLED`](../../protocol/drive-exits.md).
 - **Stops.** It stops on a state it names precisely — convergence verified against the exact commit, a merged or closed PR, a conflict it could not resolve, findings that need a human decision ([HITL](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)) — or on one of the operational stops in [the exit table](#the-exit-states--what-you-do-now).
-- **Limits.** It never approves, never merges, and never bypasses a hook.
+- **Limits.** It never approves, never merges, and never bypasses a hook. It instructs each pass not to edit an installed dependency; a dependency changes through a version bump or a committed patch.
 
 Within each evaluation, readers share the same REST observation. Across
 evaluations, the drive revalidates every cached page with GitHub, so unchanged
@@ -606,7 +606,7 @@ It builds the command above for that tree and prints it with what to do next, as
 | `background` | With the session's background execution, as below |
 | `print` | Nowhere: the command is printed for a person to run |
 
-Unless arming is set to `print`, a pickup running under the process runtime gets `status: owed`. It hands
+Unless arming is set to `print`, a pickup the dispatcher started gets `status: owed`. It hands
 the pull request to the dispatcher, which admits its first drive after
 the pickup ends.
 
@@ -1034,7 +1034,10 @@ re-arm hands to the next pass as guidance. Choosing **Finish by hand** or
 **Re-scope or close**, or writing a free answer, keeps the drive stopped. The
 re-arm that reads it records the answer, stops with
 [`INDETERMINATE`](../../protocol/drive-exits.md) for you to act on, and asks
-nothing again, until you arm it with `--past-ceiling`. `jig dispatch` reads
+nothing again, until you arm it with `--past-ceiling`. Its closing report
+names the park and your answer as a stop you chose, with cause
+`needs-person` and the next step to carry the answer out or arm past the
+ceiling, never as a tool failure to investigate. `jig dispatch` reads
 the answer too and launches no re-arm for it: it reports the drive as stopped
 by you, naming the decision and the option you chose, and leaves the pull
 request's labels as parked. Only **Continue driving** and **Allow one more
