@@ -309,3 +309,34 @@ describe("OpenCode 2.x error events", () => {
     ).toBeNull();
   });
 });
+
+test("standard compatible gateway responses use the closed refusal classes", () => {
+  expect(
+    classifyProviderRefusal(
+      'API Error: 401 {"error":{"message":"Invalid API key"}}',
+      AT,
+    ),
+  ).toMatchObject({
+    class: "unauthorized",
+    status: 401,
+  });
+  expect(
+    classifyProviderRefusal(
+      'API Error: 402 {"error":{"message":"Insufficient credits"}}',
+      AT,
+    ),
+  ).toMatchObject({
+    class: "too-costly",
+    status: 402,
+  });
+  expect(
+    classifyProviderRefusal(
+      'API Error: 429 {"error":{"message":"All slots busy"}}\nRetry-After: 15',
+      AT,
+    ),
+  ).toMatchObject({
+    class: "rate-limited",
+    status: 429,
+    resetAtMs: AT + 15_000,
+  });
+});

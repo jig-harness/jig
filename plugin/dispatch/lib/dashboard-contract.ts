@@ -352,10 +352,17 @@ export type QueueSource =
 /**
  * What will happen to a queued target, which is how the page orders them:
  * `starts` when a tick finds a free slot; `held` behind a serialized leader or
- * a person's label; `reported` and not started, whatever waiting; `never`
- * refused by a check it will fail again.
+ * a person's label; `followup-held`, a merged pull request whose follow-up a
+ * person's hold label stands down until a person releases it; `reported` and
+ * not started, whatever waiting; `never` refused by a check it will fail
+ * again.
  */
-export type QueueGroup = "starts" | "held" | "reported" | "never";
+export type QueueGroup =
+  | "starts"
+  | "held"
+  | "followup-held"
+  | "reported"
+  | "never";
 
 export interface LineQueued {
   source: QueueSource;
@@ -420,12 +427,21 @@ export interface LineRepo {
    * whole.
    */
   refusal?: LineRefusal;
-  /** The records that did not read at the newest tick. */
-  failedReads: Array<{ record: string; source: string; detail: string }>;
+  /** The records that did not read at the newest tick; `shadow` marks one a delegated merge policy in shadow mode recorded, as the merging stage would have. */
+  failedReads: Array<{
+    record: string;
+    source: string;
+    detail: string;
+    shadow?: true;
+    /** A shadow's read about one pull request: its number. */
+    pr?: number;
+  }>;
   /** Reads that could hide a waiting card, with the affected targets. */
   waitingUnread?: string[];
   /** What each record's read said about what this repository has, such as no pickups. */
   notes: string[];
+  /** What its delegated merge policy, in shadow mode, decided at the newest tick: each candidate's refusal, or the merge it would have sent. A read the shadow failed stays in `failedReads`, marked `shadow`. Absent when the shadow decided nothing. */
+  shadowMerges?: Array<{ detail: string; pr?: number }>;
   /** Why the board read did not place its converged pull requests at the newest tick; `null` when it did, absent when it did not run. */
   boardUnread?: string | null;
   /** Cards beyond the line's per-repository bound; absent before Ready was read. */

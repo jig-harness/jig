@@ -340,8 +340,9 @@ person.
 
 | Field | Type | When absent | What it does |
 |-------|------|-------------|--------------|
-| `pull_requests.merge.identity.app_id` | positive integer | Delegation disabled | Identifies a dedicated GitHub App with Contents and Pull requests write and Checks read, and Workflows write only to admit a workflow change. The App must have no protection bypass |
-| `pull_requests.merge.identity.installation_id` | positive integer | Delegation disabled | Identifies the App installation. It must select exactly the target repository |
+| `pull_requests.merge.mode` | `merge`, `shadow` | `merge` | `merge` sends the merge through the App. `shadow` runs the policy against live pull requests and records what it would do, and merges nothing (see [Shadow mode](#shadow-mode)) |
+| `pull_requests.merge.identity.app_id` | positive integer | Delegation disabled; optional in `shadow` mode | Identifies a dedicated GitHub App with Contents and Pull requests write and Checks read, and Workflows write only to admit a workflow change. The App must have no protection bypass |
+| `pull_requests.merge.identity.installation_id` | positive integer | Delegation disabled; optional in `shadow` mode | Identifies the App installation. It must select exactly the target repository |
 | `pull_requests.merge.protected_paths` | list of path globs | None | Refuses additional reviewer prompts or configuration, protection definitions, and other paths across all classes |
 | `pull_requests.merge.classes` | ordered list | Delegation disabled | Uses the first class whose selectors match. A refusal in that class leaves the merge to a person |
 
@@ -380,7 +381,75 @@ on that host. The dispatcher reads the stop on each tick.
 A merge record names the class,
 head, destination, checks and certificate. With labels enabled, `jig:auto-merged`
 records the outcome using the repository's label prefix. Ordinary
-post-merge follow-up still applies. [ADR-0030](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
+post-merge follow-up still applies.
+
+#### Shadow mode
+
+With `mode: shadow`, the policy runs against live pull requests before it
+merges any. A [shadow mode](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
+tick runs the merge stage's admission as it would to merge: the host stop
+file, the choice of candidates, the fresh read of the default branch, the
+class and every admission check, and the 60-second admission window. Where
+it would send the merge, it records one line instead:
+`would merge PR #<n> at <head> under class <class>`. Like a merge, it stops
+at the first candidate it would merge, so at most one per repository per
+tick. A tick evaluates a pull request only when the repository has a turn
+with the `rearm` stage, among at most ten candidates taken in rotation, and
+only until one is admitted; a head with an earlier real merge attempt is not
+a candidate.
+
+A shadow records refusals and failed reads exactly as the merging stage
+does, with the same wording. A refusal the policy decides (no class, a
+label, a path, a hold) is a verdict; evidence that does not read, such as a
+fresh snapshot, comparison, tracker, commit or trusted-bot read that does
+not answer, or a stop file that cannot be read, stays a failed read and
+fails the tick as it does in `merge` mode.
+
+A shadow stops where the merge would be sent, so it skips what the merge
+transport checks before its write: the request itself, the limit of 100
+check contexts on the certified head, the re-read of the linked tracker
+facts, the drive's convergence certificate, the review summary and Ready
+timeline, the final read of the pull request, and the host stop check
+before the attempt is recorded. A `would merge` line means the admission
+passed, not that every one of those last checks would.
+
+A shadow needs no App. When `identity` names one, it also checks the App's
+installation and token and the default branch's protection against it, and
+the line says that the App passed eligibility and no bypass or required
+merge queue was found, or why they would refuse it. That is not proof the
+branch would permit the merge: classic push restrictions, for example, are
+not evaluated. A check that gets no answer, or an answer that does not read, is
+recorded as a failed read (`… but the merge App and branch protection
+checks did not read (<class>): <reason>`), not as a refusal. A shadow sends
+no merge, adds no `jig:auto-merged` label, writes no merge journal entry
+and never writes `$JIG_HOME/merge.pause` or raises a need.
+
+Switching a repository from `merge` to `shadow` does not drop what its
+earlier real merges still owe. A tick in either mode first recovers an
+unverified merge (writing `$JIG_HOME/merge.pause`, recording the mismatch and
+raising a need) and finishes pending audits (their comment and
+`jig:auto-merged` label). Those records are not marked as a shadow's.
+
+Because a shadow writes no journal entry, an eligible pull request stays a
+candidate on later ticks. Each evaluation costs the admission reads (the
+default branch snapshot, the comparison, the linked tracker items, the
+review summary, and the Ready timeline where draft-skipping reviewers are
+configured) and, with an App named, the App reads: its installation, two
+installation token mints and its repository listing, then three or more
+protection reads.
+
+The dispatcher marks each of these records as a shadow's (their source is
+`shadow delegated merge at <owner>/<repo>`). The dispatch dashboard shows a
+verdict on the repository's line with a `shadow merge` tag and a failed
+read among the failed reads, prefixed `shadow merge:`; `jig ask` prints
+those about a pull request as its `shadow` field, and the
+`jig dispatch --apply` report marks them `ok shadow` or `FAILED shadow`.
+Compare them with what people merged. A shadow never becomes a merge by
+itself: switching to `mode: merge` is a policy change a person merges on
+the default branch. The dispatcher reads the mode from the default branch,
+like every other field here, and only the `dispatch` component reads it.
+
+[ADR-0030](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
 records the decision.
 
 ### Trusted automation
@@ -2052,7 +2121,7 @@ cannot supply its Bun configuration or preloads, and name the checkout with
 | `dispatch.renotify_after` | duration, or `0s` | `24h`: a notification whose cause still stands this long after it was last sent is sent again, saying since when it has waited, until the cause goes. `0s` sends each one once | dispatch |
 | `dispatch.reviewer_failures_before_escalation` | positive whole number | `3`: how many times a drive can stop on the same pull request head after the configured reviewer says it did not complete the review. At that count the dispatcher raises one need naming the reviewer and holds automatic re-arms until the reviewer reviews that head or the head changes | dispatch |
 | `dispatch.redrive.stalled` | whole number, `0` or more | `1`: how many times the dispatcher re-drives a drive that stalled (exit `14`) at one head commit before a person is told that the same head stopped the same way again. The machine file's [`redrive_max`](#the-machines-dispatch-file) caps it on each host. `0` tells a person at the first stall, with no re-drive. The re-drives of a stall that left work in its tree still run only in that tree. For this setting and the two below, the re-drives of every host that dispatches the repository count together, and the re-drives that draw on the pull request's recovery budget still do | dispatch |
-| `dispatch.redrive.conflict` | whole number, `0` or more | `1`: how many times the dispatcher re-drives a drive that stopped on a conflict with its base (exit `9`, or a failure or a park while its pull request conflicts) at one pair of its head and its base branch's head, so its conflict-resolve round runs again; a head or a base that moves is a new attempt. Capped by the host's `redrive_max`; `0` tells a person at once | dispatch |
+| `dispatch.redrive.conflict` | whole number, `0` or more | `1`: how many times the dispatcher re-drives a drive that stopped on a conflict with its base (exit `9`, or a failure or a park while its pull request conflicts) at one pair of its head and its base branch's head, so its conflict-resolve round runs again; a head or a base that moves is a new attempt. A park is counted at its head alone, and a park waiting on `round-ceiling` or `divergence-stop` is not re-driven. Capped by the host's `redrive_max`; `0` tells a person at once | dispatch |
 | `dispatch.redrive.ci` | whole number, `0` or more | `1`: how many times the dispatcher re-drives a drive whose CI-repair passes were spent (exit `21`) at one head commit. Capped by the host's `redrive_max`; `0` tells a person at once. A head whose CI was diagnosed goes to a person whatever this says | dispatch |
 | `dispatch.labels.enabled` | `true` or `false` | `false`: no label is read or written. `true` turns the [pull request state labels](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) on (below), for every writer (the drive, the follow-up through `jig dispatch marker` and the dispatcher's wrapper, and the dispatcher's tick): a repository with no dispatcher turns them on here too | dispatch, drive-pr |
 | `dispatch.labels.prefix` | string of at most 35 characters, with no comma and no space at either end | `jig:`: put before every label name (`jig:driving`, `jig:ready`, `jig:hold`). A repository whose label taxonomy has a convention of its own picks one that fits it | dispatch, drive-pr |
@@ -2279,7 +2348,12 @@ no state label that promises the dispatcher will act (`jig:stale`, or a
 removes `jig:parked`, `jig:stale` and an unbacked `jig:driving`. A hold never
 keeps a pull request from being ready to merge; the CI hold label
 (`ci.hold_label`) does, since under it the required checks fail on
-purpose.
+purpose. A hold still on a pull request when it merges, whether set before
+the merge or after it, stands its follow-up down until a person releases it
+(`jig send followup@<owner>/<name> <PR> release`): the line and the
+dashboard list it as a follow-up held, naming the merge, apart from the open
+pull requests a hold keeps off, and `jig ask` says the follow-up waits on
+that release.
 
 The same projection has one output on the tracker where the repository
 names `issue_tracker.states.blocked`: each item the pull request links goes
@@ -2705,12 +2779,65 @@ harness it names. Its keys are below; any other key is refused, as anywhere
 in the file. A provider account is admitted only for a harness and provider
 pair the dispatcher knows how to authenticate: `anthropic` and `openrouter`
 on `claude-code`, `openai` on `codex`, and `melious`, `opencode-go` and
-`openrouter` on `opencode`. Any other pair (`gemini` on
-`claude-code`, for example) loads, and is reported on every run as
-configured and not admitted, naming the pair, and nothing is launched on
-it. Its spend cap, the cost of its passes and a provider's refusals are
+`openrouter` on `opencode`. The machine file can also declare a compatible
+provider profile; its accounts are configured, not admitted while the
+harness request path cannot enforce the profile's host pin across redirects.
+An unmapped pair without a profile (`gemini` on `claude-code`, for example)
+loads, and is reported on every run as configured and not admitted, naming
+the pair, and nothing is launched on it. Its spend cap, the cost of its passes and a provider's refusals are
 enforced at admission and as a pass ends
 ([below](#the-spend-cap-a-passs-cost-and-a-providers-refusal)).
+
+#### Compatible provider profiles
+
+Set `provider_profiles` in the machine file to add a provider by name.
+Each profile requires `protocol`, `credential_env` and a nonempty
+`allowed_hosts` list of bare host names. An account using a profile must
+set an explicit `base_url` on one of those hosts. The usual URL checks
+apply, including HTTPS except on pinned loopback addresses. The profile's
+host list is the complete pin for its accounts. The account directory
+settings must agree with the pinned route.
+
+A compatible-profile account is configured, not admitted until its harness
+request path can refuse cross-host redirects. This keeps a redirect from
+sending the repository content or credential to a host outside the profile's
+pin. For a Codex Responses profile, use a dedicated account directory without
+a pre-existing `config.toml`. Jig writes that file with the profile
+endpoint and checks it on subsequent launches. When changing the
+endpoint, use a fresh account directory.
+
+| Protocol | Harness | Required `credential_env` | Example base URL |
+| --- | --- | --- | --- |
+| `anthropic-messages` | `claude-code` | `ANTHROPIC_AUTH_TOKEN` | `https://api.openscale.so/anthropic` |
+| `openai-responses` | `codex` | `OPENAI_API_KEY` | `https://api.openscale.so/v1` |
+
+For example, this declares an OpenScale profile and provider account in the
+machine file.
+
+```yaml
+provider_profiles:
+  openscale:
+    protocol: anthropic-messages
+    credential_env: ANTHROPIC_AUTH_TOKEN
+    allowed_hosts: [api.openscale.so]
+accounts:
+  - name: openscale-claude
+    kind: provider
+    harness: claude-code
+    provider: openscale
+    base_url: https://api.openscale.so/anthropic
+    credential: op://Jig/OpenScale/credential
+    billing: pay-per-token
+    spend_cap: {daily: "20.00"}
+```
+
+The repository must name `openscale` in `dispatch.allowed_providers`, read
+from its default branch. Each profile name selects one protocol. To use
+both endpoints on the same host, declare two profile names and list each
+name the repository permits. OpenCode uses its built-in provider routes.
+The profile's `credential_env` selects the documented harness variable.
+The top-level `credential_env` still lists variables passed only to the
+credential command.
 
 | Key | Default / meaning |
 |-----|-------------------|
@@ -2718,7 +2845,7 @@ enforced at admission and as a pass ends
 | `accounts[].kind` | Required: `provider` |
 | `accounts[].harness` | Required; the program its passes run in: `claude-code`, `codex` or `opencode` (OpenCode 2.x, `>= 2.4.4`; a launch refuses another major release, whose policy and configuration the pins below may not hold). An `opencode` launch is held to the account's provider and base URL: before the stage starts, the wrapper writes global `policies` into `$XDG_CONFIG_HOME/opencode/opencode.json` (denying all providers except the account's own and denying all plugins, outranking any repository `opencode.json`), sets native V2 settings in `OPENCODE_CONFIG_CONTENT` (`providers.<provider>.settings.baseURL`, `share: "disabled"`, `update: "disable"`), removes every `OPENCODE_…` variable the host sets but the account's own key, keeps OpenCode's state in the XDG base directories beneath `config_dir` (`config`, `data`, `state`, `cache`), so its warm dependency cache stays across passes and the host's own OpenCode login is never read, and sets `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` so the host's `~/.claude/CLAUDE.md` never leaks to the provider (in OpenCode 2.x this skips all `CLAUDE.md` files, including repository `CLAUDE.md`, while `AGENTS.md` and skills stay read). The launch points `gh`, `mise` and, where the host keeps its global Git configuration only in its XDG file, `git` back at the host's own, and copies Git's default ignore and attributes files (`git/ignore`, `git/attributes`) from the host's XDG configuration directory into the account's before each launch, so the pass's Git honours them without the rest of the host's XDG configuration. Once the launch ends, the wrapper deletes its sessions' rows from the account's OpenCode database with `opencode session delete`. An `opencode` pass is admitted only on a host that opted in to unattended runs ([a host's opt-in](#a-hosts-opt-in-to-bypass)), which adds `--auto` to its command, and it takes no host pass words. |
 | `accounts[].provider` | Required; the provider it bills, in lowercase letters, digits and dashes, spelled as a repository's [`dispatch.allowed_providers`](#dispatch) spells it (`openrouter`, `gemini`, `anthropic`) |
-| `accounts[].base_url` | Required unless the provider is the harness's own default (`anthropic` on `claude-code`, `openai` on `codex`). When omitted, the dispatcher checks the route in the account's harness settings before admission. Always required on `opencode` (`https://api.melious.ai/v1` for Melious, for example). Where the harness sends its requests, as the URL parser normalizes it (a path keeps its final slash and only the root path's is dropped), written plainly: a path with a `.` or `..` segment, a backslash, a space or a control character is refused, and so the whole machine file fails to load. An `https://` URL (plain `http://` only on a loopback address) with no user name, password, query or fragment, a path with no percent escape (`%`) and no credential-shaped value, on a host the provider's own API answers on (`api.anthropic.com` for `anthropic`, `api.openai.com` for `openai`, `openrouter.ai` for `openrouter`, `generativelanguage.googleapis.com` for `gemini`, `api.melious.ai` for `melious`, `opencode.ai` for `opencode-go`) or one `provider_hosts` names for the provider |
+| `accounts[].base_url` | Required unless the provider is the harness's own default (`anthropic` on `claude-code`, `openai` on `codex`). When omitted, the dispatcher checks the route in the account's harness settings before admission. Always required on `opencode` (`https://api.melious.ai/v1` for Melious, for example). Where the harness sends its requests, as the URL parser normalizes it (a path keeps its final slash and only the root path's is dropped), written plainly: a path with a `.` or `..` segment, a backslash, a space or a control character is refused, and so the whole machine file fails to load. An `https://` URL (plain `http://` only on a loopback address) with no user name, password, query or fragment, a path with no percent escape (`%`) and no credential-shaped value, on a host the provider's own API answers on (`api.anthropic.com` for `anthropic`, `api.openai.com` for `openai`, `openrouter.ai` for `openrouter`, `generativelanguage.googleapis.com` for `gemini`, `api.melious.ai` for `melious`, `opencode.ai` for `opencode-go`) or one `provider_hosts` names for the provider. A compatible profile uses its own `allowed_hosts` list |
 | `accounts[].credential` | Required; a **credential reference**, never the credential: a scheme, `://` and a path with no whitespace (`op://Vault/item/field`), in which nothing reads as a credential. A key written here is refused when the file loads, and the reason withholds it |
 | `accounts[].billing` | `pay-per-token`; how the account is billed. A `pay-per-token` key carries `spend_cap`. A `flat-rate` plan (one whose vendor sells usage windows for a fixed fee) takes no `spend_cap`: its own windows bound it, through the account's [wall](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) and `max_per_account`, as a subscription account's do |
 | `accounts[].spend_cap.daily` | Required for `pay-per-token`; the day's spend cap in US dollars, written as a quoted decimal string (`"20.00"`), more than zero |
@@ -3491,6 +3618,7 @@ pull_requests:
       update_types: [patch, minor, pin, lockfile]
     - dependabot[bot]
   merge:                                 # opt in on the default branch after provisioning the merge App
+    mode: merge                          # or shadow: record what it would merge, merge nothing
     identity:
       app_id: 12345
       installation_id: 67890

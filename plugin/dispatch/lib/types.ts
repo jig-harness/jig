@@ -270,7 +270,7 @@ export interface StaleCause {
    * never in a fresh tree, which would not carry the work.
    */
   tree?: { actor: string; here: boolean };
-  /** Changes an earlier launch of the same record may have acted on before a replay moved `change` on; each counts as re-driven. */
+  /** Changes an earlier launch of the same record may have acted on before a replay moved `change` on, or, for a park on a conflict, the pair of heads it conflicts at; each counts as re-driven. */
   earlier?: string[];
   /** For a stall, a spent CI-repair budget or a stop on a conflict: the re-drives allowed at `change` (`redrive-config.ts`); absent, one. */
   redrives?: number;
@@ -715,6 +715,10 @@ export interface RecordRead {
   failure?: ReadFailure;
   /** The tracker's record only: where each issue facet is kept, and the assigned items lacking one. */
   facets?: FacetRecord;
+  /** A verdict of a delegated merge policy in shadow mode: what it would have done, nothing it did. */
+  shadow?: true;
+  /** A delegated merge stage's record about one pull request: its number. */
+  pr?: number;
 }
 
 /** One issue facet's store as the tick's tracker record shows it. */

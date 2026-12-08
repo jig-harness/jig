@@ -17,7 +17,7 @@ import {
 import { lastEnded, type LogRow } from "../../dispatch/lib/log.ts";
 import { statePath } from "../../dispatch/lib/state.ts";
 import { actOfLineNeed } from "../../shared/acts.ts";
-import { busyHolderNeed } from "./line-needs.ts";
+import { busyHolderNeed, lineQueue } from "./line-needs.ts";
 import { personAct } from "./waiting.ts";
 import { type Holder, type Last, personWait, type WaitsOn } from "./answer.ts";
 import { readComments } from "./forge.ts";
@@ -94,11 +94,19 @@ function waitsOnOf(
       act: actOfLineNeed(busy),
     });
   if (state === "failed") return personWait("re-run the follow-up", detail);
+  const held = heldFollowup(ctx, pr);
+  if (held !== undefined && state === "not claimed")
+    return personWait("remove the label", held.why);
   if (state === "not claimed" && ctx.dispatches)
     return {
       waiting: "the dispatcher's next tick, which starts the follow-up",
     };
   return "none";
+}
+
+/** The newest tick's entry for this pull request's follow-up, where a hold label stands it down. */
+function heldFollowup(ctx: AskContext, pr: number) {
+  return lineQueue(ctx).find((q) => q.pr === pr && q.group === "followup-held");
 }
 
 function holderOf(marker: ReadClaim | null, ctx: AskContext): Holder | "none" {
