@@ -31,6 +31,7 @@
  */
 
 import { checkWorktreeClean } from "./lib/announce-clean.ts";
+import { envWithoutThreadScope } from "./lib/thread-scope.ts";
 import {
   draftSkippersRan,
   withdrawIfSkippersPending,
@@ -370,15 +371,13 @@ async function main(): Promise<number> {
     );
   const skippersPendingEarly = early.pending;
 
-  // Bounded, unlike drive.ts's own status spawn: that one forwards `--timeout`
-  // and is SUPPOSED to poll for as long as the driver asked. This one passes
-  // `--once`, so a single evaluation is the whole contract and an invocation
-  // outliving the helper deadline is a stall rather than a long wait. Left
-  // unbounded it parks the one script whose job is to post a comment a human
-  // acts on without re-deriving it.
+  // Bounded, unlike drive.ts's polling status spawn: a `--once` read outliving
+  // the helper deadline is a stall, not a long wait. Every open thread counts
+  // here, a person's too, whatever scope a drive counts by (`thread-scope.ts`).
+  const env = envWithoutThreadScope();
   const statusRes = await run(
     tsArgv(driveStatus, [pr, "--json", "--once", "--no-count"]),
-    { timeoutSec: helperTimeoutSec, stderr: "ignore" },
+    { timeoutSec: helperTimeoutSec, stderr: "ignore", env },
   );
   const code = statusRes.code;
   let status: Record<string, unknown> = {};
