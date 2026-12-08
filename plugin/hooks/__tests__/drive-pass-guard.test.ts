@@ -133,6 +133,21 @@ test.each([
   expect(refusalFor(command, pass)).toContain("refusing direct forge merge"),
 );
 
+test.each([
+  "gh api repos/example/project/merges -if base=main -if head=branch",
+  "gh api repos/example/project/merges -ifbase=main",
+  "gh api repos/example/project/pulls/42/merge -iXPUT",
+  "gh api repos/example/project/pulls/42/merge -iX PUT",
+  "gh api repos/example/project/pulls/42/merge -X=PUT",
+  'gh api repos/example/project/pulls/42/merge -X "$METHOD"',
+  "gh api repos/example/project/pulls/42/merge $FLAGS",
+  "gh api $FLAGS repos/example/project/pulls/42/merge",
+])(
+  "a drive pass refuses a write however its flags are spelled (%s)",
+  (command) =>
+    expect(refusalFor(command, pass)).toContain("refusing direct forge merge"),
+);
+
 test("an explicit GET remains readable even with gh api fields", () => {
   expect(
     refusalFor(
@@ -441,6 +456,8 @@ test.each([
   ['gh api "$', '{ENDPOINT}" -X PUT'].join(""),
   'gh api "$(cat endpoint)" -X PUT',
   "gh api `cat endpoint` -X PUT",
+  'gh api "repos/o/r/pulls/42/$X/issues" -X PUT',
+  'gh api "repos/$REPO/issues/42/comments" -f body=done',
 ])("an API write to an unreadable endpoint fails closed (%s)", (command) => {
   expect(refusalFor(command, pass)).toContain("built by an expansion");
 });
@@ -448,7 +465,7 @@ test.each([
 test.each([
   'gh api "$ENDPOINT"',
   'gh api "repos/$REPO/pulls/42"',
-  'gh api "repos/$REPO/issues/42/comments" -f body=done',
+  'gh api "repos/o/r/issues/42/comments" -f body="$BODY"',
   'gh api "repos/o/r/pulls?head=$HEAD" -X GET -f state=open',
 ])("reads and readable write targets stay allowed (%s)", (command) => {
   expect(refusalFor(command, pass)).toBeNull();

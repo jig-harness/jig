@@ -498,19 +498,21 @@ const API_OPTIONS_WITH_VALUE = new Set([
   ...["-X", "--method", "-p", "--preview", "--cache"],
 ]);
 
-/** The `key=value` texts that `gh api` reads as request fields. */
-function apiFields(args: string[]): string[] {
+// `-i` takes no value, so another short option may be bundled after it.
+const FIELD_OPTION = /^(?:-i*[fF]=?|--(?:raw-)?field(?:=|$))(.*)$/s;
+const METHOD_OPTION = /^(?:-i*X=?|--method(?:=|$))(.*)$/s;
+
+/** The values `gh api` reads for an option, however it is spelled. */
+function apiValues(args: string[], option: RegExp): string[] {
   return args.flatMap((arg, index) => {
-    if (/^(?:-i*[fF]|--(?:raw-)?field)$/.test(arg))
-      return [args[index + 1] ?? ""];
-    const attached = /^(?:-i*[fF]=?|--(?:raw-)?field=)(.+)$/s.exec(arg);
-    return attached === null ? [] : [attached[1] ?? ""];
+    const match = option.exec(arg);
+    return match === null ? [] : [match[1] || (args[index + 1] ?? "")];
   });
 }
 
 /** An expansion that can supply the query: its field, or a whole argument. */
 function expandedQuery(args: string[]): boolean {
-  const field = apiFields(args).some((text) => {
+  const field = apiValues(args, FIELD_OPTION).some((text) => {
     const [key = ""] = text.split("=", 1);
     return (
       key.includes(EXPANDED) || (key === "query" && text.includes(EXPANDED))
@@ -536,65 +538,58 @@ function graphqlRefusal(args: string[]): string | null {
   );
   const fromFile =
     args.some((arg) => arg === "--input" || arg.startsWith("--input=")) ||
-    apiFields(args).some((text) => /^query=@/i.test(text));
+    apiValues(args, FIELD_OPTION).some((text) => /^query=@/i.test(text));
   if (merges || fromFile) return FORGE_MERGE_REFUSAL;
   return expandedQuery(args) ? UNREADABLE_QUERY_REFUSAL : null;
 }
 
-/** The first argument of `gh api` that no option takes. */
-function apiEndpoint(args: string[]): string {
+/** The arguments of `gh api` that no option takes; the endpoint is the first. */
+function apiPositionals(args: string[]): string[] {
+  const positionals: string[] = [];
   for (let index = 1; index < args.length; index++) {
     const arg = args[index] ?? "";
-    if (!arg.startsWith("-")) return arg;
-    if (
+    if (!arg.startsWith("-")) positionals.push(arg);
+    else if (
       API_OPTIONS_WITH_VALUE.has(arg) ||
       shortOptionConsumesNext(arg, API_OPTIONS_WITH_VALUE)
     )
       index++;
   }
-  return "";
+  return positionals;
 }
 
-/** Whether an expanded endpoint's literal ending can still name a merge. */
-function mayNameMerge(endpoint: string): boolean {
-  const path = endpoint.replace(/[?#].*$/s, "");
-  if (!path.includes(EXPANDED)) return false;
-  // The reference that follows the marker (`$NAME`) is not literal text.
-  const tail = path
-    .slice(path.lastIndexOf(EXPANDED) + 1)
-    .replace(/^(?:\$\{[^}]*\}|\$(?:[A-Za-z_]\w*|[^/])?|\(\))/, "");
-  return ["/merge", "/merges", "/graphql"].some(
-    (target) => target.endsWith(tail) || tail.endsWith(target),
+/** Whether the call may write: only a method and flags that can be read say not. */
+function apiMayWrite(args: string[], positionals: string[]): boolean {
+  const methods = apiValues(args, METHOD_OPTION);
+  // A second positional built by an expansion can supply a method or a field.
+  const hiddenFlags =
+    positionals.length > 1 &&
+    positionals.some((arg) => arg.startsWith(EXPANDED));
+  const writes = methods.some(
+    (method) =>
+      /^(?:PUT|POST|PATCH)$/i.test(method) || method.includes(EXPANDED),
+  );
+  if (writes || hiddenFlags) return true;
+  if (methods.some((method) => /^(?:GET|HEAD)$/i.test(method))) return false;
+  return (
+    apiValues(args, FIELD_OPTION).length > 0 ||
+    args.some((arg) => arg === "--input" || arg.startsWith("--input="))
   );
 }
 
 function githubApiMerge(args: string[]): string | null {
-  const unreadable = mayNameMerge(apiEndpoint(args));
+  const positionals = apiPositionals(args);
+  if (!apiMayWrite(args, positionals)) return null;
   const mergeEndpoint = args.some((arg) =>
     /^(?:https?:\/\/[^/]+)?\/?repos\/[^/]+\/[^/]+\/(?:pulls\/[^/]+\/merge|merges)(?:[?#].*)?$/.test(
       arg,
     ),
   );
-  const explicitWrite = args.some(
-    (arg, index) =>
-      /^(?:--method=|-X)(?:PUT|POST|PATCH)$/i.test(arg) ||
-      (["--method", "-X"].includes(arg) &&
-        /^(?:PUT|POST|PATCH)$/i.test(args[index + 1] ?? "")),
-  );
-  const explicitGet = args.some(
-    (arg, index) =>
-      /^(?:--method=|-X)(?:GET|HEAD)$/i.test(arg) ||
-      (["--method", "-X"].includes(arg) &&
-        /^(?:GET|HEAD)$/i.test(args[index + 1] ?? "")),
-  );
-  const fields = args.some(
-    (arg) =>
-      ["--field", "-f", "--raw-field", "-F", "--input"].includes(arg) ||
-      /^(?:--(?:field|raw-field|input)=|-[fF].+)/.test(arg),
-  );
-  if (!explicitWrite && (explicitGet || !fields)) return null;
   if (mergeEndpoint) return FORGE_MERGE_REFUSAL;
-  return unreadable ? UNREADABLE_ENDPOINT_REFUSAL : null;
+  // An expansion in the path can name any target: its value may hold `/` to
+  // add segments, or `?` and `#` to drop the literal text that follows it.
+  const path = (positionals[0] ?? "").replace(/[?#].*$/s, "");
+  return path.includes(EXPANDED) ? UNREADABLE_ENDPOINT_REFUSAL : null;
 }
 
 function refuseGit(args: string[]): string | null {
