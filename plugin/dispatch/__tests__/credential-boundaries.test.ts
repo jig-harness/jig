@@ -132,6 +132,18 @@ describe("credential value boundaries", () => {
 });
 
 describe("diagnostic redaction boundaries", () => {
+  test("masks credential syntax before omitting another environment value", () => {
+    const omitted = "token";
+    const secret = "opaque-secret";
+    const input = `${omitted}=${secret}\n`;
+    for (let at = 0; at <= input.length; at++) {
+      const redact = createDiagnosticRedactor([omitted]);
+      const output = redact(input.slice(0, at)) + redact(input.slice(at), true);
+      expect(output).toBe(`[omitted]=[redacted]\n`);
+      expect(output).not.toContain(secret);
+    }
+  });
+
   test("omits an environment value that contains a credential-shaped substring", () => {
     const secret = "private-prefix token=abc private-suffix";
     const input = `before ${secret} after\n`;

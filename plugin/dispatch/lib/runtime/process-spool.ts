@@ -174,13 +174,19 @@ function createOmissionRedactor(
 export function createDiagnosticRedactor(
   omit: readonly string[],
 ): (chunk: string, final?: boolean) => string {
-  const redactOmissions = createOmissionRedactor(omit);
   const redactCredentials = createRedactor();
+  // Credential redaction must inspect the original stream, before an
+  // omission can hide an assignment key. Match the corresponding masked form
+  // of each omitted value afterwards so a whole environment value remains
+  // omitted even when it contains credential syntax itself.
+  const redactOmissions = createOmissionRedactor(
+    omit.map((value) => maskCredentials(value, "[redacted]")),
+  );
   return (chunk, final = false) =>
-    redactCredentials(
-      Buffer.from(redactOmissions(chunk, final)),
+    redactOmissions(
+      redactCredentials(Buffer.from(chunk), final).toString("utf8"),
       final,
-    ).toString("utf8");
+    );
 }
 
 /** Keep the tail in memory and bound the file even while a large chunk arrives. */
