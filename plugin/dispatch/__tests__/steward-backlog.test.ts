@@ -129,11 +129,16 @@ afterAll(() => {
 
 type ApplyArgs = Parameters<typeof applySteward>;
 
+/** Admission that always admits: these tests count the digest reads a due pass makes. */
+const ADMITS: NonNullable<ApplyArgs[4]> = async () => ({
+  slots: {} as never,
+});
+
 function stateAt(root: string, records: ReadRecord[] = []): ApplyArgs[0] {
   return {
     root,
     records,
-    machine: { steward: { enabled: true } },
+    machine: { steward: { enabled: true }, accounts: [] },
   } as unknown as ApplyArgs[0];
 }
 
@@ -147,6 +152,7 @@ function observation(actions: Action[]): ApplyArgs[1] {
       owner: true,
       stages: new Set(["steward"]),
       values: {},
+      section: {},
       repo: { slug: REPO },
       report: { launches: [], records: [], actions, running: [] },
     },
@@ -171,6 +177,7 @@ async function apply(
       reads++;
       return { ok: false, failure: { code: "unread", reason: "stopped here" } };
     },
+    ADMITS,
   );
   return { reads, seen };
 }
@@ -312,10 +319,19 @@ describe("the steward's trigger", () => {
         }),
       },
     };
-    await applySteward(stateAt(root), seen, STATION, async () => {
-      reads++;
-      return { ok: false, failure: { code: "unread", reason: "stopped here" } };
-    });
+    await applySteward(
+      stateAt(root),
+      seen,
+      STATION,
+      async () => {
+        reads++;
+        return {
+          ok: false,
+          failure: { code: "unread", reason: "stopped here" },
+        };
+      },
+      ADMITS,
+    );
     expect(reads).toBe(1);
   });
 
