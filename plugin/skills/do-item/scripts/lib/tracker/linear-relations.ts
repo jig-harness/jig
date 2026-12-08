@@ -9,7 +9,7 @@ import { assertMutationOk, record, ShapeError, str } from "./linear-shapes.ts";
 import type { Pager } from "./linear-queue.ts";
 import type { LinearTransport } from "./linear-transport.ts";
 import type { IssueRelation, Tracker } from "./port.ts";
-import { checkRelation, checkUnrelation } from "./requests.ts";
+import { checkRelation, checkUnrelation, refuseSameIssue } from "./requests.ts";
 
 const RELATIONS_QUERY = `
 query TrackerRelations($id: String!, $after: String) {
@@ -134,7 +134,9 @@ export function relationOperations({
 
     async unrelate(key, type, target, signal) {
       checkUnrelation(key, type, target);
+      const own = (await issueId(key, signal)).id;
       const relatedIssueId = (await issueId(target, signal)).id;
+      refuseSameIssue([own, relatedIssueId], key, target, key);
       const where = `relations of ${key}`;
       const held = (
         await nodes(key, RELATIONS_QUERY, "relations", signal)

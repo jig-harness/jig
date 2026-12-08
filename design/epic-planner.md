@@ -160,7 +160,7 @@ GitHub Issues, Linear and Jira alike.
 | Each open child's relations both ways, outside the epic too | `listRelations` |
 | Comments | `listComments` |
 | Write a `blocks` relation | `relate` |
-| Remove a `blocks` relation the plan dropped, or whose source was canceled | Missing: a new `unrelate`, one native removal per adapter |
+| Remove a `blocks` relation the plan dropped, or whose source was canceled | `unrelate` |
 | Close a child as done or canceled, or as a duplicate of another issue | `transition`, `relate(…, "duplicate", …)` |
 | Change a priority | `updateIssue` with `priority`, through the facet store |
 | Write the epic's plan section | `updateIssue` with `description` |

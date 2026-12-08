@@ -60,7 +60,13 @@ function gitHubBlocked(blockers: Record<number, number[]>) {
 function linearAnswers(relations: unknown[]) {
   return (query: string, variables: Record<string, unknown>): unknown => {
     if (query.includes("TrackerIssueId("))
-      return { issue: { id: `uuid-${variables.id}`, team: { id: "t" } } };
+      return {
+        // Linear resolves a key whatever its case.
+        issue: {
+          id: `uuid-${String(variables.id).toUpperCase()}`,
+          team: { id: "t" },
+        },
+      };
     if (query.includes("TrackerRelations("))
       return {
         issue: {
@@ -172,6 +178,14 @@ describe("unrelate on Linear", () => {
     expect(calls.some((c) => c.query.includes("TrackerUnrelate("))).toBe(false);
   });
 
+  it("refuses one issue named twice, whatever its spelling, and writes nothing", async () => {
+    const { t, calls } = linear([relation("r1", "blocks", "ENG-1")]);
+    await expect(t.unrelate("ENG-1", "blocks", "eng-1")).rejects.toThrow(
+      "itself",
+    );
+    expect(calls.some((c) => c.query.includes("TrackerUnrelate("))).toBe(false);
+  });
+
   it("fails when Linear reports the deletion did not succeed", async () => {
     const answer = linearAnswers([relation("r1", "blocks", "ENG-2")]);
     const t = linearTracker({
@@ -203,6 +217,24 @@ describe("unrelate on Jira", () => {
       "DELETE issueLink/l0",
       "DELETE issueLink/l2",
     ]);
+  });
+
+  it("reads an inverted link type the other way round", async () => {
+    const { t, calls } = jira(
+      jiraLinks([
+        { type: "Precedes", inward: "ENG-2" },
+        { type: "Precedes", outward: "ENG-3" },
+      ]),
+      {
+        issue_tracker: {
+          jira: {
+            link_types: { blocks: [{ name: "Precedes", inverted: true }] },
+          },
+        },
+      },
+    );
+    expect(await t.unrelate("ENG-1", "blocks", "ENG-2")).toBe(true);
+    expect(jiraWrites(calls)).toEqual(["DELETE issueLink/l0"]);
   });
 
   it("writes nothing when only the reverse edge or another relation links the two", async () => {
