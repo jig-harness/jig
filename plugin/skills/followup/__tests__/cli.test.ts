@@ -5,6 +5,8 @@
  * settle that refuses an unsettled arm.
  */
 import { describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { planArms } from "../scripts/lib/arms.ts";
 import { startRun } from "../scripts/lib/run.ts";
@@ -62,6 +64,13 @@ describe("followup.ts", () => {
       ]);
       expectSpawnExit(recorded, 0, arm);
     }
+    // The merged item must be planned before the run settles.
+    expectSpawnExit(runScript(root, ["settle"]), 1);
+    writeFileSync(
+      join(root, "issue.json"),
+      JSON.stringify({ found: true, identifier: "ENG-12", labels: [] }),
+    );
+    expectSpawnExit(runScript(root, ["item", join(root, "issue.json")]), 0);
     const run = runScript(root, ["settle", "--json"]);
     expectSpawnExit(run, 0);
     const settled = JSON.parse(run.stdout) as {

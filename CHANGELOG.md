@@ -404,6 +404,51 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.387.0] - 2026-12-08
+
+### Added
+
+- `followup.ts item <issue.json>...` plans where each item the merge closes
+  ends: its state, whether it stays open, and whether the out-of-tree arm
+  files the owed steps or the item holds them. `settle` refuses a merge
+  whose items have no plan, and its report (`leftOpen` in `--json`) lists
+  every merged item the follow-up leaves open, with its state, what it
+  waits on and who closes it. A dispatched follow-up names those items in
+  its closing report.
+
+### Changed
+
+- `/jig:do-item` and `/jig:drive-pr` now tell a pass never to edit an
+  installed dependency (a file under `node_modules` or in the package
+  manager's cache), because an edit there can change that dependency in every
+  other worktree on the machine. They name the declared routes instead: a
+  version bump in the manifest and lockfile, or a patch committed to the
+  repository (`bun patch <package>` and `bun patch --commit <package>` with Bun), and
+  say that a check reporting a modified installed dependency is answered by
+  reinstalling from a clean cache, not by refreshing a vendored copy from
+  it. **Consumer action:** none.
+
+### Fixed
+
+- A serialized area whose converged leader has failing checks can drive an expedited fix when the rest of the group has converged and no drive is active.
+- The dispatcher starts the first drive of a pull request opened by a pickup on Orca, as it does for a pickup under the process runtime.
+- A systemd wake can load a file-backed credential from a source using supported unit specifiers such as `%h`. An unsupported specifier is named in the refusal, and the request stays pending for the timer.
+- A drive that stops because a person's answer to its `round-ceiling` or `divergence-stop` park keeps it stopped no longer reports a tool failure. Its closing report and stop line name the park and the answer, with cause `needs-person` and a next step that carries the answer out or arms the drive with `--past-ceiling`. A drive that stops on a real exit-1 failure still reports `tool-failed` and asks a person to read the log.
+- Dry-run circuit checks leave the drive's in-process stop markers untouched, so later evaluations report the stop they actually reach.
+- The post-merge follow-up (`/jig:followup`) no longer reopens an item its
+  merge closed to park it in `ops_pending` beside the item it files for an
+  unchecked out-of-tree step. Each step a person owes is now tracked in one
+  open item: an item carrying the manual-operations label stays open in
+  `ops_pending` as the steps' home, and nothing else is filed for them; any
+  other item ends at the repository's post-merge state (`done` by default)
+  while each step gets an item of its own.
+
+## [0.386.1] - 2026-12-08
+
+### Fixed
+
+- `jig dispatch check` rejects special files before reading them and applies the inline size limit to the target of an internal link. Git's line-ending conversion still works for unchanged files.
+
 ## [0.386.0] - 2026-12-08
 
 ### Changed
@@ -13834,7 +13879,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.386.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.387.0...HEAD
+[0.387.0]: https://github.com/jig-harness/jig/compare/v0.386.1...v0.387.0
+[0.386.1]: https://github.com/jig-harness/jig/compare/v0.386.0...v0.386.1
 [0.386.0]: https://github.com/jig-harness/jig/compare/v0.385.1...v0.386.0
 [0.385.1]: https://github.com/jig-harness/jig/compare/v0.385.0...v0.385.1
 [0.385.0]: https://github.com/jig-harness/jig/compare/v0.384.0...v0.385.0

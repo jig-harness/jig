@@ -84,7 +84,7 @@ function scenario<T>(
           })),
         ) +
         " }),",
-      'userSpecifiers: (unit) => ({ home: "/home/someone", user: "someone", uid: "1000", unit }),',
+      `userSpecifiers: (unit) => ({ home: ${mode === "wait" ? "process.env.HOME" : '"/home/someone"'}, user: "someone", uid: "1000", unit }),`,
       "}));",
       "const { tickCall, wakeDoctorCheck, wakeTickHere, tickWakeDir } = await import(" +
         JSON.stringify(resolve(import.meta.dir, "../lib/wake-tick.ts")) +
@@ -331,6 +331,25 @@ it("accepts portable characters in a literal credential source path", () => {
       credentials: [{ source: "/etc/credential+production@host.cred" }],
     },
   });
+});
+
+it.skipIf(process.platform === "win32").each([
+  ["%h/tracker.cred", 0, "taking 1 requests"],
+  ["/fixture-home/%Q/tracker.cred", 1, "the specifier %Q"],
+])("handles credential source specifiers in %s", (source, pending, note) => {
+  const result = scenario<{ pending: number; log: string }>(
+    { "jig-dispatch.service": UNIT, "jig-dispatch.timer": TIMER },
+    LAUNCHER,
+    [
+      conf(
+        `[Service]\nLoadCredentialEncrypted=tracker:${source}\nExecStart=\nExecStart=/fixture-home/wrapper dispatch --apply\n`,
+      ),
+    ],
+    "wait",
+    "fixture-only",
+  );
+  expect(result.pending).toBe(pending);
+  expect(result.log).toContain(note);
 });
 
 it.skipIf(process.platform === "win32").each([

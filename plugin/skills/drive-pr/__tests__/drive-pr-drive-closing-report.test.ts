@@ -452,10 +452,17 @@ describe("drive.ts's closing report", () => {
       { env: { ...env, DRIVE_PR_LEDGER: "off" } },
     );
     expectSpawnExit({ ...r, stdout: null }, 1);
-    expect(written(file).person_stop).toEqual({
+    const report = written(file);
+    expect(report.person_stop).toEqual({
       park: "divergence-stop",
       choice: "Finish by hand",
     });
+    expect(report.cause).toBe("needs-person");
+    expect(report.concluded).toStartWith(
+      "PR #999's drive stopped by a person: the divergence-stop park was answered with Finish by hand",
+    );
+    expect(report.suggested_next.owner).toBe("person");
+    expect(report.suggested_next.step).toContain("999 --past-ceiling");
   }, 120_000);
 
   it("is not written for a drive no wrapper named a file for", async () => {
