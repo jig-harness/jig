@@ -96,6 +96,9 @@ test("the website sync stage rejects malformed records without Git history", asy
       0,
       "check-website-sync-record valid record",
     );
+    rmSync(path);
+    mkdirSync(path);
+    expect(await stage.check(root)).toBe(2);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

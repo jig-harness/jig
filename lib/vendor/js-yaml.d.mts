@@ -36,8 +36,5 @@ export type LoadListener = (
 ) => void;
 export function load(
   text: string,
-  options?: {
-    schema?: Schema;
-    listener?: LoadListener;
-  },
+  options?: { schema?: Schema; listener?: LoadListener },
 ): unknown;

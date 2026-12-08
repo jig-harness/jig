@@ -19,18 +19,7 @@ export function readRecordShape(root: string): {
   commit: string;
   date: string;
 } {
-  const path = join(root, RECORD);
-  let text: string;
-  try {
-    if (!lstatSync(path).isFile())
-      throw new Error("the record must be a regular file");
-    text = readFileSync(path, "utf8");
-  } catch (error) {
-    throw new RecordReadError(
-      `cannot read the record (${errorReason(error)})`,
-      error,
-    );
-  }
+  const text = readRecordText(join(root, RECORD));
   let doc: unknown;
   try {
     // The writer emits the hash as a plain scalar, which can look numeric.
@@ -69,6 +58,20 @@ export function readRecordShape(root: string): {
   if (typeof doc.date !== "string" || !isCalendarDate(doc.date))
     throw new RecordShapeError("date must be a valid YYYY-MM-DD calendar date");
   return { commit: doc.commit, date: doc.date };
+}
+
+function readRecordText(path: string): string {
+  try {
+    if (lstatSync(path).isFile()) return readFileSync(path, "utf8");
+  } catch (error) {
+    throw new RecordReadError(
+      `cannot read the record (${errorReason(error)})`,
+      error,
+    );
+  }
+  throw new RecordReadError(
+    "cannot read the record (the record must be a regular file)",
+  );
 }
 
 function errorReason(error: unknown): string {
