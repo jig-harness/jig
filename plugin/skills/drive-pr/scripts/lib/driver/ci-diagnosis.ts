@@ -43,6 +43,8 @@ const PARK_KEY_CHARS = 200;
 export interface StandDown {
   standDown: true;
   threads: string[];
+  /** The driver's own read of the head, taken once the pass ended. */
+  read?: StandDownRead;
 }
 
 export type DiagnosisReport =
@@ -413,9 +415,9 @@ export async function diagnoseCi(
     }
     // A stand-down is judged against the driver's own read of the head, taken
     // with the round gate's view, before anything is recorded for it.
-    const read =
-      "standDown" in receipt ? await readStandDown(context, head) : null;
-    return await settleDiagnosis(context.pr, head, result, receipt, read);
+    if ("standDown" in receipt)
+      receipt.read = await readStandDown(context, head);
+    return await settleDiagnosis(context.pr, head, result, receipt);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -427,12 +429,11 @@ async function settleMailboxExit(
   head: string,
   exit: number,
   receipt: Receipt,
-  read: StandDownRead | null,
 ): Promise<number> {
   if ("standDown" in receipt) {
     const taken = await standDownsAt(pr, head);
     // A stand-down the driver's read confirms is not counted against the head.
-    const counted = read?.reviewWork === true ? 0 : 1;
+    const counted = receipt.read?.reviewWork === true ? 0 : 1;
     if (taken !== null)
       await recordSkipped(pr, head, STOOD_DOWN, taken + counted);
   }
@@ -451,15 +452,13 @@ async function settleUndiagnosed(
   head: string,
   code: number,
   receipt: Receipt,
-  read: StandDownRead | null,
 ): Promise<number | "continue" | null> {
   if ("refused" in receipt)
     return await stopWithDiagnosis(pr, head, receipt.refused);
   // A stand-down is settled by what the driver's read finds, whatever the
   // pass's exit: a pass that stood down and then exited nonzero still left a
   // head with nothing diagnosed on it.
-  if ("standDown" in receipt)
-    return await standDownOutcome(pr, head, receipt, read);
+  if ("standDown" in receipt) return await standDownOutcome(pr, head, receipt);
   if ("staleHead" in receipt)
     return code === 0
       ? await staleHeadOutcome(pr, head)
@@ -504,7 +503,6 @@ async function settleDiagnosis(
     postPassStop?: number;
   },
   receipt: Receipt,
-  read: StandDownRead | null = null,
 ): Promise<number | "continue"> {
   if (result.postPassMailboxExit !== null)
     return await settleMailboxExit(
@@ -512,7 +510,6 @@ async function settleDiagnosis(
       head,
       result.postPassMailboxExit,
       receipt,
-      read,
     );
   if (result.code === 5) return 5;
   if (result.postPassStop !== undefined)
@@ -522,13 +519,7 @@ async function settleDiagnosis(
       result.postPassStop,
       receipt,
     );
-  const undiagnosed = await settleUndiagnosed(
-    pr,
-    head,
-    result.code,
-    receipt,
-    read,
-  );
+  const undiagnosed = await settleUndiagnosed(pr, head, result.code, receipt);
   if (undiagnosed !== null) return undiagnosed;
   if (!("text" in receipt))
     // The receipt is a local file read.
@@ -562,8 +553,8 @@ async function standDownOutcome(
   pr: string,
   head: string,
   receipt: StandDown,
-  read: StandDownRead | null,
 ): Promise<number | "continue"> {
+  const { read } = receipt;
   const earlier = await standDownsAt(pr, head);
   if (earlier === null)
     return stopFinalCi(

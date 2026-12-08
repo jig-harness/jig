@@ -1,6 +1,7 @@
 /** Validate driver options, acquire ownership and keep its resources alive through the round loop. */
 import { fail, isDigits, shellQuote } from "./../cli.ts";
 import { parseDriverOptions, applyPassTimeout } from "./options.ts";
+import { exportThreadScope } from "../thread-scope.ts";
 
 import {
   resolveMaxRounds,
@@ -272,11 +273,8 @@ async function drive(ctx: DriveContext): Promise<number> {
   // from whatever the pass's prompt happens to contain. The argv check below
   // stays as a cheap early typo-catcher; this is the guarantee.
   process.env.DRIVE_PR_TARGET = pr;
-  // The drive's thread scope, stated the same way: every pass inherits it,
-  // so the pass's own gate counts the threads the driver's reads count,
-  // whatever flags the pass remembers to add.
-  if (botsOnly) process.env.DRIVE_PR_BOTS_ONLY = "1";
-  else delete process.env.DRIVE_PR_BOTS_ONLY;
+  // The drive's thread scope, stated the same way (`thread-scope.ts`).
+  exportThreadScope(botsOnly);
 
   // Both shared resources, in a fixed order — see § Single-instance locking.
   // Both are rows of the drive's database: one keyed by PR, one by the working tree
