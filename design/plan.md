@@ -60,10 +60,6 @@ risk that stays.
   check where the credential is used or records that bypass as an accepted
   risk, and the script's check is not called mechanical enforcement until
   it does.
-- **The installed copy**: before a scheduled job runs, the launcher
-  (`plugin/runtime/launcher.ts`) confirms that the plugin copy matches a
-  released version, for example by a digest the release records, and
-  refuses with a named reason in the job's receipt otherwise.
 - **The site's sync record**: in Jig, the gates fail a change to
   `website/content-sync.yaml` that `scripts/website-sync.ts --advance` did
   not make.
