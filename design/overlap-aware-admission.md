@@ -336,8 +336,10 @@ lower-ranked expedited one in the same area. A batch is expedited by its target 
 priority, as its patience is.
 
 A repository whose base-branch fixes are filed High lists `high` as well.
-An empty list expedites nothing. A drive of the fix's pull request still
-meets the serialized area's drive order, which goes by closeness to merge.
+An empty list expedites nothing. The launch records whether the pickup was
+expedited. A converged serialized-area leader with failing checks yields to the pull
+request named by that pickup when all other members are converged and mergeable
+and no drive is active.
 
 ### Pausing pickups on a red base
 

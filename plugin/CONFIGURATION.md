@@ -2290,15 +2290,15 @@ starts one.
 A serialized change area (`serialize: true` on an area of the
 [change-area catalog](#drive) that `drive.change_areas_catalog` names, read
 from the default branch) holds every dispatched pull request that touches
-it but one: the one closest to merge, which the dispatcher drives as any
-other. The rest get no re-arm, takeover or re-drive while they wait, are
+it but one, which the dispatcher drives as any other. The rest get no re-arm, takeover or re-drive while they wait, are
 reported as `held: serialized behind #N in <area>` (and, with the dispatch
 labels on, carry `jig:held`), and
 each hold's start and end is an event row in the outcome log, the end with
-how long it lasted. The order is mechanical, from the ledger and the forge:
-converged and mergeable first, then a drive in progress, then the fewest
-unresolved review threads, then the most rounds, then the oldest. When the
-leader merges or stops touching the area, the next run promotes the next.
+how long it lasted. An active drive or launch claim leads first. Converged and mergeable pull requests rank next. If that leader has
+failing checks, the dispatcher gives the slot to an expedited pickup's
+pull request when it is the only member that has yet to converge. Ties go to the fewest
+unresolved review threads, then the most rounds, then the oldest creation
+time and lowest pull request number.
 A pull request in two serialized areas waits unless it leads both. Only
 the dispatcher's own launches wait: a drive a person arms on a held pull
 request is not stopped, and the run reports that the area has two drives.

@@ -12,18 +12,15 @@
  *    changed files from the forge, and is placed in each serialized area
  *    whose own globs (its `paths` and generator sources: the seeds, never
  *    the `impliedBy` closure) match one of them;
- * 3. each group of two or more is ordered by closeness to merge, read from
- *    the ledger and the forge, never judged: converged and mergeable first,
- *    then a drive in progress (a running driver, this machine's launch
- *    record still holding it, or another host's launch claim with no end),
- *    so every host dispatching the repository orders it alike, then the
- *    fewest unresolved review threads,
- *    then the most rounds, then the oldest (by its creation, then its
- *    number), so the order is the same at every tick until a fact changes;
+ * 3. a drive in progress leads first, including launch claims held here
+ *    or on another host. Then come converged and mergeable pull requests.
+ *    An expedited pickup's pull request can pass a group of idle, converged
+ *    pull requests with failing checks. Ties use the
+ *    fewest unresolved review threads, most rounds, oldest creation time,
+ *    then lowest number, so the ordinary ranking is consistent across groups.
  * 4. the first of each group leads it; a pull request in two groups is held
- *    unless it leads both. The order is the same in every group, so the
- *    first pull request of all leads every group it is in, and no two
- *    groups wait on each other.
+ *    unless it leads both. A group can give the fix its slot while another
+ *    group still holds it.
  *
  * A pull request whose place cannot be told this tick (its files do not
  * read, the catalog does not read, or, in a group of two or more, a
@@ -55,7 +52,7 @@ export interface Hold {
 /** One serialized area's group, as the report shows it. */
 export interface SerialGroup {
   area: string;
-  /** Its members, closest to merge first, each with the facts that placed it. */
+  /** Its members in drive order, each with the facts that placed it. */
   order: Array<{ target: string; place: string }>;
   /** The member the dispatcher drives; `null` while the order cannot be told. */
   leader: string | null;
@@ -123,6 +120,10 @@ export interface ContentionInput {
   launches: readonly ReadRecord[];
   /** The pull requests another host's launch claim holds: a drive in progress there. */
   heldElsewhere?: ReadonlySet<number>;
+  /** Open pull requests named by completed expedited pickups in this repository. */
+  expedited?: ReadonlySet<number>;
+  /** Open pull requests with failed checks in the forge listing. */
+  failingChecks?: ReadonlySet<number>;
 }
 
 const target = (n: number) => `PR #${n}`;
@@ -148,6 +149,7 @@ interface Member {
   mergeable: boolean;
   /** A driver runs on it, or this machine's launch record or another host's launch claim still holds it. */
   driving: boolean;
+  expedited: boolean;
   rounds: number;
   createdAt: string | null;
   /** Its unresolved review threads; read only in a group of two or more. */
@@ -167,6 +169,7 @@ function memberOf(
     pr,
     mergeable: pr.class === "done" && pr.evidence.exit === DRIVE_EXIT.CONVERGED,
     driving: pr.class === "driven" || pr.class === "silent" || recordHolds,
+    expedited: pr.class !== "done" && input.expedited?.has(pr.number) === true,
     rounds: typeof round === "number" ? round : 0,
     createdAt: input.created.get(pr.number) ?? null,
   };
@@ -179,11 +182,11 @@ function byAge(a: Member, b: Member): number {
   return a.createdAt.localeCompare(b.createdAt);
 }
 
-/** Closest to merge first; a tie is broken by age, then number, so the order is stable. */
+/** One order across groups keeps shared members from deadlocking. */
 function closer(a: Member, b: Member): number {
   const keys = [
-    Number(b.mergeable) - Number(a.mergeable),
     Number(b.driving) - Number(a.driving),
+    Number(b.mergeable) - Number(a.mergeable),
     (a.threads ?? 0) - (b.threads ?? 0),
     b.rounds - a.rounds,
     byAge(a, b),
@@ -196,6 +199,7 @@ function placeOf(m: Member): string {
   const parts = [
     m.mergeable ? "converged and mergeable" : m.pr.class,
     ...(m.driving ? ["a drive in progress"] : []),
+    ...(m.expedited ? ["expedited pickup"] : []),
     ...(m.threads === null ? [] : [`${m.threads} unresolved thread(s)`]),
     `${m.rounds} round(s)`,
     `opened ${m.createdAt ?? `as #${m.pr.number}`}`,
@@ -309,7 +313,27 @@ async function orderGroup(
       return `${target(pr.number)}'s review threads do not read (${count}), so the group's order cannot be told`;
     placed.push({ ...base, threads: count });
   }
-  return placed.sort(closer);
+  return leadExpedited(placed.sort(closer), input.failingChecks);
+}
+
+function leadExpedited(
+  placed: Member[],
+  failingChecks: ReadonlySet<number> | undefined,
+): Member[] {
+  // Only yield a slot if no other host following the ordinary order could
+  // launch a competing drive from this group while the fix is starting.
+  const available = placed.filter((m) => !m.mergeable || m.driving);
+  const [fix] = available;
+  const [leader] = placed;
+  if (
+    available.length === 1 &&
+    fix?.expedited &&
+    !fix.driving &&
+    leader?.mergeable &&
+    failingChecks?.has(leader.pr.number)
+  )
+    return [fix, ...placed.filter((m) => m !== fix)];
+  return placed;
 }
 
 /**

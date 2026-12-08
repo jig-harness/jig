@@ -60,7 +60,7 @@ const input = (drives: DrivenPr[]) => ({
 });
 
 describe("serialization's decision", () => {
-  it("orders a group converged and mergeable first, then a drive in progress, then threads, rounds and age", async () => {
+  it("orders a group with a drive in progress first, then converged and mergeable, then threads, rounds and age", async () => {
     const c = await readContention(
       input([
         drive(1, "stale", { round: 9 }),
@@ -75,14 +75,27 @@ describe("serialization's decision", () => {
       ),
     );
     expect(c.report?.groups[0]?.order.map((o) => o.target)).toEqual([
-      "PR #3",
       "PR #2",
+      "PR #3",
       "PR #5",
       "PR #1",
       "PR #4",
     ]);
-    expect([...c.held.keys()].sort()).toEqual([1, 2, 4, 5]);
-    expect(c.held.get(5)).toEqual({ area: "migrations", leader: 3 });
+    expect([...c.held.keys()].sort()).toEqual([1, 3, 4, 5]);
+    expect(c.held.get(5)).toEqual({ area: "migrations", leader: 2 });
+  });
+
+  it("keeps the ordinary leader when a second drive could start beside the expedited fix", async () => {
+    const c = await readContention(
+      {
+        ...input([drive(1, "done", { exit: 0 }), drive(2), drive(3)]),
+        expedited: new Set([2]),
+        failingChecks: new Set([1]),
+      },
+      reads({ 1: ["db/1"], 2: ["db/2"], 3: ["db/3"] }, { 1: 0, 2: 1, 3: 0 }),
+    );
+    expect(c.report?.groups[0]?.leader).toBe("PR #1");
+    expect([...c.held.keys()].sort()).toEqual([2, 3]);
   });
 
   it("orders members the same whatever the input order when some creation times are unknown", async () => {

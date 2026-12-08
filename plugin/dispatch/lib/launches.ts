@@ -194,6 +194,8 @@ export interface LaunchRecord extends RoutineFields {
   passTimeoutSec?: number | null;
   /** For a pickup: it runs as a headless pass of `do-item` through the wrapper. Absent on an interactive pickup an earlier release started. */
   headless?: boolean;
+  /** The pickup qualified for expedited admission when it started. */
+  expeditedPickup?: boolean;
   servedPerson?: string;
   ancestorEpic?: string;
   /** Factory-assigned epic whose authority an unassigned child inherits. */

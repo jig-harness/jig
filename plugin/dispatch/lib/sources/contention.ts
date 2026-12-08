@@ -24,6 +24,7 @@ import {
   observePrFiles,
   summarizePrFiles,
 } from "./pr-files.ts";
+import { pickupResultPr } from "../pickup-arms.ts";
 import type { ReadRecord } from "../launches.ts";
 import { CUT_AT_BOUND, ended, heldRead, type TickBound } from "./bounded.ts";
 import { settleHolds } from "../serial-holds.ts";
@@ -170,13 +171,29 @@ export async function observeContention(
     };
   const where = `${repo.slug}@${repo.defaultBranch}:${path ?? ""}`;
   let catalogText: string | null | undefined;
+  const repoLaunches = launches.filter((r) => r.record.repo === repo.slug);
+  const expedited = new Set(
+    repoLaunches
+      .filter(({ record }) => record.expeditedPickup === true)
+      .map((pickup) => pickupResultPr(pickup, repo)),
+  );
   const contention = await readContention(
     {
       catalogPath: path,
       where,
       drives,
       created: forge.created,
-      launches: launches.filter((r) => r.record.repo === repo.slug),
+      launches: repoLaunches,
+      expedited: new Set(
+        forge.open
+          .filter((pr) => expedited.has(pr.number))
+          .map((pr) => pr.number),
+      ),
+      failingChecks: new Set(
+        forge.open
+          .filter((pr) => pr.failingChecks === true)
+          .map((pr) => pr.number),
+      ),
       ...(forge.heldElsewhere === undefined
         ? {}
         : { heldElsewhere: forge.heldElsewhere }),

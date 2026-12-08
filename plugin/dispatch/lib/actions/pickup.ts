@@ -418,6 +418,7 @@ async function launchOne(
     ...codexLaunchFields(state.codexOptIn),
     headless: true,
     ...served,
+    expeditedPickup: expeditedPickup(ctx.section, after.issue.priority),
     ...batchRecordFields(batch, ctx.section),
     replaces: null,
     facts: `state ${after.issue.state.name}, assignee ${after.issue.assignee?.name ?? "nobody"}`,
