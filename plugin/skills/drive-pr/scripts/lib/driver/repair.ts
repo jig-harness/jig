@@ -289,6 +289,8 @@ export async function runRepairPass(
       dispatched: true,
       code: 1,
       timedOut: false,
+      // Cleanup could not be confirmed and the locks were dropped.
+      unwitnessed: true,
       postPassMailboxExit: null,
     };
   // Mirror the ordinary-pass path's PASS_DEADLINE handling: `run` resolving
@@ -323,6 +325,7 @@ export async function runRepairPass(
       dispatched: true,
       code: res.code,
       timedOut: true,
+      unwitnessed: true,
       postPassMailboxExit: null,
     };
   }

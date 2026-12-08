@@ -75,10 +75,13 @@ import {
 import {
   compatibleRoute,
   type Harness,
+  isLoopbackHost,
+  PROVIDER_PROFILE_HOSTS,
   type ProviderProtocol,
   HARNESS_VENDOR,
   unroutedProvider,
 } from "./provider-environment.ts";
+import { hasRedirectGuard } from "./provider-forwarder.ts";
 import { microsOf } from "../../shared/outbound/provider-money.ts";
 
 /**
@@ -125,10 +128,18 @@ export function providerHold(
     return `configured, not admitted: ${admissionHold}`;
   if (provider.protocol !== undefined)
     return pinnedProfileHold(provider, account.configDir);
-  if (
-    provider.baseUrl !== null ||
-    DEFAULT_ENDPOINT_PROVIDER[provider.harness] !== provider.provider
-  )
+  if (provider.baseUrl !== null) {
+    if (provider.harness !== "claude-code") return null;
+    const refusal = defaultRouteRefusal(
+      provider.harness,
+      account.configDir,
+      () =>
+        "settings.json env.ANTHROPIC_BASE_URL overrides the redirect-guarded endpoint",
+      provider.baseUrl,
+    );
+    return refusal === null ? null : `configured, not admitted: ${refusal}`;
+  }
+  if (DEFAULT_ENDPOINT_PROVIDER[provider.harness] !== provider.provider)
     return null;
   const refusal = defaultRouteRefusal(
     provider.harness,
@@ -153,6 +164,8 @@ function pinnedProfileHold(
   const endpoint = provider.baseUrl;
   if (endpoint === null)
     return "configured, not admitted: a compatible profile requires an explicit endpoint";
+  if (!hasRedirectGuard(provider.harness, provider.protocol))
+    return "configured, not admitted: a compatible provider profile is held until its harness request path refuses cross-host redirects";
   const refusal = defaultRouteRefusal(
     provider.harness,
     configDir,
@@ -162,9 +175,7 @@ function pinnedProfileHold(
         : `${setting} differs from the profile's pinned endpoint`,
     endpoint,
   );
-  return refusal === null
-    ? "configured, not admitted: a compatible provider profile is held until its harness request path refuses cross-host redirects"
-    : `configured, not admitted: ${refusal}`;
+  return refusal === null ? null : `configured, not admitted: ${refusal}`;
 }
 
 /**
@@ -200,7 +211,9 @@ export interface ProviderAccount {
   provider: string;
   /** Where the harness sends its requests; `null` for the program's own default. */
   baseUrl: string | null;
-  /** Extra machine-approved hosts for a route read from the account directory. */
+  /** Allowed hosts pinned by a compatible profile, lower-cased. */
+  allowedHosts?: readonly string[];
+  /** Extra machine-approved hosts for a built-in provider (`provider_hosts`). */
   extraRouteHosts?: readonly string[];
   /** The credential reference, never the credential. */
   credential: string;
@@ -230,15 +243,22 @@ const DEFAULT_CREDENTIAL_TIMEOUT_MS = 10_000;
 /** A provider's name, and a repository allow list's entry. */
 export const PROVIDER_NAME = /^[a-z][a-z0-9-]*$/;
 
-/** The hosts each provider's own API answers on; a base URL elsewhere needs `provider_hosts`. */
-const PROVIDER_PROFILE_HOSTS: Record<string, readonly string[]> = {
-  anthropic: ["api.anthropic.com"],
-  openai: ["api.openai.com"],
-  openrouter: ["openrouter.ai"],
-  gemini: ["generativelanguage.googleapis.com"],
-  melious: ["api.melious.ai"],
-  "opencode-go": ["opencode.ai"],
-};
+/** Every host `provider` is permitted to contact across initial requests and redirects, lower-cased. */
+export function providerAllowedHosts(
+  provider: Pick<
+    ProviderAccount,
+    "provider" | "protocol" | "allowedHosts" | "extraRouteHosts"
+  >,
+): readonly string[] {
+  if (provider.protocol !== undefined)
+    return [...(provider.allowedHosts ?? [])];
+  return [
+    ...new Set([
+      ...ownEntry(PROVIDER_PROFILE_HOSTS, provider.provider),
+      ...(provider.extraRouteHosts ?? []),
+    ]),
+  ];
+}
 
 /**
  * The provider each harness program reaches when no endpoint is set; `null`
@@ -453,15 +473,6 @@ function readProviderProfile(
     harness: route.harness,
     hosts: hosts.value,
   });
-}
-
-/** A loopback host: the only one a plain `http:` base URL may name. */
-function isLoopbackHost(host: string): boolean {
-  return (
-    host === "localhost" ||
-    host === "[::1]" ||
-    /^127(?:\.\d{1,3}){3}$/.test(host)
-  );
 }
 
 /** Why a parsed base URL's form is refused: credentials, a query, or a scheme other than `https:` (`http:` only on loopback); `null` when it is not. */
@@ -872,8 +883,10 @@ export function providerAccount(
     ...served.value,
     provider: {
       ...provider,
-      ...(profile === undefined ? {} : { protocol: profile.protocol }),
-      ...(provider.baseUrl === null && extraRouteHosts.length > 0
+      ...(profile === undefined
+        ? {}
+        : { protocol: profile.protocol, allowedHosts: [...profile.hosts] }),
+      ...(profile === undefined && extraRouteHosts.length > 0
         ? { extraRouteHosts }
         : {}),
     },

@@ -34,9 +34,12 @@ its namespace, stream redaction of a stage's output, removal of the
 original transcripts, the withheld names read once per launch and one
 resolution of the credential per launch. Provider accounts are admitted
 for the built-in harness and provider pairs the routing table names
-(`plugin/dispatch/lib/provider-environment.ts`); a compatible-profile
-account is held until its request path can refuse cross-host redirects, and
-any other pair is reported as configured and not admitted. The spend
+(`plugin/dispatch/lib/provider-environment.ts`) and for the compatible
+provider profiles whose launch runs through Jig's per-launch
+redirect-refusing loopback forwarder (`anthropic-messages` on `claude-code`
+and `openai-responses` on `codex`); a profile whose harness has no
+redirect-guarded request path stays held, and any other pair is reported as
+configured and not admitted. The spend
 cap's admission, each pass's cost on the budget record and the ledger, and
 the 402, 429 and 401 policies are built (`plugin/dispatch/lib/provider-spend.ts`,
 `provider-pass-end.ts`, `provider-park.ts`, `plugin/shared/outbound/provider-*.ts`),
@@ -52,7 +55,9 @@ ended. A subscription pass's row carries no cost and takes no reservation,
 so a report can price its tokens from a rate card; usage that could not be
 read is kept as unavailable or partial, never as zero.
 The rest is not built yet: the allow list's reach over the measurement's replays,
-redirect refusal (see [the routing environment](#the-routing-environment)) and a
+redirect refusal for Codex's built-in `openai` WebSocket route and for a
+built-in Claude Code account whose `settings.json` overrides `ANTHROPIC_BASE_URL`
+(see [the routing environment](#the-routing-environment)), and a
 minimum length beyond 8 characters are not enforced; the
 per-run ceiling is not handed to the harness as its own limit, and a pass
 over it raises no need; Codex's provider refusals inside a drive's pass are
@@ -101,7 +106,7 @@ unknown key in the file is.
 | `kind` | `provider` | required for this kind | |
 | `harness` | a registered harness (`claude-code`, `codex`, `opencode`) | required | The agent harness the account's passes run in |
 | `provider` | lowercase name, `^[a-z][a-z0-9-]*$` | required | The provider the account bills, spelled as a repository's allow list spells it (`openrouter`, `gemini`, `anthropic`) |
-| `base_url` | an `https://` URL | the harness's own default, allowed only for `anthropic` on `claude-code` and `openai` on `codex`; otherwise required, and always on `opencode`, whose launch is [pinned](#the-provider-pin) to it | Where the harness sends its requests. A non-HTTPS URL is refused, except a loopback address. The path carries no percent escape and no credential-shaped value, so a URL whose path does is refused. The host must be one the provider's profile names, or be named in the machine file's `provider_hosts` for that provider. For a built-in route, refusing a redirect to another host is deferred; a compatible-profile account is held out of admission until its request path can enforce that refusal ([the routing environment](#the-routing-environment)). A loopback or private-network address is admitted only when the machine file names it for the account |
+| `base_url` | an `https://` URL | the harness's own default, allowed only for `anthropic` on `claude-code` and `openai` on `codex`; otherwise required, and always on `opencode`, whose launch is [pinned](#the-provider-pin) to it | Where the harness sends its requests. A non-HTTPS URL is refused, except a loopback address. The path carries no percent escape and no credential-shaped value, so a URL whose path does is refused. The host must be one the provider's profile names, or be named in the machine file's `provider_hosts` for that provider. Guarded launches (`claude-code`, `opencode`, and Codex `openai-responses` profiles) route requests through an ephemeral per-launch loopback forwarder that refuses redirects to hosts outside the allowed list ([the routing environment](#the-routing-environment)); any compatible profile whose harness lacks that request path stays held out of admission. A loopback or private-network address is admitted only when the machine file names it for the account |
 | `credential` | a [credential reference](#the-credential-reference) | required | Never the credential itself |
 | `billing` | `pay-per-token` or `flat-rate` | `pay-per-token` | A `flat-rate` plan has no `spend_cap`: its own usage windows bound it, through the account's wall and `max_per_account` |
 | `spend_cap.daily` | decimal US dollars, as a string | required for `pay-per-token` | The day's [spend cap](#the-spend-cap) |
@@ -234,11 +239,14 @@ OpenRouter. Codex uses `openai-responses` with a dedicated Responses adapter in 
 `https://api.openscale.so/anthropic` and Responses at
 `https://api.openscale.so/v1`. Every profile account names its base URL
 explicitly and goes through the existing URL checks. The repository's
-allow list matches the profile name. The launch record carries the protocol
-so the wrapper can check it against the machine configuration before
-resolving the credential. A compatible-profile account is configured, not
-admitted until its harness request path can refuse cross-host redirects, so
-the host pin cannot be bypassed after the initial request.
+allow list matches the profile name. The launch record carries the protocol and allowed hosts
+so the wrapper can check them against the machine configuration before
+resolving the credential. Both `anthropic-messages` (on `claude-code`) and
+`openai-responses` (on `codex`) are admitted because Jig routes their
+launches through its per-launch redirect-refusing loopback forwarder, so the
+profile's `allowed_hosts` pin governs every request and redirect hop. Any
+compatible profile whose harness has no redirect-guarded request path stays
+configured, not admitted.
 
 A pair without a built-in route or a matching profile is held out of
 admission. OpenCode's built-in routes continue to use its provider pin.
@@ -333,14 +341,45 @@ provider account is therefore never admitted for an interactive session,
 and says so in its held reason; its stages run headless.
 
 **Redirects and compatible profiles.** The loader holds a base URL's host to
-the provider's own or one `provider_hosts` names, but the harness, not Jig,
-sends the requests, and Jig cannot see or refuse a redirect a provider
-answers with. A compatible-profile account is therefore held out of
-admission: its profile's host list must govern every request, not only the
-initial one. For the built-in routes, refusing a redirect needs a request
-path Jig controls, such as the proxy [left out](#left-out) below, or a
-harness option that refuses cross-host redirects; until one exists this
-stays deferred.
+the provider's own or one `provider_hosts` (or a profile's `allowed_hosts`)
+names, and the harness programs follow HTTP redirects by default without a
+flag to refuse cross-host targets. Rather than running a resident host-wide
+gateway ([left out](#left-out)), Jig starts an ephemeral in-process loopback
+forwarder (`plugin/dispatch/lib/provider-forwarder.ts`, bound to
+`127.0.0.1:0` with a per-launch 256-bit random path prefix and strict `Host`
+check) inside the launch's supervisor just before a guarded stage starts and
+closes it as soon as the stage exits:
+
+- **Admitted compatible profiles.** `anthropic-messages` (`claude-code`, via
+  `ANTHROPIC_BASE_URL`, with `settings.json` `env.ANTHROPIC_BASE_URL`
+  refused so it cannot override the forwarder) and `openai-responses`
+  (`codex`, keeping `$CODEX_HOME/config.toml` pinned to the profile's
+  canonical `base_url` while passing `-c model_provider="jig-profile"` and
+  `-c model_providers.jig-profile.base_url` to the ephemeral forwarder for
+  that launch, and holding accounts when `drive.codex_pass_args` carries
+  flags that override provider routing such as `-p`/`--profile`, `--oss`,
+  `--local-provider`, or `-c model_provider*`) are both admitted. Any
+  compatible profile whose harness lacks a redirect-guarded request path
+  stays held with that reason.
+- **Built-in routes.** Built-in `claude-code` (`anthropic`, `openrouter`,
+  with `settings.json` `env.ANTHROPIC_BASE_URL` refused when `base_url` is
+  explicit, and leaving a default-route `anthropic` account direct when its
+  `settings.json` sets `ANTHROPIC_BASE_URL`) and `opencode` (`melious`,
+  `opencode-go`, `openrouter`, via `OPENCODE_CONFIG_CONTENT` `baseURL`)
+  also run through the per-launch forwarder. Built-in `codex` (`openai`)
+  uses WebSocket upgrades and ignores `OPENAI_BASE_URL`, so it stays direct.
+- **What every hop enforces.** Every upstream call sends `redirect: "manual"`.
+  A `301`, `302`, `303`, `307`, or `308` response (and any other `3xx` with
+  a `Location` header) is never returned to the harness with `Location`. The
+  forwarder checks the target URL for valid syntax, no userinfo, no
+  HTTPS-to-HTTP downgrade, matching port, membership in the account's
+  allowed hosts, and a 5-hop cap; any refusal returns HTTP 502 with
+  `x-should-retry: false` before the request body or credential can reach
+  that host.
+- **A silent provider.** Each upstream request has 10 minutes to send its
+  response headers, or the harness gets HTTP 504. A response that has started
+  may stream for as long as the stage runs. A forwarder that cannot start
+  refuses the launch before its stage (`redirect-guard`).
 
 ### The credential reference
 
@@ -838,9 +877,13 @@ per-stage profiles; and the ruling on a default harness from the trial.
 
 - **A request-level budget.** Jig does not send the harness's model requests.
   Admission is per launch.
-- **A proxy or gateway** every harness's requests go through. It would count
-  requests exactly, and it is one more process to run and secure on every host,
-  which [ADR-0013](../docs/adr/ADR-0013-records-not-a-daemon.md) declines.
+- **A resident proxy or gateway** every harness's requests go through. It
+  would count requests across launches, and it is one more process to run
+  and secure on every host, which
+  [ADR-0013](../docs/adr/ADR-0013-records-not-a-daemon.md) declines. (The
+  redirect guard above is an ephemeral loopback forwarder inside each
+  guarded launch's supervisor that starts and exits with that one stage, not
+  a resident daemon.)
 - **Automatic failover to another provider.** A refused launch may go to
   another account of the same provider and harness that the repository's list
   allows. It never moves to another provider on its own.
