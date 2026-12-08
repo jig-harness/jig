@@ -5,7 +5,7 @@
  * diagnostic: one bounded line, with every value of the run's environment,
  * its token and its account directory left out, and credentials masked.
  */
-import { credentialRanges } from "../../../shared/credentials.ts";
+import { credentialRanges, redactRanges } from "../../../shared/credentials.ts";
 
 export type ProcessStep =
   | "workspace check"
@@ -63,26 +63,6 @@ export function omitValues(text: string, omit: readonly string[]): string {
 
 /** A half-open range of the original text and the mark that replaces it. */
 export type Redaction = { start: number; end: number; mark: string };
-
-/** Combine overlapping redactions without changing the text used to find either one. */
-function redactRanges(text: string, ranges: Redaction[]): string {
-  ranges.sort((a, b) => a.start - b.start || b.end - a.end);
-  const merged: Redaction[] = [];
-  for (const range of ranges) {
-    const previous = merged.at(-1);
-    if (previous !== undefined && range.start < previous.end) {
-      previous.end = Math.max(previous.end, range.end);
-      if (range.mark === "[redacted]") previous.mark = range.mark;
-    } else merged.push({ ...range });
-  }
-  let last = 0;
-  let redacted = "";
-  for (const range of merged) {
-    redacted += text.slice(last, range.start) + range.mark;
-    last = range.end;
-  }
-  return redacted + text.slice(last);
-}
 
 /**
  * Every range a diagnostic must not carry, found in the original text: each

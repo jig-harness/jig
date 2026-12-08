@@ -102,6 +102,31 @@ export interface CredentialRange {
   end: number;
 }
 
+/** A source range and the text that replaces it. Overlaps prefer the redaction that covers either range. */
+export interface RedactionRange extends CredentialRange {
+  mark: string;
+}
+
+/** Replace overlapping source ranges without allowing one redaction to expose another's suffix. */
+export function redactRanges(text: string, ranges: RedactionRange[]): string {
+  ranges.sort((a, b) => a.start - b.start || b.end - a.end);
+  const merged: RedactionRange[] = [];
+  for (const range of ranges) {
+    const previous = merged.at(-1);
+    if (previous !== undefined && range.start < previous.end) {
+      previous.end = Math.max(previous.end, range.end);
+      if (range.mark === "[redacted]") previous.mark = range.mark;
+    } else merged.push({ ...range });
+  }
+  let last = 0;
+  let redacted = "";
+  for (const range of merged) {
+    redacted += text.slice(last, range.start) + range.mark;
+    last = range.end;
+  }
+  return redacted + text.slice(last);
+}
+
 /** Find credential-bearing source ranges without first rewriting their neighbours: the shared grammar's spans and every exact secret this process holds. */
 export function credentialRanges(text: string): CredentialRange[] {
   const ranges: CredentialRange[] = scanCredentials(text).spans.map(
@@ -131,23 +156,10 @@ export function redactExact(
   }
   if (ranges.length === 0) return text;
 
-  ranges.sort((a, b) => a.start - b.start || b.end - a.end);
-  const merged: Array<{ start: number; end: number }> = [];
-  for (const range of ranges) {
-    const previous = merged.at(-1);
-    if (previous !== undefined && range.start < previous.end) {
-      previous.end = Math.max(previous.end, range.end);
-    } else {
-      merged.push({ ...range });
-    }
-  }
-  let out = "";
-  let last = 0;
-  for (const range of merged) {
-    out += text.slice(last, range.start) + mark;
-    last = range.end;
-  }
-  return out + text.slice(last);
+  return redactRanges(
+    text,
+    ranges.map((range) => ({ ...range, mark })),
+  );
 }
 
 /** Replace every credential-shaped value in `text`, and every exact secret this process holds, with `mark`. */
