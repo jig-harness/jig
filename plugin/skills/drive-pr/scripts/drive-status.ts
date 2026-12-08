@@ -45,8 +45,8 @@ import { pullUrlMismatch, pullUrlParts } from "./lib/status/pr-url.ts";
  *                        returns 4 rather than waiting.
  *   --timeout SECONDS    give up waiting (default 1800). Exits 4.
  *   --interval SECONDS   poll spacing while waiting (default 30, min 5).
- *   --bots-only          count only bot-authored threads, matching the set a
- *                        --bots-only pass actually resolves.
+ *   --bots-only          count only bot-authored threads, as a --bots-only
+ *                        pass does; on too under $DRIVE_PR_BOTS_ONLY=1.
  *   --head SHA           the local head to compare the API head against.
  *                        Defaults to `git rev-parse HEAD`; pass explicitly
  *                        when driving from outside the PR's worktree.
@@ -300,6 +300,7 @@ import { churnRoundsSetting, runChurnBrake } from "./lib/status/churn-brake.ts";
 import { readRoundBlobs } from "./lib/status/round-blobs.ts";
 import { normalizeRoundPaths } from "./lib/state/round-paths.ts";
 import { setProbeFailure } from "./lib/status/probe-stop.ts";
+import { inheritedBotsOnly } from "./lib/thread-scope.ts";
 import {
   backlogVerificationWitness,
   workReport,
@@ -379,7 +380,7 @@ async function main(): Promise<number> {
   let once = false;
   let timeout = 1800;
   let interval = 30;
-  let botsOnly = false;
+  let botsOnly = inheritedBotsOnly();
   let localHead = "";
   let headSync = true;
   let noCount = false;
@@ -1198,13 +1199,12 @@ async function main(): Promise<number> {
   /**
    * Scope for the SWEEP, which is not always the scope for the COUNT.
    *
-   * `--bots-only` narrows both, as before. What this adds is that an UNATTENDED
-   * drive sweeps bot threads whether or not the operator asked to count only
-   * those: `$DRIVE_PR_TARGET` exists exactly when `drive.ts` spawned this gate,
-   * and `drive.ts` is the unattended runner. Resolving a human's
-   * replied-but-open thread with nobody watching is the act
-   * `/resolve-review-comments` § Human threads reserves, and it does not become
-   * permissible because the operator also wanted human threads counted.
+   * `--bots-only` (or a drive's inherited `$DRIVE_PR_BOTS_ONLY`) narrows both.
+   * An UNATTENDED drive also sweeps only bot threads when it counts human ones:
+   * `$DRIVE_PR_TARGET` exists exactly when `drive.ts`, the unattended runner,
+   * spawned this gate, and resolving a human's replied-but-open thread with
+   * nobody watching is the act `/resolve-review-comments` § Human threads
+   * reserves, whatever the operator asked to count.
    *
    * The two scopes may therefore differ, but only in the safe direction. The
    * rule the earlier fix established is that reconciliation must never act on
