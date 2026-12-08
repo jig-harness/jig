@@ -39,7 +39,5 @@ export function load(
   options?: {
     schema?: Schema;
     listener?: LoadListener;
-    /** Refuse collection keys before the loader coerces them to strings. */
-    rejectNonScalarKeys?: boolean;
   },
 ): unknown;

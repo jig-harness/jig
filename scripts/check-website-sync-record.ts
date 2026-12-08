@@ -34,7 +34,22 @@ export function readRecordShape(root: string): {
   let doc: unknown;
   try {
     // The writer emits the hash as a plain scalar, which can look numeric.
-    doc = load(text, { schema: FAILSAFE_SCHEMA, rejectNonScalarKeys: true });
+    // A valid record is a single mapping whose values are scalars. Count
+    // collection nodes while parsing so a collection used as a mapping key is
+    // rejected before js-yaml can coerce it to a string.
+    let collections = 0;
+    doc = load(text, {
+      schema: FAILSAFE_SCHEMA,
+      listener(event, state) {
+        if (
+          event === "close" &&
+          (state.kind === "mapping" || state.kind === "sequence")
+        )
+          collections++;
+      },
+    });
+    if (collections > 1)
+      throw new RecordShapeError("non-scalar mapping keys are not allowed");
   } catch (error) {
     throw new RecordShapeError(`invalid YAML (${errorReason(error)})`, error);
   }
