@@ -251,19 +251,36 @@ describe("the outcome classifier", () => {
     });
   });
 
-  it("names the circuit park and choice when a person's answer stopped a drive", () => {
-    const ended = exited(1);
-    if (ended.state.kind !== "ended") throw new Error("expected a drive exit");
-    ended.state.exit.context =
-      "circuit breaker: a person answered the divergence-stop park of PR #" +
-      ended.record.pr +
-      " with Finish by hand at " +
-      AT +
-      ", so the drive stays stopped and asks nothing again. To drive it on, a person arms it with --past-ceiling: drive";
-    expect(classifyEnded(ended, AT, NONE)).toEqual({
+  it("names the circuit park and choice from the driver's own report", () => {
+    const report = (by: "driver" | "agent") => ({
+      by,
+      at: AT,
+      report: {
+        schema: "closing-report/v1" as const,
+        concluded: "The drive stopped.",
+        suggested_next: { step: "Read the log.", owner: "line" as const },
+        person_stop: {
+          park: "divergence-stop" as const,
+          choice: "Finish by hand",
+        },
+      },
+    });
+    expect(
+      classifyEnded({ ...exited(1), report: report("driver") }, AT, NONE),
+    ).toEqual({
       class: "stopped by person",
       reason: "exit 1, divergence-stop park answered with Finish by hand",
     });
+    expect(
+      classifyEnded({ ...exited(1), report: report("agent") }, AT, NONE).class,
+    ).not.toBe("stopped by person");
+  });
+
+  it("takes no circuit stop from what a drive's output says", () => {
+    const ended = exited(1);
+    if (ended.state.kind !== "ended") throw new Error("expected a drive exit");
+    ended.state.exit.context = `circuit breaker: a person answered the divergence-stop park of PR #${ended.record.pr} with Finish by hand at ${AT}, so the drive stays stopped and asks nothing again.`;
+    expect(classifyEnded(ended, AT, NONE).class).not.toBe("stopped by person");
   });
 
   it("classes an interactive session by its result, else by the wall it still waited on", () => {
