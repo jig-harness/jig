@@ -718,7 +718,14 @@ function joinTargets(
     branchPattern: branchPattern(values),
     pullRequests: [
       ...forge.open.map((p) => ({ number: p.number, head: p.headRefName })),
-      ...forge.merged.map((p) => ({ number: p.number, head: p.head })),
+      ...forge.merged.map(({ number, head, headOid, mergeOid }) => ({
+        number,
+        head,
+        merged: {
+          ...(headOid === undefined ? {} : { headOid }),
+          ...(mergeOid === undefined ? {} : { mergeOid }),
+        },
+      })),
     ],
   };
 }

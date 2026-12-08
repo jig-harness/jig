@@ -390,8 +390,8 @@ function heldMergedFollowup(): { w: World; holder: string } {
   return { w, holder };
 }
 
-describe("jig dispatch with a squash-merged checkout Orca does not list holding a follow-up's branch", () => {
-  it("detaches it, launches the follow-up and lists the checkout and its kept branch, asking no person", async () => {
+describe("jig dispatch with a squash-merged checkout Orca does not list holding a follow-up's head branch", () => {
+  it("launches the follow-up on a branch of its own and leaves the checkout on its branch, asking no person", async () => {
     const { w, holder } = heldMergedFollowup();
     const head = git(w, "-C", holder, "rev-parse", "HEAD");
 
@@ -401,23 +401,15 @@ describe("jig dispatch with a squash-merged checkout Orca does not list holding 
       target: "PR #10",
       action: "followup",
       outcome: "launched",
-      detached: { path: holder, branch: MERGED, head },
     });
+    expect(launched?.detached).toBeUndefined();
     expect(launched?.holder).toBeUndefined();
-    expect(launched?.detail).toContain(
-      `left the idle checkout at ${holder} detached at ${head.slice(0, 12)}, its branch ${MERGED} kept`,
-    );
     expect(
       notifications(receipt).filter((n) => n.cause === "busy-holder"),
     ).toEqual([]);
     expect(git(w, "-C", holder, "rev-parse", "HEAD")).toBe(head);
-    const detached = Bun.spawnSync(
-      ["git", "-C", holder, "symbolic-ref", "-q", "HEAD"],
-      { env: w.env, stdout: "pipe", stderr: "pipe" },
-    );
-    expectSpawnExit(detached, 1, "the holder's HEAD is detached");
-    expect(git(w, "-C", w.repo, "rev-parse", `refs/heads/${MERGED}`)).toBe(
-      head,
+    expect(git(w, "-C", holder, "symbolic-ref", "--short", "HEAD")).toBe(
+      MERGED,
     );
   }, 90_000);
 });

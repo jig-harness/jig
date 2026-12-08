@@ -499,7 +499,13 @@ describe("a merged pull request from the hub's copy", () => {
     without: string[] = [],
   ) => ({
     ...held(
-      { state: "closed", merged: true, mergedAt: MERGED_AT, ...extra },
+      {
+        state: "closed",
+        merged: true,
+        mergedAt: MERGED_AT,
+        mergeCommit: "b".repeat(40),
+        ...extra,
+      },
       without,
     ),
     open: false,
@@ -515,6 +521,8 @@ describe("a merged pull request from the hub's copy", () => {
       url: `https://github.com/${SLUG}/pull/7`,
       title: "Bump a dependency",
       head: "renovate/dep",
+      headOid: "a".repeat(40),
+      mergeOid: "b".repeat(40),
       mergedAt: MERGED_AT,
       createdAt: AT,
     };
@@ -523,6 +531,11 @@ describe("a merged pull request from the hub's copy", () => {
       value: { ...listed, labels: ["dependencies", "drive"], body: "" },
     });
     expect(heldMerge(merge(), false)).toEqual({ ok: true, value: listed });
+    const mergeOid = "c".repeat(40);
+    expect(heldMerge(merge({ mergeCommit: mergeOid }), false)).toEqual({
+      ok: true,
+      value: { ...listed, mergeOid },
+    });
   });
 
   it("is not served when the copy holds it open, unmerged or in part, and is malformed when a fact does not read", () => {
@@ -531,6 +544,10 @@ describe("a merged pull request from the hub's copy", () => {
     expect(code(merge({}, ["mergedAt"]))).toBe("not-held");
     expect(code(merge({}, ["labels"]))).toBe("not-held");
     expect(code(merge({}, ["labels"]), false)).toBe("served");
+    expect(code(merge({}, ["mergeCommit"]))).toBe("not-held");
+    // A copy without the head commit cannot match the pull request's branch.
+    expect(code(merge({}, ["head"]))).toBe("not-held");
+    expect(code(merge({ head: 7 }))).toBe("malformed");
     // A copy with no description is not one with an empty description.
     expect(code(merge({}, ["body"]))).toBe("not-held");
     expect(code(merge({}, ["body"]), false)).toBe("served");

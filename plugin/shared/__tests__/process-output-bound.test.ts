@@ -19,3 +19,18 @@ it("keeps a complete character that fits and drops one the bound cuts", async ()
   // U+FFFD takes three bytes and each e-acute two: the bound's sixth byte is the first byte of the second e-acute, so that character is dropped.
   expect(done.stdout).toBe("\u{FFFD}\u00e9");
 });
+
+it("counts redacted error output against the bound as it arrives", async () => {
+  // A redactor that holds every chunk back must not hide a runaway stream
+  // from the bound: the incoming bytes are what the bound limits.
+  const done = await run(
+    [
+      "bun",
+      "-e",
+      "for (let i = 0; i < 64; i++) process.stderr.write('x'.repeat(4096)); await Bun.sleep(30000)",
+    ],
+    { timeoutSec: 15, maxBufferBytes: 8192, redactStderr: () => "" },
+  );
+  expect(done.bufferExceeded).toBe(true);
+  expect(done.timedOut).toBe(false);
+}, 20_000);

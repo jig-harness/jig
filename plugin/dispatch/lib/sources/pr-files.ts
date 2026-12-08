@@ -1,7 +1,8 @@
 /** Read the changed files of every open pull request, reusing a complete comparison between ticks. */
 import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
 import { isoFromMs } from "../../../shared/time.ts";
-import { branchHead, type ListedPr, pullRequestFiles } from "../forge.ts";
+import { branchHead, type ListedPr } from "../forge.ts";
+import { pullRequestFiles } from "../forge-files.ts";
 import { pickupReads } from "../pickup-reads.ts";
 import { readFailureOf } from "../read-failures.ts";
 import type { ReadFailure } from "../types.ts";

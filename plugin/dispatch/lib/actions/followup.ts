@@ -14,9 +14,9 @@
  * 2. admit an account with a free slot and no wall, as a drive's pass is
  *    admitted (under the pass deadline it runs under), and check that the
  *    wrapper's environment resolves to that account's identity;
- * 3. the pull request's workspace: the one joined to it, else its head
- *    branch opened (a branch the merge deleted is cut from the base) in a
- *    workspace named for the follow-up and the pull request (`dispatched`
+ * 3. the pull request's workspace: the one joined to it, else a branch
+ *    of its own from the merge result, in a workspace named for
+ *    the follow-up and the pull request (`dispatched`
  *    in `runtime/port.ts`), under the launch record's id minted here, from
  *    the follow-ups' own lane (`followup-lane.ts`), whose cap and per-tick
  *    budget are checked before the account is admitted;
@@ -168,17 +168,29 @@ async function heldNow(
     : `its labels cannot be read again: ${hold.failure.reason}`;
 }
 
+/** The trusted claims, or the reason the fresh read cannot proceed. */
+async function claimsAfterHold(
+  repo: RepoTarget,
+  ctx: FollowupContext,
+  pr: number,
+): Promise<SharedClaim[] | string> {
+  const hold = await heldNow(ctx, pr);
+  if (hold !== null) return hold;
+  const claims = await ctx.shared.records.list(targetOf(repo, pr), "followup");
+  return claims.ok
+    ? claims.value.filter((c) => c.trusted)
+    : claims.failure.reason;
+}
+
 /** Why the follow-up must stand down now: a person's label, or a marker already on the pull request; `null` when neither. */
 async function standsDown(
   repo: RepoTarget,
   ctx: FollowupContext,
   pr: number,
 ): Promise<string | null> {
-  const hold = await heldNow(ctx, pr);
-  if (hold !== null) return hold;
-  const claims = await ctx.shared.records.list(targetOf(repo, pr), "followup");
-  if (!claims.ok) return claims.failure.reason;
-  return claims.value.some((c) => c.trusted)
+  const claims = await claimsAfterHold(repo, ctx, pr);
+  if (typeof claims === "string") return claims;
+  return claims.length > 0
     ? "a follow-up marker is already on the pull request"
     : null;
 }
@@ -189,11 +201,9 @@ async function changed(
   ctx: FollowupContext,
   pr: number,
 ): Promise<string | null> {
-  const hold = await heldNow(ctx, pr);
-  if (hold !== null) return hold;
-  const claims = await ctx.shared.records.list(targetOf(repo, pr), "followup");
-  if (!claims.ok) return claims.failure.reason;
-  const [first] = claims.value.filter((c) => c.trusted);
+  const claims = await claimsAfterHold(repo, ctx, pr);
+  if (typeof claims === "string") return claims;
+  const [first] = claims;
   if (first !== undefined)
     return `a follow-up marker appeared since the plan read it (comment ${first.id} by ${first.login})`;
   let sessions: SessionsReport;
@@ -209,7 +219,7 @@ async function changed(
     : null;
 }
 
-/** The pull request's workspace: the one joined to it, else its head branch opened within the follow-ups' lane. */
+/** The pull request's workspace: the one joined to it, else one opened at the merge commit within the follow-ups' lane. */
 async function workspaceFor(
   state: ApplyState,
   repo: RepoTarget,
@@ -221,7 +231,14 @@ async function workspaceFor(
   return openWithinBudget(
     state,
     repo,
-    { pr: pr.number, head: pr.head, purpose: "followup", dispatched: named },
+    {
+      pr: pr.number,
+      head: pr.head,
+      purpose: "followup",
+      ...(pr.headOid === undefined ? {} : { headOid: pr.headOid }),
+      ...(pr.mergeOid === undefined ? {} : { mergeOid: pr.mergeOid }),
+      dispatched: named,
+    },
     true,
   );
 }
@@ -570,7 +587,7 @@ type Marked = LaunchRecord & { pr: number; marker: number };
 /**
  * The fresh read a marked record's replay needs: no hold on the pull
  * request, the record's own marker still the earliest trusted one, naming
- * it and carrying no end, and no session joined to the pull request. A read
+ * it and carrying no end, a workspace still joined to the pull request, and no session joined to it. A read
  * that fails waits; one that finds otherwise can never prove the replay
  * safe.
  */
@@ -589,7 +606,7 @@ async function replaySafety(
   if (!claims.ok) return { wait: claims.failure.reason };
   const lost = markerLost(record, claims.value);
   if (lost !== null) return { never: lost };
-  return sessionsFree(ctx, record.pr, runTabs);
+  return sessionsFree(ctx, record, runTabs);
 }
 
 /** Why the record's own marker no longer holds its follow-up for it; `null` while it does. */
@@ -614,33 +631,54 @@ function markerLost(
  */
 async function sessionsFree(
   ctx: FollowupContext,
-  pr: number,
+  record: Marked,
   runTabs: string[],
 ): Promise<ReplaySafety> {
-  const read = await holdingAfterTabs(ctx.sessions, pr, ctx.closeTabs);
+  const read = await holdingAfterTabs(ctx.sessions, record.pr, ctx.closeTabs);
   runTabs.push(...read.lines);
   const { sessions, held } = read;
-  const joined = (w: { prs: number[] }): boolean => w.prs.includes(pr);
   if (held.kind === "unknown")
     return held.workspace === undefined
       ? { wait: held.reason }
       : { wait: held.reason, workspace: held.workspace };
-  // A terminal the runtime cannot report beside a joined workspace is an
-  // uncertainty, not a verdict, even when a reported agent is working: wait
-  // for it to clear rather than marking the record never replayable.
-  const unread = sessions?.ok
-    ? sessions.workspaces.find((w) => joined(w) && w.unverifiableTerminals > 0)
-    : undefined;
-  if (unread !== undefined)
-    return {
-      wait: `workspace ${unread.path} has ${unread.unverifiableTerminals} terminal(s) whose agents the runtime cannot report${unread.unverifiableReason === undefined ? "" : `: ${unread.unverifiableReason}`}`,
-      workspace: unread.path,
-    };
+  const unread = unreadTerminals(sessions, record.pr);
+  if (unread !== null) return unread;
   if (held.kind === "running")
     return {
       never: `a session is joined to its pull request: ${held.workspaces.map((w) => w.path).join(", ")}`,
     };
+  if (
+    sessions?.ok &&
+    !sessions.workspaces.some(
+      (w) => w.path === record.workspace?.path && w.prs.includes(record.pr),
+    )
+  )
+    return {
+      never:
+        "its recorded workspace is no longer joined to the merged pull request",
+    };
   return null;
+}
+
+/**
+ * A terminal the runtime cannot report beside a joined workspace is an
+ * uncertainty, not a verdict, even when a reported agent is working: wait
+ * for it to clear rather than marking the record never replayable.
+ */
+function unreadTerminals(
+  sessions: Awaited<ReturnType<typeof holdingAfterTabs>>["sessions"],
+  pr: number,
+): ReplaySafety | null {
+  const unread = sessions?.ok
+    ? sessions.workspaces.find(
+        (w) => w.prs.includes(pr) && w.unverifiableTerminals > 0,
+      )
+    : undefined;
+  if (unread === undefined) return null;
+  return {
+    wait: `workspace ${unread.path} has ${unread.unverifiableTerminals} terminal(s) whose agents the runtime cannot report${unread.unverifiableReason === undefined ? "" : `: ${unread.unverifiableReason}`}`,
+    workspace: unread.path,
+  };
 }
 
 /** Whether a read record is a pending follow-up of `repo` with its marker posted. */

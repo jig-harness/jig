@@ -114,6 +114,7 @@ interface Listed {
   createdAt?: string;
   updatedAt?: string;
   mergedAt?: string;
+  mergeCommit?: { oid: string };
   mergeable?: string;
   isDraft?: boolean;
   isCrossRepository?: boolean;
@@ -158,10 +159,24 @@ const restLogin = (author: Listed["author"]) =>
       ? `${author.login.slice("app/".length)}[bot]`
       : author.login;
 
+/** The closing references a listed pull request carries, and whether the list is whole. */
+const closingFacts = (closing: Listed["closingIssuesReferences"]) => ({
+  refs: (closing?.nodes ?? []).map((n) => ({
+    number: n.number,
+    repository: n.repository.nameWithOwner,
+  })),
+  complete: closing?.pageInfo.hasNextPage !== true,
+});
+
+/** The mergeability a listed pull request reports, keyed to the head it was read at. */
+const mergeableFacts = (pr: Listed, head: string) =>
+  pr.mergeable === undefined
+    ? {}
+    : { mergeable: MERGEABLE[pr.mergeable], mergeableHead: head };
+
 /** A listed pull request's own facts as GitHub's REST resources give them. */
 function headerFacts(pr: Listed, head: string): Record<string, unknown> {
   const merged = pr.mergedAt !== undefined;
-  const closing = pr.closingIssuesReferences;
   return {
     title: pr.title ?? "",
     state: merged ? "closed" : "open",
@@ -178,17 +193,11 @@ function headerFacts(pr: Listed, head: string): Record<string, unknown> {
     headRef: pr.headRefName ?? null,
     headRepo: pr.isCrossRepository === true ? "someone/fork" : SLUG,
     mergedAt: pr.mergedAt ?? null,
+    // The hub writes a merged pull request's merge commit beside its merge time.
+    ...(merged ? { mergeCommit: pr.mergeCommit?.oid ?? null } : {}),
     labels: (pr.labels ?? []).map((l) => l.name).sort(),
-    closing: {
-      refs: (closing?.nodes ?? []).map((n) => ({
-        number: n.number,
-        repository: n.repository.nameWithOwner,
-      })),
-      complete: closing?.pageInfo.hasNextPage !== true,
-    },
-    ...(pr.mergeable === undefined
-      ? {}
-      : { mergeable: MERGEABLE[pr.mergeable], mergeableHead: head }),
+    closing: closingFacts(pr.closingIssuesReferences),
+    ...mergeableFacts(pr, head),
   };
 }
 
