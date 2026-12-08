@@ -1144,7 +1144,8 @@ stops admit it on a mechanical state:
   recorded as `ceilingRaised` and published to the ledger: an answer to the
   park choosing **Allow one more budget**, read by the next re-arm, or
   `--past-ceiling` on `drive.ts` or `arm-drive.ts`, which implies
-  `--rearm-budget`. Any other answer to `round-ceiling`, and any answer to
+  `--rearm-budget`. A choice to drive on takes effect with or without a note.
+  The next pass receives the note as guidance. Any other answer to `round-ceiling`, and any answer to
   `divergence-stop` but **Continue driving**, keeps the drive stopped: the
   re-arm records it as `circuitStop` and stops with `INDETERMINATE`, asking
   nothing again, until a person's `--past-ceiling`. The dispatcher reads the

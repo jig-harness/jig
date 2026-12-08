@@ -211,17 +211,21 @@ export async function parkCircuit(
 
 /** Whether a person's answers to the `round-ceiling` park choose the override. */
 export function answerRaisesCeiling(verdict: PendingVerdict): boolean {
-  return answersChooseOption(verdict, ROUND_CEILING_PARK, PAST_CEILING_OPTION);
+  return answersChooseOption(verdict, ROUND_CEILING_PARK, PAST_CEILING_OPTION, {
+    allowNote: true,
+  });
 }
 
 /** Whether a person's answers to the `divergence-stop` park choose to continue driving. */
 export function answerContinuesDivergence(verdict: PendingVerdict): boolean {
-  return answersChooseOption(verdict, DIVERGENCE_PARK, CONTINUE_OPTION);
+  return answersChooseOption(verdict, DIVERGENCE_PARK, CONTINUE_OPTION, {
+    allowNote: true,
+  });
 }
 
 /**
  * Whether a person answered a circuit park with anything but the option
- * that drives on (another option, a note, or a free answer): the drive then
+ * that drives on (another option or a free answer): the drive then
  * stays stopped for that person.
  */
 export function answerKeepsStopped(verdict: PendingVerdict): boolean {

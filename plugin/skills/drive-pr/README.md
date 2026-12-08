@@ -1030,9 +1030,10 @@ and a spent wall-clock cap by one more cap from then, kept in the drive state
 and its ledger so a takeover keeps it, and grants the round budget to match.
 The dispatcher's re-drives never pass `--past-ceiling`. To drive on after
 `divergence-stop`, answer **Continue driving** and re-arm: its count of
-diverging rounds starts again. Any other answer to either decision (**Finish
-by hand**, **Re-scope or close**, a note or a free answer) keeps the drive
-stopped: the re-arm that reads it records it, stops with
+diverging rounds starts again. Either choice can carry a note, which the
+re-arm hands to the next pass as guidance. Choosing **Finish by hand** or
+**Re-scope or close**, or writing a free answer, keeps the drive stopped. The
+re-arm that reads it records the answer, stops with
 [`INDETERMINATE`](../../protocol/drive-exits.md) for you to act on, and asks
 nothing again, until you arm it with `--past-ceiling`. `jig dispatch` reads
 the answer too and launches no re-arm for it: it reports the drive as stopped
