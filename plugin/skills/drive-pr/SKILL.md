@@ -366,6 +366,9 @@ then gathers CI evidence again. An unchanged or unreadable attempt cannot
 spend a repair or certify convergence. The wait uses
 `DRIVE_PR_FINAL_CI_WITNESS_POLLS` (180 polls when that setting is `0`) and
 stops with [`INDETERMINATE`](../../protocol/drive-exits.md) if no completed replacement appears.
+A `ci-repair` pass that stood down because review work appeared (§ 0) is
+not charged when the driver's own read of the unchanged head finds that work
+too (`ROUND_READY`): the next round is the review round.
 Once each failing check's repair budget is spent, the drive starts one
 `ci-diagnose` session on that head (§ 0); it stops with
 [`CI_REPAIR_SPENT`](../../protocol/drive-exits.md) when that session could not complete the repair; the handoff
@@ -1856,12 +1859,41 @@ repairing CI on a PR this fresh gate now reports as
 `PR_CONFLICTING`, where CI cannot be meaningfully assessed at all. A
 mismatch is not a special case: it stops the round exactly like any *other*
 exit does, so the driver's own next gate read decides what to dispatch next.
+A `ci-repair` pass that stands down this way pushes nothing; the driver reads
+the head itself, and when that read finds the review work too it charges no
+CI repair and dispatches the review round.
 
 Then:
 
 - **`ci-repair`** — repair CI on this PR. Read `$DRIVE_PR_ROUND_REPAIR_SKILL`
   when set, or [`/jig:fix-ci`](../fix-ci/SKILL.md) otherwise. Apply its repair
-  steps after the log triage and base sync below. Read the logs of the runs
+  steps after the log triage and base sync below. The driver resolves the
+  `ci_repair` role for the repair pass and keeps the ordinary pass model
+  when the role is unset or the driver was given `--pass-model`. When
+  delegating a mechanical CI fix within a pass, resolve the same role
+  using the shared helper:
+
+  ```bash
+  bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../dispatch/bunfig.toml" "${CLAUDE_SKILL_DIR}/../do-item/scripts/resolve-role.ts" ci_repair "<runtime>" <stage>
+  ```
+
+  Substitute `<stage>` only when the trusted pass context supplies one;
+  otherwise omit that final argument.
+
+  The helper resolves the `ci_repair` role from the same trusted base
+  snapshot and host-layer policy as the driver's own CI-repair reads
+  (`$DRIVE_PR_POLICY_BASE`, or the integration branch's
+  `$DRIVE_PR_POLICY_BOUND` for a stacked pull request), never the pull
+  request's checkout, and a snapshot it cannot read fails the resolution —
+  so the branch being repaired never routes its own repair delegate.
+
+  Use the returned `model` if the delegated harness accepts it and the
+  effective agent definition leaves it open. A null result or pinned
+  definition keeps the existing model. When the harness cannot accept a
+  configured model in an open field, stop the delegation and report the
+  unsupported model. A failed resolution also stops the delegation.
+
+  Read the logs of the runs
   `$DRIVE_PR_ROUND_FAILED_RUNS` names and of the statuses
   `$DRIVE_PR_ROUND_FAILED_STATUSES` names:
   `bun "${CLAUDE_SKILL_DIR}/../fix-ci/scripts/parse-ci-log.ts" --pr <PR>`
@@ -1942,9 +1974,16 @@ Then:
      the pull request's head is no longer `$DRIVE_PR_CI_DIAGNOSIS_HEAD` when
      you start, write only `{"staleHead": true}` and stop without a push. When
      the fresh gate no longer reads `CONVERGED` (a new finding made the head
-     `ROUND_READY`), write only `{"standDown": true}` and stop without a push:
-     the driver releases the reservation, keeps the head's diagnosis unspent
-     and re-gates.
+     `ROUND_READY`), write only `{"standDown": true, "threads": [...]}`, the
+     ids in the gate's `work.unresolvedThreadKeys` (at most 20; leave
+     `threads` out when it names none), and stop without a push. The driver
+     releases the reservation, keeps the head's diagnosis unspent and reads
+     the head itself with the same view. When its read finds the review work
+     too, the stand-down is not counted against the head and the next round
+     is the review round. When it does not, the two reads disagree: the
+     stand-down counts, and the second one on the head stops the drive with
+     [`CI_REPAIR_SPENT`](../../protocol/drive-exits.md), its reason naming
+     the threads the receipt listed.
 
   A pass that ends without a valid receipt stops the drive with the diagnosis
   missing, so write it even when the repair needs a person: say so in
@@ -2018,6 +2057,13 @@ bun "${CLAUDE_SKILL_DIR}/scripts/drive-status.ts" [PR] --json --once --bump-atte
 
 Proceed only on exit `0`. Anything else is the answer for *this* gate's own
 question ("is there new reviewer work") — report it and stop *this round*.
+
+The gate's thread scope is the drive's, without a flag here: a drive run
+with `--bots-only` exports `$DRIVE_PR_BOTS_ONLY=1` to every pass, and
+`drive-status.ts` then counts only bot-started threads, as the driver's own
+reads do. The two reads therefore count the same open threads, and a thread
+the driver leaves out of its count is left out of the pass's too. The
+merge-ready announcement's own read (§ 7) still counts every open thread.
 A `CONVERGED` draft in an interactive round may still owe the Ready
 transition first: § 7 says when.
 

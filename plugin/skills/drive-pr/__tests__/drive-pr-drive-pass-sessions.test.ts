@@ -14,7 +14,8 @@ import {
   useDrivePrSuite,
   writeFixture,
 } from "./drive-pr-harness.ts";
-import { FAILING_RUN, spawnDriveIn } from "./drive-loop-harness.ts";
+import { FAILING_RUN } from "./drive-loop-harness.ts";
+import { spawnDriveIn } from "./scratch-policy.ts";
 
 useDrivePrSuite();
 

@@ -655,14 +655,19 @@ function headlessArgv(
 /**
  * A pickup pass's command line, for the account's vendor, built as a
  * follow-up's pass is (`followupPassArgv`) on the pickup's prompt. The route
- * normally applies only to the implementer delegated by `do-item`. An
- * OpenCode provider account can use a compatible route or its own default.
+ * applies to a batch pass when it belongs to its stage. OpenCode provider
+ * accounts can use a compatible route or their own default.
  */
 export function pickupPassArgv(
   record: LaunchRecord,
   passArgs: readonly string[],
 ): string[] {
-  return headlessArgv(record, passArgs, pickupPassPrompt(record), false);
+  return headlessArgv(
+    record,
+    passArgs,
+    pickupPassPrompt(record),
+    record.batchStageRoute === true,
+  );
 }
 
 /** A steward runs on the model its record holds (the standard tier's, `stage-model.ts`, or the agent's own) and submits records under its launch token. */

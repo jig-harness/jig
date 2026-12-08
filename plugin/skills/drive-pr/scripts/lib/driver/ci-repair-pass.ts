@@ -8,12 +8,17 @@ import {
 } from "./ci-attempts.ts";
 import { failedRunsToTell, failedStatusesToTell } from "./failed-runs.ts";
 import type { FailingChecks } from "./infra-recovery.ts";
-import { ciRepairSkillSetting } from "./../overlay.ts";
+import {
+  ciRepairPolicyOverlay,
+  ciRepairSkillSetting,
+} from "./../ci-repair-overlay.ts";
+import { ciRepairPassModel } from "../pass-model.ts";
 import { type RepairCi, runRepairPass } from "./repair.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { driverRuntime } from "./runtime.ts";
 import { handleRepairProviderWall } from "./review-quota.ts";
 import { stopFinalCi } from "./failure-stop.ts";
+import { namedThreads, readStandDown } from "./stand-down-read.ts";
 
 /**
  * What a CI-repair pass is told beside its detail: the failed runs, the
@@ -24,7 +29,7 @@ export async function repairChannel(
   pr: string,
   failing: FailingChecks,
 ): Promise<Outcome<RepairCi>> {
-  const skill = ciRepairSkillSetting();
+  const skill = ciRepairSkillSetting(ciRepairPolicyOverlay);
   if (!skill.ok) return skill;
   if (skill.value !== undefined)
     console.error(`  The pass loads the CI-repair skill ${skill.value}.`);
@@ -55,10 +60,65 @@ export async function afterTakeover(
   return "continue";
 }
 
+export function repairCommand(context: DriveRoundContext): string[] | number {
+  if (context.passModelOverride) return context.agent;
+  try {
+    return ciRepairPassModel(
+      context.agent,
+      ciRepairPolicyOverlay,
+      context.routingStage,
+    );
+  } catch (error) {
+    return stopFinalCi(
+      "CI repair pass model",
+      error instanceof Error ? error.message : String(error),
+      "read",
+    );
+  }
+}
+
+/**
+ * Whether the pass left the head as it found it and the driver's own read
+ * now finds open review work there: the pass stood down because its gate
+ * read `ROUND_READY`, as the task-matching rule tells it to. Such a pass
+ * repaired nothing, so it spends no CI-repair charge, and the driver's next
+ * gate dispatches the review round. Checked only when nothing outranks the
+ * pass's own result (a takeover, a mailbox directive, a closed pull request
+ * or a provider wall) and the pass ended cleanly: exit 0, no deadline.
+ */
+async function stoodDownForReview(
+  context: DriveRoundContext,
+  head: string,
+  repair: Extract<
+    Awaited<ReturnType<typeof runRepairPass>>,
+    { dispatched: true }
+  >,
+): Promise<boolean> {
+  if (
+    driverRuntime.compromised !== "" ||
+    repair.postPassMailboxExit !== null ||
+    repair.code === 5 ||
+    repair.providerWall != null ||
+    // A pass that failed, or was killed at its deadline (its tree possibly
+    // still running, its locks cleared), did not cleanly stand down: a
+    // review finding that arrived meanwhile must not waive its charge.
+    repair.code !== 0 ||
+    repair.timedOut
+  )
+    return false;
+  const read = await readStandDown(context, head);
+  if (!read.reviewWork) return false;
+  console.error(
+    `  The CI-repair pass stood down on head ${head}: the driver's read finds open review work (threads: ${namedThreads(read.threads)}). No CI-repair charge; the next round is a review round.`,
+  );
+  return true;
+}
+
 /**
  * Run the repair pass for `failing` and charge it once it dispatched: a
  * charge is committed only after `runRepairPass` confirms the dispatch, so no
- * abort path needs a refund.
+ * abort path needs a refund. A pass that stood down for open review work is
+ * not charged.
  */
 export async function runChargedRepair(
   context: DriveRoundContext,
@@ -68,8 +128,10 @@ export async function runChargedRepair(
   failingNames: string,
   told: RepairCi,
 ): Promise<number | "continue"> {
+  const agent = repairCommand(context);
+  if (typeof agent === "number") return agent;
   const repair = await runRepairPass(
-    context.agent,
+    agent,
     context.held,
     "ci-repair",
     failingNames,
@@ -84,6 +146,7 @@ export async function runChargedRepair(
   // for a re-arm, so it spends no repair charge and the next drive continues
   // the same head instead of falling through to diagnosis.
   if (repair.postPassStop !== undefined) return repair.postPassStop;
+  if (await stoodDownForReview(context, head, repair)) return "continue";
   context.ciRepairs += 1;
   const charges = chargeRepair(head, failing, attempts);
   const charged = `head ${head}: ${charges.map((charge) => `${charge}/${context.ciRepairBudget}`).join(", ")}`;

@@ -1,6 +1,7 @@
 /** Validate driver options, acquire ownership and keep its resources alive through the round loop. */
 import { fail, isDigits, shellQuote } from "./../cli.ts";
 import { parseDriverOptions, applyPassTimeout } from "./options.ts";
+import { exportThreadScope } from "../thread-scope.ts";
 
 import {
   resolveMaxRounds,
@@ -272,6 +273,8 @@ async function drive(ctx: DriveContext): Promise<number> {
   // from whatever the pass's prompt happens to contain. The argv check below
   // stays as a cheap early typo-catcher; this is the guarantee.
   process.env.DRIVE_PR_TARGET = pr;
+  // The drive's thread scope, stated the same way (`thread-scope.ts`).
+  exportThreadScope(botsOnly);
 
   // Both shared resources, in a fixed order — see § Single-instance locking.
   // Both are rows of the drive's database: one keyed by PR, one by the working tree
@@ -624,6 +627,8 @@ async function drive(ctx: DriveContext): Promise<number> {
           keepDraft,
           dryRun,
           agent,
+          routingStage: pass.stage,
+          passModelOverride: options.passModel !== undefined,
           held,
           maxRoundsN: budget.rounds,
           maxAttemptsN: budget.attempts,
@@ -649,14 +654,17 @@ function decidePass(
   agent: string[],
   model: string | undefined,
   args: string | undefined,
-): EffectivePass & { args: EffectivePassArgs } {
+): EffectivePass & {
+  args: EffectivePassArgs;
+  stage: ReturnType<typeof passStage>;
+} {
   try {
-    // The stage the dispatcher started this drive as; its passes do not carry it.
+    // Keep the stage in the driver: its child passes do not inherit the variable.
     const stage = passStage(process.env);
     delete process.env[ROUTING_STAGE_ENV];
     const pass = effectivePassAt(agent, model, stage);
     const extra = effectivePassArgs(pass.argv, args);
-    return { ...pass, argv: extra.argv, args: extra };
+    return { ...pass, argv: extra.argv, args: extra, stage };
   } catch (e) {
     return fail(
       e instanceof PassModelUsageError || e instanceof PassArgsUsageError

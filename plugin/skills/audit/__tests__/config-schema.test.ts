@@ -847,6 +847,14 @@ describe("the reading skills", () => {
     ]);
   });
 
+  test("check the shape of subagent routing", () => {
+    const ids = (subagents: unknown) =>
+      checkConfig({ routing: { subagents } }, schema).map((f) => f.id);
+    expect(ids({ scout: { codex: "simple" } })).toEqual([]);
+    expect(ids({ scout: { codex: 42 } })).toContain("type:routing.subagents");
+    expect(ids(null)).toEqual(["null:routing.subagents"]);
+  });
+
   test("accept the churn rounds the brake accepts: 0 or its range, never the hole", () => {
     const accepted = (value: number) =>
       checkConfig({ drive: { churn_rounds: value } }, schema).length === 0;
