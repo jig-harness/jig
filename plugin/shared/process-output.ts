@@ -161,6 +161,7 @@ function captureProcessOutput(
   let stderr = "";
   let tail = "";
   let bytes = 0;
+  let received = 0;
   let bufferExceeded = false;
   const inspectAccounting = accountingOutput();
   const redact = (stream: "stdout" | "stderr", text: string, final = false) =>
@@ -205,6 +206,7 @@ function captureProcessOutput(
     text: string,
     final = false,
   ): void => {
+    const incoming = Buffer.byteLength(text);
     text = redact(stream, text, final);
     if (stream === "stderr") inspectAccounting(text);
     // Ignored output never contributes to captured diagnostics or their budget.
@@ -214,6 +216,10 @@ function captureProcessOutput(
     }
     if (stream === "stderr") tail = lastBytes(tail + text);
     const captured = !(bufferExceeded || cancellation.timedOut());
+    // A redactor may hold output back; the bound limits what the child sends.
+    received += incoming;
+    if (captured && received > (options.maxBufferBytes ?? MAX_BUFFER_BYTES))
+      overflow();
     const length = Buffer.byteLength(text);
     if (captured) capture(stream, text, length);
     options.onChunk?.(stream, length, captured);

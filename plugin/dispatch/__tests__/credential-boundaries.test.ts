@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { maskCredentials } from "../../shared/credentials.ts";
+import {
+  maskCredentials,
+  openSecretScope,
+  rememberSecret,
+} from "../../shared/credentials.ts";
 import {
   TRUNCATED_LINE,
   createDiagnosticRedactor,
@@ -132,14 +136,14 @@ describe("credential value boundaries", () => {
 });
 
 describe("diagnostic redaction boundaries", () => {
-  test("masks credential syntax before omitting another environment value", () => {
+  test("an omitted credential key redacts its whole assignment", () => {
     const omitted = "token";
     const secret = "opaque-secret";
     const input = `${omitted}=${secret}\n`;
     for (let at = 0; at <= input.length; at++) {
       const redact = createDiagnosticRedactor([omitted]);
       const output = redact(input.slice(0, at)) + redact(input.slice(at), true);
-      expect(output).toBe(`[omitted]=[redacted]\n`);
+      expect(output).toBe("[redacted]\n");
       expect(output).not.toContain(secret);
     }
   });
@@ -150,7 +154,7 @@ describe("diagnostic redaction boundaries", () => {
     for (let at = 0; at <= input.length; at++) {
       const redact = createDiagnosticRedactor([secret]);
       const output = redact(input.slice(0, at)) + redact(input.slice(at), true);
-      expect(output).toBe("before [omitted] after\n");
+      expect(output).toBe("before [redacted] after\n");
       expect(output).not.toContain("private-prefix");
       expect(output).not.toContain("private-suffix");
     }
@@ -162,9 +166,56 @@ describe("diagnostic redaction boundaries", () => {
     for (let at = 0; at <= input.length; at++) {
       const redact = createDiagnosticRedactor([omitted]);
       const output = redact(input.slice(0, at)) + redact(input.slice(at), true);
-      expect(output).toBe("token=[redacted]\n");
+      expect(output).toBe("[redacted]\n");
       expect(output).not.toContain("private-suffix");
     }
+  });
+});
+
+describe("diagnostic redaction ranges", () => {
+  test("an omission that ends a credential key does not unmask its value", () => {
+    const input = "token=opaque-secret\n";
+    for (let at = 0; at <= input.length; at++) {
+      const redact = createDiagnosticRedactor(["token="]);
+      const output = redact(input.slice(0, at)) + redact(input.slice(at), true);
+      expect(output).not.toContain("opaque-secret");
+    }
+  });
+
+  test("an omission inside a remembered secret does not unmask its rest", () => {
+    const release = openSecretScope("diagnostic-redaction-test");
+    try {
+      rememberSecret("prefix-opaque-secret");
+      const input = "saw prefix-opaque-secret here\n";
+      for (let at = 0; at <= input.length; at++) {
+        const redact = createDiagnosticRedactor(["prefix-"]);
+        const output =
+          redact(input.slice(0, at)) + redact(input.slice(at), true);
+        expect(output).not.toContain("opaque-secret");
+      }
+    } finally {
+      release();
+    }
+  });
+
+  test("emits redacted output before the stream ends", () => {
+    const redact = createDiagnosticRedactor(["omitted-value"]);
+    const line = "fatal: omitted-value token=abc123 trailing words\n";
+    let early = "";
+    for (let i = 0; i < 4000; i++) early += redact(line);
+    expect(early.length).toBeGreaterThan(line.length * 2000);
+    expect(early).not.toContain("omitted-value");
+    expect(early).not.toContain("abc123");
+    const rest = redact("", true);
+    expect((early + rest).split("\n").length - 1).toBe(4000);
+  });
+
+  test("drops an oversized line without holding it", () => {
+    const redact = createDiagnosticRedactor([]);
+    let early = "";
+    for (let i = 0; i < 100; i++) early += redact("x".repeat(4096));
+    expect(early).toBe(TRUNCATED_LINE);
+    expect(redact("later\n") + redact("", true)).toBe("");
   });
 });
 

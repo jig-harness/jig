@@ -15,7 +15,12 @@ import {
 import { maskCredentials } from "../../../shared/credentials.ts";
 import { attempt } from "../../../shared/outcome.ts";
 import { stateRoot } from "../../receipts.ts";
-import { diagnostic, omitValues } from "./process-diagnostic.ts";
+import {
+  diagnostic,
+  diagnosticRanges,
+  omitValues,
+  redactDiagnostic,
+} from "./process-diagnostic.ts";
 
 export function processRunDirectory(id: string): string {
   return join(stateRoot(), "runs", id);
@@ -170,51 +175,66 @@ function createOmissionRedactor(
   };
 }
 
-/** Mark exact omissions in their original stream positions before credential masking. */
-function markOmissions(
+/**
+ * The last cut of `text` that redacts the same apart as together: a safe
+ * line break at least `reserve` characters before the end, inside no range a
+ * diagnostic must not carry. A value no longer than `reserve` that starts
+ * before such a cut ends inside `text`, so its whole range is seen.
+ */
+function diagnosticBoundary(
   text: string,
   omit: readonly string[],
-  mark: string,
-): string {
-  const ranges: Array<{ start: number; end: number }> = [];
-  for (const value of omit)
-    for (let start = text.indexOf(value); start >= 0; ) {
-      ranges.push({ start, end: start + value.length });
-      start = text.indexOf(value, start + 1);
-    }
-  ranges.sort((a, b) => a.start - b.start || b.end - a.end);
-  let out = "";
-  let last = 0;
-  for (const range of ranges) {
-    if (range.start < last) {
-      last = Math.max(last, range.end);
-      continue;
-    }
-    out += text.slice(last, range.start) + mark;
-    last = range.end;
-  }
-  return out + text.slice(last);
+  reserve: number,
+): number {
+  const limit = text.length - reserve;
+  if (limit <= 0) return 0;
+  const ranges = diagnosticRanges(text, omit);
+  const found = safeBreaks(text).findLast(
+    (i) =>
+      i < limit &&
+      !ranges.some(({ start, end }) => start < i + 1 && i + 1 < end),
+  );
+  return found === undefined ? 0 : found + 1;
 }
 
-/** Redact credentials and exact omissions before a diagnostic tail can retain either. */
+/**
+ * Redact credentials, exact secrets and exact omissions while a child's
+ * error output streams, before any captured part or tail can retain one.
+ * Every range is found in the original text, so no replacement hides
+ * another's match. Held text stays bounded: a line that grows past the
+ * limit with no safe cut is dropped, with the rest of the stream after it,
+ * because nothing after it can be shown to start outside a value.
+ */
 export function createDiagnosticRedactor(
   omit: readonly string[],
 ): (chunk: string, final?: boolean) => string {
+  const values = [...new Set(omit.filter((value) => value.length > 0))];
+  const reserve = Math.max(
+    REDACTION_TAIL_BYTES,
+    ...values.map((value) => value.length),
+  );
+  // A cut is tried once a reserve's worth can follow it, so each scan
+  // releases at least that much and the work per character stays bounded.
+  const cutFrom = 2 * reserve;
+  const pendingLimit = 4 * reserve;
   let pending = "";
+  let dropped = false;
   return (chunk, final = false) => {
+    if (dropped) return "";
     pending += chunk;
-    if (!final) return "";
-    const ready = pending;
-    pending = "";
-    // The marker looks like a credential key. It therefore preserves the
-    // grammar's ability to mask an omitted assignment value while keeping the
-    // omission's original range unavailable to every later replacement.
-    let marker = "JIG_OMITTED_TOKEN";
-    while (ready.includes(marker)) marker += "_";
-    return maskCredentials(
-      markOmissions(ready, omit, marker),
-      "[redacted]",
-    ).replaceAll(marker, "[omitted]");
+    if (!final && pending.length < cutFrom) return "";
+    const boundary = final
+      ? pending.length
+      : diagnosticBoundary(pending, values, reserve);
+    if (boundary === 0) {
+      if (pending.length <= pendingLimit) return "";
+      pending = "";
+      dropped = true;
+      return TRUNCATED_LINE;
+    }
+    const ready = pending.slice(0, boundary);
+    pending = pending.slice(boundary);
+    return redactDiagnostic(ready, values);
   };
 }
 

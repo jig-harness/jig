@@ -61,7 +61,8 @@ export function omitValues(text: string, omit: readonly string[]): string {
   return redacted + text.slice(last);
 }
 
-type Redaction = { start: number; end: number; mark: string };
+/** A half-open range of the original text and the mark that replaces it. */
+export type Redaction = { start: number; end: number; mark: string };
 
 /** Combine overlapping redactions without changing the text used to find either one. */
 function redactRanges(text: string, ranges: Redaction[]): string {
@@ -83,22 +84,32 @@ function redactRanges(text: string, ranges: Redaction[]): string {
   return redacted + text.slice(last);
 }
 
-/** Redact environment values and credentials from their original, unmodified text. */
-function redactDiagnostic(text: string, omit: readonly string[]): string {
-  const omissions: Redaction[] = [];
+/**
+ * Every range a diagnostic must not carry, found in the original text: each
+ * occurrence of an omitted value, each credential span and each exact
+ * secret this process holds. No search sees another's replacement.
+ */
+export function diagnosticRanges(
+  text: string,
+  omit: readonly string[],
+): Redaction[] {
+  const ranges: Redaction[] = [];
   for (const value of omit)
     for (let start = text.indexOf(value); start >= 0; ) {
-      omissions.push({ start, end: start + value.length, mark: OMITTED });
+      ranges.push({ start, end: start + value.length, mark: OMITTED });
       start = text.indexOf(value, start + 1);
     }
-  return redactRanges(text, [
-    ...omissions,
-    ...credentialRanges(text).map(({ start, end }) => ({
-      start,
-      end,
-      mark: "[redacted]",
-    })),
-  ]);
+  for (const { start, end } of credentialRanges(text))
+    ranges.push({ start, end, mark: "[redacted]" });
+  return ranges;
+}
+
+/** Redact environment values and credentials from their original, unmodified text. */
+export function redactDiagnostic(
+  text: string,
+  omit: readonly string[],
+): string {
+  return redactRanges(text, diagnosticRanges(text, omit));
 }
 
 /** One bounded line of `text` with every omitted value and credential removed. */

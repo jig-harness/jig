@@ -114,6 +114,7 @@ interface Listed {
   createdAt?: string;
   updatedAt?: string;
   mergedAt?: string;
+  mergeCommit?: { oid: string };
   mergeable?: string;
   isDraft?: boolean;
   isCrossRepository?: boolean;
@@ -178,6 +179,8 @@ function headerFacts(pr: Listed, head: string): Record<string, unknown> {
     headRef: pr.headRefName ?? null,
     headRepo: pr.isCrossRepository === true ? "someone/fork" : SLUG,
     mergedAt: pr.mergedAt ?? null,
+    // The hub writes a merged pull request's merge commit beside its merge time.
+    ...(merged ? { mergeCommit: pr.mergeCommit?.oid ?? null } : {}),
     labels: (pr.labels ?? []).map((l) => l.name).sort(),
     closing: {
       refs: (closing?.nodes ?? []).map((n) => ({
