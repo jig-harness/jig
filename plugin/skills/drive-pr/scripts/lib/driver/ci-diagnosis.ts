@@ -416,7 +416,7 @@ export async function diagnoseCi(
     }
     // A stand-down is judged against the driver's own read of the head, taken
     // with the round gate's view, before anything is recorded for it.
-    if ("standDown" in receipt)
+    if ("standDown" in receipt && result.timedOut !== true)
       receipt.read = await readStandDown(context, head);
     return await settleDiagnosis(context.pr, head, result, receipt);
   } finally {
@@ -500,11 +500,26 @@ async function settleDiagnosis(
   head: string,
   result: {
     code: number;
+    timedOut?: boolean;
     postPassMailboxExit: number | null;
     postPassStop?: number;
   },
   receipt: Receipt,
 ): Promise<number | "continue"> {
+  // A pass that hit its deadline may have left a descendant running with the
+  // drive's locks released, so its stand-down never dispatches another round.
+  if (
+    result.timedOut === true &&
+    result.postPassMailboxExit === null &&
+    result.postPassStop === undefined &&
+    "standDown" in receipt
+  )
+    return stopFinalCi(
+      "read CI diagnosis",
+      "the diagnosing pass reached its deadline after standing down",
+      "tool",
+      true,
+    );
   if (result.postPassMailboxExit !== null)
     return await settleMailboxExit(
       pr,
