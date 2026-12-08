@@ -45,7 +45,7 @@ test("an entry for a test that is gone, renamed or in a missing file fails the c
   const passing = run(
     repo(
       group(
-        '      lib/a.test.ts: ["outer > spells the path", "outer > (unnamed)"]\n',
+        '      lib/a.test.ts:\n        - "outer > spells the path"\n        - { name: "outer > (unnamed)", failure: "EBUSY: resource busy" }\n',
       ),
     ),
   );
