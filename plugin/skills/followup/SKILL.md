@@ -381,10 +381,10 @@ If an arm reports a missing file in the checkout, fetch the integration
 branch and check that exact path:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git cat-file -e "origin/<base>:<path>"
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git cat-file -e "<remote>/<base>:<path>"
 ```
 
-Substitute the repository's base branch and the missing repository-relative
+Substitute the remote and base branch from the follow-up facts, and the missing repository-relative
 path. If the file exists there, report that the checkout is stale and the arm
 needs to run in a current checkout. Reserve a diagnosis of broken arm tooling
 for evidence from a current checkout.
