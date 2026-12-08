@@ -187,7 +187,7 @@ async function observePickupBase(
     return;
   }
   const readHead =
-    context.reads.baseHead?.(repo.slug) ??
+    context.reads.baseHead?.(repo.slug, repo.path) ??
     baseHeads(repo.slug, (read) => context.reads.pool.run(read), bound);
   const head = await timer.time("forge", () => readHead(branch));
   if ("oid" in head) {
@@ -245,7 +245,12 @@ export async function observeOpenedTurn(
   await observeArmsSettled(prepared, observation, context);
   if (releaseStationOn(opened)) {
     const tags = await timer.time("forge", () =>
-      observeReleaseTags(opened.repo, context.nowMs, bound),
+      observeReleaseTags(
+        opened.repo,
+        context.nowMs,
+        bound,
+        context.reads.clone,
+      ),
     );
     if (!tags.ok) {
       const failure = readFailureOf(tags.failure);

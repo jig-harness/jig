@@ -509,7 +509,6 @@ test.each(["facts", "threads"])(
             call: async (_unit, request) => {
               let body: unknown = [];
               if (request.path.endsWith("/pulls/1")) {
-                reads++;
                 body = {
                   state: "open",
                   labels: [{ name: "drive" }],
@@ -518,6 +517,8 @@ test.each(["facts", "threads"])(
                   head: { sha: "a".repeat(40) },
                 };
               } else if (request.path.includes("/check-runs?")) {
+                // Once per pull read; the header is read again after the files.
+                reads++;
                 body = { check_runs: [] };
               } else if (
                 request.path.includes("/reviews?") &&

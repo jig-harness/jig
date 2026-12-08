@@ -14,6 +14,7 @@ import {
 } from "../../shared/outcome.ts";
 import { ghRunFailure } from "../../shared/outbound/github.ts";
 import { failedBy, outboundOf } from "../../shared/outbound/failure.ts";
+import { type CloneReads, clonedTags } from "./clone-reads.ts";
 import { failedGateRuns } from "./release-gate-reads.ts";
 import {
   claimReleaseRerun,
@@ -178,11 +179,19 @@ async function inspectIntegrationBranch(
     : refused("the release inspection returned an invalid integration branch");
 }
 
+/**
+ * Which of `tags` the forge holds for `repo`: from the listing of its clone
+ * where `clone`, an enrolled tick's reads through its clones, reads it, and
+ * otherwise by one GraphQL query of every tag at once.
+ */
 export async function taggedReleases(
   repo: RepoTarget,
   tags: readonly string[],
   bound?: TickBound,
+  clone?: CloneReads,
 ): Promise<Outcome<Set<string>, "refused">> {
+  const listed = await clonedTags(clone, repo, tags);
+  if (listed !== null) return ok(listed);
   const [owner, name] = repo.slug.split("/");
   const fields = tags.map(
     (tag, i) =>
@@ -289,11 +298,12 @@ export async function observeReleaseTags(
   repo: RepoTarget,
   now: number,
   bound?: TickBound,
+  clone?: CloneReads,
 ): Promise<Outcome<null, "refused">> {
   if (ended(bound)) return ok(null);
   const tags = dueReleaseTags(repo.slug, now);
   if (tags.length === 0) return ok(null);
-  const read = await taggedReleases(repo, tags, bound);
+  const read = await taggedReleases(repo, tags, bound, clone);
   if (!read.ok) return read;
   if (read.value.size > 0) recordTagged(repo.slug, [...read.value]);
   return ok(null);
