@@ -47,7 +47,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, parse, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, parse, sep } from "node:path";
 import { type Refusal, verifyReleased } from "./released-copy.ts";
 
 const PLUGIN_ID = "jig@jig";
@@ -60,7 +60,11 @@ class LauncherError extends Error {
 }
 
 /** Where an install's plugin lives; in place when Claude Code loads it from a local folder. */
-type Install = { directory: string; inPlace: boolean };
+type Install = { directory: string; inPlace: boolean; version?: string };
+
+/** `version` as a field, left out when the tool names none. */
+const reported = (version: unknown): { version?: string } =>
+  typeof version === "string" && version ? { version } : {};
 
 /** The user-scope install in `claude plugin list --json`. */
 function claudeInstall(list: unknown): Install | null {
@@ -73,7 +77,7 @@ function claudeInstall(list: unknown): Install | null {
     typeof entry?.readFromFolder === "string" && entry.readFromFolder !== "";
   const directory = inPlace ? entry.readFromFolder : entry?.installPath;
   return typeof directory === "string" && directory
-    ? { directory, inPlace }
+    ? { directory, inPlace, ...reported(entry.version) }
     : null;
 }
 
@@ -373,6 +377,8 @@ export interface InstalledCopy {
   tool: Tool;
   program: string;
   inPlace: boolean;
+  /** The version the tool reports, when it names one. */
+  version?: string;
 }
 
 /**
@@ -397,7 +403,10 @@ export async function installedCopy(
       programs.codex,
       (value) => {
         const directory = codexPluginDirectory(value, codexHome);
-        return directory === null ? null : { directory, inPlace: false };
+        // The cache folder is named after the version the tool reports.
+        return directory === null
+          ? null
+          : { directory, inPlace: false, version: basename(directory) };
       },
     ],
   ];
@@ -423,6 +432,7 @@ export async function installedCopy(
         tool,
         program,
         inPlace: install.inPlace,
+        ...reported(install.version),
       };
     } catch (error) {
       if (error instanceof LauncherStopped) throw error;
@@ -773,7 +783,8 @@ export function upgradesFirst(rest: readonly string[]): boolean {
 
 /**
  * Runs the scheduled upgrade; returns the copy to run the job on: the one
- * installed after it or, when the lookup fails, the one the job started
+ * installed after it, whatever the upgrade reported (another timer's upgrade
+ * can move it while this one is withheld), or, when the lookup fails, the one the job started
  * with, so a failed upgrade never stops it. The copy is checked again
  * whatever the upgrade came to, since the upgrade ran for as long as it
  * took; null when `allowed` refuses it.
@@ -787,13 +798,11 @@ async function upgraded(
 ): Promise<InstalledCopy | null> {
   const result = await scheduledUpgrade(copy.entry, programs, env);
   env[UPGRADE_RESULT] = result;
-  const moved = ["updated", "failed"].includes(JSON.parse(result).outcome)
-    ? await installedCopy(programs, list).catch((error) => {
-        if (error instanceof LauncherStopped) throw error;
-        console.error(`jig launcher: ${error.message}; running ${copy.entry}`);
-        return copy;
-      })
-    : copy;
+  const moved = await installedCopy(programs, list).catch((error) => {
+    if (error instanceof LauncherStopped) throw error;
+    console.error(`jig launcher: ${error.message}; running ${copy.entry}`);
+    return copy;
+  });
   return (await allowed(moved)) ? moved : null;
 }
 

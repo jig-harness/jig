@@ -21,14 +21,25 @@ import { writeFakeProgram } from "./fake-program.ts";
 /** Claude Code's own bookkeeping at the top of an installed copy; no release holds it. */
 const BOOKKEEPING = new Set([".in_use", ".orphaned_at"]);
 
+/** The environment a fixture's git runs in: none of the caller's `GIT_*` variables and no configuration of the machine's own. */
+export function gitFixtureEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(process.env))
+    if (value !== undefined && !name.toUpperCase().startsWith("GIT_"))
+      env[name] = value;
+  return {
+    ...env,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+  };
+}
+
 /** `git` in `clone` with no configuration of the machine's own, so the commit never needs a signing key or identity. */
 function git(clone: string, args: string[]): string {
   const result = Bun.spawnSync(["git", ...args], {
     cwd: clone,
     env: {
-      ...process.env,
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_CONFIG_NOSYSTEM: "1",
+      ...gitFixtureEnv(),
       GIT_AUTHOR_NAME: "Jig Test",
       GIT_AUTHOR_EMAIL: "test@example.invalid",
       GIT_COMMITTER_NAME: "Jig Test",
@@ -92,6 +103,18 @@ export function writeManifest(copy: string, version = "1.0.0"): void {
   );
 }
 
+/** Sets the version the manifest of the copy at `copy` names, as the release of that version would. */
+export function setManifestVersion(copy: string, version: string): void {
+  const manifest = join(copy, ".claude-plugin", "plugin.json");
+  writeFileSync(
+    manifest,
+    JSON.stringify({
+      ...JSON.parse(readFileSync(manifest, "utf8")),
+      version,
+    }),
+  );
+}
+
 /**
  * A fake Claude Code that names the copy `install` evaluates to (a JavaScript
  * expression, which may read files) as the installed plugin, and the clone at
@@ -106,7 +129,7 @@ export function writeClaudeFake(
     `#!/usr/bin/env bun
 import { readFileSync } from "node:fs";
 if (process.argv.slice(2).join(" ") === "plugin marketplace list --json")
-  console.log(JSON.stringify([{ name: "jig", installLocation: ${JSON.stringify(options.clone)} }]));
+  console.log(JSON.stringify([{ name: "jig", source: "git", installLocation: ${JSON.stringify(options.clone)} }]));
 else
   console.log(JSON.stringify([{ id: "jig@jig", scope: "user", installPath: ${options.install} }]));
 `,

@@ -216,7 +216,7 @@ development and shipped as a version.
   checkout, which a worktree cleanup could remove. For a job it also checks
   that the copy is a released one before the job runs anything from it
   (`runtime/released-copy.ts`, copied beside the launcher). It computes the
-  copy's git tree id, the hash git gives a folder's exact contents (the
+  copy's git tree id, the hash git gives its file paths, git modes and bytes (the
   bookkeeping entries Claude Code adds at the top, `.in_use` and
   `.orphaned_at`, left out), and compares it with the clone of the `jig`
   marketplace the agent tool that named the copy keeps: the copy must equal
@@ -224,12 +224,19 @@ development and shipped as a version.
   installs from (a release channel commit, the tag a pin names, or `main` for
   a machine that follows development), or the `plugin` tree of a commit in
   the clone that records the copy's version in its `Jig-Version` trailer (a
-  full clone whose channel has moved past the installed version). Git reads
-  the clone's own object store with every `GIT_*` variable of the caller
-  dropped and no system or user configuration. A copy that fails is refused
+  full clone whose channel has moved past the installed version), unless a
+  `Jig-Withdrawn` trailer says a rollback took that version off the channel.
+  The version in the copy's manifest must be the one the tool reports
+  installed. Git reads the clone's own object store with every `GIT_*`
+  variable of the caller dropped, no system or user configuration, and no
+  fetch of a missing object. The check reads at most 20,000 entries and
+  256 MiB of the copy. The launcher checks the first agent tool's copy it
+  finds and does not fall back to the other tool's when it refuses it, so an
+  edited copy is reported and not routed around. A copy that fails is refused
   with one of four stable reasons and exit 1: `modified-copy` (the clone
   holds a tree for the copy's version and this is not it), `no-release-record`
-  (the marketplace is no git clone, holds no plugin folder, or has moved to
+  (the marketplace is registered from a local folder or is no git clone,
+  holds no plugin folder, has withdrawn the copy's version, or has moved to
   another version and none of its newest 5000 commits records the copy's),
   `loaded-in-place` (Claude Code loads the plugin from a local folder) or
   `unverifiable` (the copy, the marketplace list or git could not be read).
@@ -287,14 +294,17 @@ development and shipped as a version.
   `jig doctor` names the check that fails and its fix. A job whose copy is
   refused runs nothing and leaves `refusal.json`; `jig doctor` fails the
   job's launcher check naming the reason until a verified run clears the
-  record, and the fix is `jig upgrade` or a reinstall of the plugin through
-  the agent tool. A scheduled upgrade that updates the marketplace and then
-  fails to update the plugin leaves the copy behind its marketplace, and the
-  jobs stay refused until a person runs that fix: the check runs before the
-  next scheduled upgrade, so the jobs cannot repair it themselves. On a
+  record, and the fix is what the refusal says: `jig upgrade`, or for a
+  changed copy deleting it and reinstalling the plugin through the agent tool.
+  A scheduled upgrade that updates the marketplace and then fails to update
+  the plugin leaves the copy behind its marketplace. Where the clone still
+  records the copy's version, as a full clone does, the jobs go on running it;
+  where the record is gone, as in a shallow clone that advanced, they stay
+  refused until a person runs `jig upgrade`: the check runs before the next
+  scheduled upgrade, so the jobs cannot repair it themselves. On a
   machine that follows `main`, whose commits between releases share one
   version, a marketplace that moved on without the plugin is refused as
-  `modified-copy`, with the same fix. A person reads it.
+  `modified-copy`. A person reads it.
   A defect is a Jig change.
 
 ### Resource collection (`jig gc`)
@@ -1084,10 +1094,11 @@ stops a model. A team that runs passes unattended should know which:
   clone is shallow) is refused as `no-release-record` until `jig upgrade` or
   the agent tool's own update brings the two together again; the job's own
   scheduled upgrade cannot repair it, because the check runs first. The check
-  runs once per launch: a job reads files from the copy after it starts
-  (modules it loads later, the skill scripts a tick starts), so an edit made
-  while a job runs reaches that run, and only the next launch refuses the
-  copy. The `jig` command a person runs is not checked.
+  runs once per launch and does not lock the copy: an edit made between the
+  hashing and Bun opening the files reaches that run, as does one made while
+  the job runs, since a job reads files from the copy after it starts (modules
+  it loads later, the skill scripts a tick starts). Only the next launch
+  refuses the copy. The `jig` command a person runs is not checked.
 - **The site's sync record.** In Jig, `website/content-sync.yaml` is written
   by `scripts/website-sync.ts --advance` by instruction; no check stops a
   hand edit.

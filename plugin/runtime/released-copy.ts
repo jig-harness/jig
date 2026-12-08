@@ -9,20 +9,15 @@
  * pin names, or `main` for a machine that follows development), or the
  * `plugin` tree of a commit that records the copy's version in its
  * `Jig-Version` trailer (a full clone whose channel has moved past the
- * installed version). A copy that is neither is refused with a stable code.
+ * installed version, and no rollback has withdrawn it). A copy that is neither
+ * is refused with a stable code.
  *
  * It is copied beside the launcher and runs there alone: `node:` modules
  * only, no relative import. The launcher passes in the one thing it needs
  * from the process supervisor, a bounded way to run a command.
  */
 import { createHash } from "node:crypto";
-import {
-  existsSync,
-  lstatSync,
-  readdirSync,
-  readFileSync,
-  readlinkSync,
-} from "node:fs";
+import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 
 /** A step of the check that could not be done; it ends as the refusal `unverifiable`. */
@@ -52,6 +47,8 @@ export interface CopyToCheck {
   tool: string;
   /** The program of that tool. */
   program: string;
+  /** The version the tool reports installed, when it names one. */
+  version?: string;
   /** The tool loads the plugin from a local folder, not from a release. */
   inPlace: boolean;
 }
@@ -88,11 +85,35 @@ const gitObjectId = (kind: "blob" | "tree", body: Buffer): Buffer =>
 const below = (directory: Buffer, name: Buffer): Buffer =>
   Buffer.concat([directory, Buffer.from(sep), name]);
 
+/** The most one check reads, far past what a release holds: a copy that is larger is refused. */
+const MAX_ENTRIES = 20_000;
+const MAX_BYTES = 256 * 1024 * 1024;
+
+/** What is left of the entries and file bytes one check may read. */
+interface Budget {
+  entries: number;
+  bytes: number;
+}
+
+/** Takes one entry of `bytes` from the budget, before anything of it is read. */
+function spend(budget: Budget, bytes: number): void {
+  budget.entries -= 1;
+  budget.bytes -= bytes;
+  if (budget.entries < 0 || budget.bytes < 0)
+    throw new ReleaseCheckError(
+      `the copy holds more than ${MAX_ENTRIES} entries or ${MAX_BYTES} bytes, more than a release`,
+    );
+}
+
 /** An entry's mode and object id as git records it (the owner's execute bit only); a kind git cannot record gets one no release holds. */
-function entryOf(path: Buffer): { mode: string; id: Buffer | null } {
+function entryOf(
+  path: Buffer,
+  budget: Budget,
+): { mode: string; id: Buffer | null } {
   const info = lstatSync(path);
+  spend(budget, info.isFile() ? info.size : 0);
   const blob = (bytes: Buffer) => gitObjectId("blob", bytes);
-  if (info.isDirectory()) return { mode: "40000", id: treeId(path) };
+  if (info.isDirectory()) return { mode: "40000", id: treeId(path, budget) };
   if (info.isSymbolicLink())
     return {
       mode: "120000",
@@ -109,12 +130,13 @@ function entryOf(path: Buffer): { mode: string; id: Buffer | null } {
 /** The id of `directory`'s tree as git writes it; null for one with no entry, which git cannot record. */
 function treeId(
   directory: Buffer,
+  budget: Budget,
   skip: readonly Buffer[] = [],
 ): Buffer | null {
   const lines: { key: Buffer; line: Buffer }[] = [];
   for (const name of readdirSync(directory, { encoding: "buffer" })) {
     if (skip.some((skipped) => skipped.equals(name))) continue;
-    const { mode, id } = entryOf(below(directory, name));
+    const { mode, id } = entryOf(below(directory, name), budget);
     if (id === null) continue;
     // Git sorts a directory as if its name ended in a slash.
     lines.push({
@@ -138,13 +160,16 @@ function treeId(
  */
 export function copyTreeId(directory: string): string {
   return (
-    treeId(Buffer.from(directory), BOOKKEEPING) ??
-    gitObjectId("tree", Buffer.alloc(0))
+    treeId(
+      Buffer.from(directory),
+      { entries: MAX_ENTRIES, bytes: MAX_BYTES },
+      BOOKKEEPING,
+    ) ?? gitObjectId("tree", Buffer.alloc(0))
   ).toString("hex");
 }
 
-/** The folder of the `jig` marketplace in an agent tool's own list (Claude Code's array, Codex's `marketplaces`); null when it has none. */
-function marketplaceRoot(list: unknown): string | null {
+/** The `jig` marketplace in an agent tool's own list (Claude Code's array, Codex's `marketplaces`): its folder and whether it comes from a Git source; null when it has none. */
+function jigMarketplace(list: unknown): { root: string; git: boolean } | null {
   const entries = Array.isArray(list)
     ? list
     : (list as { marketplaces?: unknown })?.marketplaces;
@@ -152,7 +177,12 @@ function marketplaceRoot(list: unknown): string | null {
     ? entries.find((marketplace) => marketplace?.name === "jig")
     : null;
   const root = entry?.installLocation ?? entry?.root;
-  return typeof root === "string" && root ? root : null;
+  if (typeof root !== "string" || !root) return null;
+  const git =
+    entry.source === "git" ||
+    entry.source === "github" ||
+    entry.marketplaceSource?.sourceType === "git";
+  return { root, git };
 }
 
 /** The newest commits whose trailers are read for a recorded version. */
@@ -174,6 +204,9 @@ function gitEnvironment(): NodeJS.ProcessEnv {
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: NULL_DEVICE,
     GIT_NO_REPLACE_OBJECTS: "1",
+    // A partial clone must not fetch a missing object: the read stays local.
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_ALLOW_PROTOCOL: "",
     GIT_TERMINAL_PROMPT: "0",
   };
 }
@@ -216,48 +249,58 @@ async function pluginTree(git: Git, revision: string): Promise<string | null> {
   return /^040000 tree ([0-9a-f]+)\tplugin$/m.exec(out.stdout)?.[1] ?? null;
 }
 
-/** The commits among the newest of the clone's current history whose `Jig-Version` trailer names `version`. */
-async function recordingCommits(git: Git, version: string): Promise<string[]> {
+/** The commit the clone is at, resolved once so every read is of the same one. */
+async function headCommit(git: Git): Promise<string> {
+  const out = await git("rev-parse", "--verify", "HEAD^{commit}");
+  if (out.code !== 0)
+    throw new ReleaseCheckError(
+      `git rev-parse HEAD exited ${out.code}: ${out.stderr.trim()}`,
+    );
+  return out.stdout.trim();
+}
+
+/**
+ * The commits among the newest of `head`'s history whose `Jig-Version` trailer
+ * names `version`, and whether a rollback's `Jig-Withdrawn` trailer took that
+ * version off the channel.
+ */
+async function releaseRecord(
+  git: Git,
+  head: string,
+  version: string,
+): Promise<{ commits: string[]; withdrawn: boolean }> {
+  const trailer = (key: string) =>
+    `%(trailers:key=${key},valueonly,separator=%x2C)`;
   const log = await git(
     "log",
     `--max-count=${LOG_LIMIT}`,
-    "--format=%H%x09%(trailers:key=Jig-Version,valueonly,separator=%x2C)",
-    "HEAD",
+    `--format=%H%x09${trailer("Jig-Version")}%x09${trailer("Jig-Withdrawn")}`,
+    head,
   );
   if (log.code !== 0)
     throw new ReleaseCheckError(
       `git log exited ${log.code}: ${log.stderr.trim()}`,
     );
-  return log.stdout
-    .split("\n")
-    .map((line) => line.split("\t"))
-    .filter(([, versions = ""]) =>
-      versions.split(",").some((value) => value.trim() === version),
-    )
-    .map(([commit]) => commit as string);
+  const names = (values = "") =>
+    values.split(",").some((value) => value.trim() === version);
+  const lines = log.stdout.split("\n").map((line) => line.split("\t"));
+  return {
+    commits: lines
+      .filter(([, versions]) => names(versions))
+      .map(([commit]) => commit as string),
+    withdrawn: lines.some(([, , withdrawn]) => names(withdrawn)),
+  };
 }
 
-/** The `plugin` trees of the commits that record `version`. */
-async function recordedTrees(git: Git, version: string): Promise<string[]> {
-  const commits = await recordingCommits(git, version);
-  const trees = await Promise.all(
-    commits.map((commit) => pluginTree(git, commit)),
-  );
-  return [...new Set(trees.filter((tree) => tree !== null))];
-}
-
-/** The version the clone's current commit holds in its plugin manifest; null when it has no manifest. */
-async function currentVersion(git: Git): Promise<string | null> {
-  const out = await git(
-    "cat-file",
-    "blob",
-    "HEAD:plugin/.claude-plugin/plugin.json",
-  );
+/** The version `head` holds in its plugin manifest; null when it has no manifest. */
+async function currentVersion(git: Git, head: string): Promise<string | null> {
+  const blob = `${head}:plugin/.claude-plugin/plugin.json`;
+  const out = await git("cat-file", "blob", blob);
   if (out.code !== 0) {
     // Only a manifest the commit does not hold is an answer; any other failure is git's.
     if (/does not exist in/.test(out.stderr)) return null;
     throw new ReleaseCheckError(
-      `git cat-file HEAD:plugin/.claude-plugin/plugin.json exited ${out.code}: ${out.stderr.trim()}`,
+      `git cat-file ${blob} exited ${out.code}: ${out.stderr.trim()}`,
     );
   }
   const version = JSON.parse(out.stdout)?.version;
@@ -266,6 +309,22 @@ async function currentVersion(git: Git): Promise<string | null> {
 
 const FIX =
   "run jig upgrade, which updates the marketplace and the plugin together";
+
+/** What fixes a copy whose files differ: an update keeps a copy of the same version. */
+const reinstall = (directory: string, tool: string): string =>
+  `delete ${directory} and reinstall the plugin through ${tool} (uninstall, then install)`;
+
+/** Whether `root` is a git clone; a `.git` that cannot be read is an error, not an absence. */
+function isClone(root: string): boolean {
+  try {
+    lstatSync(join(root, ".git", "HEAD"));
+    return true;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    throw error;
+  }
+}
 
 /** The folder of the `jig` marketplace clone the tool that named the copy keeps, or why it has none. */
 async function marketplaceClone(
@@ -285,12 +344,18 @@ async function marketplaceClone(
     throw new ReleaseCheckError(
       `${copy.program} plugin marketplace list exited ${code}: ${stderr.trim()}`,
     );
-  const root = marketplaceRoot(JSON.parse(stdout));
+  const marketplace = jigMarketplace(JSON.parse(stdout));
   const missing = (why: string) =>
     refuse("no-release-record", `${why} for version ${version}; ${FIX}`);
-  if (root === null)
+  if (marketplace === null)
     return missing(`${copy.tool} has no jig marketplace to record a release`);
-  if (!existsSync(join(root, ".git", "HEAD")))
+  const { root } = marketplace;
+  if (!marketplace.git)
+    return refuse(
+      "no-release-record",
+      `the jig marketplace ${root} is a local folder, not a Git source, so it records no release for version ${version}; register the marketplace from its Git address (plugin/README.md, Release channels)`,
+    );
+  if (!isClone(root))
     return missing(
       `the jig marketplace ${root} is not a git clone, so it has no release record`,
     );
@@ -302,17 +367,18 @@ async function mismatch(
   git: Git,
   root: string,
   facts: { directory: string; version: string; id: string },
-  held: { head: string | null; recorded: string[] },
+  held: { commit: string; head: string | null; recorded: string[] },
   copy: CopyToCheck,
 ): Promise<Refusal> {
   const { directory, version, id } = facts;
-  const { head, recorded } = held;
+  const { commit, head, recorded } = held;
   if (head === null && recorded.length === 0)
     return refuse(
       "no-release-record",
       `the jig marketplace ${root} has no plugin folder in its current commit and none of its newest ${LOG_LIMIT} commits record version ${version}; ${FIX}`,
     );
-  const now = recorded.length === 0 ? await currentVersion(git) : version;
+  const now =
+    recorded.length === 0 ? await currentVersion(git, commit) : version;
   if (now !== version)
     return refuse(
       "no-release-record",
@@ -324,8 +390,20 @@ async function mismatch(
   ];
   return refuse(
     "modified-copy",
-    `${directory} is not the release ${version}: its tree is ${id}, and the marketplace holds ${compared.join(", ")}; reinstall the plugin through ${copy.tool}, or ${FIX}`,
+    `${directory} is not the release ${version}: its tree is ${id}, and the marketplace holds ${compared.join(", ")}; ${reinstall(directory, copy.tool)}`,
   );
+}
+
+/** The `version` in the copy's manifest, read only from a regular file: a pipe in its place would never answer. */
+function manifestVersion(directory: string): string {
+  const manifest = join(directory, ".claude-plugin", "plugin.json");
+  const info = lstatSync(manifest);
+  if (!info.isFile() || info.size > 1024 * 1024)
+    throw new ReleaseCheckError(`${manifest} is not a regular manifest file`);
+  const version = JSON.parse(readFileSync(manifest, "utf8"))?.version;
+  if (typeof version !== "string" || !version)
+    throw new ReleaseCheckError(`${manifest} names no version`);
+  return version;
 }
 
 async function checkRelease(
@@ -334,23 +412,37 @@ async function checkRelease(
   run: Run,
   signal?: AbortSignal,
 ): Promise<Refusal | null> {
-  const manifest = join(directory, ".claude-plugin", "plugin.json");
-  const version = JSON.parse(readFileSync(manifest, "utf8"))?.version;
-  if (typeof version !== "string" || !version)
-    throw new ReleaseCheckError(`${manifest} names no version`);
-  const id = copyTreeId(directory);
+  const version = manifestVersion(directory);
+  if (copy.version !== undefined && copy.version !== version)
+    return refuse(
+      "modified-copy",
+      `${directory} names version ${version}, and ${copy.tool} reports ${copy.version} installed; ${reinstall(directory, copy.tool)}`,
+    );
   const root = await marketplaceClone(copy, version, run, signal);
   if (typeof root !== "string") return root;
   const git = gitOn(root, run, signal);
-  const head = await pluginTree(git, "HEAD");
+  const commit = await headCommit(git);
+  const head = await pluginTree(git, commit);
+  // Hashed after the slower reads, so as little time as possible passes between this and the run.
+  const id = copyTreeId(directory);
   if (head === id) return null;
-  const recorded = await recordedTrees(git, version);
-  if (recorded.includes(id)) return null;
+  const { commits, withdrawn } = await releaseRecord(git, commit, version);
+  if (withdrawn)
+    return refuse(
+      "no-release-record",
+      `a rollback withdrew version ${version} from the jig marketplace ${root}; ${FIX}`,
+    );
+  const recorded: string[] = [];
+  for (const recording of commits) {
+    const tree = await pluginTree(git, recording);
+    if (tree === id) return null;
+    if (tree !== null && !recorded.includes(tree)) recorded.push(tree);
+  }
   return mismatch(
     git,
     root,
     { directory, version, id },
-    { head, recorded },
+    { commit, head, recorded },
     copy,
   );
 }

@@ -24,6 +24,7 @@ import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
 import { readReceipt, receiptPaths } from "../gc/receipts.ts";
 import type { Receipt } from "../gc/types.ts";
 import type { ScheduledUpgrade } from "../runtime/upgrade-record.ts";
+import type { DoctorCheck } from "../runtime/component.ts";
 import { stampPath, upgradeStateRoot } from "../runtime/upgrade-stamp.ts";
 import { withFileLock } from "../shared/file-lock.ts";
 import { ownIdentity } from "../shared/liveness.ts";
@@ -190,11 +191,12 @@ test.skipIf(onWindows)(
     expect(jobsRun(m)).toContain("next gc --scheduled");
 
     // A third firing inside the interval upgrades nothing and runs that copy,
-    // asking the agent tool for it once: a withheld upgrade moved nothing.
+    // asking the agent tool for it again after the withheld upgrade: another
+    // job's upgrade may have moved it meanwhile.
     const listed = lists(m);
     const third = m.runJob("jig-gc");
     expectSpawnExit(third, 0);
-    expect(lists(m)).toBe(listed + 1);
+    expect(lists(m)).toBe(listed + 2);
     expect(
       updates(m).filter((call) => call.startsWith("claude plugin update")),
     ).toHaveLength(1);
@@ -453,7 +455,13 @@ test.skipIf(onWindows)(
     expect(refusal).toMatchObject({ code: "loaded-in-place", copy: folder });
     // The doctor names the refusal and the fix until a verified run clears it.
     const doctor = m.jig(["doctor", "--json"]);
-    expect(doctor.stdout.toString()).toContain("loaded-in-place");
+    expectSpawnExit(doctor, 1);
+    const checks: DoctorCheck[] = JSON.parse(doctor.stdout.toString()).checks;
+    expect(checks.find((check) => check.id === "gc:launcher")).toMatchObject({
+      status: "fail",
+      detail: expect.stringContaining("loaded-in-place"),
+      fix: expect.stringContaining("reinstall the plugin"),
+    });
   },
   TIMEOUT,
 );

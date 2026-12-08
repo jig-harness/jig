@@ -324,8 +324,13 @@ function refusalNote(directory: string): string | null {
   if (!existsSync(file)) return null;
   try {
     const record: unknown = JSON.parse(readFileSync(file, "utf8"));
-    if (isRecord(record) && typeof record.code === "string")
-      return `the launcher refused the installed plugin copy at ${String(record.at)} (${record.code}): ${String(record.reason)}; the next verified run clears this`;
+    if (
+      isRecord(record) &&
+      typeof record.code === "string" &&
+      typeof record.at === "string" &&
+      typeof record.reason === "string"
+    )
+      return `the launcher refused the installed plugin copy at ${record.at} (${record.code}): ${record.reason}; the next verified run clears this`;
   } catch (error) {
     swallow(error, `${file} does not read, so it is reported as damaged`);
   }
@@ -341,9 +346,14 @@ function launcherCheck(
   const files = launcherFilesCheck(id, directory, runtime);
   const refusal = refusalNote(directory);
   if (refusal === null) return files;
-  const fix = "jig upgrade, or reinstall the plugin through the agent tool";
+  const fix =
+    "what the refusal says: reinstall the plugin through the agent tool for a changed copy, or jig upgrade";
   return files.status === "fail"
-    ? { ...files, detail: `${refusal}; ${files.detail}` }
+    ? {
+        ...files,
+        detail: `${refusal}; ${files.detail}`,
+        fix: `${files.fix}; and ${fix}`,
+      }
     : fail(id, refusal, fix);
 }
 

@@ -244,16 +244,26 @@ the same as the commands above and keep working, unlisted in the help.
 
 A scheduled job runs only a plugin copy that is a release: before anything
 from the copy runs, its launcher computes the copy's git tree id (the hash
-git gives a folder's exact contents) and compares it with the `jig`
-marketplace clone that Claude Code or Codex keeps. The copy must equal what
-the clone's current commit holds (so a marketplace [pinned](#update-pin-or-remove)
-at a tag, or following `main`, keeps working) or what a commit in the clone
-records for the copy's version. A copy that was changed after it was
+git gives a folder's file paths, git modes and bytes) and compares it with the
+`jig` marketplace clone that Claude Code or Codex keeps. The copy must equal
+what the clone's current commit holds (so a marketplace
+[pinned](#update-pin-or-remove) at a tag, or following `main`, keeps working)
+or what a commit in the clone records for the copy's version, unless a
+rollback has withdrawn that version. A copy that was changed after it was
 installed, one whose version the clone no longer records, one that cannot be
-checked and one Claude Code loads in place from a local folder are refused.
-A refused job runs nothing, prints `jig launcher: refused <reason>` and leaves
-a record that `jig doctor` reports until a later run passes the check;
-`jig upgrade` is the fix. The `jig` command you run yourself is not checked.
+checked, one Claude Code loads in place from a local folder and one whose
+marketplace is registered from a local folder are refused. The launcher checks
+the copy of the first agent tool that names one (Claude Code before Codex)
+and does not fall back to the other tool's copy when it refuses it. A refused
+job runs nothing, prints `jig launcher: refused <reason>` and leaves a record
+that `jig doctor` reports until a later run passes the check. The reason says
+what to do: for a changed copy (`modified-copy`), delete the folder it names
+and reinstall the plugin through the agent tool, since an update keeps a copy
+of the same version; for a copy behind or ahead of its marketplace,
+`jig upgrade`. The `jig` command you run yourself is not checked. A job checks
+from the first run of a launcher copy that has the check: a scheduled upgrade
+refreshes the copies, and a machine with upgrades off or pinned needs
+`jig upgrade --jobs-only` once.
 
 `jig --help` (or `jig help <command>`) lists every command and its options,
 and `jig completion bash`, `zsh`, `fish`, `pwsh` or `nu` prints a completion
@@ -3125,7 +3135,9 @@ has the plugin; with neither, install with the commands above, or with
   the upgrade installed. A run already started keeps its files: each
   version is installed in a directory of its own. An upgrade that fails is
   not tried again inside the interval, and the job still runs on the copy
-  that is there. Each run's receipt carries an `upgrade` line (withheld,
+  that is there, unless that copy is not a release: then the job is refused,
+  writes no receipt and leaves `refusal.json` beside its launcher for
+  `jig doctor` to report. Each run's receipt carries an `upgrade` line (withheld,
   skipped, unchanged, `0.114.0 -> 0.115.0`, or failed with the tool's
   error), the [morning report](skills/drive-pr/README.md#the-morning-report)
   lists the updates and failures since the last report, and `jig doctor`

@@ -181,10 +181,8 @@ export async function refreshFromInstalled(
     entry = copy.entry;
     // A timer's job runs the installed copy only once the launcher has checked
     // it, so a copy the update has just put there is checked before it runs.
-    const refusal =
-      scheduled && entry !== realpathSync(options.script)
-        ? await checkCopy(copy)
-        : null;
+    // The same path is checked too: an update can write the same version again.
+    const refusal = scheduled ? await checkCopy(copy) : null;
     if (refusal !== null)
       return failed(`refused ${refusal.code}: ${refusal.reason}`);
   } catch (error) {

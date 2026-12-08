@@ -17,6 +17,7 @@ import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import {
+  gitFixtureEnv,
   recordRelease,
   writeClaudeFake,
   writeManifest,
@@ -171,6 +172,7 @@ test.skipIf(POSIX)(
     recordRelease(clone, copy);
     const expected = Bun.spawnSync(["git", "rev-parse", "HEAD:plugin"], {
       cwd: clone,
+      env: gitFixtureEnv(),
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -368,6 +370,7 @@ test.skipIf(POSIX)(
 function headTree(clone: string): string {
   const result = Bun.spawnSync(["git", "rev-parse", "HEAD:plugin"], {
     cwd: clone,
+    env: gitFixtureEnv(),
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -428,6 +431,7 @@ test.skipIf(POSIX)(
     const s = scene();
     const tree = Bun.spawnSync(["git", "rev-parse", "HEAD^{tree}"], {
       cwd: s.clone,
+      env: gitFixtureEnv(),
       stdout: "pipe",
       stderr: "pipe",
     })
@@ -437,7 +441,7 @@ test.skipIf(POSIX)(
     expectSpawnExit(s.start(), 1);
     const record = s.refusal();
     expect(record.code).toBe("unverifiable");
-    expect(record.reason).toContain("git ls-tree HEAD plugin exited");
+    expect(record.reason).toContain("git ls-tree");
     expect(s.runs()).toEqual([]);
   },
 );
@@ -502,11 +506,7 @@ test.skipIf(POSIX || process.platform === "darwin")(
           ...args,
         ],
         {
-          env: {
-            ...process.env,
-            GIT_CONFIG_GLOBAL: "/dev/null",
-            GIT_CONFIG_NOSYSTEM: "1",
-          },
+          env: gitFixtureEnv(),
           stdout: "pipe",
           stderr: "pipe",
         },
@@ -537,5 +537,96 @@ else fs.appendFileSync(${JSON.stringify(s.log)}, "copy " + process.argv.slice(2)
     expectSpawnExit(result, 1);
     expect(s.refusal().code).toBe("modified-copy");
     expect(s.runs()).toEqual([]);
+  },
+);
+
+test.skipIf(POSIX)(
+  "a version a rollback withdrew is refused, though a commit records it",
+  () => {
+    const s = scene();
+    moveMarketplaceOn(s, "1.2.2");
+    const withdrawn = Bun.spawnSync(
+      [
+        "git",
+        "-c",
+        "user.name=Jig Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "--message",
+        "Roll back\n\nJig-Version: 1.2.2\nJig-Withdrawn: 1.2.3",
+      ],
+      { cwd: s.clone, env: gitFixtureEnv(), stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnExit(withdrawn, 0);
+    expectSpawnExit(s.start(), 1);
+    expect(s.refusal().code).toBe("no-release-record");
+    expect(s.refusal().reason).toContain("withdrew version 1.2.3");
+    expect(s.runs()).toEqual([]);
+  },
+);
+
+test.skipIf(POSIX)(
+  "a marketplace registered from a local folder records no release",
+  () => {
+    const s = scene();
+    writeFakeProgram(
+      join(s.root, "claude"),
+      `#!/usr/bin/env bun
+if (process.argv[3] === "marketplace") console.log(JSON.stringify([{ name: "jig", source: "directory", installLocation: ${JSON.stringify(s.clone)} }]));
+else console.log(JSON.stringify([{ id: "jig@jig", scope: "user", installPath: ${JSON.stringify(s.copy)} }]));
+`,
+    );
+    expectSpawnExit(s.start(), 1);
+    expect(s.refusal().reason).toContain("a local folder, not a Git source");
+    expect(s.runs()).toEqual([]);
+  },
+);
+
+test.skipIf(POSIX)(
+  "a copy whose manifest names another version than the tool reports is refused",
+  () => {
+    const s = scene();
+    writeFakeProgram(
+      join(s.root, "claude"),
+      `#!/usr/bin/env bun
+console.log(JSON.stringify([{ id: "jig@jig", scope: "user", version: "1.2.4", installPath: ${JSON.stringify(s.copy)} }]));
+`,
+    );
+    expectSpawnExit(s.start(), 1);
+    expect(s.refusal().code).toBe("modified-copy");
+    expect(s.refusal().reason).toContain("reports 1.2.4 installed");
+  },
+);
+
+test.skipIf(POSIX)(
+  "a manifest that is not a regular file is refused without being read",
+  () => {
+    const s = scene();
+    const manifest = join(s.copy, ".claude-plugin", "plugin.json");
+    rmSync(manifest);
+    symlinkSync("/dev/zero", manifest);
+    expectSpawnExit(s.start(), 1);
+    expect(s.refusal().reason).toContain("not a regular manifest file");
+  },
+);
+
+test.skipIf(POSIX)(
+  "an upgrade that reports nothing changed still runs the copy now installed",
+  () => {
+    const s = scene();
+    const next = pluginCopy(s.root, "next", s.log);
+    writeFileSync(
+      join(s.copy, "jig.ts"),
+      `const fs = require("node:fs");
+if (process.argv[2] === "upgrade") { fs.writeFileSync(${JSON.stringify(s.current)}, ${JSON.stringify(next)}); console.log(JSON.stringify({ outcome: "withheld", detail: "another job's", at: "x" })); }
+`,
+    );
+    recordRelease(s.clone, s.copy);
+    recordRelease(s.clone, next);
+    expectSpawnExit(s.start(), 0);
+    expect(s.runs()).toEqual(["next gc --scheduled"]);
   },
 );
