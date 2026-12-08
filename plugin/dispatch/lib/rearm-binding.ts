@@ -96,12 +96,12 @@ export async function writeRearmBinding(
 }
 
 /** These stops cannot be restarted through a person's pending re-arm request. */
-export function rearmableStop(ledger: Ledger): boolean {
+export function rearmableStop(ledger: Ledger, staleConverged = false): boolean {
   const { state, exit, personStop } = ledger.driver;
   return (
     state === "stopped" &&
     personStop === undefined &&
-    exit !== DRIVE_EXIT.CONVERGED &&
+    (exit !== DRIVE_EXIT.CONVERGED || staleConverged) &&
     exit !== DRIVE_EXIT.PR_NOT_OPEN &&
     exit !== DRIVE_EXIT.TAKEN_OVER &&
     exit !== DRIVE_EXIT.MAILBOX_STOPPED &&
@@ -272,6 +272,7 @@ function latestRequest(
 export function classifyRearm(
   classified: Classified,
   request: Evidence,
+  staleConverged = false,
 ): Classified {
   if (classified.class === "unplaced") return classified;
   if (classified.class === "parked")
@@ -283,6 +284,7 @@ export function classifyRearm(
       : classified;
   if (typeof request.rearmFailure === "string")
     return { class: "needs-person", why: request.rearmFailure };
+  if (request.rearm === true && staleConverged) return classified;
   if (request.rearm === true)
     return {
       class: "re-armable",

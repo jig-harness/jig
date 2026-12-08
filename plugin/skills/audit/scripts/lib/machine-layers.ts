@@ -86,11 +86,14 @@ export function machineLayers(config: Config, schema: Schema): Finding[] {
       message: `this machine's ${path}: ${problem}, and a drive here stops on it`,
     });
   const dispatch = readMachineConfig();
-  if (!dispatch.ok)
+  const dispatchProblem = !dispatch.ok
+    ? dispatch.failure.reason
+    : dispatch.value?.localProblem;
+  if (dispatchProblem !== undefined)
     findings.push({
       id: "fact:dispatch-machine-config-invalid",
       severity: "warning",
-      message: dispatch.failure.reason,
+      message: dispatchProblem,
     });
   const repository = new Set(leafFields(config));
   const filled = user ? leafFields(user).filter((f) => !repository.has(f)) : [];

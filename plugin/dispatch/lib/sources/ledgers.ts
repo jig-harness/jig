@@ -120,6 +120,7 @@
  * (`dispatch.adopt`, `adopt.ts`), whatever the labels. No state label is
  * read here.
  */
+import { verifyGitHubListing } from "../../../shared/trusted-authors.ts";
 import { observeHubPull } from "../../../hub/host/report.ts";
 import { stallThresholdMs } from "../../../skills/drive-pr/scripts/lib/doctor.ts";
 import type {
@@ -155,7 +156,7 @@ export type { Admit } from "./base-heads.ts";
 import { ended, passedBefore, secondsLeft, type TickBound } from "./bounded.ts";
 import type { LabelConfig } from "../labels.ts";
 import { classifyRearm } from "../rearm-binding.ts";
-import type { Listing } from "../tick-comments.ts";
+import { checkedCoordinationListing, type Listing } from "../tick-comments.ts";
 import { minutesBetween } from "../text.ts";
 import { readPark, type ParkReading } from "./park-reading.ts";
 import { failedRead } from "./ledger-read-failure.ts";
@@ -227,7 +228,7 @@ const NO_FACTS: PrFacts = { head: null, mergeable: null };
  * head the drive verified, `done` when neither, and `unplaced` while
  * either cannot be told.
  */
-function convergedClass(ledger: Ledger, forge: PrFacts): Classified {
+export function convergedClass(ledger: Ledger, forge: PrFacts): Classified {
   const verified = ledger.verifiedSha;
   const unplaced = (why: string): Classified => ({
     class: "unplaced",
@@ -235,11 +236,14 @@ function convergedClass(ledger: Ledger, forge: PrFacts): Classified {
   });
   const facts = readFacts(forge);
   if ("unread" in facts)
-    return verified === ""
-      ? unplaced(
-          `${facts.unread}, and its ledger names no head the drive verified`,
-        )
-      : { ...unplaced(facts.unread), forgeUndecided: true };
+    return {
+      ...unplaced(
+        verified === ""
+          ? `${facts.unread}, and its ledger names no head the drive verified`
+          : facts.unread,
+      ),
+      forgeUndecided: true,
+    };
   const { head, conflicting } = facts;
   if (conflicting) {
     const pair = conflictPair(forge);
@@ -785,7 +789,19 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
     };
   const ledger = snapshot.canonical.parsed.ledger;
   const presence = await r.admit(() => runningPresence(pr.number, ledger, r));
-  const stop = rearmStopOf(ledger, snapshot.canonical.comment.id, presence);
+  const forge = await factsOf(pr, ledger, r);
+  const convergence =
+    ledger.driver.exit === DRIVE_EXIT.CONVERGED
+      ? convergedClass(ledger, forge)
+      : null;
+  const staleConverged = convergence?.class === "stale";
+  // An undecided forge read cannot expire an otherwise matching request.
+  const stop = rearmStopOf(
+    ledger,
+    snapshot.canonical.comment.id,
+    presence,
+    staleConverged || convergence?.forgeUndecided === true,
+  );
   const request = rearmRequest(pr, r, listing.value, stop);
   const park = await readPark(
     pr.number,
@@ -796,7 +812,6 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
     r.bound,
     request.rearm === true,
   );
-  const forge = await factsOf(pr, ledger, r);
   const reviewer = await r.admit(() =>
     reviewerFailureDisposition(
       slug,
@@ -817,6 +832,7 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
         presence,
       ),
     request,
+    staleConverged,
   );
   return {
     ...base,
@@ -834,6 +850,7 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
       ),
       ...reviewer?.evidence,
       ...request,
+      ...(staleConverged ? { staleConverged } : {}),
       ...presenceEvidence(classified, presence),
       ...idleForAdoption(pr, r.adoption, r.login),
     },
@@ -913,7 +930,17 @@ export async function readDrives(
             why: passedBefore("this host looked for its driver's run"),
           })
         : driverPresence(pr, ledger, undefined, secondsLeft(bound)),
-    comments: comments ?? ((pr) => listComments({ repo: slug, number: pr })),
+    comments:
+      comments ??
+      (async (pr) => {
+        const listing = await listComments({ repo: slug, number: pr });
+        if (!listing.ok) return listing;
+        return checkedCoordinationListing(
+          slug,
+          pr,
+          await verifyGitHubListing(slug, listing.value, login),
+        );
+      }),
     reviewerFailures: reviewer?.policy ?? reviewerFailurePolicy({}),
     ...(reviewer === undefined ? {} : { cwd: reviewer.cwd }),
     admit,

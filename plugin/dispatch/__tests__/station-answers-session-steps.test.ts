@@ -108,6 +108,7 @@ function portsAnswering(
   const answer: CommentLike = {
     author: "Dana Lee",
     association: "MEMBER",
+    authorRepositoryWriter: true,
     at: "2026-11-12T11:00:00Z",
     editedAt: null,
     url: `https://linear.app/acme/issue/${item}/x#comment-1`,

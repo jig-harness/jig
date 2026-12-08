@@ -63,11 +63,19 @@ if (args[0] === "repo" && args[1] === "view") {
 if (args[0] === "pr" && args[1] === "view") {
   const n = args[2];
   if (!has("pr-" + n + ".json")) { process.stderr.write("no pull request " + n + "\\n"); process.exit(1); }
-  out(read("pr-" + n + ".json"));
+  const pr = JSON.parse(read("pr-" + n + ".json"));
+  if (args.includes("--jq")) out(String(pr.headRefOid ?? "") + "\\n");
+  out(JSON.stringify(pr));
 }
 if (args[0] === "api" && args[1] === "user") {
   if (!has("login")) process.exit(1);
   out(read("login").trim() + "\\n");
+}
+const permissionPath = args.find((a) => a.includes("/collaborators/") && a.endsWith("/permission"));
+if (permissionPath !== undefined) {
+  const author = permissionPath.split("/").at(-2);
+  const writers = ["operator", "lead", "alice", "bob"];
+  out(JSON.stringify({ permission: writers.includes(author) ? "write" : "read" }));
 }
 if (joined.includes("pullRequest{number repository")) {
   const id = value("id=") || value("threadId=");
@@ -87,7 +95,7 @@ if (joined.includes("viewer { login }")) {
   for (const r of replies) {
     comments.push({ author: { login: r.author, __typename: "User" }, authorAssociation: "MEMBER", body: r.body, createdAt: r.createdAt });
   }
-  out(JSON.stringify({ data: { viewer: { login }, node: { id, comments: { nodes: comments, pageInfo: { hasNextPage: false, endCursor: null } } } } }));
+  out(JSON.stringify({ data: { viewer: { login }, node: { id, repository: { nameWithOwner: "example-org/example-repo" }, comments: { nodes: comments, pageInfo: { hasNextPage: false, endCursor: null } } } } }));
 }
 if (joined.includes("addPullRequestReviewThreadReply")) {
   const req = JSON.parse(fs.readFileSync(0, "utf8"));
@@ -113,7 +121,7 @@ if (joined.includes("node(id:$id)") || joined.includes("node(id:")) {
   const id = value("id=");
   if (!has("thread-" + id + ".json")) { process.stderr.write("no thread " + id + "\\n"); process.exit(1); }
   const comments = JSON.parse(read("thread-" + id + ".json"));
-  out(JSON.stringify({ data: { node: { isResolved: has("resolved.txt") && read("resolved.txt").split("\\n").includes(id), comments: { pageInfo: { hasNextPage: has("more-" + id) }, nodes: comments } } } }));
+  out(JSON.stringify({ data: { node: { repository: { nameWithOwner: "example-org/example-repo" }, isResolved: has("resolved.txt") && read("resolved.txt").split("\\n").includes(id), comments: { pageInfo: { hasNextPage: has("more-" + id) }, nodes: comments } } } }));
 }
 const issue = joined.match(/issues\\/(\\d+)\\/comments/);
 if (issue && has("fail-comments-after")) {

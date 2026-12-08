@@ -38,6 +38,7 @@ test("the gate set runs its cheap stages first and --fast runs only those", asyn
   expect(CHECKS.map((stage) => stage.name)).toEqual([
     "bun scripts/check-supply-chain-lockstep.ts",
     "bun scripts/check-md-links.ts",
+    "bun scripts/check-website-sync-record.ts",
     "bun scripts/check-instruction-paths.ts",
     "bun scripts/check-skill-fallbacks.ts",
     "bun scripts/check-md-tables.ts",
@@ -66,6 +67,41 @@ test("the gate set runs its cheap stages first and --fast runs only those", asyn
     "bun scripts/check-skill-shell-neutrality.ts",
     "bun scripts/check-voice.ts",
   ]);
+});
+
+test("the website sync stage rejects malformed records without Git history", async () => {
+  const { CHECKS } = await import("./gates.ts");
+  const stage = CHECKS.find(
+    ({ name }) => name === "bun scripts/check-website-sync-record.ts",
+  );
+  if (!stage || !("check" in stage))
+    throw new Error("Missing website sync check");
+  const root = mkdtempSync(join(tmpdir(), "jig-website-sync-gate-"));
+  try {
+    mkdirSync(join(root, "website"));
+    const path = join(root, "website/content-sync.yaml");
+    const commit = "1".repeat(40);
+    writeFileSync(path, `commit: ${commit}\n`);
+    expect(await stage.check(root)).toBe(1);
+    const script = join(process.cwd(), "scripts/check-website-sync-record.ts");
+    expectSpawnExit(
+      Bun.spawnSync([process.execPath, script], { cwd: root }),
+      1,
+      "check-website-sync-record malformed record",
+    );
+    writeFileSync(path, `commit: ${commit}\ndate: "2026-01-01"\n`);
+    expect(await stage.check(root)).toBe(0);
+    expectSpawnExit(
+      Bun.spawnSync([process.execPath, script], { cwd: root }),
+      0,
+      "check-website-sync-record valid record",
+    );
+    rmSync(path);
+    mkdirSync(path);
+    expect(await stage.check(root)).toBe(2);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("the checks and tests parts together run every stage of the full set once", async () => {

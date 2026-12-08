@@ -22,6 +22,7 @@ export interface TypeOptions {
 /** The built-in types the schemas are made of. */
 export const types: { int: Type; float: Type };
 export const CORE_SCHEMA: Schema;
+export const FAILSAFE_SCHEMA: Schema;
 /** Called as each node opens and closes. On `close`, `state.result` is the
  * node's value, `kind` what was read (null for an empty node) and `tag` its
  * explicit tag, if any; the document's root closes last. */

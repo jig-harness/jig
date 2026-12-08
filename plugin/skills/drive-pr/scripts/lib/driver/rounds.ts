@@ -42,6 +42,8 @@ interface DriverRoundOptions {
   keepDraft: boolean;
   dryRun: boolean;
   agent: string[];
+  routingStage: DriveRoundContext["routingStage"];
+  passModelOverride: boolean;
   held: DriveLock[];
   maxRoundsN: number;
   /** The passes allowed on one head: the base budget, which a re-arm resets rather than raises. */
@@ -67,6 +69,8 @@ export async function runDriverRounds({
   keepDraft,
   dryRun,
   agent,
+  routingStage,
+  passModelOverride,
   held,
   maxRoundsN,
   maxAttemptsN,
@@ -180,7 +184,7 @@ export async function runDriverRounds({
   }): Promise<"clear" | "resumed" | number> => {
     const outcome = await mailboxOnly();
     if (outcome !== "clear" || opts?.beforePass !== true) return outcome;
-    return (await standDownOnNewerClaim(pr)) ?? outcome;
+    return (await standDownOnNewerClaim(pr, { beforePass: true })) ?? outcome;
   };
   const context: DriveRoundContext = {
     backlogVerificationHeads: new Set(),
@@ -206,6 +210,8 @@ export async function runDriverRounds({
     ciInfra,
     dryRun,
     agent,
+    routingStage,
+    passModelOverride,
     passIdentity: null,
     mailboxCheckpoint,
     roundBoundaryTakeoverCheck: roundBoundaryTakeoverCheck(pr),

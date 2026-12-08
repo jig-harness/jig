@@ -196,6 +196,8 @@ export interface LaunchRecord extends RoutineFields {
   passTimeoutSec?: number | null;
   /** For a pickup: it runs as a headless pass of `do-item` through the wrapper. Absent on an interactive pickup an earlier release started. */
   headless?: boolean;
+  /** The pickup qualified for expedited admission when it started. */
+  expeditedPickup?: boolean;
   servedPerson?: string;
   ancestorEpic?: string;
   /** Factory-assigned epic whose authority an unassigned child inherits. */
@@ -206,6 +208,8 @@ export interface LaunchRecord extends RoutineFields {
   /** For a pickup from the ready pool: the launch re-reads it as one, so a later assignment cannot move it to the assigned lane. */
   pooled?: boolean;
   batchItems?: import("./queue-batch.ts").BatchItem[];
+  /** The recorded model belongs to the batch pass rather than its anchor's implementer. */
+  batchStageRoute?: boolean;
   /** For a batch: the default branch's `dispatch.missing_priority` the tick read, which the pass decides with instead of its workspace's file. */
   missingPriority?: import("./types.ts").MissingPriority;
   /** For a headless pass: whether the tick admitted it on a host opted in to Codex's bypass (a Codex pass carries the bypass only when this is `true`), and the host's `drive.codex_pass_args` read with it, which a Codex pass carries before its prompt (absent for none); the wrapper reads neither setting itself, since it can read another user layer from the tick's. */
@@ -939,10 +943,12 @@ export async function inspectRow(
   root = stateRoot(),
   timeoutSec = 5,
   witness = hostWitness,
+  snapshot?: ProcessRow[] | null,
 ): Promise<InspectedRow | null> {
   const row = launchRow(id, root);
   if (row === null) return null;
-  const rows = await processTable(timeoutSec);
+  const rows =
+    snapshot === undefined ? await processTable(timeoutSec) : snapshot;
   const record = recordOf(row, root);
   const state = stateOf(row, rows, thisHost());
   return {

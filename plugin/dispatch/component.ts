@@ -169,14 +169,20 @@ function machineFileCheck(path: string, installed: boolean): DoctorCheck {
           status: "skip",
           detail: `no ${path}: the dispatcher is not set up on this machine`,
         };
-  const sources = Object.entries(machine.value.localSources ?? {}).map(
-    ([key, source]) => `${key} from ${source}`,
+  const { localProblem, localSources, localValues } = machine.value;
+  const settings = Object.entries(localSources ?? {}).map(
+    ([key, source]) =>
+      `${key} = ${JSON.stringify(localValues?.[key])} from ${source}`,
   );
-  return {
-    id,
-    status: "pass",
-    detail: [`${path} reads`, ...sources].join("; "),
-  };
+  const detail = [localProblem ?? `${path} reads`, ...settings].join("; ");
+  return localProblem === undefined
+    ? { id, status: "pass", detail }
+    : {
+        id,
+        status: "fail",
+        detail,
+        fix: "correct dispatch.local.yaml using CONFIGURATION.md's host-local dispatch settings",
+      };
 }
 
 async function doctor({ job }: DoctorContext): Promise<DoctorCheck[]> {

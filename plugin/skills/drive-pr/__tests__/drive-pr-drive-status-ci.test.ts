@@ -26,6 +26,7 @@ import {
   writeFixture,
 } from "./drive-pr-harness.ts";
 import { runDriveIn, skipLongDriveFixture } from "./drive-loop-harness.ts";
+import { SCRATCH_POLICY_PRELOAD } from "./scratch-policy.ts";
 
 const exits = (r: { stderr: string; exitCode: number }, code: number) =>
   expectSpawnExit({ ...r, stdout: null }, code);
@@ -87,7 +88,10 @@ function driveWithStatus(
     stateDir,
     ["--keep-draft", "--no-head-sync", "--", ...PASS_STATUSES],
     undefined,
-    { env: { JIG_OVERLAY: statusOverlay(dir, repairSkill), ...env } },
+    {
+      env: { JIG_OVERLAY: statusOverlay(dir, repairSkill), ...env },
+      preload: SCRATCH_POLICY_PRELOAD,
+    },
   );
 }
 

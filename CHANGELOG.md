@@ -404,6 +404,194 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.390.0] - 2026-12-08
+
+### Added
+
+- Configure models by subagent role for scouts, reviews, and CI repairs. A
+  role can name a model directly or use a tier from the routing table. Set
+  `routing.stages.work_batch` to opt batch sessions into the standard tier.
+  The routing audit checks both settings. CI repairs read repository role and
+  repair-skill configuration from the trusted base branch, or the integration
+  branch for a stacked pull request; user and environment overrides still
+  apply.
+
+## [0.389.2] - 2026-12-08
+
+### Changed
+
+- Document Jig's website sync record checks and the remaining risk of a
+  plausible hand edit.
+
+### Fixed
+
+- A backdated Git committer identity can no longer make an active worktree eligible for collection. The idle guard uses the verified reflog write time and counts the empty reflog's own write time beside the worktree's modification times when the reflog has no entries.
+
+## [0.389.1] - 2026-12-08
+
+### Fixed
+
+- A dispatched pickup records its claim attempt before writing to the issue tracker. If the tracker applies the claim but the command loses the response, the same launch can confirm the assignment and finish recording it. Dispatched prompts use the installed tracker command, and the line offers Release when an older pickup left a verified assignment without its claim record.
+
+## [0.389.0] - 2026-12-08
+
+### Added
+
+- `jig dispatch capacity [--days N] [--ai-review-db PATH]... [--json]`
+  reports how a dispatch host's accounts, stages and models spent tokens and
+  agent-hours over a window, as the `capacity-snapshot/v1` report: per
+  account its launches, agent-hours a day, the share of ticks at its safety
+  ceiling, walled or weighted 0, its startup fault and the quota its program
+  last recorded (for an OpenCode Go account, the usage windows the dispatcher
+  last kept); per stage (`pickup`, `rearm`, `followup`, `steward`,
+  `takeover`, `interactive`, and an external reviewer's `ai-review` by tier)
+  its tokens split into uncached, cache-written, cache-read, output and
+  reasoning, its cache hit and its models; the re-arms, follow-ups and
+  reviews per pickup (a ratio of the window's totals); how many launches ran at once; and findings
+  such as a frontier model on a follow-up or steward pass. A Codex
+  subagent's tokens count toward the launch of the session it was started
+  from. What it cannot read (a receipt, a launch record, a session file or
+  directory) is left out and counted in the report; standard error names
+  the first five with their cause. It is read-only
+  and sends nothing off the machine; its collector is a function another
+  program can import. See [the capacity skill](plugin/skills/capacity/README.md).
+- `/jig:capacity` writes an offline, theme-aware scenario simulator page
+  from that report and a plan catalog that ships with each price and term's
+  vendor page and the day it was read: it scales development throughput,
+  serves each model tier from the plans that cover it, and shows the largest
+  multiplier a mix sustains, the plans that run out above it, its monthly
+  cost against a
+  budget, seat limits, vendor terms, an account holding most of a tier, and
+  the catalog's traps for a model on a plan. A machine's
+  `~/.jig/capacity-plans.yaml` replaces or adds plans and names each
+  account's plan ([the capacity plan catalog](plugin/CONFIGURATION.md#the-capacity-plan-catalog)).
+- An external AI reviewer can have its work counted by writing a
+  [review-usage export](plugin/skills/capacity/references/review-usage-schema.md),
+  a SQLite file in the `jig-review-usage` schema Jig defines; Jig reads no
+  reviewer's own database.
+- The agent-harness interface gains an optional `telemetry` operation: the
+  session files an account's program wrote in a window and each one's tokens
+  by model and by what they bill as, with the quota reading it recorded.
+  Claude Code and Codex supply it; OpenCode, which keeps its sessions in a
+  database, reports its sessions as not supplied. A harness's existing
+  `usage` operation is unchanged.
+
+### Security
+
+- Verify GitHub repository write permission when accepting an author's comment through Jig's shared trust rule. Comments remain readable when their author's permission cannot be verified.
+- A drive stops before a pass, as a read failure the dispatcher may re-drive, when a takeover claim's author permission cannot be verified, instead of running beside a possible successor.
+- A decision that a comment with an unverified author could change waits until the permission reads. A login that is no user account, as an app's bot is, counts as unable to write.
+
+## [0.388.1] - 2026-12-08
+
+### Fixed
+
+- A refused re-drive of a converged pull request can run again when the head
+  changes or when a conflict has a new base commit. `jig ask` names a standing
+  refusal, and `jig send … rearm` can request a retry for a stale converged drive.
+
+## [0.388.0] - 2026-12-08
+
+### Added
+
+- Operators can choose an account's stages and model and tune the host's
+  wall backoff and load thresholds in `dispatch.local.yaml`. The
+  dispatcher keeps running with the last valid local settings when an edit
+  fails validation, and reports what needs fixing. When it cannot save or
+  read those settings, it stops new launches until a valid edit is saved.
+- The plugin's shared JUnit reader keeps a failed case's failure message,
+  the `message` attribute of its first `<failure>` or `<error>`, beside its
+  result, so a gate that reads a report can tell two failures under one
+  name apart.
+
+## [0.387.1] - 2026-12-08
+
+### Fixed
+
+- Drive lock recovery tests keep their pass and quota fixtures active while waiting for takeover, so a delayed CI runner can still observe the transition.
+- Keep the bundled YAML parser aligned with its installed source.
+
+## [0.387.0] - 2026-12-08
+
+### Added
+
+- `followup.ts item <issue.json>...` plans where each item the merge closes
+  ends: its state, whether it stays open, and whether the out-of-tree arm
+  files the owed steps or the item holds them. `settle` refuses a merge
+  whose items have no plan, and its report (`leftOpen` in `--json`) lists
+  every merged item the follow-up leaves open, with its state, what it
+  waits on and who closes it. A dispatched follow-up names those items in
+  its closing report.
+
+### Changed
+
+- `/jig:do-item` and `/jig:drive-pr` now tell a pass never to edit an
+  installed dependency (a file under `node_modules` or in the package
+  manager's cache), because an edit there can change that dependency in every
+  other worktree on the machine. They name the declared routes instead: a
+  version bump in the manifest and lockfile, or a patch committed to the
+  repository (`bun patch <package>` and `bun patch --commit <package>` with Bun), and
+  say that a check reporting a modified installed dependency is answered by
+  reinstalling from a clean cache, not by refreshing a vendored copy from
+  it. **Consumer action:** none.
+
+### Fixed
+
+- A serialized area whose converged leader has failing checks can drive an expedited fix when the rest of the group has converged and no drive is active.
+- The dispatcher starts the first drive of a pull request opened by a pickup on Orca, as it does for a pickup under the process runtime.
+- A systemd wake can load a file-backed credential from a source using supported unit specifiers such as `%h`. An unsupported specifier is named in the refusal, and the request stays pending for the timer.
+- A drive that stops because a person's answer to its `round-ceiling` or `divergence-stop` park keeps it stopped no longer reports a tool failure. Its closing report and stop line name the park and the answer, with cause `needs-person` and a next step that carries the answer out or arms the drive with `--past-ceiling`. A drive that stops on a real exit-1 failure still reports `tool-failed` and asks a person to read the log.
+- Dry-run circuit checks leave the drive's in-process stop markers untouched, so later evaluations report the stop they actually reach.
+- The post-merge follow-up (`/jig:followup`) no longer reopens an item its
+  merge closed to park it in `ops_pending` beside the item it files for an
+  unchecked out-of-tree step. Each step a person owes is now tracked in one
+  open item: an item carrying the manual-operations label stays open in
+  `ops_pending` as the steps' home, and nothing else is filed for them; any
+  other item ends at the repository's post-merge state (`done` by default)
+  while each step gets an item of its own.
+
+## [0.386.1] - 2026-12-08
+
+### Fixed
+
+- `jig dispatch check` rejects special files before reading them and applies the inline size limit to the target of an internal link. Git's line-ending conversion still works for unchanged files.
+
+## [0.386.0] - 2026-12-08
+
+### Changed
+
+- An enrolled dispatcher reads the refs and files the hub cannot keep
+  through its checkout's own clone with Git, as it already read its
+  configuration: one `git ls-remote` a tick answers every branch tip and
+  tag of a repository, so the base branch heads that serialization and a
+  stopped drive's conflict compare against, and the tags the release
+  station waits for, cost no API request, however many base branches a
+  tick reads; the change-area catalog is fetched through the clone too. A
+  clone that cannot be trusted to reach the forge itself (several remote
+  URLs, a URL rewrite, another repository), a listing that fails or a
+  branch it does not name is read on the forge, as without a hub.
+- An enrolled dispatcher counts its running drives' unresolved review
+  threads (the thread samples, and serialization's thread counts) from the
+  hub's thread inventory of each pull request the hub's copy served whole
+  and current, sending the forge no GraphQL count for them; a pull request
+  the copy does not serve is counted on the forge.
+- The hub keeps each open pull request's changed files as the forge lists
+  them at its head (one conditional request per 100 files, under the App's
+  Pull requests permission), and an enrolled dispatcher's serialization
+  reads them from the copy instead of listing each pull request's files on
+  the forge, while the base branch's tip, read in the clone, is still the
+  base commit the listing was read at. A pull request whose base branch has
+  moved since, and a listing at an earlier head or base, cut at the forge's
+  3,000-file limit, read while the pull request moved or that the hub could
+  not read, is read on the forge.
+- [ADR-0016](docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-08--routes-of-the-reads-outside-the-world-view-v17)
+  names the reads an enrolled dispatcher still makes on the forge: the
+  board read and the release tag reads before a write, as checks at use,
+  and park threads, reviewer-failure check runs, plan merge proofs and
+  pickup-condition liveness until each moves to the hub, in the order of
+  the cost the outbound-call ledger measures. The hub's GitHub App keeps
+  its permissions: no Contents.
+
 ## [0.385.1] - 2026-12-08
 
 ### Fixed
@@ -13798,7 +13986,17 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.385.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.390.0...HEAD
+[0.390.0]: https://github.com/jig-harness/jig/compare/v0.389.2...v0.390.0
+[0.389.2]: https://github.com/jig-harness/jig/compare/v0.389.1...v0.389.2
+[0.389.1]: https://github.com/jig-harness/jig/compare/v0.389.0...v0.389.1
+[0.389.0]: https://github.com/jig-harness/jig/compare/v0.388.1...v0.389.0
+[0.388.1]: https://github.com/jig-harness/jig/compare/v0.388.0...v0.388.1
+[0.388.0]: https://github.com/jig-harness/jig/compare/v0.387.1...v0.388.0
+[0.387.1]: https://github.com/jig-harness/jig/compare/v0.387.0...v0.387.1
+[0.387.0]: https://github.com/jig-harness/jig/compare/v0.386.1...v0.387.0
+[0.386.1]: https://github.com/jig-harness/jig/compare/v0.386.0...v0.386.1
+[0.386.0]: https://github.com/jig-harness/jig/compare/v0.385.1...v0.386.0
 [0.385.1]: https://github.com/jig-harness/jig/compare/v0.385.0...v0.385.1
 [0.385.0]: https://github.com/jig-harness/jig/compare/v0.384.0...v0.385.0
 [0.384.0]: https://github.com/jig-harness/jig/compare/v0.383.0...v0.384.0

@@ -93,18 +93,35 @@ export interface ForgeRead {
   login: string | null;
   /** What links each open pull request to its items (`work-links.ts`), where the repository's query read them all; absent when it did not. */
   linkTexts?: PrLinkText[];
+  /**
+   * Each open pull request's unresolved review threads, by number, where the
+   * hub's copy served the open listing whole and current: the thread samples
+   * and serialization's thread counts read them here, not on the forge.
+   * Absent on a forge part the forge answered.
+   */
+  threadsHeld?: ReadonlyMap<number, number>;
+  /**
+   * Each open pull request's changed files, by number, where the hub's copy
+   * listed them in full at the head it served: serialization reads them
+   * here, not on the forge. Absent on a forge part the forge answered.
+   */
+  filesHeld?: ReadonlyMap<number, string[]>;
 }
 
-/** What the forge's part of a tick reads through beside the forge itself: the repository's query, the tick's comment listings, the login read once per tick, and the pool its listings run through. */
+/** What the forge's part of a tick reads through beside the forge itself: the repository's query, the tick's comment listings, the login read once per repository per tick, and the pool its listings run through. */
 export interface ForgeReads {
   baseHead?: TickReads["baseHead"];
+  /** The unresolved review threads of each open pull request the hub's copy served whole and current (`ForgeRead.threadsHeld`). */
+  threadsHeld?: ReadonlyMap<number, number>;
+  /** The changed files of each open pull request the hub's copy served at its head (`ForgeRead.filesHeld`). */
+  filesHeld?: ReadonlyMap<number, string[]>;
   repository(path: string): Promise<RepositoryOutcome>;
   pullRequestComments(
     slug: string,
     prs: readonly number[],
   ): Promise<CommentsOutcome>;
   comments: TickComments;
-  login(): Promise<string | null>;
+  login(repo?: string): Promise<string | null>;
   pool: Pool;
   /** The tick's bound, which no listing starts after; absent for a tick no launcher bounds. */
   bound?: TickBound;
@@ -129,7 +146,8 @@ function prefetch(
   slug: string,
   prs: readonly { number: number }[],
 ): void {
-  for (const p of prs) comments.read(slug, p.number).catch(() => undefined);
+  for (const p of prs)
+    (comments.prefetch ?? comments.read)(slug, p.number).catch(() => undefined);
 }
 
 /** Whether the listing asks where each head lives: for pickup arms, and for the adoption of a trusted bot's pull request. */
@@ -197,7 +215,7 @@ export async function readForge(
   try {
     const [queried, login] = await Promise.all([
       reads.repository(repo.path),
-      reads.login(),
+      reads.login(repo.slug),
     ]);
     // The tick's query of the repository, else the pull request listing on its own.
     const open = queried.ok
@@ -226,7 +244,7 @@ export async function readForge(
     prefetch(reads.comments, repo.slug, toRead);
     const unlabeled = out.open.length - toRead.length;
     const adoption = adoptionOf(section, out.login);
-    const readHead = reads.baseHead?.(repo.slug);
+    const readHead = reads.baseHead?.(repo.slug, repo.path);
     out.drives = await readDrives(
       repo.slug,
       out.login,

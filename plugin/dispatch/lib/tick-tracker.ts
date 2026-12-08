@@ -223,7 +223,7 @@ function servedPolicyOf(
 export async function readTracker(
   request: TrackerRequest,
   bound: TickBound | undefined,
-  reads: Pick<TickReads, "budget" | "servedViews" | "pool">,
+  reads: Pick<TickReads, "budget" | "servedViews" | "pool" | "clone">,
 ): Promise<Tracked> {
   const { values, repo, section, report, where, nowMs, records } = request;
   const tracked: Tracked = {
@@ -339,6 +339,7 @@ export async function readTracker(
       reading.wanted,
       !lowBudget(await reads.budget()),
       bound,
+      reads.clone,
     );
     // The reading leaves its claims unknown itself; a failed item read
     // leaves them known and only the pickups partial.

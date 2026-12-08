@@ -82,6 +82,7 @@ import {
   endedOnLimit,
   FORGE_LIMIT_FALLBACK_MS,
 } from "../forge-limit-redrive.ts";
+import { sameRefusedChange } from "../../../shared/records/shared.ts";
 import type { LedgerClass } from "../../../shared/pr-labels/projection.ts";
 
 export type DriveHold =
@@ -106,6 +107,25 @@ export function factsOf(pr: DrivenPr): string {
     );
   const facts = `generation ${String(e.generation)}, exit ${String(e.exit)}, heartbeat ${String(e.heartbeat)}`;
   return isRecovery(pr) ? `${RECOVERY_FACTS}${facts}` : facts;
+}
+
+/** A re-drive's refusal applies to the change its launch targeted. */
+export function sameRefusalFacts(
+  pr: DrivenPr,
+  facts: string | null | undefined,
+  change: string | null | undefined,
+): boolean {
+  return (
+    sameFacts(facts, factsOf(pr)) && sameRefusedChange(change, pr.stale?.change)
+  );
+}
+
+export function refusalWait(pr: DrivenPr): string {
+  return pr.stale === undefined
+    ? "until they change"
+    : pr.stale.conflictStop === true
+      ? "until its head, base, mergeability or ledger changes"
+      : "until its head, mergeability or ledger changes";
 }
 
 function describe(r: ReadRecord): string {
@@ -166,13 +186,13 @@ function standingRefusal(pr: DrivenPr, mine: ReadRecord[]): DriveHold | null {
   if (
     latest === undefined ||
     refused === null ||
-    !sameFacts(latest.record.facts, factsOf(pr))
+    !sameRefusalFacts(pr, latest.record.facts, latest.record.redrive?.change)
   )
     return null;
   return {
     kind: "refused",
     record: latest,
-    why: `launch record ${latest.record.id} ended ${refused}, drive.ts's refusal, on these same ledger facts; it is not launched again until they change`,
+    why: `launch record ${latest.record.id} ended ${refused}, drive.ts's refusal, on these same ledger facts; it is not launched again ${refusalWait(pr)}`,
   };
 }
 

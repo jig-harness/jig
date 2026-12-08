@@ -10,11 +10,8 @@ import {
   useDrivePrSuite,
   writeFixture,
 } from "./drive-pr-harness.ts";
-import {
-  skipLongDriveFixture,
-  spawnDriveIn,
-  state,
-} from "./drive-loop-harness.ts";
+import { skipLongDriveFixture, state } from "./drive-loop-harness.ts";
+import { spawnDriveIn } from "./scratch-policy.ts";
 
 useDrivePrSuite();
 

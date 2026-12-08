@@ -89,7 +89,7 @@ async function stopHitlParked(
     "  Answer each one on its thread, or in a pull-request comment with a line `answer <key>: …`, as an",
   );
   console.error(
-    "  owner, member or collaborator. Once every one is answered, re-arm: the re-arm unparks",
+    "  verified repository writer. Once every one is answered, re-arm: the re-arm unparks",
   );
   console.error("  them and hands the answers to the first round:");
   console.error(

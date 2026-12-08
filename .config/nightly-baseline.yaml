@@ -14,8 +14,11 @@
 # "#<number>", the reason, and the tests: each test file's path from the
 # repository root, with the full names of its failing tests as bun prints
 # them, `describe` titles first, joined by " > ". A hook that fails outside
-# any test is "(unnamed)". `bun run gates` checks the format and that every
-# entry still names a test in its file (scripts/check-nightly-baseline.ts).
+# any test is "(unnamed)", listed as
+# { name: "(unnamed)", failure: "<text its message holds>" }, under its
+# blocks' titles when it sits in one; the text has at least 8 characters and
+# no space around it. `bun run gates` checks the format and that every entry
+# still names a test in its file (scripts/check-nightly-baseline.ts).
 version: 1
 groups:
   - platform: macos
@@ -28,14 +31,14 @@ groups:
         - "jig dispatch probe --apply > runs the tick of the repository a new review comment landed on, and none the next minute"
         - "jig dispatch probe --apply > wakes nothing and exits 1 when the forge does not answer"
       plugin/dispatch/__tests__/codex.test.ts:
-        - "jig dispatch --apply picks up an item on a Codex account > starts a headless Codex pass with the bypass, bound through CODEX_HOME, and keeps the route for the implementer"
+        - "jig dispatch --apply picks up an item on a Codex account > starts a headless Codex pass with the bypass and the host's drive.codex_pass_args, bound through CODEX_HOME, and keeps the route for the implementer"
       plugin/dispatch/__tests__/drift.test.ts:
         - "stage drift > reports a drive whose unresolved threads rose across two rounds as drifting, and notifies it once"
       plugin/dispatch/__tests__/failed-rearm.test.ts:
         - "a failed re-arm > of a pull request behind its branch is held, notified once with both heads and the recovery"
       plugin/dispatch/__tests__/failure-ledger.test.ts:
         - "jig dispatch backs off a label write that keeps failing > waits between tries, notifies a person once past three failures in a row, and clears the row once the write succeeds"
-        - "jig dispatch tells a person about a repository whose turn keeps failing > notifies after three failing ticks in a row, and one tick that reads it whole clears the row and retires the notice"
+        - "jig dispatch tells a person about a repository whose turn keeps failing > notifies each scope on its own under failures.group: scope, after three failing ticks in a row, and one tick that reads it whole clears the row and retires the notice"
       plugin/dispatch/__tests__/followup-death.test.ts:
         - "runs a follow-up that died again once, past its stale failed marker, and hands a second death to a person"
       plugin/dispatch/__tests__/followup-lane.test.ts:
@@ -97,7 +100,7 @@ groups:
         - "a silent driver no launch started > is taken over once this clone's doctor reads its holder DEAD"
         - "a silent driver no launch started > is taken over once this clone's doctor reads its holder WEDGED"
       plugin/dispatch/__tests__/pickup.test.ts:
-        - "jig dispatch --apply picks up assigned items > does not pick an item up again once its pass ended without claiming it"
+        - "jig dispatch --apply picks up assigned items > asks a person, once, whether to pick an item up again once its pass ended without claiming it"
         - "jig dispatch --apply picks up assigned items > gives an assigned todo item exactly one headless do-item pass across three ticks, on Orca's own answer"
         - "jig dispatch --apply picks up assigned items > holds a pickup its start rules refused, with the reason, until the item changes"
         - "jig dispatch --apply picks up assigned items > keeps the route on the record for the implementer, and runs the pass without it"
@@ -116,7 +119,7 @@ groups:
         - "a parked drive whose pull request conflicts with its base > is re-driven once for its head, carrying stale rather than parked while it is owed"
         - "a parked drive whose pull request conflicts with its base > needs a person once the re-drive stops 9 at the same pair, and is re-driven again when the base moves"
         - "a parked drive whose pull request conflicts with its base > stays parked while the forge reports it mergeable or is still computing"
-        - "jig dispatch --apply re-drives a drive that stopped on a conflict > gives a converged re-drive that stops 9 one more attempt under the new key, then tells a person"
+        - "jig dispatch --apply re-drives a drive that stopped on a conflict > re-drives a converged conflict once per pair of heads, then tells a person"
         - "jig dispatch --apply re-drives a drive that stopped on a conflict > makes a new attempt when the base moves, and when the head moves, and tells a person of each stop"
         - "jig dispatch --apply re-drives a drive that stopped on a conflict > reads another exit of a re-drive as the table says for that exit"
         - "jig dispatch --apply re-drives a drive that stopped on a conflict > tells a person once when its own re-drive stops 9 at the same change, and launches nothing more"
@@ -376,107 +379,107 @@ groups:
     reason: "A file's hook cannot remove a test's temporary directory on Windows while a child process still holds it open (EBUSY)."
     tests:
       plugin/skills/drive-pr/__tests__/announce-ready.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/attach-pr-drive.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/attach-pr-pass.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/attach-pr-place.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/attach-pr.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/ci-hold-adopt.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/ci-hold-diagnosis.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/ci-policy.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-converged.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-entry.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-ledger.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-lock-pass.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-lock.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-pickup-guards.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-pickup.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-ready.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-rounds.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-signals.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-findings-finish-round-batch.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-findings-finish-round-push.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-findings-finish-round-refusals.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-findings-finish-round-triage.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-findings.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-missing-tree.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-quota-wall-account.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-rearm-answers.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-round.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-state-remote-mutation-lock.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-state-sessionless-trees.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-status-convergence-evidence.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-status-convergence-head.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-status-round-paths.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-status-undispatched.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-status.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-takeover-binding.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-state-database.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-stop-request.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drives.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/inherited-merge-round.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/lock.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/override-isolation.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/override-live-drivers.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/reap-state.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/reconcile-replied-threads.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/repository-isolation.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/round-plan-cli.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/scanner-sweep-guard.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/seed-handoff.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/triage-thread.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/unpushed-advice.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/worktree-identity.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
   - platform: windows
     issue: "#319"
     reason: "Gate-set tests added since the last Windows fix fail on Windows: exit codes, path spellings (backslashes, short temporary names) and files still open when a test removes them."
@@ -509,7 +512,7 @@ groups:
         - "orcaCommand > comes from its terminal's environment"
         - "orcaCommandOrInstalled > is the terminal's command when Orca named one"
       plugin/shared/__tests__/records-db.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
         - "openDatabase > reopens a database whose file was replaced, under another instance"
       plugin/shared/__tests__/session-overrides.test.ts:
         - "the configuration the tab reads > removes the Electron controls a terminal's own environment carries"

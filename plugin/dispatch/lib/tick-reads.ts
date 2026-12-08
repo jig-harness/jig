@@ -31,7 +31,16 @@
  * None of these serves a read just before a launch: those go to the forge
  * and the runtime (`tick-apply.ts`).
  */
+import {
+  readGitHubRepositoryPermission,
+  repositoryAuthorTrust,
+} from "../../shared/trusted-authors.ts";
 import { baseHeads, type ReadBaseHead } from "./sources/base-heads.ts";
+import {
+  type CloneReads,
+  cloneReads,
+  clonedBranchHead,
+} from "./clone-reads.ts";
 import { coalesce } from "../../shared/outbound/coalesce.ts";
 import { ghCacheDir } from "../../shared/gh-conditional.ts";
 import { OutboundError } from "../../shared/outbound/failure.ts";
@@ -105,7 +114,10 @@ export type RepositoryOutcome = Outcome<RepositoryRead, "unreadable">;
 export type CommentsOutcome = Outcome<CommentsRead, "unreadable">;
 
 export interface TickReads {
-  baseHead?: (slug: string) => ReadBaseHead;
+  /** The heads of `slug`'s base branches, read once a tick each; through the clone at `path` where the tick reads clones. */
+  baseHead?: (slug: string, path?: string) => ReadBaseHead;
+  /** The refs and files an enrolled tick reads through its checkouts' clones; absent on a tick without a hub. */
+  clone?: CloneReads;
   /** The query of the checkout at `path`, read once per tick; the open pull requests' comments it read in full fill `comments`. */
   repository(path: string): Promise<RepositoryOutcome>;
   /** Drop the query of the checkout at `path` and the comments it seeded, so the next read of it queries the forge again. */
@@ -116,8 +128,8 @@ export interface TickReads {
     prs: readonly number[],
   ): Promise<CommentsOutcome>;
   comments: TickComments;
-  /** The login the forge client is signed in as, read once per tick. */
-  login(): Promise<string | null>;
+  /** The login the forge client is signed in as, read once per repository per tick. */
+  login(repo?: string): Promise<string | null>;
   /** The runtime's sessions for one repository, its host-wide listings read once per tick. */
   sessions: SessionsReader;
   /** The shared reports that want the budget, filled when the tick closes (`fillBudgets`). */
@@ -264,30 +276,43 @@ function listingDeadline(bound: TickBound | undefined): {
  * the read, or while it ran (whatever the clock says of the signal's event
  * not yet delivered), is an `unreachable` rejection, never a missing login.
  */
-function readLogin(bound: TickBound | undefined): Promise<string | null> {
+function readLogin(
+  bound: TickBound | undefined,
+  repo?: string,
+): Promise<string | null> {
   const passed = (what: string) =>
     Promise.reject(new OutboundError("unreachable", what));
   if (ended(bound)) return passed(passedBefore("the login was read"));
-  return tickForgeLogin(secondsLeft(bound), bound?.signal).then((login) =>
-    ended(bound)
-      ? passed("the tick's deadline passed during the login read")
-      : login,
+  return tickForgeLogin(secondsLeft(bound), bound?.signal, repo).then(
+    (login) =>
+      ended(bound)
+        ? passed("the tick's deadline passed during the login read")
+        : login,
   );
 }
 
 /**
  * One tick's shared reads, its pool `poolSize` reads wide, its forge reads
  * kept to `bound` where the tick has one; a write the tick makes on a
- * merged pull request drops its kept marker read too.
+ * merged pull request drops its kept marker read too. An `enrolled` tick,
+ * one with a hub, reads refs and files through its checkouts' clones
+ * (`clone-reads.ts`), the base branch heads among them.
  */
 export function tickReads(
   runtime: SessionRuntime,
   poolSize?: number,
   bound?: TickBound,
+  enrolled = false,
 ): TickReads {
+  const clone = enrolled ? cloneReads(bound) : undefined;
   const singletonReads = new Map<string, Promise<unknown>>();
   const reads = pool(poolSize);
+  const login = (repo?: string) =>
+    coalesce(singletonReads, `login:${repo ?? ""}`, () =>
+      reads.run(() => readLogin(bound, repo)),
+    ) as Promise<string | null>;
   const comments = tickComments({
+    login,
     list: (target) =>
       reads.run(() =>
         unlessEnded(
@@ -296,15 +321,39 @@ export function tickReads(
           () => listCommentsKept(target, listingDeadline(bound)),
         ),
       ),
+    trust: (repo) =>
+      repositoryAuthorTrust(repo, {
+        ...(bound === undefined ? {} : { signal: bound.signal }),
+        readPermission: (target, author, options) =>
+          reads.run(() => {
+            const timeoutSec = Math.min(
+              options.timeoutSec ?? 10,
+              listingDeadline(bound).timeoutSec ?? 10,
+            );
+            return ended(bound) ||
+              timeoutSec <= 0 ||
+              options.signal?.aborted === true
+              ? Promise.resolve(null)
+              : readGitHubRepositoryPermission(target, author, {
+                  ...options,
+                  timeoutSec,
+                });
+          }),
+      }),
     written: (repo, pr) => forgetMergeRead(repo, pr),
   });
   const repositories = new Map<string, Promise<RepositoryOutcome>>();
   const heads = new Map<string, ReadBaseHead>();
   return {
-    baseHead(slug) {
+    baseHead(slug, path) {
       const known = heads.get(slug);
       if (known !== undefined) return known;
-      const readHead = baseHeads(slug, (read) => reads.run(read), bound);
+      const readHead = baseHeads(
+        slug,
+        (read) => reads.run(read),
+        bound,
+        path === undefined ? undefined : clonedBranchHead(clone, path),
+      );
       heads.set(slug, readHead);
       return readHead;
     },
@@ -332,10 +381,7 @@ export function tickReads(
         ),
       ),
     comments,
-    login: () =>
-      coalesce(singletonReads, "login", () =>
-        reads.run(() => readLogin(bound)),
-      ) as Promise<string | null>,
+    login,
     sessions: lazySessions(runtime),
     budgets: [],
     budget: () =>
@@ -343,6 +389,7 @@ export function tickReads(
         reads.run(readBudget),
       ) as Promise<TickBudget>,
     pool: reads,
+    ...(clone === undefined ? {} : { clone }),
     servedViews: Object.assign(new Map(), bound === undefined ? {} : { bound }),
     ...(bound === undefined ? {} : { bound }),
   };

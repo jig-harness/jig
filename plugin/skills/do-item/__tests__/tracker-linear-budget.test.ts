@@ -389,6 +389,7 @@ describe("the Linear transport's request budget", () => {
         env: {
           ...process.env,
           HOME: home,
+          JIG_LAUNCH: "",
           JIG_OVERLAY: overlay,
           JIG_USER_LAYER: "off",
           LINEAR_API_KEY: token,

@@ -538,7 +538,7 @@ development and shipped as a version.
   it where the wrapper could not. A run by hand uses
   `jig dispatch marker claim`, `check` before each act outside the pull
   request, and `done` at the end (`dispatch/marker.ts`). A marker counts only
-  when the dispatcher's own login or an owner, member or collaborator wrote
+  when the dispatcher's own login or a verified repository writer wrote
   it. Of two trusted markers the commands stand down for the earlier
   comment; the dispatcher instead reports a conflict, naming the earlier,
   and plans no follow-up until a person settles the duplicate
@@ -648,7 +648,7 @@ development and shipped as a version.
   driver claiming a drive whose driver has stopped answering) and stop
   (`skills/drive-pr/scripts/lib/state/ledger.ts`,
   `skills/drive-pr/scripts/lib/state/ledger-forge.ts`); a ledger counts only
-  when the drive's own login or an owner, member or collaborator wrote it.
+  when the drive's own login or a verified repository writer wrote it.
   A takeover is a
   [forge claim](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
   read back and decided by `shared/records/forge-claims.ts`: per ledger
@@ -760,8 +760,9 @@ development and shipped as a version.
   to the [review arbiter](agents/review-arbiter.md), which rules
   (fix now, rejected, won't fix, defer, escalate) and edits nothing.
 - **Boundary.** A comment counts as a person's answer to a thread or to a
-  parked question only when GitHub reports its author as an owner, member
-  or collaborator (`shared/trusted-authors.ts`), whatever the comment says.
+  parked question when the author is the signed-in GitHub credential or
+  has verified write access or stronger on the repository
+  (`shared/trusted-authors.ts`).
 - **If it fails.** The pass sees the script's non-zero exit and stops or
   parks; `skills/drive-pr/scripts/drive.ts` reads the round's outcome. The next pass, or a person on
   a park, carries it on.
@@ -1031,37 +1032,36 @@ stops a model. A team that runs passes unattended should know which:
   An option of a decision the dispatcher framed itself is a step the tick
   carries out, with no pass to interpret it.
 
-- **Comments a script trusts by their author (accepted risk).** A ledger and a
-  takeover claim count when the drive's own login or an owner, member or
-  collaborator wrote them; a follow-up marker when the dispatcher's own
-  login or one of those wrote it; a merge-ready announcement, an answer to a
-  thread or a parked question when an owner, member or collaborator wrote
-  it, and an answer to a need's decision when one of them did, or, on
-  another tracker's item, a workspace member who is not a guest, the
-  dispatcher's own login or the user its tracker credential acts as counting
-  only through the record `jig send` writes, which names that identity, the
-  decision's key and digest and the option chosen
-  (`shared/trusted-authors.ts`, `dispatch/lib/station-answers.ts`,
-  `dispatch/lib/tracker-answers.ts`, `shared/records/forge-claims.ts`,
+- **Comments a script trusts by their author (accepted risk).** For the shared GitHub rule,
+  a comment counts when it comes from the signed-in credential or GitHub
+  verifies that the author has write access or stronger on the repository.
+  A GitHub author association reports the author's relationship to a
+  repository or organization. It can describe an organization member or
+  collaborator who can only read the repository. The governed forge
+  transport verifies permissions once per login within a read. If permission
+  cannot be verified, the comment remains visible and carries no authority.
+  A login that is no user account, as an app's bot is, cannot write: that
+  answer is settled, not unverified.
+  Where leaving it out could change a decision, the decision waits instead: a
+  listing with such a coordination record does not read, a park or need whose
+  would-be answer carries it stays unanswered, a provisional ruling's reversal
+  reads as unknown, and a person's review comment still binds the round
+  (`unverifiedAuthority`, `checkedCoordinationListing`).
+  This rule covers shared forge claims, drive ledgers, finding and park
+  answers, and a pickup's reuse of Scout Findings comments
+  (`shared/trusted-authors.ts`, `shared/records/forge-claims.ts`,
   `skills/drive-pr/scripts/lib/state/ledger.ts`,
-  `skills/drive-pr/scripts/lib/driver/rearm.ts`). A pass signed in as the
-  same login as the person, or holding the person's tracker credential, can
-  therefore post a comment those scripts would trust, and one holding the
-  dispatcher's own login or tracker credential, shared or dedicated, can write
-  that record. Only the instructions prohibit those actions. Delegated-merge
-  admission does not compensate for this risk: it does not authenticate these
-  comments, and the App credential is readable by a pass running as the host
-  user. Revisit this boundary only when a pass has an identity that cannot act
-  as the person, the dispatcher or the merge App. A pickup applies the same author rule when
-  reusing a Scout Findings comment. The `list_comments.ts` script
-  reports each comment's author login and the tracker's association for them
-  (a workspace member's is `MEMBER` on Linear and Jira), and
-  `select_scout_finding.ts` selects a comment only when
-  `shared/trusted-authors.ts` trusts that association, listing any other
-  findings comment as untrusted and ignoring it. What the pickup does with the
-  rest of an issue's comments is instruction-only: `do-item` reads a comment
-  from an untrusted author as data and names it as such, and no script stops
-  the session from following one.
+  `skills/do-item/scripts/select_scout_finding.ts`). Linear and Jira keep
+  their workspace membership rule for Scout Findings. A pass using the same
+  credential as a person, or holding the person's tracker credential, can still
+  post a comment those scripts would trust, and one holding the dispatcher's own
+  login or tracker credential, shared or dedicated, can write the record
+  `jig send` writes. Only the instructions prohibit those actions.
+  Delegated-merge admission does not compensate for this risk: it does not
+  authenticate these comments, and the App credential is readable by a pass
+  running as the host user. Revisit this boundary only when a pass has an
+  identity that cannot act as the person, the dispatcher or the merge App. What
+  a pickup does with the rest of an issue's comments is instruction-only.
 - **The machine's state folders.** Launch records, walls, receipts, the
   outcome log and the drive's state are files under `~/.local/state/jig/`,
   writable by unrestricted sessions running as the same operating-system
@@ -1118,7 +1118,16 @@ stops a model. A team that runs passes unattended should know which:
   authenticates the trailer nor prevents the pass from supplying one. Revisit
   this boundary only when the ratchet verifies a person's authorization from
   evidence a pass cannot create or alter.
-- **The installed copy.** The launcher refuses a plugin copy that does not
+ - **The site's sync record.** Jig's gates check that
+   `website/content-sync.yaml` has exactly a full commit hash and a calendar
+   date. The update script checks that the commit is on the first-parent
+   history of `origin/main` and is an ancestor of the target, and that the date
+   is between the commit date and today. A plausible hand edit passes those
+   checks. The record changes through a pull request a person merges, where
+   the new public commit is visible in the diff. A false advance can skip
+   content updates, which a later update review or a reader of the site can
+   spot. Jig accepts that risk.
+ - **The installed copy.** The launcher refuses a plugin copy that does not
   match a release (`runtime/launcher.ts`, `runtime/released-copy.ts`), which
   holds against an edit to the copy alone. The marketplace clone it checks
   against, the launcher's own copy, the job's definition and the `git` found

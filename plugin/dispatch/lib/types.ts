@@ -123,15 +123,15 @@ export interface RepoTarget {
 export interface ClaimedItem {
   key: string;
   title: string;
-  /** Its link as the tracker listing gave it; absent where a reader gives none. */
   url?: string | null;
   state: string;
   /** The tracker's own issue type where the read took it, which selects the workflow whose `pr_open` the item moves to. */
   nativeType?: string | null;
   /** Read for a served person rather than `dispatch.identity`: a person starts their own work too, so only this machine's pickup record makes the claim dispatch's. */
   served?: true;
-  /** Current tracker assignee for a served claim. */
   servedAssignee?: string;
+  /** The queried identity when its assignment is the item’s only assignment. */
+  soleServedIdentity?: string;
   /** When the tracker last saw the item change; absent where the read has none. */
   updatedAt?: string;
   /** Under `stalledScope: claimed`, a trusted claim marker naming the identity is on the item (`found`), or whether one is could not be read (`unread`); absent when none is. */
@@ -347,7 +347,7 @@ export interface FollowupMarker {
   id: number;
   login: string;
   createdAt: string;
-  /** Written by the dispatcher's own login or by an owner, member or collaborator. */
+  /** Written by the dispatcher's own login or by a verified repository writer. */
   trusted: boolean;
   /**
    * `tick`: posted by a tick, naming its launch record, the host that made

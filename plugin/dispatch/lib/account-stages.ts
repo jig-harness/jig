@@ -72,13 +72,15 @@ export function accountStages(
     );
   const seen = new Set<unknown>();
   for (const stage of value) {
-    if (SESSIONLESS.includes(stage as string))
+    if (typeof stage !== "string")
+      return invalid(`${where} must list stage names from ${known}`);
+    if (SESSIONLESS.includes(stage))
       return invalid(
         `${where} names ${stage}, a stage that launches no session: an account serves ${known}`,
       );
     if (!(SERVED_STAGES as readonly unknown[]).includes(stage))
       return invalid(
-        `${where} names an unknown stage ${String(stage)}: an account serves ${known}`,
+        `${where} names an unknown stage ${stage}: an account serves ${known}`,
       );
     if (seen.has(stage)) return invalid(`${where} lists ${stage} twice`);
     seen.add(stage);

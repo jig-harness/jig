@@ -79,6 +79,14 @@ async function settled(d: ParkThreadDeps): Promise<void> {
 }
 
 describe("a parked thread's kept reading", () => {
+  it("keeps the comment while discarding its authorization proof", async () => {
+    const { out } = deps();
+    await tick(out, { ...COMMENT, authorRepositoryWriter: true });
+    at(LISTING_SETTLE_MS);
+    await tick(out, { ...COMMENT, authorRepositoryWriter: true });
+    expect(await tick(out)).toEqual([COMMENT]);
+  });
+
   it("is reused once the review comments have settled, and stored no more", async () => {
     const { out, state } = deps();
     await settled(out);

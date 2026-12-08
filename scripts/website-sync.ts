@@ -32,9 +32,10 @@
 // Usage: bun scripts/website-sync.ts [--to <ref>] [--max-lines N] [--json]
 //        bun scripts/website-sync.ts --advance <commit>
 // Exit: 0 done; 1 the recorded commit is not an ancestor of the target, or
-// a commit is not on origin/main's first-parent history; 2 usage error,
+// a commit is not on origin/main's first-parent history or a record date
+// falls outside its commit date through today; 2 usage error,
 // unreadable record or catalog, malformed git output, or a git failure.
-import { readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { cli } from "../lib/cli.ts";
@@ -42,18 +43,21 @@ import {
   LEAKY_GIT_ENV,
   spawnSync,
 } from "../plugin/shared/guarded-git-spawn.ts";
-import { isRecord } from "../lib/record.ts";
-import { load as loadYaml } from "../lib/vendor/js-yaml.mjs";
+import { RECORD, readRecordShape } from "./check-website-sync-record.ts";
 import {
   CATALOG,
   type Catalog,
   resolveAreas,
   validCatalog,
 } from "./change-areas.ts";
-import { currentIso } from "../plugin/shared/time.ts";
+import {
+  currentIso,
+  isCalendarDate,
+  parseInstant,
+} from "../plugin/shared/time.ts";
 
-export const RECORD = "website/content-sync.yaml";
-const MAIN = "origin/main";
+export { RECORD };
+const MAIN = "refs/remotes/origin/main";
 const SITE_AREA = "website";
 const CONTENT_CATEGORIES = ["docs", "skill"];
 const DEFAULT_MAX_LINES = 5000;
@@ -113,26 +117,6 @@ function isAncestor(root: string, a: string, b: string): boolean {
   throw new Error(
     `git merge-base --is-ancestor ${a} ${b} failed: ${result.stderr.toString().trim()}`,
   );
-}
-
-/** Whether `sha` is on main's first-parent history, where the record lives. */
-function onMainLine(root: string, sha: string): boolean {
-  return gitOut(root, ["rev-list", "--first-parent", MAIN])
-    .split("\n")
-    .includes(sha);
-}
-
-/** The recorded commit and date; throws when the record is missing or malformed. */
-export function readRecord(root: string): { commit: string; date: string } {
-  const doc: unknown = loadYaml(readFileSync(join(root, RECORD), "utf8"));
-  if (!isRecord(doc) || typeof doc.commit !== "string")
-    throw new Error(`${RECORD}: no \`commit\``);
-  if (!/^[0-9a-f]{40}$/.test(doc.commit))
-    throw new Error(`${RECORD}: \`commit\` is not a full commit hash`);
-  return {
-    commit: doc.commit,
-    date: typeof doc.date === "string" ? doc.date : "",
-  };
 }
 
 /**
@@ -232,9 +216,9 @@ export function plan(
   root: string,
   to = MAIN,
   maxLines = DEFAULT_MAX_LINES,
+  today = currentIso().slice(0, 10),
 ): Plan {
-  const record = readRecord(root);
-  const toCommit = checkedTarget(root, record.commit, to);
+  const { record, toCommit } = readRecord(root, to, today);
   const catalog = validCatalog(root);
   // Without the site area nothing would read as feeding the site, and every
   // commit would quietly drop out of review.
@@ -277,7 +261,7 @@ export function plan(
 export class NotOnMain extends Error {
   constructor(commit: string) {
     super(
-      `${commit.slice(0, 7)} is not on ${MAIN}'s first-parent history; the record only ever names a commit of main`,
+      `${RECORD}: commit ${commit.slice(0, 7)} must be on ${MAIN}'s first-parent history`,
     );
   }
 }
@@ -285,32 +269,78 @@ export class NotOnMain extends Error {
 export class NotAncestor extends Error {
   constructor(commit: string, to: string) {
     super(
-      `${RECORD}: ${commit.slice(0, 7)} is not an ancestor of ${to}; the record names a commit ${to} does not contain (a rewritten history, or the wrong ref)`,
+      `${RECORD}: commit ${commit.slice(0, 7)} is not an ancestor of ${to}; the record names a commit ${to} does not contain (a rewritten history, or the wrong ref)`,
     );
   }
 }
 
-/**
- * `target` as a commit, once the recorded commit and it are both on main's
- * first-parent history and the recorded one is its ancestor.
- */
-function checkedTarget(root: string, recorded: string, target: string): string {
-  const sha = gitOut(root, [
+class RecordDateError extends Error {}
+
+function checkCommitDate(
+  root: string,
+  commit: string,
+  date: string,
+  today: string,
+): void {
+  if (!isCalendarDate(today))
+    throw new RecordDateError(`today must be a valid YYYY-MM-DD calendar date`);
+  if (date > today)
+    throw new RecordDateError(
+      `${RECORD}: date ${date} must not be later than today (${today})`,
+    );
+  const commitDate = gitOut(root, [
+    "show",
+    "-s",
+    "--no-show-signature",
+    "--format=%cI",
+    commit,
+  ]).trim();
+  let commitDateUtc: string;
+  try {
+    commitDateUtc = parseInstant(commitDate)
+      .toZonedDateTimeISO("UTC")
+      .toPlainDate()
+      .toString();
+  } catch {
+    throw new Error(
+      `git returned an invalid commit date for ${commit}: ${JSON.stringify(commitDate)}`,
+    );
+  }
+  if (date < commitDateUtc)
+    throw new RecordDateError(
+      `${RECORD}: date ${date} must not be earlier than the commit date (${commitDateUtc})`,
+    );
+}
+
+/** Read the record against the target before listing or writing anything. */
+function readRecord(root: string, target: string, today: string) {
+  const record = readRecordShape(root);
+  const mainLine = gitOut(root, ["rev-list", "--first-parent", MAIN]).split(
+    "\n",
+  );
+  if (!mainLine.includes(record.commit)) throw new NotOnMain(record.commit);
+  const toCommit = gitOut(root, [
     "rev-parse",
     "--verify",
     `${target}^{commit}`,
   ]).trim();
-  for (const commit of [recorded, sha])
-    if (!onMainLine(root, commit)) throw new NotOnMain(commit);
-  if (!isAncestor(root, recorded, sha)) throw new NotAncestor(recorded, target);
-  return sha;
+  if (!mainLine.includes(toCommit)) throw new NotOnMain(toCommit);
+  if (!isAncestor(root, record.commit, toCommit))
+    throw new NotAncestor(record.commit, target);
+  checkCommitDate(root, record.commit, record.date, today);
+  checkCommitDate(root, toCommit, today, today);
+  return { record, toCommit };
 }
 
 /** Record `commit` as checked, after the same checks as the plan. */
 export function advance(root: string, commit: string, today: string): string {
-  const sha = checkedTarget(root, readRecord(root).commit, commit);
+  const { toCommit: sha } = readRecord(root, commit, today);
+  checkCommitDate(root, sha, today, today);
+  const path = join(root, RECORD);
+  if (!lstatSync(path).isFile())
+    throw new Error(`${RECORD}: the record must be a regular file`);
   writeFileSync(
-    join(root, RECORD),
+    path,
     `# The last commit of main the site was checked against. Written by the
 # website-update skill (.claude/skills/website-update/SKILL.md) with
 # \`bun scripts/website-sync.ts --advance <commit>\`; its next run reviews the
@@ -323,7 +353,7 @@ date: "${today}"
 }
 
 export function formatPlan(p: Plan): string {
-  const head = `${p.commits.length} commit(s) after ${p.base.slice(0, 7)}${p.baseDate ? ` (checked ${p.baseDate})` : ""} up to ${p.to} (${p.toCommit.slice(0, 7)})`;
+  const head = `${p.commits.length} commit(s) after ${p.base.slice(0, 7)} (checked ${p.baseDate}) up to ${p.to} (${p.toCommit.slice(0, 7)})`;
   const rows = p.commits.map(
     (c) =>
       `${c.kind.padEnd(8)} ${c.sha.slice(0, 7)} ${c.date} ${String(c.lines).padStart(6)} lines  ${c.subject}${c.oversized ? "  [OVERSIZED]" : ""}\n${" ".repeat(17)}areas: ${c.areas.join(", ") || "(none)"}`,
@@ -337,10 +367,9 @@ export function formatPlan(p: Plan): string {
   return [head, ...rows, ...tail].join("\n");
 }
 
-function main(): number {
-  const root = join(import.meta.dir, "..");
+export function main(root: string, args: string[]): number {
   const { values } = parseArgs({
-    args: process.argv.slice(2),
+    args,
     options: {
       to: { type: "string", default: MAIN },
       "max-lines": { type: "string", default: String(DEFAULT_MAX_LINES) },
@@ -355,7 +384,7 @@ function main(): number {
     return 2;
   }
   try {
-    if (values.advance) {
+    if (values.advance !== undefined) {
       const sha = advance(root, values.advance, currentIso().slice(0, 10));
       console.log(`${RECORD}: checked through ${sha}`);
       return 0;
@@ -364,11 +393,18 @@ function main(): number {
     console.log(values.json ? JSON.stringify(p, null, 2) : formatPlan(p));
     return 0;
   } catch (error) {
-    if (!(error instanceof NotAncestor || error instanceof NotOnMain))
+    if (
+      !(
+        error instanceof NotAncestor ||
+        error instanceof NotOnMain ||
+        error instanceof RecordDateError
+      )
+    )
       throw error;
     console.error(error.message);
     return 1;
   }
 }
 
-if (import.meta.main) cli(main);
+if (import.meta.main)
+  cli(() => main(join(import.meta.dir, ".."), process.argv.slice(2)));

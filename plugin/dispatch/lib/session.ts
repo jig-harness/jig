@@ -56,6 +56,15 @@ export const QUESTION_PREFIX = "Question:";
 
 const BUNFIG = resolve(import.meta.dir, "../bunfig.toml");
 const JIG = resolve(import.meta.dir, "../../jig.ts");
+const TRACKER_CLAIM = [
+  process.execPath,
+  "--no-env-file",
+  `--config=${BUNFIG}`,
+  resolve(import.meta.dir, "../../skills/do-item/scripts/tracker.ts"),
+  "claim",
+]
+  .map(shellQuote)
+  .join(" ");
 
 /**
  * The vendor session id a launch on `vendor` mints, so the quota adapters
@@ -328,7 +337,7 @@ function batchScopeLines(
           `This is a fixed served batch; its maximum scope is this JSON list of keys, tracker identities and ancestor epics: ${JSON.stringify(claimScope(record.batchItems))}. No member may be replaced or added.`,
           ...(record.stewardResume === undefined
             ? [
-                `Use the first named key as the proposal anchor and pass --fixed ${shellQuote(record.batchItems.map((i) => i.key).join(","))} --missing-priority ${record.missingPriority ?? "hold"}: that is the dispatch.missing_priority the dispatcher read from the default branch, which decides whether a member with no priority may start, never the workspace's own configuration. Ask no question about a member's size: claim no member the proposal leaves for its own pickup, except that when fewer than two members stay you follow the skill's fewer-than-two procedure: claim and work alone the member the proposal names to work alone, or, when it names none and lists the members held for their missing priority, claim none and record those refusals. Pass each identity and ancestor as separately quoted arguments to --for and --ancestor on each tracker.ts claim. A refusal stops the batch.`,
+                `Use the first named key as the proposal anchor and pass --fixed ${shellQuote(record.batchItems.map((i) => i.key).join(","))} --missing-priority ${record.missingPriority ?? "hold"}: that is the dispatch.missing_priority the dispatcher read from the default branch, which decides whether a member with no priority may start, never the workspace's own configuration. Ask no question about a member's size: claim no member the proposal leaves for its own pickup, except that when fewer than two members stay you follow the skill's fewer-than-two procedure: claim and work alone the member the proposal names to work alone, or, when it names none and lists the members held for their missing priority, claim none and record those refusals. Pass each identity and ancestor as separately quoted arguments to --for and --ancestor on each ${TRACKER_CLAIM} invocation. A refusal stops the batch.`,
               ]
             : []),
         ]),
@@ -363,7 +372,7 @@ function servedClaimLines(
     ...(record.servedPerson === undefined || continuesClaim(record)
       ? []
       : [
-          `${record.batchItems === undefined ? "Claim this served assignment" : `If the proposal keeps ${record.item ?? ""}, claim it`} using tracker.ts claim ${shellQuote(record.item ?? "")} --for ${shellQuote(record.servedPerson)}${record.ancestorEpic === undefined ? "" : ` --ancestor ${shellQuote(record.ancestorEpic)}`}${record.blockingFor === undefined ? "" : ` --blocking ${shellQuote(record.blockingFor)}`}; preserve the person as the only assignee. A refusal stops the ${record.batchItems === undefined ? "pickup" : "batch"}.`,
+          `${record.batchItems === undefined ? "Claim this served assignment" : `If the proposal keeps ${record.item ?? ""}, claim it`} using ${TRACKER_CLAIM} ${shellQuote(record.item ?? "")} --for ${shellQuote(record.servedPerson)}${record.ancestorEpic === undefined ? "" : ` --ancestor ${shellQuote(record.ancestorEpic)}`}${record.blockingFor === undefined ? "" : ` --blocking ${shellQuote(record.blockingFor)}`}; preserve the person as the only assignee. A refusal stops the ${record.batchItems === undefined ? "pickup" : "batch"}.`,
         ]),
   ];
 }
@@ -415,9 +424,16 @@ function pickupPassPrompt(
     ...(record.factoryAncestor === undefined || continuesClaim(record)
       ? []
       : [
-          `Claim this factory-inherited assignment using tracker.ts claim ${shellQuote(record.item ?? "")} --factory-ancestor ${shellQuote(record.factoryAncestor)}; validate the factory ancestor and assign the child to the credential identity. A refusal stops the pickup.`,
+          `Claim this factory-inherited assignment using ${TRACKER_CLAIM} ${shellQuote(record.item ?? "")} --factory-ancestor ${shellQuote(record.factoryAncestor)}; validate the factory ancestor and assign the child to the credential identity. A refusal stops the pickup.`,
         ]),
     ...servedClaimLines(record),
+    ...(record.servedPerson !== undefined ||
+    record.factoryAncestor !== undefined ||
+    continuesClaim(record)
+      ? []
+      : [
+          `Claim this assignment using ${TRACKER_CLAIM} ${shellQuote(record.item ?? "")}. A refusal stops the pickup.`,
+        ]),
     "",
     "jig dispatch started this headless pass for an item assigned to the factory identity, or for an unassigned item from the repository's ready pool, which your claim assigns; nobody is at the keyboard, and nobody can answer a question while it runs.",
     FOREGROUND_LINE,
@@ -494,7 +510,7 @@ function routineLines(record: LaunchRecord): string[] {
 function unattendedLines(record: LaunchRecord): string[] {
   const offered = new Set(offeredClasses(record).map((q) => q.id));
   const owed = offered.has("person-owed")
-    ? "A step the merge owes that only a person can take or authorize (a live check against a real service, a rollout to another repository, an organization's setting, an operational action, a release gate that failed) is no reason to stop: report it as owed by a person, file it as an item where your authority covers filing, and count its arm settled."
+    ? "A step the merge owes that only a person can take or authorize (a live check against a real service, a rollout to another repository, an organization's setting, an operational action, a release gate that failed) is no reason to stop: report it as owed by a person, file it as an item where your authority covers filing, unless the skill's item plan keeps a merged item open as that step's home (then that item tracks it, and nothing more is filed), and count its arm settled."
     : null;
   const drafted = offered.has("drafted-items")
     ? `Filing the follow-up items you drafted needs nobody's leave${owed === null ? "" : " either"}.`
@@ -540,6 +556,7 @@ function followupPrompt(record: LaunchRecord): string {
     `- an arm is still pending, with nothing else left you may carry out now (a release run still going, a deploy not started): ${resultCommand(record, "waits")} --until <when to look again> --reason pending --arm "<the arm and what it waits for>", with --until at most a day ahead; ask no question, the dispatcher starts the follow-up again after that time, and tells a person if the arm is still pending once dispatch.followup_within has passed since the first pass that found it so; name the release tag the arm waits for in --arm, as settle prints it, or the link of the deploy run it waits for (https://github.com/<owner>/<repo>/actions/runs/<id>), so the dispatcher can read it again before it tells a person; a deploy run that cannot start (its workflow's queue held, as the skill's deploy-run reads it) is no pending arm: report it as a step owed by a person`,
     `- you stopped short of that (a question, a failure, an earlier marker): ${resultCommand(record, "failed")}, with --decision <file> when you framed the question`,
     UNWRITTEN_LINE,
+    "Name in your closing report each merged item the skill's settle lists as left open, with its state and who closes it, so a follow-up that leaves one open never reads as a plain settled merge.",
     ...reportLines(record),
   ].join("\n");
 }
@@ -638,14 +655,19 @@ function headlessArgv(
 /**
  * A pickup pass's command line, for the account's vendor, built as a
  * follow-up's pass is (`followupPassArgv`) on the pickup's prompt. The route
- * normally applies only to the implementer delegated by `do-item`. An
- * OpenCode provider account can use a compatible route or its own default.
+ * applies to a batch pass when it belongs to its stage. OpenCode provider
+ * accounts can use a compatible route or their own default.
  */
 export function pickupPassArgv(
   record: LaunchRecord,
   passArgs: readonly string[],
 ): string[] {
-  return headlessArgv(record, passArgs, pickupPassPrompt(record), false);
+  return headlessArgv(
+    record,
+    passArgs,
+    pickupPassPrompt(record),
+    record.batchStageRoute === true,
+  );
 }
 
 /** A steward runs on the model its record holds (the standard tier's, `stage-model.ts`, or the agent's own) and submits records under its launch token. */

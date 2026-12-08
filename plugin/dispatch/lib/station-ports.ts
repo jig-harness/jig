@@ -13,6 +13,8 @@
  * | re-arm a drive | the `rearm` stage is on; the dispatch labels are on; no hold label | adds the rearm label, a person's command the tick then carries out |
  * | clear a launch record | it is pending and its launch cannot be retried, or its state is unknown with every process judged, none running, no session joined to its target and no account wall resting on it | removes it, as `jig dispatch clear` does |
  */
+import { verifyGitHubListing } from "../../shared/trusted-authors.ts";
+import { checkedCoordinationListing } from "./tick-comments.ts";
 import {
   CANONICAL_STATES,
   type CanonicalState,
@@ -460,11 +462,33 @@ function carriedRefusal(
   return failed("carried", reason);
 }
 
+/** Why a Release offer for an unrecorded claim is no longer safe to apply. */
+function changedUnrecordedClaim(
+  item: string,
+  current: Issue,
+  verifiedAt: string | null,
+): string | null {
+  if (verifiedAt === null || current.updatedAt === verifiedAt) return null;
+  return `${item} changed since the line verified the unrecorded claim`;
+}
+
+/** What a successful release did, whether the item was already unclaimed. */
+function releasedPickupMessage(
+  item: string,
+  state: string,
+  unclaimed: boolean,
+): string {
+  if (unclaimed)
+    return `${item} was not claimed; released its ended launch record, so a later tick picks it up afresh`;
+  return `moved ${item} to ${state}; a later tick picks it up afresh`;
+}
+
 async function releasePickup(
   inputs: StationInputs,
   item: string,
   recordId: string | null,
   keep: (anchor: CarriedAnchor) => void,
+  unrecordedClaimAt: string | null,
 ): Promise<Outcome<string, "refused" | "carried">> {
   const ready = pickupTracker(inputs);
   if (!ready.ok) return ready;
@@ -477,6 +501,8 @@ async function releasePickup(
   const read = await readItem(inputs, tracker, item);
   if (!read.ok) return read;
   const current = read.value;
+  const changed = changedUnrecordedClaim(item, current, unrecordedClaimAt);
+  if (changed !== null) return refused(changed);
   const carried = carriedRefusal(
     inputs,
     { tracker, issue: current },
@@ -492,11 +518,7 @@ async function releasePickup(
   const unreleased =
     recordId === null ? null : releaseRecord(inputs, item, recordId);
   if (unreleased !== null) return refused(`${item} is free, but ${unreleased}`);
-  return ok(
-    unclaimed
-      ? `${item} was not claimed; released its ended launch record, so a later tick picks it up afresh`
-      : `moved ${item} to ${state}; a later tick picks it up afresh`,
-  );
+  return ok(releasedPickupMessage(item, state, unclaimed));
 }
 
 /** The anchor `item` of launch record `id`'s whole-batch question read afresh, carried; why not. */
@@ -705,7 +727,15 @@ async function rearmDrive(
     return refused(`PR #${pr} already carries ${label}`);
   const comments = await listCommentsKept(target, { timeoutSec: 60 });
   if (!comments.ok) return refused(comments.failure.reason);
-  const { canonical } = snapshotFromListing(comments.value, inputs.login);
+  const verified = checkedCoordinationListing(
+    slug,
+    pr,
+    await verifyGitHubListing(slug, comments.value, inputs.login, {
+      timeoutSec: 10,
+    }),
+  );
+  if (!verified.ok) return refused(verified.failure.reason);
+  const { canonical } = snapshotFromListing(verified.value, inputs.login);
   if (
     canonical?.parsed.kind !== "ledger" ||
     !rearmableStop(canonical.parsed.ledger)
@@ -795,7 +825,13 @@ export function stationPorts(inputs: StationInputs): StationPorts {
         { repo, number },
         { timeoutSec: 60 },
       );
-      return listed.ok ? ok(conversationOf(listed.value)) : listed;
+      return listed.ok
+        ? ok(
+            conversationOf(
+              await verifyGitHubListing(repo, listed.value, inputs.login),
+            ),
+          )
+        : listed;
     },
     trackerComments: (item) => readTrackerAnswers(inputs.tracker, item, self),
     rerunReleaseGates: (tag) => {
@@ -815,9 +851,13 @@ export function stationPorts(inputs: StationInputs): StationPorts {
       recordReleasesTaken(inputs.repo.slug, tags, decision, inputs.root),
     rerunFollowup: (pr, marker) => rerunFollowup(inputs, pr, marker),
     doneFollowup: (pr, marker) => doneFollowup(inputs, pr, marker),
-    releasePickup: (item, record = null) =>
-      releasePickup(inputs, item, record, (anchor) =>
-        anchors.set(`${item} ${record}`, anchor),
+    releasePickup: (item, record = null, unrecordedClaimAt = null) =>
+      releasePickup(
+        inputs,
+        item,
+        record,
+        (anchor) => anchors.set(`${item} ${record}`, anchor),
+        unrecordedClaimAt,
       ),
     continueBatch: (item, record) => {
       const kept = anchors.get(`${item} ${record}`);

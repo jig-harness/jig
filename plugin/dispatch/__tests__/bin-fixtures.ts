@@ -128,6 +128,22 @@ if (args[0] === "pr" && args[1] === "view" && args.some((a) => a.includes("headR
   }
   out({ ...listed, state: "OPEN" });
 }
+// A repository permission: permission-<path>.json's, else read for an author
+// whose every fixture comment carries an association GitHub gives an outsider
+// (NONE, CONTRIBUTOR), else write.
+const permissionPath = args[0] === "api" ? args.find((arg) => arg.startsWith("repos/")) : undefined;
+if (/^repos\\/[^/]+\\/[^/]+\\/collaborators\\/[^/]+\\/permission$/.test(permissionPath ?? "")) {
+  const fixture = F + "/permission-" + encodeURIComponent(permissionPath) + ".json";
+  const author = decodeURIComponent(permissionPath.split("/")[4]);
+  const outsider = ["NONE", "CONTRIBUTOR", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR"];
+  const associations = fs.readdirSync(F)
+    .filter((name) => name.startsWith("comments-") && name.endsWith(".json"))
+    .flatMap((name) => { try { const v = JSON.parse(fs.readFileSync(F + "/" + name, "utf8")); return Array.isArray(v) ? v : []; } catch { return []; } })
+    .filter((c) => c && c.user && c.user.login === author && typeof c.author_association === "string")
+    .map((c) => c.author_association);
+  const reads = associations.length > 0 && associations.every((a) => outsider.includes(a));
+  out(fs.existsSync(fixture) ? JSON.parse(fs.readFileSync(fixture, "utf8")) : { permission: reads ? "read" : "write" });
+}
 if (args[0] === "api" && args[1] === "graphql" && args.some((a) => a.includes("reviewThreads"))) {
   // A pull request's unresolved review threads, as many as threads-<pr> says.
   const pr = (args.find((a) => a.startsWith("pr=")) ?? "pr=0").slice(3);

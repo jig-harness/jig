@@ -9,7 +9,13 @@ import type { ServedOptions, ServedPolicy } from "./served.ts";
 import type { pullBlockers } from "./served-pull.ts";
 
 /** A served item in progress, as the claim dispatch monitors. */
-export function servedClaim(i: PoolIssue) {
+export function servedClaim(
+  i: PoolIssue,
+  identity: string,
+  multipleAssignees: boolean,
+) {
+  const sole =
+    i.assignee !== null && (!multipleAssignees || i.assigneeCount === 1);
   return {
     key: i.identifier,
     title: i.title,
@@ -18,6 +24,8 @@ export function servedClaim(i: PoolIssue) {
     ...(i.nativeType === undefined ? {} : { nativeType: i.nativeType }),
     served: true as const,
     ...(i.assignee === null ? {} : { servedAssignee: i.assignee.name }),
+    ...(sole ? { soleServedIdentity: identity } : {}),
+    ...(i.updatedAt === undefined ? {} : { updatedAt: i.updatedAt }),
   };
 }
 

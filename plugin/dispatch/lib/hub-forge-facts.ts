@@ -30,21 +30,22 @@
  * (`PULL_READ_INCOMPLETE`), which is not served, so a copy past one page of
  * the query is more complete than the query's own first page. Its comments alone are
  * listed on the forge when the copy holds none of them (`commentsHeld`
- * false), one without its link, or one by a person whose association in the
- * copy is not trusted (`heldComments`): the only facts here judged by an
- * author's association are comments, and the hub may be told another
- * association than the host. The base branch's live tip
+ * false), or one without its link (`heldComments`). The caller checks any comment author
+ * permissions against GitHub under its own credential. The base branch's live tip
  * (`baseTipOid`) is not served either: the hub cannot read a branch, so a
- * reader that needs it reads it (`sources/pr-files.ts`).
+ * reader that needs it reads it (`sources/pr-files.ts`), through the
+ * checkout's clone on an enrolled tick (`clone-reads.ts`).
+ *
+ * Beside the query, each open pull request the copy served gives the tick
+ * its unresolved thread count, for the thread samples (`servedThreads`),
+ * and, where the copy listed them whole at the head it holds, its changed
+ * files, for serialization (`servedFiles`), which takes them only while the
+ * base branch's live tip is the base commit they were listed at.
  */
 import { parseMs } from "../../shared/time.ts";
 import { PULL_READ_INCOMPLETE } from "../../hub/core/world-operations.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import {
-  isBotAuthor,
-  TRUSTED_ASSOCIATIONS,
-} from "../../shared/trusted-authors.ts";
 import type { HubHeld } from "./hub-tick.ts";
 import type { MergedPr } from "./types.ts";
 
@@ -77,32 +78,7 @@ function family(
   return out;
 }
 
-/**
- * Whether the host may judge a comment's author otherwise than the copy
- * does: a person's comment, not a bot's, whose association in the copy is
- * not trusted, which the forge may give the host as a trusted one.
- */
-function vouchedDifferently(comment: Record<string, unknown>): boolean {
-  const author = text(comment.author);
-  return (
-    author !== null &&
-    !isBotAuthor(author) &&
-    !TRUSTED_ASSOCIATIONS.has(text(comment.association) ?? "")
-  );
-}
-
-/**
- * The conversation's comments in the comment listing's shape, oldest
- * first; null when the copy holds none of them, one was kept before the
- * copy kept a comment's link, or one is by a person (not a bot) whose
- * association in the copy is not one `TRUSTED_ASSOCIATIONS` trusts. The
- * hub reads as its own App, and GitHub may give it another association
- * than it gives the host: a member whose membership is private reads as a
- * contributor to anyone outside the organization. So only a listing whose
- * every person the copy already trusts is served; the rest are listed on
- * the forge, where the host reads them as it would without a hub. A bot's
- * association is `NONE` for every reader.
- */
+/** Complete conversation comments, oldest first. The reader verifies repository permissions using its own credential. */
 export function heldComments(held: HubHeld): Record<string, unknown>[] | null {
   if (fact(held, "commentsHeld") !== true) return null;
   const out: Record<string, unknown>[] = [];
@@ -126,8 +102,7 @@ function listedComment(
     id <= 0 ||
     !isRecord(comment) ||
     typeof comment.body !== "string" ||
-    !("url" in comment) ||
-    vouchedDifferently(comment)
+    !("url" in comment)
   )
     return null;
   const strings: Record<string, string> = {};
@@ -437,6 +412,54 @@ function wholePull(held: HubHeld): Held<number> {
   return typeof hold === "string"
     ? notHeld(number, `is incomplete (${hold})`)
     : ok(number);
+}
+
+/**
+ * The unresolved review threads of each open pull request the copy served
+ * (`heldOpenPull`), by number: the thread samples count them there. A count
+ * reads no comment, so no author's association bears on it, as on the
+ * forge's own count.
+ */
+export function servedThreads(
+  nodes: readonly Record<string, unknown>[],
+): Map<number, number> {
+  const held = new Map<number, number>();
+  for (const node of nodes)
+    if (
+      typeof node.number === "number" &&
+      typeof node.unresolvedThreads === "number"
+    )
+      held.set(node.number, node.unresolvedThreads);
+  return held;
+}
+
+/**
+ * The changed files of each open pull request the copy served, by number,
+ * where the copy listed them in full at the head and base it holds
+ * (`files`): serialization places the pull request in its areas by them. A
+ * listing at an earlier head, base branch or base commit, cut at the
+ * forge's limit, not read by the hub or that does not read is left out, and
+ * the pull request's files are listed on the forge.
+ */
+export function servedFiles(
+  pulls: ReadonlyMap<number, HubHeld>,
+): Map<number, string[]> {
+  const held = new Map<number, string[]>();
+  for (const [number, copy] of pulls) {
+    const files = fact(copy, "files");
+    if (
+      !isRecord(files) ||
+      !["head", "baseRef", "baseHead"].every(
+        (name) => isText(files[name]) && files[name] === fact(copy, name),
+      ) ||
+      files.complete !== true ||
+      !Array.isArray(files.names) ||
+      !files.names.every((name) => typeof name === "string" && name !== "")
+    )
+      continue;
+    held.set(number, files.names as string[]);
+  }
+  return held;
 }
 
 /**

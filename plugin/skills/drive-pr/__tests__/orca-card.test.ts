@@ -7,6 +7,7 @@ import {
   cardOnStop,
   stopComment,
 } from "../scripts/lib/driver/orca-card.ts";
+import { driverRuntime } from "../scripts/lib/driver/runtime.ts";
 import {
   CI_REPAIR_SPENT_EXIT,
   CHECK_RUNS_UNREADABLE_EXIT,
@@ -167,6 +168,30 @@ describe("the stop's comment", () => {
       expect(stopComment("42", code, null)).toBe(
         `PR #42's drive ${cause} (exit ${code})`,
       );
+  });
+
+  test("a person's recorded circuit stop names the park and the answer, not a failure", () => {
+    driverRuntime.personStop = {
+      park: "round-ceiling",
+      choice: "Re-scope or close",
+    };
+    try {
+      expect(stopComment("42", 1, null)).toBe(
+        "PR #42's drive stopped by a person: the round-ceiling park was answered with Re-scope or close, so the drive stays stopped and asks nothing again (exit 1)",
+      );
+      driverRuntime.stopProbe = {
+        code: 1,
+        state: "DRIVER_FAILURE",
+        reason: "uncaught driver error: boom",
+        failure: "tool",
+      };
+      expect(stopComment("42", 1, null)).toBe(
+        "PR #42 stopped at DRIVER_FAILURE (exit 1): uncaught driver error: boom",
+      );
+    } finally {
+      driverRuntime.personStop = null;
+      driverRuntime.stopProbe = null;
+    }
   });
 
   test("a stop no person settles leaves no comment", () => {

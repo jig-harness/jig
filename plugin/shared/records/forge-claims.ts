@@ -26,7 +26,7 @@
  * lapse window, past which a later claim on the same key and generation
  * replaces a winner whose owner never acted on it (the takeover's lease
  * window). A comment counts only when the caller's own forge login wrote it
- * or the forge vouches for its author as an owner, member or collaborator
+ * or the forge verifies the author has repository write access
  * (`trusted-authors.ts`); any other is listed as untrusted and ignored.
  *
  * The forge offers no conditional create for a comment, and its listing can
@@ -54,12 +54,17 @@
  */
 import { type Clock, systemClock } from "../clock.ts";
 import { Defect } from "../errors.ts";
+import { ghRepoEnvFor } from "../gh-repo-env.ts";
 import { isRecord } from "../guards.ts";
 import { failedBy, outboundOf } from "../outbound/failure.ts";
 import { ghRunFailure } from "../outbound/github.ts";
 import { failed, ok, type Outcome } from "../outcome.ts";
 import { ghCall } from "../proc.ts";
-import { isTrustedAuthor } from "../trusted-authors.ts";
+import {
+  isTrustedAuthor,
+  repositoryAuthorTrust,
+  verifyGitHubComments,
+} from "../trusted-authors.ts";
 import { encodeMarker, markerText, readEnvelope } from "./envelope.ts";
 import { recordKind } from "./registry.ts";
 import type { Writer } from "./writer.ts";
@@ -129,6 +134,8 @@ export interface ListedClaim {
   createdAt: string;
   /** Written by the caller's own login, or by an author the forge vouches for. */
   trusted: boolean;
+  /** The forge could not determine whether the author has repository write access. */
+  authorityUnverified?: boolean;
   /** What it claims, or why its record does not read. */
   record: Outcome<ClaimRecord, "unreadable">;
 }
@@ -378,10 +385,14 @@ async function gh(
   args: string[],
   stdin?: string,
   deadline: Deadline = {},
+  repo?: string,
 ): Promise<Outcome<string, "forge">> {
   const began = currentMs();
   const r = await ghCall(args, {
     stderr: "pipe",
+    ...(repo === undefined || repo === "{owner}/{repo}"
+      ? {}
+      : { env: ghRepoEnvFor(repo) }),
     ...(stdin === undefined ? {} : { stdin }),
     ...(deadline.timeoutSec === undefined
       ? {}
@@ -415,7 +426,13 @@ function listed(
     login,
     association,
     createdAt: textOf(c.created_at),
-    trusted: isTrustedAuthor(login, association, self),
+    trusted: isTrustedAuthor(
+      login,
+      association,
+      self,
+      c.authorRepositoryWriter === true,
+    ),
+    ...(c.authorRepositoryWriter === null ? { authorityUnverified: true } : {}),
     record,
   };
 }
@@ -470,6 +487,7 @@ export async function listComments(
     ],
     undefined,
     deadline,
+    target.repo,
   );
   if (!r.ok) {
     const reason = `the comments could not be read (${r.failure.reason})`;
@@ -490,7 +508,28 @@ export async function list(
 ): Promise<Outcome<ListedClaim[], "unreadable">> {
   const comments = await listComments(target, deadline);
   if (!comments.ok) return comments;
-  return ok(listedFrom(kind, comments.value, target, self));
+  const verified = await verifyGitHubComments(
+    comments.value,
+    repositoryAuthorTrust(target.repo, deadline),
+    (c) => isRecord(c) && readClaim(kind, textOf(c.body), target) !== null,
+    self,
+  );
+  // A relevant claim whose writer could not be verified is not the same as
+  // an untrusted claim.  Ignoring it would let a competing claim win while
+  // the authority of the first one is unknown.
+  if (
+    verified.some(
+      (comment) =>
+        isRecord(comment) &&
+        comment.authorRepositoryWriter === null &&
+        readClaim(kind, textOf(comment.body), target) !== null,
+    )
+  )
+    return failed(
+      "unreadable",
+      "a relevant claim author's repository permission could not be verified",
+    );
+  return ok(listedFrom(kind, verified, target, self));
 }
 
 /**

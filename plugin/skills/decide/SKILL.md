@@ -267,7 +267,7 @@ sensitivity flag, no `hitl:<stakeholder>` category, and no persisted-data or
 published-contract consequence is decided by the architect agent and marked
 **provisional**: the decision-record comment says so in its first line,
 names the level and how to reverse it (a comment on the pull request with a
-line `answer <key>: …` from an owner, member or collaborator, where `<key>`
+line `answer <key>: …` from the signed-in user or an author with verified repository write access, where `<key>`
 is the short slug you give the ruling), and the drive records it as
 `decide-provisional` with that key (drive-pr § 8), which only `wide`
 accepts. A person's answer reverses it, and the drive parks it for them.

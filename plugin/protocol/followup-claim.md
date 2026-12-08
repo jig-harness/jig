@@ -28,7 +28,7 @@ gives the envelope and the form; the record's own fields are below.
 It is a [forge claim](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md),
 and is read by the claims' rule. A marker counts only from a trusted author:
 the reader's own forge login, or an author the forge vouches for as an
-owner, member or collaborator of the repository. Of two trusted markers,
+author with verified repository write access. Of two trusted markers,
 the earlier comment wins, and the later run stops before it acts
 (`jig dispatch marker` exits `3`). A pull request has one follow-up, so a
 trusted marker whose record does not read still claims it, and holds
