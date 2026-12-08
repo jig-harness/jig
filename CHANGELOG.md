@@ -404,6 +404,20 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.391.2] - 2026-12-08
+
+### Fixed
+
+- A workspace Orca links to a merged pull request counts as joined to it only while its checkout holds the pull request's commit, so a workspace reset to an older commit neither blocks a follow-up replay nor is chosen for a fresh one.
+- A merged pull request's follow-up uses a workspace matched by branch name
+  only when its checkout contains that pull request's head commit. When a
+  recurring branch still has an older checkout, Jig opens a separate workspace.
+- Make follow-up workspace admission verify merged commits, redact diagnostics before their bounded tails are retained, and keep workspace-open deadlines bounded.
+
+### Security
+
+- A Git command's error output is redacted as it streams: credential spans, remembered secrets and environment values are each found in the original text, so no replacement can hide another's match, and the output bound counts the bytes the command sends, so a redactor holding text back cannot let a noisy command grow without limit. **Consumer action:** none.
+
 ## [0.391.1] - 2026-12-08
 
 ### Fixed
@@ -14030,7 +14044,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.391.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.391.2...HEAD
+[0.391.2]: https://github.com/jig-harness/jig/compare/v0.391.1...v0.391.2
 [0.391.1]: https://github.com/jig-harness/jig/compare/v0.391.0...v0.391.1
 [0.391.0]: https://github.com/jig-harness/jig/compare/v0.390.2...v0.391.0
 [0.390.2]: https://github.com/jig-harness/jig/compare/v0.390.1...v0.390.2
