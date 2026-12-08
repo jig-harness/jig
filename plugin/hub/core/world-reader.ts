@@ -20,7 +20,7 @@ import {
   type TargetKind,
   type TargetWrite,
 } from "./world-operations.ts";
-import { filesFact } from "./world-files.ts";
+import { filesFact, sameComparison } from "./world-files.ts";
 import { readGitHubIssue, repositoryExtras } from "./world-repository.ts";
 import {
   checkFact,
@@ -528,6 +528,29 @@ export function worldReader(
     return tooMany("the hub's thread read exceeded its page cap");
   }
 
+  /**
+   * Why the files just listed are not kept: the pull request, read again
+   * after the last page, no longer names the comparison `document` did, or
+   * that read could not say. Nothing when they are.
+   */
+  async function movedWhileListed(
+    context: UnitContext,
+    repository: string,
+    route: string,
+    document: unknown,
+  ): Promise<OutboundOutcome<string | undefined>> {
+    const again = await rest(context, repository, route);
+    if (!again.ok)
+      return filesAlone(again.failure.code)
+        ? ok(`${again.failure.code}: ${again.failure.reason}`)
+        : again;
+    return ok(
+      sameComparison(document, again.value.body)
+        ? undefined
+        : "the pull request moved while its files were listed",
+    );
+  }
+
   async function pull(
     context: UnitContext,
     repository: string,
@@ -556,6 +579,7 @@ export function worldReader(
       number,
       head,
       header,
+      answer.value.body,
     );
     const read = resources.ok
       ? await completePull(context, repository, number, input, {
@@ -635,6 +659,7 @@ export function worldReader(
     number: number,
     head: string,
     header: TargetWrite,
+    document: unknown,
   ) {
     const api = `/repos/${repository}`;
     const route = `${api}/pulls/${number}`;
@@ -687,6 +712,17 @@ export function worldReader(
         filesUnread = `${result.failure.code}: ${result.failure.reason}`;
         notModified = false;
       } else return result;
+    }
+    if (header.open?.value === true && filesUnread === undefined) {
+      const moved = await movedWhileListed(
+        context,
+        repository,
+        route,
+        document,
+      );
+      if (!moved.ok) return moved;
+      filesUnread = moved.value;
+      notModified &&= filesUnread === undefined;
     }
     return ok({ items, notModified, filesUnread });
   }

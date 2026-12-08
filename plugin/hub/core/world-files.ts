@@ -10,8 +10,10 @@
  * `FILES_LISTED` files; a listing that reaches it, or that could not be
  * read, is kept as not complete and without its names, which no host would
  * read: the rest of the pull request's read stands. The listing is read
- * after the pull request's header, so a push between the two is put right by
- * the read the push's `synchronize` delivery marks.
+ * after the pull request's header, page by page, so the header is read again
+ * after the last page (`sameComparison`): a push, a base that moved or a
+ * retarget in between leaves the listing unread, never kept beside a
+ * comparison it was not wholly read at.
  */
 import type { JsonValue } from "./operations.ts";
 import type { FactWrite } from "./world-operations.ts";
@@ -41,6 +43,22 @@ export type ListedAt = {
   readonly baseRef: JsonValue;
   readonly baseHead: JsonValue;
 };
+
+/** The head, base branch and base commit a pull request document names. */
+function comparisonOf(document: unknown): unknown[] {
+  const at = (value: unknown, key: string): unknown =>
+    typeof value === "object" && value !== null
+      ? (value as Record<string, unknown>)[key]
+      : undefined;
+  const base = at(document, "base");
+  return [at(at(document, "head"), "sha"), at(base, "ref"), at(base, "sha")];
+}
+
+/** Whether two reads of a pull request name one head, base branch and base commit. */
+export function sameComparison(before: unknown, after: unknown): boolean {
+  const now = comparisonOf(after);
+  return comparisonOf(before).every((value, index) => value === now[index]);
+}
 
 /** What `rows` list: every name, and whether they are all the files; why not, when they do not read. */
 function listing(rows: readonly unknown[] | { readonly unread: string }): {

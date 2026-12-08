@@ -41,7 +41,8 @@
  * Beside the query, each open pull request the copy served gives the tick
  * its unresolved thread count, for the thread samples (`servedThreads`),
  * and, where the copy listed them whole at the head it holds, its changed
- * files, for serialization (`servedFiles`).
+ * files, for serialization (`servedFiles`), which takes them only while the
+ * base branch's live tip is the base commit they were listed at.
  */
 import { parseMs } from "../../shared/time.ts";
 import { PULL_READ_INCOMPLETE } from "../../hub/core/world-operations.ts";

@@ -1646,7 +1646,8 @@ external monitor for the stopped-host notice.
    it counts from the copy's thread inventory of each pull request the
    copy served, and serialization takes each served open pull request's
    changed files from the copy, which lists them at its head and base (`files`, one
-   request per 100 files, conditional). The other pull request reads
+   request per 100 files, conditional), while the base branch's live tip is
+   still that base commit, and from the forge otherwise. The other pull request reads
    outside the world view that the App's permissions cover (park threads,
    reviewer-failure check runs, plan merge proofs and pickup-condition
    liveness) stay direct until each moves to the hub, in that order of

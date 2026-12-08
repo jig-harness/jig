@@ -434,9 +434,12 @@ read outside the world view has one of these routes:
 - **From the hub's copy.** The hub's thread inventory counts each served
   pull request's unresolved threads for the thread samples. The hub lists
   an open pull request's changed files at its head, under the App's Pull
-  requests permission, and serialization reads them from the copy where
-  the listing is whole and at the head, base branch and base commit the
-  copy holds.
+  requests permission, and keeps a listing only when the pull request
+  still names the same head, base branch and base commit after the last
+  page. Serialization reads it from the copy where it is whole, at the head,
+  base branch and base commit the copy holds, and the base branch's live
+  tip is still that base commit; otherwise the host lists the files on the
+  forge.
 - **Checks at use.** The board read grants or withdraws the readiness label
   from facts read on a pull request's head, and reads the configuration
   file at the default branch's head in the same query. A release hand-off

@@ -32,7 +32,11 @@ const context: UnitContext = {
 const partition = "repo:owner/project";
 
 /** A reader over pull request #7 in `state`, its file listing `files` or its failure; the requests it was sent. */
-function reader(state: "open" | "closed", files: unknown[] | FailureClass) {
+function reader(
+  state: "open" | "closed",
+  files: unknown[] | FailureClass,
+  after: object = {},
+) {
   const calls: OutboundRequest[] = [];
   const pull = {
     number: 7,
@@ -52,7 +56,10 @@ function reader(state: "open" | "closed", files: unknown[] | FailureClass) {
           calls.push(request);
           if (request.path === "/graphql") return pullDetailsAnswer();
           let body: unknown = [];
-          if (request.path.endsWith("/pulls/7")) body = pull;
+          if (request.path.endsWith("/pulls/7"))
+            body = calls.some((sent) => sent.path.includes("/files?"))
+              ? { ...pull, ...after }
+              : pull;
           if (request.path.includes("/check-runs?")) body = { check_runs: [] };
           if (request.path.includes("/pulls/7/files?")) {
             if (typeof files === "string")
@@ -131,6 +138,30 @@ test("a failed or unreadable listing is kept as not complete, the rest of the re
     });
     expect(facts.map((f) => f.fact)).toContain("threadInventory");
     expect(facts.map((f) => f.fact)).toContain("title");
+  }
+});
+
+test("a push, a base that moved or a retarget while the files are listed leaves the listing unread", async () => {
+  for (const after of [
+    { head: { sha: "c".repeat(40) } },
+    { base: { ...base, sha: "c".repeat(40) } },
+    { base: { ...base, ref: "release" } },
+  ]) {
+    const answer = await reader(
+      "open",
+      [{ filename: "src/a.ts" }],
+      after,
+    ).read();
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return;
+    expect(
+      answer.value.writes[0]?.facts.find((f) => f.fact === "files")?.value,
+    ).toMatchObject({
+      ...comparison,
+      names: [],
+      complete: false,
+      unread: "the pull request moved while its files were listed",
+    });
   }
 });
 

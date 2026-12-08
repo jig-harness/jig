@@ -389,7 +389,10 @@ it("treats out-of-range persisted timestamps as a fresh read", async () => {
 });
 
 it("serves every pull request the hub's copy lists whole, past the fresh-read cap and the budget's skip, sending the forge nothing", async () => {
-  const open = Array.from({ length: 20 }, (_, index) => pr(index + 1));
+  const open = Array.from({ length: 20 }, (_, index) => ({
+    ...pr(index + 1),
+    baseRefOid: "tip",
+  }));
   const held = new Map(open.map((p) => [p.number, [`src/${p.number}.ts`]]));
   const forge: string[] = [];
   const read = async (_slug: string, number: number) => {
@@ -425,7 +428,7 @@ it("never reuses the hub's listing as a later tick's cached comparison", async (
   const observe = (held?: Map<number, string[]>) =>
     observePrFiles(
       "owner/repo",
-      [pr(1)],
+      [{ ...pr(1), baseRefOid: "tip" }],
       100,
       null,
       undefined,
@@ -440,4 +443,32 @@ it("never reuses the hub's listing as a later tick's cached comparison", async (
   await observe(new Map([[1, ["older"]]]));
   const unheld = await observe();
   expect(await unheld.files(1)).toEqual(ok(["from-forge"]));
+});
+
+it("takes the hub's listing only while the base branch's live tip is its base commit", async () => {
+  // The hub's pull requests name no tip: the tick reads it, even at a low budget.
+  const open = ["tip", "older"].map((baseRefOid, index) => {
+    const { baseTipOid: _, ...listed } = pr(index + 1);
+    return { ...listed, baseRefOid };
+  });
+  const held = new Map(open.map((p) => [p.number, ["from-hub"]]));
+  for (const skipped of [null, "the forge's budget is low"]) {
+    const observed = await observePrFiles(
+      "owner/repo",
+      open,
+      100,
+      skipped,
+      undefined,
+      cache(),
+      async () => ok(["from-forge"]),
+      async () => ok("tip"),
+      held,
+    );
+    expect(await observed.files(1)).toEqual(ok(["from-hub"]));
+    expect(await observed.files(2)).toMatchObject(
+      skipped === null
+        ? ok(["from-forge"])
+        : { ok: false, failure: { code: "deferred" } },
+    );
+  }
 });

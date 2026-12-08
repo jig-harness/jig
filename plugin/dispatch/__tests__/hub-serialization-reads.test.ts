@@ -13,7 +13,7 @@
  * world's origin (`bin-fixtures.ts`).
  */
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { SLUG, TICK_STAGES, type World } from "./fixtures.ts";
@@ -104,7 +104,21 @@ function serializing(): World {
   w.setFiles(7, ["db/migrations/0007.sql"]);
   w.setFiles(8, ["db/migrations/0008.sql"]);
   writeFileSync(join(w.dir, "threads-7"), "0");
-  writeFileSync(join(w.dir, "base-head"), "c".repeat(40));
+  // The pull requests sit on the base branch's tip, which witnesses the hub's listings.
+  const tip = Bun.spawnSync(["git", "-C", w.repo, "rev-parse", "HEAD"], {
+    env: w.env,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expectSpawnExit(tip, 0, "git rev-parse");
+  const sha = tip.stdout.toString().trim();
+  writeFileSync(join(w.dir, "base-head"), sha);
+  const listing = join(w.dir, "prs-open.json");
+  const open = JSON.parse(readFileSync(listing, "utf8")) as object[];
+  w.setPrs(
+    "open",
+    open.map((pr) => ({ ...pr, baseRefOid: sha })),
+  );
   return w;
 }
 

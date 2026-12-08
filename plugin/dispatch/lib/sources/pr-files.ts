@@ -107,6 +107,8 @@ interface WorkItem {
   key: string;
   entry: Entry | null;
   comparison: string | null;
+  /** The base branch's live tip is the base commit the pull request names, so the hub's listing is current. */
+  baseCurrent: boolean;
 }
 
 /**
@@ -176,6 +178,7 @@ async function prepareWork(
   bound: TickBound | undefined,
   store: typeof pickupReads,
   head: typeof branchHead,
+  held: ReadonlyMap<number, string[]> | undefined,
 ): Promise<WorkItem[]> {
   const prefix = `forge:pr-files:${slug}:`;
   const tips = new Map<string, BranchReading>();
@@ -200,15 +203,21 @@ async function prepareWork(
     key: `${prefix}${pr.number}`,
     entry: entryOf(store.get<unknown>(`${prefix}${pr.number}`)),
     comparison: null,
+    baseCurrent: false,
   }));
   // Allocate the bounded fallback witnesses in the same age order as fresh
   // file reads, so a large population of distinct base branches progresses.
   work.sort(oldestFirst);
-  for (const item of work)
-    item.comparison = comparison(
-      item.pr,
-      skipped === null ? await liveTip(item.pr) : undefined,
-    );
+  for (const item of work) {
+    // A listing the hub holds needs the tip as its witness even when the
+    // budget is low: an enrolled tick reads it in the clone.
+    const tip =
+      skipped === null || held?.has(item.pr.number) === true
+        ? await liveTip(item.pr)
+        : undefined;
+    item.comparison = comparison(item.pr, tip);
+    item.baseCurrent = tip !== undefined && tip === item.pr.baseRefOid;
+  }
   store.prune(
     prefix,
     work.map(({ key }) => key),
@@ -257,8 +266,9 @@ interface FileReads {
 
 /**
  * Pull request `pr`'s files this tick, `fresh` forge reads made before it:
- * the listing the hub's copy holds, which costs the forge nothing, so no
- * fresh-read cap or low budget defers it and only an ended bound stops it;
+ * the listing the hub's copy holds (`held`, given only while the base tip
+ * witnesses it), which costs the forge nothing, so no fresh-read cap or low
+ * budget defers it and only an ended bound stops it;
  * else a forge read (`forged`) where the cap and the budget allow one; else
  * why it was deferred.
  */
@@ -283,8 +293,9 @@ async function readOne(
 /**
  * Each open pull request's changed files: a forge read's snapshot whose
  * comparison still holds, else the listing `held`, the hub's copy, gives at
- * its head and base (no fresh-read cap or low budget defers one; only the
- * tick's bound ends them), else a forge read, at most `FRESH_LIMIT` a tick.
+ * its head and base while the base branch's live tip is still that base
+ * commit (no fresh-read cap or low budget defers one; only the tick's bound
+ * ends them), else a forge read, at most `FRESH_LIMIT` a tick.
  */
 export async function observePrFiles(
   slug: string,
@@ -299,11 +310,11 @@ export async function observePrFiles(
 ): Promise<FilesObservation> {
   const readings = new Map<number, Reading>();
   const evidence: PrFileEvidence[] = [];
-  const work = await prepareWork(slug, open, skipped, bound, store, head);
+  const work = await prepareWork(slug, open, skipped, bound, store, head, held);
 
   let fresh = 0;
 
-  for (const { pr, key, entry, comparison } of work) {
+  for (const { pr, key, entry, comparison, baseCurrent } of work) {
     const snapshot = entry?.snapshot ?? null;
     if (comparison !== null && snapshot?.comparison === comparison) {
       readings.set(pr.number, ok(snapshot.files));
@@ -319,7 +330,7 @@ export async function observePrFiles(
       skipped,
       bound,
       read,
-      held,
+      held: baseCurrent ? held : undefined,
     });
     if (forged) fresh++;
     readings.set(pr.number, result);
