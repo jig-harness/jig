@@ -13,7 +13,23 @@ export function exportThreadScope(botsOnly: boolean): void {
   else delete process.env[VARIABLE];
 }
 
-/** Whether a drive this process runs under counts bot-started threads only. */
+/**
+ * Whether the drive this process runs under counts bot-started threads only.
+ * Read only under a drive (`$DRIVE_PR_TARGET` set), whose gate refuses a
+ * pull request other than the one it drives.
+ */
 export function inheritedBotsOnly(): boolean {
-  return process.env[VARIABLE] === "1";
+  return (
+    process.env[VARIABLE] === "1" && process.env.DRIVE_PR_TARGET !== undefined
+  );
+}
+
+/**
+ * This process's environment without the drive's thread scope, for a read
+ * that must count every open thread whatever the drive counts.
+ */
+export function envWithoutThreadScope(): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env };
+  delete env[VARIABLE];
+  return env;
 }

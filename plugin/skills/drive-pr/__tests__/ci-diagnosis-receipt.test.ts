@@ -135,17 +135,27 @@ describe("readDiagnosis", () => {
     expect(read({ staleHead: true })).toEqual({ staleHead: true });
   });
 
-  it("reads the threads a stand-down names, and refuses any other shape", () => {
+  it("keeps the well-formed threads a stand-down names, at most 20", () => {
     expect(read({ standDown: true, threads: ["PRRT_a", "PRRT_b"] })).toEqual({
       standDown: true,
       threads: ["PRRT_a", "PRRT_b"],
     });
-    expect(read({ standDown: true, threads: "PRRT_a" })).toBeNull();
-    expect(read({ standDown: true, threads: ["a b"] })).toBeNull();
-    expect(read({ standDown: true, threads: [1] })).toBeNull();
-    expect(
-      read({ standDown: true, threads: Array(21).fill("PRRT_a") }),
-    ).toBeNull();
+    expect(read({ standDown: true, threads: "PRRT_a" })).toEqual({
+      standDown: true,
+      threads: [],
+    });
+    expect(read({ standDown: true, threads: ["a b", 1, "PRRT_c"] })).toEqual({
+      standDown: true,
+      threads: ["PRRT_c"],
+    });
+    const many = Array.from({ length: 25 }, (_, i) => `PRRT_${i}`);
+    expect(read({ standDown: true, threads: many })).toEqual({
+      standDown: true,
+      threads: many.slice(0, 20),
+    });
+  });
+
+  it("refuses a stand-down carrying any other key", () => {
     expect(read({ standDown: true, reason: "review" })).toBeNull();
   });
 

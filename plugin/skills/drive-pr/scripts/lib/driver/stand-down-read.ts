@@ -7,8 +7,15 @@
  * whether the stand-down spends anything.
  */
 import { isRecord } from "../../../../../shared/guards.ts";
-import { driveStatusOnceTimeoutSeconds, run, tsArgv } from "../proc.ts";
+import { swallow } from "../../../../../shared/errors.ts";
+import {
+  driveStatusOnceTimeoutSeconds,
+  type RunResult,
+  run,
+  tsArgv,
+} from "../proc.ts";
 import { logChildStderr } from "./failure-stop.ts";
+import { finalReadArgs } from "./final-regate.ts";
 import { driveStatus } from "./paths.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 
@@ -25,40 +32,27 @@ export interface StandDownRead {
   threads: string[];
 }
 
-type ReadContext = Pick<DriveRoundContext, "pr"> &
-  Partial<Pick<DriveRoundContext, "statusView" | "inheritedHead">>;
-
-/** One `--once --no-count` evaluation with the round gate's view. */
-function readArgs(context: ReadContext): string[] {
-  const inherited =
-    (context.inheritedHead ?? "") === ""
-      ? []
-      : ["--inherited-head", context.inheritedHead as string];
-  return [
-    context.pr,
-    "--json",
-    "--once",
-    "--no-count",
-    ...(context.statusView ?? []),
-    ...inherited,
-  ];
-}
-
 const stringsIn = (value: unknown): string[] =>
   Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
     : [];
 
 /** Parse a status report; an unreadable one carries no review work. */
-export function standDownReadOf(stdout: string, head: string): StandDownRead {
+export function standDownReadOf(
+  result: Pick<RunResult, "stdout" | "code" | "timedOut">,
+  head: string,
+): StandDownRead {
   let report: unknown;
   try {
-    report = JSON.parse(stdout);
-  } catch {
+    report = JSON.parse(result.stdout);
+  } catch (error) {
+    swallow(error, "the driver's stand-down read printed no report");
     report = null;
   }
-  if (!isRecord(report) || typeof report.state !== "string")
-    return { reviewWork: false, state: "unreadable", threads: [] };
+  if (!isRecord(report) || typeof report.state !== "string") {
+    const why = result.timedOut ? "timed out" : `exit ${result.code}`;
+    return { reviewWork: false, state: `unreadable (${why})`, threads: [] };
+  }
   const apiHead = isRecord(report.head) ? report.head.api : undefined;
   const threads = isRecord(report.work)
     ? stringsIn(report.work.unresolvedThreadKeys)
@@ -70,16 +64,19 @@ export function standDownReadOf(stdout: string, head: string): StandDownRead {
   };
 }
 
-/** Read the head the pass ran on, with the round gate's view. */
+/**
+ * Read the head the pass ran on with the round gate's view: the final
+ * re-read's arguments, one evaluation that counts no round.
+ */
 export async function readStandDown(
-  context: ReadContext,
+  context: DriveRoundContext,
   head: string,
 ): Promise<StandDownRead> {
-  const result = await run(tsArgv(driveStatus, readArgs(context)), {
+  const result = await run(tsArgv(driveStatus, finalReadArgs(context)), {
     timeoutSec: driveStatusOnceTimeoutSeconds(),
   });
   logChildStderr(result);
-  return standDownReadOf(result.stdout, head);
+  return standDownReadOf(result, head);
 }
 
 /** Thread ids for a log line or a receipt, bounded. */

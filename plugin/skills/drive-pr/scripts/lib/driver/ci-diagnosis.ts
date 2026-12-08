@@ -76,24 +76,23 @@ const isMarker = (value: unknown, key: string): boolean =>
 const STAND_DOWN_THREADS = 20;
 const THREAD_ID = /^[A-Za-z0-9_=-]{1,100}$/;
 
+const isThreadId = (id: unknown): id is string =>
+  typeof id === "string" && THREAD_ID.test(id);
+
 /**
  * `{"standDown": true}`, optionally with `"threads"`: the open thread ids the
  * pass's gate counted (`work.unresolvedThreadKeys`), so a stop over a
- * disagreement can name them. Any other key, or a thread list that is not
- * bounded ids, makes the receipt unreadable.
+ * disagreement can name them. The first well-formed ids are kept and the
+ * rest dropped, so a long or untidy list never voids the stand-down; any
+ * other key makes the receipt unreadable.
  */
 function standDownOf(value: unknown): StandDown | null {
   if (!isRecord(value) || value.standDown !== true) return null;
   const keys = Object.keys(value);
   if (keys.some((key) => key !== "standDown" && key !== "threads")) return null;
-  if (value.threads === undefined) return { standDown: true, threads: [] };
-  if (
-    !Array.isArray(value.threads) ||
-    value.threads.length > STAND_DOWN_THREADS ||
-    !value.threads.every((id) => typeof id === "string" && THREAD_ID.test(id))
-  )
-    return null;
-  return { standDown: true, threads: value.threads as string[] };
+  const listed: unknown[] = Array.isArray(value.threads) ? value.threads : [];
+  const threads = listed.filter(isThreadId).slice(0, STAND_DOWN_THREADS);
+  return { standDown: true, threads };
 }
 
 /** Whether a receipt names exactly one well-formed issue or park key. */

@@ -2036,7 +2036,8 @@ The gate's thread scope is the drive's, without a flag here: a drive run
 with `--bots-only` exports `$DRIVE_PR_BOTS_ONLY=1` to every pass, and
 `drive-status.ts` then counts only bot-started threads, as the driver's own
 reads do. The two reads therefore count the same open threads, and a thread
-the driver leaves out of its count is left out of the pass's too.
+the driver leaves out of its count is left out of the pass's too. The
+merge-ready announcement's own read (§ 7) still counts every open thread.
 A `CONVERGED` draft in an interactive round may still owe the Ready
 transition first: § 7 says when.
 
