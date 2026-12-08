@@ -152,9 +152,10 @@ function admissionChecks(state: Pick<ApplyState, "machine">): number {
   return Math.max(1, state.machine.accounts.length);
 }
 
-/** What the tick has left for reads that still leaves a runtime launch its preparation and its room; `null` for a tick that keeps no start. */
+/** What the tick has left for reads that still leaves a runtime launch its preparation and its room; `null` for a tick that keeps no start. `checksAhead`: the identity checks admission may still make, 0 for a read of an admitted launch. */
 export function readRoomMs(
   state: Pick<ApplyState, "startedAt" | "machine">,
+  checksAhead = admissionChecks(state),
 ): number | null {
   const left = timeLeftMs(state);
   return left === null
@@ -162,7 +163,7 @@ export function readRoomMs(
     : left -
         settleMs(
           state.machine.runtimeTimeoutMs,
-          admissionChecks(state) + PREPARATION_CALLS + LAUNCH_CALLS,
+          checksAhead + PREPARATION_CALLS + LAUNCH_CALLS,
         ) -
         settleMs(state.machine.workspaceTimeoutMs);
 }

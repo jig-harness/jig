@@ -1,15 +1,17 @@
 /**
  * A due steward pass asks for an account before it reads its digest: the
  * digest is a long run of forge reads under the tick's lock, so a pass the
- * accounts or the host's load would refuse reads nothing, and a digest read
- * that fails after admission gives the admitted reservation back.
+ * accounts or the host's load would refuse reads none of it, and a digest read
+ * that fails after admission gives back what admission took.
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applySteward } from "../lib/actions/steward.ts";
-import { waits } from "../lib/actions/launch.ts";
+import { settleMs } from "../lib/actions/launch-deadline.ts";
+import { readRoomMs, waits } from "../lib/actions/launch.ts";
+import { currentMs } from "../../shared/time.ts";
 import type { StationContext } from "../lib/line-station.ts";
 import { closeStateDb } from "../lib/state.ts";
 import type { Action } from "../lib/types.ts";
@@ -76,14 +78,16 @@ function setup(halted?: string) {
     },
   } as unknown as ApplyArgs[1];
   const calls: string[] = [];
-  const readDigest: ApplyArgs[3] = async () => {
+  const rooms: Array<number | null> = [];
+  const readDigest: ApplyArgs[3] = async (_s, _o, _b, _q, _r, room) => {
     calls.push("digest");
+    rooms.push(room());
     return {
       ok: false,
       failure: { code: "unread", reason: "the digest could not be read" },
     };
   };
-  return { state, seen, report, calls, readDigest };
+  return { state, seen, report, calls, rooms, readDigest };
 }
 
 describe("the steward's admission before its digest", () => {
@@ -124,9 +128,10 @@ describe("the steward's admission before its digest", () => {
     expect(report.steward?.status).toBe("every account's slots are busy");
   });
 
-  test("a digest read that fails after admission clears the admitted reservation", async () => {
-    const { state, seen, report, calls, readDigest } = setup();
-    const admit: Admit = async (s, repo, action) => {
+  /** Admission as `admitAccount` leaves a tick: the reservation held and the load charged. */
+  const charging =
+    (calls: string[]): Admit =>
+    async (s, repo, action) => {
       calls.push("admit");
       s.admitting = {
         account: "a",
@@ -134,12 +139,75 @@ describe("the steward's admission before its digest", () => {
         repo,
         target: action.target,
       } as NonNullable<typeof s.admitting>;
+      const load = s.load as NonNullable<typeof s.load>;
+      load.spentBytes += 100;
+      load.spentSlots += 1;
       return { slots: {} as never };
     };
-    await applySteward(state, seen, STATION, readDigest, admit);
+  const spent = () =>
+    ({ spentBytes: 7, spentSlots: 2 }) as unknown as NonNullable<
+      ApplyArgs[0]["load"]
+    >;
+
+  test("a digest read that fails after admission gives back the reservation and the load", async () => {
+    const { state, seen, report, calls, readDigest } = setup();
+    state.load = spent();
+    await applySteward(state, seen, STATION, readDigest, charging(calls));
     expect(calls).toEqual(["admit", "digest"]);
     expect(state.admitting).toBeUndefined();
+    expect(state.load).toEqual(spent());
     expect(report.launches).toEqual([]);
     expect(report.steward?.status).toBe("the digest could not be read");
+  });
+
+  test("a digest read that throws gives them back too", async () => {
+    const { state, seen, calls } = setup();
+    state.load = spent();
+    const thrown = applySteward(
+      state,
+      seen,
+      STATION,
+      async () => {
+        throw new Error("a defect in the read");
+      },
+      charging(calls),
+    );
+    await expect(thrown).rejects.toThrow("a defect in the read");
+    expect(state.admitting).toBeUndefined();
+    expect(state.load).toEqual(spent());
+  });
+
+  test("the digest's reads keep no time for identity checks admission already made", async () => {
+    const { state, seen, calls, rooms, readDigest } = setup();
+    state.load = spent();
+    state.startedAt = currentMs();
+    Object.assign(state.machine, {
+      accounts: [{}, {}, {}],
+      runtimeTimeoutMs: 10_000,
+      workspaceTimeoutMs: 20_000,
+    });
+    await applySteward(state, seen, STATION, readDigest, charging(calls));
+    const beforeAdmission = readRoomMs(state) as number;
+    // Three accounts' checks, 10s each and their kill grace, are no longer reserved.
+    expect((rooms[0] as number) - beforeAdmission).toBeGreaterThanOrEqual(
+      settleMs(10_000, 3),
+    );
+  });
+
+  test("the reads that tell whether a pass is due come before admission", async () => {
+    const { state, seen, calls, readDigest } = setup(
+      "the host's launches are halted this tick",
+    );
+    Object.assign(seen.tracked, {
+      pickups: [{ key: "#7" }],
+      tracker: {
+        poolIssue: async (key: string) => {
+          calls.push(`queued ${key}`);
+          return null;
+        },
+      },
+    });
+    await applySteward(state, seen, STATION, readDigest);
+    expect(calls).toEqual(["queued #7"]);
   });
 });

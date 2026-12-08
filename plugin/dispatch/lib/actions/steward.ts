@@ -11,7 +11,7 @@ import {
   readLaunches,
   targetOf,
 } from "../launches.ts";
-import { loadReport } from "../load.ts";
+import { loadReport, markSpent } from "../load.ts";
 import { durableSummary, passOutput } from "../pass-output.ts";
 import { failed, ok, type Outcome } from "../../../shared/outcome.ts";
 import { questionIn, sessionIdFor } from "../session.ts";
@@ -64,6 +64,7 @@ import { unreportedRuns } from "../steward-causes.ts";
 import { refusedOrders, unshownRefusals } from "../steward-orders.ts";
 import { refusedRearms } from "../steward-rearms.ts";
 import type { StationContext } from "../line-station.ts";
+import type { EvidenceRoom } from "../steward-evidence-git.ts";
 import { parseTrackerLabels } from "../../../shared/tracker-labels.ts";
 import type { PoolIssue } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
 import { addProviderNeed } from "../provider-allow.ts";
@@ -130,6 +131,29 @@ function causeCatchUpWaits(
 }
 
 /**
+ * Read an admitted pass's digest. A read that fails or throws opens nothing,
+ * so it gives back the reservation and the load admission took, which the
+ * tick's later launches would otherwise be judged against.
+ */
+async function readAdmitted<T extends { ok: boolean }>(
+  state: ApplyState,
+  giveBackLoad: (() => void) | undefined,
+  read: () => Promise<T>,
+): Promise<T> {
+  let kept = false;
+  try {
+    const out = await read();
+    kept = out.ok;
+    return out;
+  } finally {
+    if (!kept) {
+      delete state.admitting;
+      giveBackLoad?.();
+    }
+  }
+}
+
+/**
  * Start the steward when the judgment backlog holds a member no earlier pass
  * saw, or a person requested a pass (`steward-requests.ts`): at once, within
  * the host's hourly budget, while no other pass holds the repository. An
@@ -177,19 +201,21 @@ export async function applySteward(
     opened.section.allowedProviders,
     ["steward"],
   );
-  // Admission first: the digest is a long run of forge reads under the tick's
-  // lock, wasted on a pass the accounts or the host's load would refuse.
+  // Admission first: the digest's evidence is a long run of forge reads under
+  // the tick's lock, wasted on a pass the accounts or the host's load would
+  // refuse. The reads that tell whether a pass is due come before it.
+  const giveBackLoad = state.load && markSpent(state.load);
   const admitted = await admit(state, repo.slug, action, STEWARD_DEADLINE_SEC);
   if ("outcome" in admitted) {
     report.launches.push(admitted.outcome);
     return skip(admitted.outcome.detail);
   }
-  const read = await readDigest(state, observation, backlog, queue, releases);
-  if (!read.ok) {
-    // The pass stops before its open: drop the admitted launch's reservation, as an open that does not run does.
-    delete state.admitting;
-    return skip(read.failure.reason);
-  }
+  const read = await readAdmitted(state, giveBackLoad, () =>
+    readDigest(state, observation, backlog, queue, releases, () =>
+      readRoomMs(state, 0),
+    ),
+  );
+  if (!read.ok) return skip(read.failure.reason);
   const digest = read.value;
   const { slots } = admitted;
   const id = newRecordId();
@@ -749,6 +775,7 @@ async function digestOf(
   backlog: Backlog,
   queue: PoolIssue[],
   releases: StewardReleaseEvidence[],
+  room: EvidenceRoom,
 ): Promise<Outcome<StewardDigest, QueueFailure>> {
   const { opened } = observation;
   const { repo } = opened;
@@ -756,7 +783,7 @@ async function digestOf(
     state.records,
     observation,
     queue,
-    () => readRoomMs(state),
+    room,
   );
   return ok({
     version: 1,
