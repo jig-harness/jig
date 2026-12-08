@@ -231,6 +231,40 @@ function deferredRead(
   return null;
 }
 
+/** What one tick's file reads go through, beside the pull requests themselves. */
+interface FileReads {
+  slug: string;
+  skipped: string | null;
+  bound: TickBound | undefined;
+  read: typeof pullRequestFiles;
+  held: ReadonlyMap<number, string[]> | undefined;
+}
+
+/**
+ * Pull request `pr`'s files this tick, `fresh` forge reads made before it:
+ * the listing the hub's copy holds, which costs the forge nothing, so no
+ * fresh-read cap or low budget defers it and only an ended bound stops it;
+ * else a forge read (`forged`) where the cap and the budget allow one; else
+ * why it was deferred.
+ */
+async function readOne(
+  pr: number,
+  fresh: number,
+  reads: FileReads,
+): Promise<{ result: Reading; forged: boolean; deferred: boolean }> {
+  const { slug, skipped, bound, read, held } = reads;
+  const kept = ended(bound) ? undefined : held?.get(pr);
+  if (kept !== undefined)
+    return { result: ok([...kept]), forged: false, deferred: false };
+  const deferred = deferredRead(bound, skipped, fresh);
+  if (deferred !== null)
+    return { result: deferred, forged: false, deferred: true };
+  const result = await heldRead(bound, "the pull request's file listing", () =>
+    read(slug, pr, bound),
+  );
+  return { result, forged: true, deferred: false };
+}
+
 /**
  * Each open pull request's changed files: a snapshot whose comparison still
  * holds, else the listing `held`, the hub's copy, gives at its head (no
@@ -265,26 +299,14 @@ export async function observePrFiles(
       continue;
     }
 
-    // The hub's copy costs the forge nothing: no cap or budget defers it.
-    const kept = ended(bound) ? undefined : held?.get(pr.number);
-    if (kept !== undefined) {
-      const next = { comparison, files: [...kept], readAtMs: nowMs };
-      readings.set(pr.number, ok(next.files));
-      store.set(key, { attemptedAtMs: nowMs, snapshot: next } satisfies Entry);
-      evidence.push({
-        ...fileEvidence(pr.number, next, nowMs),
-        status: "fresh",
-      });
-      continue;
-    }
-
-    const deferred = deferredRead(bound, skipped, fresh);
-    const result =
-      deferred ??
-      (await heldRead(bound, "the pull request's file listing", () =>
-        read(slug, pr.number, bound),
-      ));
-    if (deferred === null) fresh++;
+    const { result, forged, deferred } = await readOne(pr.number, fresh, {
+      slug,
+      skipped,
+      bound,
+      read,
+      held,
+    });
+    if (forged) fresh++;
     readings.set(pr.number, result);
 
     if (result.ok) {
@@ -295,7 +317,7 @@ export async function observePrFiles(
         status: "fresh",
       });
     } else {
-      if (deferred === null)
+      if (!deferred)
         store.set(key, { attemptedAtMs: nowMs, snapshot } satisfies Entry);
       evidence.push(
         missingEvidence(pr.number, snapshot, result.failure, nowMs),
