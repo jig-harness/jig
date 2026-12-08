@@ -494,19 +494,20 @@ async function settleInterruptedDiagnosis(
     : stopFinalCi("release CI diagnosis reservation", reason, "tool");
 }
 
-/** The drive's next step once the diagnosing pass ran and left `receipt`. */
-async function settleDiagnosis(
-  pr: string,
-  head: string,
+/**
+ * The stop a deadline owes before the receipt is read: a kill that could not
+ * be witnessed, or a stand-down from a pass that hit its deadline. `null` when
+ * neither applies.
+ */
+async function settleDeadline(
   result: {
-    code: number;
     timedOut?: boolean;
     unwitnessed?: boolean;
     postPassMailboxExit: number | null;
     postPassStop?: number;
   },
   receipt: Receipt,
-): Promise<number | "continue"> {
+): Promise<number | null> {
   // A deadline whose kill could not be witnessed leaves a descendant that may
   // still run with the drive's locks dropped: whatever the receipt says, the
   // drive stops, and never retry-safe, since only a person can confirm the
@@ -531,6 +532,24 @@ async function settleDiagnosis(
       "tool",
       true,
     );
+  return null;
+}
+
+/** The drive's next step once the diagnosing pass ran and left `receipt`. */
+async function settleDiagnosis(
+  pr: string,
+  head: string,
+  result: {
+    code: number;
+    timedOut?: boolean;
+    unwitnessed?: boolean;
+    postPassMailboxExit: number | null;
+    postPassStop?: number;
+  },
+  receipt: Receipt,
+): Promise<number | "continue"> {
+  const atDeadline = await settleDeadline(result, receipt);
+  if (atDeadline !== null) return atDeadline;
   if (result.postPassMailboxExit !== null)
     return await settleMailboxExit(
       pr,
