@@ -61,6 +61,7 @@ const ACTS: Record<NeedCause, PersonAct> = {
   "calls-failing": "inspect the failing caller",
   "probe-floor": "inspect the quota spending",
   "state-storage": "inspect Jig state storage",
+  "dispatch-local-settings": "correct the host-local dispatch settings",
   "no-allowed-provider": "configure an allowed provider account",
 };
 

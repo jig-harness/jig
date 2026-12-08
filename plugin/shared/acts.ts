@@ -190,6 +190,7 @@ const CAUSE_ACTS: Readonly<Record<string, NeedAct>> = {
   "calls-failing": "Investigate",
   "probe-floor": "Investigate",
   "no-allowed-provider": "Do",
+  "dispatch-local-settings": "Investigate",
 };
 
 /**
