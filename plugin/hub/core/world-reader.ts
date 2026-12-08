@@ -236,7 +236,18 @@ interface PullReading {
   readonly family: {
     readonly items: Record<PullResource, unknown[]>;
     readonly notModified: boolean;
+    /** Why the changed files were not read, which fails no other fact. */
+    readonly filesUnread?: string | undefined;
   };
+}
+
+/**
+ * Whether a failed files listing leaves the rest of its pull request's read
+ * standing: a spent quota or budget would stop the later calls too, so that
+ * one fails the read, which is then tried again whole.
+ */
+function filesAlone(code: string): boolean {
+  return code !== "rate-limited" && code !== "local-contention";
 }
 
 function keepNewest(facts: Map<string, FactWrite>, fact: FactWrite): void {
@@ -301,6 +312,25 @@ function withComments(
   return ok(undefined);
 }
 
+/** Adds an open pull request's changed files, listed at its head and base. */
+function addFilesFact(
+  facts: Map<string, FactWrite>,
+  { header, family, head, startedAt }: PullReading,
+): void {
+  if (header.open?.value !== true) return;
+  const unread = family.filesUnread;
+  const files = filesFact(
+    unread === undefined ? family.items.files : { unread },
+    {
+      head,
+      baseRef: facts.get("baseRef")?.value ?? null,
+      baseHead: facts.get("baseHead")?.value ?? null,
+    },
+    startedAt,
+  );
+  facts.set(files.fact, files);
+}
+
 function pullResourceFacts(
   reading: PullReading,
 ): OutboundOutcome<Map<string, FactWrite>> {
@@ -328,13 +358,7 @@ function pullResourceFacts(
       if (fact !== "pending") keepNewest(facts, fact);
     }
   }
-  // An open pull request's changed files, listed at its head.
-  if (header.open?.value === true) {
-    const files = filesFact(items.files, head, startedAt);
-    if (files === null)
-      return invalid("the hub's pull request files contain an unreadable row");
-    facts.set(files.fact, files);
-  }
+  addFilesFact(facts, reading);
   return ok(facts);
 }
 
@@ -590,7 +614,7 @@ export function worldReader(
       reading = {
         ...reading,
         family: {
-          items,
+          ...reading.family,
           notModified: reading.family.notModified && comments.value.notModified,
         },
       };
@@ -648,6 +672,7 @@ export function worldReader(
         : []),
     ];
     let notModified = true;
+    let filesUnread: string | undefined;
     for (const request of requests) {
       const result = await pages(
         context,
@@ -655,11 +680,15 @@ export function worldReader(
         request.path,
         request.wrapper,
       );
-      if (!result.ok) return result;
-      items[request.key] = result.value.items;
-      notModified &&= result.value.notModified;
+      if (result.ok) {
+        items[request.key] = result.value.items;
+        notModified &&= result.value.notModified;
+      } else if (request.key === "files" && filesAlone(result.failure.code)) {
+        filesUnread = `${result.failure.code}: ${result.failure.reason}`;
+        notModified = false;
+      } else return result;
     }
-    return ok({ items, notModified });
+    return ok({ items, notModified, filesUnread });
   }
 
   async function pullFacts(

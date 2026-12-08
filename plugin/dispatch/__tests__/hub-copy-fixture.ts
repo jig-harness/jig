@@ -241,7 +241,15 @@ function pullFacts(
     ...headerFacts(pr, head),
     ...(files === null || pr.mergedAt !== undefined
       ? {}
-      : { files: { head, names: files, complete: true } }),
+      : {
+          files: {
+            head,
+            baseRef: pr.baseRefName ?? null,
+            baseHead: pr.baseRefOid ?? null,
+            names: files,
+            complete: true,
+          },
+        }),
     commentsHeld: true,
     threadInventory: "inventory",
     ...Object.fromEntries(

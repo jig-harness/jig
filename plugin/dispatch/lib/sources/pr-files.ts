@@ -231,6 +231,21 @@ function deferredRead(
   return null;
 }
 
+/**
+ * The snapshot a successful read leaves. The hub's listing (not `forged`) may
+ * be older than the base tip this tick read, so it is never cached as that
+ * comparison's: a later tick takes what the copy holds then, or reads the
+ * forge.
+ */
+function snapshotRead(
+  files: string[],
+  comparison: string | null,
+  forged: boolean,
+  readAtMs: number,
+): Snapshot {
+  return { comparison: forged ? comparison : null, files, readAtMs };
+}
+
 /** What one tick's file reads go through, beside the pull requests themselves. */
 interface FileReads {
   slug: string;
@@ -266,10 +281,10 @@ async function readOne(
 }
 
 /**
- * Each open pull request's changed files: a snapshot whose comparison still
- * holds, else the listing `held`, the hub's copy, gives at its head (no
- * fresh-read cap or low budget defers one; only the tick's bound ends
- * them), else a forge read, at most `FRESH_LIMIT` a tick.
+ * Each open pull request's changed files: a forge read's snapshot whose
+ * comparison still holds, else the listing `held`, the hub's copy, gives at
+ * its head and base (no fresh-read cap or low budget defers one; only the
+ * tick's bound ends them), else a forge read, at most `FRESH_LIMIT` a tick.
  */
 export async function observePrFiles(
   slug: string,
@@ -310,7 +325,7 @@ export async function observePrFiles(
     readings.set(pr.number, result);
 
     if (result.ok) {
-      const next = { comparison, files: result.value, readAtMs: nowMs };
+      const next = snapshotRead(result.value, comparison, forged, nowMs);
       store.set(key, { attemptedAtMs: nowMs, snapshot: next } satisfies Entry);
       evidence.push({
         ...fileEvidence(pr.number, next, nowMs),

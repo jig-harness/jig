@@ -419,3 +419,25 @@ it("serves every pull request the hub's copy lists whole, past the fresh-read ca
   }
   expect(forge).toEqual([]);
 });
+
+it("never reuses the hub's listing as a later tick's cached comparison", async () => {
+  const store = cache();
+  const observe = (held?: Map<number, string[]>) =>
+    observePrFiles(
+      "owner/repo",
+      [pr(1)],
+      100,
+      null,
+      undefined,
+      store,
+      async () => ok(["from-forge"]),
+      async () => ok("tip"),
+      held,
+    );
+  await observe(new Map([[1, ["older"]]]));
+  const refreshed = await observe(new Map([[1, ["newer"]]]));
+  expect(await refreshed.files(1)).toEqual(ok(["newer"]));
+  await observe(new Map([[1, ["older"]]]));
+  const unheld = await observe();
+  expect(await unheld.files(1)).toEqual(ok(["from-forge"]));
+});

@@ -23,8 +23,8 @@ release: minor
   them at its head (one conditional request per 100 files, under the App's
   Pull requests permission), and an enrolled dispatcher's serialization
   reads them from the copy instead of listing each pull request's files on
-  the forge; a listing at an earlier head or cut at the forge's 3,000-file
-  limit is read on the forge.
+  the forge; a listing at an earlier head or base, cut at the forge's
+  3,000-file limit or that the hub could not read is read on the forge.
 - [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-08--routes-of-the-reads-outside-the-world-view-v17)
   names the reads an enrolled dispatcher still makes on the forge: the
   board read and the release tag reads before a write, as checks at use,

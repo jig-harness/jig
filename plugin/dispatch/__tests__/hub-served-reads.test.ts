@@ -1,7 +1,7 @@
 /**
  * dispatch: what the hub's copy of an open pull request gives the tick
  * beside the repository's query (`hub-forge-facts.ts`): its changed files
- * only where the copy listed them whole at the head it holds
+ * only where the copy listed them whole at the head and base it holds
  * (`servedFiles`), and its unresolved thread count as the copy's query
  * listing carries it (`servedThreads`).
  */
@@ -10,8 +10,9 @@ import { servedFiles, servedThreads } from "../lib/hub-forge-facts.ts";
 import type { HubHeld } from "../lib/hub-tick.ts";
 
 const HEAD = "a".repeat(40);
+const AT = { head: HEAD, baseRef: "main", baseHead: "c".repeat(40) };
 
-/** PR #`number`'s copy at `HEAD`, its `files` fact `files` (none for undefined). */
+/** PR #`number`'s copy at `AT`, its `files` fact `files` (none for undefined). */
 function copy(number: number, files?: unknown): HubHeld {
   const held = (value: unknown) => ({ value, confirmedAt: 1 });
   return {
@@ -19,22 +20,27 @@ function copy(number: number, files?: unknown): HubHeld {
     open: true,
     confirmedAt: 1,
     facts: {
-      head: held(HEAD),
+      head: held(AT.head),
+      baseRef: held(AT.baseRef),
+      baseHead: held(AT.baseHead),
       ...(files === undefined ? {} : { files: held(files) }),
     },
   };
 }
 
 describe("servedFiles", () => {
-  it("gives a listing the copy holds whole at the head it holds, and no other", () => {
+  it("gives a listing the copy holds whole at the head and base it holds, and no other", () => {
     const names = ["src/a.ts", "src/old-a.ts"];
     const served = servedFiles(
       new Map([
-        [1, copy(1, { head: HEAD, names, complete: true })],
-        [2, copy(2, { head: "b".repeat(40), names, complete: true })],
-        [3, copy(3, { head: HEAD, names, complete: false })],
-        [4, copy(4, { head: HEAD, names: ["src/a.ts", 7], complete: true })],
+        [1, copy(1, { ...AT, names, complete: true })],
+        [2, copy(2, { ...AT, head: "b".repeat(40), names, complete: true })],
+        [3, copy(3, { ...AT, names, complete: false })],
+        [4, copy(4, { ...AT, names: ["src/a.ts", 7], complete: true })],
         [5, copy(5)],
+        [6, copy(6, { ...AT, baseRef: "release", names, complete: true })],
+        [7, copy(7, { ...AT, baseHead: HEAD, names, complete: true })],
+        [8, copy(8, { head: HEAD, names, complete: true })],
       ]),
     );
     expect([...served]).toEqual([[1, names]]);

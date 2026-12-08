@@ -3,15 +3,20 @@
  * head (`GET /repos/{owner}/{repo}/pulls/{number}/files`, which the App's
  * Pull requests permission reads): a dispatcher's serialization places a
  * pull request in its change areas by them. A renamed file counts under
- * both its names, as the dispatcher's own listing counts it. The forge lists
- * at most `FILES_LISTED` files; a listing that reaches it is kept as not
- * complete and without its names, which no host would read. The listing is
- * read after the pull request's header, so a push between the two is put
- * right by the read the push's `synchronize` delivery marks.
+ * both its names, as the dispatcher's own listing counts it. The listing is
+ * a comparison with the base, so it is kept with the head, base branch and
+ * base commit of the header it was read beside, and a host takes it only
+ * while the copy still holds all of them. The forge lists at most
+ * `FILES_LISTED` files; a listing that reaches it, or that could not be
+ * read, is kept as not complete and without its names, which no host would
+ * read: the rest of the pull request's read stands. The listing is read
+ * after the pull request's header, so a push between the two is put right by
+ * the read the push's `synchronize` delivery marks.
  */
+import type { JsonValue } from "./operations.ts";
 import type { FactWrite } from "./world-operations.ts";
 
-/** The fact a pull request's changed files are kept under: `{head, names, complete}`. */
+/** The fact a pull request's changed files are kept under: `{head, baseRef, baseHead, names, complete}`, with `unread` saying why a listing could not be read. */
 export const FILES_FACT = "files";
 
 /** The most files the forge lists for one pull request. */
@@ -30,22 +35,41 @@ function rowNames(row: unknown): string[] | null {
     : [filename];
 }
 
-/** The files fact one listing read at `head` gives; null when a row does not read. */
-export function filesFact(
-  rows: readonly unknown[],
-  head: string,
-  version: number,
-): FactWrite | null {
+/** The comparison a listing was read at, from the pull request's header. */
+export type ListedAt = {
+  readonly head: string;
+  readonly baseRef: JsonValue;
+  readonly baseHead: JsonValue;
+};
+
+/** What `rows` list: every name, and whether they are all the files; why not, when they do not read. */
+function listing(rows: readonly unknown[] | { readonly unread: string }): {
+  names: string[];
+  complete: boolean;
+  unread?: string;
+} {
+  if ("unread" in rows)
+    return { names: [], complete: false, unread: rows.unread };
   const names: string[] = [];
   for (const row of rows) {
     const named = rowNames(row);
-    if (named === null) return null;
+    if (named === null)
+      return {
+        names: [],
+        complete: false,
+        unread: "a row of the listing does not read",
+      };
     names.push(...named);
   }
   const complete = rows.length < FILES_LISTED;
-  return {
-    fact: FILES_FACT,
-    value: { head, names: complete ? names : [], complete },
-    version,
-  };
+  return { names: complete ? names : [], complete };
+}
+
+/** The files fact of one listing read at `at`: its `rows`, or why they were not read. */
+export function filesFact(
+  rows: readonly unknown[] | { readonly unread: string },
+  at: ListedAt,
+  version: number,
+): FactWrite {
+  return { fact: FILES_FACT, value: { ...at, ...listing(rows) }, version };
 }

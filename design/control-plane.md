@@ -1645,7 +1645,7 @@ external monitor for the stopped-host notice.
    to reach the forge itself sends them to the forge. Its thread samples
    it counts from the copy's thread inventory of each pull request the
    copy served, and serialization takes each served open pull request's
-   changed files from the copy, which lists them at its head (`files`, one
+   changed files from the copy, which lists them at its head and base (`files`, one
    request per 100 files, conditional). The other pull request reads
    outside the world view that the App's permissions cover (park threads,
    reviewer-failure check runs, plan merge proofs and pickup-condition

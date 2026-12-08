@@ -1,13 +1,18 @@
 /**
  * The hub's copy of a pull request's changed files (`world-files.ts`): an
- * open pull request's read lists them at its head, a renamed file under
- * both its names; a closed one's read lists none; a listing as long as the
- * forge's limit is kept as not complete, without its names; a row that
- * does not read refuses the read; the thread inventory's fingerprint does
- * not rest on the files.
+ * open pull request's read lists them at its head and base, a renamed file
+ * under both its names; a closed one's read lists none; a listing as long
+ * as the forge's limit, one with a row that does not read and one whose
+ * request failed are kept as not complete, without names, beside the rest
+ * of the read, while a spent quota fails it; the thread inventory's
+ * fingerprint does not rest on the files.
  */
 import { expect, test } from "bun:test";
 import { ok } from "../../../shared/outcome.ts";
+import {
+  type FailureClass,
+  outboundFailure,
+} from "../../../shared/outbound/failure.ts";
 import type { OutboundRequest } from "../outbound.ts";
 import type { UnitContext } from "../unit.ts";
 import { filesFact } from "../world-files.ts";
@@ -17,6 +22,8 @@ import { pullDetailsAnswer } from "./fake-ports.ts";
 const now = 1_800_000_000_000;
 const at = new Date(now).toISOString();
 const head = "a".repeat(40);
+const base = { ref: "main", sha: "b".repeat(40) };
+const comparison = { head, baseRef: base.ref, baseHead: base.sha };
 const context: UnitContext = {
   unit: "test",
   signal: new AbortController().signal,
@@ -24,8 +31,8 @@ const context: UnitContext = {
 };
 const partition = "repo:owner/project";
 
-/** A reader over pull request #7 in `state`, its file listing `files`; the requests it was sent. */
-function reader(state: "open" | "closed", files: unknown[]) {
+/** A reader over pull request #7 in `state`, its file listing `files` or its failure; the requests it was sent. */
+function reader(state: "open" | "closed", files: unknown[] | FailureClass) {
   const calls: OutboundRequest[] = [];
   const pull = {
     number: 7,
@@ -34,6 +41,7 @@ function reader(state: "open" | "closed", files: unknown[]) {
     state,
     draft: false,
     head: { sha: head },
+    base,
     labels: [],
   };
   const read = worldReader(
@@ -46,7 +54,11 @@ function reader(state: "open" | "closed", files: unknown[]) {
           let body: unknown = [];
           if (request.path.endsWith("/pulls/7")) body = pull;
           if (request.path.includes("/check-runs?")) body = { check_runs: [] };
-          if (request.path.includes("/pulls/7/files?")) body = files;
+          if (request.path.includes("/pulls/7/files?")) {
+            if (typeof files === "string")
+              return { ok: false, failure: outboundFailure(files, "refused") };
+            body = files;
+          }
           return ok({ body, status: 200, notModified: false });
         },
       },
@@ -65,7 +77,7 @@ function reader(state: "open" | "closed", files: unknown[]) {
   };
 }
 
-test("an open pull request's read keeps its changed files at its head, a renamed one under both names", async () => {
+test("an open pull request's read keeps its changed files at its head and base, a renamed one under both names", async () => {
   const { calls, read } = reader("open", [
     { filename: "src/a.ts" },
     { filename: "src/b.ts", previous_filename: "src/old-b.ts" },
@@ -76,7 +88,7 @@ test("an open pull request's read keeps its changed files at its head, a renamed
   expect(answer.value.writes[0]?.facts).toContainEqual({
     fact: "files",
     value: {
-      head,
+      ...comparison,
       names: ["src/a.ts", "src/b.ts", "src/old-b.ts"],
       complete: true,
     },
@@ -98,9 +110,32 @@ test("a closed pull request's read lists no files", async () => {
   expect(calls.some((call) => call.path.includes("/files?"))).toBe(false);
 });
 
-test("a row that does not read refuses the read", async () => {
-  const { read } = reader("open", [{ filename: "" }]);
-  const answer = await read();
+test("a failed or unreadable listing is kept as not complete, the rest of the read standing", async () => {
+  for (const files of [
+    [{ filename: "" }],
+    "unreachable",
+    "unauthorized",
+  ] as const) {
+    const answer = await reader(
+      "open",
+      typeof files === "string" ? files : [...files],
+    ).read();
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return;
+    const facts = answer.value.writes[0]?.facts ?? [];
+    expect(facts.find((f) => f.fact === "files")?.value).toMatchObject({
+      ...comparison,
+      names: [],
+      complete: false,
+      unread: expect.any(String),
+    });
+    expect(facts.map((f) => f.fact)).toContain("threadInventory");
+    expect(facts.map((f) => f.fact)).toContain("title");
+  }
+});
+
+test("a spent quota on the listing fails the read", async () => {
+  const answer = await reader("open", "rate-limited").read();
   expect(answer.ok).toBe(false);
 });
 
@@ -108,12 +143,12 @@ test("a listing as long as the forge lists at most is kept as not complete, with
   const rows = Array.from({ length: 3000 }, (_, i) => ({
     filename: `f${i}`,
   }));
-  expect(filesFact(rows, head, now)?.value).toEqual({
-    head,
+  expect(filesFact(rows, comparison, now).value).toEqual({
+    ...comparison,
     names: [],
     complete: false,
   });
-  expect(filesFact(rows.slice(1), head, now)?.value).toMatchObject({
+  expect(filesFact(rows.slice(1), comparison, now).value).toMatchObject({
     complete: true,
   });
 });
