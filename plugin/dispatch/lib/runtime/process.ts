@@ -249,6 +249,7 @@ async function describeWorkspace(
   join: Parameters<SessionRuntime["sessions"]>[1],
   carriers: CarrierProbe,
   scan: CwdScan,
+  signal: AbortSignal | undefined,
 ) {
   const inTree = records.filter(
     ({ record }) =>
@@ -266,7 +267,7 @@ async function describeWorkspace(
     id: tree.path,
     path: tree.path,
     branch,
-    ...branchTargets(branch, join),
+    ...(await branchTargets(branch, join, tree.path, signal)),
     agents: act.agents,
     unverifiableTerminals: unknown.count + (act.uncertain ? 1 : 0),
     ...(unknown.reason === null ? {} : { unverifiableReason: unknown.reason }),
@@ -339,6 +340,7 @@ export function processRuntime(
             join,
             carriers,
             scan,
+            signal,
           );
           if (signal?.aborted) return no("the session listing was stopped");
           workspaces.push(workspace);

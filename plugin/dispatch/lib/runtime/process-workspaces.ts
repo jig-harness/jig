@@ -27,6 +27,7 @@ import { currentIso } from "../../../shared/time.ts";
 import type { LaunchRecord } from "../launches.ts";
 import { stateDb } from "../state.ts";
 import type { DetachedCheckout, RepoTarget } from "../types.ts";
+import { followupCheckout } from "./followup-checkout.ts";
 import { resolvePullRequestHead } from "./orca-pr-head.ts";
 import { detachedField } from "./port.ts";
 import {
@@ -185,12 +186,19 @@ export async function processOpen(
   const launch = marksIn(target.dispatched.mark)[0]?.launch;
   if (launch == null)
     return { ok: false, detail: "a process worktree needs a launch record" };
+  const followup =
+    "pr" in target && target.purpose === "followup"
+      ? await followupCheckout(repo.path, target, timeoutMs)
+      : null;
+  if (followup !== null && !followup.ok)
+    return { ok: false, detail: followup.failure.reason };
   const branch =
-    "pr" in target
+    followup?.value.branch ??
+    ("pr" in target
       ? target.head
       : "item" in target
         ? target.branch
-        : target.notices;
+        : target.notices);
   const host = withLimit(
     localContext(() => undefined),
     timeoutMs,
@@ -216,6 +224,7 @@ export async function processOpen(
       repository: repo.path,
       branch,
       launch,
+      ...followup?.value,
       ...(expected === null ? {} : { expectedHead: expected.value }),
       protectCollision: (path, checkedOut, admin) =>
         protectCollision(repo.path, path, checkedOut, admin),

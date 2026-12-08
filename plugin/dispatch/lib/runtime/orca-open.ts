@@ -40,6 +40,7 @@ import {
 } from "../../../shared/orca-workspace/runner.ts";
 import { supervisedHook } from "../../../shared/orca-workspace/supervised-hook.ts";
 import { treeDrivers } from "../../../skills/drive-pr/scripts/lib/state/tree-drivers.ts";
+import { followupCheckout } from "./followup-checkout.ts";
 import { resolvePullRequestHead } from "./orca-pr-head.ts";
 import { failureText } from "../text.ts";
 import { call } from "./orca-comment.ts";
@@ -76,19 +77,25 @@ function itemLink(target: ItemTarget): string[] {
   return [];
 }
 
-export function openPullRequestWorkspace(
+export async function openPullRequestWorkspace(
   repo: { id: string; path: string },
   target: PullRequestTarget,
   timeoutMs: number,
   holders?: HolderPolicy,
 ): Promise<RuntimeReceipt> {
+  const followup =
+    target.purpose === "followup"
+      ? await followupCheckout(repo.path, target, timeoutMs)
+      : null;
+  if (followup !== null && !followup.ok)
+    return { ok: false, detail: followup.failure.reason };
   return open(
     repo,
     {
       branch: target.head,
       dispatched: target.dispatched,
       createFlags: ["--pr", String(target.pr)],
-      ...(target.purpose === "followup" ? {} : { pr: target.pr }),
+      ...(followup === null ? { pr: target.pr } : followup.value),
     },
     timeoutMs,
     holders,
@@ -180,6 +187,8 @@ async function open(
     createFlags: string[];
     createHook?: boolean;
     pr?: number;
+    base?: string;
+    expectedHead?: string;
   },
   timeoutMs: number,
   holders: HolderPolicy | undefined,
@@ -212,6 +221,10 @@ async function open(
       onDetached: (holder) => {
         left = holder;
       },
+      ...(options.base === undefined ? {} : { base: options.base }),
+      ...(options.expectedHead === undefined
+        ? {}
+        : { expectedHead: options.expectedHead }),
       ...(resolved?.ok ? { expectedHead: resolved.value } : {}),
       ...(options.createHook === undefined
         ? {}

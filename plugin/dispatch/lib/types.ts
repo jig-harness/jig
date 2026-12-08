@@ -331,6 +331,7 @@ export interface MergedPr {
   url: string;
   title: string;
   head: string;
+  headOid?: string;
   mergedAt: string;
   createdAt?: string;
   /** When it last changed, as the listing gives it: a new comment or an edit of one moves it. */

@@ -163,3 +163,6 @@ areas), `do_item.post_merge_state` (the item's status) and
   their post-deploy actions.
 - [drive-pr](../drive-pr/README.md): live drivers, and summary findings.
 - [work-batch](../work-batch/README.md): where small next items go together.
+
+If a file needed by an arm is missing, check its exact path on the integration
+branch. A file present there indicates a stale checkout.

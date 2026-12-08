@@ -468,7 +468,8 @@ async function listPrs(
   timeoutSec?: number,
 ): Promise<Outcome<ListedPr[], "unreadable">> {
   const fields = [...LISTED];
-  if (extra.includes("merged")) fields.push("mergedAt", "updatedAt");
+  if (extra.includes("merged"))
+    fields.push("mergedAt", "updatedAt", "headRefOid");
   if (extra.includes("open")) fields.push(...OPEN_FIELDS);
   if (read.headRepository === true) fields.push("isCrossRepository");
   if (read.labels) fields.push("labels", "body");
@@ -672,6 +673,7 @@ export async function mergedSince(
       url: p.url,
       title: p.title,
       head: p.headRefName,
+      ...(p.headRefOid === undefined ? {} : { headOid: p.headRefOid }),
       mergedAt: p.mergedAt as string,
       ...(p.createdAt === undefined ? {} : { createdAt: p.createdAt }),
       ...(p.updatedAt === undefined ? {} : { updatedAt: p.updatedAt }),

@@ -14,9 +14,9 @@
  * 2. admit an account with a free slot and no wall, as a drive's pass is
  *    admitted (under the pass deadline it runs under), and check that the
  *    wrapper's environment resolves to that account's identity;
- * 3. the pull request's workspace: the one joined to it, else its head
- *    branch opened (a branch the merge deleted is cut from the base) in a
- *    workspace named for the follow-up and the pull request (`dispatched`
+ * 3. the pull request's workspace: the one joined to it, else a branch
+ *    of its own from the merged head commit, in a workspace named for
+ *    the follow-up and the pull request (`dispatched`
  *    in `runtime/port.ts`), under the launch record's id minted here, from
  *    the follow-ups' own lane (`followup-lane.ts`), whose cap and per-tick
  *    budget are checked before the account is admitted;
@@ -209,7 +209,7 @@ async function changed(
     : null;
 }
 
-/** The pull request's workspace: the one joined to it, else its head branch opened within the follow-ups' lane. */
+/** The pull request's workspace: the one joined to it, else one opened at its head commit within the follow-ups' lane. */
 async function workspaceFor(
   state: ApplyState,
   repo: RepoTarget,
@@ -221,7 +221,13 @@ async function workspaceFor(
   return openWithinBudget(
     state,
     repo,
-    { pr: pr.number, head: pr.head, purpose: "followup", dispatched: named },
+    {
+      pr: pr.number,
+      head: pr.head,
+      purpose: "followup",
+      ...(pr.headOid === undefined ? {} : { headOid: pr.headOid }),
+      dispatched: named,
+    },
     true,
   );
 }
