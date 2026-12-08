@@ -128,38 +128,68 @@ const MODIFIERS = new Set([
   "serial",
 ]);
 
+type Bound = ReadonlyMap<string, Kind>;
+
+/** How each kind of callee node can declare: by the node it stands for. */
+const THROUGH: Record<
+  string,
+  (node: AstNode, bound: Bound) => Kind | undefined
+> = {
+  Identifier: (node, bound) => bound.get(String(node.name)),
+  // A modifier of a declarer: `test.skip`, `describe.each`.
+  MemberExpression: (node, bound) => {
+    const property = identifier(node.property);
+    if (node.computed || !property || !MODIFIERS.has(property)) return;
+    return declares(node.object, bound);
+  },
+  // What a modifier returns: `test.if(…)`, `describe.each(…)`.
+  CallExpression: (node, bound) =>
+    isNode(node.callee) && node.callee.type === "MemberExpression"
+      ? declares(node.callee, bound)
+      : undefined,
+  // `cond ? test.skip : test`, when both sides declare the same.
+  ConditionalExpression: (node, bound) => {
+    const yes = declares(node.consequent, bound);
+    return yes === declares(node.alternate, bound) ? yes : undefined;
+  },
+  ParenthesizedExpression: (node, bound) => declares(node.expression, bound),
+  TSAsExpression: (node, bound) => declares(node.expression, bound),
+};
+
 /**
  * What a callee declares, when it is a declarer: a bound name, or a modifier
  * of one, or the call a modifier such as `.if(…)` or `.each(…)` returns.
  */
-function declares(
-  node: unknown,
-  bound: ReadonlyMap<string, Kind>,
-): Kind | undefined {
+function declares(node: unknown, bound: Bound): Kind | undefined {
   if (!isNode(node)) return undefined;
-  const name = identifier(node);
-  if (name !== undefined) return bound.get(name);
-  if (node.type === "MemberExpression") {
-    const property = identifier(node.property);
-    return !node.computed && property && MODIFIERS.has(property)
-      ? declares(node.object, bound)
-      : undefined;
+  return THROUGH[node.type]?.(node, bound);
+}
+
+/** The names an import from `bun:test` binds to a declarer, each with its kind. */
+function importedDeclarers(node: AstNode): Array<[string, Kind]> {
+  const source = node.source as AstNode | undefined;
+  if (node.type !== "ImportDeclaration" || source?.value !== "bun:test")
+    return [];
+  return ((node.specifiers ?? []) as AstNode[]).flatMap((specifier) => {
+    const imported = identifier(specifier.imported);
+    const local = identifier(specifier.local);
+    const kind = imported ? DECLARERS[imported] : undefined;
+    return kind && local ? [[local, kind] as [string, Kind]] : [];
+  });
+}
+
+/** Bind each constant whose value declares; whether any new name was bound. */
+function bindConstants(constants: AstNode[], bound: Map<string, Kind>) {
+  let grew = false;
+  for (const constant of constants) {
+    const name = identifier(constant.id) as string;
+    const kind = declares(constant.init, bound);
+    if (kind && !bound.has(name)) {
+      bound.set(name, kind);
+      grew = true;
+    }
   }
-  if (node.type === "CallExpression") {
-    const callee = node.callee;
-    return isNode(callee) && callee.type === "MemberExpression"
-      ? declares(callee, bound)
-      : undefined;
-  }
-  if (node.type === "ConditionalExpression") {
-    const yes = declares(node.consequent, bound);
-    return yes !== undefined && yes === declares(node.alternate, bound)
-      ? yes
-      : undefined;
-  }
-  if (node.type === "ParenthesizedExpression" || node.type === "TSAsExpression")
-    return declares(node.expression, bound);
-  return undefined;
+  return grew;
 }
 
 /**
@@ -171,30 +201,11 @@ function declarers(program: AstNode): Map<string, Kind> {
   const bound = new Map(Object.entries(DECLARERS));
   const constants: AstNode[] = [];
   walk(program, (node) => {
-    if (
-      node.type === "ImportDeclaration" &&
-      (node.source as AstNode | undefined)?.value === "bun:test"
-    )
-      for (const specifier of (node.specifiers ?? []) as AstNode[]) {
-        const imported = identifier(specifier.imported);
-        const local = identifier(specifier.local);
-        const kind = imported ? DECLARERS[imported] : undefined;
-        if (kind && local) bound.set(local, kind);
-      }
+    for (const [name, kind] of importedDeclarers(node)) bound.set(name, kind);
     if (node.type === "VariableDeclarator" && identifier(node.id))
       constants.push(node);
   });
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const constant of constants) {
-      const name = identifier(constant.id) as string;
-      const kind = declares(constant.init, bound);
-      if (kind && !bound.has(name)) {
-        bound.set(name, kind);
-        grew = true;
-      }
-    }
-  }
+  while (bindConstants(constants, bound));
   return bound;
 }
 
