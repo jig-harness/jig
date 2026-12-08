@@ -31,6 +31,7 @@ import { branchPattern } from "../../../../dispatch/lib/section.ts";
 import {
   closingKeys,
   partOfKeys,
+  qualifiedClosingKeys,
   referencedKeys,
 } from "../../../../dispatch/lib/work-links.ts";
 import { trackerConfigFrom } from "../../../do-item/scripts/lib/tracker/config.ts";
@@ -328,11 +329,20 @@ function keysOf(values: Record<string, unknown>): IssueKeys | null {
   }
 }
 
+/** The GitHub repository a pull-request URL names, when it is a standard GitHub URL. */
+function repositoryFromPullRequestUrl(url: string): string | undefined {
+  const match = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+\/?$/i.exec(
+    url,
+  );
+  return match?.[1];
+}
+
 /** The item the merge closes and the epics it is part of. */
 export function itemOf(
   values: Record<string, unknown>,
   body: string,
   branch: string,
+  pullRequestRepository?: string,
 ): {
   item: Facts["item"];
   items: Facts["items"];
@@ -349,23 +359,23 @@ export function itemOf(
       epics: [],
       note: "the tracker's key shape cannot be told from the configuration, so no item is read",
     };
-  const pullRequests = values.pull_requests;
-  const issueLink =
-    isMapping(pullRequests) && pullRequests.issue_link === "refs"
-      ? "refs"
-      : "closes";
+  const tracker = trackerConfigFrom(values);
+  const externalGitHubIssues =
+    tracker.adapter === "github" &&
+    tracker.github.repository !== null &&
+    pullRequestRepository !== undefined &&
+    tracker.github.repository.toLowerCase() !==
+      pullRequestRepository.toLowerCase();
+  const qualifiedRepository = externalGitHubIssues
+    ? (tracker.github.repository ?? undefined)
+    : undefined;
   const closing = [
-    ...new Set(
-      issueLink === "refs"
-        ? referencedKeys(
-            body,
-            keys,
-            trackerConfigFrom(values).adapter === "github"
-              ? (trackerConfigFrom(values).github.repository ?? undefined)
-              : undefined,
-          )
-        : closingKeys(body, keys),
-    ),
+    ...new Set([
+      ...(qualifiedRepository === undefined
+        ? closingKeys(body, keys)
+        : qualifiedClosingKeys(body, keys, qualifiedRepository)),
+      ...referencedKeys(body, keys, qualifiedRepository),
+    ]),
   ];
   const fromBranch = keyFromBranch(branch, keys, branchPattern(values));
   const items: Facts["items"] =
@@ -615,6 +625,7 @@ function describedFacts(
     values,
     view.body,
     view.headRefName,
+    repositoryFromPullRequestUrl(view.url),
   );
   if (note !== null) notes.push(note);
   return {

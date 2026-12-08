@@ -57,6 +57,27 @@ describe("the items a merge closes", () => {
       },
       "Refs tracker-org/issues#12, tracker-org/issues#13",
       "12-batch",
+      "code-org/application",
+    );
+    expect(read.items.map((item) => item.key)).toEqual(["#12", "#13"]);
+  });
+
+  test("reads closing and reference links independently in another GitHub issue repository", () => {
+    const read = itemOf(
+      {
+        issue_tracker: {
+          adapter: "github",
+          github: { repository: "tracker-org/issues" },
+        },
+        pull_requests: { issue_link: "refs" },
+      },
+      [
+        "Closes tracker-org/issues#12",
+        "Refs tracker-org/issues#13",
+        "Refs #14",
+      ].join("\n"),
+      "12-batch",
+      "code-org/application",
     );
     expect(read.items.map((item) => item.key)).toEqual(["#12", "#13"]);
   });

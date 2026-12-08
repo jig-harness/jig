@@ -328,6 +328,15 @@ export function closingKeys(body: string, keys: IssueKeys): string[] {
   return descriptionKeys(body, keys, CLOSING);
 }
 
+/** Closing keys restricted to one GitHub issue repository when its number space differs from the PR's. */
+export function qualifiedClosingKeys(
+  body: string,
+  keys: IssueKeys,
+  repository: string,
+): string[] {
+  return descriptionKeys(body, keys, CLOSING, repository);
+}
+
 /**
  * The keys a description explicitly references as the pull request's work
  * items.  Unlike an incidental reference in prose, an issue-link line starts
@@ -340,12 +349,10 @@ export function referencedKeys(
   keys: IssueKeys,
   qualifiedRepository?: string,
 ): string[] {
-  const sources = [keys.source];
-  if (qualifiedRepository !== undefined)
-    sources.push(
-      `(?<![\\w/.-])${escapeRe(qualifiedRepository)}#[1-9]\\d*(?!\\w)`,
-    );
-  const key = `(?:${sources.join("|")})`;
+  const key =
+    qualifiedRepository === undefined
+      ? keys.source
+      : `(?<![\\w/.-])${escapeRe(qualifiedRepository)}#[1-9]\\d*(?!\\w)`;
   const line = new RegExp(
     `(?:^|\\|)[ \\t]*refs?(?::[ \\t]*|[ \\t]+)(${key}(?:${SEP}${key})*)`,
     "gim",
