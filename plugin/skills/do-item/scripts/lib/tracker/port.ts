@@ -19,6 +19,8 @@ import {
   type RelationMigration,
   type RelationType,
   type TrackerVisibility,
+  UNRELATE_TYPES,
+  type UnrelateType,
 } from "./relation-port.ts";
 export {
   type DependencyState,
@@ -26,6 +28,8 @@ export {
   RELATION_TYPES,
   type RelationMigration,
   type RelationType,
+  UNRELATE_TYPES,
+  type UnrelateType,
 };
 import type { StoreHealth } from "./unavailable.ts";
 import type { TrackerScopeProbe } from "./scope-probe.ts";
@@ -937,6 +941,17 @@ export interface Tracker
     target: string,
     signal?: AbortSignal,
   ): Promise<void>;
+  /**
+   * Remove the record that `key` blocks `target`, in every form the tracker
+   * holds it. True when one was removed; false, with nothing written, when
+   * the tracker holds none.
+   */
+  unrelate(
+    key: string,
+    type: UnrelateType,
+    target: string,
+    signal?: AbortSignal,
+  ): Promise<boolean>;
   /**
    * Convert the relations this adapter once kept as text (GitHub's `related`
    * comments) into the tracker's own, and mark each text superseded. Only an
