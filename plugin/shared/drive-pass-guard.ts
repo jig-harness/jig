@@ -23,7 +23,8 @@ function segments(command: string): string[] {
   const result: string[] = [];
   let start = 0;
   let hereDocEnd = 0;
-  const tokens = /'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S]|<<<|<<|[;&|\n]/g;
+  const tokens =
+    /'[^']*'|"(?:\\[\s\S]|[^"\\])*"|`(?:\\[\s\S]|[^`\\])*`|\\[\s\S]|[$<>]\(|<<<|<<|[;&|\n]/g;
   for (
     let match = tokens.exec(command);
     match !== null;
@@ -31,6 +32,12 @@ function segments(command: string): string[] {
   ) {
     const { 0: token, index } = match;
     if (token === "<<") hereDocEnd = endOfHereDoc(command, index, hereDocEnd);
+    // A substitution's separators belong to its own command line.
+    if (token.endsWith("(")) {
+      const end = matchingParenthesis(command, index + token.length);
+      if (end !== null) tokens.lastIndex = end + 1;
+      continue;
+    }
     if (!/^[;&|\n]$/.test(token)) continue;
     result.push(command.slice(start, index));
     start = (token === "\n" ? Math.max(index, hereDocEnd) : index) + 1;
@@ -78,7 +85,7 @@ function words(segment: string): string[] {
   ).filter(Boolean);
 }
 
-const PREFIXES = new Set(["env", "sudo", "command", "exec"]);
+const PREFIXES = new Set(["env", "sudo", "command", "exec", "nohup", "time"]);
 const GIT_OPTIONS_WITH_VALUE = new Set([
   "-C",
   "-c",
@@ -126,7 +133,9 @@ function prefixCommandEnd(values: string[], prefix: number): number {
         ? SUDO_OPTIONS_WITH_VALUE
         : name === "exec"
           ? EXEC_OPTIONS_WITH_VALUE
-          : EMPTY_OPTIONS;
+          : name === "time"
+            ? TIME_OPTIONS_WITH_VALUE
+            : EMPTY_OPTIONS;
   return prefixOptionsEnd(values, prefix + 1, options, name === "env");
 }
 
@@ -156,6 +165,7 @@ const SUDO_OPTIONS_WITH_VALUE = new Set([
   "--close-from",
 ]);
 const EXEC_OPTIONS_WITH_VALUE = new Set(["-a"]);
+const TIME_OPTIONS_WITH_VALUE = new Set(["-f", "--format", "-o", "--output"]);
 
 function prefixOptionsEnd(
   values: string[],
@@ -270,77 +280,38 @@ const COMPOUND_COMMAND_PREFIXES = new Set([
   "do",
 ]);
 
-function nestedCommandWords(
-  values: string[],
-  segment: string,
-  allowQuotedExpansions = false,
-): string[][] {
-  const substitutions = [
-    ...dollarSubstitutionWords(segment, allowQuotedExpansions),
-    ...processSubstitutionWords(segment),
-  ];
+function commandCandidates(values: string[]): string[][] {
   return [
     values,
     ...compoundCommandWords(values),
     ...envSplitStringWords(values),
-    ...substitutions.flatMap((substitution) => [
-      substitution,
-      ...compoundCommandWords(substitution),
-      ...envSplitStringWords(substitution),
-    ]),
   ];
 }
 
+/**
+ * Every place inside one command line where another command can start: after
+ * a reserved word or a case pattern, or inside a grouping parenthesis. A
+ * candidate that opens with a parenthesis is searched again, so
+ * `(if git push; then :; fi)` reaches the push.
+ */
 function compoundCommandWords(values: string[]): string[][] {
   const candidates: string[][] = [];
   for (let index = 0; index < values.length; index++) {
     const previous = values[index - 1] ?? "";
     const current = values[index] ?? "";
-    if (COMPOUND_COMMAND_PREFIXES.has(previous) || /^\$?\(+/.test(current))
-      candidates.push(
-        /^\$?\(+/.test(current)
-          ? [
-              ...words(current.replace(/^\$?\(+/, "").replace(/\)+$/, "")),
-              ...values.slice(index + 1),
-            ]
-          : values.slice(index),
-      );
+    if (/^[$<>]?\(+/.test(current)) {
+      const inner = [
+        ...words(current.replace(/^[$<>]?\(+/, "").replace(/\)+$/, "")),
+        ...values.slice(index + 1),
+      ];
+      candidates.push(inner, ...compoundCommandWords(inner));
+    } else if (
+      COMPOUND_COMMAND_PREFIXES.has(previous) ||
+      (index > 0 && previous.endsWith(")"))
+    )
+      candidates.push(values.slice(index));
   }
   return candidates;
-}
-
-function dollarSubstitutionWords(
-  segment: string,
-  allowQuotedOpeners = false,
-): string[][] {
-  return substitutionWords(segment, ["$("], allowQuotedOpeners);
-}
-
-/** Return every executable substitution, including nested substitutions. */
-function substitutionWords(
-  text: string,
-  openers: string[],
-  allowQuotedOpeners = false,
-): string[][] {
-  const commands: string[][] = [];
-  let quote: "'" | '"' | null = null;
-  for (let index = 0; index < text.length; index++) {
-    const quoted = quotedTextEnd(text, index, quote);
-    if (quoted !== null) {
-      ({ index, quote } = quoted);
-      if (!allowQuotedOpeners) continue;
-    }
-    const opener = openers.find((candidate) =>
-      text.startsWith(candidate, index),
-    );
-    if (opener === undefined) continue;
-    const end = matchingParenthesis(text, index + opener.length);
-    if (end === null) continue;
-    commands.push(
-      ...segments(text.slice(index + opener.length, end)).map(words),
-    );
-  }
-  return commands;
 }
 
 function matchingParenthesis(text: string, start: number): number | null {
@@ -357,10 +328,6 @@ function matchingParenthesis(text: string, start: number): number | null {
     if (current === ")" && --depth === 0) return index;
   }
   return null;
-}
-
-function processSubstitutionWords(segment: string): string[][] {
-  return substitutionWords(segment, ["<(", ">("]);
 }
 
 function envSplitStringWords(values: string[]): string[][] {
@@ -419,24 +386,27 @@ function refusalInText(
   allowQuotedExpansions = false,
 ): string | null {
   for (const segment of segments(command)) {
-    const values = words(segment);
-    for (const argv of [
-      ...nestedCommandWords(values, segment, allowQuotedExpansions),
-      ...backtickCommands(segment, allowQuotedExpansions),
-    ]) {
+    for (const argv of commandCandidates(words(segment))) {
       const refusal = refusalForArgv(commandWordsFromValues(argv));
+      if (refusal !== null) return refusal;
+    }
+    // A substitution's body is a full command line: check it through the
+    // same compound, wrapper and substitution paths as the outer command.
+    for (const body of expansionBodies(segment, allowQuotedExpansions)) {
+      const refusal = refusalInText(body, allowQuotedExpansions);
       if (refusal !== null) return refusal;
     }
   }
   return null;
 }
 
-/** Extract command substitutions that remain active outside single quotes. */
-function backtickCommands(
-  text: string,
-  allowQuotedBackticks = false,
-): string[][] {
-  const commands: string[][] = [];
+/**
+ * The bodies of the command and process substitutions in one command line.
+ * A `$(` counts wherever it appears; a backtick counts outside single quotes,
+ * or anywhere when `allowQuotedBackticks` is set (an unquoted heredoc body).
+ */
+function expansionBodies(text: string, allowQuotedBackticks = false): string[] {
+  const bodies: string[] = [];
   let quote: "'" | '"' | null = null;
   for (let index = 0; index < text.length; index++) {
     const quoted = quotedTextEnd(text, index, quote);
@@ -444,12 +414,25 @@ function backtickCommands(
       ({ index, quote } = quoted);
       if (!allowQuotedBackticks) continue;
     }
-    const end = backtickEnd(text, index, allowQuotedBackticks ? null : quote);
-    if (end === null) continue;
-    commands.push(...segments(text.slice(index + 1, end)).map(words));
-    index = end;
+    const body = expansionAt(text, index, allowQuotedBackticks ? null : quote);
+    if (body === null) continue;
+    bodies.push(text.slice(body.start, body.end));
+    index = body.end;
   }
-  return commands;
+  return bodies;
+}
+
+function expansionAt(
+  text: string,
+  index: number,
+  quote: "'" | '"' | null,
+): { start: number; end: number } | null {
+  if (["$(", "<(", ">("].some((opener) => text.startsWith(opener, index))) {
+    const end = matchingParenthesis(text, index + 2);
+    return end === null ? null : { start: index + 2, end };
+  }
+  const end = backtickEnd(text, index, quote);
+  return end === null ? null : { start: index + 1, end };
 }
 
 function quotedTextEnd(

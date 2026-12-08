@@ -162,6 +162,17 @@ test.each([
   'echo "$(true; git push origin HEAD)"',
   "cat <(git push origin HEAD)",
   "cat >(git push origin HEAD)",
+  "echo `if git push origin HEAD; then :; fi`",
+  'echo "`while git push origin HEAD; do :; done`"',
+  "echo `env -S 'git push origin HEAD'`",
+  "echo `(git push origin HEAD)`",
+  "echo $(if git push origin HEAD; then :; fi)",
+  "echo $(while git push origin HEAD; do :; done)",
+  "(if git push origin HEAD; then :; fi)",
+  "cat <(if git push origin HEAD; then :; fi)",
+  "case x in x) git push origin HEAD;; esac",
+  "time git push origin HEAD",
+  "nohup git push origin HEAD",
 ])(
   "a drive pass refuses a push hidden behind syntax or a wrapper (%s)",
   (command) =>
