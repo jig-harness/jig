@@ -815,7 +815,7 @@ fields:
     default: merge
     repository_only: true
     read_by: [dispatch]
-    since: next
+    since: 0.382.0
   pull_requests.merge.identity.app_id:
     type: integer
     min: 1
