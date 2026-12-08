@@ -103,6 +103,44 @@ issue_tracker:
     type: { store: native }
     priority: { store: native }
     size: { store: field, field: Effort }
+
+routing:
+  # Model and effort routing for Jig dispatch and /jig:do-item
+  # (design/agent-routing.md). Declaring this section enables tier-based
+  # routing so routine work runs on Execution-tier models (sonnet / terra)
+  # while complex and security-flagged work keeps Strategic-tier models
+  # (opus / sol).
+  complex_flags: [security]
+  raise:
+    flags: catalog
+    reviews: true
+  models:
+    claude-code:
+      simple: sonnet
+      standard: sonnet
+      complex: opus
+    codex:
+      simple: terra
+      standard: terra
+      complex: sol
+  stages:
+    pickup:
+      models:
+        claude-code: { simple: sonnet, standard: sonnet, complex: opus }
+        codex: { simple: terra, standard: terra, complex: sol }
+    rearm:
+      models:
+        claude-code: { standard: sonnet }
+        codex: { standard: terra }
+    followup:
+      models:
+        claude-code: { standard: sonnet }
+        codex: { standard: terra }
+    steward:
+      models:
+        claude-code: { standard: sonnet }
+        codex: { standard: terra }
+
 do_item:
   agents:
     # The tracker's `area:` labels that name one catalog area, so
