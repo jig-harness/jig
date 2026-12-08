@@ -235,11 +235,14 @@ export function convergedClass(ledger: Ledger, forge: PrFacts): Classified {
   });
   const facts = readFacts(forge);
   if ("unread" in facts)
-    return verified === ""
-      ? unplaced(
-          `${facts.unread}, and its ledger names no head the drive verified`,
-        )
-      : { ...unplaced(facts.unread), forgeUndecided: true };
+    return {
+      ...unplaced(
+        verified === ""
+          ? `${facts.unread}, and its ledger names no head the drive verified`
+          : facts.unread,
+      ),
+      forgeUndecided: true,
+    };
   const { head, conflicting } = facts;
   if (conflicting) {
     const pair = conflictPair(forge);

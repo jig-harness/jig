@@ -107,5 +107,6 @@ it("delivers an explicit rearm for a stale converged drive in its original tree"
   const record = await launched(w);
   expect(record?.rearmLabel).toBe("jig:rearm");
   expect(record?.redrive?.change).toBe(`head ${HEAD_SHA}, mergeable`);
+  expect(record?.workspace?.path).toBe(join(w.root, "original-tree"));
   expect(driveRuns(w)).toHaveLength(1);
 });
