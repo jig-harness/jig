@@ -2,16 +2,17 @@
 import { ok } from "../../shared/outcome.ts";
 import { outboundFailure } from "../../shared/outbound/failure.ts";
 import {
-  isBotAuthor,
-  TRUSTED_ASSOCIATIONS,
-} from "../../shared/trusted-authors.ts";
-import { ledgerBodyMayBeActive } from "../../skills/drive-pr/scripts/lib/state/ledger-activity.ts";
+  LEDGER_MARKER,
+  opensWith,
+} from "../../skills/drive-pr/scripts/lib/state/ledger-activity.ts";
 import type { OutboundAnswer, OutboundOutcome } from "./outbound.ts";
 import { parsePartition } from "./partitions.ts";
 import type { HubPorts } from "./ports.ts";
 import type { UnitContext } from "./unit.ts";
 import {
   DRIVE_ACTIVITY,
+  DRIVE_ACTIVITY_ALL_AUTHORS,
+  DRIVE_ACTIVITY_OBSERVED,
   issueTarget,
   PULL_READ_INCOMPLETE,
   type FactWrite,
@@ -19,6 +20,7 @@ import {
   type TargetKind,
   type TargetWrite,
 } from "./world-operations.ts";
+import { filesFact, sameComparison } from "./world-files.ts";
 import { readGitHubIssue, repositoryExtras } from "./world-repository.ts";
 import {
   checkFact,
@@ -95,22 +97,6 @@ const THREADS = `query HubWorldThreads($owner: String!, $repo: String!, $number:
 export function pullReadHold(held: HeldTarget | undefined): string | null {
   const reason = held?.facts[PULL_READ_INCOMPLETE]?.value;
   return typeof reason === "string" ? reason : null;
-}
-
-/**
- * Whether a REST comment's author may carry drive-activity evidence: one whose
- * association the forge vouches for, or a bot account. A bot's
- * `author_association` is `NONE` for every reader, and the login a host drives
- * under is commonly a bot, so judging by association alone would read that
- * host's running ledger as idle. The host still identifies its canonical
- * ledger with its own login, which the hub cannot see.
- */
-function activityAuthor(comment: Record<string, unknown>): boolean {
-  const author = record(comment.user)?.login;
-  return (
-    TRUSTED_ASSOCIATIONS.has(String(comment.author_association)) ||
-    (typeof author === "string" && isBotAuthor(author))
-  );
 }
 
 const invalid = (reason: string) => ({
@@ -211,6 +197,19 @@ function threadPage(
   return ok({ facts, next: result.value.next });
 }
 
+/**
+ * The REST observations a thread inventory rests on: every resource read but
+ * the changed files, which no thread reads and whose patches would only
+ * lengthen the fingerprint's input.
+ */
+function threadObservations(
+  items: Record<PullResource, unknown[]>,
+): Record<string, unknown[]> {
+  return Object.fromEntries(
+    Object.entries(items).filter(([key]) => key !== "files"),
+  );
+}
+
 /** Fingerprint the REST observations on which the last thread inventory was based. */
 function restFingerprint(resources: readonly unknown[]): string {
   const serialized = JSON.stringify(resources);
@@ -226,7 +225,8 @@ type PullResource =
   | "statuses"
   | "reviews"
   | "comments"
-  | "issueComments";
+  | "issueComments"
+  | "files";
 
 interface PullReading {
   readonly answer: OutboundAnswer;
@@ -236,7 +236,18 @@ interface PullReading {
   readonly family: {
     readonly items: Record<PullResource, unknown[]>;
     readonly notModified: boolean;
+    /** Why the changed files were not read, which fails no other fact. */
+    readonly filesUnread?: string | undefined;
   };
+}
+
+/**
+ * Whether a failed files listing leaves the rest of its pull request's read
+ * standing: a spent quota or budget would stop the later calls too, so that
+ * one fails the read, which is then tried again whole.
+ */
+function filesAlone(code: string): boolean {
+  return code !== "rate-limited" && code !== "local-contention";
 }
 
 function keepNewest(facts: Map<string, FactWrite>, fact: FactWrite): void {
@@ -301,6 +312,25 @@ function withComments(
   return ok(undefined);
 }
 
+/** Adds an open pull request's changed files, listed at its head and base. */
+function addFilesFact(
+  facts: Map<string, FactWrite>,
+  { header, family, head, startedAt }: PullReading,
+): void {
+  if (header.open?.value !== true) return;
+  const unread = family.filesUnread;
+  const files = filesFact(
+    unread === undefined ? family.items.files : { unread },
+    {
+      head,
+      baseRef: facts.get("baseRef")?.value ?? null,
+      baseHead: facts.get("baseHead")?.value ?? null,
+    },
+    startedAt,
+  );
+  facts.set(files.fact, files);
+}
+
 function pullResourceFacts(
   reading: PullReading,
 ): OutboundOutcome<Map<string, FactWrite>> {
@@ -328,6 +358,7 @@ function pullResourceFacts(
       if (fact !== "pending") keepNewest(facts, fact);
     }
   }
+  addFilesFact(facts, reading);
   return ok(facts);
 }
 
@@ -373,7 +404,7 @@ function inventoryFacts(
       : []),
     {
       fact: "threadInventory",
-      value: restFingerprint([answer.body, family.items]),
+      value: restFingerprint([answer.body, threadObservations(family.items)]),
       version,
     },
   ];
@@ -383,6 +414,7 @@ function inventoryFacts(
 export function worldReader(
   ports: Pick<HubPorts, "outbound" | "clock">,
   queues: readonly string[],
+  ledgerMayBeActive = (body: string) => opensWith(body, LEDGER_MARKER),
 ): WorldReader {
   const graphql = (
     context: UnitContext,
@@ -496,6 +528,29 @@ export function worldReader(
     return tooMany("the hub's thread read exceeded its page cap");
   }
 
+  /**
+   * Why the files just listed are not kept: the pull request, read again
+   * after the last page, no longer names the comparison `document` did, or
+   * that read could not say. Nothing when they are.
+   */
+  async function movedWhileListed(
+    context: UnitContext,
+    repository: string,
+    route: string,
+    document: unknown,
+  ): Promise<OutboundOutcome<string | undefined>> {
+    const again = await rest(context, repository, route);
+    if (!again.ok)
+      return filesAlone(again.failure.code)
+        ? ok(`${again.failure.code}: ${again.failure.reason}`)
+        : again;
+    return ok(
+      sameComparison(document, again.value.body)
+        ? undefined
+        : "the pull request moved while its files were listed",
+    );
+  }
+
   async function pull(
     context: UnitContext,
     repository: string,
@@ -518,7 +573,14 @@ export function worldReader(
     )
       return invalid("the hub's pull request answer lacks its head or version");
 
-    const resources = await pullResources(context, repository, number, head);
+    const resources = await pullResources(
+      context,
+      repository,
+      number,
+      head,
+      header,
+      answer.value.body,
+    );
     const read = resources.ok
       ? await completePull(context, repository, number, input, {
           answer: answer.value,
@@ -555,16 +617,11 @@ export function worldReader(
     reading: PullReading,
   ): Promise<OutboundOutcome<WorldReadAnswer>> {
     const { items } = reading.family;
-    // A ledger from an author the forge vouches for, or a bot, can tighten
-    // refreshes: a bot's association reads as `NONE`, and a host driving under
-    // a bot login is the ordinary case.
+    // A host may trust a ledger from a private member whose association
+    // the App sees as CONTRIBUTOR. Any ledger can tighten refreshes.
     const ledgerActive = items.issueComments.some((row) => {
-      const comment = record(row);
-      return (
-        typeof comment?.body === "string" &&
-        activityAuthor(comment) &&
-        ledgerBodyMayBeActive(comment.body)
-      );
+      const body = record(row)?.body;
+      return typeof body === "string" && ledgerMayBeActive(body);
     });
     const active =
       input.active ||
@@ -581,7 +638,7 @@ export function worldReader(
       reading = {
         ...reading,
         family: {
-          items,
+          ...reading.family,
           notModified: reading.family.notModified && comments.value.notModified,
         },
       };
@@ -601,6 +658,8 @@ export function worldReader(
     repository: string,
     number: number,
     head: string,
+    header: TargetWrite,
+    document: unknown,
   ) {
     const api = `/repos/${repository}`;
     const route = `${api}/pulls/${number}`;
@@ -611,6 +670,7 @@ export function worldReader(
       reviews: [],
       comments: [],
       issueComments: [],
+      files: [],
     } as Record<PullResource, unknown[]>;
     const requests: Array<{
       key: PullResource;
@@ -631,8 +691,13 @@ export function worldReader(
         key: "issueComments",
         path: `${api}/issues/${number}/comments?per_page=100`,
       },
+      // An open one's changed files, which a dispatcher's serialization reads.
+      ...(header.open?.value === true
+        ? [{ key: "files" as const, path: `${route}/files?per_page=100` }]
+        : []),
     ];
     let notModified = true;
+    let filesUnread: string | undefined;
     for (const request of requests) {
       const result = await pages(
         context,
@@ -640,11 +705,26 @@ export function worldReader(
         request.path,
         request.wrapper,
       );
-      if (!result.ok) return result;
-      items[request.key] = result.value.items;
-      notModified &&= result.value.notModified;
+      if (result.ok) {
+        items[request.key] = result.value.items;
+        notModified &&= result.value.notModified;
+      } else if (request.key === "files" && filesAlone(result.failure.code)) {
+        filesUnread = `${result.failure.code}: ${result.failure.reason}`;
+        notModified = false;
+      } else return result;
     }
-    return ok({ items, notModified });
+    if (header.open?.value === true && filesUnread === undefined) {
+      const moved = await movedWhileListed(
+        context,
+        repository,
+        route,
+        document,
+      );
+      if (!moved.ok) return moved;
+      filesUnread = moved.value;
+      notModified &&= filesUnread === undefined;
+    }
+    return ok({ items, notModified, filesUnread });
   }
 
   async function pullFacts(
@@ -676,6 +756,16 @@ export function worldReader(
     facts.set(DRIVE_ACTIVITY, {
       fact: DRIVE_ACTIVITY,
       value: ledgerActive,
+      version: reading.startedAt,
+    });
+    facts.set(DRIVE_ACTIVITY_ALL_AUTHORS, {
+      fact: DRIVE_ACTIVITY_ALL_AUTHORS,
+      value: true,
+      version: reading.startedAt,
+    });
+    facts.set(DRIVE_ACTIVITY_OBSERVED, {
+      fact: DRIVE_ACTIVITY_OBSERVED,
+      value: true,
       version: reading.startedAt,
     });
     facts.set(PULL_READ_INCOMPLETE, {

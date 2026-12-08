@@ -45,7 +45,7 @@ test("an entry for a test that is gone, renamed or in a missing file fails the c
   const passing = run(
     repo(
       group(
-        '      lib/a.test.ts: ["outer > spells the path", "outer > (unnamed)"]\n',
+        '      lib/a.test.ts:\n        - "outer > spells the path"\n        - { name: "outer > (unnamed)", failure: "EBUSY: resource busy" }\n',
       ),
     ),
   );
@@ -89,4 +89,33 @@ test("a malformed or duplicated entry fails the check, and a missing baseline ca
     "is recorded twice for windows",
   );
   expectSpawnExit(run(repo(undefined)), 2);
+});
+
+test("a definite finding fails the check beside a file that does not parse", () => {
+  const root = repo(
+    group(
+      '      lib/broken.test.ts: ["a test of note"]\n      lib/gone.test.ts: ["a test of note"]\n',
+    ),
+  );
+  writeFileSync(
+    join(root, "lib/broken.test.ts"),
+    'describe("outer", () => {\n',
+  );
+  const result = run(root);
+  expectSpawnExit(result, 1);
+  const stderr = result.stderr.toString();
+  expect(stderr).toContain("lib/gone.test.ts does not exist");
+  expect(stderr).toContain("does not parse");
+});
+
+test("a recorded test file that does not parse cannot be checked", () => {
+  const root = repo(
+    group('      lib/a.test.ts: ["outer > spells the path"]\n'),
+  );
+  writeFileSync(join(root, "lib/a.test.ts"), 'describe("outer", () => {\n');
+  const result = run(root);
+  expectSpawnExit(result, 2);
+  expect(result.stderr.toString() + result.stdout.toString()).toContain(
+    "does not parse",
+  );
 });

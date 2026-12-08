@@ -21,6 +21,7 @@ import {
 import { ghJson } from "./forge.ts";
 import {
   type AppDependencies,
+  type AppInstallation,
   mergeApp,
   productionAppDependencies,
   refused,
@@ -35,7 +36,8 @@ import type { RepoTarget } from "./types.ts";
 
 const TIMEOUT_MS = 30_000;
 const CHECK_PAGE_SIZE = 100;
-const MERGE_EVIDENCE_MAX_AGE_MS = 60_000;
+/** How old the earliest admission read may be when the merge is sent. */
+export const MERGE_EVIDENCE_MAX_AGE_MS = 60_000;
 
 const CURRENT_PULL = `query JigMergeTarget($owner: String!, $repo: String!, $pr: Int!) {
   rateLimit { cost limit remaining resetAt }
@@ -320,18 +322,33 @@ interface MergeHooks {
   recordIntent: (appLogin: string) => boolean;
 }
 
+const positiveId = (value: number): boolean =>
+  Number.isSafeInteger(value) && value > 0;
+
+const UNREAD_REQUEST =
+  "the certified merge target or App identity does not read";
+
+/** The forge, repository and App a merge may reach the App for: checked before any App access. */
+function validAuthorityTarget(
+  repo: RepoTarget,
+  identity: MergeIdentity,
+): boolean {
+  return (
+    githubHost() === "github.com" &&
+    /^[a-z0-9][a-z0-9-]*\/[a-z0-9._-]+$/i.test(repo.slug) &&
+    ![".", ".."].includes(repo.slug.split("/")[1] ?? "") &&
+    [identity.appId, identity.installationId].every(positiveId)
+  );
+}
+
 function validRequest(
   repo: RepoTarget,
   identity: MergeIdentity,
   target: CertifiedMergeRequest,
 ): boolean {
   return (
-    githubHost() === "github.com" &&
-    /^[a-z0-9][a-z0-9-]*\/[a-z0-9._-]+$/i.test(repo.slug) &&
-    ![".", ".."].includes(repo.slug.split("/")[1] ?? "") &&
-    [identity.appId, identity.installationId, target.pr].every(
-      (number) => Number.isSafeInteger(number) && number > 0,
-    ) &&
+    validAuthorityTarget(repo, identity) &&
+    positiveId(target.pr) &&
     [target.head, target.base.head].every((head) =>
       /^[0-9a-f]{40}$/i.test(head),
     ) &&
@@ -376,12 +393,7 @@ export async function mergeAtCertifiedHead(
   dependencies?: MergeTransportDependencies,
 ): Promise<CertifiedMergeOutcome> {
   if (!validRequest(repo, identity, target))
-    return preflight(
-      refused(
-        "invalid",
-        "the certified merge target or App identity does not read",
-      ).failure,
-    );
+    return preflight(refused("invalid", UNREAD_REQUEST).failure);
 
   // The final comparison reads one page. Refuse a larger admitted rollup before minting App credentials.
   if (target.checks.length > CHECK_PAGE_SIZE)
@@ -410,21 +422,15 @@ export async function mergeAtCertifiedHead(
   if (expired()) return { ...stale, stage: "stale" };
   const call = mergeCall(repo.slug, deps.now, bound);
   const finalBound = { deadline: call.deadlineAt, signal: call.signal };
-  const app = await mergeApp(
-    repo.slug,
+  const app = await authorizedApp(
+    repo,
     identity,
     call,
     deps,
     target.workflowChanges ?? false,
+    dependencies?.readProtection,
   );
   if (!app.ok) return preflight(app.failure);
-  const protections = await verifyProtection(
-    repo,
-    identity.appId,
-    app.value.login,
-    dependencies?.readProtection ?? protectionReader(repo, finalBound),
-  );
-  if (!protections.ok) return preflight(protections.failure);
 
   const current = await verifyCurrent(
     repo,
@@ -444,6 +450,57 @@ export async function mergeAtCertifiedHead(
     expired,
     stale.failure,
   );
+}
+
+/** The App's eligibility, then the default branch's protection against it: what a merge reads before its write. */
+async function authorizedApp(
+  repo: RepoTarget,
+  identity: MergeIdentity,
+  call: GitHubCall & { repository: string },
+  deps: AppDependencies,
+  workflowChanges: boolean,
+  readProtection: MergeTransportDependencies["readProtection"] | undefined,
+): Promise<Called<AppInstallation>> {
+  const app = await mergeApp(repo.slug, identity, call, deps, workflowChanges);
+  if (!app.ok) return app;
+  const protections = await verifyProtection(
+    repo,
+    identity.appId,
+    app.value.login,
+    readProtection ??
+      protectionReader(repo, {
+        deadline: call.deadlineAt,
+        signal: call.signal,
+      }),
+  );
+  return protections.ok ? app : protections;
+}
+
+/**
+ * Whether the configured App and the default branch's protection would let
+ * the App merge: the reads a merge makes before its write, and no write.
+ */
+export async function checkMergeAuthority(
+  repo: RepoTarget,
+  identity: MergeIdentity,
+  workflowChanges: boolean,
+  bound: TickBound | undefined,
+  dependencies?: AppDependencies &
+    Partial<Pick<MergeTransportDependencies, "readProtection">>,
+): Promise<Called<void>> {
+  if (!validAuthorityTarget(repo, identity))
+    return refused("invalid", UNREAD_REQUEST);
+  const deps = dependencies ?? productionAppDependencies();
+  const call = mergeCall(repo.slug, deps.now, bound);
+  const app = await authorizedApp(
+    repo,
+    identity,
+    call,
+    deps,
+    workflowChanges,
+    dependencies?.readProtection,
+  );
+  return app.ok ? ok(undefined) : app;
 }
 
 function mergeCall(

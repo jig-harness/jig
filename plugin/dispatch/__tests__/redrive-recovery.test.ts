@@ -231,6 +231,35 @@ function claim(id: number, facts: string): SharedClaim {
   };
 }
 
+it("holds a converged drive on a foreign refusal for the same change", () => {
+  const change = `head ${HEAD}, mergeable`;
+  const pr: DrivenPr = {
+    ...drive(7, { head: HEAD, mergeable: "MERGEABLE" }),
+    class: "stale",
+    stale: { change, cause: "head moved" },
+    evidence: { generation: 3, exit: 0, heartbeat: "stop" },
+  };
+  const shared = claim(5, factsOf(pr));
+  if (!shared.says.ok) throw new Error("fixture");
+  shared.says.value.change = change;
+  shared.says.value.end = {
+    state: "ended",
+    at: shared.says.value.at,
+    exit: 11,
+    outcome: null,
+  };
+  const claims = { ok: true as const, value: [shared] };
+  expect(foreignHold(pr, claims, "this-host").kind).toBe("refused");
+  const moved = {
+    ...pr,
+    stale: {
+      cause: "head moved again",
+      change: `head ${"e".repeat(40)}, mergeable`,
+    },
+  };
+  expect(foreignHold(moved, claims, "this-host").kind).toBe("none");
+});
+
 describe("the recovery budget", () => {
   it("is one per pull request, shared by no-cause re-arms and every recovery re-drive", () => {
     const accidental: DrivenPr = {

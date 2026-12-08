@@ -42,7 +42,15 @@ the 402, 429 and 401 policies are built (`plugin/dispatch/lib/provider-spend.ts`
 `provider-pass-end.ts`, `provider-park.ts`, `plugin/shared/outbound/provider-*.ts`),
 and so is the read of an OpenCode Go account's [usage windows](#usage-windows)
 before each launch (`plugin/dispatch/lib/usage-windows.ts`,
-`plugin/shared/outbound/opencode-go-usage.ts`).
+`plugin/shared/outbound/opencode-go-usage.ts`). Every dispatched pass, on a
+subscription account and a provider account alike, also gets one
+pass-usage row at its end (`plugin/dispatch/lib/pass-usage.ts`): its
+uncached, cache-written and cache-read input and its output, the share of
+them its subagents used, by role, where the harness files their
+transcripts apart, its stage, account, harness, model, duration and how it
+ended. A subscription pass's row carries no cost and takes no reservation,
+so a report can price its tokens from a rate card; usage that could not be
+read is kept as unavailable or partial, never as zero.
 The rest is not built yet: the allow list's reach over the measurement's replays,
 redirect refusal (see [the routing environment](#the-routing-environment)) and a
 minimum length beyond 8 characters are not enforced; the
@@ -59,7 +67,10 @@ and estimates unpriced usage when configured model rates cover it. When
 usage may be incomplete or some usage cannot be priced, the ledger marks
 the total unknown and retains any known amount. The budget keeps the
 reservation alongside that amount. A drive's OpenCode passes do not apply
-the `routing.models` row.
+the `routing.models` row. A Claude Code or Codex pass that more than one
+model ran is priced model by model from the configured rates, and its cost is
+unknown when one of them has none. Each of a launch's cost writes is keyed by
+the launch, so a failed one is tried again without counting the pass twice.
 
 ## How it works
 

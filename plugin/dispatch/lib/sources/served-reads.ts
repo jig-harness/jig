@@ -63,7 +63,7 @@ const REREAD_MS = 15 * 60_000;
 /** How far before a full read the next probe looks, for the clocks of the host and the tracker. */
 const SKEW_MS = 60_000;
 
-const OPEN = ["triage", "backlog", "todo"] as const;
+export const SERVED_OPEN_STATES = ["triage", "backlog", "todo"] as const;
 
 /** An assigned issue as the queue read holds it; `parent` is `undefined` when the read did not carry it. */
 export interface HeldIssue {
@@ -194,7 +194,7 @@ async function readQueue(
     const open = await bounded(
       tracker.assignedIssues(
         identity,
-        [...OPEN, ...blockedStates(tracker)],
+        [...SERVED_OPEN_STATES, ...blockedStates(tracker)],
         options,
       ),
     );
@@ -221,7 +221,7 @@ async function readQueue(
   const read = await bounded(
     tracker.queueIssues(
       identity,
-      [...OPEN, ...blockedStates(tracker), ...working],
+      [...SERVED_OPEN_STATES, ...blockedStates(tracker), ...working],
       options,
     ),
   );

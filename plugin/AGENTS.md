@@ -65,7 +65,9 @@ here reaches every repository at once.
   verbs (`runtime/verbs.ts`) reach them only through that interface, and
   the scheduler and launcher code the components share lives in
   `runtime/`. Installed jobs and the `jig` command run copies of
-  `runtime/launcher.ts` that earlier releases wrote, so `jig.ts`,
+  `runtime/launcher.ts` that earlier releases wrote (and of `released-copy.ts`
+  beside it, which imports only `node:` modules, listed with the launcher in
+  `LAUNCHER_FILES`), so `jig.ts`,
   `gc/bunfig.toml` and the jobs' command lines (`gc --scheduled`,
   `dispatch --apply`) keep their place and meaning. `jig upgrade` of one
   release runs the next release's `jig upgrade --jobs-only --json` and
@@ -78,7 +80,9 @@ here reaches every repository at once.
   and passes the last line it prints, one JSON object with `outcome`,
   `detail` and `at` (`runtime/upgrade-record.ts`) of at most 8 KiB, to the
   job in `JIG_SCHEDULED_UPGRADE`, replacing a longer or malformed one with a
-  short `failed` line; it skips the upgrade when `JIG_LAUNCHER_ROLE` is
+  short `failed` line (a failed upgrade never stops the job by itself, but a
+  copy that is not a released one does: the launcher checks it before the
+  upgrade and again before the job); it skips the upgrade when `JIG_LAUNCHER_ROLE` is
   set, which the `jig` command's script and a woken tick set, and
   `jig upgrade --jobs-only` reads `JIG_UPGRADE_SCHEDULED=1` as a timer's
   refresh. A `dispatch` job is told what started it in `JIG_STARTED_BY`

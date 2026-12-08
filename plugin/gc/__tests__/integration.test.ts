@@ -669,6 +669,7 @@ if (${JSON.stringify(name)} === "crontab") {
     // The job waits for the lock, and bounds its run, as configured at install.
     expect(content).toMatch(/LOCK_TIMEOUT(<\/key><string>|=)60\b/);
     expect(existsSync(join(launcher, "launcher.ts"))).toBe(true);
+    expect(existsSync(join(launcher, "released-copy.ts"))).toBe(true);
     expect(existsSync(join(launcher, "bunfig.toml"))).toBe(true);
     if (variant !== "cron") expect(existsSync(loaded)).toBe(true);
     const removed = run(
@@ -828,6 +829,7 @@ test.skipIf(
   const launcher = join(f.user, ".local/state/jig/gc/launcher");
   mkdirSync(launcher, { recursive: true });
   previous[join(launcher, "launcher.ts")] = "previous launcher\n";
+  previous[join(launcher, "released-copy.ts")] = "previous check\n";
   previous[join(launcher, "bunfig.toml")] = "previous bunfig\n";
   for (const [path, text] of Object.entries(previous))
     writeFileSync(path, text);

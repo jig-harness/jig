@@ -11,8 +11,8 @@ The design is
 This page is for the person who runs a hub on their own machine, with the
 process adapter: `jig hub serve` on Bun, its database a SQLite file. It
 covers setting it up, enrolling hosts, receiving webhooks from GitHub and
-Linear, upgrading it, backing it up, rotating its secrets and recovering it
-after a compromise.
+Linear, observing it, upgrading it, backing it up, rotating its secrets and
+recovering it after a compromise.
 
 ## What runs
 
@@ -91,7 +91,7 @@ answer of `304 Not Modified` costs no request of the primary rate limit):
 | Target | Facts | Requests | GraphQL points |
 | --- | --- | --- | --- |
 | Repository | `slug` and `defaultBranch`; `openPulls`; `openIssues`, its open GitHub issues, pull requests left out (null when its open issues and open pull requests together pass 300, since GitHub's issue listing counts both); `recentMerges`, every one merged in the closed-work retention (7 days), from the closed pull requests updated last, with `mergesSince`, the earliest merge time the listing covers (the retention's start), `recentMergeTimes`, each listed merge's time, and `mergesCapped` (all null with it); past 1,000 closed pull requests updated within the retention the listing keeps the first 1,000, `mergesCapped` is true and `mergesSince` is just after the last one's update time, since every pull request merged later was updated later too; either listing is null when its listing fails for a reason other than a rate limit or a refused credential, and the rest of the read stands | 1 for the repository, 1 per 100 open pull requests, 1 per 100 open issues and pull requests together (at most 3), 1 per 100 closed pull requests updated within the retention (at most 10) | 0 |
-| Pull request | Its header (title, state, head, draft, mergeability, null while GitHub computes it, with the head it was computed for, merge and its time, creation and update time, link, author, body, base branch and head, head branch and repository), `labels`, each check run (with its link and suite), status (with its link) and review, each conversation comment (`comment:<id>`: author, the author's association, body, times, link), which carry the drive ledgers and follow-up markers, and its details: each review thread with whether it is resolved, its thread inventory, and the issues it closes (`closing`); `commentsHeld` is false for one with more comments than its 500 facts hold, and then none are kept, not even from a comment's webhook | 1 for the header, 1 per 100 of each of check runs, labels, statuses, reviews and conversation comments; for an active one also 1 per 100 review comments | 1 per 50 review threads for its details, read on every read of an active one, and of another one when the copy holds no thread inventory yet or a REST resource moved; 0 otherwise |
+| Pull request | Its header (title, state, head, draft, mergeability, null while GitHub computes it, with the head it was computed for, merge and its time, creation and update time, link, author, body, base branch and head, head branch and repository), `labels`, each check run (with its link and suite), status (with its link) and review, each conversation comment (`comment:<id>`: author, the author's association, body, times, link), which carry the drive ledgers and follow-up markers, and its details: each review thread with whether it is resolved, its thread inventory, and the issues it closes (`closing`); for an open one, the files it changes as the forge lists them at its head (`files`, with that head, the base branch and commit, and whether the listing is whole: the forge lists at most 3,000; a listing that could not be read, or during which the pull request's head or base moved, is kept as not whole, and the rest of the pull request's read stands); `commentsHeld` is false for one with more comments than its 500 facts hold, and then none are kept, not even from a comment's webhook | 1 for the header, 1 per 100 of each of check runs, labels, statuses, reviews and conversation comments; for an open one also 1 per 100 changed files and 1 for the header again after them; for an active one also 1 per 100 review comments | 1 per 50 review threads for its details, read on every read of an active one, and of another one when the copy holds no thread inventory yet or a REST resource moved; 0 otherwise |
 | GitHub issue | Title, state, body, creation time, `labels` and `assignees`; a transferred one is closed | 1 | 0 |
 
 A pull request that exceeds the fact cap or either page cap keeps its header
@@ -179,6 +179,15 @@ bound.
 Its configuration file it reads in its clone, after
 checking that the clone's remote is the forge's repository and that the
 repository's own `HEAD` still names the default branch, and fetching it.
+Its change-area catalog it fetches the same way, and the base branch heads
+and release tags it reads from one listing of the clone's remote a tick
+(`git ls-remote`), which answers every branch tip and tag of the
+repository; a clone that cannot be trusted to reach the forge itself sends
+them to the forge. The thread samples of its running drives it counts from
+the copy's thread inventory of each pull request the copy served, and
+serialization reads each served open pull request's changed files from the
+copy where it listed them whole at the head and base it holds and the base
+branch's live tip is still that base commit, and from the forge otherwise.
 The forge's login it reads with its own credential, and its tracker queues
 on the tracker, as without a hub: the copy does not hold what the tracker
 adapters' queue reads return (the issue fields, types and board status of
@@ -268,6 +277,21 @@ Its `report` sends the counts as
 whose `hello` answer names `report-drive-polls-v1`; a hub on an earlier
 release is never sent one.
 
+A `hello` answer that names `budget-counts-v1` carries `budgets`: for
+`forge` and `tracker`, `hosts`, the enrolled hosts that may read the
+service (for `forge`, those approved for a repository; for `tracker`, those
+approved for a repository or a queue; the asking host always counted), and
+`scopes`, one `{scope, hosts}` for each forge owner and tracker queue in
+the host's approved scope. Revoked hosts do not count; a host whose
+credential expired counts until it is revoked. The hub counts
+from the approved scopes only; the host sends nothing about its
+credentials. The host keeps the service counts beside its hub retry record
+(`hub-budgets-<fingerprint>.json` in the dispatcher's state directory), and
+while the hub does not answer, its tick and its change probes divide the
+dispatcher's share and the probe share of each GitHub, Linear or Jira
+budget by the service's count. A hub on an earlier release sends no
+`budgets`, and the host then reads with its whole share.
+
 ## Enrolling a dispatcher
 
 On the hub, run `jig hub status` as its OS user and give the joining
@@ -290,7 +314,11 @@ recorded in the audit trail. The waiting host receives its credentials,
 then saves the hub address and verified fingerprint in its machine file.
 
 `jig hub status` lists the host ID and its scope. Pass that ID to
-`jig hub revoke HOST` on the hub to end the host's access.
+`jig hub revoke HOST` on the hub to end the host's access. Revoking does
+not stop the host's dispatcher: stop it first
+(`jig uninstall dispatch --machine --yes` on that host). A revoked host is
+no longer counted among those sharing a budget, so one left running can
+make the hosts together spend more than their share.
 `jig hub leave` removes the dispatcher's local enrollment. If the hub
 serves from a custom settings file, pass the same `--settings` path to
 its administrative commands. Dispatchers keep working directly if their hub
@@ -414,7 +442,8 @@ so it must never reach the hub's settings or its database.
    running hub's webhook listener, which must acknowledge it.
    Linear's subscription is not checked, since the
    hub holds no Linear credential to read it with; the check says so as a
-   warning.
+   warning. It also reads what the running hub observed
+   ([Observing it](#observing-it)).
 
 `jig hub serve --settings <file>` runs the hub in the foreground, for a
 first try; it stops on Ctrl-C.
@@ -628,6 +657,175 @@ ingress:
 `tailscale funnel --bg --set-path /webhooks/ http://127.0.0.1:7462/webhooks/`
 (`--bg` keeps it published after the command ends and across restarts),
 and nothing at `/`.
+
+## Observing it
+
+The hub says when it is falling behind, losing deliveries or overspending,
+so the hosts that read it never read stale facts without anyone knowing.
+What a person reads needs nothing else running: `health`, the hub's logs,
+the metrics `health` serves, and `jig doctor hub`. An OpenTelemetry
+collector and an external heartbeat monitor are optional settings.
+
+### Health
+
+[`health`](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#hub-health) answers how the hub is doing, as JSON:
+
+- `class`: `green`, `degraded`, `stale` or `red`, the worst of the parts
+  below that count;
+- `jobs`: each scheduled job's class (green, degraded, red, stale or
+  running), as the [heartbeat classifier](https://github.com/jig-harness/jig/blob/main/modules/M11-process-observability/reference/heartbeat/README.md)
+  puts it, from the runs since the hub started and the cadence
+  [`telemetry/scheduled-jobs.yaml`](telemetry/scheduled-jobs.yaml)
+  declares; a job with no result inside its cadence and grace is stale,
+  never green;
+- `feeds`: each webhook source's newest delivery and each enrolled host's
+  newest report, a host older than its cadence (5 minutes, the
+  dispatcher's tick, and 5 more as grace) being stale; a host's age is
+  shown but not counted in the hub's class, since a host that sleeps says
+  nothing of the hub;
+- `thresholds`: each row below, with what it measured;
+- `sinks`: the collector's and the monitor's last attempt, success and
+  failure code;
+- `changes`: the change feed's calls held now, and its wake-ups and
+  expired cursors over the last hour.
+
+Three places serve it:
+
+- `POST /v1/health` on the host protocol, with a host's own or its watch
+  credential, as every host call is;
+- `GET /health` on the feed listener, for the dashboard and a person:
+  `curl --unix-socket ~/.jig/hub-feed/feed.sock http://hub/health`;
+- `health.json` in the database directory, written every 30 seconds and
+  after each sink's attempt, and kept when the hub stops, which
+  `jig doctor hub` reads.
+
+| Signal | Degraded when | Red when |
+| --- | --- | --- |
+| Apply lag, admission to applied, 95th percentile over 10 minutes | over 60 seconds | over 5 minutes |
+| Webhook acknowledgement, 99th percentile over 10 minutes | over 2 seconds | over 8 seconds |
+| Host-protocol latency, `changes` left out, 95th percentile over 10 minutes | over 500 milliseconds | over 2 seconds |
+| Change-feed wake latency, the hold left out, 95th percentile over 10 minutes | over 500 milliseconds | over 2 seconds |
+| Change-to-host latency, the oldest bump an answer names, replay included, 95th percentile over 1 hour | over 2 minutes | over 10 minutes |
+| Share of `read` targets answered by a read-through, over 1 hour | over 20% | over 50% |
+| Drift, the share of a sweep's targets found changed, over 1 hour | over 2% | over 10% |
+| A budget window's remaining share | under 20% | under 5% |
+| The hub's GitHub requests for a repository over the trailing day, against `observability.spend_baseline` | over 1.2 times | over 2 times |
+| The sweep (hourly) or the re-validation (every 10 minutes) | late by half its cadence | late by a whole cadence |
+
+A row with nothing in its window to judge is green, and the spend row is
+judged only for a repository the baseline names. The spend row's window
+is the cost ledger's whole hours covering the trailing day — the ledger
+keeps one row per hour — so the count includes the part of the hour
+before the day began and never undercounts.
+
+### Logs
+
+The hub writes one JSON line per event, metric sample, span and defect to
+standard error, and the resident job's scheduler keeps it: the systemd
+journal on Linux (`journalctl --user -u jig-hub.service`), and
+`~/.jig/hub/job/scheduler-error.log` under launchd on macOS. A line
+carries codes, ids, counts, durations, target names and versions; a body,
+a header, a token, a URL's credentials or comment text never reaches it.
+A failure's line carries its code and its reason, a sentence the hub
+writes, with any secret in it replaced; a defect's carries its message and
+stack the same way.
+
+Keep the logs 14 days:
+
+- **Linux**: set `MaxRetentionSec=14day` in `/etc/systemd/journald.conf`
+  (or a file in `/etc/systemd/journald.conf.d/`), with
+  `Storage=persistent`, then `sudo systemctl restart systemd-journald`.
+- **macOS**: rotate the log daily and keep 14, with a line in
+  `/etc/newsyslog.d/jig-hub.conf` (the hub user's own path):
+
+  ```text
+  /Users/jig-hub/.jig/hub/job/scheduler-error.log  jig-hub:staff  600  14  *  $D0  N
+  ```
+
+### Metrics
+
+The metrics are declared in
+[`telemetry/metrics-registry.yaml`](telemetry/metrics-registry.yaml), each
+with the code that emits it, and the events in
+[`telemetry/event-schema.yaml`](telemetry/event-schema.yaml): webhook
+intake per source (received, verified, each outcome, the acknowledgement's
+latency, apply lag, deliveries coalesced per target, redriven), the sweep
+and the re-validation (targets checked, the share unchanged, drift, each
+walk's duration), reads per host from the copy or through, the change
+feed (calls held, wake-ups, wake latency, expired cursors, the polls each
+host's drive passes did not make), change-to-host latency, the host
+protocol's latency and coded failures per call, defects per kind of
+boundary, each job's runs, quota spent per credential, repository and
+operation from the outbound cost ledger, each budget's remaining share,
+and each enrolled host's report age. Each sample is a log line, and
+`health` keeps the last hour of them.
+
+### A collector and a monitor
+
+Both are off unless the settings name them:
+
+```yaml
+observability:
+  collector:
+    endpoint: https://otel.example.com   # /v1/logs and /v1/metrics are added
+    headers: { authorization: "Bearer …" }
+  monitor:
+    url: https://heartbeat.example.com/ping/abc
+  spend_baseline:                        # one host's GitHub requests a day
+    owner/name: 2400
+```
+
+- **The collector** receives the hub's logs and metrics as
+  [OTLP](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#opentelemetry-and-otlp)
+  over HTTP with JSON bodies, every 30 seconds and at once when the hub
+  starts and after each sweep (a test record when nothing is waiting). It
+  receives the same lines as the log, without a failure's reason or a
+  defect's message.
+- **The monitor** receives a `GET` to its address when the hub starts and
+  after each sweep, so it hears from the hub about once an hour; set it to
+  alarm after about two hours of silence, which notices a hub that stopped
+  entirely.
+- Each address is `https:` to a public host, or `http:` on the loopback
+  host for a collector on the same machine; the collector's carries no
+  credentials, which go in its `headers`. The settings file is the hub
+  user's alone, so a header or the monitor's address, which is often its
+  credential, sits there and nowhere else.
+- Each request is bounded (10 seconds), recorded in the hub's outbound
+  cost ledger under a hash of its address, and held after a refusal like
+  any other outbound call.
+
+What the collector holds afterwards is the operator's to manage: its
+labels and records name hosts and repositories, and the hub keeps no copy
+of what it exported. An operator who must limit that evidence classifies
+it, minimizes or pseudonymizes those identifiers where the collector
+allows, configures the collector's retention or expiry, and verifies the
+deletion at the destination — the hub's own fourteen-day log retention
+says nothing of the collector's.
+
+A sink that is set is a claim that the hub's signals arrive there, so
+`health` is degraded while its last attempt failed, and `jig doctor hub`
+fails until one has succeeded.
+
+### What `jig doctor hub` checks
+
+Beside the checks of [Setting it up](#setting-it-up), it reads
+`health.json`:
+
+- `hub:health`: the hub's class and what is not green; a record the
+  running hub stopped refreshing fails;
+- `hub:collector` and `hub:monitor`: skipped when unset; when set, failed
+  until an export or a heartbeat has succeeded and while the last one
+  failed;
+- `hub:sweep`: the sweep's job class and how late its walk is;
+- `hub:subscriptions`: the change feed's calls held, wake-ups and expired
+  cursors, warned or failed with its wake latency;
+- `hub:delivery-applied`: the apply job's class and the apply lag.
+
+The sweep and delivery checks are skipped where no webhook source is
+served. A `health.json` that is there but cannot be read or parsed fails
+`hub:health` with the reason, fails each sink that is set, and leaves the
+other checks unable to tell; remove the file and the running hub writes it
+again.
 
 ## Upgrading
 

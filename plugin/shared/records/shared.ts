@@ -290,6 +290,14 @@ export function nextAttempt(claims: readonly SharedClaim[]): number {
   return Math.max(0, ...readable(claims).map((c) => c.says.value.attempt)) + 1;
 }
 
+/** Whether a refusal still applies to the change a re-drive targets. Older launches may name only the ledger. */
+export function sameRefusedChange(
+  earlier: string | null | undefined,
+  current: string | null | undefined,
+): boolean {
+  return earlier == null || current == null || earlier === current;
+}
+
 /** Every change a claim's re-drive acted on: the one it names now and the ones a replay moved on from. */
 export function changesOf(says: ClaimSays): string[] {
   return [

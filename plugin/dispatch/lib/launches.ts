@@ -115,6 +115,8 @@ export { targetOf } from "./launch-target.ts";
 import type { SessionResult } from "./session-result-types.ts";
 import { type ControlRows, controlRows, EMPTY } from "./launch-control-rows.ts";
 import { settleStewardRequestInTx } from "./steward-requests.ts";
+import { matchesLaunchIdentity, type LaunchRow } from "./launch-identity.ts";
+export type { LaunchRow } from "./launch-identity.ts";
 import { isoOf, parseMs } from "../../shared/time.ts";
 
 /** What a launch starts: a re-arm of a stopped drive, a takeover of a wedged one, a pickup's `do-item` session, or a merge's follow-up pass. */
@@ -194,6 +196,8 @@ export interface LaunchRecord extends RoutineFields {
   passTimeoutSec?: number | null;
   /** For a pickup: it runs as a headless pass of `do-item` through the wrapper. Absent on an interactive pickup an earlier release started. */
   headless?: boolean;
+  /** The pickup qualified for expedited admission when it started. */
+  expeditedPickup?: boolean;
   servedPerson?: string;
   ancestorEpic?: string;
   /** Factory-assigned epic whose authority an unassigned child inherits. */
@@ -514,35 +518,25 @@ function isExit(value: unknown): value is LaunchExit {
   );
 }
 
-/** One record's row as the table holds it. */
-export interface LaunchRow {
-  id: string;
-  record: string;
-  claim: string | null;
-  exit: string | null;
-  result: string | null;
-  result_next?: string | null;
-  /** A pickup that waits on a tracker's rate limit: when it may start again. */
-  result_until?: string | null;
-  /** What a `waits` result waits for, as JSON (`wait-for.ts`). */
-  result_wait?: string | null;
-  refusal?: string | null;
-  /** A pass's framed decision, kept beside its `failed` result, which reads as `parked` (`framed-result.ts`). */
-  result_decision?: string | null;
-  report?: string | null;
-  sessions?: string | null;
-}
-
 /** The tick's part of a row, with its samples and episodes; `null` when it does not read as a record. */
 export function recordOf(
   row: LaunchRow,
   root: string,
   control?: Map<string, ControlRows>,
   db: Database = stateDb(root),
+  onIdentityMismatch?: () => void,
 ): LaunchRecord | null {
   const value = parseJson(row.record, `launch record ${row.id}`);
-  // A record whose embedded id names another row would read that row's claim and exit.
-  if (!isLaunchRecord(value) || value.id !== row.id) return null;
+  // The indexed identity is written with the record and remains fixed on rewrites.
+  // Disagreement means a reader cannot trust either representation of its target,
+  // and it is answered before the record's own validity: an edit to the action or
+  // the creation time leaves a record that no longer validates, and naming that
+  // as plain invalidity would hide the identity edit it actually is.
+  if (isMapping(value) && !matchesLaunchIdentity(row, value)) {
+    onIdentityMismatch?.();
+    return null;
+  }
+  if (!isLaunchRecord(value)) return null;
   // A supplied map is authoritative: a launch it lacks has no samples or episodes.
   const rows =
     control === undefined
@@ -767,9 +761,14 @@ export async function readLaunches(
   const records: ReadRecord[] = [];
   const unreadable: string[] = [];
   for (const row of all) {
-    const record = recordOf(row, root, control, db);
+    let identityMismatch = false;
+    const record = recordOf(row, root, control, db, () => {
+      identityMismatch = true;
+    });
     if (record === null) {
-      unreadable.push(`launch record ${row.id} in ${statePath(root)}`);
+      unreadable.push(
+        `launch record ${row.id} in ${statePath(root)}${identityMismatch ? ": indexed identity does not match" : ""}`,
+      );
       continue;
     }
     records.push({
@@ -860,6 +859,7 @@ export function pruneLaunches(
   const remove = db.query("DELETE FROM launches WHERE id = ?");
   const removeNudges = db.query("DELETE FROM nudges WHERE record = ?");
   const removeSettled = db.query("DELETE FROM settled_ends WHERE record = ?");
+  const removeUsage = db.query("DELETE FROM pass_usage WHERE launch = ?");
   const preserveProcessCompletion = db.query(
     "INSERT OR REPLACE INTO process_worktree_completions (id, record, claim, exit) VALUES (?, ?, ?, ?)",
   );
@@ -882,6 +882,7 @@ export function pruneLaunches(
       remove.run(record.id);
       removeNudges.run(record.id);
       removeSettled.run(record.id);
+      removeUsage.run(record.id);
     }
   });
   const ids = removed.map(({ record }) => record.id);
@@ -919,6 +920,7 @@ export function removeRecord(id: string, root = stateRoot()): void {
   inTransaction(db, () => {
     db.query("DELETE FROM launches WHERE id = ?").run(id);
     db.query("DELETE FROM settled_ends WHERE record = ?").run(id);
+    db.query("DELETE FROM pass_usage WHERE launch = ?").run(id);
   });
   removeUnwritten(root, [id]);
 }
@@ -981,6 +983,7 @@ export function removeRecordIf(
     if (seen.record != null && seen.state !== undefined)
       settleStewardRequestInTx(db, seen.record, seen.state);
     db.query("DELETE FROM nudges WHERE record = ?").run(id);
+    db.query("DELETE FROM pass_usage WHERE launch = ?").run(id);
     removeUnwritten(root, [id]);
     return true;
   });

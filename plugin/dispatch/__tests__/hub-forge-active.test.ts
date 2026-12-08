@@ -228,11 +228,57 @@ describe("the bound an enrolled tick holds an open pull request's copy to", () =
     );
   });
 
-  it("holds to the active bound pull requests whose comments the copy does not hold even when the hub recalls no evidence of activity", async () => {
+  it("serves idle pull requests inside the background bound when the hub assessed all authors", async () => {
+    const now = currentMs();
+    const copy = copyOf(idle.length);
+    confirm(copy, idle, now, 15 * MINUTE_MS, false);
+    notHeld(copy, idle.slice(0, half));
+    untrusted(copy, idle.slice(half), now - 30 * MINUTE_MS);
+    for (const pull of idle) {
+      const facts = copy.get(`pull:${pull}`)?.facts;
+      if (facts === undefined) throw new Error(`no copy of PR #${pull}`);
+      const activity = {
+        value: false,
+        version: now,
+        copiedAt: now,
+        confirmedAt: now,
+      };
+      facts.driveLedgerMayBeActive = activity;
+      facts.driveLedgerAllAuthors = {
+        ...activity,
+        value: true,
+      };
+      facts.driveLedgerActivityObserved = {
+        ...activity,
+        value: true,
+      };
+    }
+    const { answer, report } = await served(copy, now);
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return;
+    expect(report.hubNotServed).toBeUndefined();
+    const read = await answer.value.repository("/unused");
+    if (!read.ok) throw new Error(read.failure.reason);
+    expect(read.value.source).toBe("hub");
+    expect([...read.value.overflow].sort((a, b) => a - b)).toEqual(idle);
+  });
+
+  it("holds to the active bound pull requests whose comments the copy does not hold without a complete hub ledger assessment", async () => {
     const now = currentMs();
     const copy = copyOf(idle.length);
     confirm(copy, idle, now, 15 * MINUTE_MS, false);
     notHeld(copy, idle);
+    // Some older hub releases assessed only trusted authors.
+    for (const pull of idle.slice(0, half)) {
+      const facts = copy.get(`pull:${pull}`)?.facts;
+      if (facts === undefined) throw new Error(`no copy of PR #${pull}`);
+      facts.driveLedgerMayBeActive = {
+        value: false,
+        version: now,
+        copiedAt: now,
+        confirmedAt: now,
+      };
+    }
     const { answer } = await served(copy, now);
     expect(answer.ok).toBe(false);
     if (answer.ok) return;

@@ -177,6 +177,8 @@ export const READ_FAILURES = {
 export function gitHub(
   answer: (call: Call, n: number) => unknown,
   overlay: TrackerOptions = {},
+  /** A transport to send through instead of `answer`, such as the real one over a fake fetch. */
+  transport?: GitHubTransport,
 ): { t: Tracker; calls: Call[] } {
   const config = parseTrackerConfig({
     issue_tracker: {
@@ -199,7 +201,7 @@ export function gitHub(
         home: HOME,
         model: gitHubModel(config.states, config.github),
         settings: config.github,
-        transport: f.transport,
+        transport: transport ?? f.transport,
         facets: resolveFacets(facetInputs(config), taxonomy),
         credential: CREDENTIAL,
       }),

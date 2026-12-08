@@ -355,6 +355,27 @@ describe("jig send rearm", () => {
     expect(w.writes().map(([cmd]) => cmd)).toEqual(["api", "pr"]);
     expect(real.stdout).toContain("admitted account");
   });
+  it("rearms a stale converged ledger and refuses at its verified head", async () => {
+    const w = world();
+    pullRequest(
+      w,
+      12,
+      [],
+      [ledgerOn(701, stoppedLedger(12, 0, { verifiedSha: "a".repeat(40) }))],
+    );
+    const current = await w.send([ADDRESS, "rearm"]);
+    expectSpawnExit(current, 1);
+    expect(current.stderr).toContain("still at the verified head");
+
+    pullRequest(
+      w,
+      12,
+      [],
+      [ledgerOn(701, stoppedLedger(12, 0, { verifiedSha: "b".repeat(40) }))],
+    );
+    expectSpawnExit(await w.send([ADDRESS, "rearm"]), 0);
+    expect(w.writes().map(([cmd]) => cmd)).toEqual(["api", "pr"]);
+  });
   it("says a MAX_ROUNDS stop's re-arm grants one more round budget, and only for that stop", async () => {
     const w = world();
     pullRequest(w, 12, [], [ledgerOn(701, stoppedLedger(12, 6))]);

@@ -14,6 +14,7 @@ import type { BudgetGovernor } from "../../shared/outbound/budget-governor.ts";
 import {
   outboundFailure,
   type FailureClass,
+  type OutboundFailure,
 } from "../../shared/outbound/failure.ts";
 import { appJwt } from "../../shared/outbound/github-app-jwt.ts";
 import { installationOwner } from "../../shared/outbound/github-credential.ts";
@@ -45,6 +46,32 @@ export const refused = (
   ok: false,
   failure: outboundFailure(code, reason, { sent }),
 });
+
+/**
+ * An answer GitHub gave that does not read, as against a refusal: the check
+ * could not tell whether the App or the protection would allow the merge.
+ * A merge refuses on it all the same (`invalid`).
+ */
+export const unreadable = (
+  reason: string,
+  code: FailureClass = "invalid",
+): UnreadAnswer => asUnread(outboundFailure(code, reason));
+
+type UnreadAnswer = {
+  ok: false;
+  failure: OutboundFailure & { unreadable: true };
+};
+
+/** A failed read of the check's evidence: its class stands, and it is no refusal. */
+export const asUnread = (failure: OutboundFailure): UnreadAnswer => ({
+  ok: false,
+  failure: { ...failure, unreadable: true },
+});
+
+/** Whether a failed App or protection check failed on an answer that did not read (`unreadable`). */
+export function answerUnread(failure: OutboundFailure): boolean {
+  return "unreadable" in failure && failure.unreadable === true;
+}
 
 /** Keep a platform or crypto error code without copying a message that might contain key material. */
 function errorCode(error: unknown): string | null {
@@ -121,7 +148,7 @@ async function readObject(
   } catch {
     // Invalid credential responses can contain secrets. Report only the error class.
   }
-  return refused("invalid", "GitHub returned an unreadable merge App answer");
+  return unreadable("GitHub returned an unreadable merge App answer");
 }
 
 const ORDINARY_PERMISSIONS = {
@@ -192,17 +219,21 @@ async function mint(
   });
   if (!minted.ok) return minted;
   const { token, expires_at, permissions } = minted.value;
+  const notIssued =
+    "GitHub did not issue an installation token with the requested permissions";
   if (
     typeof token !== "string" ||
     !/^ghs_[A-Za-z0-9_.-]+$/.test(token) ||
     typeof expires_at !== "string" ||
+    !Number.isFinite(parseMs(expires_at)) ||
+    !isRecord(permissions)
+  )
+    return unreadable(notIssued, "unauthorized");
+  if (
     !(parseMs(expires_at) > deps.now()) ||
     !limitedPermissions(permissions, required)
   )
-    return refused(
-      "unauthorized",
-      "GitHub did not issue an installation token with the requested permissions",
-    );
+    return refused("unauthorized", notIssued);
   return ok(
     githubFetchTransport({
       fetch: deps.fetch,
@@ -237,26 +268,42 @@ async function repositoryOfInstallation(
   });
   if (!inventory.ok) return inventory;
   const { total_count: total, repositories } = inventory.value;
-  if (total !== 1 || !Array.isArray(repositories) || repositories.length !== 1)
-    return refused(
-      "unauthorized",
-      "the merge App installation must select exactly this repository",
-    );
+  const notThisOne =
+    "the merge App installation must select exactly this repository";
+  if (typeof total !== "number" || !Array.isArray(repositories))
+    return unreadable(notThisOne, "unauthorized");
+  if (total !== 1 || repositories.length !== 1)
+    return refused("unauthorized", notThisOne);
   const repository: unknown = repositories[0];
-  return isRecord(repository) &&
-    typeof repository.full_name === "string" &&
-    repository.full_name.toLowerCase() === slug.toLowerCase() &&
-    typeof repository.id === "number" &&
-    Number.isSafeInteger(repository.id) &&
-    repository.id > 0
+  if (
+    !isRecord(repository) ||
+    typeof repository.full_name !== "string" ||
+    typeof repository.id !== "number" ||
+    !Number.isSafeInteger(repository.id) ||
+    repository.id <= 0
+  )
+    return unreadable(notThisOne, "unauthorized");
+  return repository.full_name.toLowerCase() === slug.toLowerCase()
     ? ok(repository.id)
-    : refused(
-        "unauthorized",
-        "the merge App installation must select exactly this repository",
-      );
+    : refused("unauthorized", notThisOne);
 }
 
-interface AppInstallation {
+/** Whether the installation answer carries every field its eligibility is judged on. */
+function readsInstallation(
+  installation: Record<string, unknown>,
+): installation is Record<string, unknown> & { app_slug: string } {
+  return (
+    typeof installation.id === "number" &&
+    typeof installation.app_id === "number" &&
+    typeof installation.app_slug === "string" &&
+    /^[a-z0-9][a-z0-9-]*$/i.test(installation.app_slug) &&
+    typeof installation.repository_selection === "string" &&
+    installation.suspended_at !== undefined &&
+    isRecord(installation.permissions)
+  );
+}
+
+export interface AppInstallation {
   login: string;
   transport: AppTransport;
 }
@@ -289,20 +336,19 @@ export async function mergeApp(
   });
   if (!found.ok) return found;
   const installation = found.value;
+  const ineligible =
+    "the configured merge App is not an eligible installation of this repository";
+  if (!readsInstallation(installation))
+    return unreadable(ineligible, "unauthorized");
   const appSlug = installation.app_slug;
   if (
     installation.id !== identity.installationId ||
     installation.app_id !== identity.appId ||
-    typeof appSlug !== "string" ||
-    !/^[a-z0-9][a-z0-9-]*$/i.test(appSlug) ||
     installation.repository_selection !== "selected" ||
     installation.suspended_at !== null ||
     !eligibleInstallationPermissions(installation.permissions, workflowChanges)
   )
-    return refused(
-      "unauthorized",
-      "the configured merge App is not an eligible installation of this repository",
-    );
+    return refused("unauthorized", ineligible);
 
   const exact = await repositoryOfInstallation(
     app,

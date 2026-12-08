@@ -594,6 +594,12 @@ function repoOf(
         record: r.record,
         source: r.source,
         detail: r.detail,
+        ...(r.shadow === true
+          ? {
+              shadow: true as const,
+              ...(r.pr === undefined ? {} : { pr: r.pr }),
+            }
+          : {}),
       })),
     ...waitingReadFailures(report, input),
     notes: [
@@ -603,7 +609,19 @@ function repoOf(
       ...stewardNote(report.steward),
     ],
     ...boardUnread(report),
+    ...shadowMerges(report),
   };
+}
+
+/** What a delegated merge policy in shadow mode decided this tick; its failed reads stay among the failed reads. */
+function shadowMerges(report: RepoReport): Pick<LineRepo, "shadowMerges"> {
+  const shadow = report.records
+    .filter((r) => r.shadow === true && r.ok)
+    .map((r) => ({
+      detail: r.detail,
+      ...(r.pr === undefined ? {} : { pr: r.pr }),
+    }));
+  return shadow.length === 0 ? {} : { shadowMerges: shadow };
 }
 
 /** Whether the steward started on the judgment backlog this tick, and if not, why. */
@@ -729,6 +747,31 @@ function sessionOf(
   };
 }
 
+function localSettingsNeeds(input: LineInput): LineNeed[] {
+  const reason = input.machine.localProblem;
+  if (reason === undefined) return [];
+  const cause = "dispatch-local-settings";
+  const known = input.previousNeeds?.find((need) => need.cause === cause);
+  return [
+    {
+      cause,
+      act: "Investigate",
+      stage: "steer",
+      repo: "host",
+      target: cause,
+      title: "Host-local dispatch settings are invalid",
+      reason,
+      since: known?.since ?? input.finishedAt,
+      pr: null,
+      item: null,
+      url: null,
+      workspaces: [],
+      decisions: [],
+      notified: null,
+    },
+  ];
+}
+
 export function buildLine(input: LineInput): LineSnapshot {
   const views = input.reports.flatMap((report) =>
     report.slug === null
@@ -760,6 +803,9 @@ export function buildLine(input: LineInput): LineSnapshot {
     ...(input.machine.localSources === undefined
       ? {}
       : { localSources: input.machine.localSources }),
+    ...(input.machine.localValues === undefined
+      ? {}
+      : { localValues: input.machine.localValues }),
     intervalMs: input.machine.intervalMs,
     longestTickMs: Math.max(...recentTicksMs),
     recentTicksMs,
@@ -788,6 +834,7 @@ export function buildLine(input: LineInput): LineSnapshot {
       .filter((s): s is LineSession => s !== null),
     needs: [
       ...outboundNeeds(input, input.previousNeeds ?? [], input.finishedAt),
+      ...localSettingsNeeds(input),
       ...views.flatMap((v) =>
         needsOf(v, input.finishedAt, input.previousNeeds ?? []),
       ),

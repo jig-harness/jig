@@ -18,7 +18,7 @@ const STATE_DIR = "~/.local/state/jig/drive-pr/<clone>/";
 const DRIVE_DB_FILE = "~/.local/state/jig/drive-pr/state.sqlite";
 const DISPATCH_DIR = "~/.local/state/jig/dispatch/";
 /** The dispatcher's database schema version (`dispatch/lib/state.ts`'s `SCHEMA_VERSION`). */
-const DISPATCH_DB = 64;
+const DISPATCH_DB = 66;
 /** The drive's database schema version (`skills/drive-pr/scripts/lib/state/db.ts`'s `DRIVE_DB_VERSION`). */
 const DRIVE_DB = 11;
 const REFLECT = "skills/reflect/scripts/";
@@ -299,6 +299,16 @@ export const DISPATCHER: RecordKind[] = [
     version: 1,
     meaning:
       "For each hourly cost-ledger row, the part of its requests, cost, unknown costs and 304 answers each repository took, where the transport knew the repository. The budget answer reads it to group spending by repository; what a row holds beyond its repositories' parts, and a row without any, counts as spent on no known repository.",
+  },
+  {
+    name: "outbound-cost-once",
+    medium: "machine",
+    owner: "shared/outbound/schema.ts",
+    at: "~/.local/state/jig/tracker/budget.sqlite",
+    table: "outbound_cost_once",
+    version: 1,
+    meaning:
+      "The idempotency key of each cost-ledger record written once (a provider pass's launch) and when it was written, kept seven days. The ledger writes the key with the record's totals and adds nothing for a key it holds.",
   },
   {
     name: "provider-pass",

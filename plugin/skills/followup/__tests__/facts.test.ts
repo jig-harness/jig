@@ -33,4 +33,111 @@ describe("the items a merge closes", () => {
     expect(read.items.map((i) => i.key)).toEqual(["#12", "#15"]);
     expect(read.item).toEqual(read.items[0] ?? null);
   });
+
+  const linear = (issueLink: string) => ({
+    issue_tracker: { adapter: "linear", team: "ENG" },
+    pull_requests: { issue_link: issueLink },
+  });
+  const github = (repository: string, issueLink: string) => ({
+    issue_tracker: { adapter: "github", github: { repository } },
+    pull_requests: { issue_link: issueLink },
+  });
+  const keysOf = (
+    config: Record<string, unknown>,
+    body: string,
+    branch: string,
+    repository?: string,
+  ) => itemOf(config, body, branch, repository).items.map((item) => item.key);
+  const inventory = (...rows: string[]) => [
+    "| Issue | Commits | What changed |",
+    "| --- | --- | --- |",
+    ...rows,
+  ];
+
+  test.each([
+    {
+      name: "a refs-policy batch reads only issue-link lines",
+      link: "refs",
+      body: "Related context: Refs ENG-99\nRefs: ENG-12, ENG-13",
+      keys: ["ENG-12", "ENG-13"],
+    },
+    {
+      name: "does not treat reference prose as a transition target when the configured issue-link policy differs",
+      link: "closes",
+      body: "Refs ENG-99",
+      keys: ["ENG-12"],
+    },
+    {
+      name: "does not treat reference prose as a transition target when issue links are disabled",
+      link: "none",
+      body: "Refs ENG-99",
+      keys: ["ENG-12"],
+    },
+  ])("$name", ({ link, body, keys }) => {
+    expect(keysOf(linear(link), body, "eng-12-batch")).toEqual([...keys]);
+  });
+
+  test("keeps refs rows from a work-batch inventory after its link policy changes", () => {
+    const body = inventory(
+      "| Refs ENG-12 | `abc1234` | Keeps the table's inventory |",
+      "| Refs ENG-13 | `def5678` | Preserves every batch member |",
+    ).join("\n");
+    for (const issueLink of ["closes", "none"]) {
+      expect(keysOf(linear(issueLink), body, "eng-12-batch")).toEqual([
+        "ENG-12",
+        "ENG-13",
+      ]);
+    }
+  });
+
+  test("reads only visible issue cells from a work-batch inventory", () => {
+    const body = [
+      "```markdown",
+      ...inventory("| Refs ENG-99 | `abc1234` | An example |"),
+      "```",
+      "<!--",
+      ...inventory("| Refs ENG-98 | `abc1234` | Another example |"),
+      "-->",
+      ...inventory("| Refs ENG-12 | `abc1234` | Refs ENG-97 for context |"),
+    ].join("\n");
+    expect(keysOf(linear("closes"), body, "eng-12-batch")).toEqual(["ENG-12"]);
+  });
+
+  test.each([
+    {
+      name: "a refs-policy batch reads qualified GitHub issue-link lines",
+      tracker: "tracker-org/issues",
+      link: "refs",
+      body: ["Refs tracker-org/issues#12, tracker-org/issues#13"],
+    },
+    {
+      name: "reads closing and reference links independently in another GitHub issue repository",
+      tracker: "tracker-org/issues",
+      link: "refs",
+      body: [
+        "Closes tracker-org/issues#12",
+        "Refs tracker-org/issues#13",
+        "Refs #14",
+      ],
+    },
+    {
+      name: "does not treat reference links as transition targets for a GitHub tracker using closes",
+      tracker: "code-org/application",
+      link: "closes",
+      body: [
+        "Closes #12",
+        "Closes code-org/application#13",
+        "Refs #14, code-org/application#15",
+      ],
+    },
+  ])("$name", ({ tracker, link, body }) => {
+    expect(
+      keysOf(
+        github(tracker, link),
+        body.join("\n"),
+        "12-batch",
+        "code-org/application",
+      ),
+    ).toEqual(["#12", "#13"]);
+  });
 });

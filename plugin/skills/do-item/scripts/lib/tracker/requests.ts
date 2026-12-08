@@ -9,6 +9,8 @@ import {
   RELATION_TYPES,
   type RelationType,
   TrackerRequestError,
+  UNRELATE_TYPES,
+  type UnrelateType,
   type WindowSpec,
 } from "./port.ts";
 import { parseMs } from "../../../../../shared/time.ts";
@@ -74,6 +76,24 @@ export function checkRelation(
     throw new TrackerRequestError(
       "invalid",
       `'${type}' is not a relation type (${RELATION_TYPES.join(", ")})`,
+    );
+  if (key === target)
+    throw new TrackerRequestError(
+      "invalid",
+      `an issue cannot be related to itself: ${key}`,
+    );
+}
+
+/** Refuse a relation `unrelate` cannot remove, or an issue unrelated from itself. */
+export function checkUnrelation(
+  key: string,
+  type: UnrelateType,
+  target: string,
+): void {
+  if (!(UNRELATE_TYPES as readonly string[]).includes(type))
+    throw new TrackerRequestError(
+      "invalid",
+      `'${type}' is not a relation unrelate removes (${UNRELATE_TYPES.join(", ")})`,
     );
   if (key === target)
     throw new TrackerRequestError(

@@ -36,7 +36,7 @@ import {
   upgradeHarnesses,
 } from "./harness.ts";
 import { exclusiveInstallLock } from "../shared/gc-lock.ts";
-import { installedEntry } from "./launcher.ts";
+import { checkCopy, installedCopy } from "./launcher.ts";
 import {
   type Announce,
   formatRefresh,
@@ -174,13 +174,20 @@ export async function refreshFromInstalled(
   options: UpgradeOptions,
   harnesses: readonly HarnessResult[],
 ): Promise<RefreshResult[]> {
+  const scheduled = options.scheduled === true;
   let entry: string;
   try {
-    entry = await installedEntry(await updatedPrograms(options, harnesses));
+    const copy = await installedCopy(await updatedPrograms(options, harnesses));
+    entry = copy.entry;
+    // A timer's job runs the installed copy only once the launcher has checked
+    // it, so a copy the update has just put there is checked before it runs.
+    // The same path is checked too: an update can write the same version again.
+    const refusal = scheduled ? await checkCopy(copy) : null;
+    if (refusal !== null)
+      return failed(`refused ${refusal.code}: ${refusal.reason}`);
   } catch (error) {
     return failed((error as Error).message);
   }
-  const scheduled = options.scheduled === true;
   return entry === realpathSync(options.script)
     ? withCodexHook(
         refreshInstalled(options.components, announcer(options.say), {

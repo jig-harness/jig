@@ -69,11 +69,11 @@ export function printResult(
   if (actions)
     for (const finding of findings) console.log(githubAnnotation(finding));
   for (const test of result.stale) {
-    const text = `${at(test)} passed on ${result.platform}; remove its entry from .config/nightly-baseline.yaml (${test.issue})`;
+    const text = `${at(test)} passed, or is no longer in its file, on ${result.platform}; remove its entry from .config/nightly-baseline.yaml (${test.issue})`;
     console.error(`nightly baseline: stale: ${text}`);
     if (actions)
       console.log(
-        `::warning title=nightly baseline entry passes::${escapeData(text)}`,
+        `::warning title=nightly baseline entry is stale::${escapeData(text)}`,
       );
   }
   console.error(
@@ -97,7 +97,7 @@ export function summaryMarkdown(result: NightlyResult): string {
     ...(result.stale.length
       ? [
           "",
-          "Recorded failures that passed (remove their entries):",
+          "Recorded failures that passed or are gone (remove their entries):",
           "",
           ...list(result.stale),
         ]

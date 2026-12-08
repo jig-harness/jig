@@ -1025,6 +1025,26 @@ implementation. Skip this check for issues about the repository's own code.
    `/jig:drive-pr <PR>`. Its placement chooses or creates the working tree
    on the pull request's head, so nothing here is pushed or attached.
 
+   **Installed dependencies are never edited (exact).** Do not change a file
+   under `node_modules` or in the package manager's cache: on most machines
+   the install links those files from one shared cache into every worktree,
+   so an edit there changes the dependency for every other worktree on the
+   machine. Change a dependency's behaviour only through a version bump in
+   the manifest and lockfile, or through a patch committed to the repository
+   (Bun: `bun patch <package>`, then `bun patch --commit <package>`; the private copy
+   `bun patch` makes may keep a read-only mode, and its files, no longer
+   shared, can be made writable before you edit them; other package
+   managers have equivalents, such as `pnpm patch`. For `patch-package`,
+   first make a private copy to edit, then generate the committed patch from
+   that copy; never edit the installed package).
+   When a check says an installed dependency is modified (it does not match
+   its published bytes), remove this worktree's `node_modules` and reinstall
+   with the repository's declared package manager from a clean source; never refresh a vendored
+   copy from it. Other worktrees holding the same modified file report it
+   the same way and reinstall too. A vendored copy that is stale against an
+   installed dependency that verifies, or that was just reinstalled, is
+   refreshed with its regenerate command as usual.
+
    **Pickup footprint (exact) — after reading the code, before delegating.**
    Once the item is claimed and you have read the code the change concerns,
    write down the paths the change will touch: the files, and a directory
@@ -1676,9 +1696,15 @@ implementation. Skip this check for issues about the repository's own code.
       unverified status independently of the arm outcome.
 
    **Post-merge status rule (Step 4a and 4b):** when the PR merges to the
-   integration branch, transition the issue to `done` — unless a manual,
-   operational or legal step remains (an operator checklist, a drill, a
-   verification, a sign-off), in which case transition it to `ops_pending`.
+   integration branch, transition the issue to `done` — unless the issue
+   itself holds a manual, operational or legal step that remains (its
+   operator checklist, a drill, a verification, a sign-off: the `manual-ops`
+   case below), in which case transition it to `ops_pending`. Each step a
+   person owes is tracked in exactly one open item: a step filed as an item
+   of its own (an out-of-tree follow-up the post-merge follow-up files) does
+   not keep this issue open, and the issue is never reopened after its merge
+   closed it only to park it beside that item
+   ([`/jig:followup`](../followup/SKILL.md) plans which).
    Nothing else moves statuses; deployment state comes from git, not from the
    tracker. For an issue that is itself an epic (`isEpic`), apply the epic
    closure rule in Step 5a, including when it was worked whole without
@@ -2133,8 +2159,8 @@ report. In such a pass:
   closes unmerged. When a person must choose whether to wait for a pull
   request, name that option `Wait for #123 to merge` with the actual number
   so choosing it places the same conditional hold.
-- **A claim the repository's preflight command refused** (exit `3` with
-  `"why": "preflight"` and an `"updatedAt"` in the JSON) is not a failure
+- **A claim the repository's start rules refused with an `"updatedAt"`**
+  (exit `3`) is not a failure
   of the pass. Nothing was written: record it with the `--refused` command
   the prompt names, passing that `updatedAt` and the reason it printed. The
   dispatcher shows the item as held with that reason and does not launch it
@@ -2142,9 +2168,9 @@ report. In such a pass:
   prompt names a fixed served batch) adds `--key <the refused issue>` beside
   its `--refused`, the `"issue"` and `"updatedAt"` from that claim's JSON,
   repeated for each member refused: only those members are held, and the
-  rest of the batch is launched again without them. A preflight refusal
-  with no `updatedAt` (the item could not be read) and a `claim_from`
-  refusal record plain `failed`.
+  rest of the batch is launched again without them. A refusal with no
+  `updatedAt` (the item could not be read) records plain `failed`.
+  A closing report is narrative only and never quiets a pickup.
 - **Never pick on the person's behalf** to finish unattended: a question
   the pass cannot settle from the repository's rules is the person's.
 - **The pass has a deadline** (`dispatch.pickup_deadline`, 3 hours by
