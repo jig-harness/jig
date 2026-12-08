@@ -404,6 +404,13 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.391.1] - 2026-12-08
+
+### Fixed
+
+- A drive pass refuses direct Git pushes and pull-request merge commands. The guarded push still checks the person's push hold before it updates the pull-request branch.
+- A drive pass also refuses a shell script it cannot read before the script runs, such as one built by an expansion or read from standard input. A GraphQL query built by an expansion, or read from a file, is refused too. So is a `gh api` write whose endpoint path is built by an expansion.
+
 ## [0.391.0] - 2026-12-08
 
 ### Added
@@ -14023,7 +14030,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.391.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.391.1...HEAD
+[0.391.1]: https://github.com/jig-harness/jig/compare/v0.391.0...v0.391.1
 [0.391.0]: https://github.com/jig-harness/jig/compare/v0.390.2...v0.391.0
 [0.390.2]: https://github.com/jig-harness/jig/compare/v0.390.1...v0.390.2
 [0.390.1]: https://github.com/jig-harness/jig/compare/v0.390.0...v0.390.1
