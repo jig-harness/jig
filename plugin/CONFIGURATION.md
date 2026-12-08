@@ -340,8 +340,9 @@ person.
 
 | Field | Type | When absent | What it does |
 |-------|------|-------------|--------------|
-| `pull_requests.merge.identity.app_id` | positive integer | Delegation disabled | Identifies a dedicated GitHub App with Contents and Pull requests write and Checks read, and Workflows write only to admit a workflow change. The App must have no protection bypass |
-| `pull_requests.merge.identity.installation_id` | positive integer | Delegation disabled | Identifies the App installation. It must select exactly the target repository |
+| `pull_requests.merge.mode` | `merge`, `shadow` | `merge` | `merge` sends the merge through the App. `shadow` runs the policy against live pull requests and records what it would do, and merges nothing (see [Shadow mode](#shadow-mode)) |
+| `pull_requests.merge.identity.app_id` | positive integer | Delegation disabled; optional in `shadow` mode | Identifies a dedicated GitHub App with Contents and Pull requests write and Checks read, and Workflows write only to admit a workflow change. The App must have no protection bypass |
+| `pull_requests.merge.identity.installation_id` | positive integer | Delegation disabled; optional in `shadow` mode | Identifies the App installation. It must select exactly the target repository |
 | `pull_requests.merge.protected_paths` | list of path globs | None | Refuses additional reviewer prompts or configuration, protection definitions, and other paths across all classes |
 | `pull_requests.merge.classes` | ordered list | Delegation disabled | Uses the first class whose selectors match. A refusal in that class leaves the merge to a person |
 
@@ -380,7 +381,75 @@ on that host. The dispatcher reads the stop on each tick.
 A merge record names the class,
 head, destination, checks and certificate. With labels enabled, `jig:auto-merged`
 records the outcome using the repository's label prefix. Ordinary
-post-merge follow-up still applies. [ADR-0030](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
+post-merge follow-up still applies.
+
+#### Shadow mode
+
+With `mode: shadow`, the policy runs against live pull requests before it
+merges any. A [shadow mode](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
+tick runs the merge stage's admission as it would to merge: the host stop
+file, the choice of candidates, the fresh read of the default branch, the
+class and every admission check, and the 60-second admission window. Where
+it would send the merge, it records one line instead:
+`would merge PR #<n> at <head> under class <class>`. Like a merge, it stops
+at the first candidate it would merge, so at most one per repository per
+tick. A tick evaluates a pull request only when the repository has a turn
+with the `rearm` stage, among at most ten candidates taken in rotation, and
+only until one is admitted; a head with an earlier real merge attempt is not
+a candidate.
+
+A shadow records refusals and failed reads exactly as the merging stage
+does, with the same wording. A refusal the policy decides (no class, a
+label, a path, a hold) is a verdict; evidence that does not read, such as a
+fresh snapshot, comparison, tracker, commit or trusted-bot read that does
+not answer, or a stop file that cannot be read, stays a failed read and
+fails the tick as it does in `merge` mode.
+
+A shadow stops where the merge would be sent, so it skips what the merge
+transport checks before its write: the request itself, the limit of 100
+check contexts on the certified head, the re-read of the linked tracker
+facts, the drive's convergence certificate, the review summary and Ready
+timeline, the final read of the pull request, and the host stop check
+before the attempt is recorded. A `would merge` line means the admission
+passed, not that every one of those last checks would.
+
+A shadow needs no App. When `identity` names one, it also checks the App's
+installation and token and the default branch's protection against it, and
+the line says that the App passed eligibility and no bypass or required
+merge queue was found, or why they would refuse it. That is not proof the
+branch would permit the merge: classic push restrictions, for example, are
+not evaluated. A check that gets no answer, or an answer that does not read, is
+recorded as a failed read (`… but the merge App and branch protection
+checks did not read (<class>): <reason>`), not as a refusal. A shadow sends
+no merge, adds no `jig:auto-merged` label, writes no merge journal entry
+and never writes `$JIG_HOME/merge.pause` or raises a need.
+
+Switching a repository from `merge` to `shadow` does not drop what its
+earlier real merges still owe. A tick in either mode first recovers an
+unverified merge (writing `$JIG_HOME/merge.pause`, recording the mismatch and
+raising a need) and finishes pending audits (their comment and
+`jig:auto-merged` label). Those records are not marked as a shadow's.
+
+Because a shadow writes no journal entry, an eligible pull request stays a
+candidate on later ticks. Each evaluation costs the admission reads (the
+default branch snapshot, the comparison, the linked tracker items, the
+review summary, and the Ready timeline where draft-skipping reviewers are
+configured) and, with an App named, the App reads: its installation, two
+installation token mints and its repository listing, then three or more
+protection reads.
+
+The dispatcher marks each of these records as a shadow's (their source is
+`shadow delegated merge at <owner>/<repo>`). The dispatch dashboard shows a
+verdict on the repository's line with a `shadow merge` tag and a failed
+read among the failed reads, prefixed `shadow merge:`; `jig ask` prints
+those about a pull request as its `shadow` field, and the
+`jig dispatch --apply` report marks them `ok shadow` or `FAILED shadow`.
+Compare them with what people merged. A shadow never becomes a merge by
+itself: switching to `mode: merge` is a policy change a person merges on
+the default branch. The dispatcher reads the mode from the default branch,
+like every other field here, and only the `dispatch` component reads it.
+
+[ADR-0030](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md)
 records the decision.
 
 ### Trusted automation
@@ -3549,6 +3618,7 @@ pull_requests:
       update_types: [patch, minor, pin, lockfile]
     - dependabot[bot]
   merge:                                 # opt in on the default branch after provisioning the merge App
+    mode: merge                          # or shadow: record what it would merge, merge nothing
     identity:
       app_id: 12345
       installation_id: 67890
