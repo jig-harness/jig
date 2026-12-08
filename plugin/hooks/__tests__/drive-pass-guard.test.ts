@@ -351,7 +351,7 @@ test.each([
   'gh api graphql -fquery="$QUERY"',
   'gh api graphql -if query="$QUERY"',
   'gh api graphql -f "$FIELD"',
-  'gh api graphql "${args[@]}"',
+  'gh api graphql "$@"',
 ])("a GraphQL query built by an expansion fails closed (%s)", (command) => {
   expect(refusalFor(command, pass)).toContain(
     "GraphQL query built by an expansion",
