@@ -404,6 +404,14 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.388.1] - 2026-12-08
+
+### Fixed
+
+- A refused re-drive of a converged pull request can run again when the head
+  changes or when a conflict has a new base commit. `jig ask` names a standing
+  refusal, and `jig send … rearm` can request a retry for a stale converged drive.
+
 ## [0.388.0] - 2026-12-08
 
 ### Added
@@ -13900,7 +13908,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.388.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.388.1...HEAD
+[0.388.1]: https://github.com/jig-harness/jig/compare/v0.388.0...v0.388.1
 [0.388.0]: https://github.com/jig-harness/jig/compare/v0.387.1...v0.388.0
 [0.387.1]: https://github.com/jig-harness/jig/compare/v0.387.0...v0.387.1
 [0.387.0]: https://github.com/jig-harness/jig/compare/v0.386.1...v0.387.0
