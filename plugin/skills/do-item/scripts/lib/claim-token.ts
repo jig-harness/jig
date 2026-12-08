@@ -195,6 +195,22 @@ export async function foreignHoldingClaimMarker(
   );
 }
 
+/** Whether this pickup launch left a live tracker marker for the claim it is replaying. */
+export async function holdingClaimMarkerForLaunch(
+  tracker: TokenTracker,
+  key: string,
+  launch: string,
+): Promise<boolean> {
+  const claims = await view(tracker, key);
+  const cutoff = systemClock.now() - CLAIM_LAPSE_MS;
+  return claims.markers.some(
+    (marker) =>
+      marker.createdAt >= cutoff &&
+      !released(claims, marker.attempt) &&
+      marker.session === launch,
+  );
+}
+
 /** An attempt that recorded it holds nothing. */
 const released = (v: View, attempt: string) => {
   const o = v.outcomes.get(attempt);

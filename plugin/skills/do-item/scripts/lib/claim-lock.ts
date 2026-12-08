@@ -11,7 +11,10 @@ import {
   type PickupClaimAttempt,
 } from "../../../../dispatch/lib/pickup-claim.ts";
 import { claimStillStands, type ClaimResult } from "./claim.ts";
-import { foreignHoldingClaimMarker } from "./claim-token.ts";
+import {
+  foreignHoldingClaimMarker,
+  holdingClaimMarkerForLaunch,
+} from "./claim-token.ts";
 import type { PoolIssue, Tracker } from "./tracker/port.ts";
 
 interface ClaimLockWait {
@@ -65,6 +68,14 @@ async function replayPickupClaim(
   person: string | undefined,
   usesMarker: boolean,
 ): Promise<ClaimResult | null> {
+  // An indeterminate intent alone says only that this launch planned a
+  // tracker write. Replaying it over a matching assignee and state would
+  // otherwise attribute a person's independent start to this launch.
+  if (
+    previous === "indeterminate" &&
+    (!usesMarker || !(await holdingClaimMarkerForLaunch(tracker, key, launch)))
+  )
+    return null;
   const issue = await tracker.poolIssue(key);
   if (previous === "refused")
     return stateRefusal(

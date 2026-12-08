@@ -182,6 +182,7 @@ async function checkReplay(
       } else {
         expectSpawnExit(first, 8);
       }
+      if (mode === "post-write read failed") comments = first.comments;
       expect(
         first.writes.filter(
           (op) =>
@@ -210,6 +211,15 @@ async function checkReplay(
       });
       return;
     }
+    if (mode === "post-write read failed") {
+      expectSpawnExit(replay, 3);
+      expect(JSON.parse(replay.stdout)).toMatchObject({
+        outcome: "refused",
+        why: "state",
+      });
+      expect(notedPickupClaim("#5", env, state)).toBeNull();
+      return;
+    }
     expectSpawnExit(replay, 0);
     expect(JSON.parse(replay.stdout)).toMatchObject({
       outcome: "claimed",
@@ -220,8 +230,6 @@ async function checkReplay(
     expect(replay.writes).toEqual([]);
     expect(notedPickupClaim("#5", env, state)?.id).toBe(id);
     expect(outcome()).toEqual({ outcome: "claimed" });
-    if (mode !== "post-write read failed") return;
-
     const changed = await cli(["In Progress"], ["other"], undefined, {
       ...options,
     });
@@ -346,6 +354,78 @@ test.each([
   "note write failed",
   "stood down",
 ] as const)("dispatched claim recovery: %s", checkReplay, 20000);
+
+test("does not replay an intent that never reached a tracker write", async () => {
+  const home = mkdtempSync(join(tmpdir(), "jig-claim-unwritten-intent-"));
+  const state = join(home, ".local", "state", "jig", "dispatch");
+  const id = "20261111T060000Z-aaaaaaaa";
+  const workspace = join(home, "workspace");
+  mkdirSync(workspace);
+  const record: LaunchRecord = {
+    version: 1,
+    id,
+    token: "t",
+    action: "pickup",
+    repo: "acme/app",
+    repoPath: "/r",
+    pr: null,
+    account: "a",
+    vendor: "claude",
+    configDir: "/c",
+    wallBackoffMs: 1,
+    replaces: null,
+    facts: "",
+    createdAt: "2026-11-11T06:00:00.000Z",
+    workspace: { id: "w", path: workspace },
+    attempts: [],
+    item: "#5",
+    agentId: null,
+    model: null,
+    effort: null,
+    released: false,
+    command: null,
+    marker: null,
+    servedPerson: "person",
+  };
+  const env = {
+    HOME: home,
+    USERPROFILE: home,
+    JIG_LAUNCH: id,
+    JIG_CONSUMER_ROOT: "",
+    CODEX_THREAD_ID: "",
+    CLAUDE_CODE_SESSION_ID: "",
+  };
+  try {
+    writeRecord(record, state);
+    stateDb(state)
+      .query(
+        "INSERT INTO pickup_claim_attempts (launch, item, outcome) VALUES (?, ?, 'indeterminate')",
+      )
+      .run(id, "#5");
+    const result = await cli(["In Progress"], ["person"], undefined, {
+      env,
+      args: ["--for", "person"],
+      cwd: workspace,
+      committed: "do_item:\n  claim_marker: true\n  claim_from: [todo]\n",
+    });
+    expectSpawnExit(result, 3);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      outcome: "refused",
+      why: "state",
+    });
+    expect(
+      result.writes.filter(
+        (operation) =>
+          !operation.startsWith("TrackerComment") &&
+          !operation.startsWith("TrackerDeleteComment"),
+      ),
+    ).toEqual([]);
+    expect(notedPickupClaim("#5", env, state)).toBeNull();
+  } finally {
+    closeStateDb(state);
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 
 test("a development claim refuses before writing when its database is live", async () => {
   const home = mkdtempSync(join(tmpdir(), "jig-claim-unsafe-state-"));
