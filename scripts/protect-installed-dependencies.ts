@@ -1,7 +1,8 @@
 // Scope: the files `bun install` shares with bun's global cache. On Linux the
 // installer hardlinks each package file from the cache into every worktree's
-// node_modules (macOS clones them, so there is nothing shared to protect), so one in-place write to an installed file changes
-// that file in the cache and in every other worktree on the machine. This
+// node_modules (macOS clones them, so there is nothing shared to protect), so
+// one in-place write to an installed file changes that file in the cache and
+// in every other worktree on the machine. This
 // script runs after each install (package.json `postinstall`) and removes the
 // write permission from every installed file that shares its inode with
 // another path (link count above one): an in-place write is then refused,

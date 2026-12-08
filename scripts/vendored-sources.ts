@@ -108,6 +108,8 @@ function entryProblem(name: string, entry: unknown): string | null {
     return `the entry for ${name} has no string integrity`;
   if (!isStringMap(entry.files))
     return `the entry for ${name} has no files map of strings`;
+  if (Object.keys(entry.files).length === 0)
+    return `the entry for ${name} lists no files, so nothing would be verified`;
   return null;
 }
 

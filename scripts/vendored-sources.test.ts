@@ -195,6 +195,8 @@ const MALFORMED_RECORDS: Record<string, string> = {
   "an entry without an integrity string": "packages:\n  tiny:\n    files: {}\n",
   "an entry whose files are not strings":
     "packages:\n  tiny:\n    integrity: x\n    files:\n      LICENSE: 5\n",
+  "an entry that lists no files":
+    "packages:\n  tiny:\n    integrity: x\n    files: {}\n",
 };
 
 for (const [problem, text] of Object.entries(MALFORMED_RECORDS)) {
@@ -271,42 +273,47 @@ test("a scoped package is recorded as a quoted key and verifies", () => {
   expect(result.output).toContain("@scope/tiny 2.0.0 is modified");
 });
 
-test("the generated-file runner fails a modified installed dependency with the reinstall step and no regenerate remedy", () => {
-  const dir = project();
-  const file = join(dir, "node_modules/tiny/lib/main.js");
-  rmSync(file);
-  writeFileSync(file, "export const x = 2;\n");
-  mkdirSync(join(dir, "vendor"), { recursive: true });
-  writeFileSync(join(dir, "vendor/main.js"), FILES["lib/main.js"]);
-  const verify = `bun ${script} verify tiny --root ${dir}`;
-  writeFileSync(
-    join(dir, "inventory.yaml"),
-    [
-      "generated:",
-      "  - outputs: [vendor/main.js]",
-      "    source: [bun.lock]",
-      `    command: "${verify} && cp node_modules/tiny/lib/main.js vendor/main.js"`,
-      `    check: "${verify} && diff node_modules/tiny/lib/main.js vendor/main.js"`,
-      "",
-    ].join("\n"),
-  );
-  Bun.spawnSync(["git", "init", "-q"], { cwd: dir });
-  Bun.spawnSync(["git", "add", "-A"], { cwd: dir });
-  const runner = resolve(
-    import.meta.dir,
-    "../modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts",
-  );
-  const result = Bun.spawnSync(["bun", runner, "inventory.yaml"], {
-    cwd: dir,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const output = `${result.stdout}${result.stderr}`;
-  expectSpawnExit(result, 2);
-  expect(output).toContain("installed dependency tiny 1.2.3 is modified");
-  expect(output).toContain(
-    "bun pm cache rm && rm -rf node_modules && bun install",
-  );
-  expect(output).not.toContain("run `cp");
-  expect(output).not.toContain("cp node_modules");
-});
+// Windows paths in the inventory's double-quoted YAML and in Bun's shell would
+// read their backslashes as escapes; the runner's own suite skips Windows too.
+test.skipIf(process.platform === "win32")(
+  "the generated-file runner fails a modified installed dependency with the reinstall step and no regenerate remedy",
+  () => {
+    const dir = project();
+    const file = join(dir, "node_modules/tiny/lib/main.js");
+    rmSync(file);
+    writeFileSync(file, "export const x = 2;\n");
+    mkdirSync(join(dir, "vendor"), { recursive: true });
+    writeFileSync(join(dir, "vendor/main.js"), FILES["lib/main.js"]);
+    const verify = `bun ${script} verify tiny --root ${dir}`;
+    writeFileSync(
+      join(dir, "inventory.yaml"),
+      [
+        "generated:",
+        "  - outputs: [vendor/main.js]",
+        "    source: [bun.lock]",
+        `    command: "${verify} && cp node_modules/tiny/lib/main.js vendor/main.js"`,
+        `    check: "${verify} && diff node_modules/tiny/lib/main.js vendor/main.js"`,
+        "",
+      ].join("\n"),
+    );
+    Bun.spawnSync(["git", "init", "-q"], { cwd: dir });
+    Bun.spawnSync(["git", "add", "-A"], { cwd: dir });
+    const runner = resolve(
+      import.meta.dir,
+      "../modules/M2-generated-artifact-freshness/reference/inventory/run-generated-checks.ts",
+    );
+    const result = Bun.spawnSync(["bun", runner, "inventory.yaml"], {
+      cwd: dir,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const output = `${result.stdout}${result.stderr}`;
+    expectSpawnExit(result, 2);
+    expect(output).toContain("installed dependency tiny 1.2.3 is modified");
+    expect(output).toContain(
+      "bun pm cache rm && rm -rf node_modules && bun install",
+    );
+    expect(output).not.toContain("run `cp");
+    expect(output).not.toContain("cp node_modules");
+  },
+);
