@@ -11,7 +11,7 @@ import {
   insertPickupHold,
   type PersonPickupHold,
 } from "./person-pickup-holds.ts";
-import { UNREADABLE_PICKUP } from "./pickup-successor-schema.ts";
+import { MOVED_PICKUP, UNREADABLE_PICKUP } from "./pickup-successor-schema.ts";
 import { writeResult } from "./launch-result.ts";
 
 /** Store a pickup's dependency and its result together, preserving an existing hold. */
@@ -70,7 +70,7 @@ function stillOwns(
   );
 }
 
-/** Indexed later pickups, including records that do not read (invalid JSON, not a launch record, or naming another id, an edited identity column included) and may have named the item. A row whose indexed creation time was edited earlier than the one its record names is read too, so an edited index cannot make a successor look older than the pickup it supersedes. */
+/** Indexed later pickups, including records that do not read (invalid JSON, not a launch record, or naming another id, an edited identity column included) and may have named the item. A row whose indexed creation time was edited earlier than the one its record names is read too, so an edited index cannot make a successor look older than the pickup it supersedes. A row whose indexed repository or action was edited is found by the ones its record names. */
 export const PICKUP_SUCCESSORS = `
   SELECT * FROM launches
   WHERE repo = $repo AND action = 'pickup' AND item = $item
@@ -91,6 +91,10 @@ export const PICKUP_SUCCESSORS = `
   WHERE repo = $repo AND ${UNREADABLE_PICKUP}
     AND json_valid(record) AND json_extract(record, '$.createdAt') >= $at
     AND created_at < $at
+  UNION ALL
+  SELECT * FROM launches
+  WHERE ${MOVED_PICKUP} AND json_extract(record, '$.repo') = $repo
+    AND (created_at >= $at OR json_extract(record, '$.createdAt') >= $at)
 `;
 
 /** Why a later pickup of `item`, batch members included, supersedes `record`, or `null` when none does. */

@@ -74,7 +74,10 @@
  * code, and the tick finds the launch's wrapper gone without an exit.
  */
 import { CREDENTIAL_STATE_SQL } from "./credential-schema.ts";
-import { PICKUP_SUCCESSOR_SCHEMA } from "./pickup-successor-schema.ts";
+import {
+  LAUNCH_IDENTITY_SCHEMA,
+  PICKUP_SUCCESSOR_SCHEMA,
+} from "./pickup-successor-schema.ts";
 import { type Database, SQLiteError } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -752,20 +755,7 @@ export const MIGRATIONS: readonly Migration[] = [
   ACCOUNT_ROTATION_CURSORS_MIGRATION,
   STATE_RETENTION_COLUMNS_MIGRATION,
   STATE_RETENTION_INDEX_MIGRATION,
-  {
-    // An indexed identity column is written with the record and holds no other writer, so a change to one leaves the row naming a launch neither copy can vouch for. Clearing the marker makes the successor lookup check it with the reader, exactly as `launches_record_reads_reset` does for a rewritten record.
-    additive: true,
-    sql: `
-  CREATE TRIGGER launches_identity_edit_unreads
-    AFTER UPDATE OF id, repo, action, pr, item, created_at ON launches
-    WHEN NEW.id IS NOT OLD.id OR NEW.repo IS NOT OLD.repo
-      OR NEW.action IS NOT OLD.action OR NEW.pr IS NOT OLD.pr
-      OR NEW.item IS NOT OLD.item OR NEW.created_at IS NOT OLD.created_at
-    BEGIN
-      UPDATE launches SET record_reads = 0 WHERE id = NEW.id;
-    END;
-  `,
-  },
+  { additive: true, sql: LAUNCH_IDENTITY_SCHEMA },
 ];
 
 /**

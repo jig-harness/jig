@@ -67,3 +67,33 @@ export const PICKUP_SUCCESSOR_SCHEMA = `
       DELETE FROM pickup_batch_members WHERE launch = OLD.id;
     END;
 `;
+
+/**
+ * A pickup record whose indexed repository or action no longer names it. Both
+ * columns select the successor lookup's candidates, so such a row is found
+ * through what its record still says.
+ */
+export const MOVED_PICKUP = `CASE WHEN json_valid(record) THEN
+    json_extract(record, '$.action') = 'pickup'
+    AND (action IS NOT 'pickup' OR repo IS NOT json_extract(record, '$.repo'))
+  END`;
+
+/**
+ * Keep a pickup in the successor lookup after an edit to an indexed identity
+ * column, which leaves the row naming a launch neither copy can vouch for.
+ * Clearing the marker makes the lookup check it with the reader, as
+ * `launches_record_reads_reset` does for a rewritten record.
+ */
+export const LAUNCH_IDENTITY_SCHEMA = `
+  CREATE TRIGGER launches_identity_edit_unreads
+    AFTER UPDATE OF id, repo, action, pr, item, created_at ON launches
+    WHEN NEW.id IS NOT OLD.id OR NEW.repo IS NOT OLD.repo
+      OR NEW.action IS NOT OLD.action OR NEW.pr IS NOT OLD.pr
+      OR NEW.item IS NOT OLD.item OR NEW.created_at IS NOT OLD.created_at
+    BEGIN
+      UPDATE launches SET record_reads = 0 WHERE id = NEW.id;
+    END;
+  CREATE INDEX launches_moved_pickups
+    ON launches (json_extract(record, '$.repo'))
+    WHERE ${MOVED_PICKUP};
+`;

@@ -97,6 +97,7 @@ describe("the state database", () => {
     expect(plan).toContain("USING INDEX launches_pickup_successors");
     expect(plan).toContain("SEARCH member USING");
     expect(plan).toContain("USING INDEX launches_unreadable_pickups");
+    expect(plan).toContain("USING INDEX launches_moved_pickups");
     expect(plan).not.toMatch(/SCAN (launches|member)/);
     const tables = (
       db
@@ -227,6 +228,26 @@ describe("the state database", () => {
       .sort();
     expect(byTime).toEqual(["earlier", "later"]);
   });
+
+  it.each(["repo", "action"])(
+    "keeps a later pickup in the successor lookup when its indexed %s is edited",
+    (column) => {
+      const db = new Database(":memory:");
+      cleanups.push(() => db.close());
+      for (const migration of MIGRATIONS) db.exec(migration.sql);
+      db.query(
+        "INSERT INTO launches (id, repo, action, item, created_at, record, record_reads) VALUES ('later', ?, 'pickup', '#1', '2026-11-01', ?, 1)",
+      ).run(SLUG, JSON.stringify({ repo: SLUG, action: "pickup" }));
+      db.query(
+        `UPDATE launches SET ${column} = 'edited' WHERE id = 'later'`,
+      ).run();
+      const candidates = db
+        .query(PICKUP_SUCCESSORS)
+        .all({ $repo: SLUG, $item: "#1", $at: "2026-10-31", $ordinal: 0 })
+        .map((row) => (row as { id: string }).id);
+      expect(candidates).toEqual(["later"]);
+    },
+  );
 
   it("is refused, with its version named, when a newer plugin wrote it", async () => {
     const w = fixture();
