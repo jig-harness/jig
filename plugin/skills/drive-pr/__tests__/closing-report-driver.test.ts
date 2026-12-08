@@ -407,6 +407,87 @@ describe("the driver's closing report", () => {
     expect(usageReport.concluded).toContain("7d-window usage limit");
   });
 
+  test("reports a recorded circuit stop as a person's stop, not a tool failure", () => {
+    const toolFailure = composeDriverReport({
+      pr: "42",
+      code: DRIVE_EXIT.INDETERMINATE,
+      state: null,
+      round: null,
+    });
+    for (const personStop of [
+      { park: "divergence-stop", choice: "Finish by hand" },
+      { park: "round-ceiling", choice: "a free answer" },
+    ] as const) {
+      driverRuntime.personStop = personStop;
+      try {
+        const report = composeDriverReport({
+          pr: "42",
+          code: DRIVE_EXIT.INDETERMINATE,
+          state: null,
+          round: roundReport("Fixed one thread."),
+        });
+        expect(checkClosingReport(report)).toEqual([]);
+        expect(report.person_stop).toEqual(personStop);
+        expect(report.cause).toBe("needs-person");
+        expect(report.concluded).not.toContain(toolFailure.concluded);
+        expect(report.concluded).toStartWith(
+          `PR #42's drive stopped by a person: the ${personStop.park} park was answered with ${personStop.choice}`,
+        );
+        expect(report.suggested_next).toEqual({
+          step: expect.stringContaining(personStop.park),
+          owner: "person",
+          act: "Do",
+        });
+        expect(report.suggested_next.step).toContain(personStop.choice);
+        expect(report.suggested_next.step).toContain("42 --past-ceiling");
+        expect(report.suggested_next.step).not.toBe(
+          toolFailure.suggested_next.step,
+        );
+      } finally {
+        driverRuntime.personStop = null;
+      }
+    }
+  });
+
+  test("keeps an exit-one tool failure's classification and next step when no circuit stop was recorded", () => {
+    const report = composeDriverReport({
+      pr: "42",
+      code: DRIVE_EXIT.INDETERMINATE,
+      state: null,
+      round: null,
+    });
+    expect(report.person_stop).toBeUndefined();
+    expect(report.cause).toBe("tool-failed");
+    expect(report.concluded).toBe(
+      "PR #42's drive stopped on a failure; the drive's log says what failed (exit 1)",
+    );
+    expect(report.suggested_next).toEqual({
+      step: "Read what the drive's log says failed, then re-arm the drive.",
+      owner: "person",
+      act: "Investigate",
+    });
+  });
+
+  test("never reads a recorded circuit stop into another exit's report", () => {
+    driverRuntime.personStop = {
+      park: "divergence-stop",
+      choice: "Finish by hand",
+    };
+    try {
+      const report = composeDriverReport({
+        pr: "42",
+        code: DRIVE_EXIT.STALLED,
+        state: null,
+        round: null,
+      });
+      expect(report.person_stop).toBeUndefined();
+      expect(report.cause).not.toBe("needs-person");
+      expect(report.concluded).not.toContain("stopped by a person");
+    } finally {
+      driverRuntime.personStop = null;
+    }
+  });
+
   test("redacts what the stop and the round name before measuring them", () => {
     const report = composeDriverReport({
       pr: "42",

@@ -5,7 +5,8 @@
  * parked item's question and how many more wait; a usage-limit stop names the
  * wall and when it resets; a refused sign-in asks a person to sign the account
  * in again; a check-runs listing cut short names the pages it
- * read; every other exit says what the terminal-state registry's
+ * read; a stop on a person's recorded answer to a circuit park names the
+ * park and the answer; every other exit says what the terminal-state registry's
  * `report.stop` says for it.
  */
 import { redactReportText } from "../../../../../shared/closing-report.ts";
@@ -195,6 +196,9 @@ export function stopText(
   }
   if (code === exitOf("FORGE_RATE_LIMITED"))
     return forgeLimitStop(pr, code, state);
+  const person = driverRuntime.personStop;
+  if (code === exitOf("INDETERMINATE") && person !== null)
+    return `PR #${pr}'s drive stopped by a person: the ${person.park} park was answered with ${oneLine(person.choice)}, so the drive stays stopped and asks nothing again (exit ${code})`;
   const probe = driverRuntime.stopProbe;
   if (probe?.code === code)
     return `PR #${pr} stopped at ${probe.state} (exit ${code}): ${probe.reason}`;

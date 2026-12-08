@@ -29,6 +29,11 @@
  *   stop's text alone is cut to the limit when it exceeds it, so the field
  *   always passes the check. Both parts are redacted before they are
  *   measured.
+ * - A stop on a person's recorded answer to a circuit park
+ *   (`driverRuntime.personStop`, exit `INDETERMINATE`) is no failure: its
+ *   report names the park and the answer (`person_stop`), with cause
+ *   `needs-person` and a next step that carries the answer out or arms the
+ *   drive past the ceiling, never the registry's tool-failure entry.
  * - A pass failure (`INDETERMINATE`) whose usage-limit scan was cut short
  *   before it found a wall (`driverRuntime.quotaScanTruncated`) says so in
  *   `concluded`, with cause `unknown` and a next step that looks for the
@@ -170,10 +175,32 @@ function applyRetrySafeStep(
   report.retry_safe = true;
 }
 
-/** The circuit answer this driver stopped on, which only its own report carries. */
-function applyPersonStop(report: ClosingReport, code: number): void {
-  if (code === exitOf("INDETERMINATE") && driverRuntime.personStop !== null)
-    report.person_stop = driverRuntime.personStop;
+/** The longest answer a person-stop's next step names, so the step stays within the check's bound. */
+const STOP_CHOICE_MAX = 80;
+
+/**
+ * What a stop on a person's recorded answer to a circuit park reports: the
+ * park and the answer (`person_stop`, which only the driver's own report
+ * carries), cause `needs-person`, and a next step that carries out that
+ * answer or arms the drive past the ceiling. The stop was chosen, not a
+ * failure, so the registry's tool-failure cause and its step to read the
+ * log for what failed never apply. Nothing for any other stop.
+ */
+function applyPersonStop(
+  report: ClosingReport,
+  pr: string,
+  code: number,
+): void {
+  const stop = driverRuntime.personStop;
+  if (code !== exitOf("INDETERMINATE") || stop === null) return;
+  const choice = cutTo(oneLine(redactReportText(stop.choice)), STOP_CHOICE_MAX);
+  report.person_stop = stop;
+  report.cause = "needs-person";
+  report.suggested_next = {
+    step: `A person answered the ${stop.park} park with ${choice}, which keeps the drive stopped: carry out that answer on the pull request by hand. To drive it on instead, arm it with arm-drive.ts ${pr} --past-ceiling.`,
+    owner: "person",
+    act: "Do",
+  };
 }
 
 /**
@@ -250,8 +277,8 @@ export function composeDriverReport(input: {
     refusedCredentialReport(code, state),
   );
   applyRetrySafeStep(base, failure, probe);
-  applyPersonStop(base, code);
   if (unscanned !== null) base.suggested_next = unscanned.next;
+  applyPersonStop(base, pr, code);
   const ask = parkAsk(code, state);
   return checkedDriverReport(base, ask, state, stop);
 }
