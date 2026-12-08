@@ -155,6 +155,17 @@ describe("diagnostic redaction boundaries", () => {
       expect(output).not.toContain("private-suffix");
     }
   });
+
+  test("finds overlapping credential and omission ranges in the original stream", () => {
+    const omitted = "abc private-suffix";
+    const input = `token=${omitted}\n`;
+    for (let at = 0; at <= input.length; at++) {
+      const redact = createDiagnosticRedactor([omitted]);
+      const output = redact(input.slice(0, at)) + redact(input.slice(at), true);
+      expect(output).toBe("token=[redacted]\n");
+      expect(output).not.toContain("private-suffix");
+    }
+  });
 });
 
 describe("ambiguous credential boundaries", () => {

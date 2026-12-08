@@ -170,23 +170,52 @@ function createOmissionRedactor(
   };
 }
 
+/** Mark exact omissions in their original stream positions before credential masking. */
+function markOmissions(
+  text: string,
+  omit: readonly string[],
+  mark: string,
+): string {
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (const value of omit)
+    for (let start = text.indexOf(value); start >= 0; ) {
+      ranges.push({ start, end: start + value.length });
+      start = text.indexOf(value, start + 1);
+    }
+  ranges.sort((a, b) => a.start - b.start || b.end - a.end);
+  let out = "";
+  let last = 0;
+  for (const range of ranges) {
+    if (range.start < last) {
+      last = Math.max(last, range.end);
+      continue;
+    }
+    out += text.slice(last, range.start) + mark;
+    last = range.end;
+  }
+  return out + text.slice(last);
+}
+
 /** Redact credentials and exact omissions before a diagnostic tail can retain either. */
 export function createDiagnosticRedactor(
   omit: readonly string[],
 ): (chunk: string, final?: boolean) => string {
-  const redactCredentials = createRedactor();
-  // Credential redaction must inspect the original stream, before an
-  // omission can hide an assignment key. Match the corresponding masked form
-  // of each omitted value afterwards so a whole environment value remains
-  // omitted even when it contains credential syntax itself.
-  const redactOmissions = createOmissionRedactor(
-    omit.map((value) => maskCredentials(value, "[redacted]")),
-  );
-  return (chunk, final = false) =>
-    redactOmissions(
-      redactCredentials(Buffer.from(chunk), final).toString("utf8"),
-      final,
-    );
+  let pending = "";
+  return (chunk, final = false) => {
+    pending += chunk;
+    if (!final) return "";
+    const ready = pending;
+    pending = "";
+    // The marker looks like a credential key. It therefore preserves the
+    // grammar's ability to mask an omitted assignment value while keeping the
+    // omission's original range unavailable to every later replacement.
+    let marker = "JIG_OMITTED_TOKEN";
+    while (ready.includes(marker)) marker += "_";
+    return maskCredentials(
+      markOmissions(ready, omit, marker),
+      "[redacted]",
+    ).replaceAll(marker, "[omitted]");
+  };
 }
 
 /** Keep the tail in memory and bound the file even while a large chunk arrives. */
