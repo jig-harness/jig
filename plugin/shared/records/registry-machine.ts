@@ -301,6 +301,16 @@ export const DISPATCHER: RecordKind[] = [
       "For each hourly cost-ledger row, the part of its requests, cost, unknown costs and 304 answers each repository took, where the transport knew the repository. The budget answer reads it to group spending by repository; what a row holds beyond its repositories' parts, and a row without any, counts as spent on no known repository.",
   },
   {
+    name: "outbound-cost-once",
+    medium: "machine",
+    owner: "shared/outbound/schema.ts",
+    at: "~/.local/state/jig/tracker/budget.sqlite",
+    table: "outbound_cost_once",
+    version: 1,
+    meaning:
+      "The idempotency key of each cost-ledger record written once (a provider pass's launch) and when it was written, kept seven days. The ledger writes the key with the record's totals and adds nothing for a key it holds.",
+  },
+  {
     name: "provider-pass",
     medium: "machine",
     owner: "shared/outbound/schema.ts",

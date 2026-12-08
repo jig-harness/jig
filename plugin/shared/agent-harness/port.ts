@@ -227,6 +227,22 @@ export interface HarnessUsage {
   partlyReported?: PartlyReported;
   /** The same usage by kind of token, where the harness's output separates them; absent where it does not. */
   tokens?: TokenBuckets;
+  /** Each model's share of the usage, where more than one used tokens; absent otherwise. */
+  byModel?: ModelUsage[];
+}
+
+/** The input (cached input included) and output one model used. */
+export interface ModelUsage {
+  model: string | null;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+/** The usage of several transcripts read together, and the tokens each was first to report. */
+export interface SourcedUsage {
+  usage: HarnessUsage;
+  /** One count per transcript, in order; together they are the usage's whole. */
+  shares: number[];
 }
 
 /**
@@ -322,6 +338,10 @@ export interface AgentHarness {
   ): SubagentTranscript[] | null;
   /** The tokens, model and cost a pass reported. */
   usage(output: string): Outcome<HarnessUsage, NotSupplied>;
+  /** Several transcripts' usage through one request index, for a harness that files subagents' apart. */
+  usageBySource?(
+    sources: readonly string[],
+  ): Outcome<SourcedUsage, NotSupplied>;
   /** An exit and its output as one of the closed failure classes. */
   classifyStop(
     code: number | null,

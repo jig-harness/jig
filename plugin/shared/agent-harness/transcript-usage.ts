@@ -19,10 +19,21 @@
  *   cache; it counts no cache writes, and its output includes reasoning.
  *
  * Each also reports its tokens by kind (`tokens`): the uncached input, the
- * cache-written and cache-read input, and the output.
+ * cache-written and cache-read input, and the output; and, where more than
+ * one model used them, each model's input and output (`byModel`), so each is
+ * priced at its own rate.
+ *
+ * Claude Code files a session's subagents apart, so its transcripts are read
+ * through one request index (`claudeCodeUsageBySource`): a request two of
+ * them hold is counted once, for the whole and for the one that first held it.
  */
 import { failed, ok, type Outcome } from "../outcome.ts";
-import type { HarnessUsage, NotSupplied } from "./port.ts";
+import type {
+  HarnessUsage,
+  ModelUsage,
+  NotSupplied,
+  SourcedUsage,
+} from "./port.ts";
 
 type Line = Record<string, unknown>;
 
@@ -156,42 +167,114 @@ function codexTotal(record: Line): CodexTotal | "invalid" | null {
   };
 }
 
-/** What a Claude Code transcript (one or several, joined by newlines) reports a pass used. */
-export function claudeCodeUsage(
+/** Each model's share of `uses`; `undefined` where fewer than two used any tokens, and `model` and the totals then say it all. */
+function byModelOf(uses: readonly ModelUsage[]): ModelUsage[] | undefined {
+  const models = new Map<string | null, ModelUsage>();
+  for (const use of uses) {
+    if (use.inputTokens + use.outputTokens === 0) continue;
+    const sum = models.get(use.model);
+    models.set(use.model, {
+      model: use.model,
+      inputTokens: (sum?.inputTokens ?? 0) + use.inputTokens,
+      outputTokens: (sum?.outputTokens ?? 0) + use.outputTokens,
+    });
+  }
+  return models.size > 1 ? [...models.values()] : undefined;
+}
+
+/** One request of the index, and the transcript that first held it. */
+interface Indexed {
+  source: number;
+  request: Request;
+}
+
+/** Add one transcript's requests to the index; why it does not read, else `null`. */
+function indexClaudeCode(
+  requests: Map<string, Indexed>,
   text: string,
-): Outcome<HarnessUsage, NotSupplied> {
-  const requests = new Map<string, Request>();
+  source: number,
+): string | null {
   const transcript = lines(text);
-  if (transcript === null)
-    return failed("not-supplied", "the transcript is malformed or incomplete");
+  if (transcript === null) return "the transcript is malformed or incomplete";
   for (const record of transcript) {
     const read = claudeRequest(record);
-    if (read === "invalid")
-      return failed("not-supplied", "the transcript has invalid token counts");
-    if (read !== null) requests.set(read.key, read.request);
+    if (read === "invalid") return "the transcript has invalid token counts";
+    if (read === null) continue;
+    requests.set(read.key, {
+      source: requests.get(read.key)?.source ?? source,
+      request: read.request,
+    });
   }
-  const all = [...requests.values()];
-  // No request read: the usage is unknown, never zero.
-  if (all.length === 0)
-    return failed("not-supplied", "the transcript reports no usage");
+  return null;
+}
+
+/** The whole usage of `all` requests. */
+function claudeTotal(all: readonly Request[]): HarnessUsage {
   const costs = all.map((r) => r.cost);
   const sum = (of: (r: Request) => number) =>
     all.reduce((total, r) => total + of(r), 0);
-  return ok({
+  const byModel = byModelOf(
+    all.map((r) => ({
+      model: r.model,
+      inputTokens: r.input,
+      outputTokens: r.output,
+    })),
+  );
+  return {
     inputTokens: sum((r) => r.input),
     outputTokens: sum((r) => r.output),
     model: mainModel(all),
-    costUsd:
-      all.length > 0 && costs.every((c) => c !== null)
-        ? costs.reduce((total: number, c) => total + (c ?? 0), 0)
-        : null,
+    costUsd: costs.every((c) => c !== null)
+      ? costs.reduce((total: number, c) => total + (c ?? 0), 0)
+      : null,
     tokens: {
       input: sum((r) => r.uncached),
       cacheWrite: sum((r) => r.cacheWrite),
       cacheRead: sum((r) => r.cacheRead),
       output: sum((r) => r.output),
     },
-  });
+    ...(byModel === undefined ? {} : { byModel }),
+  };
+}
+
+/** What several Claude Code transcripts report together, and each one's share of the tokens. */
+export function claudeCodeUsageBySource(
+  sources: readonly string[],
+): Outcome<SourcedUsage, NotSupplied> {
+  const requests = new Map<string, Indexed>();
+  for (const [source, text] of sources.entries()) {
+    const unread = indexClaudeCode(requests, text, source);
+    if (unread !== null) return failed("not-supplied", unread);
+  }
+  // No request read: the usage is unknown, never zero.
+  if (requests.size === 0)
+    return failed("not-supplied", "the transcript reports no usage");
+  const shares = sources.map(() => 0);
+  for (const { source, request } of requests.values())
+    shares[source] = (shares[source] ?? 0) + request.input + request.output;
+  const usage = claudeTotal([...requests.values()].map((r) => r.request));
+  return ok({ usage, shares });
+}
+
+/** What a Claude Code transcript (one or several, joined by newlines) reports a pass used. */
+export function claudeCodeUsage(
+  text: string,
+): Outcome<HarnessUsage, NotSupplied> {
+  const read = claudeCodeUsageBySource([text]);
+  return read.ok ? ok(read.value.usage) : read;
+}
+
+/** How far a session's running total rose, which `model` used. */
+function riseOf(
+  before: CodexTotal | null,
+  total: CodexTotal,
+  model: string | null,
+): ModelUsage {
+  return {
+    model,
+    inputTokens: Math.max(0, total.input - (before?.input ?? 0)),
+    outputTokens: Math.max(0, total.output - (before?.output ?? 0)),
+  };
 }
 
 /** What a Codex rollout (one or several, joined by newlines) reports a pass used: each session's last running total. */
@@ -202,6 +285,7 @@ export function codexUsage(text: string): Outcome<HarnessUsage, NotSupplied> {
   let session: CodexTotal | null = null;
   let model: string | null = null;
   let counted = false;
+  const rises: ModelUsage[] = [];
   const transcript = lines(text);
   if (transcript === null)
     return failed("not-supplied", "the transcript is malformed or incomplete");
@@ -219,7 +303,10 @@ export function codexUsage(text: string): Outcome<HarnessUsage, NotSupplied> {
     const total = codexTotal(record);
     if (total === "invalid")
       return failed("not-supplied", "the transcript has invalid token counts");
-    if (total !== null) session = total;
+    if (total !== null) {
+      rises.push(riseOf(session, total, model));
+      session = total;
+    }
   }
   if (session !== null) {
     input += session.input;
@@ -229,7 +316,9 @@ export function codexUsage(text: string): Outcome<HarnessUsage, NotSupplied> {
   }
   if (!counted)
     return failed("not-supplied", "the transcript reports no usage");
+  const byModel = byModelOf(rises);
   return ok({
+    ...(byModel === undefined ? {} : { byModel }),
     inputTokens: input,
     outputTokens: output,
     model,

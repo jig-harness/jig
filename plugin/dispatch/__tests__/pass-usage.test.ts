@@ -25,7 +25,12 @@ import { launchPass } from "../../shared/outbound/provider-budget.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import { removeRecord, type LaunchRecord } from "../lib/launches.ts";
 import type { MachineAccount, MachineConfig } from "../lib/machine-config.ts";
-import { passOutcome, passUsageOf } from "../lib/pass-usage.ts";
+import {
+  passOutcome,
+  passUsageOf,
+  passUsageRow,
+  recordPassUsage,
+} from "../lib/pass-usage.ts";
 import {
   providerIdentity,
   setProviderAdmissionHold,
@@ -454,6 +459,57 @@ describe("settling a provider launch again", () => {
     const rows = ledgerReport({}).rows;
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ requests: 1, cost: 1_250_000 });
+  });
+});
+
+describe("a request two subagent transcripts hold", () => {
+  it("is counted once, in the whole and in the roles' shares", () => {
+    const configDir = temp("pass-usage-claude-shared-");
+    const usage = {
+      input_tokens: 3,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+      output_tokens: 4,
+    };
+    claudeTranscripts(configDir, [
+      { id: "d1", role: "reviewer", usage },
+      { id: "d2", role: "explorer", usage },
+    ]);
+    // The second subagent's transcript repeats the first one's request.
+    const dir = join(configDir, "projects", "work-tree", SESSION, "subagents");
+    copyFileSync(join(dir, "agent-d1.jsonl"), join(dir, "agent-d2.jsonl"));
+    const root = temp("pass-usage-state-");
+    const record = subscriptionLaunch("claude", configDir, SESSION);
+    settleProviderEnd(record, { code: 0, output: "" }, { root });
+    const row = passUsageOf(record.id, root);
+    expect(row?.subagentTokens).toBe(7);
+    expect(Object.values(row?.subagentRoles ?? {})).toEqual([7]);
+    expect(row?.inputTokens).toBe(250_000 + 3);
+  });
+});
+
+describe("settling a launch whose ledger write was lost", () => {
+  it("adds the pass to the ledger though its usage row is already there", () => {
+    const { account, record } = providerLaunch();
+    const root = temp("pass-usage-state-");
+    recordPassUsage(
+      passUsageRow({
+        record,
+        ran: { code: 0 },
+        usage: null,
+        subagents: null,
+        billing: "pay-per-token",
+        costMicros: null,
+        nowMs: currentMs(),
+      }),
+      root,
+    );
+    settleProviderEnd(
+      record,
+      { code: 0, output: "" },
+      { readMachine: machine(account), root },
+    );
+    expect(ledgerReport({}).rows).toMatchObject([{ requests: 1 }]);
   });
 });
 

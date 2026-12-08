@@ -16,7 +16,10 @@ import { swallow } from "../errors.ts";
 import { failed } from "../outcome.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
 import { routeWords } from "./route-words.ts";
-import { claudeCodeUsage } from "./transcript-usage.ts";
+import {
+  claudeCodeUsage,
+  claudeCodeUsageBySource,
+} from "./transcript-usage.ts";
 import type {
   AccountIdentity,
   AgentHarness,
@@ -291,6 +294,7 @@ export const claudeCode: AgentHarness = {
   transcript,
   subagentTranscripts,
   usage: claudeCodeUsage,
+  usageBySource: claudeCodeUsageBySource,
   classifyStop: () => NOT_SUPPLIED("stop classification"),
   capabilities,
 };

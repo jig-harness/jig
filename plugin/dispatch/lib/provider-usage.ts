@@ -71,29 +71,21 @@ const NOTHING_READ: LaunchUsageRead = { usage: null, subagents: null };
 /** The role a subagent with no recorded role is counted under. */
 const UNKNOWN_ROLE = "unknown";
 
-/** All four kinds of a usage's tokens; its input and output where it does not separate them. */
-function tokensOf(usage: PassUsage): number {
-  const t = usage.tokens;
-  return t === undefined
-    ? usage.inputTokens + usage.outputTokens
-    : t.input + t.cacheWrite + t.cacheRead + t.output;
-}
-
-/** What `usage` reads of each subagent transcript, by its role. */
+/** The subagents' shares of the launch's tokens, by role. */
 function subagentUsage(
-  read: (text: string) => PassUsage | null,
-  subagents: readonly { text: string; role: string | null }[],
+  subagents: readonly { role: string | null }[],
+  shares: readonly number[],
 ): SubagentUsage | null {
   if (subagents.length === 0) return null;
   const byRole = new Map<string, number>();
   let tokens = 0;
-  for (const subagent of subagents) {
-    // A subagent whose transcript holds no request used nothing.
-    const used = read(subagent.text);
-    if (used === null) continue;
+  for (const [index, subagent] of subagents.entries()) {
+    // A subagent first to report no request used nothing of its own.
+    const used = shares[index] ?? 0;
+    if (used === 0) continue;
     const role = subagent.role ?? UNKNOWN_ROLE;
-    byRole.set(role, (byRole.get(role) ?? 0) + tokensOf(used));
-    tokens += tokensOf(used);
+    byRole.set(role, (byRole.get(role) ?? 0) + used);
+    tokens += used;
   }
   // Role names come from harness metadata and may be any string, including
   // `__proto__`; an ordinary object would treat that as a prototype mutation.
@@ -170,10 +162,34 @@ function launchTexts(
   return read;
 }
 
+/** The sessions' and their subagents' transcripts, read as one. */
+function readTogether(
+  harness: Harness,
+  texts: readonly SessionTexts[],
+): LaunchUsageRead {
+  const sessions = texts.map((t) => t.text);
+  const subagents = texts.flatMap((t) => t.subagents);
+  const sources = [...sessions, ...subagents.map((s) => s.text)];
+  if (harness.usageBySource === undefined) {
+    const usage = harness.usage(sources.join("\n"));
+    return usage.ok ? { usage: usage.value, subagents: null } : NOTHING_READ;
+  }
+  const read = harness.usageBySource(sources);
+  if (!read.ok) return NOTHING_READ;
+  return {
+    usage: read.value.usage,
+    subagents: subagentUsage(
+      subagents,
+      read.value.shares.slice(sessions.length),
+    ),
+  };
+}
+
 /**
  * What the launch's sessions report it used. Each session's subagents'
- * transcripts, where its harness files them apart, are read with it: their
- * requests count once in the whole, and apart as `subagents`.
+ * transcripts, where its harness files them apart, are read with it through
+ * one request index: a request counts once in the whole, and a subagent's
+ * apart as `subagents`.
  */
 export function launchUsageRead(
   record: Pick<LaunchRecord, "vendor" | "configDir" | "createdAt">,
@@ -184,17 +200,7 @@ export function launchUsageRead(
     return NOTHING_READ;
   const texts = launchTexts(harness, record, sessions);
   if (texts === null || texts.length === 0) return NOTHING_READ;
-  const read = (text: string) => {
-    const usage = harness.usage(text);
-    return usage.ok ? usage.value : null;
-  };
-  const subagents = texts.flatMap((t) => t.subagents);
-  const usage = read(
-    [...texts.map((t) => t.text), ...subagents.map((s) => s.text)].join("\n"),
-  );
-  return usage === null
-    ? NOTHING_READ
-    : { usage, subagents: subagentUsage(read, subagents) };
+  return readTogether(harness, texts);
 }
 
 /** What the launch's sessions report it used; `null` when nothing was read. */

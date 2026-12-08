@@ -14,4 +14,6 @@ release: minor
   as unavailable or partial, never as zero; a launch settled twice keeps one
   row and adds one request to the cost ledger. A provider pass's cost now
   also counts the requests of Claude Code subagents whose transcripts sit
-  beside their session's. **Consumer action:** none.
+  beside their session's, each request once; a pass more than one model ran
+  is priced model by model, and its cost is unknown when one of them has no
+  configured price. **Consumer action:** none.

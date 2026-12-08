@@ -13,8 +13,9 @@
  *    (`shared/outbound/provider-budget.ts`), and the hourly ledger gains the
  *    pass under `model-provider:<provider>` and its stage. A flat-rate
  *    plan's pass is recorded as flat, not priced per token.
- *    The hourly ledger gains the pass only when its pass-usage row was not
- *    already there, so settling the same launch again adds nothing.
+ *    Each of the three writes (the budget row, the pass-usage row and the
+ *    ledger's) is keyed by the launch, so one that failed is written again
+ *    and settling the same launch again adds nothing.
  * 2. **Its refusal.** A pass of the wrapper's own (a pickup's, a follow-up's,
  *    a steward's) that failed on a provider's refusal parks its account by
  *    class (`provider-park.ts`). A drive's refusal reaches the account through
@@ -70,6 +71,10 @@ import type { Ran } from "./run-stage.ts";
 
 /** The caller a pass's ledger row names: the dispatcher that started it. */
 const CALLER = "dispatch";
+
+/** How often a provider launch's writes are tried, and how long between tries. */
+const SETTLE_ATTEMPTS = 3;
+const SETTLE_RETRY_MS = 100;
 
 /** The machine file's account the launch was admitted on, by its name and identity; `undefined` when it no longer lists one. */
 function accountOf(
@@ -322,11 +327,21 @@ function settleBudget(
   usage: PassUsage | null,
   cost: ReturnType<typeof passCost>,
   nowMs: number,
-): void {
-  settlePass(
+): boolean {
+  return settlePass(
     budgetEnd(record, ran, usage, cost, parkZone(account), nowMs),
     fallbackRow(record, account, nowMs),
   );
+}
+
+/** Make each write that has not landed, a bounded number of times; each is safe to repeat. */
+function writeAll(writes: readonly (() => boolean)[]): void {
+  let pending = writes;
+  for (let attempt = 1; ; attempt++) {
+    pending = pending.filter((write) => !write());
+    if (pending.length === 0 || attempt === SETTLE_ATTEMPTS) return;
+    Bun.sleepSync(SETTLE_RETRY_MS);
+  }
 }
 
 /** Record what the launch cost, on the budget record and the ledger. */
@@ -338,22 +353,24 @@ function settleCost(
 ): void {
   const { nowMs } = at;
   const { read, cost, partial } = costOf(record, account, ran, at);
-  const usage = read.usage;
-  settleBudget(record, account, ran, usage, cost, nowMs);
   const billing = account?.provider?.billing ?? "pay-per-token";
   const row = { read, billing, costMicros: cost.costMicros, partial };
-  // The launch was settled before: its hour already counts it.
-  if (writeUsage(record, ran, row, at) === "already") return;
-  recordPassLedger({
-    provider: record.provider.provider,
-    identity: record.provider.identity,
-    action: record.action,
-    repository: record.repo.toLowerCase(),
-    cost,
-    durationMs: Math.max(0, nowMs - parseMs(record.createdAt)),
-    at: nowMs,
-    caller: CALLER,
-  });
+  writeAll([
+    () => settleBudget(record, account, ran, read.usage, cost, nowMs),
+    () => writeUsage(record, ran, row, at) !== "unwritten",
+    () =>
+      recordPassLedger({
+        launch: record.id,
+        provider: record.provider.provider,
+        identity: record.provider.identity,
+        action: record.action,
+        repository: record.repo.toLowerCase(),
+        cost,
+        durationMs: Math.max(0, nowMs - parseMs(record.createdAt)),
+        at: nowMs,
+        caller: CALLER,
+      }),
+  ]);
   sayOverCeiling(record, account, cost);
 }
 

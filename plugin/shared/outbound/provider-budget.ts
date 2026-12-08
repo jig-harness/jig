@@ -277,8 +277,8 @@ export function settlePass(
   end: PassEnd,
   fallback: Omit<Reservation, "at" | "zone">,
   path = currentLedgerPath(),
-): void {
-  writing(path, "record a pass's cost", (db) => {
+): boolean {
+  return writing(path, "record a pass's cost", (db) => {
     const day = capDay(end.at, end.zone);
     const known = db
       .query("SELECT started_at, ended_at FROM provider_pass WHERE launch = ?")

@@ -18,8 +18,7 @@
  *   the account's name, the harness, the model, a subagent's role), never
  *   transcript text.
  * - **Once per launch.** The launch id is the key, and a second settlement
- *   of the same launch writes nothing (`recordPassUsage` says so, and the
- *   caller then adds nothing to the hourly ledger either).
+ *   of the same launch writes nothing (`recordPassUsage` says so).
  *
  * Its rows go with their launch's row when the tick prunes it
  * (`pruneLaunches`). Best effort: a row that cannot be written never keeps

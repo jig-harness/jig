@@ -232,6 +232,68 @@ describe("a pass's cost", () => {
     });
   });
 
+  test("a pass two models ran is priced model by model, and unknown when one has no price", () => {
+    const request = (id: string, model: string, input: number) =>
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          id,
+          model,
+          usage: {
+            input_tokens: input,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+            output_tokens: 0,
+          },
+        },
+      });
+    const read = claudeCode.usage(
+      [request("a", "cheap", 1_000_000), request("b", "dear", 2_000_000)].join(
+        "\n",
+      ),
+    );
+    if (!read.ok) throw new Error(read.failure.reason);
+    const cheap = { id: "cheap", price: { input: "1.00", output: "1.00" } };
+    const dear = { id: "dear", price: { input: "10.00", output: "10.00" } };
+    expect(
+      passCost(read.value, "pay-per-token", [cheap, dear]).costMicros,
+    ).toBe(21_000_000);
+    expect(passCost(read.value, "pay-per-token", [cheap]).source).toBe(
+      "unknown",
+    );
+  });
+
+  test("a Codex session that changed models keeps each one's tokens apart", () => {
+    const context = (model: string) =>
+      JSON.stringify({ type: "turn_context", payload: { model } });
+    const total = (input: number, output: number) =>
+      JSON.stringify({
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: {
+              input_tokens: input,
+              cached_input_tokens: 0,
+              output_tokens: output,
+            },
+          },
+        },
+      });
+    const read = codex.usage(
+      [context("a"), total(10, 1), context("b"), total(30, 5)].join("\n"),
+    );
+    expect(read).toMatchObject({
+      ok: true,
+      value: {
+        byModel: [
+          { model: "a", inputTokens: 10, outputTokens: 1 },
+          { model: "b", inputTokens: 20, outputTokens: 4 },
+        ],
+      },
+    });
+  });
+
   test("where only some requests reported a cost, the price covers the other tokens alone", () => {
     const usage = {
       inputTokens: 1_400_000,
