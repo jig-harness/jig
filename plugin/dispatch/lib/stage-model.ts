@@ -29,6 +29,7 @@ import { runtimeModel } from "../../shared/model-families.ts";
 import { attempt, ok, type Outcome } from "../../shared/outcome.ts";
 import {
   routingModelCell,
+  workBatchModelCell,
   type Stage,
   type Tier,
 } from "../../skills/do-item/scripts/lib/routing.ts";
@@ -103,7 +104,9 @@ export function stageModel(
   const routing = stageRouting(values, env);
   if (!routing.ok) return routing;
   const read = attempt("unreadable", "the routing section does not read", () =>
-    routingModelCell(routing.value, runtime, tier, stage),
+    stage === "work_batch"
+      ? workBatchModelCell(routing.value, runtime)
+      : routingModelCell(routing.value, runtime, tier, stage),
   );
   if (!read.ok) return read;
   const cell = read.value;

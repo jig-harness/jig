@@ -517,6 +517,7 @@ async function applyStages(
           await applyPickups(apply, repo, report, {
             admit: inputs.admitPickups,
             section,
+            values: inputs.values,
             tracker,
             keys,
             branchPattern: join.branchPattern,

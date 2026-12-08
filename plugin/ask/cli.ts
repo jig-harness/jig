@@ -242,7 +242,7 @@ function trackerOf(
 async function loginFor(r: Reading, address: Address): Promise<string | null> {
   if (address.station === "pickup" || address.station === "account")
     return null;
-  const read = await readLogin(r);
+  const read = await readLogin(r, address.repo);
   const login = read.ok ? read.value : null;
   r.note(
     login === null

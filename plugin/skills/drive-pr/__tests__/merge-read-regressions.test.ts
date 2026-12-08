@@ -63,6 +63,7 @@ it("updates an existing announcement when the same head changes lanes", async ()
     appendFileSync(root + "/calls", JSON.stringify(args) + "\\n");
     const file = root + "/body";
     if (args.includes("PATCH")) { const value = await Bun.stdin.json(); writeFileSync(file, value.body); console.log("{}"); }
+    else if (args.some((a) => a.endsWith("/permission"))) console.log(JSON.stringify({ permission: "write" }));
     else if (args.some((a) => a.includes("/issues/comments/"))) console.log(JSON.stringify({ body: readFileSync(file, "utf8") }));
     else console.log(JSON.stringify([[{ id: 1, body: readFileSync(file, "utf8"), user: { login: "maintainer" }, author_association: "OWNER" }]]));
   `,

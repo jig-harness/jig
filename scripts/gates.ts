@@ -23,6 +23,7 @@ import {
 } from "./dispatch-gates.ts";
 import { cli } from "../lib/cli.ts";
 import { couldNotCheck } from "../lib/findings.ts";
+import { checkWebsiteSyncRecord } from "./check-website-sync-record.ts";
 import { checkLinks } from "./check-md-links.ts";
 import { checkInstructionPaths } from "./check-instruction-paths.ts";
 import { checkTables } from "./check-md-tables.ts";
@@ -224,6 +225,7 @@ export const CHECKS: Stage[] = [
   // a package run install scripts is judged before any script can run.
   check("check-supply-chain-lockstep.ts", checkSupplyChainLockstep),
   check("check-md-links.ts", checkLinks),
+  check("check-website-sync-record.ts", checkWebsiteSyncRecord),
   check("check-instruction-paths.ts", checkInstructionPaths),
   check("check-skill-fallbacks.ts", checkSkillFallbacks),
   check("check-md-tables.ts", checkTables),

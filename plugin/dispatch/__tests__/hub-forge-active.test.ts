@@ -194,7 +194,7 @@ describe("the bound an enrolled tick holds an open pull request's copy to", () =
   const idle = Array.from({ length: 2 * STALE_ON_FORGE }, (_, at) => at + 1);
   const half = idle.length / 2;
 
-  it("serves fresh pull requests with capped or untrusted comments, listing their comments on the forge", async () => {
+  it("serves fresh pull requests with capped or untrusted comments, listing on the forge only the comments the copy does not hold", async () => {
     const now = currentMs();
     const copy = copyOf(idle.length + 2);
     confirm(copy, idle, now, 5 * MINUTE_MS, false);
@@ -210,7 +210,11 @@ describe("the bound an enrolled tick holds an open pull request's copy to", () =
     if (!read.ok) return;
     expect(read.value.source).toBe("hub");
     expect(read.value.open).toHaveLength(idle.length + 2);
-    expect([...read.value.overflow].sort((a, b) => a - b)).toEqual(idle);
+    // The host verifies each author's repository permission itself, so the
+    // copy's comments by a person it reads as untrusted are served.
+    expect([...read.value.overflow].sort((a, b) => a - b)).toEqual(
+      idle.slice(0, half),
+    );
   });
 
   it("holds to the active bound pull requests whose comments the copy does not hold when the hub's world view says they are active", async () => {
@@ -260,7 +264,9 @@ describe("the bound an enrolled tick holds an open pull request's copy to", () =
     const read = await answer.value.repository("/unused");
     if (!read.ok) throw new Error(read.failure.reason);
     expect(read.value.source).toBe("hub");
-    expect([...read.value.overflow].sort((a, b) => a - b)).toEqual(idle);
+    expect([...read.value.overflow].sort((a, b) => a - b)).toEqual(
+      idle.slice(0, half),
+    );
   });
 
   it("holds to the active bound pull requests whose comments the copy does not hold without a complete hub ledger assessment", async () => {

@@ -330,8 +330,13 @@ declares, and marks each tree in it `runtime: agent-tool`.
 The agent tool holds no session admission and keeps no registry, and a
 subagent at work rarely shows as a process inside its tree (the session
 running it has its working directory elsewhere), so what admits these trees
-is the idle guard: nothing in the tree, and no entry in its `HEAD` log in the git
-directory, changed for `idle_days`, and no process holds it. What makes removal safe is the rest of
+is the idle guard and the absence of a process holding the tree. The guard
+uses the latest modification time in the tree and the verified modification
+time of its `HEAD` reflog (Git's record of moves of `HEAD`), rather than a
+committer-controlled timestamp embedded in an entry. Rewriting the reflog
+during clone maintenance therefore restarts the guard conservatively. If the
+reflog has no entries, the guard still counts the log file's own write
+time beside the tree's modification times, and the receipt says so. What makes removal safe is the rest of
 the proof, which applies unchanged: a tree is
 collected only when it is clean (no changes, hidden index flags, operation in
 progress or ignored content no rule accounts for), no open pull request

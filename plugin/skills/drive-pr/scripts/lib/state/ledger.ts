@@ -23,8 +23,7 @@
  * `kind`, `ledgerVersion: 1`) still reads here.
  *
  * A ledger or a claim is trusted only when its author is the drive's own
- * login or carries the owner, member or collaborator association GitHub
- * computes from repository permissions (`shared/trusted-authors.ts`); any
+ * login or has verified repository write access (`shared/trusted-authors.ts`); any
  * other comment opening with a marker is ignored and reported. When two
  * creations race, the lower comment id is canonical.
  */
@@ -53,7 +52,10 @@ import {
   localWriter,
   type Writer,
 } from "../../../../../shared/records/writer.ts";
-import { isTrustedAuthor } from "../../../../../shared/trusted-authors.ts";
+import {
+  isTrustedAuthor,
+  type VerifiedAuthor,
+} from "../../../../../shared/trusted-authors.ts";
 import { stallThresholdMs } from "../doctor.ts";
 import {
   type DriveState,
@@ -741,7 +743,7 @@ export function parseClaim(body: string): TakeoverClaim | null {
 }
 
 /** One issue comment, as far as the ledger reads it. */
-export interface ForgeComment {
+export interface ForgeComment extends VerifiedAuthor {
   id: number;
   login: string;
   association: string;
@@ -770,6 +772,8 @@ export interface LedgerSnapshot {
   malformed: ForgeComment[];
   /** Comments opening with a marker whose author is not trusted. */
   untrusted: ForgeComment[];
+  /** Marker comments whose author's repository permission could not be read. */
+  unreadable: ForgeComment[];
   /** Trusted, well-formed takeover claims, ascending by id. */
   claims: ClaimComment[];
   /** The highest generation among the trusted ledgers, `0` for none. */
@@ -777,17 +781,23 @@ export interface LedgerSnapshot {
 }
 
 function isTrusted(c: ForgeComment, selfLogin: string | null): boolean {
-  return isTrustedAuthor(c.login, c.association, selfLogin);
+  return isTrustedAuthor(
+    c.login,
+    c.association,
+    selfLogin,
+    c.authorRepositoryWriter === true,
+  );
 }
 
 /** Which drive marker a comment opens with, from a trusted author or not. */
 function markerKind(
   c: ForgeComment,
   selfLogin: string | null,
-): "ledger" | "claim" | "untrusted" | null {
+): "ledger" | "claim" | "untrusted" | "unreadable" | null {
   const isLedger = opensWith(c.body, LEDGER_MARKER);
   const isClaim = opensWith(c.body, CLAIM_MARKER);
   if (!isLedger && !isClaim) return null;
+  if (c.authorRepositoryWriter === null) return "unreadable";
   if (!isTrusted(c, selfLogin)) return "untrusted";
   return isClaim ? "claim" : "ledger";
 }
@@ -796,6 +806,7 @@ interface Sorted {
   ledgers: Array<{ comment: ForgeComment; parsed: ParsedLedger }>;
   malformed: ForgeComment[];
   untrusted: ForgeComment[];
+  unreadable: ForgeComment[];
   claims: ClaimComment[];
   maxGeneration: number;
 }
@@ -807,6 +818,7 @@ function sortComment(
   kind: ReturnType<typeof markerKind>,
 ): void {
   if (kind === "untrusted") into.untrusted.push(c);
+  if (kind === "unreadable") into.unreadable.push(c);
   if (kind === "claim") {
     const claim = parseClaim(c.body);
     if (claim !== null) into.claims.push({ id: c.id, claim });
@@ -830,6 +842,7 @@ export function snapshotFrom(
     ledgers: [],
     malformed: [],
     untrusted: [],
+    unreadable: [],
     claims: [],
     maxGeneration: 0,
   };
@@ -841,6 +854,7 @@ export function snapshotFrom(
     duplicates: rest.map((l) => l.comment),
     malformed: into.malformed,
     untrusted: into.untrusted,
+    unreadable: into.unreadable,
     claims: into.claims,
     maxGeneration: into.maxGeneration,
   };

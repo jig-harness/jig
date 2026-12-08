@@ -805,7 +805,7 @@ not resolve it either.
 | `drive.churn_rounds` | `0`, or a whole number from 2 to 12 | `4` | drive-pr | The structural-churn brake: how many consecutive rounds one file may draw findings, none of them `high` or `blocker`, and change between each pair of consecutive reviewed heads, before the drive parks itself under the `structural-churn` class with [`HITL_PARKED`](protocol/drive-exits.md#when-the-drive-parks-itself-on-structural-churn). The same brake parks a file that returns to an earlier content. `0` turns the brake off, both kinds. At most 12, the longest streak the drive's state can hold. `DRIVE_PR_CHURN_ROUNDS` sets it for one run and wins over the file. Any other value stops the round as `INDETERMINATE` ([the structural-churn park](skills/drive-pr/README.md#the-structural-churn-park)) |
 | `drive.pass_deadline_retries` | whole number ≥ 0 | `2` | drive-pr | How many passes one drive restarts, whether a pass was killed at its deadline or exited with a process it started still running in the background, whether or not it left work in the tree (the driver stops the process first). The count is kept in the drive state across re-arms and takeovers until the drive converges or the pull request closes: the driver reports what the pass left in the tree, leaves it there and starts the next round. Past this many a pass killed at its deadline stops the drive with [`PASS_DEADLINE`](protocol/drive-exits.md), saying the budget is spent, and a pass that left a background process is taken as finished once the process is stopped; `0` stops at the first. A value that is not a whole number of at least 0 stops the drive |
 | `drive.ci_repair_rounds` | whole number ≥ 0 | `2` | drive-pr | How many CI-repair passes a drive spends per head and failing check once the final CI on the converged head comes back red; `0` disables repair and diagnosis. Spending a positive budget starts one diagnosing session on the head. The repository's CI cost and flake posture, so every host that drives it spends the same. `DRIVE_PR_CI_REPAIR_ROUNDS` sets it for one run and wins over the file. A failed-job retry (`ci.rerun_failed_once`) and an infrastructure re-run spend none of it |
-| `drive.pass_model` | one word: a model id, a Claude Code alias, or a complexity tier (`simple`, `standard`, `complex`; `execution` and `strategic` read as `standard` and `complex`) | `sonnet`, Claude Code's alias for the latest Sonnet | drive-pr, do-item | The model each pass of a drive runs on: the arm command both skills build carries it as `claude --model <model> -p …`, and `drive.ts` adds it after `claude` to a pass command that names no model of its own. A tier resolves through the same tier-to-model table as the implementer's route (`routing.models`, row `claude-code`), and in a drive the dispatcher starts through the `rearm` row of `routing.stages` first, whose `claude-code.standard` cell is also the model when this field is not set. The `--pass-model` flag of `drive.ts` and of `arm-drive.ts` overrides it for one drive. The driver log and the `drives.ts` listing name the model. The setting is Claude Code's; `--pass-model` also overrides a Codex pass and resolves tiers through `routing.models.codex`. Without that flag, a Codex pass runs on its own `-m`, else the standard tier of `routing.models.codex` (by default `terra`, given as `gpt-5.6-terra`), and any other pass command chooses its own model. A value must not start with a dash or contain whitespace, commas, semicolons, equals signs or NUL; otherwise the drive stops |
+| `drive.pass_model` | one word: a model id, a Claude Code alias, or a complexity tier (`simple`, `standard`, `complex`; `execution` and `strategic` read as `standard` and `complex`) | `sonnet`, Claude Code's alias for the latest Sonnet | drive-pr, do-item | The model each pass of a drive runs on: the arm command both skills build carries it as `claude --model <model> -p …`, and `drive.ts` adds it after `claude` to a pass command that names no model of its own. A tier resolves through the same tier-to-model table as the implementer's route (`routing.models`, row `claude-code`), and in a drive the dispatcher starts through the `rearm` row of `routing.stages` first, whose `claude-code.standard` cell is also the model when this field is not set. The `--pass-model` flag of `drive.ts` and of `arm-drive.ts` overrides it for one drive. The driver log and the `drives.ts` listing name the model. A configured `ci_repair` role selects the model for automated CI repair passes unless the drive was started with `--pass-model`. The setting is Claude Code's; `--pass-model` also overrides a Codex pass and resolves tiers through `routing.models.codex`. Without that flag, a Codex pass runs on its own `-m`, else the standard tier of `routing.models.codex` (by default `terra`, given as `gpt-5.6-terra`), and any other pass command chooses its own model. A value must not start with a dash or contain whitespace, commas, semicolons, equals signs or NUL; otherwise the drive stops |
 | `drive.pass_args` | list of words, each a string without spaces, such as `[--permission-mode, bypassPermissions]`. Only the host's user file or one run's environment sets it | `[]`: the pass command carries no extra arguments | drive-pr, do-item, dispatch | Extra arguments for a Claude Code pass command on this host: the arm command both skills build carries them before `-p` (`claude --model <model> <words> -p …`), and `drive.ts` adds them before `-p` to a pass command that carries no arguments of its own, as the dispatcher's wrapper does to a follow-up's headless pass. A command that carries its own (the arm command, or a re-arm or takeover command a stopped drive printed) is kept as written. The `--pass-args "<words>"` flag of `drive.ts` and of `arm-drive.ts` overrides it for one drive: one value, split on spaces, and empty for none. The driver log and the `drives.ts` listing name the [permission mode](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) each pass runs in (`inherited` when the command sets none: Claude Code's own settings decide). A headless Claude pass can commit only where its approval source allows it: a permission mode `drive.pass_args` names, or an allow rule of Claude Code's own settings (`--allowedTools`, `permissions.allow`). Where nothing allows the commit, a conflict re-drive stops with [`PR_CONFLICTING`](protocol/drive-exits.md) again at the same change and the dispatcher notifies a person. A repository's file that sets it, an empty list included, stops the drive with an error naming the field; [a host's opt-in](#a-hosts-opt-in-to-bypass) says why, and what the setting risks. It cannot hold `--model` (set `drive.pass_model`) or `-p`/`--print` (the drive writes the prompt), and it cannot end in an option that needs a value, such as `--permission-mode`, since the drive's `-p` would be read as that value; `--pass-args` follows the same rules. A Codex pass takes `drive.codex_pass_args` instead; a pass command of any other tool ignores both fields, and the driver log says so. A value that is not a list of words stops the drive with a message naming the field |
 | `drive.codex_pass_args` | list of words, each a string without spaces, such as `[--dangerously-bypass-hook-trust]`. Only the host's user file or one run's environment sets it | `[]`: a Codex pass command carries no extra arguments | drive-pr, do-item, dispatch | Extra arguments for a Codex pass command on this host, after `codex exec` (after `--dangerously-bypass-approvals-and-sandbox` when `drive.codex_bypass` adds it) and before the prompt. An arm from a Codex session writes them into the pass command; `drive.ts` adds them to a Codex pass command that carries no arguments of its own (`codex exec`, its `-m`, the bypass and the prompt) and keeps one that carries its own as written, so a re-arm or takeover command a stopped drive printed runs the arguments it shows; words the command already carries are not added twice. The dispatcher reads it with `drive.codex_bypass`, and the launch record keeps what the run read, so the drive, follow-up, pickup or steward pass it launches on a Codex account carries those words. There is no flag for one drive: `--pass-args` is Claude Code's, and its empty value means no extra arguments for either. A repository's file that sets it, an empty list included, stops the drive with an error naming the field ([a host's opt-in](#a-hosts-opt-in-to-bypass)). It cannot hold `-m`/`--model` or `-c model=…` (`routing.models.codex` sets the model), `--dangerously-bypass-approvals-and-sandbox` (`drive.codex_bypass` adds it), `-i`/`--image` (it would read the prompt as an image), `-` or `--`, or a word that is neither an option nor an option's value, which Codex would read as the prompt or a subcommand such as `exec`; and it cannot end in an option that needs a value, such as `--sandbox`, since the prompt would be read as that value. A value that is not such a list stops the drive, fails an arm from a Codex session and keeps the dispatcher from admitting a Codex account, naming the field |
 | `drive.codex_bypass` | `true`, `false`. Only the host's user file or one run's environment sets it | `false`: a Codex pass carries no bypass, and Codex's own configuration decides | drive-pr, do-item, dispatch | Whether a Codex pass on this host runs with `--dangerously-bypass-approvals-and-sandbox`, which means no sandbox and no approvals. An arm from a Codex session writes it into the pass command. The dispatcher admits a Codex account only where it is `true`, for any launch, and says why on every run where it is not ([the machine's dispatch file](#the-machines-dispatch-file)); the launch record keeps what the run judged, so the launched pass does what was admitted. `drive.ts` adds no bypass to a Codex pass command, so one armed without the setting still starts and its driver log says `inherited`. A repository's file that sets it stops the drive with an error naming the field ([a host's opt-in](#a-hosts-opt-in-to-bypass)). A value that is neither `true` nor `false` fails an arm from a Codex session and keeps the dispatcher from admitting a Codex account, naming the field |
@@ -955,7 +955,7 @@ What each level permits:
 
 No level decides a class the registry reserves. A person reverses a
 provisional decision by commenting on its thread (or on the pull request
-with a line `answer <key>: …`) as an owner, member or collaborator; the drive
+with a line `answer <key>: …`) as the signed-in user or an author with verified repository write access; the drive
 then parks it under `human-thread`. An unresolve alone reverses nothing.
 
 **`wide` and `off_hours` are not yet validated.** They ship opt-in as a
@@ -1200,9 +1200,10 @@ the pass itself keeps the agent's own
 | `routing.raise.sizes` | list of sizes | The known sizes (the size facet's values where the label taxonomy has a size group, with `work_batch.sizes`, else `issue_tracker.labels.batch_sizes`, and `review.taxonomy.sizes`) outside `issue_tracker.labels.batch_sizes`; `[large]` where that leaves none | do-item | Sizes that move the effort up one step, matched as [rule matchers](protocol/rule-matchers.md) say: against the item's size facet where the repository has one, else against its labels. A batchable size never raises by default |
 | `routing.raise.reviews` | `true` or `false` | `true` | do-item | Whether an area with a mandatory review (`review.skills` naming a skill) among the areas the item's labels reach through `do_item.agents.codearea_areas`, and every area their `impliedBy` closure adds, moves the effort up one step |
 | `routing.models` | map from a runtime (`claude-code`, `codex`, or any other runtime name) to `{simple, standard, complex}`, each a model the runtime takes: a [family alias](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) or any other model identifier, which for a runtime with a list of families must have its tier declared in `routing.model_tiers` (or its older spelling `routing.family_tiers`) unless the list already names it (a family alias or a cataloged release ID such as `gpt-5.6-terra`) | `claude-code: {simple: sonnet, standard: sonnet, complex: opus}`, `codex: {simple: terra, standard: terra, complex: sol}` | do-item, drive-pr, dispatch | Where a complexity tier becomes a model: a route names a tier, never a model, and `drive.pass_model` set to a tier resolves here too (that field may also name a model directly). The dispatcher reads the row of the agent a session runs in, which the account's vendor picks: a repository names a model per runtime here, never an agent. A cell a row leaves out keeps its runtime's default; a runtime with no defaults names every tier, and a runtime with no row gets no model, its routes recorded and not applied. Claude Code is given the alias; Codex is given the model the family names today (`terra` runs as `gpt-5.6-terra`), from the plugin's one list of families (`plugin/shared/model-families.ts`); a model outside the list is given as written. A Codex pass of a drive with no model of its own runs on the `codex` row's `standard` model. The legacy keys `execution` and `strategic` read as `standard` and `complex`, and an `execution` model is also `simple`'s unless the row names `simple`; a row naming a legacy key and its new key with different models is refused. This row is the all-stages one; [`routing.stages`](#the-open-model-vocabulary) replaces a cell for one stage |
-| `routing.model_tiers` | map from a runtime to a map from a model identifier or family alias to `{tier, reason}`, the tier one of M0's `scout`, `execution`, `strategic`, `judgment` | Each listed family's tier from the plugin's list | do-item, drive-pr, dispatch | The M0 tier of a model the list does not name, which a route needs before it may use the model on a runtime that has a list of families (a runtime with none accepts any name), or of a listed family whose tier differs in this repository. Refused without a `reason`. The audit reports each surviving configured entry, not a list of live consumers: an all-stages entry may be inherited by a stage, and a stage entry is reported even before a launch reads it. Where `routing.family_tiers` declares the same model with the same tier, the `model_tiers` entry's reason is the one reported. [The open model vocabulary](#the-open-model-vocabulary) says how the layers combine |
+| `routing.model_tiers` | map from a runtime to a map from a model identifier or family alias to `{tier, reason}`, the tier one of M0's `scout`, `execution`, `strategic`, `judgment` | Each listed family's tier from the plugin's list | do-item, drive-pr, dispatch, review, work-batch | The M0 tier of a model the list does not name, which a route needs before it may use the model on a runtime that has a list of families (a runtime with none accepts any name), or of a listed family whose tier differs in this repository. Refused without a `reason`. The audit reports each surviving configured entry, not a list of live consumers: an all-stages entry may be inherited by a stage, and a stage entry is reported even before a launch reads it. Where `routing.family_tiers` declares the same model with the same tier, the `model_tiers` entry's reason is the one reported. [The open model vocabulary](#the-open-model-vocabulary) says how the layers combine |
 | `routing.family_tiers` | the same shape as `routing.model_tiers` | none | do-item, drive-pr, dispatch | The older spelling of `routing.model_tiers`; its entries are read as that key's, and a configuration that sets only this one keeps its tier classification, but each selected model must now meet the [operand rule](#the-open-model-vocabulary), so a selection that starts with a dash or holds a control character is refused. One model declared under both keys with different tiers is refused |
-| `routing.stages` | map from a stage (`pickup`, `rearm`, `followup`, `steward`) to `{models: {<runtime>: {simple, standard, complex}}}`, each cell a model as in `routing.models` | none: the `pickup` stage runs on the `routing.models` row, and the `followup` and `steward` passes on its `standard` cell; a Claude Code drive pass (`rearm`) with no `--pass-model`, no `--model` on its pass command and no `drive.pass_model` reads only its own stage's standard cell and otherwise keeps `sonnet`, never `routing.models` | do-item, drive-pr, dispatch | One launch stage's model for a tier, in place of the all-stages cell. A cell a stage leaves out falls through to `routing.models` for a tier a route or setting names, except that a Claude Code drive pass with no `drive.pass_model` reads only its own stage's cell and otherwise keeps `sonnet`. The checks of `routing.models` apply to a stage's cells beside the row they replace. [Where each stage reads its row](#the-open-model-vocabulary) says which pass reads which cell |
+| `routing.stages` | map from a stage (`pickup`, `rearm`, `followup`, `steward`, `work_batch`) to `{models: {<runtime>: {simple, standard, complex}}}`, each cell a model as in `routing.models` | none: the `pickup` stage runs on the `routing.models` row, and the `followup` and `steward` passes on its `standard` cell; a Claude Code drive pass (`rearm`) with no `--pass-model`, no `--model` on its pass command and no `drive.pass_model` reads only its own stage's standard cell and otherwise keeps `sonnet`, never `routing.models`. Work-batch keeps its current model selection until a `work_batch` row is set | do-item, drive-pr, dispatch, review, work-batch | One launch stage's model for a tier, in place of the all-stages cell. A cell a stage leaves out falls through to `routing.models` for a tier a route or setting names, except that a Claude Code drive pass with no `drive.pass_model` reads only its own stage's cell and otherwise keeps `sonnet`. The checks of `routing.models` apply to a stage's cells beside the row they replace. [Where each stage reads its row](#the-open-model-vocabulary) says which pass reads which cell |
+| `routing.subagents` | map from a role (`scout`, `review_standard`, `review_high_risk`, `ci_repair`) to a map from runtime to a complexity tier (`simple`, `standard`, `complex`) or model identifier | Each role preserves the caller's existing model selection when it has no entry for the runtime | do-item, drive-pr, review, work-batch | Selects a model for a field the delegated agent leaves open. A tier uses the current stage's cell, then `routing.models`, then the runtime default. A model identifier uses the same vocabulary and classification rules as the stage table. The `scout` role may also select a Scout family for read-only work |
 | `routing.efforts` | map from a runtime to a map from an effort to the runtime's name for it | Each effort as written | do-item, dispatch | Where a runtime spells an effort differently. A dispatched Codex session takes its effort as Codex's `model_reasoning_effort` |
 
 The families each runtime knows, with the tier
@@ -1222,13 +1223,14 @@ The list of families above is the **default**, not an allowlist: configuration
 maps any model identifier to an M0 tier, for the host and for a repository
 (`routing.model_tiers`, one table per runtime, the same for every stage), and
 names the model a tier runs on for the host, a repository and a stage
-(`routing.models`, `routing.stages`). A route still names a tier, never a
-model.
+(`routing.models`, `routing.stages`). A subagent role can name a tier or a model
+for each runtime (`routing.subagents`).
 
 - **Naming a model.** `routing.models.<runtime>.<tier>` and
   `routing.stages.<stage>.models.<runtime>.<tier>` take any model the selected
-  launch can pass to its runtime, one word with no control,
-  bidirectional-control or lone-surrogate characters, no whitespace, comma,
+  launch can pass to its runtime. Model values in
+  `routing.subagents.<role>.<runtime>` follow the same operand rules. Use one
+  word with no control, bidirectional-control or lone-surrogate characters, no whitespace, comma,
   semicolon or equals sign, and not beginning with a dash. Every declaration
   key must also be nonempty and hold no whitespace, comma, semicolon or equals
   sign. Beyond that, a `routing.family_tiers` key keeps the older grammar: it
@@ -1340,17 +1342,40 @@ model.
     names one. A repository or host that wants another model for it sets
     `routing.stages.steward.models.<runtime>.standard`; the steward reads no
     other tier's cell.
-  - For `followup` and `steward` the dispatcher reads `routing` from the
-    repository's `.config/jig.yaml` on its default branch, laid over the
+  - `work_batch`: when the row is declared, a dispatched batch uses the
+    admitted runtime's standard tier. The row can be empty to use
+    `routing.models` or the runtime default. An interactive batch can resolve
+    the same model for a new session.
+  - For `followup`, `steward` and `work_batch` the dispatcher reads `routing`
+    from the repository's `.config/jig.yaml` on its default branch, laid over the
     dispatching host's [user file](#configuration-layers) and under the
     dispatcher's own `JIG__ROUTING__…` variables, so a host sets these
     stages' models for every repository it dispatches and a repository's
     cell overrides the host's. No other field is read from the host's
     layers, and no `JIG__` variable outside `routing`. A routing section
     that does not read, the host's user file included, leaves a follow-up
-    on the agent's own model, with the reason on its launch, and holds the
-    steward's launch with the reason, in every repository the host
-    dispatches when the fault is the host's.
+    on the agent's own model, with the reason on its launch, and holds
+    steward and batch launches with the reason. A fault in the host's
+    routing affects every repository the host dispatches.
+
+For example, set a tier for ordinary review lenses and name a model for
+read-only scouts. Each model choice applies to the runtime named in its entry.
+
+```yaml
+routing:
+  stages:
+    work_batch: {}
+  subagents:
+    review_standard:
+      codex: simple
+    scout:
+      claude-code: haiku
+```
+
+Loading `routing.subagents` refuses unknown roles and unclassified model
+identifiers on runtimes with a catalog. Scout families are limited to the
+`scout` role. A configured role cell takes precedence over stage and global
+cells when it names a model directly.
 
 Loading `routing.models` and `routing.stages` refuses, for a runtime with a
 list, a model outside it whose tier neither `routing.model_tiers` nor `routing.family_tiers` declares. It
@@ -3306,6 +3331,69 @@ exit `5` and its `RATE-LIMITED until <time>` line keep their meaning, and
 a failure that exited `1` before now exits `6` to `11` when a call to the
 tracker caused it.
 
+## The capacity plan catalog
+
+`jig dispatch capacity` reads no field of its own: it reads the machine's
+dispatch file, the dispatcher's state and receipts, and each account's
+session files, read-only
+([the capacity skill](skills/capacity/README.md#the-command)). Its
+`--ai-review-db` takes a reviewer's
+[review-usage export](skills/capacity/references/review-usage-schema.md),
+the one schema Jig defines for an external reviewer's tokens.
+
+[`/jig:capacity`](skills/capacity/README.md)'s simulator reads the plan
+catalog the plugin ships (`skills/capacity/catalog/plans.yaml`) and, over
+it, the machine's own file, `$JIG_HOME/capacity-plans.yaml`
+(`~/.jig/capacity-plans.yaml` by default) or the file `--catalog` names; a
+repository cannot set it. The machine's file has the shipped file's shape:
+
+```yaml
+version: 1
+# Drop the shipped plans and traps; default false.
+replace_defaults: false
+plans:
+  - id: claude-max          # a shipped id replaces that plan; a new id adds one
+    vendor: Anthropic
+    name: Claude Max
+    billing: flat           # or per-token, with token_prices
+    price: { amount: 100, currency: USD, source: { url: "https://…", read_on: "2026-12-03" } }
+    tiers: [frontier, mid, mechanical]
+    weekly_tokens: 4000000000   # the machine's own figure; null when unknown
+    seat_limit_per_person: null
+    constraints: []
+traps: []
+# Which plan each dispatch account is on, by its machine-file name.
+accounts:
+  claude-main: claude-max
+```
+
+An id used twice in one file, or an account or trap naming a plan the merged
+catalog does not have, refuses the file.
+
+| Field | Default | What it sets |
+| --- | --- | --- |
+| `version` | required | `1` |
+| `replace_defaults` | `false` | `true` drops the shipped plans and traps |
+| `plans[].id` | required | lower-case letters, digits and `._-`; a shipped id replaces that plan |
+| `plans[].vendor` | required | the vendor's name, as the page shows it |
+| `plans[].name` | required | the plan's name, as the page shows it |
+| `plans[].billing` | required | `flat` (a price a month per account) or `per-token` |
+| `plans[].price` | required | `amount` (`null` when unknown), `currency` (three letters), `source` (`url`, `https://` only, and `read_on`, `YYYY-MM-DD`); a price needs its source |
+| `plans[].token_prices` | `null` | a per-token plan's `uncached`, `cache_write`, `cache_read` and `output` prices per million tokens, `currency` and `source` |
+| `plans[].tiers` | required | the model tiers it serves: `frontier`, `mid`, `mechanical`; a model outside Jig's families is served by any plan |
+| `plans[].weekly_tokens` | `null` | tokens one account serves a week; `null` serves nothing until set on the page |
+| `plans[].seat_limit_per_person` | `null` | accounts one person may hold |
+| `plans[].allowance` | `null` | the usage the vendor states, as `text` and `source` |
+| `plans[].constraints` | `[]` | vendor terms, each `text`, `source` and `applies_above` (shown when the mix holds more accounts on the plan) |
+| `traps` | `[]` | each `id`, `model` (a regular expression, matched ignoring case), `plans`, `text` and `sources`: shown when the mix holds one of the plans and the report ran a matching model |
+| `accounts` | `{}` | each dispatch account's plan id, so the simulator starts from the real mix |
+
+A file with a field of the wrong shape, or that does not read as YAML, is
+refused, naming the file and the field or the parser's message. The
+default file is optional; a file `--catalog` names must exist. The skill's `SKILL.md` says how an agent refreshes prices and terms
+from each `source` page, only when asked and only from what the page
+states.
+
 ## The hub's settings file
 
 The optional [hub](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) reads its own settings from
@@ -3836,6 +3924,10 @@ routing:                                 # absent: routes derived and printed, n
     codex: { terra: { tier: execution, reason: "the provider serves Terra as listed" } }
   stages:
     steward: { models: { codex: { standard: gpt-house } } }
+    work_batch: {}
+  subagents:
+    scout: { claude-code: haiku }
+    review_standard: { codex: simple }
   efforts:
     codex: { max: xhigh }
 fleet_health:

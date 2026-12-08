@@ -17,6 +17,7 @@ const comment = (
   login,
   type,
   association,
+  authorRepositoryWriter: association === "OWNER" || association === "MEMBER",
   body,
   at: "2026-01-01T00:00:00Z",
   url: "https://example.invalid/c",
@@ -53,6 +54,21 @@ describe("personsWords", () => {
       "**accepted** is what I want here.",
       "Keep the old name.",
     ]);
+  });
+
+  it("keeps the words of a person whose permission could not be read", () => {
+    const words = personsWords(
+      thread({
+        comments: [
+          {
+            ...comment("User", "MEMBER", "Keep it.", "other"),
+            authorRepositoryWriter: null,
+          },
+        ],
+      }),
+      "maintainer",
+    );
+    expect(words.map((w) => w.body)).toEqual(["Keep it."]);
   });
 
   it("finds no person in a bot's thread the drive answered", () => {

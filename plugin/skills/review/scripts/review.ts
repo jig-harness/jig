@@ -584,6 +584,16 @@ async function configuration(state: Session, args: string[]): Promise<void> {
     ),
   );
 }
+/** Read reviewer routing from the same base snapshot as the other policy. */
+async function reviewRole(state: Session, args: string[]): Promise<void> {
+  process.stdout.write(
+    await policy(
+      state,
+      resolve(import.meta.dir, "../../do-item/scripts/resolve-role.ts"),
+      args,
+    ),
+  );
+}
 async function checkRules(state: Session, args: string[]): Promise<void> {
   const script = snapshotPath(
     state,
@@ -784,6 +794,7 @@ const operations: Record<
   files: printFiles,
   locate: locateRules,
   config: configuration,
+  role: reviewRole,
   check: checkRules,
   run: runScript,
   catalog: resolveCatalog,
@@ -798,7 +809,7 @@ async function main(): Promise<void> {
   const operation = operations[command ?? ""];
   if (!operation)
     throw new ReviewError(
-      "expected setup, files, locate, config, check, run, catalog, patterns, trailers, lenses, brief, agent or cleanup",
+      "expected setup, files, locate, config, role, check, run, catalog, patterns, trailers, lenses, brief, agent or cleanup",
     );
   await operation(state, operationArgs);
 }

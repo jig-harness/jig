@@ -10,7 +10,7 @@
  * done through `jig dispatch marker done` once its last act succeeded.
  *
  * A marker counts only when written by the dispatcher's own login or by an
- * owner, member or collaborator, as the drive trusts a ledger; of two
+ * verified repository writer, as the drive trusts a ledger; of two
  * trusted markers the earlier comment (the lower id) wins, by the
  * forge-claims rule. A pull request has one follow-up, so a trusted marker
  * whose record does not read still claims it and holds against every later

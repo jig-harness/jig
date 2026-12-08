@@ -17,6 +17,8 @@ export function restOperation(method: string, path: string): string {
     "reviews",
     "labels",
     "assignees",
+    "collaborators",
+    "permission",
     "commits",
     "checks",
     "check-runs",

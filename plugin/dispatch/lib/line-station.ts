@@ -159,6 +159,7 @@ function pickupEndedFacts(
           : {}),
         record,
         ended: text(action.evidence, "ended"),
+        unrecordedClaim: text(action.evidence, "unrecordedClaim"),
         carriedBy: ctx.carriedBy(action.target),
       };
 }

@@ -1,6 +1,8 @@
 import type { Ledger } from "../../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 /** Retire requests that can no longer launch, and surface undelivered requests as needs. */
+import { checkedCoordinationListing } from "../tick-comments.ts";
+import { verifyGitHubListing } from "../../../shared/trusted-authors.ts";
 import { listCommentsKept } from "../../../shared/records/comment-pages.ts";
 import { KILL_ESCALATE_MS } from "../../../skills/drive-pr/scripts/lib/proc.ts";
 import { snapshotFromListing } from "../../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
@@ -232,6 +234,36 @@ function endedBinding(
   };
 }
 
+/** Whether the request a retirement just ended is still the newest one, over a listing whose records all verify. */
+async function stillNewest(
+  run: Retirement,
+  pr: number,
+  requestId: number,
+): Promise<boolean> {
+  const { state, slug, label, login } = run;
+  const target = { repo: slug, number: pr };
+  const source = `PR #${pr} rearm request`;
+  const room = deadline(state);
+  if (room === null) return false;
+  const comments = await listCommentsKept(target, room);
+  if (!comments.ok) {
+    recordFault(run, source, comments.failure);
+    return false;
+  }
+  const checked = checkedCoordinationListing(
+    slug,
+    pr,
+    await verifyGitHubListing(slug, comments.value, login, room),
+  );
+  if (!checked.ok) {
+    recordFault(run, source, checked.failure);
+    return false;
+  }
+  return (
+    latestRearmBinding(target, login, checked.value, label)?.id === requestId
+  );
+}
+
 /** End this exact request before removing its shared label. */
 async function retire(
   run: Retirement,
@@ -257,17 +289,7 @@ async function retire(
       recordFault(run, source, ended.failure);
       return;
     }
-    room = deadline(state);
-    if (room === null) return;
-    const comments = await listCommentsKept(target, room);
-    if (!comments.ok) {
-      recordFault(run, source, comments.failure);
-      return;
-    }
-    if (
-      latestRearmBinding(target, login, comments.value, label)?.id !== requestId
-    )
-      return;
+    if (!(await stillNewest(run, pr, requestId))) return;
   }
   room = deadline(state);
   if (room === null) return;
@@ -293,7 +315,7 @@ async function readRequest(
   open: boolean,
   tick: Evidence = {},
 ) {
-  const { state, slug, label } = run;
+  const { state, slug, label, login } = run;
   const source = `PR #${pr} rearm request`;
   const viewRoom = deadline(state);
   if (viewRoom === null) return null;
@@ -314,7 +336,16 @@ async function readRequest(
     recordFault(run, source, comments.failure);
     return null;
   }
-  const binding = readBinding(run, pr, comments.value, open, view.value, tick);
+  const checked = checkedCoordinationListing(
+    slug,
+    pr,
+    await verifyGitHubListing(slug, comments.value, login, commentsRoom),
+  );
+  if (!checked.ok) {
+    recordFault(run, source, checked.failure);
+    return null;
+  }
+  const binding = readBinding(run, pr, checked.value, open, view.value, tick);
   return binding === null ? null : { prState, evidence: binding };
 }
 

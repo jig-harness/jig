@@ -15,6 +15,7 @@ import {
   rearmsFromSnapshot,
 } from "../scripts/lib/fleet-health-rearms.ts";
 import * as forge from "../scripts/lib/state/ledger-forge.ts";
+import * as trusted from "../../../shared/trusted-authors.ts";
 import {
   ledgerFromState,
   renderLedger,
@@ -166,7 +167,9 @@ test("the trusted canonical ledger supplies re-arms, and unreadable or older his
 });
 
 test("an unreadable forge identity leaves re-arm history unknown", async () => {
-  const login = spyOn(forge, "resolveLogin").mockResolvedValue(null);
+  const login = spyOn(trusted, "readGitHubRepositoryLogin").mockResolvedValue(
+    null,
+  );
   const snapshot = spyOn(forge, "readLedgerSnapshot");
   try {
     await expect(forgeRearmReader("owner/repo")(1)).resolves.toBe(

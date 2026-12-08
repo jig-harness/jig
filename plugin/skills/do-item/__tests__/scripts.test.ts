@@ -1003,12 +1003,14 @@ describe("list_comments.ts", () => {
           createdAt: "2026-09-01T00:00:00.000Z",
           author: "maintainer",
           authorAssociation: "MEMBER",
+          trustedAuthor: true,
         },
         {
           body: "second",
           createdAt: "2026-09-02T00:00:00.000Z",
           author: "outsider",
           authorAssociation: "GUEST",
+          trustedAuthor: false,
         },
       ],
     });
@@ -1524,7 +1526,7 @@ describe("select_scout_finding.ts (CLI entrypoint)", () => {
   it("accepts its documented invocation with no positional argument", () => {
     const r = run(
       ["--current-hash", "abc1234"],
-      '[{"body":"## Scout Findings (abc1234)","createdAt":"2026-09-01T00:00:00.000Z","authorAssociation":"COLLABORATOR"}]',
+      '[{"body":"## Scout Findings (abc1234)","createdAt":"2026-09-01T00:00:00.000Z","authorAssociation":"COLLABORATOR","trustedAuthor":true}]',
     );
     expect({ status: r.status, stderr: r.stderr }).toEqual({
       status: 0,

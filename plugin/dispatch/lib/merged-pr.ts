@@ -26,7 +26,7 @@ export interface FollowupMarker {
   id: number;
   login: string;
   createdAt: string;
-  /** Written by the dispatcher's own login or by an owner, member or collaborator. */
+  /** Written by the dispatcher's own login or by a verified repository writer. */
   trusted: boolean;
   /**
    * `tick`: posted by a tick, naming its launch record, the host that made

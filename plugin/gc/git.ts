@@ -62,6 +62,26 @@ export async function gcGit(
     );
   return ok(result.stdout.trimEnd());
 }
+/**
+ * The ref store git actually uses. `--show-ref-format` answers from the
+ * repository's setup, which a worktree's own config cannot override; git
+ * that predates it reads the shared config instead.
+ */
+export async function refStore(path: string): Promise<GitOutcome<string>> {
+  const format = await gcGit(path, ["rev-parse", "--show-ref-format"]);
+  if (!format.ok) return format;
+  if (format.value !== "" && !format.value.startsWith("--"))
+    return ok(format.value.toLowerCase());
+  const store = await gcGit(path, [
+    "config",
+    "--default",
+    "files",
+    "--get",
+    "extensions.refStorage",
+  ]);
+  return store.ok ? ok(store.value.toLowerCase()) : store;
+}
+
 /** Why the base branch's declaration cannot be read for a machine entry. */
 export type BaseDeclarationCode =
   | "git-failed"

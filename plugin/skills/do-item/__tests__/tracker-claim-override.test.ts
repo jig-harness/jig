@@ -124,12 +124,13 @@ describe("a plain claim and the item's open blockers", () => {
 });
 
 describe("a claim that reads no blockers", () => {
-  it("claims as before in a session the line started (JIG_LAUNCH set)", async () => {
+  it("refuses a session that names no valid launch record", async () => {
     const out = await claim([OPEN], { env: { JIG_LAUNCH: "launch-1" } });
-    expectSpawnExit(out, 0);
+    expectSpawnExit(out, 3);
     const result = JSON.parse(out.stdout);
-    expect(result.outcome).toBe("claimed");
+    expect(result).toMatchObject({ outcome: "refused", why: "state" });
     expect(result.override).toBeUndefined();
+    expect(out.writes).toEqual([]);
   });
 
   it("claims as before for a work-batch member", async () => {

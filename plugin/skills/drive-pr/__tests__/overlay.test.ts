@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   baseBranch,
   changeAreasCatalogPath,
@@ -26,6 +27,10 @@ import {
   stickyMarker,
   validationPlanCommand,
 } from "../scripts/lib/overlay.ts";
+import {
+  ciRepairPolicyOverlay,
+  ciRepairSkillSetting,
+} from "../scripts/lib/ci-repair-overlay.ts";
 import { isReviewerCheck } from "../scripts/lib/status/evidence.ts";
 
 const KEYS = [
@@ -37,6 +42,12 @@ const KEYS = [
   "DRIVE_PR_SHA_MARKER",
   "DRIVE_PR_SKIP_NOTICE_MARKER",
   "DRIVE_PR_REVIEWER_EVIDENCE",
+  "DRIVE_PR_TARGET",
+  "DRIVE_PR_POLICY_BASE",
+  "DRIVE_PR_POLICY_BOUND",
+  "DRIVE_PR_POLICY_BASE_UNREADABLE",
+  "JIG_CONSUMER_ROOT",
+  "JIG__CI__REPAIR_SKILL",
 ] as const;
 let saved: Record<string, string | undefined>;
 let dir: string;
@@ -138,6 +149,82 @@ describe("reviewer identity", () => {
     overlay("drive:\n  validation_plan_command: 3\n");
     expect(() => validationPlanCommand()).toThrow(
       "drive.validation_plan_command",
+    );
+  });
+});
+
+describe("CI repair control plane", () => {
+  it("takes a supplied trusted overlay over the working-tree repair skill", () => {
+    overlay("ci:\n  repair_skill: untrusted-repair\n");
+    expect(
+      ciRepairSkillSetting(() => ({ ci: { repair_skill: "base-repair" } })),
+    ).toEqual({ ok: true, value: "base-repair" });
+  });
+
+  it("fails closed when a driver could not read its trusted base policy", () => {
+    overlay("ci:\n  repair_skill: untrusted-repair\n");
+    expect(ciRepairPolicyOverlay()).toEqual({
+      ci: { repair_skill: "untrusted-repair" },
+    });
+
+    process.env.DRIVE_PR_TARGET = "999";
+    process.env.DRIVE_PR_POLICY_BASE = "";
+    process.env.DRIVE_PR_POLICY_BASE_UNREADABLE = "1";
+    expect(() => ciRepairPolicyOverlay()).toThrow(
+      "the base branch's configuration cannot be read",
+    );
+  });
+
+  it("uses the trusted integration snapshot instead of a stacked base", () => {
+    const repo = join(dir, "stacked-policy");
+    mkdirSync(join(repo, ".config"), { recursive: true });
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync(["git", ...args], {
+        cwd: repo,
+        env: {
+          PATH: process.env.PATH ?? "",
+          GIT_AUTHOR_NAME: "t",
+          GIT_AUTHOR_EMAIL: "t@example.test",
+          GIT_COMMITTER_NAME: "t",
+          GIT_COMMITTER_EMAIL: "t@example.test",
+        },
+      });
+      expectSpawnExit(result, 0, `git ${args[0]}`);
+      return result;
+    };
+    git("init", "-q");
+    writeFileSync(
+      join(repo, ".config/jig.yaml"),
+      "ci:\n  repair_skill: integration-repair\n",
+    );
+    git("add", ".config/jig.yaml");
+    git("commit", "-qm", "integration policy");
+    const integration = git("rev-parse", "HEAD").stdout.toString().trim();
+    writeFileSync(
+      join(repo, ".config/jig.yaml"),
+      "ci:\n  repair_skill: untrusted-lower-repair\n",
+    );
+    git("commit", "-am", "lower policy", "-q");
+    process.env.JIG_CONSUMER_ROOT = repo;
+    process.env.DRIVE_PR_TARGET = "999";
+    process.env.DRIVE_PR_POLICY_BASE = git("rev-parse", "HEAD")
+      .stdout.toString()
+      .trim();
+    process.env.DRIVE_PR_POLICY_BOUND = integration;
+
+    expect(ciRepairPolicyOverlay()).toEqual({
+      ci: { repair_skill: "integration-repair" },
+    });
+
+    process.env.JIG__CI__REPAIR_SKILL = "host-repair";
+    expect(ciRepairPolicyOverlay()).toEqual({
+      ci: { repair_skill: "host-repair" },
+    });
+    delete process.env.JIG__CI__REPAIR_SKILL;
+
+    process.env.DRIVE_PR_POLICY_BOUND = "not-a-commit";
+    expect(() => ciRepairPolicyOverlay()).toThrow(
+      "the integration branch's configuration cannot be read",
     );
   });
 });

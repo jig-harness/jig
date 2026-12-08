@@ -51,7 +51,8 @@ import { type LaunchRecord, newRecordId, newToken } from "../launches.ts";
 import { changedAtField } from "../launch-record-options.ts";
 import { personPickupHolds, pickupHoldReason } from "../person-pickup-holds.ts";
 import { conditionalRecords } from "../plan-pickup-conditions.ts";
-import { pickupRoute } from "../route.ts";
+import { pickupRoute, type PickupRoute } from "../route.ts";
+import { stageModel } from "../stage-model.ts";
 import {
   type Dispatched,
   dispatched,
@@ -105,6 +106,8 @@ export interface PickupContext {
   ) => Promise<void>;
   servedPolicy?: import("../sources/served.ts").ServedPolicy;
   section: DispatchSection;
+  /** Repository values read from the default branch. */
+  values?: Record<string, unknown>;
   tracker: Tracker;
   keys: IssueKeys;
   /** `pull_requests.branch_name`. */
@@ -320,6 +323,45 @@ function startupThresholdField(machine: ApplyState["machine"]): {
   return threshold === undefined ? {} : { startupFailureThreshold: threshold };
 }
 
+/** Resolve the batch pass's stage or the anchor's implementer within the tick deadline. */
+async function pickupLaunchRoute(
+  state: ApplyState,
+  issue: PoolIssue,
+  workspace: string,
+  account: Parameters<typeof pickupRoute>[3],
+  batchConfig: Record<string, unknown> | undefined,
+): Promise<
+  | (PickupRoute & { recordFields: Pick<LaunchRecord, "batchStageRoute"> })
+  | string
+> {
+  const before = outOfTime(state);
+  if (before !== null) return before;
+  const stage = stageModel(
+    batchConfig,
+    account.vendor,
+    "work_batch",
+    "standard",
+  );
+  if (!stage.ok) return stage.failure.reason;
+  if (stage.value !== null) {
+    return (
+      outOfTime(state) ?? {
+        model: stage.value,
+        effort: null,
+        detail: `work_batch configured model: ${stage.value}`,
+        recordFields: { batchStageRoute: true },
+      }
+    );
+  }
+  const itemRoute = await pickupRoute(
+    issue,
+    workspace,
+    Math.ceil(state.machine.runtimeTimeoutMs / 1000),
+    account,
+  );
+  return outOfTime(state) ?? { ...itemRoute, recordFields: {} };
+}
+
 /** One planned pickup, through its fresh reads, admission, workspace and launch. */
 async function launchOne(
   state: ApplyState,
@@ -390,18 +432,15 @@ async function launchOne(
   if ("why" in after) return waitsAfterOpen(after.why);
   const afterBatch = await checkBatch();
   if (afterBatch !== null) return waitsAfterOpen(afterBatch);
-  const beforeRoute = outOfTime(state);
-  if (beforeRoute !== null) return waitsAfterOpen(beforeRoute);
   const vendor = admittedVendor(slots.account);
-  const route = await pickupRoute(
+  const route = await pickupLaunchRoute(
+    state,
     after.issue,
     workspace.path,
-    Math.ceil(state.machine.runtimeTimeoutMs / 1000),
     { vendor, configDir: slots.account.configDir },
+    batch === undefined ? undefined : ctx.values,
   );
-  // Deriving the route runs a child for up to the runtime timeout.
-  const pastDeadline = outOfTime(state);
-  if (pastDeadline !== null) return waitsAfterOpen(pastDeadline);
+  if (typeof route === "string") return waitsAfterOpen(route);
   const record: LaunchRecord = {
     version: 1,
     id,
@@ -422,6 +461,7 @@ async function launchOne(
     ...served,
     expeditedPickup: expeditedPickup(ctx.section, after.issue.priority),
     ...batchRecordFields(batch, ctx.section),
+    ...route.recordFields,
     replaces: null,
     facts: `state ${after.issue.state.name}, assignee ${after.issue.assignee?.name ?? "nobody"}`,
     ...changedAtField(after.issue.updatedAt),

@@ -74,7 +74,7 @@ The registry's kind the host keeps the submitted records as:
 
 | Kind | Medium | Markers | Version | Key | Meaning |
 | --- | --- | --- | --- | --- | --- |
-| `dispatch-steward-record` | machine |  | 66 | — | The closed records a steward pass submitted. The next tick claims each before acting on it, and first checks again the stops, holds and budgets that apply. |
+| `dispatch-steward-record` | machine |  | 67 | — | The closed records a steward pass submitted. The next tick claims each before acting on it, and first checks again the stops, holds and budgets that apply. |
 
 <!-- /protocol:generated -->
 

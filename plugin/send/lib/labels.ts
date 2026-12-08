@@ -15,6 +15,7 @@
  * request label remains; `hold` only where no `hold` label
  * is; `release` only where one is.
  */
+import { checkedCoordinationListing } from "../../dispatch/lib/tick-comments.ts";
 import { swallow } from "../../shared/errors.ts";
 import { OVERLAY_RELPATH } from "../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
@@ -405,6 +406,12 @@ async function rearmWriteFault(
       `the rearm request could not be read again: ${comments.failure.reason}`,
       comments.failure.cause,
     );
+  const checked = checkedCoordinationListing(
+    target.repo,
+    target.number,
+    comments.value,
+  );
+  if (!checked.ok) return refused(checked.failure.reason);
   const carries = pull.value.labels.includes(label);
   if (stop === undefined && armHead === undefined) {
     const newest = latestRearmBinding(target, ctx.login, comments.value, label);
@@ -442,7 +449,13 @@ async function currentRequestId(
 ): Promise<Outcome<number | undefined, "refused">> {
   const comments = await readComments(ctx.reading, target.repo, target.number);
   if (!comments.ok) return failed("refused", comments.failure.reason);
-  return ok(latestRearmBinding(target, ctx.login, comments.value, label)?.id);
+  const checked = checkedCoordinationListing(
+    target.repo,
+    target.number,
+    comments.value,
+  );
+  if (!checked.ok) return failed("refused", checked.failure.reason);
+  return ok(latestRearmBinding(target, ctx.login, checked.value, label)?.id);
 }
 
 /** Why a withdrawal's record, already written, may not be followed by removing the label; `null` when it may. */

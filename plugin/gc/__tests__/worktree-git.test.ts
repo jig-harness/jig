@@ -1,9 +1,12 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,6 +18,7 @@ import {
   ancestry,
   holderReading,
   onlyUnrelatedMountWarnings,
+  worktreeActivity,
 } from "../kinds/worktree-git.ts";
 import {
   classifyIgnored,
@@ -532,6 +536,156 @@ test("ancestry ignores a replacement ref that fabricates descent", async () => {
   // Replace the unrelated tip with a commit that descends from `head`.
   f.git("replace", other, second);
   expect(await ancestry(f.repo, head, other)).toBe(false);
+});
+
+function reflogActivity(entry: string) {
+  const root = mkdtempSync(join(tmpdir(), "gc-head-reflog-"));
+  const tree = join(root, "tree");
+  const admin = join(root, "admin");
+  mkdirSync(tree);
+  mkdirSync(join(admin, "logs"), { recursive: true });
+  writeFileSync(join(admin, "logs", "HEAD"), `${entry}\n`);
+  return { root, tree, admin };
+}
+
+const oldReflogEntry = `${"0".repeat(40)} ${"a".repeat(40)} Test User <test@example.invalid> 1700000000 +0000\tcheckout: moving`;
+
+test("the idle guard accepts complete SHA-1 and SHA-256 HEAD reflog entries", () => {
+  for (const entry of [
+    oldReflogEntry,
+    `${"0".repeat(64)} ${"a".repeat(64)} Test User <test@example.invalid> 1700000000 +0000\t`,
+  ]) {
+    const f = reflogActivity(entry);
+    expect(worktreeActivity(f.tree, f.admin)).toMatchObject({ ok: true });
+  }
+});
+
+test("a backdated reflog identity cannot make a recent HEAD update idle", () => {
+  const f = reflogActivity(oldReflogEntry);
+  const old = new Date("2020-01-01T00:00:00Z");
+  fs.utimesSync(f.tree, old, old);
+  expect(worktreeActivity(f.tree, f.admin)).toMatchObject({
+    ok: true,
+    value: { idleMs: expect.any(Number) },
+  });
+  const activity = worktreeActivity(f.tree, f.admin);
+  expect(activity.ok && activity.value.idleMs).toBeLessThan(60_000);
+});
+
+test("a malformed HEAD reflog entry cannot authorize idleness", () => {
+  for (const entry of [
+    "garbage <x> 1 +0000",
+    `${"0".repeat(40)} not-a-commit Test User <test@example.invalid> 1700000000 +0000\tcheckout`,
+    `${oldReflogEntry.split("\t")[0]}`,
+    `${"0".repeat(40)} ${"a".repeat(64)} Test User <test@example.invalid> 1700000000 +0000\tcheckout`,
+    `${"0".repeat(40)} ${"a".repeat(40)} Test User test@example.invalid 1700000000 +0000\tcheckout`,
+    `${"0".repeat(40)} ${"a".repeat(40)} Test User <test@example.invalid> 1700000000 +00\tcheckout`,
+  ]) {
+    const f = reflogActivity(entry);
+    expect(worktreeActivity(f.tree, f.admin)).toMatchObject({
+      ok: false,
+      failure: { code: "malformed" },
+    });
+  }
+});
+
+test("a HEAD reflog replaced while its descriptor is read fails closed", () => {
+  const f = reflogActivity(oldReflogEntry);
+  const log = join(f.admin, "logs", "HEAD");
+  const read = fs.readSync;
+  const replacing = spyOn(fs, "readSync").mockImplementation(((
+    descriptor: number,
+    buffer: NodeJS.ArrayBufferView,
+    offset: number,
+    length: number,
+    position: fs.ReadPosition | null,
+  ) => {
+    renameSync(log, join(f.admin, "logs", "HEAD.previous"));
+    writeFileSync(
+      log,
+      `${oldReflogEntry.replace("1700000000", "1800000000")}\n`,
+    );
+    return read(descriptor, buffer, offset, length, position);
+  }) as typeof fs.readSync);
+  try {
+    expect(worktreeActivity(f.tree, f.admin)).toMatchObject({
+      ok: false,
+      failure: { code: "unreadable" },
+    });
+  } finally {
+    replacing.mockRestore();
+  }
+});
+
+test("an empty HEAD reflog replaced after it is opened fails closed", () => {
+  const f = reflogActivity(oldReflogEntry);
+  const log = join(f.admin, "logs", "HEAD");
+  writeFileSync(log, "");
+  const stat = fs.fstatSync;
+  let replaced = false;
+  const replacing = spyOn(fs, "fstatSync").mockImplementation(((
+    descriptor: number,
+    options?: fs.StatOptions,
+  ) => {
+    const opened = stat(descriptor, options);
+    if (!replaced) {
+      replaced = true;
+      renameSync(log, join(f.admin, "logs", "HEAD.previous"));
+      writeFileSync(log, `${oldReflogEntry}\n`);
+    }
+    return opened;
+  }) as typeof fs.fstatSync);
+  try {
+    expect(worktreeActivity(f.tree, f.admin)).toMatchObject({
+      ok: false,
+      failure: { code: "unreadable" },
+    });
+  } finally {
+    replacing.mockRestore();
+  }
+});
+
+test("a second empty HEAD reflog observation retains its write time", async () => {
+  const f = repository();
+  const log = join(f.repo, ".git", "logs", "HEAD");
+  const old = new Date("2020-01-01T00:00:00Z");
+  writeFileSync(log, "");
+  utimesSync(log, old, old);
+  // A tree outside the fixture's fresh .git, so only the HEAD log is recent.
+  const tree = join(f.root, "tree");
+  mkdirSync(tree);
+  utimesSync(tree, old, old);
+  const bin = join(f.root, "bin");
+  mkdirSync(bin);
+  writeFakeProgram(
+    join(bin, "git"),
+    `#!/usr/bin/env bun
+import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(log)}, "");
+console.log("files");
+`,
+  );
+  const source = `import { verifiedWorktreeActivity } from ${JSON.stringify(resolve(import.meta.dir, "../kinds/worktree-git.ts"))};
+console.log(JSON.stringify(await verifiedWorktreeActivity(${JSON.stringify(tree)}, ${JSON.stringify(join(f.repo, ".git"))})));`;
+  const result = Bun.spawnSync(
+    [
+      process.execPath,
+      "--no-env-file",
+      `--config=${resolve(import.meta.dir, "../bunfig.toml")}`,
+      "-e",
+      source,
+    ],
+    {
+      env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` },
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  expectSpawnExit(result, 0);
+  const activity = JSON.parse(new TextDecoder().decode(result.stdout));
+  expect(activity.ok).toBe(true);
+  expect(activity.value.emptyHeadReflog).toBe(true);
+  expect(activity.value.idleMs).toBeLessThan(60_000);
 });
 
 /** The ignored-content scan's failure past its deadline. */

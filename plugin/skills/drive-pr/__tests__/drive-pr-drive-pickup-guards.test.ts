@@ -131,6 +131,16 @@ async function parked(onThread: Comment[], onPr: Comment[] = []) {
       html_url: `https://example.invalid/pr-comment-${i}`,
     });
   writeFileSync(prFile, JSON.stringify(comments));
+  // The fake forge reads repository permissions from writers.json: the added
+  // comments' owners, members and collaborators can write.
+  const writersFile = join(dir, "writers.json");
+  const writers = new Set<string>(
+    JSON.parse(readFileSync(writersFile, "utf8")),
+  );
+  for (const c of onPr)
+    if (["OWNER", "MEMBER", "COLLABORATOR"].includes(c.authorAssociation))
+      writers.add(encodeURIComponent(c.author));
+  writeFileSync(writersFile, JSON.stringify([...writers]));
   return { dir, stateDir };
 }
 

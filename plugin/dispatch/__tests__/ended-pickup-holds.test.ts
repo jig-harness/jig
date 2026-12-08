@@ -25,6 +25,11 @@ import {
 } from "../lib/launches.ts";
 import { leftBehindWorkspaces } from "../lib/actions/pickup-hold.ts";
 import { planPickups } from "../lib/plan-pickups.ts";
+import { stationDecision } from "../lib/line-station.ts";
+import {
+  ambiguousClaimReason,
+  unnotedClaimReason,
+} from "../lib/pickup-refusal.ts";
 import type { Workspace } from "../lib/runtime/port.ts";
 import { closeStateDb } from "../lib/state.ts";
 import type { DispatchSection, WantedItem } from "../lib/types.ts";
@@ -742,4 +747,121 @@ describe("why an ended pickup record holds an item its claim would assign", () =
       }),
     ).toContain("still assigned to Dana Lee");
   });
+});
+
+it("offers Release when a served claim landed without its launch note", () => {
+  const launch = endedBatch(["#7"], "failed", []);
+  launch.record.servedPerson = "alex@example.test";
+  const updatedAt = "2026-11-12T16:42:00.000Z";
+  launch.refusal = {
+    reason: "#7 is no longer open and not started",
+    updatedAt,
+  };
+  const input = {
+    slug: SLUG,
+    section: { stalledAfterMs: 3_600_000 } as DispatchSection,
+    pickups: [],
+    claimed: [
+      {
+        key: "#7",
+        title: "task #7",
+        state: "In Progress",
+        served: true as const,
+        servedAssignee: "Alex",
+        soleServedIdentity: "Alex@example.test",
+        updatedAt,
+      },
+    ],
+    sessions: { ok: true as const, source: "test", workspaces: [] },
+    launches: [launch],
+    idleSince: new Map(),
+    nowMs: NOW,
+    prOpen: {
+      prs: [],
+      prOpen: () => "PR Open",
+      owner: true,
+      pickup: true,
+      links: () => false,
+    },
+  };
+  const need = planPickups(input).actions[0];
+  expect(need).toBeUndefined();
+  const noteFailure = `${unnotedClaimReason(launch.record.id, "#7")} SQLite is unavailable`;
+  launch.refusal = { reason: noteFailure, updatedAt };
+  const notedNeed = planPickups(input).actions[0];
+  expect(notedNeed?.reason).toContain("tracker claim landed");
+  if (notedNeed?.cause !== "pickup-ended")
+    throw new Error("expected a pickup-ended need");
+  const card = stationDecision(
+    { ...notedNeed, cause: notedNeed.cause },
+    {
+      slug: SLUG,
+      itemsOnForge: true,
+      carriedBy: () => [],
+    },
+  );
+  expect(card?.decision?.call.recommended).toBe("release");
+  expect(card?.decision?.alreadyDone).toContain("claim landed");
+  expect(planPickups(input).actions[0]?.evidence.unrecordedClaimAt).toBe(
+    updatedAt,
+  );
+
+  launch.refusal = {
+    reason: `${ambiguousClaimReason(launch.record.id, "#7")} after a lost response`,
+    updatedAt,
+  };
+  const ambiguousNeed = planPickups(input).actions[0];
+  if (ambiguousNeed?.cause !== "pickup-question")
+    throw new Error("expected an ambiguous-claim pickup question");
+  expect([
+    ambiguousNeed.reason,
+    ambiguousNeed.evidence.unrecordedClaimAt,
+  ]).toEqual([expect.stringContaining("may have landed"), updatedAt]);
+  const ambiguousCard = stationDecision(
+    { ...ambiguousNeed, cause: ambiguousNeed.cause },
+    {
+      slug: SLUG,
+      itemsOnForge: true,
+      carriedBy: () => [],
+    },
+  );
+  expect(ambiguousCard?.decision?.call.recommended).toBe("hold");
+  expect(ambiguousCard?.decision?.alreadyDone).not.toContain("claim landed");
+
+  launch.refusal = { reason: noteFailure, updatedAt };
+
+  for (const claimMarker of ["found", "unread"] as const) {
+    const [item] = input.claimed;
+    if (item === undefined) throw new Error("missing claimed fixture");
+    expect(
+      planPickups({ ...input, claimed: [{ ...item, claimMarker }] }).actions,
+    ).toEqual([]);
+  }
+
+  delete launch.refusal;
+  launch.report = {
+    by: "agent",
+    at: "2026-11-12T16:43:00.000Z",
+    report: {
+      schema: "closing-report/v1",
+      concluded:
+        "The first tracker request timed out. The claim retry refused it as already started.",
+      cause: "refused",
+      suggested_next: { owner: "none", step: "Wait for a state change." },
+      evidence: ["item:#7"],
+    },
+  };
+  expect(planPickups(input).actions).toEqual([]);
+
+  for (const change of [
+    { soleServedIdentity: "" },
+    { soleServedIdentity: "someone-else" },
+    { updatedAt: "2026-11-12T17:00:00.000Z" },
+  ]) {
+    const [item] = input.claimed;
+    if (item === undefined) throw new Error("missing claimed fixture");
+    expect(
+      planPickups({ ...input, claimed: [{ ...item, ...change }] }).actions,
+    ).toEqual([]);
+  }
 });

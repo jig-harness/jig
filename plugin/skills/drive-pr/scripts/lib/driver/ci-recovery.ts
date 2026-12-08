@@ -214,7 +214,8 @@ export async function beforeRepairRecovery(
   // A base that moved or a retargeted PR must not leave the previous base's permission in force.
   const policyBase = await exportPolicyBase(context.pr);
   if ("error" in policyBase) {
-    // No retry authority without a readable base; the repair path is unaffected.
+    // No retry authority without a readable base; the repair pass reads its
+    // own routing from the same base and fails closed there.
     console.error(`CI retry skipped, policy unreadable: ${policyBase.error}`);
     return null;
   }

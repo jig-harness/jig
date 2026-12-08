@@ -137,7 +137,11 @@ import {
   run,
   tsArgv,
 } from "./lib/proc.ts";
-import { TRUSTED_ASSOCIATIONS } from "./summary-findings.ts";
+import {
+  repositoryAuthorTrust,
+  verifyGitHubComment,
+} from "../../../shared/trusted-authors.ts";
+import { valueAt } from "../../../shared/guards.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const driveState = join(here, "drive-state.ts");
@@ -657,7 +661,8 @@ query($id:ID!){
   node(id:$id){
     ... on PullRequestReviewThread{
       isResolved
-      comments(first:100){ pageInfo{ hasNextPage } nodes{ url authorAssociation body author{ login } } }
+      repository{ nameWithOwner }
+      comments(first:100){ pageInfo{ hasNextPage } nodes{ url authorAssociation viewerDidAuthor body author{ login } } }
     }
   }
 }`,
@@ -775,7 +780,13 @@ query($id:ID!){
     );
     return 2;
   }
-  const heldReply = nodes[heldIdx];
+  const repo = valueAt(threadNode, "repository", "nameWithOwner");
+  const heldReply = await verifyGitHubComment(
+    nodes[heldIdx],
+    repositoryAuthorTrust(typeof repo === "string" ? repo : "", {
+      timeoutSec: typeof repo === "string" ? helperTimeoutSec : 0,
+    }),
+  );
   // The URL alone is not enough: a
   // GitHub comment keeps its permalink when EDITED, so a trusted
   // `**accepted**`/`**moot**` reply whose outcome token was later removed or
@@ -783,9 +794,7 @@ query($id:ID!){
   // recorded. Re-derive the outcome from the SAME live body this URL check
   // just confirmed is current, and require it to still equal what was held.
   const heldOutcome =
-    heldReply !== undefined &&
-    heldReply.authorAssociation !== null &&
-    TRUSTED_ASSOCIATIONS.has(heldReply.authorAssociation)
+    heldReply !== undefined && heldReply.authorRepositoryWriter === true
       ? qualifyingOutcome(heldReply.body ?? "")
       : null;
   if (heldOutcome === null || heldOutcome.outcome !== claimed.outcome) {

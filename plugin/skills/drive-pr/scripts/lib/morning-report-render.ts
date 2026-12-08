@@ -115,7 +115,7 @@ export function renderMorningReport(r: MorningReport): string {
     "",
     provisional.length === 0
       ? "Provisional decisions: none."
-      : "Provisional decisions, each reversible until the merge by a comment on its thread (or `answer <key>: …` on the pull request) from an owner, member or collaborator:",
+      : "Provisional decisions, each reversible until the merge by a comment on its thread (or `answer <key>: …` on the pull request) from a verified repository writer:",
     ...provisional,
   ];
   if (r.pullRequests.length === 0)

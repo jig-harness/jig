@@ -9,6 +9,7 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import { ciRepairPassModel } from "../scripts/lib/pass-model.ts";
 import { useDrivePrSuite } from "./drive-pr-harness.ts";
 import { runDrive } from "./drive-loop-harness.ts";
 
@@ -25,6 +26,42 @@ const ROUND_READY = {
   ],
 };
 const CLAUDE_PASS = ["claude", "-p", "/jig:drive-pr --bots-only 999"];
+
+describe("the CI repair pass model", () => {
+  it("uses the role's tier on the drive stage and keeps other command arguments", () => {
+    const argv = ["claude", "--model", "opus", ...CLAUDE_PASS.slice(1)];
+    const overlay = () => ({
+      routing: {
+        subagents: { ci_repair: { "claude-code": "standard" } },
+        stages: { rearm: { models: { "claude-code": { standard: "opus" } } } },
+      },
+    });
+    expect(ciRepairPassModel(argv, () => ({}), "rearm")).toEqual(argv);
+    expect(ciRepairPassModel(argv, overlay, "pickup")).toEqual([
+      "claude",
+      "--model",
+      "sonnet",
+      ...CLAUDE_PASS.slice(1),
+    ]);
+    expect(ciRepairPassModel(argv, overlay, "rearm")).toEqual(argv);
+  });
+
+  it("refuses a role on another provider than the admitted account", () => {
+    const overlay = () => ({
+      routing: {
+        subagents: { ci_repair: { opencode: "sample/model" } },
+      },
+    });
+    expect(() =>
+      ciRepairPassModel(
+        ["opencode", "run", "prompt"],
+        overlay,
+        "rearm",
+        "other",
+      ),
+    ).toThrow("must name a model on provider other");
+  });
+});
 
 async function dryRun(flags: string[], env: Record<string, string> = {}) {
   return runDrive(

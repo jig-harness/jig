@@ -206,6 +206,7 @@ export function replyParkedThread(dir: string, args: string[]): void {
       data: {
         node: {
           isResolved: resolved,
+          repository: { nameWithOwner: "example-org/example-repo" },
           comments: {
             pageInfo: { hasNextPage: false },
             nodes: nodes.map((c) => ({

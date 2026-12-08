@@ -55,6 +55,7 @@ import {
   type CommentLike,
   disputedAnswers,
   parseAnswerComment,
+  unverifiedAuthority,
 } from "../../skills/drive-pr/scripts/lib/answer-forms.ts";
 import type { ParkedItem } from "../../skills/drive-pr/scripts/lib/state/park-frame.ts";
 import type { PendingAnswer } from "../../skills/drive-pr/scripts/lib/state/pass-handoff.ts";
@@ -278,7 +279,14 @@ export function countsAsSent(
 ): boolean {
   const parked = parseMs(stationItem(decision).at ?? EPOCH);
   const at = isoFromMs(Math.max(currentMs(), parked + 1000));
-  const comment = { author: login, association: "MEMBER", at, url: "", body };
+  const comment = {
+    author: login,
+    association: "MEMBER",
+    authorRepositoryWriter: true,
+    at,
+    url: "",
+    body,
+  };
   const answer = ownAnswerOf(decision, comment, login);
   return answer?.stale !== true && answer?.choice?.option === option;
 }
@@ -330,6 +338,7 @@ export interface StationPorts {
   releasePickup(
     item: string,
     record?: string | null,
+    unrecordedClaimAt?: string | null,
   ): Promise<Outcome<string, "refused" | "carried">>;
   /** Answer the whole-batch question of launch record `record`, whose anchor `item` stays carried, by releasing the members its pass never claimed. */
   continueBatch?(
@@ -451,6 +460,7 @@ const DISPATCHER_STEPS: Readonly<
           await ports.releasePickup(
             action.target,
             evidenceText(action, "record"),
+            evidenceText(action, "unrecordedClaimAt"),
           ),
         )
       : notHere("only an item's claim is released"),
@@ -839,8 +849,12 @@ async function settleOne(
   }
   const { comments, own, sent } = listed.value;
   const read = readStationAnswers(decision, comments, sent);
-  const unread =
-    own === null || where.on !== "tracker"
+  const unverified = comments.some((c) =>
+    unverifiedAuthority(c, (as) => answerOf(decision, as)),
+  );
+  const unread = unverified
+    ? "an answering author's repository permission could not be verified"
+    : own === null || where.on !== "tracker"
       ? null
       : ownOnly(decision, read, own, where.item);
   if (unread !== null) {
