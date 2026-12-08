@@ -77,8 +77,8 @@ import { type HoldFacts, heldStopWait } from "./hold-wait.ts";
 import {
   placeLedger,
   readyFailureCiHoldDetail,
-  staleConvergedRefusal,
-  staleConvergedRequest,
+  staleConvergedWait,
+  staleReason,
 } from "./drive-placement.ts";
 import { actOfLineNeed } from "../../shared/acts.ts";
 import { busyHolderNeed } from "./line-needs.ts";
@@ -276,13 +276,6 @@ function conflictSettled(
   return settled?.class === "needs-person" ? settled.why : null;
 }
 
-/** A stall bound to its tree is re-driven only there, and whether an open workspace holds it is the dispatcher's read of its runtime, not this one's. */
-function staleWhy(placed: { why: string; stale?: { tree?: unknown } }): string {
-  return placed.stale?.tree === undefined
-    ? placed.why
-    : `${placed.why}; the dispatcher refuses it, and a person recovers the work, where no open workspace on its host holds that tree`;
-}
-
 /** Whether a running launch answers for the drive: it says nothing of a park, a stale ledger or a silent one. */
 function runningLaunchSpeaks(holder: Holder | "none", cls: string): boolean {
   const alive = holder !== "none" && holder.process === "alive";
@@ -296,7 +289,6 @@ function rearmWait(dispatched: boolean, why: string): WaitsOn {
     : personWait("re-arm", `${why}; no dispatcher is known to re-arm it`);
 }
 
-/** What the hold diagnosis reads of this machine's launch records. */
 function holdFactsOf(dispatched: boolean, r: DriveReads): HoldFacts {
   return {
     dispatched,
@@ -329,15 +321,14 @@ function waitsOnOf(
     return personWait(personAct(busy.cause), busy.reason, {
       act: actOfLineNeed(busy),
     });
-  const placed = placeLedger(ledger, r, base);
-  const requested = staleConvergedRequest(placed, r, ctx);
-  const settled = requested
-    ? null
-    : conflictSettled(placed, ledger, r, ctx.host);
-  if (settled !== null) return personWait("re-arm", settled);
   // A dispatcher re-arms what settles by itself: this machine's, or one whose launch claims are on the pull request.
   const dispatched = ctx.dispatches || current(r.claims) !== null;
   const rearm = (why: string): WaitsOn => rearmWait(dispatched, why);
+  const placed = placeLedger(ledger, r, base);
+  const staleWait = staleConvergedWait(placed, r, ctx);
+  const settled =
+    staleWait === null ? conflictSettled(placed, ledger, r, ctx.host) : null;
+  if (settled !== null) return personWait("re-arm", settled);
   const onHold = heldStopWait(
     holder,
     placed.class,
@@ -361,19 +352,8 @@ function waitsOnOf(
       );
     case "re-armable":
       return rearm(placed.why);
-    case "stale": {
-      if (requested)
-        return {
-          waiting: "a rearm request is queued for this stale converged drive",
-        };
-      const refusal = staleConvergedRefusal(placed, r, ctx);
-      return refusal === null
-        ? rearm(staleWhy(placed))
-        : personWait(
-            "re-arm",
-            `${refusal}. Once the holder is clear, run jig send ${ctx.name} rearm`,
-          );
-    }
+    case "stale":
+      return staleWait ?? rearm(staleReason(placed));
     case "refused":
     case "unplaced":
       return { waiting: placed.why };

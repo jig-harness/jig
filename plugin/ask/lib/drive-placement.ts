@@ -25,6 +25,7 @@ import type {
 } from "../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { READY_FAILURE_CI_HOLD } from "../../skills/drive-pr/scripts/lib/status/probe-stop.ts";
 import type { PullDoc } from "./forge.ts";
+import { personWait, type WaitsOn } from "./answer.ts";
 import { type ParkAnswers, parkReading } from "./park-reading.ts";
 
 /** Place a ledger with the dispatcher's classifier and this repository's launch records. */
@@ -91,7 +92,7 @@ export function readyFailureCiHoldDetail(ledger: Ledger | null): string[] {
 }
 
 /** Surface the same standing refusal that keeps a converged drive off the dispatch plan. */
-export function staleConvergedRefusal(
+function staleConvergedRefusal(
   pr: DrivenPr,
   reads: { records: ReadRecord[]; claims: SharedClaim[] },
   ctx: AskContext,
@@ -105,7 +106,7 @@ export function staleConvergedRefusal(
 }
 
 /** An explicit request on this stale stop supersedes a refusal of an earlier launch. */
-export function staleConvergedRequest(
+function staleConvergedRequest(
   pr: DrivenPr,
   reads: {
     pull: PullDoc;
@@ -138,4 +139,39 @@ export function staleConvergedRequest(
       { comment, generation },
     ).rearm === true
   );
+}
+
+/** The wait for a stale converged drive whose rearm request or prior launch needs attention. */
+export function staleConvergedWait(
+  pr: DrivenPr,
+  reads: {
+    pull: PullDoc;
+    snapshot: LedgerSnapshot | null;
+    rawComments: unknown[] | null;
+    records: ReadRecord[];
+    claims: SharedClaim[];
+  },
+  ctx: AskContext,
+): WaitsOn | null {
+  if (staleConvergedRequest(pr, reads, ctx))
+    return {
+      waiting: "a rearm request is queued for this stale converged drive",
+    };
+  const refusal = staleConvergedRefusal(pr, reads, ctx);
+  return refusal === null
+    ? null
+    : personWait(
+        "re-arm",
+        `${refusal}. Once the holder is clear, run jig send ${ctx.name} rearm`,
+      );
+}
+
+/** A stall bound to its tree is re-driven only there, after its workspace is clear. */
+export function staleReason(placed: {
+  why: string;
+  stale?: { tree?: unknown };
+}): string {
+  return placed.stale?.tree === undefined
+    ? placed.why
+    : `${placed.why}; the dispatcher refuses it, and a person recovers the work, where no open workspace on its host holds that tree`;
 }

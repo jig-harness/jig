@@ -46,6 +46,8 @@ import {
   type ClosingIssueReference,
   closingReferences,
   labelNames,
+  type PullStateLabels,
+  pullStateFields,
 } from "./forge-pr-fields.ts";
 import {
   type CausedFailure,
@@ -696,26 +698,13 @@ export function closedWithLabel(
   );
 }
 
-type PullState = "OPEN" | "CLOSED" | "MERGED";
-
 /** A pull request’s state, labels, and head, checked together before a request is retired. */
 export async function pullStateLabels(
   slug: string,
   pr: number,
   timeoutSec?: number,
   includeHead = false,
-): Promise<
-  Outcome<
-    {
-      state: PullState;
-      labels: string[];
-      head?: string;
-      mergeable?: string;
-      baseRef?: string;
-    },
-    "unreadable"
-  >
-> {
+): Promise<Outcome<PullStateLabels, "unreadable">> {
   const fields = includeHead
     ? "state,labels,headRefOid,mergeable,baseRefName"
     : "state,labels";
@@ -730,16 +719,11 @@ export async function pullStateLabels(
   if (state !== "OPEN" && state !== "CLOSED" && state !== "MERGED")
     return unreadable(`PR #${pr} has an unknown state`);
   const labels = labelNames(field(view.value, "labels"), `PR #${pr}`);
-  const head = field(view.value, "headRefOid");
-  const mergeable = field(view.value, "mergeable");
-  const baseRef = field(view.value, "baseRefName");
   return labels.ok
     ? ok({
         state,
         labels: labels.value,
-        ...(typeof head === "string" ? { head } : {}),
-        ...(typeof mergeable === "string" ? { mergeable } : {}),
-        ...(typeof baseRef === "string" ? { baseRef } : {}),
+        ...(isRecord(view.value) ? pullStateFields(view.value) : {}),
       })
     : labels;
 }
