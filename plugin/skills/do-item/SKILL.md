@@ -1025,7 +1025,20 @@ implementation. Skip this check for issues about the repository's own code.
    `/jig:drive-pr <PR>`. Its placement chooses or creates the working tree
    on the pull request's head, so nothing here is pushed or attached.
 
-   **Installed dependencies are never edited (exact).** Do not change a file under `node_modules` or in the package manager's cache: on most machines the install links those files from one shared cache into every worktree, so an edit there changes the dependency for every other worktree on the machine. Change a dependency's behaviour only through a version bump in the manifest and lockfile, or through a patch committed to the repository (Bun: `bun patch <package>`, then `bun patch --commit`; the shared files are read-only, so `chmod -R u+w node_modules/<package>` first; other package managers have equivalents, such as `pnpm patch` and `patch-package`). When a check says an installed dependency is modified, or a vendored copy no longer matches its installed source, reinstall from a clean cache (`bun pm cache rm`, remove `node_modules`, then `bun install`) instead of refreshing the vendored copy from the installed files.
+   **Installed dependencies are never edited (exact).** Do not change a file
+   under `node_modules` or in the package manager's cache: on most machines
+   the install links those files from one shared cache into every worktree,
+   so an edit there changes the dependency for every other worktree on the
+   machine. Change a dependency's behaviour only through a version bump in
+   the manifest and lockfile, or through a patch committed to the repository
+   (Bun: `bun patch <package>`, then `bun patch --commit`, with `chmod -R
+   u+w node_modules/<package>` in between when the copy it makes is
+   read-only; other package managers have equivalents, such as `pnpm patch`
+   and `patch-package`). When a check says an installed dependency is
+   modified, or a vendored copy no longer matches its installed source,
+   reinstall from a clean cache (`bun pm cache rm`, remove `node_modules`,
+   then `bun install`) instead of refreshing the vendored copy from the
+   installed files.
 
    **Pickup footprint (exact) — after reading the code, before delegating.**
    Once the item is claimed and you have read the code the change concerns,

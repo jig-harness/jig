@@ -55,21 +55,21 @@ so moves that are harmless alone collide here.
 - **Install only with `bun install`**: another package manager writes its own
   lockfile beside `bun.lock` and installs versions the gates and CI do not
   test.
-- **Never edit an installed dependency**: on Linux and macOS `bun install`
-  links every installed file from Bun's global cache, so one in-place edit
-  under `node_modules` changes that dependency in every worktree on the
-  machine. The install's `postinstall` step
-  (`scripts/protect-installed-dependencies.ts`) therefore makes each shared
-  file read-only, and `scripts/vendored-sources.ts` holds the vendored copies
-  to the published bytes (`.config/vendored-sources.yaml`). Change a
-  dependency's behaviour by bumping it in `package.json` and `bun.lock`, or
-  with a patch committed to the repository: `bun patch <package>` makes a
-  private copy, `chmod -R u+w node_modules/<package>` lets you edit it, and
-  `bun patch --commit` records the patch. A check that reports a modified
-  installed dependency is answered by reinstalling from a clean cache
-  (`bun pm cache rm && rm -rf node_modules && bun install`), never by
-  refreshing a vendored copy. A CI install with scripts off skips the
-  read-only step; those checkouts are not shared.
+- **Never edit an installed dependency**: on Linux `bun install` hardlinks
+  every installed file from Bun's global cache, so one in-place edit under
+  `node_modules` changes that dependency in every worktree on the machine. The
+  install's `postinstall` step (`scripts/protect-installed-dependencies.ts`)
+  therefore makes each shared file read-only, and
+  `scripts/vendored-sources.ts` holds the vendored copies to the published
+  bytes (`.config/vendored-sources.yaml`). Change a dependency's behaviour by
+  bumping it in `package.json` and `bun.lock`, or with a patch committed to
+  the repository: `bun patch <package>` makes a private copy (still read-only
+  here), `chmod -R u+w node_modules/<package>` lets you edit it, and `bun
+  patch --commit` records the patch. A check that reports a modified installed
+  dependency is answered by reinstalling from a clean cache (`bun pm cache rm
+  && rm -rf node_modules && bun install`), never by refreshing a vendored
+  copy. A CI install with scripts off skips the read-only step; those
+  checkouts are not shared.
 - **Suite runs admitted by the machine's load**: `bun run test`, and so
   `bun run gates`, runs the suite under the machine-wide resource lock
   ([M12](modules/M12-parallel-agent-ergonomics/README.md)'s
