@@ -268,6 +268,21 @@ Its `report` sends the counts as
 whose `hello` answer names `report-drive-polls-v1`; a hub on an earlier
 release is never sent one.
 
+A `hello` answer that names `budget-counts-v1` carries `budgets`: for
+`forge` and `tracker`, `hosts`, the enrolled hosts that may read the
+service (for `forge`, those approved for a repository; for `tracker`, those
+approved for a repository or a queue; the asking host always counted), and
+`scopes`, one `{scope, hosts}` for each forge owner and tracker queue in
+the host's approved scope. Revoked hosts do not count; a host whose
+credential expired counts until it is revoked. The hub counts
+from the approved scopes only; the host sends nothing about its
+credentials. The host keeps the service counts beside its hub retry record
+(`hub-budgets-<fingerprint>.json` in the dispatcher's state directory), and
+while the hub does not answer, its tick and its change probes divide the
+dispatcher's share and the probe share of each GitHub, Linear or Jira
+budget by the service's count. A hub on an earlier release sends no
+`budgets`, and the host then reads with its whole share.
+
 ## Enrolling a dispatcher
 
 On the hub, run `jig hub status` as its OS user and give the joining
@@ -290,7 +305,11 @@ recorded in the audit trail. The waiting host receives its credentials,
 then saves the hub address and verified fingerprint in its machine file.
 
 `jig hub status` lists the host ID and its scope. Pass that ID to
-`jig hub revoke HOST` on the hub to end the host's access.
+`jig hub revoke HOST` on the hub to end the host's access. Revoking does
+not stop the host's dispatcher: stop it first
+(`jig uninstall dispatch --machine --yes` on that host). A revoked host is
+no longer counted among those sharing a budget, so one left running can
+make the hosts together spend more than their share.
 `jig hub leave` removes the dispatcher's local enrollment. If the hub
 serves from a custom settings file, pass the same `--settings` path to
 its administrative commands. Dispatchers keep working directly if their hub

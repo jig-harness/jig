@@ -802,6 +802,12 @@ make, use the entry's term instead.
 - **Merge class** — a repository rule that selects pull requests whose
   exact reviewed head the dispatcher may merge. The default branch defines
   the class, its checks and its exclusions. See [delegated merge](plugin/CONFIGURATION.md#delegated-merge).
+- **Shadow mode** — running a repository's delegated merge policy (its
+  *merge classes*) against live pull requests while recording what it would
+  merge, or why it would refuse, without merging anything. A person compares
+  it with what people merged before switching the policy to merge, as a
+  *shadow job* is judged before it replaces anything. See
+  [shadow mode](plugin/CONFIGURATION.md#shadow-mode).
 - **Merge base** — the most recent commit two branches share. A merge
   compares each branch with it to see what each side changed; a pull
   request's own changes are its diff against the merge base with its base

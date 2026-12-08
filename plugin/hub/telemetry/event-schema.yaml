@@ -79,6 +79,12 @@ event_types:
   # A host's report the hub acknowledged without storing a line from it.
   - type: hub.report.line-skipped
     required: [host, repository, generation, parts]
+  # A staged line generation the hub acknowledged and discarded.
+  - type: hub.report.line-refused
+    required: [host, repository, generation]
+  # A hello answered without budget counts: the host directory did not read.
+  - type: hub.hello.budgets-unread
+    required: [host]
 
   # Health, the optional sinks, and what the hub drops or fails on.
   - type: hub.health.sources-unreadable

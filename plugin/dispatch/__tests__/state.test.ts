@@ -399,8 +399,8 @@ describe("the state database", () => {
     const ro = readOnlyStateDb(state);
     expect(ro).toMatchObject({ ok: true });
     if (!ro.ok || ro.value === null) return;
-    expect(ro.value.version).toBe(SCHEMA_VERSION);
-    expect(ro.value.behind).toBe(false);
+    expect(ro.value.version).toBe(SCHEMA_VERSION - 1);
+    expect(ro.value.behind).toBe(true);
     expect(
       ro.value.db
         .query(
@@ -410,6 +410,14 @@ describe("the state database", () => {
     ).toEqual(v379Tail);
     ro.value.db.close();
     expect(readFileSync(path).equals(beforeBytes)).toBe(true);
+
+    const currentTail = [
+      ...v379Tail,
+      {
+        version: 65,
+        digest: digestOf(MIGRATIONS[64] as (typeof MIGRATIONS)[number]),
+      },
+    ];
 
     // Reader, known-columns, and writable opens accept the database and preserve rows 62..64.
     const spec = {
@@ -426,7 +434,7 @@ describe("the state database", () => {
           "SELECT version, digest FROM db_migrations WHERE version >= 62 ORDER BY version",
         )
         .all(),
-    ).toEqual(v379Tail);
+    ).toEqual(currentTail);
     closeDatabase(path);
 
     const known = openKnownColumns(spec, {
@@ -451,7 +459,7 @@ describe("the state database", () => {
           "SELECT version, digest FROM db_migrations WHERE version >= 62 ORDER BY version",
         )
         .all(),
-    ).toEqual(v379Tail);
+    ).toEqual(currentTail);
     expect(
       db
         .query(
@@ -481,11 +489,11 @@ describe("the state database", () => {
       .run('{"code":0}', "launch-1");
     closeDatabase(path);
 
-    // Forward migration to a future non-additive step 65 preserves 62..64 and keeps both
+    // Forward migration to a future non-additive step 66 preserves 62..65 and keeps both
     // in-flight v0.379.0 and current-release wrappers compatible via openKnownColumns.
     const step65 = {
       additive: false,
-      sql: "CREATE TABLE future_step_65 (id INTEGER PRIMARY KEY);",
+      sql: "CREATE TABLE future_step_66 (id INTEGER PRIMARY KEY);",
     } as const;
     const futureSpec = {
       path,
@@ -504,7 +512,7 @@ describe("the state database", () => {
           "SELECT version, digest FROM db_migrations WHERE version >= 62 ORDER BY version",
         )
         .all(),
-    ).toEqual([...v379Tail, { version: 65, digest: digestOf(step65) }]);
+    ).toEqual([...currentTail, { version: 66, digest: digestOf(step65) }]);
     closeDatabase(path);
 
     const v379After65 = openKnownColumns(

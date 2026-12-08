@@ -54,6 +54,8 @@ export const HUB_EVENT_NAMES = [
   "hub.job.failed",
   "hub.schedule.unsaved",
   "hub.report.line-skipped",
+  "hub.report.line-refused",
+  "hub.hello.budgets-unread",
   "hub.health.sources-unreadable",
   "hub.health.unwritable",
   "hub.sink.failed",

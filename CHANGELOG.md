@@ -404,6 +404,76 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.383.0] - 2026-12-08
+
+### Added
+
+- The hub's `hello` answer counts the enrolled hosts that share each forge owner's and tracker queue's budget, and each service's, from the scopes it approved (`budget-counts-v1`); the host sends nothing about its credentials. While the hub does not answer, a host's ticks and change probes divide their share of each GitHub, Linear or Jira budget by the service's count, so the hosts that share one quota do not each spend a whole share of it.
+- Every dispatched pass now records what it used, on a subscription account
+  as on a provider account: one row per launch in the dispatcher's state
+  database (`pass_usage`), with its uncached, cache-written and cache-read
+  input and its output, the share of them its subagents used, by role, where
+  Claude Code files their transcripts apart, and its stage, account, harness,
+  model, duration and how it ended. A subscription pass's row carries no
+  cost and takes no spend reservation; usage that could not be read is kept
+  as unavailable or partial, never as zero; a launch settled twice keeps one
+  row and adds one request to the cost ledger. A provider pass's cost now
+  also counts the requests of Claude Code subagents whose transcripts sit
+  beside their session's, each request once; a pass more than one model ran
+  is priced model by model, and its cost is unknown when one of them has no
+  configured price or some of its
+  tokens name no model in the transcript. **Consumer action:** none.
+
+### Changed
+
+- Stop a host's dispatcher (`jig uninstall dispatch --machine --yes` on that host) before `jig hub revoke`: revoking does not stop it, and a revoked host is not counted among those sharing a budget. The command now says so.
+
+### Fixed
+
+- Dispatcher ticks reuse the authenticated GitHub login on the host for up to an hour while the credential stays the same, saving a repeated forge request.
+- The mechanism map explains the accepted risks when a review pass shares
+  a person's login, without treating delegated-merge admission as a
+  safeguard for those risks.
+
+## [0.382.0] - 2026-12-08
+
+### Added
+
+- A repository can run its delegated merge policy in shadow mode before it
+  lets the dispatcher merge: set `pull_requests.merge.mode: shadow` on the
+  default branch. Each eligible apply tick then runs the merge stage's
+  admission checks against live pull requests and, where it would merge, records
+  `would merge PR #<n> at <head> under class <class>` instead; a refused
+  candidate records the reason a merging policy gives, and a failed read stays
+  a failed read. A shadow skips the last checks a merge makes just before its
+  write, so `would merge` means the admission passed. Shadow mode needs no
+  merge App; with `identity` set it also checks the App and branch protection
+  and records their answer. It sends no merge and writes no label, merge
+  journal entry or stop file; what earlier real merges still owe (recovering
+  an unverified merge, finishing audits) runs in either mode. The dispatch dashboard shows these records with
+  a `shadow merge` tag on the repository's line, and `jig ask` prints a pull
+  request's as its `shadow` field. Evidence that does not
+  read, in either mode, is now recorded as a failed read rather than as a
+  refusal. See
+  [Shadow mode](plugin/CONFIGURATION.md#shadow-mode).
+
+## [0.381.1] - 2026-12-07
+
+### Fixed
+
+- A host could stage split-line parts on the hub without bound: parts of
+  generations it never completed with a manifest stayed stored, and the hub
+  read every one back when it assembled the line. The hub now holds at most
+  one generation's parts and bytes (16 parts, 16 MiB) of unpublished parts
+  per repository line, refuses the generation of a part past either bound,
+  and reclaims a staged part 6 hours after accepting it, when the line is
+  next written and in the hourly trimming run. A manifest whose parts are
+  missing or do not match is now acknowledged and named in the report
+  answer's `refused` list instead of answered `400 incomplete-line`, which
+  had stopped the host's report queue for good; the host drops a refused
+  generation and stages the line again on its next tick, and does the same
+  for a split line whose report answer never arrived.
+
 ## [0.381.0] - 2026-12-07
 
 ### Added
@@ -13673,7 +13743,10 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.381.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.383.0...HEAD
+[0.383.0]: https://github.com/jig-harness/jig/compare/v0.382.0...v0.383.0
+[0.382.0]: https://github.com/jig-harness/jig/compare/v0.381.1...v0.382.0
+[0.381.1]: https://github.com/jig-harness/jig/compare/v0.381.0...v0.381.1
 [0.381.0]: https://github.com/jig-harness/jig/compare/v0.380.2...v0.381.0
 [0.380.2]: https://github.com/jig-harness/jig/compare/v0.380.1...v0.380.2
 [0.380.1]: https://github.com/jig-harness/jig/compare/v0.380.0...v0.380.1
