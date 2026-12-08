@@ -545,6 +545,9 @@ describe("a merged pull request from the hub's copy", () => {
     expect(code(merge({}, ["labels"]))).toBe("not-held");
     expect(code(merge({}, ["labels"]), false)).toBe("served");
     expect(code(merge({}, ["mergeCommit"]))).toBe("not-held");
+    // A copy without the head commit cannot match the pull request's branch.
+    expect(code(merge({}, ["head"]))).toBe("not-held");
+    expect(code(merge({ head: 7 }))).toBe("malformed");
     // A copy with no description is not one with an empty description.
     expect(code(merge({}, ["body"]))).toBe("not-held");
     expect(code(merge({}, ["body"]), false)).toBe("served");
