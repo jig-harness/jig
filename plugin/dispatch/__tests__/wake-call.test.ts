@@ -84,7 +84,7 @@ function scenario<T>(
           })),
         ) +
         " }),",
-      `userSpecifiers: (unit) => ({ home: ${JSON.stringify(mode === "wait" ? home : "/home/someone")}, user: "someone", uid: "1000", unit }),`,
+      `userSpecifiers: (unit) => ({ home: ${mode === "wait" ? "process.env.HOME" : '"/home/someone"'}, user: "someone", uid: "1000", unit }),`,
       "}));",
       "const { tickCall, wakeDoctorCheck, wakeTickHere, tickWakeDir } = await import(" +
         JSON.stringify(resolve(import.meta.dir, "../lib/wake-tick.ts")) +
