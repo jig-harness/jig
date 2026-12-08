@@ -181,6 +181,12 @@
       "The equal-weight rotation's last admitted account and launch for each repository and launching stage. Pruning saves the latest cursors in the transaction that removes their launch rows, so a quiet scope's turn survives retention."
     ],
     [
+      "dispatch-pass-usage",
+      "dispatch/lib/pass-usage.ts",
+      "pass_usage",
+      "What one dispatched pass used, written once by its wrapper as the launch ends, on a subscription account and a provider account alike: its tokens by kind (uncached, cache-written and cache-read input, and output), its subagents' share of those tokens (counted in them, never on top) and that share by role, its stage, account, harness, model, billing, cost (none for a subscription), duration and how it ended. Usage that was not read is kept as unavailable, never as zero."
+    ],
+    [
       "dispatch-account-credential",
       "dispatch/lib/credential-state.ts",
       "account_credentials",

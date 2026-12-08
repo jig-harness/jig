@@ -10,6 +10,7 @@
  * and saying why; an applying probe keeps to the floor its last run's cost
  * puts under its interval.
  */
+import { setFallbackCounts } from "../../shared/outbound/fallback-share.ts";
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import {
   existsSync,
@@ -582,5 +583,19 @@ describe("the change probe in the budget", () => {
     const due = await w.run();
     expect(due.ok && due.value.status).toBe("probed");
     expect(w.forge.searches).toHaveLength(3);
+  });
+
+  it("paces itself by the divided share while the host reads for itself", async () => {
+    const w = world();
+    w.forge.cost = 30;
+    await w.run();
+    w.clock.at = T0 + 60_000;
+    setFallbackCounts({ forge: 2 });
+    try {
+      const early = await w.run();
+      expect(early.ok && early.value.waiting?.floorSeconds).toBe(432);
+    } finally {
+      setFallbackCounts(null);
+    }
   });
 });

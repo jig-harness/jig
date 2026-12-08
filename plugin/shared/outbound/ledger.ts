@@ -45,6 +45,8 @@ export interface CallRecord {
   failure?: FailureClass | null;
   at?: number;
   path?: string;
+  /** An idempotency key: a record whose key the ledger already holds adds nothing. */
+  once?: string;
 }
 export interface LedgerRow {
   hour: number;
@@ -212,19 +214,34 @@ function writeRepository(
     part.notModified,
   );
 }
-/** Record one actual attempt (or a local refusal with zero requests), retaining no payload or secret. */
-export function recordCall(input: CallRecord): void {
+/**
+ * Claim `key` in the transaction that adds its record, so the two are written
+ * together or not at all; `false` when an earlier record claimed it. A key is
+ * kept as long as the rows it was added to.
+ */
+function claimOnce(db: Database, key: string, at: number): boolean {
+  db.query("DELETE FROM outbound_cost_once WHERE at < ?").run(
+    at - LEDGER_RETENTION_MS,
+  );
+  return (
+    db
+      .query("INSERT OR IGNORE INTO outbound_cost_once VALUES (?,?)")
+      .run(key, at).changes > 0
+  );
+}
+/** Record one actual attempt (or a local refusal with zero requests), retaining no payload or secret. Whether it is written now. */
+export function recordCall(input: CallRecord): boolean {
   const until =
     input.failure === "local-contention"
       ? performance.now() + CONTENTION_RECORD_WAIT_MS
       : 0;
-  writeCall(input, until);
+  return writeCall(input, until);
 }
 
 /** The records database's default wait for another writer. */
 const SHARED_BUSY_MS = 10_000;
 
-function writeCall(input: CallRecord, retryUntil: number): void {
+function writeCall(input: CallRecord, retryUntil: number): boolean {
   const operation = context.getStore()?.operation;
   if (operation !== undefined) input = { ...input, operation };
   const at = input.at ?? currentMs();
@@ -247,7 +264,7 @@ function writeCall(input: CallRecord, retryUntil: number): void {
     const writer = context.getStore()?.writer;
     if (writer) {
       writer({ ...input, caller });
-      return;
+      return true;
     }
     const path = input.path ?? context.getStore()?.path ?? defaultLedgerPath();
     const opened = openDatabase({
@@ -258,17 +275,19 @@ function writeCall(input: CallRecord, retryUntil: number): void {
     if (!opened.ok) {
       if (!retryBusy(opened.failure.cause))
         swallow(opened.failure, "the outbound cost ledger");
-      return;
+      return false;
     }
     // The connection is shared with the budget's own store: opening with no
     // wait must not leave that store's writes without their usual timeout.
     try {
       storeCall(opened.value, input, caller, at);
+      return true;
     } finally {
       opened.value.run(`PRAGMA busy_timeout = ${SHARED_BUSY_MS}`);
     }
   } catch (error) {
     if (!retryBusy(error)) swallow(error, "write the outbound cost ledger");
+    return false;
   }
 }
 /** Accounting is best effort. A busy ledger cannot extend the call's deadline. */
@@ -297,6 +316,7 @@ function storeCall(
   inTransaction(
     db,
     () => {
+      if (input.once !== undefined && !claimOnce(db, input.once, at)) return;
       db.query("DELETE FROM outbound_cost WHERE hour < ?").run(
         Math.ceil((at - LEDGER_RETENTION_MS) / HOUR) * HOUR,
       );
