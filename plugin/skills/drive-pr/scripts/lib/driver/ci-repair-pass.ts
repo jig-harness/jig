@@ -8,7 +8,11 @@ import {
 } from "./ci-attempts.ts";
 import { failedRunsToTell, failedStatusesToTell } from "./failed-runs.ts";
 import type { FailingChecks } from "./infra-recovery.ts";
-import { ciRepairSkillSetting } from "./../overlay.ts";
+import {
+  ciRepairPolicyOverlay,
+  ciRepairSkillSetting,
+} from "./../ci-repair-overlay.ts";
+import { ciRepairPassModel } from "../pass-model.ts";
 import { type RepairCi, runRepairPass } from "./repair.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { driverRuntime } from "./runtime.ts";
@@ -24,7 +28,7 @@ export async function repairChannel(
   pr: string,
   failing: FailingChecks,
 ): Promise<Outcome<RepairCi>> {
-  const skill = ciRepairSkillSetting();
+  const skill = ciRepairSkillSetting(ciRepairPolicyOverlay);
   if (!skill.ok) return skill;
   if (skill.value !== undefined)
     console.error(`  The pass loads the CI-repair skill ${skill.value}.`);
@@ -55,6 +59,23 @@ export async function afterTakeover(
   return "continue";
 }
 
+export function repairCommand(context: DriveRoundContext): string[] | number {
+  if (context.passModelOverride) return context.agent;
+  try {
+    return ciRepairPassModel(
+      context.agent,
+      ciRepairPolicyOverlay,
+      context.routingStage,
+    );
+  } catch (error) {
+    return stopFinalCi(
+      "CI repair pass model",
+      error instanceof Error ? error.message : String(error),
+      "read",
+    );
+  }
+}
+
 /**
  * Run the repair pass for `failing` and charge it once it dispatched: a
  * charge is committed only after `runRepairPass` confirms the dispatch, so no
@@ -68,8 +89,10 @@ export async function runChargedRepair(
   failingNames: string,
   told: RepairCi,
 ): Promise<number | "continue"> {
+  const agent = repairCommand(context);
+  if (typeof agent === "number") return agent;
   const repair = await runRepairPass(
-    context.agent,
+    agent,
     context.held,
     "ci-repair",
     failingNames,

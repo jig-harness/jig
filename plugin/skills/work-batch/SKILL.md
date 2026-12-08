@@ -48,6 +48,17 @@ plugin's [configuration reference](../../CONFIGURATION.md#work_batch). To
 read one value yourself, run
 `bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/jig-config.ts" <field>`.
 
+The dispatcher applies the configured `routing.stages.work_batch` standard
+model at launch. To select the same model before starting an interactive
+batch session, resolve it for the intended runtime from the repository root:
+
+```bash
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../dispatch/bunfig.toml" "${CLAUDE_SKILL_DIR}/../do-item/scripts/resolve-role.ts" work_batch "<runtime>"
+```
+
+Pass the returned model to the harness at launch when one is returned.
+An already running session continues on its current model.
+
 ### Asking the user
 
 Where a step needs a person's answer (a verdict in step 2, an issue left
