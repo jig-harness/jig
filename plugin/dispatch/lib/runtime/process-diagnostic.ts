@@ -5,7 +5,11 @@
  * diagnostic: one bounded line, with every value of the run's environment,
  * its token and its account directory left out, and credentials masked.
  */
-import { credentialRanges, redactRanges } from "../../../shared/credentials.ts";
+import {
+  credentialRanges,
+  occurrenceRanges,
+  redactRanges,
+} from "../../../shared/credentials.ts";
 
 export type ProcessStep =
   | "workspace check"
@@ -38,27 +42,10 @@ export function omissions(
 
 /** Replace every exact omitted value without leaking an overlap's suffix. */
 export function omitValues(text: string, omit: readonly string[]): string {
-  const ranges: Array<{ start: number; end: number }> = [];
-  for (const value of omit)
-    for (let start = text.indexOf(value); start >= 0; ) {
-      ranges.push({ start, end: start + value.length });
-      start = text.indexOf(value, start + 1);
-    }
-  ranges.sort((a, b) => a.start - b.start || b.end - a.end);
-  const merged: Array<{ start: number; end: number }> = [];
-  for (const range of ranges) {
-    const previous = merged.at(-1);
-    if (previous !== undefined && range.start < previous.end)
-      previous.end = Math.max(previous.end, range.end);
-    else merged.push({ ...range });
-  }
-  let last = 0;
-  let redacted = "";
-  for (const range of merged) {
-    redacted += text.slice(last, range.start) + OMITTED;
-    last = range.end;
-  }
-  return redacted + text.slice(last);
+  return redactRanges(
+    text,
+    occurrenceRanges(text, omit).map((range) => ({ ...range, mark: OMITTED })),
+  );
 }
 
 /** A half-open range of the original text and the mark that replaces it. */
@@ -73,15 +60,16 @@ export function diagnosticRanges(
   text: string,
   omit: readonly string[],
 ): Redaction[] {
-  const ranges: Redaction[] = [];
-  for (const value of omit)
-    for (let start = text.indexOf(value); start >= 0; ) {
-      ranges.push({ start, end: start + value.length, mark: OMITTED });
-      start = text.indexOf(value, start + 1);
-    }
-  for (const { start, end } of credentialRanges(text))
-    ranges.push({ start, end, mark: "[redacted]" });
-  return ranges;
+  return [
+    ...occurrenceRanges(text, omit).map((range) => ({
+      ...range,
+      mark: OMITTED,
+    })),
+    ...credentialRanges(text).map((range) => ({
+      ...range,
+      mark: "[redacted]",
+    })),
+  ];
 }
 
 /** Redact environment values and credentials from their original, unmodified text. */

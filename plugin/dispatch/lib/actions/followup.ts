@@ -637,22 +637,12 @@ async function sessionsFree(
   const read = await holdingAfterTabs(ctx.sessions, record.pr, ctx.closeTabs);
   runTabs.push(...read.lines);
   const { sessions, held } = read;
-  const joined = (w: { prs: number[] }): boolean => w.prs.includes(record.pr);
   if (held.kind === "unknown")
     return held.workspace === undefined
       ? { wait: held.reason }
       : { wait: held.reason, workspace: held.workspace };
-  // A terminal the runtime cannot report beside a joined workspace is an
-  // uncertainty, not a verdict, even when a reported agent is working: wait
-  // for it to clear rather than marking the record never replayable.
-  const unread = sessions?.ok
-    ? sessions.workspaces.find((w) => joined(w) && w.unverifiableTerminals > 0)
-    : undefined;
-  if (unread !== undefined)
-    return {
-      wait: `workspace ${unread.path} has ${unread.unverifiableTerminals} terminal(s) whose agents the runtime cannot report${unread.unverifiableReason === undefined ? "" : `: ${unread.unverifiableReason}`}`,
-      workspace: unread.path,
-    };
+  const unread = unreadTerminals(sessions, record.pr);
+  if (unread !== null) return unread;
   if (held.kind === "running")
     return {
       never: `a session is joined to its pull request: ${held.workspaces.map((w) => w.path).join(", ")}`,
@@ -660,7 +650,7 @@ async function sessionsFree(
   if (
     sessions?.ok &&
     !sessions.workspaces.some(
-      (w) => w.path === record.workspace?.path && joined(w),
+      (w) => w.path === record.workspace?.path && w.prs.includes(record.pr),
     )
   )
     return {
@@ -668,6 +658,27 @@ async function sessionsFree(
         "its recorded workspace is no longer joined to the merged pull request",
     };
   return null;
+}
+
+/**
+ * A terminal the runtime cannot report beside a joined workspace is an
+ * uncertainty, not a verdict, even when a reported agent is working: wait
+ * for it to clear rather than marking the record never replayable.
+ */
+function unreadTerminals(
+  sessions: Awaited<ReturnType<typeof holdingAfterTabs>>["sessions"],
+  pr: number,
+): ReplaySafety | null {
+  const unread = sessions?.ok
+    ? sessions.workspaces.find(
+        (w) => w.prs.includes(pr) && w.unverifiableTerminals > 0,
+      )
+    : undefined;
+  if (unread === undefined) return null;
+  return {
+    wait: `workspace ${unread.path} has ${unread.unverifiableTerminals} terminal(s) whose agents the runtime cannot report${unread.unverifiableReason === undefined ? "" : `: ${unread.unverifiableReason}`}`,
+    workspace: unread.path,
+  };
 }
 
 /** Whether a read record is a pending follow-up of `repo` with its marker posted. */

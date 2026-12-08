@@ -127,17 +127,26 @@ export function redactRanges(text: string, ranges: RedactionRange[]): string {
   return redacted + text.slice(last);
 }
 
-/** Find credential-bearing source ranges without first rewriting their neighbours: the shared grammar's spans and every exact secret this process holds. */
-export function credentialRanges(text: string): CredentialRange[] {
-  const ranges: CredentialRange[] = scanCredentials(text).spans.map(
-    ({ start, end }) => ({ start, end }),
-  );
-  for (const value of exactSecrets())
+/** Every occurrence of each of `values` in `text`, as source ranges of the original text. */
+export function occurrenceRanges(
+  text: string,
+  values: Iterable<string>,
+): CredentialRange[] {
+  const ranges: CredentialRange[] = [];
+  for (const value of values)
     for (let start = text.indexOf(value); start >= 0; ) {
       ranges.push({ start, end: start + value.length });
       start = text.indexOf(value, start + 1);
     }
   return ranges;
+}
+
+/** Find credential-bearing source ranges without first rewriting their neighbours: the shared grammar's spans and every exact secret this process holds. */
+export function credentialRanges(text: string): CredentialRange[] {
+  const ranges: CredentialRange[] = scanCredentials(text).spans.map(
+    ({ start, end }) => ({ start, end }),
+  );
+  return [...ranges, ...occurrenceRanges(text, exactSecrets())];
 }
 
 /** Replace every occurrence of each of `values` (and of every secret this process holds) in `text` with `mark`. */
@@ -146,14 +155,12 @@ export function redactExact(
   mark: string,
   values: readonly string[] = [],
 ): string {
-  const ranges: Array<{ start: number; end: number }> = [];
-  for (const value of [...values, ...exactSecrets()]) {
-    if (value.length < SHORTEST_EXACT) continue;
-    for (let start = text.indexOf(value); start >= 0; ) {
-      ranges.push({ start, end: start + value.length });
-      start = text.indexOf(value, start + 1);
-    }
-  }
+  const ranges = occurrenceRanges(
+    text,
+    [...values, ...exactSecrets()].filter(
+      (value) => value.length >= SHORTEST_EXACT,
+    ),
+  );
   if (ranges.length === 0) return text;
 
   return redactRanges(
