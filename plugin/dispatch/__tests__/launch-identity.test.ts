@@ -2,16 +2,12 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  type LaunchRecord,
-  readLaunches,
-  readRecord,
-  writeRecord,
-} from "../lib/launches.ts";
+import { readLaunches, readRecord, writeRecord } from "../lib/launches.ts";
 import { readLaunch } from "../lib/read-launch.ts";
 import { markedSince } from "../lib/launch-report.ts";
 import { closeStateDb, stateDb } from "../lib/state.ts";
 import { parseMs } from "../../shared/time.ts";
+import { launchRecord } from "./launch-record-fixture.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -26,39 +22,12 @@ function root(): string {
   return dir;
 }
 
-function record(id: string, over: Partial<LaunchRecord> = {}): LaunchRecord {
-  return {
-    version: 1,
-    id,
-    token: "t",
-    action: "rearm",
-    repo: "o/a",
-    repoPath: "/r",
-    pr: 7,
-    account: "a",
-    vendor: "claude",
-    configDir: "/c",
-    wallBackoffMs: 1,
-    replaces: null,
-    facts: "generation 1, exit 8, heartbeat x",
-    createdAt: "2026-01-01T00:00:00.000Z",
-    workspace: null,
-    attempts: [],
-    item: null,
-    agentId: null,
-    model: null,
-    effort: null,
-    released: false,
-    command: null,
-    marker: null,
-    ...over,
-  };
-}
-
 describe("launch identity", () => {
   it("rejects valid JSON whose indexed identity no longer matches the row", async () => {
     const dir = root();
-    const original = record("20260101T000000Z-aaaaaaaa", { mark: "pickup:#1" });
+    const original = launchRecord("20260101T000000Z-aaaaaaaa", {
+      mark: "pickup:#1",
+    });
     writeRecord(original, dir);
     const db = stateDb(dir);
     for (const change of [
@@ -97,7 +66,7 @@ describe("launch identity", () => {
 
   it("rejects a pickup whose JSON names another item", async () => {
     const dir = root();
-    const original = record("20260101T000000Z-bbbbbbbb", {
+    const original = launchRecord("20260101T000000Z-bbbbbbbb", {
       action: "pickup",
       pr: null,
       item: "#1",
@@ -113,7 +82,7 @@ describe("launch identity", () => {
 
   it("names an identity edit that also leaves the record invalid as a mismatch", async () => {
     const dir = root();
-    const original = record("20260101T000000Z-cccccccc");
+    const original = launchRecord("20260101T000000Z-cccccccc");
     writeRecord(original, dir);
     for (const change of [
       { action: "no-such-action" },
@@ -140,7 +109,7 @@ describe("launch identity", () => {
 
   it("reports a record its edited indexed creation time would hide from the window", () => {
     const dir = root();
-    const original = record("20260102T000000Z-dddddddd", {
+    const original = launchRecord("20260102T000000Z-dddddddd", {
       mark: "pickup:#1",
     });
     writeRecord(original, dir);
