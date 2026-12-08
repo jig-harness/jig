@@ -177,6 +177,28 @@ function refusedOpen(
   };
 }
 
+/** The branch and start proof to pass to the process checkout opener. */
+async function checkoutPlan(
+  host: ReturnType<typeof localContext>,
+  path: string,
+  target: Target,
+  timeoutMs: number,
+) {
+  if ("item" in target) return ok({ branch: target.branch });
+  if ("notices" in target) return ok({ branch: target.notices });
+  if (target.purpose === "followup")
+    return followupCheckout(path, target, timeoutMs);
+  const expected = await resolvePullRequestHead(
+    host,
+    path,
+    target.pr,
+    target.head,
+  );
+  return expected.ok
+    ? ok({ branch: target.head, expectedHead: expected.value })
+    : expected;
+}
+
 export async function processOpen(
   repo: RepoTarget,
   target: Target,
@@ -186,31 +208,14 @@ export async function processOpen(
   const launch = marksIn(target.dispatched.mark)[0]?.launch;
   if (launch == null)
     return { ok: false, detail: "a process worktree needs a launch record" };
-  const followup =
-    "pr" in target && target.purpose === "followup"
-      ? await followupCheckout(repo.path, target, timeoutMs)
-      : null;
-  if (followup !== null && !followup.ok)
-    return { ok: false, detail: followup.failure.reason };
-  const branch =
-    followup?.value.branch ??
-    ("pr" in target
-      ? target.head
-      : "item" in target
-        ? target.branch
-        : target.notices);
   const host = withLimit(
     localContext(() => undefined),
     timeoutMs,
   );
   const identity = await captureIdentity();
   if (!identity.ok) return { ok: false, detail: identity.failure.reason };
-  const expected =
-    "pr" in target && target.purpose !== "followup"
-      ? await resolvePullRequestHead(host, repo.path, target.pr, branch)
-      : null;
-  if (expected !== null && !expected.ok)
-    return { ok: false, detail: expected.failure.reason };
+  const checkout = await checkoutPlan(host, repo.path, target, timeoutMs);
+  if (!checkout.ok) return { ok: false, detail: checkout.failure.reason };
   let left: DetachedCheckout | undefined;
   const opened = await openProcessWorktree(
     {
@@ -222,10 +227,8 @@ export async function processOpen(
     },
     {
       repository: repo.path,
-      branch,
+      ...checkout.value,
       launch,
-      ...followup?.value,
-      ...(expected === null ? {} : { expectedHead: expected.value }),
       protectCollision: (path, checkedOut, admin) =>
         protectCollision(repo.path, path, checkedOut, admin),
       collisionBase: () => collisionBase(repo),
@@ -239,7 +242,8 @@ export async function processOpen(
     },
     () => ok(undefined),
   );
-  if (!opened.ok) return refusedOpen(opened.failure, branch, left);
+  if (!opened.ok)
+    return refusedOpen(opened.failure, checkout.value.branch, left);
   const { worktree, reattached, hookRan, detached } = opened.value;
   return {
     ok: true,
