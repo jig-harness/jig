@@ -904,7 +904,7 @@ describe("the tick's comment listings", () => {
       failure: {
         code: "unreadable",
         reason:
-          "a comment author's repository permission could not be verified",
+          "a coordination record author's repository permission could not be verified",
       },
     });
   });

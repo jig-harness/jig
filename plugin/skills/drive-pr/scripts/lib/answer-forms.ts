@@ -44,6 +44,21 @@ export function isAnswer(c: CommentLike, after: number): boolean {
   );
 }
 
+/**
+ * Whether `read` would take something from `c` were its author a writer,
+ * while that permission could not be read. A decision made without such a
+ * comment could drop a person's objection, so its reader treats it as unread.
+ */
+export function unverifiedAuthority(
+  c: CommentLike,
+  read: (asWriter: CommentLike) => unknown,
+): boolean {
+  return (
+    c.authorRepositoryWriter === null &&
+    (read({ ...c, authorRepositoryWriter: true }) ?? null) !== null
+  );
+}
+
 /** Only lines outside fenced examples can address a parked key. */
 export function linesOutsideFences(body: string): string[] {
   let fence = "";

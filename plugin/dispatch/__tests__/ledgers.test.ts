@@ -2,11 +2,8 @@
 import { describe, expect, it } from "bun:test";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { readsBaseHead } from "../lib/sources/ledger-stop-evidence.ts";
-import {
-  type Classified,
-  checkedCoordinationListing,
-  classifyLedger,
-} from "../lib/sources/ledgers.ts";
+import { type Classified, classifyLedger } from "../lib/sources/ledgers.ts";
+import { checkedCoordinationListing } from "../lib/tick-comments.ts";
 import { stoppedLedger } from "./fixtures.ts";
 
 const NOW = Date.parse("2026-10-31T00:00:00.000Z");
@@ -46,6 +43,17 @@ describe("classifyLedger", () => {
           "a coordination record author's repository permission could not be verified",
       },
     });
+  });
+
+  it("fails closed when a takeover claim's author cannot be verified", () => {
+    expect(
+      checkedCoordinationListing("example/widget", 7, [
+        {
+          body: "<!-- drive-pr-takeover-claim -->\n{}",
+          authorRepositoryWriter: null,
+        },
+      ]).ok,
+    ).toBe(false);
   });
 
   it("reads a running driver by its heartbeat against the lease window", () => {

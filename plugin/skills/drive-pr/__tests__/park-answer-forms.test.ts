@@ -208,6 +208,21 @@ describe("one park interpretation for local state and the published ledger", () 
     ]);
   });
 
+  it("leaves an item unread while a would-be answer's author is unverified", async () => {
+    const result = await parkAnswers(12, [item], "example/repo", [], {
+      threadComments: async () => ({
+        comments: [
+          comment("approve"),
+          { ...comment("choose Remove", "bob"), authorRepositoryWriter: null },
+        ],
+        isResolved: false,
+      }),
+    });
+    if ("unreadable" in result) throw new Error("fixture unreadable");
+    expect(result.answered).toEqual([]);
+    expect(result.unread).toEqual([item]);
+  });
+
   it("refuses a thread history containing a malformed comment node", () => {
     expect(
       parseThreadComments({

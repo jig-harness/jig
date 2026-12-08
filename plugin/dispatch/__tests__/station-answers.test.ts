@@ -224,6 +224,23 @@ describe("settleStationAnswers", () => {
     });
   });
 
+  it("acts on nothing while a would-be answer's author is unverified", async () => {
+    const dir = root();
+    const action = failedFollowup();
+    const digest = digestOf(action);
+    const p = ports([
+      said(`answer followup: approve [${digest}]`),
+      {
+        ...said(`answer followup: choose Something else`, "other"),
+        authorRepositoryWriter: null,
+      },
+    ]);
+    const report = reportOf({ actions: [action] });
+    await settle(report, p, dir);
+    expect(p.steps).toEqual([]);
+    expect(report.actions[0]?.answered?.unread).toContain("permission");
+  });
+
   it("acts on no answer from the dispatcher's own login or an author the forge does not vouch for", async () => {
     const dir = root();
     const action = failedFollowup();

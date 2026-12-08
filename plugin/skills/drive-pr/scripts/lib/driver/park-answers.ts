@@ -18,6 +18,7 @@ import {
   latestAnswers,
   parseAnswerComment,
   noteWithoutAnswer,
+  unverifiedAuthority,
   answerTime,
   answerDecision,
 } from "../answer-forms.ts";
@@ -78,7 +79,8 @@ export function conversationOf(listing: readonly unknown[]): CommentLike[] {
   return listing.filter(isRecord).map((c) => ({
     author: isRecord(c.user) ? text(c.user.login) : "",
     association: text(c.author_association),
-    ...(typeof c.authorRepositoryWriter === "boolean"
+    ...(typeof c.authorRepositoryWriter === "boolean" ||
+    c.authorRepositoryWriter === null
       ? { authorRepositoryWriter: c.authorRepositoryWriter }
       : {}),
     at: text(c.created_at),
@@ -169,6 +171,24 @@ function sourceNotes(
       ? []
       : [{ item, author: c.author, at: answerTime(c), url: c.url, note }];
   });
+}
+
+/** Whether any answer or note to `item` rests on a permission that could not be read. */
+function unverifiedFor(
+  item: ParkedItem,
+  thread: readonly CommentLike[],
+  conversation: readonly CommentLike[],
+): boolean {
+  const unread = (c: CommentLike, place: "thread" | "conversation") =>
+    unverifiedAuthority(
+      c,
+      (as) =>
+        parseAnswerComment(item, as, place) ?? noteWithoutAnswer(item, as),
+    );
+  return (
+    thread.some((c) => unread(c, "thread")) ||
+    conversation.some((c) => unread(c, "conversation"))
+  );
 }
 
 /** A note its author followed with a strictly later answer of their own is settled by that answer; others, ties included, still stand. */
@@ -323,7 +343,10 @@ export async function parkAnswers(
       result,
       item,
       answers,
-      item.at === undefined || thread === null || conversation === null,
+      item.at === undefined ||
+        thread === null ||
+        conversation === null ||
+        unverifiedFor(item, threadHistory, pullComments),
       loaders.acceptResolvedThreads === true && thread?.isResolved === true,
       notes.length > 0,
     );

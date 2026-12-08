@@ -20,7 +20,7 @@
  */
 import { coalesce } from "../../shared/outbound/coalesce.ts";
 import { swallow } from "../../shared/errors.ts";
-import { failed, type Outcome } from "../../shared/outcome.ts";
+import { failed, type Outcome, ok } from "../../shared/outcome.ts";
 import {
   type Deadline,
   listComments,
@@ -39,6 +39,11 @@ import { isRecord } from "../../shared/guards.ts";
 import { readClaim } from "../../shared/records/forge-claims.ts";
 import { kindOf } from "../../shared/records/launch-claims.ts";
 import { REARM_REQUEST } from "./rearm-binding.ts";
+import {
+  CLAIM_MARKER,
+  LEDGER_MARKER,
+  opensWith,
+} from "../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import {
   repositoryAuthorTrust,
   verifyGitHubComments,
@@ -85,11 +90,33 @@ export function isSharedRecordComment(
   if (!isRecord(comment)) return false;
   const body = comment.body;
   if (typeof body !== "string") return false;
-  if (body.trimStart().startsWith("<!-- drive-pr-ledger -->")) return true;
+  if (opensWith(body, LEDGER_MARKER) || opensWith(body, CLAIM_MARKER))
+    return true;
   const target = { repo, number: pr };
   return [kindOf("drive"), kindOf("followup"), REARM_REQUEST].some(
     (kind) => readClaim(kind, body, target) !== null,
   );
+}
+
+/** Refuse a listing whose coordination record has an author that cannot be verified. */
+export function checkedCoordinationListing(
+  repo: string,
+  pr: number,
+  listing: unknown[],
+): Listing {
+  if (
+    listing.some(
+      (comment) =>
+        isSharedRecordComment(comment, repo, pr) &&
+        (comment as { authorRepositoryWriter?: unknown })
+          .authorRepositoryWriter === null,
+    )
+  )
+    return failed(
+      "unreadable",
+      "a coordination record author's repository permission could not be verified",
+    );
+  return ok(listing);
 }
 
 /** A tick's comment listings; `list` reads one from the forge, `written` is told of each pull request a write dropped. */
@@ -139,18 +166,7 @@ export function tickComments(
           (comment) => isSharedRecordComment(comment, repo, pr),
           login,
         );
-        if (
-          value.some(
-            (comment) =>
-              isSharedRecordComment(comment, repo, pr) &&
-              comment.authorRepositoryWriter === null,
-          )
-        )
-          return failed(
-            "unreadable",
-            "a comment author's repository permission could not be verified",
-          );
-        return { ok: true, value };
+        return checkedCoordinationListing(repo, pr, value);
       });
     },
     startedAt(repo, pr) {

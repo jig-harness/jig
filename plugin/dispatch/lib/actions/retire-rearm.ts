@@ -1,4 +1,5 @@
 /** Retire requests that can no longer launch, and surface undelivered requests as needs. */
+import { checkedCoordinationListing } from "../tick-comments.ts";
 import { verifyGitHubListing } from "../../../shared/trusted-authors.ts";
 import { listCommentsKept } from "../../../shared/records/comment-pages.ts";
 import { KILL_ESCALATE_MS } from "../../../skills/drive-pr/scripts/lib/proc.ts";
@@ -258,13 +259,17 @@ async function retire(
       recordFault(run, source, comments.failure);
       return;
     }
+    const checked = checkedCoordinationListing(
+      slug,
+      pr,
+      await verifyGitHubListing(slug, comments.value, login, room),
+    );
+    if (!checked.ok) {
+      recordFault(run, source, checked.failure);
+      return;
+    }
     if (
-      latestRearmBinding(
-        target,
-        login,
-        await verifyGitHubListing(slug, comments.value, login, room),
-        label,
-      )?.id !== requestId
+      latestRearmBinding(target, login, checked.value, label)?.id !== requestId
     )
       return;
   }
@@ -311,13 +316,23 @@ async function readRequest(
     recordFault(run, source, comments.failure);
     return null;
   }
-  const verified = await verifyGitHubListing(
+  const checked = checkedCoordinationListing(
     slug,
-    comments.value,
-    login,
-    commentsRoom,
+    pr,
+    await verifyGitHubListing(slug, comments.value, login, commentsRoom),
   );
-  const binding = readBinding(run, pr, verified, open, view.value.head, tick);
+  if (!checked.ok) {
+    recordFault(run, source, checked.failure);
+    return null;
+  }
+  const binding = readBinding(
+    run,
+    pr,
+    checked.value,
+    open,
+    view.value.head,
+    tick,
+  );
   return binding === null ? null : { prState, evidence: binding };
 }
 

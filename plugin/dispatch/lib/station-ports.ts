@@ -14,6 +14,7 @@
  * | clear a launch record | it is pending and its launch cannot be retried, or its state is unknown with every process judged, none running, no session joined to its target and no account wall resting on it | removes it, as `jig dispatch clear` does |
  */
 import { verifyGitHubListing } from "../../shared/trusted-authors.ts";
+import { checkedCoordinationListing } from "./tick-comments.ts";
 import {
   CANONICAL_STATES,
   type CanonicalState,
@@ -706,13 +707,15 @@ async function rearmDrive(
     return refused(`PR #${pr} already carries ${label}`);
   const comments = await listCommentsKept(target, { timeoutSec: 60 });
   if (!comments.ok) return refused(comments.failure.reason);
-  const verified = await verifyGitHubListing(
-    target.repo,
-    comments.value,
-    inputs.login,
-    { timeoutSec: 10 },
+  const verified = checkedCoordinationListing(
+    slug,
+    pr,
+    await verifyGitHubListing(slug, comments.value, inputs.login, {
+      timeoutSec: 10,
+    }),
   );
-  const { canonical } = snapshotFromListing(verified, inputs.login);
+  if (!verified.ok) return refused(verified.failure.reason);
+  const { canonical } = snapshotFromListing(verified.value, inputs.login);
   if (
     canonical?.parsed.kind !== "ledger" ||
     !rearmableStop(canonical.parsed.ledger)

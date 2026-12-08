@@ -268,6 +268,24 @@ export function reversalInConversation(
   );
 }
 
+/**
+ * `read`'s reversal; `undefined` when there is none only because a comment's
+ * author could not be verified.
+ */
+export function certainReversal(
+  comments: readonly CommentLike[],
+  read: (listed: readonly CommentLike[]) => CommentLike | null,
+): CommentLike | null | undefined {
+  const found = read(comments);
+  if (found !== null) return found;
+  const possible = comments.map((c) =>
+    c.authorRepositoryWriter === null
+      ? { ...c, authorRepositoryWriter: true }
+      : c,
+  );
+  return read(possible) === null ? null : undefined;
+}
+
 /** A provisional decision's reversal on the forge; `null` for none, `undefined` when unreadable. */
 export type ReversalRead = CommentLike | null | undefined;
 
@@ -291,14 +309,18 @@ export async function readReversals(
       const thread = await threadComments(key);
       out.set(
         d,
-        thread === null ? undefined : reversalInThread(thread.comments),
+        thread === null
+          ? undefined
+          : certainReversal(thread.comments, reversalInThread),
       );
     } else
       out.set(
         d,
         conversation === null
           ? undefined
-          : reversalInConversation(conversation, key, d.at),
+          : certainReversal(conversation, (listed) =>
+              reversalInConversation(listed, key, d.at),
+            ),
       );
   }
   return out;

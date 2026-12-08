@@ -1040,6 +1040,11 @@ stops a model. A team that runs passes unattended should know which:
   collaborator who can only read the repository. The governed forge
   transport verifies permissions once per login within a read. If permission
   cannot be verified, the comment remains visible and carries no authority.
+  Where leaving it out could change a decision, the decision waits instead: a
+  listing with such a coordination record does not read, a park or need whose
+  would-be answer carries it stays unanswered, a provisional ruling's reversal
+  reads as unknown, and a person's review comment still binds the round
+  (`unverifiedAuthority`, `checkedCoordinationListing`).
   This rule covers shared forge claims, drive ledgers, finding and park
   answers, and a pickup's reuse of Scout Findings comments
   (`shared/trusted-authors.ts`, `shared/records/forge-claims.ts`,

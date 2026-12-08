@@ -55,6 +55,7 @@ import {
   type CommentLike,
   disputedAnswers,
   parseAnswerComment,
+  unverifiedAuthority,
 } from "../../skills/drive-pr/scripts/lib/answer-forms.ts";
 import type { ParkedItem } from "../../skills/drive-pr/scripts/lib/state/park-frame.ts";
 import type { PendingAnswer } from "../../skills/drive-pr/scripts/lib/state/pass-handoff.ts";
@@ -846,8 +847,12 @@ async function settleOne(
   }
   const { comments, own, sent } = listed.value;
   const read = readStationAnswers(decision, comments, sent);
-  const unread =
-    own === null || where.on !== "tracker"
+  const unverified = comments.some((c) =>
+    unverifiedAuthority(c, (as) => answerOf(decision, as)),
+  );
+  const unread = unverified
+    ? "an answering author's repository permission could not be verified"
+    : own === null || where.on !== "tracker"
       ? null
       : ownOnly(decision, read, own, where.item);
   if (unread !== null) {

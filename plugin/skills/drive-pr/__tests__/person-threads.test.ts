@@ -56,6 +56,21 @@ describe("personsWords", () => {
     ]);
   });
 
+  it("keeps the words of a person whose permission could not be read", () => {
+    const words = personsWords(
+      thread({
+        comments: [
+          {
+            ...comment("User", "MEMBER", "Keep it.", "other"),
+            authorRepositoryWriter: null,
+          },
+        ],
+      }),
+      "maintainer",
+    );
+    expect(words.map((w) => w.body)).toEqual(["Keep it."]);
+  });
+
   it("finds no person in a bot's thread the drive answered", () => {
     const t = thread({
       comments: [

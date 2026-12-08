@@ -120,7 +120,6 @@
  * (`dispatch.adopt`, `adopt.ts`), whatever the labels. No state label is
  * read here.
  */
-import { failed, ok } from "../../../shared/outcome.ts";
 import { verifyGitHubListing } from "../../../shared/trusted-authors.ts";
 import { observeHubPull } from "../../../hub/host/report.ts";
 import { stallThresholdMs } from "../../../skills/drive-pr/scripts/lib/doctor.ts";
@@ -157,7 +156,7 @@ export type { Admit } from "./base-heads.ts";
 import { ended, passedBefore, secondsLeft, type TickBound } from "./bounded.ts";
 import type { LabelConfig } from "../labels.ts";
 import { classifyRearm } from "../rearm-binding.ts";
-import { isSharedRecordComment, type Listing } from "../tick-comments.ts";
+import { checkedCoordinationListing, type Listing } from "../tick-comments.ts";
 import { minutesBetween } from "../text.ts";
 import { readPark, type ParkReading } from "./park-reading.ts";
 import { failedRead } from "./ledger-read-failure.ts";
@@ -937,25 +936,4 @@ export async function readDrives(
     if (drive !== null) out.push(drive);
   }
   return out;
-}
-
-/** Refuse a fresh launch read when a coordination record's author cannot be trusted. */
-export function checkedCoordinationListing(
-  slug: string,
-  pr: number,
-  listing: unknown[],
-): Listing {
-  if (
-    listing.some(
-      (comment) =>
-        isSharedRecordComment(comment, slug, pr) &&
-        (comment as { authorRepositoryWriter?: unknown })
-          .authorRepositoryWriter === null,
-    )
-  )
-    return failed(
-      "unreadable",
-      "a coordination record author's repository permission could not be verified",
-    );
-  return ok(listing);
 }

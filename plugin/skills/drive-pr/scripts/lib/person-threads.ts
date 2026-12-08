@@ -119,7 +119,11 @@ export function personsWords(t: ReviewThread, viewer: string): ThreadComment[] {
   return t.comments.filter(
     (c, i) =>
       c.type === "User" &&
-      isPersonsComment(c.authorRepositoryWriter === true, c.body) &&
+      // An unreadable permission still binds the round: the person may write.
+      isPersonsComment(
+        c.authorRepositoryWriter === true || c.authorRepositoryWriter === null,
+        c.body,
+      ) &&
       (i === 0 || c.login !== viewer || qualifyingOutcome(c.body) === null),
   );
 }
@@ -382,8 +386,9 @@ async function readThreads(threadId: string): Promise<{
           .flatMap((thread) => thread.comments)
           .map(async (comment) => {
             comment.authorRepositoryWriter =
-              comment.type === "User" &&
-              (await trusted(comment.login, comment.association, read.viewer));
+              comment.type === "User"
+                ? await trusted(comment.login, comment.association, read.viewer)
+                : false;
           }),
       );
       return { path: read.path, viewer: read.viewer, threads };
