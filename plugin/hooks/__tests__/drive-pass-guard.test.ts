@@ -351,3 +351,59 @@ test("excessive nesting fails closed instead of treating the command as clear", 
   const deepEnv = `${"env ".repeat(36)}git push origin HEAD`;
   expect(refusalFor(deepEnv, pass)).toContain("inspection depth limit");
 });
+
+test.each([
+  'sh <<< "$(cat /tmp/commands.sh)"',
+  'bash <<< "$SCRIPT"',
+  'bash -c "$(cat /tmp/commands.sh)"',
+  "sh -c ${SCRIPT}",
+  "sh -c `cat /tmp/commands.sh`",
+  "bash <(cat /tmp/commands.sh)",
+  "sh <<EOF\n$(cat /tmp/commands.sh)\nEOF",
+  "sh <<EOF; echo done\n$SCRIPT\nEOF",
+])("a shell script built by an expansion fails closed (%s)", (command) => {
+  expect(refusalFor(command, pass)).toContain("built by an expansion");
+});
+
+test.each([
+  "bash -c 'echo \"$HOME\"'",
+  "sh <<'EOF'\necho \"$HOME\"\nEOF",
+  "sh <<EOF\necho \\$HOME costs 5$\nEOF",
+  'bash -c "echo costs 5$"',
+  "bash $SKILL_DIR/check.sh",
+  "echo $'git\\x20push'",
+])("literal scripts and expanded data are allowed (%s)", (command) => {
+  expect(refusalFor(command, pass)).toBeNull();
+});
+
+test.each([
+  "sh <<EOF\n\\$(git push origin HEAD)\nEOF",
+  "bash -c $'git\\x20push origin HEAD'",
+  "bash -c $'git\\040push origin HEAD'",
+  "bash -c $'git\\u0020push origin HEAD'",
+  "bash -c $'echo\\ngit push origin HEAD'",
+  "$'\\x67it' push origin HEAD",
+  "cat <<$END\ntext\n$END\ngit push origin HEAD",
+])("a push is read as the shell rewrites it (%s)", (command) => {
+  expect(refusalFor(command, pass)).toContain("refusing direct git push");
+});
+
+test.each(["--stdin-file", "--input"])(
+  "a governed shell reading a file through %s fails closed",
+  (option) => {
+    const command = `bun shared/command.ts ${option} /tmp/commands.sh -- sh`;
+    expect(refusalFor(command, pass)).toContain(
+      "uninspectable script from stdin",
+    );
+  },
+);
+
+test.each([
+  ["( ", " )"],
+  ["case x in x) ", " ;; esac"],
+  ["echo ${a:-", "}"],
+  ["echo $((", "))"],
+])("deeply nested %s constructs fail closed", (open, close) => {
+  const command = `${open.repeat(5000)}git push${close.repeat(5000)}`;
+  expect(refusalFor(command, pass)).toContain("inspection depth limit");
+});

@@ -1,8 +1,14 @@
-/** Refuse direct pushes and merges from an unattended drive pass. */
+/**
+ * Refuse direct pushes and merges from an unattended drive pass. Shell text
+ * that cannot be read before it runs is refused rather than passed.
+ */
+
+import { EXPANDED, expandingHereDocText } from "./drive-pass-quoting.ts";
 
 import {
   type CommandInput,
   DEPTH_LIMIT_REFUSAL,
+  type HereDocRecord,
   MAX_SHELL_DEPTH,
   walkShellCommands,
 } from "./drive-pass-shell.ts";
@@ -341,18 +347,29 @@ function findBunScriptIndex(argv: string[]): number {
   return index;
 }
 
-function skipCommandWrapperOptions(argv: string[], start: number): string[] {
-  let index = start;
-  while (index < argv.length) {
-    const value = argv[index] ?? "";
-    if (value === "--") return argv.slice(index + 1);
-    if (!value.startsWith("--")) return argv.slice(index);
-    index += value === "--env" ? 3 : 2;
-  }
-  return [];
+interface GovernedCommand {
+  argv: string[];
+  stdinFromFile: boolean;
 }
 
-function unwrapGovernedCommand(argv: string[]): string[] | null {
+function skipCommandWrapperOptions(
+  argv: string[],
+  start: number,
+): GovernedCommand {
+  let index = start;
+  let stdinFromFile = false;
+  while (index < argv.length) {
+    const value = argv[index] ?? "";
+    if (value === "--") return { argv: argv.slice(index + 1), stdinFromFile };
+    if (!value.startsWith("--"))
+      return { argv: argv.slice(index), stdinFromFile };
+    if (value === "--stdin-file" || value === "--input") stdinFromFile = true;
+    index += value === "--env" ? 3 : 2;
+  }
+  return { argv: [], stdinFromFile };
+}
+
+function unwrapGovernedCommand(argv: string[]): GovernedCommand | null {
   if (programName(argv[0] ?? "") !== "bun") return null;
   const scriptIndex = findBunScriptIndex(argv);
   if (!/(?:^|[\\/])shared[\\/]command\.ts$/.test(argv[scriptIndex] ?? ""))
@@ -401,21 +418,36 @@ function parseShellInvocation(args: string[]): ShellInvocation {
   return { ...flags, operand: args[index] ?? null };
 }
 
+const UNREADABLE_SCRIPT_REFUSAL =
+  "drive pass guard: refusing a shell script built by an expansion; pass it as literal, single-quoted text";
+
+/** Inspect a script a child shell runs; null text means it cannot be read. */
+function inspectScript(text: string | null, depth: number): string | null {
+  if (text === null || text.includes(EXPANDED))
+    return UNREADABLE_SCRIPT_REFUSAL;
+  return walkShellCommands(text, refusalForCommand, depth + 1);
+}
+
+function inspectHereDoc(doc: HereDocRecord, depth: number): string | null {
+  const body = doc.body ?? "";
+  return inspectScript(doc.quoted ? body : expandingHereDocText(body), depth);
+}
+
 function inspectShellStdin(
   depth: number,
   input: CommandInput,
   hasS: boolean,
 ): string | null {
   for (const text of input.hereStrings) {
-    const refusal = walkShellCommands(text, refusalForCommand, depth + 1);
+    const refusal = inspectScript(text, depth);
     if (refusal !== null) return refusal;
   }
   for (const doc of input.heredocs) {
     if (doc.body === undefined) {
-      doc.asShellScript = true;
+      doc.asShellScript = inspectHereDoc;
       continue;
     }
-    const refusal = walkShellCommands(doc.body, refusalForCommand, depth + 1);
+    const refusal = inspectHereDoc(doc, depth);
     if (refusal !== null) return refusal;
   }
   const hasInlineStdin =
@@ -435,8 +467,10 @@ function inspectShellCommand(
   if (parsed.hasC) {
     return parsed.operand === null
       ? null
-      : walkShellCommands(parsed.operand, refusalForCommand, depth + 1);
+      : inspectScript(parsed.operand, depth);
   }
+  // A process substitution is a script no one can read before it runs.
+  if (parsed.operand === `${EXPANDED}()`) return UNREADABLE_SCRIPT_REFUSAL;
   if (parsed.operand !== null && !parsed.hasS) return null;
   return inspectShellStdin(depth, input, parsed.hasS);
 }
@@ -536,16 +570,24 @@ function isForgeMerge(name: string, args: string[]): boolean {
   return (group === "pr" || group === "mr") && action === "merge";
 }
 
+type CommandStep = EnvUnwrap & { stdinFromFile?: boolean };
+
 function unwrapCommandStep(
   name: string,
   args: string[],
   argv: string[],
-): EnvUnwrap | null {
+): CommandStep | null {
   const prefix = unwrapPrefix(name, args);
   if (prefix !== null) return prefix;
   const governed = unwrapGovernedCommand(argv);
-  return governed === null ? null : { kind: "argv", argv: governed };
+  return governed === null ? null : { kind: "argv", ...governed };
 }
+
+const FILE_INPUT: CommandInput = {
+  heredocs: [],
+  hereStrings: [],
+  externalStdin: true,
+};
 
 function refusalForCommand(
   argv: string[],
@@ -553,6 +595,7 @@ function refusalForCommand(
   input: CommandInput,
 ): string | null {
   let current = argv;
+  let stdin = input;
   for (let hops = 0; hops < MAX_SHELL_DEPTH; hops++) {
     if (current.length === 0) return null;
     const [program = "", ...args] = current;
@@ -561,10 +604,11 @@ function refusalForCommand(
     if (isForgeMerge(name, args))
       return "drive pass guard: refusing direct forge merge; a person merges the pull request";
     if (SHELL_EXECUTABLES.has(name))
-      return inspectShellCommand(args, depth, input);
+      return inspectShellCommand(args, depth, stdin);
     const next = unwrapCommandStep(name, args, current);
     if (next === null) return null;
     if (next.kind === "depth-limit") return DEPTH_LIMIT_REFUSAL;
+    if (next.stdinFromFile) stdin = FILE_INPUT;
     current = next.argv;
   }
   return current.length > 0 ? DEPTH_LIMIT_REFUSAL : null;
@@ -576,7 +620,12 @@ export function refusalFor(
   env: Record<string, string | undefined> = process.env,
 ): string | null {
   if (env[PASS_GUARD_ENV] !== "1") return null;
-  return walkShellCommands(command, refusalForCommand);
+  try {
+    return walkShellCommands(command, refusalForCommand);
+  } catch {
+    // A hook that fails lets the call run, so a failed inspection refuses.
+    return "drive pass guard: refusing a command the guard could not inspect";
+  }
 }
 
 const SHELL_TOOLS = new Set(["Bash", "exec_command", "functions.exec_command"]);

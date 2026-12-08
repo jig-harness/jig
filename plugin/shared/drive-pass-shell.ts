@@ -4,6 +4,12 @@
  * constructed command names remain outside this syntax walker.
  */
 
+import {
+  decodeAnsiCEscape,
+  EXPANDED,
+  parameterMark,
+} from "./drive-pass-quoting.ts";
+
 export const MAX_SHELL_DEPTH = 32;
 
 export const DEPTH_LIMIT_REFUSAL =
@@ -14,7 +20,8 @@ export interface HereDocRecord {
   quoted: boolean;
   stripTabs: boolean;
   body?: string;
-  asShellScript?: boolean;
+  /** Set when a shell reads this body, to inspect it once it is read. */
+  asShellScript?: (doc: HereDocRecord, depth: number) => string | null;
 }
 
 export interface CommandInput {
@@ -191,7 +198,7 @@ class ShellScanner {
   refusal: string | null = null;
   private readonly src: string;
   private readonly inspect: CommandInspector;
-  private readonly depth: number;
+  private depth: number;
   private pendingHereDocs: HereDocRecord[] = [];
   private buffered: Token | null = null;
 
@@ -208,6 +215,19 @@ class ShellScanner {
 
   private recordRefusal(reason: string | null): void {
     if (this.refusal === null && reason !== null) this.refusal = reason;
+  }
+
+  /** Run one nested construct, refusing before it can exhaust the stack. */
+  private nested(parse: () => void): void {
+    if (this.depth >= MAX_SHELL_DEPTH) {
+      this.recordRefusal(DEPTH_LIMIT_REFUSAL);
+      this.buffered = null;
+      this.pos = this.src.length;
+      return;
+    }
+    this.depth++;
+    parse();
+    this.depth--;
   }
 
   private unread(token: Token): void {
@@ -320,9 +340,7 @@ class ShellScanner {
       doc.body = body;
       if (this.refusal !== null) continue;
       if (doc.asShellScript) {
-        this.recordRefusal(
-          walkShellCommands(body, this.inspect, this.depth + 1),
-        );
+        this.recordRefusal(doc.asShellScript(doc, this.depth));
       } else if (!doc.quoted) {
         this.scanHereDocBody(body);
       }
@@ -353,7 +371,7 @@ class ShellScanner {
   ): boolean {
     if (this.src.startsWith("$((", this.pos)) {
       this.pos += 3;
-      this.scanArithmetic();
+      this.nested(() => this.scanArithmetic());
       return true;
     }
     if (this.src.startsWith("$(", this.pos)) {
@@ -363,7 +381,7 @@ class ShellScanner {
     }
     if (this.src.startsWith("${", this.pos)) {
       this.pos += 2;
-      this.scanParamExpansion(paramDoubleQuoted);
+      this.nested(() => this.scanParamExpansion(paramDoubleQuoted));
       return true;
     }
     if (this.src[this.pos] === "`") {
@@ -400,15 +418,22 @@ class ShellScanner {
     this.pos += 2;
     let value = "";
     while (this.pos < this.src.length) {
-      const ch = this.src[this.pos++];
-      if (ch === "'") break;
-      if (ch === "\\" && this.pos < this.src.length) {
-        value += this.src[this.pos++];
+      const ch = this.src[this.pos] ?? "";
+      if (ch === "'") {
+        this.pos++;
+        break;
+      }
+      if (ch === "\\" && this.pos + 1 < this.src.length) {
+        const escaped = decodeAnsiCEscape(this.src, this.pos);
+        value += escaped.text;
+        this.pos = escaped.next;
       } else {
-        value += ch ?? "";
+        value += ch;
+        this.pos++;
       }
     }
-    return value;
+    // Bash ends the string at a decoded NUL.
+    return value.split(EXPANDED)[0] ?? "";
   }
 
   private readDoubleQuoted(): string {
@@ -425,8 +450,11 @@ class ShellScanner {
         this.pos = nextPos;
         continue;
       }
-      if (this.scanExpansionAt(true, true)) continue;
-      value += ch;
+      if (this.scanExpansionAt(true, true)) {
+        value += EXPANDED;
+        continue;
+      }
+      value += parameterMark(ch, this.src[this.pos + 1]) + ch;
       this.pos++;
     }
     return value;
@@ -546,9 +574,9 @@ class ShellScanner {
     ) {
       this.pos += 2;
       this.parseNestedSub();
-      return "()";
+      return `${EXPANDED}()`;
     }
-    return this.scanExpansionAt(false, false) ? "$" : null;
+    return this.scanExpansionAt(false, false) ? `${EXPANDED}$` : null;
   }
 
   private readWord(): Token {
@@ -577,6 +605,7 @@ class ShellScanner {
         continue;
       }
       const ch = this.src[this.pos++] ?? "";
+      value += parameterMark(ch, this.src[this.pos]);
       if (
         ch === "=" &&
         !quoted &&
@@ -614,7 +643,7 @@ class ShellScanner {
       return "stop";
     }
     if (op === "(" && !this.tryArithmeticCommand()) {
-      this.parseList(true, false);
+      this.nested(() => this.parseList(true, false));
     }
     return "continue";
   }
@@ -754,7 +783,7 @@ class ShellScanner {
       const token = this.nextNonNewlineToken();
       if (token.kind === "eof" || isUnquotedWord(token, "esac")) return;
       if (!this.consumeCasePattern(token)) return;
-      this.parseList(false, true);
+      this.nested(() => this.parseList(false, true));
       const after = this.nextToken();
       if (!(after.kind === "op" && CASE_ARM_OPS.has(after.value))) {
         this.unread(after);
@@ -804,7 +833,8 @@ class ShellScanner {
     if (op === "<<" || op === "<<-") {
       if (target.kind === "word") {
         const doc: HereDocRecord = {
-          delimiter: target.value,
+          // The shell does not expand a delimiter.
+          delimiter: target.value.replaceAll(EXPANDED, ""),
           quoted: target.quoted,
           stripTabs: op === "<<-",
         };
@@ -907,5 +937,6 @@ export function walkShellCommands(
   depth = 0,
 ): string | null {
   if (depth >= MAX_SHELL_DEPTH) return DEPTH_LIMIT_REFUSAL;
-  return new ShellScanner(command, inspect, depth).scan();
+  const text = command.replaceAll(EXPANDED, "");
+  return new ShellScanner(text, inspect, depth).scan();
 }
