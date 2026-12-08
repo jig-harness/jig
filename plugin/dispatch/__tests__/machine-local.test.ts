@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import {
   existsSync,
+  realpathSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -9,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { load } from "../../shared/yaml.ts";
 import {
@@ -17,6 +18,7 @@ import {
   readMachineConfig,
 } from "../lib/machine-config.ts";
 import { readMachineLocal, reopenAdmission } from "../lib/machine-local.ts";
+import { tryFileLockSync } from "../../shared/file-lock.ts";
 import {
   admitRearm,
   admitHostDriverTakeover,
@@ -662,6 +664,30 @@ localTest(
     });
     expect(problem).toBe("the live settings changed while they were saved");
     expect(existsSync(marker)).toBe(true);
+  },
+);
+
+localTest(
+  "closes admission while a publisher reconciles a removed marker",
+  () => {
+    const { local, file } = fixture("    max_per_account: 2\n");
+    const cache = `${local}.last-valid.json`;
+    writeFileSync(cache, '{"accounts":{"account-a":{"max_per_account":1}}}', {
+      mode: 0o600,
+    });
+    writeFileSync(local, "accounts: [", { mode: 0o600 });
+    const root = realpathSync(dirname(cache));
+    const key = join(root, basename(cache));
+
+    const read = tryFileLockSync(key, () => readMachineConfig(file), {
+      root,
+      name: "dispatch-local-settings",
+    });
+
+    expect(read?.value).toMatchObject({
+      ok: true,
+      value: { accounts: [{ maxPerAccount: 0 }] },
+    });
   },
 );
 

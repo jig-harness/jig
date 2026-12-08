@@ -381,6 +381,39 @@ function fallback(
   closeWhenMissing = false,
 ): { config: MachineConfig; problems: string[] } {
   const marker = admissionMarker(cache);
+  try {
+    const root = realpathSync(dirname(cache));
+    const key = join(root, basename(cache));
+    const locked = tryFileLockSync(
+      key,
+      () =>
+        fallbackUnlocked(values, base, parse, cache, local, closeWhenMissing),
+      { root, name: "dispatch-local-settings" },
+    );
+    if (locked !== null) return locked.value;
+  } catch (error) {
+    return {
+      config: closeAdmission(base, `${marker} (admission closed)`),
+      problems: [
+        `${cache}: could not coordinate saved settings: ${(error as Error).message}; admission closed`,
+      ],
+    };
+  }
+  return {
+    config: closeAdmission(base, `${marker} (admission closed)`),
+    problems: [`${cache}: settings publication in progress; admission closed`],
+  };
+}
+
+function fallbackUnlocked(
+  values: unknown,
+  base: MachineConfig,
+  parse: Parse,
+  cache: string,
+  local: string,
+  closeWhenMissing = false,
+): { config: MachineConfig; problems: string[] } {
+  const marker = admissionMarker(cache);
   if (admissionClosed(cache))
     return {
       config: closeAdmission(base, `${marker} (admission closed)`),
