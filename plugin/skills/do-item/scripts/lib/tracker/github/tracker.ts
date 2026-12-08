@@ -40,6 +40,7 @@ import {
   checkPriority,
   checkRelation,
   checkSearchText,
+  checkUnrelation,
   refuseSameIssue,
   requireTitle,
 } from "../requests.ts";
@@ -110,9 +111,11 @@ const REF = "number repository { nameWithOwner }";
 
 const RELATES_TO = `relatesTo(first: ${PAGE}) { pageInfo { hasNextPage } nodes { ${REF} } }`;
 
+const BLOCKED_BY = `blockedBy(first: ${PAGE}) { pageInfo { hasNextPage } nodes { ${REF} } }`;
+
 const RELATIONS = `
   ${RELATES_TO}
-  blockedBy(first: ${PAGE}) { pageInfo { hasNextPage } nodes { ${REF} } }
+  ${BLOCKED_BY}
   blocking(first: ${PAGE}) { pageInfo { hasNextPage } nodes { ${REF} } }
   duplicateOf { ${REF} }
   timelineItems(itemTypes: [MARKED_AS_DUPLICATE_EVENT], first: ${PAGE}) {
@@ -159,6 +162,9 @@ export const M = {
   addRelatesTo: ADD_RELATES_TO,
   addBlockedBy: `mutation TrackerAddBlockedBy($issueId: ID!, $blockingIssueId: ID!) {
     addBlockedBy(input: { issueId: $issueId, blockingIssueId: $blockingIssueId }) { issue { id } }
+  }`,
+  removeBlockedBy: `mutation TrackerRemoveBlockedBy($issueId: ID!, $blockingIssueId: ID!) {
+    removeBlockedBy(input: { issueId: $issueId, blockingIssueId: $blockingIssueId }) { issue { id } }
   }`,
   addItem: `mutation TrackerAddItem($projectId: ID!, $contentId: ID!) {
     addProjectV2ItemById(input: { projectId: $projectId, contentId: $contentId }) { item { id } }
@@ -957,6 +963,25 @@ export function gitHubTracker(client: Client): Tracker {
         signal,
         a.ref,
       );
+    },
+
+    async unrelate(key, type, target, signal) {
+      checkUnrelation(key, type, target);
+      const a = await client.mustIssue(key, signal);
+      const found = await client.issue(client.ref(target), BLOCKED_BY, signal);
+      const b = found?.issue ?? (await client.mustIssue(target, signal));
+      refuseSameIssue([a.id, b.id], key, target, a.key);
+      // GitHub refuses to remove a dependency it does not hold.
+      const where = `${b.key}.blockedBy`;
+      const blockers = onePage(found?.raw.blockedBy, where);
+      if (!blockers.some((n) => refKey(n, where) === a.key)) return false;
+      await client.mutate(
+        M.removeBlockedBy,
+        { issueId: b.id, blockingIssueId: a.id },
+        signal,
+        b.ref,
+      );
+      return true;
     },
   };
   return withFacets(tracker, client.facetSlots, client.facets.own);
