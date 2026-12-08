@@ -32,7 +32,7 @@ import {
   isAliveSync,
   lockIdentity,
 } from "../../shared/liveness.ts";
-import { gcGit as git } from "../git.ts";
+import { gcGit as git, refStore } from "../git.ts";
 import {
   unchangedSinceProof,
   type WorktreeIdentity,
@@ -283,23 +283,4 @@ function discard(lock: string, fd: number): string {
   } catch (error) {
     return `; gc could not remove ${lock}, which keeps git from moving the tree's HEAD, remove it by hand: ${error instanceof Error ? error.message : String(error)}`;
   }
-}
-
-/**
- * The ref store git actually uses. `--show-ref-format` answers from the
- * repository's setup, which a worktree's own config cannot override; git
- * that predates it reads the shared config instead.
- */
-async function refStore(path: string): Promise<Outcome<string, "git-failed">> {
-  const format = await git(path, ["rev-parse", "--show-ref-format"]);
-  if (format.ok && format.value !== "" && !format.value.startsWith("--"))
-    return ok(format.value.toLowerCase());
-  const store = await git(path, [
-    "config",
-    "--default",
-    "files",
-    "--get",
-    "extensions.refStorage",
-  ]);
-  return store.ok ? ok(store.value.toLowerCase()) : store;
 }

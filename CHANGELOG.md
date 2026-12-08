@@ -404,6 +404,29 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.390.0] - 2026-12-08
+
+### Added
+
+- Configure models by subagent role for scouts, reviews, and CI repairs. A
+  role can name a model directly or use a tier from the routing table. Set
+  `routing.stages.work_batch` to opt batch sessions into the standard tier.
+  The routing audit checks both settings. CI repairs read repository role and
+  repair-skill configuration from the trusted base branch, or the integration
+  branch for a stacked pull request; user and environment overrides still
+  apply.
+
+## [0.389.2] - 2026-12-08
+
+### Changed
+
+- Document Jig's website sync record checks and the remaining risk of a
+  plausible hand edit.
+
+### Fixed
+
+- A backdated Git committer identity can no longer make an active worktree eligible for collection. The idle guard uses the verified reflog write time and counts the empty reflog's own write time beside the worktree's modification times when the reflog has no entries.
+
 ## [0.389.1] - 2026-12-08
 
 ### Fixed
@@ -13963,7 +13986,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.389.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.390.0...HEAD
+[0.390.0]: https://github.com/jig-harness/jig/compare/v0.389.2...v0.390.0
+[0.389.2]: https://github.com/jig-harness/jig/compare/v0.389.1...v0.389.2
 [0.389.1]: https://github.com/jig-harness/jig/compare/v0.389.0...v0.389.1
 [0.389.0]: https://github.com/jig-harness/jig/compare/v0.388.1...v0.389.0
 [0.388.1]: https://github.com/jig-harness/jig/compare/v0.388.0...v0.388.1

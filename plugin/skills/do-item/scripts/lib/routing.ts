@@ -57,6 +57,7 @@ import {
   parseModelTiers,
   type Stage,
   type StageModels,
+  type SubagentRole,
 } from "./routing-models.ts";
 import {
   type DefaultType,
@@ -81,6 +82,8 @@ export {
   modelCell,
   type Stage,
   STAGES,
+  SUBAGENT_ROLES,
+  type SubagentRole,
 } from "./routing-models.ts";
 
 /**
@@ -176,6 +179,7 @@ export const ROUTING_FIELDS = [
   "model_tiers",
   "family_tiers",
   "stages",
+  "subagents",
   "efforts",
 ] as const;
 export const RAISE_FIELDS = ["flags", "sizes", "reviews"] as const;
@@ -406,6 +410,7 @@ export function parseRouting(
     section.models,
     familyTiers,
     section.stages,
+    section.subagents,
   );
   return {
     declared,
@@ -443,12 +448,7 @@ export function parseRoutingModels(
   overlay: Record<string, unknown>,
   stage?: Stage,
 ): Record<string, Partial<ModelRow>> {
-  const { section } = sectionOf(overlay);
-  const parsed = parseModels(
-    section.models,
-    declaredFrom(section),
-    section.stages,
-  );
+  const parsed = readModelTable(overlay);
   const runtimes = new Set([
     ...Object.keys(parsed.models),
     ...(stage === undefined ? [] : Object.keys(parsed.stages[stage] ?? {})),
@@ -477,12 +477,7 @@ export function routingModelCell(
   tier: Tier,
   stage?: Stage,
 ): ModelCell | undefined {
-  const { section } = sectionOf(overlay);
-  const parsed = parseModels(
-    section.models,
-    declaredFrom(section),
-    section.stages,
-  );
+  const parsed = readModelTable(overlay);
   return modelCell(parsed, runtime, tier, stage);
 }
 
@@ -498,4 +493,45 @@ export function undeclaredRaiseLabels(
   for (const label of rules.raise.sizes ?? [])
     if (!declares(label)) out.push({ field: "routing.raise.sizes", label });
   return out;
+}
+
+/** Resolve an opted-in batch at the standard tier. */
+export function workBatchModelCell(
+  overlay: Record<string, unknown>,
+  runtime: string,
+): ModelCell | undefined {
+  const parsed = readModelTable(overlay);
+  if (!Object.hasOwn(parsed.stages, "work_batch")) return undefined;
+  return modelCell(parsed, runtime, "standard", "work_batch");
+}
+
+/** An unconfigured role inherits its parent. A tier follows the stage's model table. */
+export function subagentModelCell(
+  overlay: Record<string, unknown>,
+  runtime: string,
+  role: SubagentRole,
+  stage?: Stage,
+): ModelCell | undefined {
+  const parsed = readModelTable(overlay);
+  const model = parsed.subagents[role]?.[runtime];
+  if (model === undefined) return undefined;
+  const tier = tierNamed(model);
+  const field = `routing.subagents.${role}.${runtime}`;
+  if (tier === undefined) return { model, field, stage: false };
+  const cell = modelCell(parsed, runtime, tier, stage);
+  if (cell === undefined)
+    throw new RoutingError(
+      `${field}: no model is configured for the ${tier} tier on ${runtime}`,
+    );
+  return cell;
+}
+
+function readModelTable(overlay: Record<string, unknown>) {
+  const { section } = sectionOf(overlay);
+  return parseModels(
+    section.models,
+    declaredFrom(section),
+    section.stages,
+    section.subagents,
+  );
 }

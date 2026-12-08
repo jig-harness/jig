@@ -20,7 +20,7 @@ import {
 } from "../state/ci-actions.ts";
 import { DRIVE_EXIT } from "../status/terminal-states.ts";
 import { recordCiAttempt } from "./ci-attempt-record.ts";
-import { afterTakeover } from "./ci-repair-pass.ts";
+import { afterTakeover, repairCommand } from "./ci-repair-pass.ts";
 import { stopFinalCi } from "./failure-stop.ts";
 import { mirrorNow } from "./ledger.ts";
 import { readDriveState } from "./rearm.ts";
@@ -365,8 +365,10 @@ export async function diagnoseCi(
     console.error(
       `  Running diagnosing CI repair on head ${head} for ${names}.`,
     );
+    const agent = repairCommand(context);
+    if (typeof agent === "number") return agent;
     const result = await runRepairPass(
-      context.agent,
+      agent,
       context.held,
       "ci-diagnose",
       names,
