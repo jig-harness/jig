@@ -17,9 +17,9 @@
  *   hub's GitHub App has no Contents permission, so the hub keeps no file;
  *   the clone's fetch is a Git read, not a call against the forge's API
  *   limits. It takes at most `cloneReadSeconds` of the tick's bound, leaving
- *   the rest for the forge's read: a clone
- *   that cannot be trusted, a fetch that fails or no time left reads the
- *   file on the forge, as without a hub, and the log says why.
+ *   the rest for the forge's read: a clone that cannot be trusted, a fetch
+ *   that fails or no time left reads the file on the forge, as without a
+ *   hub, and the log says why.
  * - **The forge's part**: the open pull requests with their drive ledgers,
  *   and what the pickup arms, adoption and work links read of them, from
  *   the copy (`hub-forge.ts`), taken apart by the same readers as the
