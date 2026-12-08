@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   renameSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -642,6 +643,46 @@ test("an empty HEAD reflog replaced after it is opened fails closed", () => {
   } finally {
     replacing.mockRestore();
   }
+});
+
+test("a second empty HEAD reflog observation retains its write time", async () => {
+  const f = repository();
+  const log = join(f.repo, ".git", "logs", "HEAD");
+  const old = new Date("2020-01-01T00:00:00Z");
+  writeFileSync(log, "");
+  utimesSync(f.repo, old, old);
+  utimesSync(log, old, old);
+  const bin = join(f.root, "bin");
+  mkdirSync(bin);
+  writeFakeProgram(
+    join(bin, "git"),
+    `#!/usr/bin/env bun
+import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(log)}, "");
+console.log("files");
+`,
+  );
+  const source = `import { verifiedWorktreeActivity } from ${JSON.stringify(resolve(import.meta.dir, "../kinds/worktree-git.ts"))};
+console.log(JSON.stringify(await verifiedWorktreeActivity(${JSON.stringify(f.repo)}, ${JSON.stringify(join(f.repo, ".git"))})));`;
+  const result = Bun.spawnSync(
+    [
+      process.execPath,
+      "--no-env-file",
+      `--config=${resolve(import.meta.dir, "../bunfig.toml")}`,
+      "-e",
+      source,
+    ],
+    {
+      env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` },
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  expectSpawnExit(result, 0);
+  const activity = JSON.parse(new TextDecoder().decode(result.stdout));
+  expect(activity.ok).toBe(true);
+  expect(activity.value.emptyHeadReflog).toBe(true);
+  expect(activity.value.idleMs).toBeLessThan(60_000);
 });
 
 /** The ignored-content scan's failure past its deadline. */

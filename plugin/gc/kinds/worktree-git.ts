@@ -662,10 +662,10 @@ export async function verifiedWorktreeActivity(
   // The ref-store query ran Git. Read HEAD again in case a log appeared.
   const headTime = headReflogTime(admin);
   if (!headTime.ok) return headTime;
-  if (headTime.value === null || headTime.value.empty) return idle;
+  if (headTime.value === null) return idle;
   return ok({
     idleMs: Math.min(idle.value.idleMs, currentMs() - headTime.value.mtimeMs),
-    emptyHeadReflog: false,
+    emptyHeadReflog: headTime.value.empty,
   });
 }
 export async function aheadOfBase(
