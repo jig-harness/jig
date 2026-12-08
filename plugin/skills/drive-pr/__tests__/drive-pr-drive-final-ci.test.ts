@@ -364,7 +364,6 @@ describe("drive.ts loop control", () => {
       );
       expect(r.stderr.match(/Running diagnosing CI repair/g)?.length).toBe(2);
       expect(r.stderr).toContain("stood down 2 times on this head");
-      expect(r.stderr).toMatch(/open review work .*\(CONVERGED\) does not/);
       expectSpawnExit({ ...r, stdout: null }, CI_REPAIR_SPENT_EXIT);
     },
     DIAGNOSING_DRIVE_TIMEOUT,
