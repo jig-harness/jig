@@ -29,15 +29,18 @@ import {
   writeRearmBinding,
 } from "../../dispatch/lib/rearm-binding.ts";
 import { recordRearmLockRead } from "../../dispatch/lib/rearm-lock-needs.ts";
+import { convergedClass } from "../../dispatch/lib/sources/ledgers.ts";
 import { readSection } from "../../dispatch/lib/section.ts";
 import {
   armRecovery,
+  baseHeadOf,
   type DriveReading,
   readDrive,
 } from "../../ask/lib/drive.ts";
 import { LIVENESS_READ_FAILED } from "../../skills/drive-pr/scripts/lib/status/probe-stop.ts";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import {
+  type PullDoc,
   readComments,
   readDefaultConfig,
   readPull,
@@ -206,9 +209,28 @@ function stopFault(d: DriveReading, ledger: Ledger, pr: string): string | null {
   if (running && !died) return runningFault(d, pr);
   if (personStopped(ledger))
     return `pull request ${pr}'s drive was stopped by a person: rearm refuses a person's stop`;
-  if (!died && !rearmableStop(ledger))
-    return `pull request ${pr}'s drive has completed: rearm requires an eligible stop`;
-  return null;
+  return died ? null : stoppedRearmFault(d, ledger, pr);
+}
+
+function stoppedRearmFault(
+  d: DriveReading,
+  ledger: Ledger,
+  pr: string,
+): string | null {
+  if (ledger.driver.exit === DRIVE_EXIT.CONVERGED && d.pull !== null) {
+    const { head, mergeable } = d.pull.doc;
+    const classified = convergedClass(ledger, {
+      head,
+      mergeable,
+      ...(d.base === undefined ? {} : { base: d.base }),
+    });
+    return rearmableStop(ledger, classified.class === "stale")
+      ? null
+      : `${classified.why}; rearm requires a stale converged drive`;
+  }
+  return rearmableStop(ledger)
+    ? null
+    : `pull request ${pr}'s drive has completed: rearm requires an eligible stop`;
 }
 
 /** Whether a person stopped the drive: a recorded stop, or one through its mailbox. */
@@ -337,8 +359,23 @@ function rearmNotice(facts: PullFacts): string | null {
  * not yet replaced. The tick binds the request only while this host still
  * shows that driver gone (`rearmStopOf`).
  */
-function rearmTarget(ledger: Ledger): boolean {
-  const { state, personStop } = ledger.driver;
+async function rearmTarget(
+  ledger: Ledger,
+  ctx: AskContext,
+  pull: PullDoc,
+): Promise<boolean> {
+  const { state, exit, personStop } = ledger.driver;
+  if (exit === DRIVE_EXIT.CONVERGED) {
+    const base = await baseHeadOf(ctx, ledger, pull);
+    return rearmableStop(
+      ledger,
+      convergedClass(ledger, {
+        head: pull.head,
+        mergeable: pull.mergeable,
+        ...(base === undefined ? {} : { base }),
+      }).class === "stale",
+    );
+  }
   return (
     rearmableStop(ledger) || (state === "running" && personStop === undefined)
   );
@@ -396,7 +433,7 @@ async function rearmWriteFault(
       : canonical?.comment.id === stop?.comment &&
         canonical?.parsed.kind === "ledger" &&
         canonical.parsed.ledger.generation === stop?.generation &&
-        rearmTarget(canonical.parsed.ledger);
+        (await rearmTarget(canonical.parsed.ledger, ctx, pull.value));
   return !carries && pull.value.state === "OPEN" && stillMatches
     ? ok(undefined)
     : refused(

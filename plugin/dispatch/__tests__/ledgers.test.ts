@@ -1,6 +1,7 @@
 /** dispatch: each row of the ledger-to-class table, first match wins. */
 import { describe, expect, it } from "bun:test";
 import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
+import { rearmStopOf } from "../lib/sources/ledger-helpers.ts";
 import { readsBaseHead } from "../lib/sources/ledger-stop-evidence.ts";
 import { type Classified, classifyLedger } from "../lib/sources/ledgers.ts";
 import { checkedCoordinationListing } from "../lib/tick-comments.ts";
@@ -472,9 +473,13 @@ describe("classifyLedger", () => {
     );
     expect(converged().class).toBe("unplaced");
     expect(computing.forgeUndecided).toBe(true);
+    const ledger = stoppedLedger(7, DRIVE_EXIT.CONVERGED, { verifiedSha: "" });
+    expect(
+      rearmStopOf(ledger, 701, null, computing.forgeUndecided === true),
+    ).toEqual({ comment: 701, generation: ledger.generation });
   });
 
-  it("does not call a converged ledger that names no verified head undecided by the forge, whatever the forge reports", () => {
+  it("keeps an unverified converged ledger undecided while the forge is unreadable", () => {
     for (const mergeable of ["UNKNOWN", null]) {
       const unverified = classifyLedger(
         stoppedLedger(7, 0, { verifiedSha: "" }),
@@ -485,7 +490,7 @@ describe("classifyLedger", () => {
       );
       expect(unverified.class).toBe("unplaced");
       expect(unverified.why).toContain("names no head the drive verified");
-      expect(unverified.forgeUndecided).toBeUndefined();
+      expect(unverified.forgeUndecided).toBe(true);
     }
   });
 

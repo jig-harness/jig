@@ -46,7 +46,12 @@ export function settleRedriveAllowance(
 ): DrivenPr[] {
   return drives.map((pr) => {
     const kind = redriveKind(pr.stale);
-    if (pr.class !== "stale" || pr.stale === undefined || kind === null)
+    if (
+      pr.class !== "stale" ||
+      pr.evidence.rearm === true ||
+      pr.stale === undefined ||
+      kind === null
+    )
       return pr;
     if (
       driveHold(pr, own).kind !== "none" ||
