@@ -53,9 +53,9 @@ the repository configures a changelog.
 
 | Arm | It settles |
 |---|---|
-| `tracker` | The item the merge closes (its status under the post-merge status rule, its closing comment) and its epic's status; an epic closes only on an accepted verdict or a waiver |
+| `tracker` | The item the merge closes (its status under the post-merge status rule, its closing comment) and its epic's status; an epic closes only on an accepted verdict or a waiver. Each step a person owes is tracked in one open item: a `manual-ops` item stays open in `ops_pending` as the steps' home, and any other item ends done while each step gets its own item. The report names every merged item left open, its state and who closes it |
 | `deferred-findings` | That every review finding deferred to later has its item, resolved threads and summary findings included, with or without a tracker item |
-| `out-of-tree` | Each step the `## Out-of-tree follow-ups` section lists: done or filed. A section that says "None" is evidence; no section at all is not |
+| `out-of-tree` | Each step the `## Out-of-tree follow-ups` section lists: done, or filed unless a `manual-ops` item it closes already holds it. A section that says "None" is evidence; no section at all is not |
 | `release` | Where the repository keeps a changelog: that the release consumed the merge's notes and that every released version has its tag |
 | `scaffolding` | Temporary scaffolding in the merged diff (a focused or skipped test, a suppression, a raised timeout, a gate turned off), a driver still running, temporary resources left in an environment |
 | `live-verification` | Owed only when the change has a runtime surface, it reached a deployed environment and no CI check already covers the claim; the observation is reported, not the expectation; the change areas' post-deploy actions |

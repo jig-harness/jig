@@ -125,7 +125,8 @@ named in configuration:
 check that the tracker answers for the team or repository (the audit's
 reachability probe, which reads no issue), read an issue with its comments and children, move it to a workflow state,
 comment, file an issue, change its fields and labels, search this team's
-issues, read and add relations between issues, list the labels an issue can
+issues, read and add relations between issues and remove a `blocks` one,
+list the labels an issue can
 carry, attach a file to an issue and list, read or remove its attachments
 (`tracker.ts attach`, `attachments` and `fetch-attachment`, in the form each
 adapter below says), read whether an item is open (`tracker.ts issue-states`, which M4's
@@ -335,6 +336,10 @@ adapter maps its tracker onto the interface's vocabulary:
 B` makes B wait for A, and B reads it as `blocked_by` A; `relate A
 duplicate B` records A as the duplicate of B (the tracker may close A),
   and B reads it as `duplicated_by` A; `related` has no direction;
+  `unrelate A blocks B` removes every record the tracker holds that A
+  blocks B (GitHub's dependency, Linear's relation, each Jira link of a
+  type `link_types.blocks` lists) and says whether it removed one; when
+  the tracker holds none it writes nothing and answers `false`;
 - a finished issue's workflow state belongs to one of the closed categories
   the metrics count (completed, canceled, duplicate); active states such as
   `in_progress` and `in_review` belong to none of them;

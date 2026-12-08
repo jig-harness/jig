@@ -10,10 +10,15 @@
  * - otherwise any arm `pending` ends it as a wait: something settles by
  *   itself (a deploy, a release run) and the follow-up looks again later;
  * - otherwise it is `done`.
+ *
+ * After a merge, a run whose tracker arm read its items settles only once
+ * `item` has planned each of them, so the report can list every merged item
+ * the follow-up leaves open, with its state and who closes it.
  */
 import { failed, ok, type Outcome } from "../../../../shared/outcome.ts";
 import { armTags } from "../../../../dispatch/lib/followup-waits.ts";
 import { armTitle, repoArmOf } from "./arms.ts";
+import { leftOpen, type LeftOpen } from "./item-status.ts";
 import type { RunFile, Verdict } from "./run.ts";
 
 export type Ending = "done" | "wait" | "failed" | "preview";
@@ -37,6 +42,8 @@ export interface Settled {
   /** The arms whose verdict decided a `wait` or `failed` ending. */
   because: string[];
   marker: number | null;
+  /** The merged items the follow-up leaves open, with their state. */
+  leftOpen: LeftOpen[];
 }
 
 /** Whether `arm` is one of the run's repository arms. */
@@ -52,6 +59,12 @@ export function settle(run: RunFile): Outcome<Settled, "unsettled"> {
       "unsettled",
       `not settled: ${missing.map((a) => `${a} (${armTitle(a, run.arms)})`).join(", ")} ${missing.length === 1 ? "has" : "have"} no verdict; record one for each before the run ends`,
     );
+  const unplanned = unplannedItems(run);
+  if (unplanned.length > 0)
+    return failed(
+      "unsettled",
+      `not settled: the tracker arm has no item plan for ${unplanned.join(", ")}; run item with the issue file of every item the merge closes, in one call, before the run ends`,
+    );
   const rows = reportRows(run);
   const { ending, because } = endingOf(run.facts.mode, rows);
   return ok({
@@ -61,7 +74,22 @@ export function settle(run: RunFile): Outcome<Settled, "unsettled"> {
     rows,
     because,
     marker: run.marker,
+    leftOpen: leftOpen(run.items ?? {}),
   });
+}
+
+/**
+ * The merged items the tracker arm moved without a plan: none in a preview,
+ * where the tracker arm is skipped or unread, or where the item links could
+ * not be read.
+ */
+function unplannedItems(run: RunFile): string[] {
+  if (run.facts.mode !== "post-merge" || !run.facts.itemRead) return [];
+  if (!run.arms.apply.includes("tracker")) return [];
+  if (run.verdicts.tracker?.verdict === "unread") return [];
+  return run.facts.items
+    .map((i) => i.key)
+    .filter((key) => run.items?.[key] === undefined);
 }
 
 /** One row per arm the run settled, then one per arm it skipped. */
@@ -145,10 +173,11 @@ export function renderSettled(s: Settled): string {
         `| ${cell(r.title)} (\`${r.arm}\`) | ${VERDICT_WORDS[r.verdict]} | ${cell(r.items.join(", ")) || "—"} | ${cell(r.evidence)} |`,
     ),
     "",
-    owed.length === 0 && s.ending === "done"
+    owed.length === 0 && s.ending === "done" && s.leftOpen.length === 0
       ? "Nothing is owed."
       : `Owed: ${owed.length === 0 ? "none" : owed.map((r) => r.arm).join(", ")}.`,
     "",
+    ...leftOpenLines(s.leftOpen),
     ...endingLines(s),
   ];
   return lines.join("\n");
@@ -187,6 +216,19 @@ export function pendingArm(s: Settled): string {
     head = head.replace(/\S*$/, "");
   head = head.trimEnd();
   return fits ? `${head}… ${depText}`.trim() : `${head}…`;
+}
+
+/** The merged items left open, one line each, for the report and the closing report. */
+function leftOpenLines(open: readonly LeftOpen[]): string[] {
+  if (open.length === 0) return [];
+  return [
+    "Merged items left open (name each in the closing report, with its state):",
+    ...open.map(
+      (o) =>
+        `- ${o.key}: left open in ${o.state}${o.waitsOn.length === 0 ? "" : `, waiting on ${o.waitsOn.join("; ")}`}. ${o.closing}`,
+    ),
+    "",
+  ];
 }
 
 /** How the session ends the run, for each way it was started. */
