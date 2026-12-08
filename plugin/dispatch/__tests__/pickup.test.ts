@@ -119,6 +119,8 @@ describe("jig dispatch --apply picks up assigned items", () => {
     expect(record?.mark).toBe(mark);
     // The branch is still the one the repository's branch rule names.
     expect(branchOf(record?.workspace?.path ?? "")).toBe("12-issue-12");
+    // Without it the dispatcher cannot arm the pickup's first drive.
+    expect(record?.workspace?.branch).toBe("12-issue-12");
     const [tab] = orcaCalls(w, "terminal", "create");
     expect(tab?.[tab.indexOf("--title") + 1]).toBe("jig dispatch · pickup #12");
     // The comment the create gave it already carries the mark: the launch writes nothing more.

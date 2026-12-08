@@ -63,7 +63,9 @@ if (args[0] === "repo" && args[1] === "view") {
 if (args[0] === "pr" && args[1] === "view") {
   const n = args[2];
   if (!has("pr-" + n + ".json")) { process.stderr.write("no pull request " + n + "\\n"); process.exit(1); }
-  out(read("pr-" + n + ".json"));
+  const pr = JSON.parse(read("pr-" + n + ".json"));
+  if (args.includes("--jq")) out(String(pr.headRefOid ?? "") + "\\n");
+  out(JSON.stringify(pr));
 }
 if (args[0] === "api" && args[1] === "user") {
   if (!has("login")) process.exit(1);

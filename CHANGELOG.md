@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.386.1] - 2026-12-08
+
+### Fixed
+
+- `jig dispatch check` rejects special files before reading them and applies the inline size limit to the target of an internal link. Git's line-ending conversion still works for unchanged files.
+
 ## [0.386.0] - 2026-12-08
 
 ### Changed
@@ -13834,7 +13840,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.386.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.386.1...HEAD
+[0.386.1]: https://github.com/jig-harness/jig/compare/v0.386.0...v0.386.1
 [0.386.0]: https://github.com/jig-harness/jig/compare/v0.385.1...v0.386.0
 [0.385.1]: https://github.com/jig-harness/jig/compare/v0.385.0...v0.385.1
 [0.385.0]: https://github.com/jig-harness/jig/compare/v0.384.0...v0.385.0
