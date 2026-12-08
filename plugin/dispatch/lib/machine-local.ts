@@ -298,7 +298,15 @@ function remember(
     do {
       const saved = tryFileLockSync(
         key,
-        () => publish(local, cache, overlay, clear),
+        () => {
+          const problem = publish(local, cache, overlay, clear);
+          // A reader that observes an invalid live file must never recover an
+          // older snapshot after this publication attempt releases the lock.
+          // Record the closure while the snapshot lock still excludes it.
+          if (problem !== null && problem !== RECHECK_LIVE_SETTINGS)
+            markAdmissionClosed(cache);
+          return problem;
+        },
         {
           root,
           name: "dispatch-local-settings",
