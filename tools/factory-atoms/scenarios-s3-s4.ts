@@ -1,7 +1,7 @@
 /**
  * Scenarios S3 (Bounded Drive Loop) and S4 (Five Canonical Review Outcomes).
  */
-import type { PrThread, ScenarioSpec } from "./model.ts";
+import type { AtomNode, PrThread, ScenarioSpec } from "./model.ts";
 import { atom, host, makeStep, PULSE_TRACK, pr } from "./scenario-builders.ts";
 
 function s4Threads(
@@ -24,6 +24,30 @@ function s4Threads(
       ...(o[3] === "deferred" ? { filedIssueId: "I-4" } : {}),
     },
     { id: "T5", summary: "Removed helper note", outcome: o[4] },
+  ];
+}
+
+function s4Atoms(prDetail: string, prBadge: string): readonly AtomNode[] {
+  return [
+    atom(
+      "E-1",
+      "epic",
+      "E-1 · Auth hardening",
+      "Parent epic of I-1",
+      "script",
+      "coming",
+      "sym-epic",
+    ),
+    atom(
+      "PR-101",
+      "pr",
+      "PR #101 · Token parser",
+      prDetail,
+      "model",
+      "driven",
+      "sym-pr",
+      prBadge,
+    ),
   ];
 }
 
@@ -191,27 +215,7 @@ export const SCENARIO_S4: ScenarioSpec = {
       "Five review threads open on PR #101",
       "Every thread stays open until an explicit canonical outcome is recorded.",
       ["PR-101"],
-      [
-        atom(
-          "E-1",
-          "epic",
-          "E-1 · Auth hardening",
-          "Parent epic of I-1",
-          "script",
-          "coming",
-          "sym-epic",
-        ),
-        atom(
-          "PR-101",
-          "pr",
-          "PR #101 · Token parser",
-          "5 open review threads",
-          "model",
-          "driven",
-          "sym-pr",
-          "5 open",
-        ),
-      ],
+      s4Atoms("5 open review threads", "5 open"),
       [host("host-a", "Host A", ["wt-101"], { driven: 1 }, "5 threads open")],
       {
         links: [{ from: "E-1", to: "PR-101", relation: "parent" }],
@@ -229,27 +233,7 @@ export const SCENARIO_S4: ScenarioSpec = {
       "Direct outcomes settle T1–T3",
       "T1 accepted with fix, T2 rejected with proof, T3 wont-fix with rationale.",
       ["PR-101"],
-      [
-        atom(
-          "E-1",
-          "epic",
-          "E-1 · Auth hardening",
-          "Parent epic of I-1",
-          "script",
-          "coming",
-          "sym-epic",
-        ),
-        atom(
-          "PR-101",
-          "pr",
-          "PR #101 · Token parser",
-          "3/5 settled",
-          "model",
-          "driven",
-          "sym-pr",
-          "3/5",
-        ),
-      ],
+      s4Atoms("3/5 settled", "3/5"),
       [host("host-a", "Host A", ["wt-101"], { driven: 1 }, "Settling threads")],
       {
         links: [{ from: "E-1", to: "PR-101", relation: "parent" }],

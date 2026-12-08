@@ -2,7 +2,7 @@
  * Scenarios S5 (Escalation, Readiness & Human Stop-Wall) and
  * S6 (Post-Merge Follow-up & Indirect Re-entry).
  */
-import type { ScenarioSpec } from "./model.ts";
+import type { AtomNode, ScenarioSpec } from "./model.ts";
 import {
   atom,
   checks,
@@ -164,6 +164,70 @@ export const SCENARIO_S5: ScenarioSpec = {
   ],
 };
 
+function s6Atoms(phase: "followup-settled" | "reentered"): readonly AtomNode[] {
+  const reentered = phase === "reentered";
+  const closedIssue = atom(
+    "I-1",
+    "issue",
+    "I-1 · Token parser",
+    "Closed",
+    "followup",
+    "merged",
+    "sym-issue",
+    undefined,
+    undefined,
+    "closed",
+  );
+  const changedIssue = reentered
+    ? atom(
+        "PR-102",
+        "pr",
+        "PR #102 · Session guard",
+        "Opened from I-3 via do-item",
+        "model",
+        "driven",
+        "sym-pr",
+        "wt-102",
+      )
+    : atom(
+        "I-3",
+        "issue",
+        "I-3 · Session guard",
+        "Unblocked in Coming",
+        "script",
+        "coming",
+        "sym-issue",
+        "unblocked",
+      );
+  const docsIssue = atom(
+    "I-5",
+    "issue",
+    "I-5 · Docs follow-up",
+    reentered ? "Claimed via do-item" : "Filed by followup (related)",
+    reentered ? "script" : "followup",
+    reentered ? "picking-up" : "coming",
+    reentered ? "sym-repo-item" : "sym-issue",
+    reentered ? "wt-103" : "related",
+    reentered ? undefined : "ADR-0013",
+  );
+  const followup = atom(
+    "FU-1",
+    "followup",
+    reentered ? "PR #101 · jig:followed-up" : "followup · jig:followed-up",
+    reentered ? "Arms settled" : "Indirect re-entry only",
+    "followup",
+    "merged",
+    "sym-followup",
+    reentered ? "settled" : "jig:followed-up",
+    "ADR-0013",
+  );
+  return [
+    closedIssue,
+    ...(reentered ? [docsIssue, changedIssue] : [changedIssue, docsIssue]),
+    followup,
+  ];
+}
+
 export const SCENARIO_S6: ScenarioSpec = {
   id: "S6",
   title: "Post-Merge Follow-up & Indirect Re-entry",
@@ -229,52 +293,7 @@ export const SCENARIO_S6: ScenarioSpec = {
       "followup settles arms and files related I-5",
       "followup marks jig:followed-up, closes I-1 (unblocking I-3), and files I-5 — never opening a PR directly (ADR-0013).",
       ["FU-1", "I-5", "I-3"],
-      [
-        atom(
-          "I-1",
-          "issue",
-          "I-1 · Token parser",
-          "Closed",
-          "followup",
-          "merged",
-          "sym-issue",
-          undefined,
-          undefined,
-          "closed",
-        ),
-        atom(
-          "I-3",
-          "issue",
-          "I-3 · Session guard",
-          "Unblocked in Coming",
-          "script",
-          "coming",
-          "sym-issue",
-          "unblocked",
-        ),
-        atom(
-          "I-5",
-          "issue",
-          "I-5 · Docs follow-up",
-          "Filed by followup (related)",
-          "followup",
-          "coming",
-          "sym-issue",
-          "related",
-          "ADR-0013",
-        ),
-        atom(
-          "FU-1",
-          "followup",
-          "followup · jig:followed-up",
-          "Indirect re-entry only",
-          "followup",
-          "merged",
-          "sym-followup",
-          "jig:followed-up",
-          "ADR-0013",
-        ),
-      ],
+      s6Atoms("followup-settled"),
       [
         host(
           "host-a",
@@ -309,51 +328,7 @@ export const SCENARIO_S6: ScenarioSpec = {
       "Dispatcher picks up I-3 & I-5 via do-item",
       "Unblocked I-3 opens PR #102 through do-item; follow-up work enters cleanly at Coming.",
       ["PR-102", "I-5", "FU-1"],
-      [
-        atom(
-          "I-1",
-          "issue",
-          "I-1 · Token parser",
-          "Closed",
-          "followup",
-          "merged",
-          "sym-issue",
-          undefined,
-          undefined,
-          "closed",
-        ),
-        atom(
-          "I-5",
-          "issue",
-          "I-5 · Docs follow-up",
-          "Claimed via do-item",
-          "script",
-          "picking-up",
-          "sym-repo-item",
-          "wt-103",
-        ),
-        atom(
-          "PR-102",
-          "pr",
-          "PR #102 · Session guard",
-          "Opened from I-3 via do-item",
-          "model",
-          "driven",
-          "sym-pr",
-          "wt-102",
-        ),
-        atom(
-          "FU-1",
-          "followup",
-          "PR #101 · jig:followed-up",
-          "Arms settled",
-          "followup",
-          "merged",
-          "sym-followup",
-          "settled",
-          "ADR-0013",
-        ),
-      ],
+      s6Atoms("reentered"),
       [
         host(
           "host-a",
