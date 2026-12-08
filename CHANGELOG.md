@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.389.1] - 2026-12-08
+
+### Fixed
+
+- A dispatched pickup records its claim attempt before writing to the issue tracker. If the tracker applies the claim but the command loses the response, the same launch can confirm the assignment and finish recording it. Dispatched prompts use the installed tracker command, and the line offers Release when an older pickup left a verified assignment without its claim record.
+
 ## [0.389.0] - 2026-12-08
 
 ### Added
@@ -13957,7 +13963,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.389.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.389.1...HEAD
+[0.389.1]: https://github.com/jig-harness/jig/compare/v0.389.0...v0.389.1
 [0.389.0]: https://github.com/jig-harness/jig/compare/v0.388.1...v0.389.0
 [0.388.1]: https://github.com/jig-harness/jig/compare/v0.388.0...v0.388.1
 [0.388.0]: https://github.com/jig-harness/jig/compare/v0.387.1...v0.388.0
