@@ -189,6 +189,39 @@ describe("finding a recorded test in the source", () => {
     ).toBe(false);
   });
 
+  test("sibling blocks never combine into a floating test's prefix", () => {
+    const root = repo({
+      "lib/a.test.ts": [
+        'describe("the first block", () => {});',
+        'describe("the second block", () => {',
+        '  describe("the nested block", () => {});',
+        "});",
+        'export const suite = () => test("a shared case of note", () => {});',
+      ].join("\n"),
+    });
+    const has = (name: string) =>
+      new TitleIndex(root).has("lib/a.test.ts", name);
+    expect(
+      has("the second block > the nested block > a shared case of note"),
+    ).toBe(true);
+    expect(
+      has("the first block > the second block > a shared case of note"),
+    ).toBe(false);
+  });
+
+  test("reads a helper that calls a runner with a space, or only through an alias", () => {
+    const root = repo({
+      "lib/spaced.ts":
+        'export const a = () => test\n  ("a spaced case of note", () => {});\n',
+      "lib/alias.ts":
+        'const run = test;\nexport const b = () => run("an aliased case of note", () => {});\n',
+      "lib/a.test.ts": 'import "./spaced.ts";\nimport "./alias.ts";\n',
+    });
+    const titles = new TitleIndex(root);
+    expect(titles.has("lib/a.test.ts", "a spaced case of note")).toBe(true);
+    expect(titles.has("lib/a.test.ts", "an aliased case of note")).toBe(true);
+  });
+
   test("a table-driven test answers under the rows its file writes", () => {
     const root = repo({
       "lib/a.test.ts": [

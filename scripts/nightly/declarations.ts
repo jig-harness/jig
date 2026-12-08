@@ -62,8 +62,8 @@ export interface Parsed {
 const escapeRegex = (text: string) =>
   text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** `test.each`'s placeholders: printf-style, `%#` the row's index, `$field` a row's value. */
-const EACH_PLACEHOLDER = /%[spdifjo#]|\$[A-Za-z_][\w.]*/;
+/** `test.each`'s placeholders: printf-style, `%#` and `$#` the row's index, `$field` a row's value. `%%` is a percent sign, not one. */
+const EACH_PLACEHOLDER = /%[spdifjoO#$]|\$#|\$[A-Za-z_][\w.]*/;
 
 /** The fewest characters outside placeholders a literal needs to count as a title. */
 const MIN_FIXED_TEXT = 8;
@@ -74,13 +74,21 @@ const MIN_FIXED_TEXT = 8;
  * match any name.
  */
 function titleOf(parts: string[], each: boolean): Title | undefined {
-  const whole = parts.join("");
   const placeholder = each ? EACH_PLACEHOLDER : /(?!)/;
-  if (parts.length === 1 && !placeholder.test(whole)) return { text: whole };
-  const fixed = parts.map((part) => part.split(placeholder));
-  if (fixed.flat().join("").trim().length < MIN_FIXED_TEXT) return undefined;
+  // Each part's text between its `%%`s, split around its placeholders.
+  const fixed = parts.map((part) =>
+    (each ? part.split("%%") : [part]).map((chunk) => chunk.split(placeholder)),
+  );
+  const spelled = fixed
+    .map((chunks) => chunks.map((pieces) => pieces.join("")).join("%"))
+    .join("");
+  if (parts.length === 1 && fixed.flat().every((pieces) => pieces.length === 1))
+    return { text: spelled };
+  if (spelled.trim().length < MIN_FIXED_TEXT) return undefined;
   const pattern = fixed
-    .map((pieces) => pieces.map(escapeRegex).join("[^]*"))
+    .map((chunks) =>
+      chunks.map((pieces) => pieces.map(escapeRegex).join("[^]*")).join("%"),
+    )
     .join("[^]*");
   return { text: parts.join("…"), pattern: new RegExp(`^${pattern}$`) };
 }
@@ -170,6 +178,11 @@ const THROUGH: Record<
     isNode(node.callee) && node.callee.type === "MemberExpression"
       ? declares(node.callee, bound)
       : undefined,
+  // A tagged table: test.each`…`.
+  TaggedTemplateExpression: (node, bound) =>
+    isNode(node.tag) && node.tag.type === "MemberExpression"
+      ? declares(node.tag, bound)
+      : undefined,
   // `cond ? test.skip : test`, when both sides declare the same.
   ConditionalExpression: (node, bound) => {
     const yes = declares(node.consequent, bound);
@@ -187,6 +200,15 @@ function declares(node: unknown, bound: Bound): Kind | undefined {
   if (!isNode(node)) return undefined;
   return THROUGH[node.type]?.(node, bound);
 }
+
+/** The modifiers that are called for a runner, so their own call declares nothing. */
+const FACTORIES = new Set(["each", "if", "skipIf", "todoIf"]);
+
+/** Whether a call only makes a runner: `test.each(rows)`, `it.skipIf(cond)`. */
+const makesRunner = (node: AstNode): boolean =>
+  isNode(node.callee) &&
+  node.callee.type === "MemberExpression" &&
+  FACTORIES.has(identifier(node.callee.property) ?? "");
 
 /** The names an import from `bun:test` binds to a declarer, each with its kind. */
 function importedDeclarers(node: AstNode): Array<[string, Kind]> {
@@ -232,23 +254,25 @@ function binds(
  * The names a program binds to a declarer: bun's own, an aliased import of
  * one from `bun:test`, a constant whose value is a declarer or a modifier of
  * one, and a name destructured from a property `runnerKeys` names, followed
- * until no new name appears.
+ * until no new name appears. `each` holds those bound through `.each`.
  */
 function declarers(
   { imported, declarators }: Pick<Parsed, "imported" | "declarators">,
   runnerKeys: Bound,
-): Map<string, Kind> {
+): { bound: Map<string, Kind>; each: Set<string> } {
   const bound = new Map([...Object.entries(DECLARERS), ...imported]);
+  const each = new Set<string>();
   for (let grew = true; grew; ) {
     grew = false;
     for (const declarator of declarators)
       for (const [name, kind] of binds(declarator, bound, runnerKeys))
         if (!bound.has(name)) {
           bound.set(name, kind);
+          if (throughEach(declarator.init, each)) each.add(name);
           grew = true;
         }
   }
-  return bound;
+  return { bound, each };
 }
 
 /** A source that does not parse: its declarations cannot be read. */
@@ -275,7 +299,7 @@ export function parse(source: string, file = "source.ts"): Parsed {
     if (node.type === "VariableDeclarator") read.declarators.push(node);
     if (node.type === "Property") read.properties.push(node);
   });
-  const bound = declarers(read, new Map());
+  const { bound } = declarers(read, new Map());
   const runnerKeys = new Map<string, Kind>();
   for (const property of read.properties) {
     const key = keyName(property);
@@ -298,20 +322,38 @@ const FUNCTIONS = new Set([
 /** Where a declaration sits: the blocks around it. */
 type Scope = Omit<Declaration, "kind">;
 
-/** Whether a declarer callee goes through `.each`, whose rows fill its title's placeholders. */
-function throughEach(node: unknown): boolean {
+/** The children through which a callee's runner may come, by node type. */
+const SOURCES: Record<string, string[]> = {
+  CallExpression: ["callee"],
+  TaggedTemplateExpression: ["tag"],
+  MemberExpression: ["object"],
+  ParenthesizedExpression: ["expression"],
+  TSAsExpression: ["expression"],
+  ConditionalExpression: ["consequent", "alternate"],
+};
+
+/** Whether a declarer callee goes through `.each`, whose rows fill its title's placeholders; `names` are bound through it. */
+function throughEach(node: unknown, names: ReadonlySet<string>): boolean {
   if (!isNode(node)) return false;
-  if (node.type === "CallExpression") return throughEach(node.callee);
-  if (node.type !== "MemberExpression") return false;
-  return identifier(node.property) === "each" || throughEach(node.object);
+  if (node.type === "Identifier") return names.has(String(node.name));
+  if (node.type === "MemberExpression" && identifier(node.property) === "each")
+    return true;
+  return (SOURCES[node.type] ?? []).some((key) =>
+    throughEach(node[key], names),
+  );
 }
 
 class Collector {
   readonly found: Declaration[] = [];
   private readonly bound: Bound;
+  private readonly each: ReadonlySet<string>;
   private readonly strings: ReadonlySet<string>;
-  constructor(bound: Bound, strings: ReadonlySet<string>) {
+  constructor(
+    { bound, each }: ReturnType<typeof declarers>,
+    strings: ReadonlySet<string>,
+  ) {
     this.bound = bound;
+    this.each = each;
     this.strings = strings;
   }
 
@@ -321,7 +363,7 @@ class Collector {
       ? { chain: scope.chain, floating: true }
       : scope;
     const kind =
-      node.type === "CallExpression"
+      node.type === "CallExpression" && !makesRunner(node)
         ? declares(node.callee, this.bound)
         : undefined;
     if (kind) this.declaration(node, kind, within);
@@ -335,6 +377,9 @@ class Collector {
       for (const argument of (node.arguments as unknown[]).filter(isNode))
         this.visit(argument, scope);
       this.callee(node.callee, scope);
+    } else if (node.type === "TaggedTemplateExpression") {
+      if (isNode(node.quasi)) this.visit(node.quasi, scope);
+      this.callee(node.tag, scope);
     } else if (node.type === "MemberExpression")
       this.callee(node.object, scope);
   }
@@ -343,7 +388,7 @@ class Collector {
   private title(node: AstNode): Title {
     const parts = literalParts((node.arguments as unknown[])[0]);
     return (
-      (parts && titleOf(parts, throughEach(node.callee))) ?? {
+      (parts && titleOf(parts, throughEach(node.callee, this.each))) ?? {
         text: "(computed)",
         among: this.strings,
       }

@@ -11,9 +11,12 @@
 // between tests) keeps the invocation's own status: the baseline excuses
 // failures the report lists, never one outside it.
 //
-// A recorded test that passed here is stale: its entry should go. Only what
-// ran in this invocation counts, so a shard never calls another shard's
-// entries stale. A recorded hook failure, `(unnamed)`, is stale when a test in
+// A recorded test that passed here is stale: its entry should go. So is one
+// whose file's results no longer name it (renamed, moved or removed), when
+// the report is shown complete and no hook in the file failed, since bun
+// leaves the tests under a failed hook out. Only what ran in this invocation
+// counts, so a shard never calls another shard's entries stale. A recorded
+// hook failure, `(unnamed)`, is stale when a test in
 // its scope ran and no hook in its file failed; the report does not say which
 // hooks ran, so a scope with no test that ran is left alone.
 import {
@@ -89,7 +92,7 @@ export function readSummary(output: string): Summary | undefined {
   return { fail: counts.fail ?? 0, error: counts.error ?? counts.errors ?? 0 };
 }
 
-/** A recorded test that passed: its entry is ready to go. */
+/** A recorded test that passed or is gone: its entry is ready to go. */
 export interface StaleEntry extends TestId {
   issue: string;
 }
@@ -130,23 +133,24 @@ function unique(tests: TestId[]): TestId[] {
 /** The recorded entries, by test key. */
 function byKey(recorded: readonly BaselineEntry[]) {
   const entries = new Map<string, BaselineEntry[]>();
-  for (const entry of recorded)
-    entries.set(testKey(entry), [
-      ...(entries.get(testKey(entry)) ?? []),
-      entry,
-    ]);
+  for (const entry of recorded) {
+    const bucket = entries.get(testKey(entry));
+    if (bucket) bucket.push(entry);
+    else entries.set(testKey(entry), [entry]);
+  }
   return entries;
 }
 
 function staleEntries(
   recorded: readonly BaselineEntry[],
   ran: readonly Outcome[],
+  complete: boolean,
 ): StaleEntry[] {
-  const failing = ran.filter((o) => o.result === "failed");
-  const failedHere = (entry: BaselineEntry) =>
-    failing.some(
-      (o) => testKey(o) === testKey(entry) && accountsFor(entry, o.message),
-    );
+  const failed = new Set(
+    ran.filter((o) => o.result === "failed").map((o) => testKey(o)),
+  );
+  const reported = new Set(ran.map((o) => testKey(o)));
+  const reportedFiles = new Set(ran.map((o) => o.file));
   const passed = new Set(
     ran.filter((o) => o.result === "passed").map((o) => testKey(o)),
   );
@@ -165,12 +169,18 @@ function staleEntries(
         o.file === entry.file && (!blocks || o.name.startsWith(`${blocks} > `)),
     );
   };
+  const gone = (entry: BaselineEntry) =>
+    complete &&
+    reportedFiles.has(entry.file) &&
+    !failedHookFiles.has(entry.file) &&
+    !reported.has(testKey(entry));
+  const testStale = (entry: BaselineEntry) =>
+    !failed.has(testKey(entry)) && (passed.has(testKey(entry)) || gone(entry));
   return recorded
-    .filter((entry) => !failedHere(entry))
     .filter((entry) =>
       isUnnamed(entry.name)
         ? scopeRan(entry) && !failedHookFiles.has(entry.file)
-        : passed.has(testKey(entry)),
+        : testStale(entry),
     )
     .map(({ file, name, issue }) => ({ file, name, issue }));
 }
@@ -215,10 +225,12 @@ export function classify(input: ClassifyInput): NightlyResult {
   const failing = ran.filter((o) => o.result === "failed");
   const newFailures = unique(failing.filter((o) => !isRecorded(o)));
   const knownFailures = unique(failing.filter((o) => isRecorded(o)));
-  const stale = staleEntries(recorded, ran);
+  const detail = status
+    ? unexplained(status, failing.length, input.summary)
+    : undefined;
+  const stale = staleEntries(recorded, ran, !detail);
   const found = { ...base, newFailures, knownFailures, stale };
   if (!status) return { ...found, status, verdict: "passed" };
-  const detail = unexplained(status, failing.length, input.summary);
   if (newFailures.length)
     return { ...found, status, verdict: "new", ...(detail ? { detail } : {}) };
   if (detail) return { ...found, status, verdict: "unexplained", detail };

@@ -63,7 +63,9 @@ export const MIN_FAILURE_TEXT = 8;
  */
 export const accountsFor = (entry: BaselineEntry, message: string): boolean =>
   !isUnnamed(entry.name) ||
-  (entry.failure !== undefined && message.includes(entry.failure));
+  (entry.failure !== undefined &&
+    entry.failure.trim().length >= MIN_FAILURE_TEXT &&
+    message.includes(entry.failure));
 
 const GROUP_KEYS = new Set(["platform", "issue", "reason", "tests"]);
 
@@ -244,7 +246,7 @@ function readFile(
   if (wrong.length || !Array.isArray(names)) return;
   for (const item of names as unknown[]) {
     const { name, failure } = listed(item) as Listed;
-    const key = `${fields.platform}\n${testKey({ file: fields.file, name })}\n${failure ?? ""}`;
+    const key = JSON.stringify([fields.platform, fields.file, name, failure]);
     if (read.seen.has(key)) {
       read.problems.push({
         where: `${where}, ${fields.file}`,

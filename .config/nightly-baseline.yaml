@@ -14,8 +14,11 @@
 # "#<number>", the reason, and the tests: each test file's path from the
 # repository root, with the full names of its failing tests as bun prints
 # them, `describe` titles first, joined by " > ". A hook that fails outside
-# any test is "(unnamed)". `bun run gates` checks the format and that every
-# entry still names a test in its file (scripts/check-nightly-baseline.ts).
+# any test is "(unnamed)", listed as
+# { name: "(unnamed)", failure: "<text its message holds>" }, under its
+# blocks' titles when it sits in one; the text has at least 8 characters and
+# no space around it. `bun run gates` checks the format and that every entry
+# still names a test in its file (scripts/check-nightly-baseline.ts).
 version: 1
 groups:
   - platform: macos

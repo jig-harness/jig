@@ -500,12 +500,13 @@ name is bun's: its file from the repository root and its `describe` titles
 and its own joined by ` > `; a hook failing outside a test is `(unnamed)`,
 recorded with the text its failure message holds
 (`{ name: "(unnamed)", failure: "EBUSY: resource busy or locked" }`), so it
-excuses only that failure and never another hook failing in the same scope.
+excuses hook failures in that scope whose message contains the recorded text.
 `bun run gates` fails on an entry whose test can no longer be found
 (`scripts/check-nightly-baseline.ts`): the name must be a test's chain of
 `describe`, `test` or `it` titles as the test file or a file it imports
-declares them, so neither a string that only looks like a title nor a test
-moved to another block keeps an entry alive.
+declares them. The gate reads the source without running it, so a computed
+title or a shared helper nothing calls can keep an entry; the nightly reports
+such an entry as stale once its file's results no longer name it.
 
 ### Where Jig's gates fall short
 

@@ -6,6 +6,7 @@ import {
   outcomes,
   readSummary,
   type ClassifyInput,
+  type NightlyResult,
 } from "./classify.ts";
 
 /** A report as bun 1.4 writes it: a suite per file, nested suites per block, classname innermost first. */
@@ -162,6 +163,8 @@ describe("a nightly invocation's failures against the baseline", () => {
       entry("lib/a.test.ts", "unrecorded"),
     ];
     expect(classify(input({ entries: bare })).verdict).toBe("new");
+    const empty = bare.map((e) => ({ ...e, failure: "" }));
+    expect(classify(input({ entries: empty })).verdict).toBe("new");
   });
 
   test("an entry for another platform excuses nothing", () => {
@@ -184,6 +187,20 @@ describe("a nightly invocation's failures against the baseline", () => {
     expect(classify(input({ status: 0, entries: hooks })).stale).toEqual([
       { file: "lib/b.test.ts", name: "(unnamed)", issue: "#9" },
     ]);
+  });
+
+  test("an entry its file's results no longer name is stale, unless the report may lack it", () => {
+    const gone = [entry("lib/b.test.ts", "renamed since")];
+    const names = (result: NightlyResult) => result.stale.map((s) => s.name);
+    expect(names(classify(input({ status: 0, entries: gone })))).toEqual([
+      "renamed since",
+    ]);
+    expect(
+      names(classify(input({ summary: { fail: 3, error: 1 }, entries: gone }))),
+    ).toEqual([]);
+    // bun leaves the tests under a failed hook out of its report.
+    const hidden = [entry("lib/a.test.ts", "left out by a hook")];
+    expect(names(classify(input({ status: 0, entries: hidden })))).toEqual([]);
   });
 
   test("an entry for a test this invocation did not run is never stale", () => {

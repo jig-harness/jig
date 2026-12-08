@@ -7,9 +7,11 @@
 // files are parsed, so a string that only looks like a title (an assertion's
 // expected text, a fixture, a comment) never counts, and a test moved to
 // another block no longer answers to its old name. A test declared in a
-// floating function (a shared suite, a helper) may sit under any sequence of
-// the closure's block titles before its own chain, since its caller decides
-// where it runs. A title that is neither a literal nor taken from one of its
+// floating function (a shared suite, a helper) may sit under any nesting of
+// the closure's blocks before its own chain, since its caller decides where
+// it runs. The check is an approximation that reads no calls: an unused
+// helper or a computed title can keep an entry here. The nightly run, which
+// knows what ran, reports an entry its file's results no longer name. A title that is neither a literal nor taken from one of its
 // file's string literals cannot be found, so its entry is reported: the
 // remedy is to name the test with a literal.
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -54,12 +56,13 @@ function jsonStrings(text: string): string[] {
 }
 
 /**
- * A source that may declare a test or offer a runner: it calls a declarer or
- * names one of its modifiers (`it(`, `test.skip`), or imports from
- * `bun:test`. Prose such as "it (" or "it." in a comment is no call.
+ * A source that may declare a test or offer a runner: it calls a declarer,
+ * names one of its modifiers (`it(`, `test.skip`), takes one as a value
+ * (`const run = test;`), or imports from `bun:test`. A match in prose only
+ * costs a parse.
  */
 const MAY_DECLARE =
-  /(?<![.\w$])(?:describe|test|it)(?:\(|\.(?:skip|only|todo|if|skipIf|todoIf|each|failing|concurrent|serial)\b)|bun:test/;
+  /(?<![.\w$])(?:describe|test|it)\s*(?:\(|\.\s*(?:skip|only|todo|if|skipIf|todoIf|each|failing|concurrent|serial)\b)|[=?:]\s*(?:describe|test|it)\s*(?:[;,:}]|$)|bun:test/m;
 
 /** A test file, which is always read for its declarations: it may call a runner it destructures. */
 const TEST_FILE = /\.test\.[cm]?[jt]sx?$/;
@@ -123,14 +126,25 @@ function starts(chain: Title[], parts: string[]): number[] {
   return ends;
 }
 
-/** For each `end`, whether the first `end` parts are a chain of the titles of `blocks`. */
-function blockPrefixes(blocks: Title[], parts: string[]): boolean[] {
+/**
+ * Whether a declaration's chain ends the parts: as the whole of them, or for
+ * a floating one after a prefix that `prefixes` says is some blocks' nesting.
+ */
+const sits = (d: Declaration, parts: string[], prefixes: boolean[]) =>
+  starts(d.chain, parts).some(
+    (start) => start === 0 || (d.floating && prefixes[start]),
+  );
+
+/**
+ * For each `end`, whether the first `end` parts are a nesting of `blocks`:
+ * one block's own chain, or a floating one's inside another such nesting.
+ * Sibling blocks never combine.
+ */
+function blockPrefixes(blocks: Declaration[], parts: string[]): boolean[] {
   const reachable = [true];
   for (let end = 1; end <= parts.length; end++)
-    reachable[end] = Array.from({ length: end }, (_, start) => start).some(
-      (start) =>
-        reachable[start] &&
-        blocks.some((title) => titleMatches(title, run(parts, start, end))),
+    reachable[end] = blocks.some((b) =>
+      sits(b, parts.slice(0, end), reachable),
     );
   return reachable;
 }
@@ -138,8 +152,8 @@ function blockPrefixes(blocks: Title[], parts: string[]): boolean[] {
 /** What a test file and its imports declare. */
 interface Closure {
   declarations: Declaration[];
-  /** The title of every block the closure declares, where a floating declaration may sit. */
-  blocks: Title[];
+  /** Every block the closure declares, where a floating declaration may sit. */
+  blocks: Declaration[];
 }
 
 /** Finds a recorded test's declaration in a test file and what it imports; reads each file once. */
@@ -194,7 +208,7 @@ export class TitleIndex {
     if (!parsed) return [];
     const offered = [...runnerKeys]
       .filter(([key]) => parsed.destructures.has(key))
-      .sort();
+      .sort(([a], [b]) => a.localeCompare(b));
     const key = `${path}\n${JSON.stringify(offered)}`;
     let found = this.perDeclarations.get(key);
     if (!found) {
@@ -214,9 +228,7 @@ export class TitleIndex {
     const found = paths.flatMap((path) => this.declared(path, runnerKeys));
     all = {
       declarations: found,
-      blocks: found
-        .filter((d) => d.kind === "block")
-        .map((d) => d.chain.at(-1) as Title),
+      blocks: found.filter((d) => d.kind === "block"),
     };
     this.perTest.set(file, all);
     return all;
@@ -226,7 +238,7 @@ export class TitleIndex {
    * Whether `name` is declared: a test's chain of titles, or for a hook's
    * failure, `(unnamed)`, a block's, matches the name's parts, a title
    * holding ` > ` matched as a run of parts. A floating declaration's chain
-   * may follow any chain of the closure's block titles. Throws an
+   * may follow any nesting of the closure's blocks. Throws an
    * UnparsableSource for a file that does not parse.
    */
   has(file: string, name: string): boolean {
@@ -237,12 +249,6 @@ export class TitleIndex {
     if (!parts.length) return hook;
     const kind: Kind = hook ? "block" : "test";
     const prefixes = blockPrefixes(blocks, parts);
-    return found.some(
-      (d) =>
-        d.kind === kind &&
-        starts(d.chain, parts).some(
-          (start) => start === 0 || (d.floating && prefixes[start]),
-        ),
-    );
+    return found.some((d) => d.kind === kind && sits(d, parts, prefixes));
   }
 }

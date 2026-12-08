@@ -137,6 +137,34 @@ describe("reading what a source declares", () => {
     ]);
   });
 
+  test("a runner made through .each keeps its placeholders, and making one declares nothing", () => {
+    expect(
+      read([
+        "const row = (test.each(rows) as Runner);",
+        "const gated = it.skipIf(offline);",
+        'row("checks row %s of it", () => {});',
+        'gated("a gated test of note", () => {});',
+      ]),
+    ).toEqual([
+      top("test", "^checks row [^]* of it$"),
+      top("test", "a gated test of note"),
+    ]);
+  });
+
+  test("reads every .each format, %% as a percent sign, and a tagged table", () => {
+    expect(
+      read([
+        'test.each(rows)("covers 100%% of the table", () => {});',
+        'test.each(rows)("row %O at %$ and $# of it", () => {});',
+        "test.each`\n  a\n  $" + '{1}\n`("a tagged row $a of note", () => {});',
+      ]),
+    ).toEqual([
+      top("test", "covers 100% of the table"),
+      top("test", "^row [^]* at [^]* and [^]* of it$"),
+      top("test", "^a tagged row [^]* of note$"),
+    ]);
+  });
+
   test("a runner taken from another file's object declares, by the key it was offered under", () => {
     const suite = parse(
       "export const suite = () => ({ browserIt: hasBrowser ? it : it.skip, other: 1 });",
