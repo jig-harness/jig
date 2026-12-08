@@ -74,7 +74,12 @@ import {
   type WaitsOn,
 } from "./answer.ts";
 import { type HoldFacts, heldStopWait } from "./hold-wait.ts";
-import { placeLedger, readyFailureCiHoldDetail } from "./drive-placement.ts";
+import {
+  placeLedger,
+  readyFailureCiHoldDetail,
+  staleConvergedRefusal,
+  staleConvergedRequest,
+} from "./drive-placement.ts";
 import { actOfLineNeed } from "../../shared/acts.ts";
 import { busyHolderNeed } from "./line-needs.ts";
 import { personAct } from "./waiting.ts";
@@ -134,6 +139,7 @@ interface DriveReads {
   pull: PullDoc;
   comments: CommentFields[] | null;
   snapshot: LedgerSnapshot | null;
+  rawComments: unknown[] | null;
   claims: SharedClaim[];
   records: ReadRecord[];
   rows: LogRow[];
@@ -324,7 +330,10 @@ function waitsOnOf(
       act: actOfLineNeed(busy),
     });
   const placed = placeLedger(ledger, r, base);
-  const settled = conflictSettled(placed, ledger, r, ctx.host);
+  const requested = staleConvergedRequest(placed, r, ctx);
+  const settled = requested
+    ? null
+    : conflictSettled(placed, ledger, r, ctx.host);
   if (settled !== null) return personWait("re-arm", settled);
   // A dispatcher re-arms what settles by itself: this machine's, or one whose launch claims are on the pull request.
   const dispatched = ctx.dispatches || current(r.claims) !== null;
@@ -352,8 +361,19 @@ function waitsOnOf(
       );
     case "re-armable":
       return rearm(placed.why);
-    case "stale":
-      return rearm(staleWhy(placed));
+    case "stale": {
+      if (requested)
+        return {
+          waiting: "a rearm request is queued for this stale converged drive",
+        };
+      const refusal = staleConvergedRefusal(placed, r, ctx);
+      return refusal === null
+        ? rearm(staleWhy(placed))
+        : personWait(
+            "re-arm",
+            `${refusal}. Once the holder is clear, run jig send ${ctx.name} rearm`,
+          );
+    }
     case "refused":
     case "unplaced":
       return { waiting: placed.why };
@@ -685,6 +705,7 @@ export interface DriveReading {
   ledgerCommentId: number | null;
   /** Why the current head of a pull request with no ledger is held from arming. */
   armHold: UnarmedHold | null;
+  base: PrFacts["base"];
   /** The drive as its own listing in a checkout here reads it. */
   row: DriveRow | null;
   /** This machine's launch records of the drive. */
@@ -718,6 +739,7 @@ export async function readDrive(
       ledger: null,
       ledgerCommentId: null,
       armHold: null,
+      base: undefined,
       row: null,
       records: [],
       presence: null,
@@ -736,6 +758,7 @@ export async function readDrive(
     pull: doc,
     comments,
     snapshot: comments === null ? null : snapshotFrom(comments, ctx.login),
+    rawComments: raw,
     claims:
       raw === null
         ? []
@@ -799,6 +822,7 @@ export async function readDrive(
     ledger,
     ledgerCommentId: reads.snapshot?.canonical?.comment.id ?? null,
     armHold,
+    base,
     row: reads.row,
     records: reads.records,
     presence,
@@ -830,7 +854,7 @@ function shownState(
 }
 
 /** The head of the pull request's base branch, which the classifier reads only for a ledger whose stop a conflict re-drives; noted in the sources. */
-async function baseHeadOf(
+export async function baseHeadOf(
   ctx: AskContext,
   ledger: Ledger | null,
   doc: PullDoc,

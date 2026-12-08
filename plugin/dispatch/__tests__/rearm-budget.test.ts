@@ -16,6 +16,7 @@ import { readRecord } from "../lib/launches.ts";
 import type { TickReceipt } from "../receipts.ts";
 import {
   checkoutOn,
+  HEAD_SHA,
   ledgerComment,
   openPr,
   SLUG,
@@ -49,7 +50,7 @@ function fixture(exit: number, requested: boolean) {
   w.setPrs("open", [{ ...openPr(7, "feature/budget"), labels }]);
   const ws = join(w.root, "original-tree");
   checkoutOn(w.repo, ws, "feature/budget", w.env);
-  const ledger = stoppedLedger(7, exit);
+  const ledger = stoppedLedger(7, exit, { verifiedSha: "b".repeat(40) });
   ledger.driver.clone = cloneId(cloneKey(join(w.repo, ".git")));
   ledger.driver.actor = `wt-${worktreePathKey(ws)}`;
   w.setComments(7, [
@@ -99,4 +100,12 @@ it("grants no budget to a re-drive no one asked for", async () => {
   const record = await launched(w);
   expect(record?.rearmLabel ?? null).toBeNull();
   expect(driveRuns(w)[0]?.argv).not.toContain("--rearm-budget");
+});
+
+it("delivers an explicit rearm for a stale converged drive in its original tree", async () => {
+  const w = fixture(DRIVE_EXIT.CONVERGED, true);
+  const record = await launched(w);
+  expect(record?.rearmLabel).toBe("jig:rearm");
+  expect(record?.redrive?.change).toBe(`head ${HEAD_SHA}, mergeable`);
+  expect(driveRuns(w)).toHaveLength(1);
 });

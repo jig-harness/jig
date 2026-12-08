@@ -227,7 +227,7 @@ const NO_FACTS: PrFacts = { head: null, mergeable: null };
  * head the drive verified, `done` when neither, and `unplaced` while
  * either cannot be told.
  */
-function convergedClass(ledger: Ledger, forge: PrFacts): Classified {
+export function convergedClass(ledger: Ledger, forge: PrFacts): Classified {
   const verified = ledger.verifiedSha;
   const unplaced = (why: string): Classified => ({
     class: "unplaced",
@@ -785,7 +785,19 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
     };
   const ledger = snapshot.canonical.parsed.ledger;
   const presence = await r.admit(() => runningPresence(pr.number, ledger, r));
-  const stop = rearmStopOf(ledger, snapshot.canonical.comment.id, presence);
+  const forge = await factsOf(pr, ledger, r);
+  const convergence =
+    ledger.driver.exit === DRIVE_EXIT.CONVERGED
+      ? convergedClass(ledger, forge)
+      : null;
+  const staleConverged = convergence?.class === "stale";
+  // An undecided forge read cannot expire an otherwise matching request.
+  const stop = rearmStopOf(
+    ledger,
+    snapshot.canonical.comment.id,
+    presence,
+    staleConverged || convergence?.forgeUndecided === true,
+  );
   const request = rearmRequest(pr, r, listing.value, stop);
   const park = await readPark(
     pr.number,
@@ -796,7 +808,6 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
     r.bound,
     request.rearm === true,
   );
-  const forge = await factsOf(pr, ledger, r);
   const reviewer = await r.admit(() =>
     reviewerFailureDisposition(
       slug,
@@ -817,6 +828,7 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
         presence,
       ),
     request,
+    staleConverged,
   );
   return {
     ...base,
@@ -834,6 +846,7 @@ async function driveOf(pr: OpenPr, r: Reading): Promise<DrivenPr | null> {
       ),
       ...reviewer?.evidence,
       ...request,
+      ...(staleConverged ? { staleConverged } : {}),
       ...presenceEvidence(classified, presence),
       ...idleForAdoption(pr, r.adoption, r.login),
     },

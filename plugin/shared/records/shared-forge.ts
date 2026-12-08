@@ -67,6 +67,7 @@ import {
   open,
   type ReadBackRule,
   type ReadClaim,
+  sameRefusedChange,
   type SharedBudget,
   type SharedClaim,
   type SharedOp,
@@ -150,7 +151,8 @@ function refusedEnd(c: ReadClaim, draft: LaunchDraft): boolean {
   return (
     end?.state === "ended" &&
     end.exit !== null &&
-    (draft.refusals ?? []).includes(end.exit)
+    (draft.refusals ?? []).includes(end.exit) &&
+    sameRefusedChange(c.says.value.change, draft.change)
   );
 }
 

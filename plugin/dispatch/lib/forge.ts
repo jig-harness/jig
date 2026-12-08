@@ -705,9 +705,20 @@ export async function pullStateLabels(
   timeoutSec?: number,
   includeHead = false,
 ): Promise<
-  Outcome<{ state: PullState; labels: string[]; head?: string }, "unreadable">
+  Outcome<
+    {
+      state: PullState;
+      labels: string[];
+      head?: string;
+      mergeable?: string;
+      baseRef?: string;
+    },
+    "unreadable"
+  >
 > {
-  const fields = includeHead ? "state,labels,headRefOid" : "state,labels";
+  const fields = includeHead
+    ? "state,labels,headRefOid,mergeable,baseRefName"
+    : "state,labels";
   const view = await ghJson(
     ["pr", "view", String(pr), "--repo", slug, "--json", fields],
     "the pull request view",
@@ -720,11 +731,15 @@ export async function pullStateLabels(
     return unreadable(`PR #${pr} has an unknown state`);
   const labels = labelNames(field(view.value, "labels"), `PR #${pr}`);
   const head = field(view.value, "headRefOid");
+  const mergeable = field(view.value, "mergeable");
+  const baseRef = field(view.value, "baseRefName");
   return labels.ok
     ? ok({
         state,
         labels: labels.value,
         ...(typeof head === "string" ? { head } : {}),
+        ...(typeof mergeable === "string" ? { mergeable } : {}),
+        ...(typeof baseRef === "string" ? { baseRef } : {}),
       })
     : labels;
 }
