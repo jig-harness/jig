@@ -87,6 +87,8 @@ export function pullWrite(
   // read of a pull request beside its state.
   put("created", pull.created_at);
   put("mergedAt", pull.merged_at);
+  if (typeof pull.merged_at === "string")
+    put("mergeCommit", pull.merge_commit_sha);
   put("body", pull.body);
   put("author", record(pull.user)?.login);
   const base = record(pull.base);

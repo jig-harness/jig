@@ -332,6 +332,32 @@ function outOfDate(
   return null;
 }
 
+/** Why a copy is not a whole merged pull request, or null when it is one. */
+function mergeRefusal(
+  held: HubHeld,
+  number: number,
+  withLabels: boolean,
+  t: { mergedAt: string },
+): Held<never> | null {
+  if (held.open || fact(held, "merged") !== true)
+    return notHeld(number, "is not merged");
+  if (fact(held, "mergeCommit") === undefined)
+    return notHeld(number, "holds no merge commit");
+  // The head commit anchors the follow-up's branch match; a copy without it is held in part.
+  const headFact = fact(held, "head");
+  if (headFact === undefined) return notHeld(number, "holds no head");
+  if (!isText(headFact))
+    return failed("malformed", `the head of PR #${number} does not read`);
+  // GitHub's empty description is held as null; no fact is a copy held in part.
+  const body = fact(held, "body");
+  if (withLabels && body === undefined) return notHeld(number, "holds no body");
+  if (!Number.isFinite(parseMs(t.mergedAt)))
+    return failed("malformed", `the mergedAt of PR #${number} does not read`);
+  if (withLabels && body !== null && typeof body !== "string")
+    return failed("malformed", `the body of PR #${number} does not read`);
+  return null;
+}
+
 /**
  * A merged pull request as the merged listing gives it (`mergedSince`,
  * `forge.ts`), its labels and description where `withLabels` (the listing
@@ -347,33 +373,33 @@ export function heldMerge(held: HubHeld, withLabels: boolean): Held<MergedPr> {
   if (!number.ok) return number;
   const read = mergeTexts(held, number.value);
   if (!read.ok) return read;
-  if (held.open || fact(held, "merged") !== true)
-    return notHeld(number.value, "is not merged");
+  const refusal = mergeRefusal(held, number.value, withLabels, read.value);
+  if (refusal !== null) return refusal;
   const labelled = withLabels ? mergeLabels(held, number.value) : ok(null);
   if (!labelled.ok) return labelled;
-  // GitHub's empty description is held as null; no fact is a copy held in part.
-  if (withLabels && fact(held, "body") === undefined)
-    return notHeld(number.value, "holds no body");
   const t = read.value;
-  if (!Number.isFinite(parseMs(t.mergedAt)))
-    return failed(
-      "malformed",
-      `the mergedAt of PR #${number.value} does not read`,
-    );
   const body = fact(held, "body");
-  if (withLabels && body !== null && typeof body !== "string")
-    return failed("malformed", `the body of PR #${number.value} does not read`);
   return ok({
     number: number.value,
     url: t.url,
     title: t.title,
     head: t.headRef,
+    ...mergeCommits(held),
     mergedAt: t.mergedAt,
     createdAt: t.created,
     ...(labelled.value === null
       ? {}
       : { labels: labelled.value, body: text(body) ?? "" }),
   });
+}
+
+function mergeCommits(held: HubHeld): { headOid?: string; mergeOid?: string } {
+  const headOid = text(fact(held, "head"));
+  const mergeOid = text(fact(held, "mergeCommit"));
+  return {
+    ...(headOid === null ? {} : { headOid }),
+    ...(mergeOid === null ? {} : { mergeOid }),
+  };
 }
 
 /** The texts a merged listing gives of PR `number`, from the copy; not held when one is missing. */

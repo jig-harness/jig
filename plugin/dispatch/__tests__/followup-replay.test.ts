@@ -15,7 +15,7 @@ import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtu
 import { manualMarker, MARKER } from "../lib/followup-marker.ts";
 import { type LaunchRecord, readRecord, writeRecord } from "../lib/launches.ts";
 import type { TickReceipt } from "../receipts.ts";
-import { SLUG, type World, world } from "./fixtures.ts";
+import { mergedPr, SLUG, type World, world } from "./fixtures.ts";
 import {
   dispatchState,
   exitWritten,
@@ -151,6 +151,28 @@ describe("a follow-up whose launch never ran after its marker was posted", () =>
 
     expectSpawnExit(await w.dispatch(["clear", record.id]), 0);
     expect(recordIds(w)).toEqual([]);
+  });
+
+  it("defers replay when its workspace cannot verify the merged head", async () => {
+    const w = fixture();
+    const record = await stoppedBeforeTheAnswer(w);
+    w.setWorkspaces([{ branch: "feature/9-done", path: join(w.root, "ws-9") }]);
+    // The branch name still matches, but the listed head is not in this checkout.
+    w.setPrs("merged", [
+      {
+        ...mergedPr(9, "feature/9-done", "2026-10-31T12:00:00Z"),
+        headRefOid: "e".repeat(40),
+      },
+    ]);
+
+    expect(launches(await applyTick(w, false))).toContainEqual(
+      expect.objectContaining({
+        outcome: "waits",
+        record: record.id,
+        detail: expect.stringContaining("git merge-base exited"),
+      }),
+    );
+    expect(claudeRuns(w)).toEqual([]);
   });
 
   it("is a person's need naming the workspace, and launched by nothing, while that workspace holds terminals the runtime cannot report", async () => {

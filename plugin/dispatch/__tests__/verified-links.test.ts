@@ -1,0 +1,69 @@
+import { afterEach, expect, it } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { verifiedLinks } from "../lib/runtime/branch-targets.ts";
+
+const cleanup: string[] = [];
+afterEach(() => {
+  for (const path of cleanup.splice(0))
+    rmSync(path, { recursive: true, force: true });
+});
+
+function git(cwd: string, ...args: string[]): string {
+  const result = Bun.spawnSync(
+    [
+      "git",
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@example.com",
+      "-c",
+      "commit.gpgsign=false",
+      ...args,
+    ],
+    { cwd },
+  );
+  expectSpawnExit(result, 0);
+  return result.stdout.toString().trim();
+}
+
+it("keeps an explicit link to a merged pull request only while the checkout holds its commit", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "verified-links-"));
+  cleanup.push(dir);
+  git(dir, "init", "-q");
+  git(dir, "commit", "-q", "--allow-empty", "-m", "one");
+  const older = git(dir, "rev-parse", "HEAD");
+  git(dir, "commit", "-q", "--allow-empty", "-m", "two");
+  const head = git(dir, "rev-parse", "HEAD");
+  const join_ = {
+    keys: null,
+    branchPattern: "",
+    pullRequests: [
+      { number: 7, head: "b", merged: { headOid: head } },
+      { number: 8, head: "c" },
+    ],
+  };
+  const at = await verifiedLinks([7, 8, 9], join_, dir);
+  expect(at.prs).toEqual([7, 8, 9]);
+  git(dir, "reset", "-q", "--hard", older);
+  const reset = await verifiedLinks([7, 8, 9], join_, dir);
+  expect(reset.prs).toEqual([8, 9]);
+  expect(reset.unverifiableReason).toBeUndefined();
+});
+
+it("keeps a link to a merged pull request with no usable commit, as unverifiable", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "verified-links-"));
+  cleanup.push(dir);
+  git(dir, "init", "-q");
+  git(dir, "commit", "-q", "--allow-empty", "-m", "one");
+  const join_ = {
+    keys: null,
+    branchPattern: "",
+    pullRequests: [{ number: 7, head: "b", merged: { headOid: "nope" } }],
+  };
+  const result = await verifiedLinks([7], join_, dir);
+  expect(result.prs).toEqual([7]);
+  expect(result.unverifiableReason).toContain("PR #7");
+});

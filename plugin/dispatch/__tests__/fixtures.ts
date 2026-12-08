@@ -469,7 +469,33 @@ export function world(): World {
     setAssigner: (number, login, permission) => {
       assigners.set(number, { login, permission });
     },
-    setPrs: (state, prs) => write(`prs-${state}.json`, prs),
+    setPrs: (state, prs) => {
+      if (state !== "merged") {
+        write(`prs-${state}.json`, prs);
+        return;
+      }
+      const head = Bun.spawnSync(
+        ["git", "-C", forge.repo, "rev-parse", "HEAD"],
+        {
+          env,
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      expectSpawnExit(head, 0);
+      const oid = head.stdout.toString().trim();
+      write(
+        `prs-${state}.json`,
+        prs.map((pr) =>
+          typeof pr === "object" &&
+          pr !== null &&
+          "headRefOid" in pr &&
+          pr.headRefOid === HEAD_SHA
+            ? { ...pr, headRefOid: oid }
+            : pr,
+        ),
+      );
+    },
     setComments: (pr, comments) => write(`comments-${pr}.json`, comments),
     failCall: (match, stderr) => {
       const file = join(dir, "forge-fails.json");
