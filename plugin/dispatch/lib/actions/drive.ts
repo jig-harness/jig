@@ -45,6 +45,7 @@ import {
   unclaimed,
   movedSinceRecord,
   releasedRedrive,
+  releaseMovedRequest,
   requestMoved,
   staleSince,
   unstartedRearm,
@@ -356,6 +357,8 @@ async function freshBlock(
   const read = verified.value;
   const moved = releasedRedrive(state, record, read, movedSinceRecord);
   if (moved !== null) return stop(moved);
+  const released = releaseMovedRequest(state, record, read);
+  if (released !== null) return stop(released);
   const unwanted = classBlocked(record, read);
   if (unwanted !== null) return stop(unwanted);
   // A stop on a conflict stands whatever moved since: its base moves often, and

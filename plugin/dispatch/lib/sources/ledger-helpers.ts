@@ -19,9 +19,10 @@ export function rearmStopOf(
   ledger: Ledger,
   comment: number,
   presence: { gone: boolean; why: string } | null = null,
+  staleConverged = false,
 ): RearmStop | BlockedStop | null {
   const stop = { comment, generation: ledger.generation };
-  if (rearmableStop(ledger)) return stop;
+  if (rearmableStop(ledger, staleConverged)) return stop;
   const running =
     presence !== null &&
     ledger.driver.state === "running" &&
