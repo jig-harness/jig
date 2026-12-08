@@ -110,7 +110,7 @@ describe("a permission kept between reads", () => {
     expect(reader.asked).toHaveLength(1);
   });
 
-  test("survives the process, in the forge cache directory", async () => {
+  test("is reused through the forge cache directory", async () => {
     const dir = mkdtempSync(join(tmpdir(), "permission-cache-"));
     try {
       const reader = counted(() => "maintain");

@@ -11,17 +11,18 @@
  * Entries live beside the forge's conditional-request cache
  * (`ghCacheDir()`), in a directory of their own, owner-only and bounded.
  */
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   entryFile,
   type EntryLimit,
-  readJsonFile,
   touchFile,
   writeJsonFile,
 } from "./gh-cache-storage.ts";
 import { ghCacheDir } from "./gh-conditional.ts";
+import { swallow } from "./errors.ts";
 import { isRecord } from "./guards.ts";
-import { githubCredential } from "./outbound/github-credential.ts";
+import { githubCredential, githubHost } from "./outbound/github-credential.ts";
 import { currentMs } from "./time.ts";
 
 /** How long a kept permission is reused before it is read again. */
@@ -34,10 +35,14 @@ export interface PermissionStore {
 }
 
 const ENTRY_VERSION = 1;
-const ENTRIES: EntryLimit = { max: 2048, keep: 1024 };
+const ENTRIES: EntryLimit = { max: 512, keep: 256 };
 const SCOPE = "collaborator-permission";
 
-/** The directory of kept permissions, under the forge cache; none when that cache is off. */
+/**
+ * The directory of kept permissions, under the forge cache; none when that
+ * cache is off. A read opens its own entry alone: each answer carries its
+ * own age, and a write prunes the directory to its bound.
+ */
 export function diskPermissionStore(
   cacheDir: () => string | null = ghCacheDir,
 ): PermissionStore {
@@ -50,9 +55,14 @@ export function diskPermissionStore(
       const at = dir();
       if (at === null) return undefined;
       const file = entryFile(at, SCOPE, key);
-      const entry = readJsonFile(file);
-      if (entry !== null) touchFile(file);
-      return entry ?? undefined;
+      try {
+        const entry: unknown = JSON.parse(readFileSync(file, "utf8"));
+        touchFile(file);
+        return entry;
+      } catch (error) {
+        swallow(error, "a kept permission that does not read is a miss");
+        return undefined;
+      }
     },
     set(key, value) {
       const at = dir();
@@ -83,7 +93,10 @@ export function permissionReuse(
   const active = /^[^/{}\s]+\/[^/{}\s]+$/.test(repo) ? store : null;
   let credential: string | null = null;
   const key = (login: string) => {
-    credential ??= githubCredential(env());
+    if (credential === null) {
+      const named = env();
+      credential = `${githubHost(named)}\n${githubCredential(named)}`;
+    }
     return [credential, repo.toLowerCase(), login.toLowerCase()].join("\n");
   };
   return {
