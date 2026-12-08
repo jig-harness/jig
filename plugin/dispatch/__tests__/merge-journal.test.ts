@@ -303,7 +303,7 @@ import { applyNotices } from ${JSON.stringify(resolve(import.meta.dir, "../lib/a
 import { noticeComment } from ${JSON.stringify(resolve(import.meta.dir, "../lib/runtime/notice-comment.ts"))};
 import { NOTICES_BRANCH, NOTICES_NAME } from ${JSON.stringify(resolve(import.meta.dir, "../lib/runtime/port.ts"))};
 import { stateRoot } from ${JSON.stringify(resolve(import.meta.dir, "../receipts.ts"))};
-import { pauseReason } from ${JSON.stringify(pause)};
+import { hostStop } from ${JSON.stringify(pause)};
 import { readFileSync, writeFileSync } from "node:fs";
 const arm = (slug, pr) => armMergeVerification(slug, pr, "review-merger[bot]", admitted, base, null);
 switch (process.argv[2]) {
@@ -322,7 +322,7 @@ switch (process.argv[2]) {
         need.notice.key !== "host delegated merge needs attention: unverified at head " + head + " in " + repo + " PR #7" ||
         !need.reason.includes("paused by merge.pause"))
       process.exit(4);
-    if (pauseReason() === null) process.exit(5);
+    if (hostStop() === null) process.exit(5);
     const pending = pendingMergeVerification();
     if (pending === null || pending.stopped !== true || pending.reason === null)
       process.exit(6);
