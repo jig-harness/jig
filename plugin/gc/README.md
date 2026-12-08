@@ -335,8 +335,8 @@ uses the latest modification time in the tree and the verified modification
 time of its `HEAD` reflog (Git's record of moves of `HEAD`), rather than a
 committer-controlled timestamp embedded in an entry. Rewriting the reflog
 during clone maintenance therefore restarts the guard conservatively. If the
-reflog has no entries, the receipt explains that the guard used only the
-tree's modification times. What makes removal safe is the rest of
+reflog has no entries, the guard still counts the log file's own write
+time beside the tree's modification times, and the receipt says so. What makes removal safe is the rest of
 the proof, which applies unchanged: a tree is
 collected only when it is clean (no changes, hidden index flags, operation in
 progress or ignored content no rule accounts for), no open pull request

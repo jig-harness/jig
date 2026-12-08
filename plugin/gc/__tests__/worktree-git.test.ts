@@ -650,8 +650,11 @@ test("a second empty HEAD reflog observation retains its write time", async () =
   const log = join(f.repo, ".git", "logs", "HEAD");
   const old = new Date("2020-01-01T00:00:00Z");
   writeFileSync(log, "");
-  utimesSync(f.repo, old, old);
   utimesSync(log, old, old);
+  // A tree outside the fixture's fresh .git, so only the HEAD log is recent.
+  const tree = join(f.root, "tree");
+  mkdirSync(tree);
+  utimesSync(tree, old, old);
   const bin = join(f.root, "bin");
   mkdirSync(bin);
   writeFakeProgram(
@@ -663,7 +666,7 @@ console.log("files");
 `,
   );
   const source = `import { verifiedWorktreeActivity } from ${JSON.stringify(resolve(import.meta.dir, "../kinds/worktree-git.ts"))};
-console.log(JSON.stringify(await verifiedWorktreeActivity(${JSON.stringify(f.repo)}, ${JSON.stringify(join(f.repo, ".git"))})));`;
+console.log(JSON.stringify(await verifiedWorktreeActivity(${JSON.stringify(tree)}, ${JSON.stringify(join(f.repo, ".git"))})));`;
   const result = Bun.spawnSync(
     [
       process.execPath,
