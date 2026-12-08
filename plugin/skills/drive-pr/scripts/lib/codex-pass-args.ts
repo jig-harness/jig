@@ -116,3 +116,44 @@ export function codexPassArgsProblem(value: unknown): string | undefined {
     ? refusedCodexPassArgs(value)
     : "must be a list of words, each a string without spaces, such as [--dangerously-bypass-hook-trust]";
 }
+
+const CODEX_PROFILE_ROUTING_CONFIG_KEY =
+  /^(?:model_provider|model_providers(?:\.[^=]+)?|profile|openai_base_url|chatgpt_base_url|oss_provider)(?:=|$)/i;
+
+function codexRoutingFlagProblem(
+  word: string,
+  next: string | undefined,
+): string | undefined {
+  if (word === "--oss")
+    return "cannot hold --oss on a compatible Codex profile: it overrides provider routing";
+  if (
+    word === "-p" ||
+    word === "--profile" ||
+    word.startsWith("--profile=") ||
+    (word.startsWith("-p") && word.length > 2)
+  )
+    return `cannot hold ${word} on a compatible Codex profile: it selects another Codex profile`;
+  if (word === "--local-provider" || word.startsWith("--local-provider="))
+    return `cannot hold ${word} on a compatible Codex profile: it overrides provider routing`;
+  if (word === "-c" || word === "--config")
+    return next !== undefined && CODEX_PROFILE_ROUTING_CONFIG_KEY.test(next)
+      ? `cannot hold ${word} ${next} on a compatible Codex profile: it overrides provider routing`
+      : undefined;
+  const inline = /^(?:--config=|-c=?)(.+)$/.exec(word)?.[1];
+  return inline !== undefined && CODEX_PROFILE_ROUTING_CONFIG_KEY.test(inline)
+    ? `cannot hold ${word} on a compatible Codex profile: it overrides provider routing`
+    : undefined;
+}
+
+/** Why `words` cannot run on a redirect-guarded Codex compatible profile, `undefined` when none overrides provider routing. */
+export function codexProfileRoutingArgProblem(
+  words: readonly string[],
+): string | undefined {
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i] as string;
+    const problem = codexRoutingFlagProblem(word, words[i + 1]);
+    if (problem !== undefined) return problem;
+    if (CODEX_VALUE_OPTIONS.has(word)) i++;
+  }
+  return undefined;
+}

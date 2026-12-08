@@ -231,6 +231,9 @@ function route(request: {
   return routeWords(request, model, effort);
 }
 
+/** Environment variable handing a drive's pass runner the per-launch forwarder URL for a Codex compatible profile without placing its token in CLI logs. */
+export const CODEX_PROFILE_BASE_URL_ENV = "JIG_CODEX_PROFILE_BASE_URL";
+
 /** The dedicated provider for a machine-pinned Responses endpoint. */
 export function codexResponsesConfig(baseUrl: string): string {
   return [
@@ -243,6 +246,22 @@ export function codexResponsesConfig(baseUrl: string): string {
     'wire_api = "responses"',
     "",
   ].join("\n");
+}
+
+/** Override the managed provider profile's base URL for one Codex launch without mutating `config.toml`. */
+export function withCodexProfileBaseUrl(
+  argv: readonly string[],
+  baseUrl: string,
+): string[] {
+  const override = [
+    "-c",
+    'model_provider="jig-profile"',
+    "-c",
+    `model_providers.jig-profile.base_url=${JSON.stringify(baseUrl)}`,
+  ];
+  if (argv.length < 2) return [...argv, ...override];
+  const at = argv.length - 1;
+  return [...argv.slice(0, at), ...override, ...argv.slice(at)];
 }
 
 const environment: HarnessEnvironment = {

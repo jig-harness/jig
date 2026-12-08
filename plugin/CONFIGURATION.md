@@ -2830,8 +2830,10 @@ in the file. A provider account is admitted only for a harness and provider
 pair the dispatcher knows how to authenticate: `anthropic` and `openrouter`
 on `claude-code`, `openai` on `codex`, and `melious`, `opencode-go` and
 `openrouter` on `opencode`. The machine file can also declare a compatible
-provider profile; its accounts are configured, not admitted while the
-harness request path cannot enforce the profile's host pin across redirects.
+provider profile; profiles with a redirect-guarded request path
+(`anthropic-messages` on `claude-code` and `openai-responses` on `codex`)
+are admitted and enforce `allowed_hosts` across redirects, while any profile
+whose harness lacks that request path stays configured, not admitted.
 An unmapped pair without a profile (`gemini` on `claude-code`, for example)
 loads, and is reported on every run as configured and not admitted, naming
 the pair, and nothing is launched on it. Its spend cap, the cost of its passes and a provider's refusals are
@@ -2848,18 +2850,30 @@ apply, including HTTPS except on pinned loopback addresses. The profile's
 host list is the complete pin for its accounts. The account directory
 settings must agree with the pinned route.
 
-A compatible-profile account is configured, not admitted until its harness
-request path can refuse cross-host redirects. This keeps a redirect from
-sending the repository content or credential to a host outside the profile's
-pin. For a Codex Responses profile, use a dedicated account directory without
-a pre-existing `config.toml`. Jig writes that file with the profile
-endpoint and checks it on subsequent launches. When changing the
-endpoint, use a fresh account directory.
+Both `anthropic-messages` (on `claude-code`) and `openai-responses` (on
+`codex`) are admitted. Each guarded launch starts an ephemeral loopback
+forwarder inside the launch supervisor (bound to `127.0.0.1` with a
+per-launch random path token, closed when the stage exits) that sends every
+upstream request with `redirect: "manual"` and refuses any redirect to a
+host outside the profile's `allowed_hosts`, to a different port, carrying
+URL credentials, or downgrading HTTPS to HTTP. Neither the request body nor
+the credential reaches a refused redirect target. A profile whose harness
+has no redirect-guarded request path stays configured, not admitted. For a
+Claude Code profile, `$CLAUDE_CONFIG_DIR/settings.json` must not set
+`env.ANTHROPIC_BASE_URL` (which would override the forwarder). For a Codex
+Responses profile, use a dedicated account directory without a pre-existing
+`config.toml`, and do not pass provider-routing overrides (`-p`/`--profile`,
+`--oss`, `--local-provider`, or `-c model_provider*`) in
+`drive.codex_pass_args`. Jig writes `config.toml` with the profile's
+canonical endpoint, checks it on subsequent launches, and overrides the base
+URL per launch via `-c model_provider="jig-profile"` and
+`-c model_providers.jig-profile.base_url` to point at that launch's
+forwarder. When changing the endpoint, use a fresh account directory.
 
-| Protocol | Harness | Required `credential_env` | Example base URL |
-| --- | --- | --- | --- |
-| `anthropic-messages` | `claude-code` | `ANTHROPIC_AUTH_TOKEN` | `https://api.openscale.so/anthropic` |
-| `openai-responses` | `codex` | `OPENAI_API_KEY` | `https://api.openscale.so/v1` |
+| Protocol | Harness | Required `credential_env` | Admission | Example base URL |
+| --- | --- | --- | --- | --- |
+| `anthropic-messages` | `claude-code` | `ANTHROPIC_AUTH_TOKEN` | Admitted (redirect-guarded) | `https://api.openscale.so/anthropic` |
+| `openai-responses` | `codex` | `OPENAI_API_KEY` | Admitted (redirect-guarded) | `https://api.openscale.so/v1` |
 
 For example, this declares an OpenScale profile and provider account in the
 machine file.
@@ -3012,7 +3026,12 @@ so the dispatcher can verify it. With no settings file, the harness uses its
 default route. Managed settings and host-supplied launch arguments are
 trusted host configuration. The harness can also read routing settings
 from the checkout where it allows them, with the same trust as the
-checkout's hooks. The harness sends the requests and handles redirects.
+checkout's hooks. Guarded provider launches (`claude-code` except a
+default-route account whose `settings.json` sets `ANTHROPIC_BASE_URL`,
+`opencode`, and Codex `openai-responses` profiles) send requests through a
+per-launch loopback forwarder that refuses redirects outside the account's
+allowed hosts; Codex's built-in `openai` WebSocket route sends requests
+directly.
 
 The value never reaches a launch record, a receipt, the outcome log, the
 state database, an error message or a command line. The stage's output is

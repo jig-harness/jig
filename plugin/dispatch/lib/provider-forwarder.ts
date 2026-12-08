@@ -1,0 +1,758 @@
+/**
+ * Per-launch ephemeral loopback HTTP forwarder that enforces a provider
+ * account's allowed hosts across HTTP redirects (design/provider-accounts.md).
+ *
+ * No resident daemon or shared gateway is run: each guarded launch starts its
+ * own loopback listener (`127.0.0.1:0`) inside the launch's supervisor just
+ * before the stage begins and stops it as soon as the stage exits. A fresh
+ * 256-bit random path prefix binds the listener to that one launch, and the
+ * `Host` header must match the listener's own loopback authority.
+ *
+ * Every upstream request runs with `redirect: "manual"`. A 301, 302, 303, 307
+ * or 308 response is never forwarded back to the harness with a `Location`
+ * header: its target is checked for valid URL syntax, no userinfo, no
+ * HTTPS-to-HTTP downgrade, matching effective port, and membership in the
+ * account's allowed hosts. Any redirect outside those bounds is refused with
+ * HTTP 502 before a request body or credential can leave for that host.
+ */
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  CODEX_NAME,
+  CODEX_PROFILE_BASE_URL_ENV,
+  withCodexProfileBaseUrl,
+} from "../../shared/agent-harness/codex.ts";
+import { failureFields, swallow } from "../../shared/errors.ts";
+import { log } from "../../shared/log.ts";
+import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { codexProfileRoutingArgProblem } from "../../skills/drive-pr/scripts/lib/codex-pass-args.ts";
+import type { LaunchRecord } from "./launches.ts";
+import { claudeSettingsBaseUrl } from "./provider-default-route.ts";
+import {
+  type Harness,
+  isLoopbackHost,
+  PROVIDER_PROFILE_HOSTS,
+  type ProviderProtocol,
+} from "./provider-environment.ts";
+
+/** How a launch directs its harness to the per-launch loopback forwarder. */
+export type RedirectGuardMode = "env" | "codex-config";
+
+export type ForwarderErrorCode =
+  | "invalid-target"
+  | "missing-allowed-hosts"
+  | "listen-failed";
+
+export interface ProviderForwarder {
+  /** Base URL on loopback carrying this launch's random path token. */
+  readonly url: string;
+  /** The 256-bit path token, held as a launch secret for stream redaction. */
+  readonly token: string;
+  /** Abort in-flight upstream requests and stop the loopback listener. */
+  stop(): Promise<void>;
+}
+
+export interface LaunchForwarder extends ProviderForwarder {
+  readonly mode: RedirectGuardMode;
+}
+
+export interface ForwarderOptions {
+  upstreamBaseUrl: string;
+  allowedHosts: readonly string[];
+  fetchImpl?: typeof fetch;
+  onRefusal?: (reason: string) => void;
+}
+
+const MAX_REDIRECT_HOPS = 5;
+const MAX_BODY_BYTES = 128 * 1024 * 1024;
+const IDLE_TIMEOUT_SEC = 0;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+const REFUSED_METHODS = new Set(["CONNECT", "TRACE"]);
+const HOP_BY_HOP_REQUEST = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailers",
+  "transfer-encoding",
+  "upgrade",
+  "host",
+  "content-length",
+]);
+const HOP_BY_HOP_RESPONSE = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailers",
+  "transfer-encoding",
+  "upgrade",
+  "content-encoding",
+  "content-length",
+]);
+const DROP_ON_BODY_REMOVAL = [
+  "content-type",
+  "content-encoding",
+  "content-language",
+  "content-location",
+] as const;
+
+type GuardSupportCheck = (
+  harness: Harness,
+  protocol?: ProviderProtocol,
+) => boolean;
+
+let guardSupportOverride: GuardSupportCheck | null = null;
+
+/** Test seam to exercise unguarded harness/protocol combinations; returns a restore function. */
+export function setRedirectGuardSupport(
+  override: GuardSupportCheck | null,
+): () => void {
+  const before = guardSupportOverride;
+  guardSupportOverride = override;
+  return () => {
+    guardSupportOverride = before;
+  };
+}
+
+const PROTOCOL_GUARD_MODE: Readonly<
+  Record<ProviderProtocol, { harness: Harness; mode: RedirectGuardMode }>
+> = {
+  "anthropic-messages": { harness: "claude-code", mode: "env" },
+  "openai-responses": { harness: CODEX_NAME, mode: "codex-config" },
+};
+
+const BUILTIN_GUARD_MODE: Readonly<Record<Harness, RedirectGuardMode | null>> =
+  {
+    "claude-code": "env",
+    opencode: "env",
+    [CODEX_NAME]: null,
+  };
+
+/** How Jig routes `(harness, protocol)` through the per-launch forwarder, or `null` when that route has no HTTP redirect-guarded path. */
+function redirectGuardMode(
+  harness: Harness,
+  protocol?: ProviderProtocol,
+): RedirectGuardMode | null {
+  if (guardSupportOverride !== null && !guardSupportOverride(harness, protocol))
+    return null;
+  if (protocol === undefined) return BUILTIN_GUARD_MODE[harness] ?? null;
+  const entry = PROTOCOL_GUARD_MODE[protocol];
+  return entry?.harness === harness ? entry.mode : null;
+}
+
+/** Whether `(harness, protocol)` has a redirect-guarded request path Jig enforces per launch. */
+export function hasRedirectGuard(
+  harness: Harness,
+  protocol?: ProviderProtocol,
+): boolean {
+  return redirectGuardMode(harness, protocol) !== null;
+}
+
+function jsonError(
+  status: number,
+  type: string,
+  message: string,
+  extraHeaders: Record<string, string> = {},
+): Response {
+  return new Response(JSON.stringify({ error: { type, message } }), {
+    status,
+    headers: { "content-type": "application/json", ...extraHeaders },
+  });
+}
+
+function redirectRefused(
+  reason: string,
+  onRefusal?: (reason: string) => void,
+  cause?: unknown,
+): Response {
+  if (cause !== undefined) swallow(cause, reason);
+  onRefusal?.(reason);
+  return jsonError(502, "jig_redirect_refused", reason, {
+    "x-should-retry": "false",
+  });
+}
+
+function cancelBody(body: ReadableStream<Uint8Array> | null): void {
+  void body
+    ?.cancel()
+    .catch((error) =>
+      swallow(error, "upstream response body could not be canceled"),
+    );
+}
+
+function tokenMatches(candidate: string, expected: Buffer): boolean {
+  const actual = Buffer.from(candidate, "utf8");
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+/** Effective TCP port of an HTTP(S) URL so `http:` (80) and `https:` (443) default ports never alias. */
+function effectivePort(url: URL): string {
+  if (url.port !== "") return url.port;
+  if (url.protocol === "https:") return "443";
+  if (url.protocol === "http:") return "80";
+  return "";
+}
+
+/** Join the incoming suffix after `/<token>` onto the upstream base URL without losing base path segments. */
+function buildUpstreamUrl(base: URL, suffix: string, search: string): URL {
+  const next = new URL(base.href);
+  if (suffix !== "" && suffix !== "/") {
+    const basePath = base.pathname.endsWith("/")
+      ? base.pathname.slice(0, -1)
+      : base.pathname;
+    const rel = suffix.startsWith("/") ? suffix : `/${suffix}`;
+    next.pathname = `${basePath}${rel}`;
+  } else if (suffix === "/" && !base.pathname.endsWith("/")) {
+    next.pathname = `${base.pathname}/`;
+  }
+  next.search = search;
+  return next;
+}
+
+/** Copy headers while removing RFC 9110 hop-by-hop headers and any names listed in `Connection`. */
+function filterHeaders(source: Headers, drop: ReadonlySet<string>): Headers {
+  const out = new Headers();
+  const connectionNames = new Set(
+    (source.get("connection") ?? "")
+      .split(",")
+      .map((part) => part.trim().toLowerCase())
+      .filter((part) => part !== ""),
+  );
+  source.forEach((value, name) => {
+    const lower = name.toLowerCase();
+    if (!drop.has(lower) && !connectionNames.has(lower))
+      out.append(name, value);
+  });
+  return out;
+}
+
+function isSupportedUpstreamScheme(url: URL): boolean {
+  const host = url.hostname.toLowerCase();
+  return (
+    url.protocol === "https:" ||
+    (url.protocol === "http:" && isLoopbackHost(host))
+  );
+}
+
+function redirectPolicyRefusal(
+  currentUrl: URL,
+  baseUrl: URL,
+  target: URL,
+  allowedHosts: ReadonlySet<string>,
+): string | null {
+  if (target.username !== "" || target.password !== "")
+    return "Jig refused a provider redirect carrying credentials in its URL";
+  const host = target.hostname.toLowerCase();
+  if (currentUrl.protocol === "https:" && target.protocol !== "https:")
+    return `Jig refused a provider redirect downgrading HTTPS to ${target.protocol} (${host})`;
+  if (!isSupportedUpstreamScheme(target))
+    return `Jig refused a provider redirect to unsupported scheme ${target.protocol}`;
+  if (!allowedHosts.has(host))
+    return `Jig refused a provider redirect to ${host}, which is outside the account's allowed hosts`;
+  if (effectivePort(target) !== effectivePort(baseUrl))
+    return `Jig refused a provider redirect to ${host} on port ${effectivePort(target) || "default"}, which differs from the pinned endpoint port`;
+  return null;
+}
+
+/** Validate a redirect `Location` against the current URL, base port, and account's allowed hosts. */
+function validateRedirectTarget(
+  currentUrl: URL,
+  baseUrl: URL,
+  location: string | null,
+  allowedHosts: ReadonlySet<string>,
+): Outcome<URL, "redirect-refused"> {
+  if (location === null || location.trim() === "")
+    return failed(
+      "redirect-refused",
+      "Jig refused a provider redirect with no Location header",
+    );
+  const parsed = attempt("redirect-refused", "invalid redirect URL", () => {
+    return new URL(location, currentUrl);
+  });
+  if (!parsed.ok)
+    return failed(
+      "redirect-refused",
+      "Jig refused a provider redirect with an unreadable Location URL",
+      parsed.failure.cause,
+    );
+  const refusal = redirectPolicyRefusal(
+    currentUrl,
+    baseUrl,
+    parsed.value,
+    allowedHosts,
+  );
+  return refusal === null
+    ? ok(parsed.value)
+    : failed("redirect-refused", refusal);
+}
+
+interface HopState {
+  url: URL;
+  method: string;
+  headers: Headers;
+  body: ArrayBuffer | undefined;
+}
+
+async function readIncomingBody(
+  req: Request,
+  method: string,
+): Promise<Outcome<ArrayBuffer | undefined, "body-read-failed">> {
+  if (method === "GET" || method === "HEAD" || req.body === null)
+    return ok(undefined);
+  try {
+    return ok(await req.arrayBuffer());
+  } catch (error) {
+    log.warn("provider forwarder could not read incoming request body", {
+      ...failureFields(error),
+    });
+    return failed("body-read-failed", "Failed to read request body", error);
+  }
+}
+
+async function sendHop(
+  state: HopState,
+  signal: AbortSignal,
+  fetchImpl: typeof fetch,
+): Promise<Outcome<Response, "aborted" | "upstream-failed">> {
+  try {
+    const res = await fetchImpl(state.url.href, {
+      method: state.method,
+      headers: state.headers,
+      ...(state.body === undefined ? {} : { body: state.body }),
+      redirect: "manual",
+      signal,
+    });
+    return ok(res);
+  } catch (error) {
+    if (signal.aborted) return failed("aborted", "request aborted", error);
+    log.warn("provider forwarder upstream request failed", {
+      host: state.url.hostname,
+      ...failureFields(error),
+    });
+    return failed(
+      "upstream-failed",
+      `Jig could not reach provider host ${state.url.hostname}`,
+      error,
+    );
+  }
+}
+
+function finalizeUpstreamResponse(
+  res: Response,
+  method: string,
+  onRefusal?: (reason: string) => void,
+): Response {
+  if (res.status >= 300 && res.status < 400 && res.headers.has("location")) {
+    cancelBody(res.body);
+    return redirectRefused(
+      `Jig refused an unexpected HTTP ${res.status} provider redirect`,
+      onRefusal,
+    );
+  }
+  const headers = filterHeaders(res.headers, HOP_BY_HOP_RESPONSE);
+  const dropBody = NULL_BODY_STATUSES.has(res.status) || method === "HEAD";
+  if (dropBody) cancelBody(res.body);
+  return new Response(dropBody ? null : res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+}
+
+function advanceRedirectState(
+  state: HopState,
+  status: number,
+  target: URL,
+): HopState {
+  const toGet =
+    (status === 303 && state.method !== "GET" && state.method !== "HEAD") ||
+    ((status === 301 || status === 302) && state.method === "POST");
+  if (!toGet) return { ...state, url: target };
+  const headers = new Headers(state.headers);
+  for (const name of DROP_ON_BODY_REMOVAL) headers.delete(name);
+  return { url: target, method: "GET", headers, body: undefined };
+}
+
+/** Forward one validated request upstream, checking every redirect hop against `allowedHosts`. */
+async function forwardRequest(
+  req: Request,
+  initialUrl: URL,
+  baseUrl: URL,
+  allowedHosts: ReadonlySet<string>,
+  fetchImpl: typeof fetch,
+  shutdown: AbortSignal,
+  onRefusal?: (reason: string) => void,
+): Promise<Response> {
+  const method = req.method.toUpperCase();
+  const body = await readIncomingBody(req, method);
+  if (!body.ok)
+    return jsonError(400, "invalid_request_error", body.failure.reason);
+  const signal = AbortSignal.any([req.signal, shutdown]);
+  let state: HopState = {
+    url: initialUrl,
+    method,
+    headers: filterHeaders(req.headers, HOP_BY_HOP_REQUEST),
+    body: body.value,
+  };
+
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+    const sent = await sendHop(state, signal, fetchImpl);
+    if (!sent.ok)
+      return sent.failure.code === "aborted"
+        ? new Response(null, { status: 499 })
+        : jsonError(502, "jig_upstream_error", sent.failure.reason);
+    const res = sent.value;
+    if (!REDIRECT_STATUSES.has(res.status))
+      return finalizeUpstreamResponse(res, state.method, onRefusal);
+    cancelBody(res.body);
+    const checked = validateRedirectTarget(
+      state.url,
+      baseUrl,
+      res.headers.get("location"),
+      allowedHosts,
+    );
+    if (!checked.ok)
+      return redirectRefused(
+        checked.failure.reason,
+        onRefusal,
+        checked.failure.cause,
+      );
+    if (hop >= MAX_REDIRECT_HOPS) break;
+    state = advanceRedirectState(state, res.status, checked.value);
+  }
+  return redirectRefused(
+    `Jig refused a provider redirect chain exceeding ${MAX_REDIRECT_HOPS} hops`,
+    onRefusal,
+  );
+}
+
+interface RequestGateContext {
+  expectedHost: () => string;
+  tokenBuf: Buffer;
+  baseUrl: URL;
+  allowedSet: ReadonlySet<string>;
+}
+
+function refuseRequestHeaders(
+  req: Request,
+  expectedHost: string,
+): Response | null {
+  if ((req.headers.get("host") ?? "").toLowerCase() !== expectedHost)
+    return jsonError(403, "jig_forbidden", "Refused foreign Host header");
+  if (req.headers.get("upgrade") !== null)
+    return jsonError(
+      426,
+      "jig_upgrade_refused",
+      "Protocol upgrades are not forwarded by Jig's provider guard",
+    );
+  if (REFUSED_METHODS.has(req.method.toUpperCase()))
+    return jsonError(
+      405,
+      "jig_method_not_allowed",
+      `HTTP ${req.method} is not forwarded by Jig's provider guard`,
+    );
+  return null;
+}
+
+/** Validate local authority, method, token and path confinement before forwarding upstream. */
+function authorizeIncomingRequest(
+  req: Request,
+  ctx: RequestGateContext,
+): { ok: true; upstreamUrl: URL } | { ok: false; response: Response } {
+  const headerRefusal = refuseRequestHeaders(req, ctx.expectedHost());
+  if (headerRefusal !== null) return { ok: false, response: headerRefusal };
+  const parsed = attempt("invalid-request-url", "parse request URL", () => {
+    return new URL(req.url);
+  });
+  if (!parsed.ok)
+    return {
+      ok: false,
+      response: jsonError(
+        400,
+        "invalid_request_error",
+        "Malformed request URL",
+      ),
+    };
+  const match = /^\/([0-9a-f]{64})(\/.*)?$/.exec(parsed.value.pathname);
+  if (match === null || !tokenMatches(match[1] ?? "", ctx.tokenBuf))
+    return {
+      ok: false,
+      response: jsonError(403, "jig_forbidden", "Invalid forwarder token"),
+    };
+  const upstreamUrl = buildUpstreamUrl(
+    ctx.baseUrl,
+    match[2] ?? "",
+    parsed.value.search,
+  );
+  if (
+    upstreamUrl.origin !== ctx.baseUrl.origin ||
+    !ctx.allowedSet.has(upstreamUrl.hostname.toLowerCase())
+  )
+    return {
+      ok: false,
+      response: jsonError(
+        403,
+        "jig_forbidden",
+        "Upstream path escaped the pinned origin",
+      ),
+    };
+  return { ok: true, upstreamUrl };
+}
+
+function validateForwarderOptions(
+  options: ForwarderOptions,
+): Outcome<
+  { baseUrl: URL; allowedSet: ReadonlySet<string> },
+  ForwarderErrorCode
+> {
+  const allowed = [
+    ...new Set(
+      options.allowedHosts
+        .map((host) => host.trim().toLowerCase())
+        .filter((host) => host !== ""),
+    ),
+  ];
+  if (allowed.length === 0)
+    return failed(
+      "missing-allowed-hosts",
+      "the provider launch has no allowed hosts for redirect enforcement",
+    );
+  const allowedSet = new Set(allowed);
+  const parsedBase = attempt(
+    "invalid-target" as const,
+    "invalid provider base URL",
+    () => new URL(options.upstreamBaseUrl),
+  );
+  if (!parsedBase.ok)
+    return failed(
+      "invalid-target",
+      "the provider launch base URL cannot be parsed for redirect enforcement",
+      parsedBase.failure.cause,
+    );
+  const baseUrl = parsedBase.value;
+  if (baseUrl.username !== "" || baseUrl.password !== "")
+    return failed(
+      "invalid-target",
+      "the provider launch base URL must carry no credentials",
+    );
+  if (!isSupportedUpstreamScheme(baseUrl))
+    return failed(
+      "invalid-target",
+      "the provider launch base URL must use https:// (or http:// on loopback)",
+    );
+  if (!allowedSet.has(baseUrl.hostname.toLowerCase()))
+    return failed(
+      "invalid-target",
+      `the provider base URL host ${baseUrl.hostname} is not in the account's allowed hosts`,
+    );
+  return ok({ baseUrl, allowedSet });
+}
+
+/** Start an ephemeral per-launch loopback forwarder pinned to `options.upstreamBaseUrl` and `options.allowedHosts`. */
+export function startProviderForwarder(
+  options: ForwarderOptions,
+): Outcome<ProviderForwarder, ForwarderErrorCode> {
+  const checked = validateForwarderOptions(options);
+  if (!checked.ok) return checked;
+  const { baseUrl, allowedSet } = checked.value;
+  const token = randomBytes(32).toString("hex");
+  const tokenBuf = Buffer.from(token, "utf8");
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const shutdown = new AbortController();
+  let expectedHost = "";
+  const gate: RequestGateContext = {
+    expectedHost: () => expectedHost,
+    tokenBuf,
+    baseUrl,
+    allowedSet,
+  };
+
+  const served = attempt(
+    "listen-failed" as const,
+    "start loopback forwarder",
+    () =>
+      Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        idleTimeout: IDLE_TIMEOUT_SEC,
+        maxRequestBodySize: MAX_BODY_BYTES,
+        fetch: (req) => {
+          const auth = authorizeIncomingRequest(req, gate);
+          if (!auth.ok) return auth.response;
+          return forwardRequest(
+            req,
+            auth.upstreamUrl,
+            baseUrl,
+            allowedSet,
+            fetchImpl,
+            shutdown.signal,
+            options.onRefusal,
+          );
+        },
+      }),
+  );
+  if (!served.ok)
+    return failed(
+      "listen-failed",
+      `could not start the per-launch provider forwarder: ${served.failure.reason}`,
+      served.failure.cause,
+    );
+  const server = served.value;
+  expectedHost = `127.0.0.1:${server.port}`;
+  return ok({
+    url: `http://127.0.0.1:${server.port}/${token}`,
+    token,
+    stop: async () => {
+      shutdown.abort();
+      try {
+        await server.stop(true);
+      } catch (error) {
+        swallow(
+          error,
+          "the per-launch provider forwarder could not be stopped",
+        );
+      }
+    },
+  });
+}
+
+/** Default upstream endpoint for a built-in route whose `baseUrl` is omitted. */
+const DEFAULT_UPSTREAM_URL: Partial<Record<Harness, Record<string, string>>> = {
+  "claude-code": { anthropic: "https://api.anthropic.com" },
+};
+
+/** Resolve the allowed hosts for a launch record, failing closed for compatible profiles that lack them. */
+function launchAllowedHosts(
+  provider: NonNullable<LaunchRecord["provider"]>,
+  upstreamBaseUrl: string,
+): Outcome<readonly string[], ForwarderErrorCode> {
+  if (provider.allowedHosts !== undefined && provider.allowedHosts.length > 0)
+    return ok(provider.allowedHosts);
+  if (provider.protocol !== undefined)
+    return failed(
+      "missing-allowed-hosts",
+      `compatible profile ${provider.provider} launch record carries no allowed hosts`,
+    );
+  const builtIn = Object.hasOwn(PROVIDER_PROFILE_HOSTS, provider.provider)
+    ? (PROVIDER_PROFILE_HOSTS[provider.provider] ?? [])
+    : [];
+  const parsed = attempt("invalid-target" as const, "parse base URL", () =>
+    new URL(upstreamBaseUrl).hostname.toLowerCase(),
+  );
+  if (!parsed.ok)
+    return failed(
+      "invalid-target",
+      "provider base URL cannot be parsed",
+      parsed.failure.cause,
+    );
+  return ok([...new Set([...builtIn, parsed.value])]);
+}
+
+/** Resolve the upstream base URL for a guarded launch, failing closed on unreadable or bypassing Claude settings. */
+function resolveGuardedUpstream(
+  record: Pick<LaunchRecord, "configDir" | "codexPassArgs">,
+  provider: NonNullable<LaunchRecord["provider"]>,
+): Outcome<string | null, ForwarderErrorCode> {
+  if (provider.protocol === "openai-responses") {
+    const argProblem = codexProfileRoutingArgProblem(
+      record.codexPassArgs ?? [],
+    );
+    if (argProblem !== undefined)
+      return failed("invalid-target", `drive.codex_pass_args ${argProblem}`);
+  }
+  if (provider.harness === "claude-code") {
+    const settingsOverride = claudeSettingsBaseUrl(record.configDir);
+    if (!settingsOverride.ok)
+      return failed(
+        "invalid-target",
+        settingsOverride.failure.reason,
+        settingsOverride.failure.cause,
+      );
+    if (settingsOverride.value)
+      return provider.baseUrl === null
+        ? ok(null)
+        : failed(
+            "invalid-target",
+            "settings.json env.ANTHROPIC_BASE_URL overrides Jig's redirect-refusing forwarder",
+          );
+  }
+  const upstream =
+    provider.baseUrl ??
+    DEFAULT_UPSTREAM_URL[provider.harness]?.[provider.provider] ??
+    null;
+  return upstream === null
+    ? failed(
+        "invalid-target",
+        `${provider.provider} on ${provider.harness} has no base URL for redirect enforcement`,
+      )
+    : ok(upstream);
+}
+
+/** Start the per-launch forwarder for `record` when its route is redirect-guarded, else `ok(null)`. */
+export function startLaunchForwarder(
+  record: Pick<LaunchRecord, "configDir" | "provider" | "codexPassArgs">,
+  onRefusal: (reason: string) => void = (reason) =>
+    console.error(`jig dispatch run: ${reason}`),
+): Outcome<LaunchForwarder | null, ForwarderErrorCode> {
+  const provider = record.provider;
+  if (provider === undefined) return ok(null);
+  const mode = redirectGuardMode(provider.harness, provider.protocol);
+  if (mode === null)
+    return provider.protocol !== undefined
+      ? failed(
+          "invalid-target",
+          `${provider.harness} has no redirect-guarded request path for ${provider.protocol}`,
+        )
+      : ok(null);
+  const upstream = resolveGuardedUpstream(record, provider);
+  if (!upstream.ok) return upstream;
+  if (upstream.value === null) return ok(null);
+  const allowed = launchAllowedHosts(provider, upstream.value);
+  if (!allowed.ok) return allowed;
+  const started = startProviderForwarder({
+    upstreamBaseUrl: upstream.value,
+    allowedHosts: allowed.value,
+    onRefusal,
+  });
+  return started.ok ? ok({ ...started.value, mode }) : started;
+}
+
+/** Apply a launch forwarder to a stage's argv and environment, keeping drive CLI args free of the ephemeral token. */
+export function applyLaunchForwarder(
+  argv: string[],
+  env: Record<string, string>,
+  forwarder: LaunchForwarder | null,
+  drive: boolean,
+): { argv: string[]; env: Record<string, string> } {
+  if (forwarder === null) return { argv, env };
+  const nextEnv = withLoopbackNoProxy({
+    ...env,
+    ...(forwarder.mode === "codex-config" && drive
+      ? { [CODEX_PROFILE_BASE_URL_ENV]: forwarder.url }
+      : {}),
+  });
+  const nextArgv =
+    forwarder.mode === "codex-config" && !drive
+      ? withCodexProfileBaseUrl(argv, forwarder.url)
+      : argv;
+  return { argv: nextArgv, env: nextEnv };
+}
+
+/** Ensure loopback forwarder requests bypass any host HTTP(S) proxy settings. */
+function withLoopbackNoProxy(
+  env: Record<string, string>,
+): Record<string, string> {
+  const existing = env.NO_PROXY || env.no_proxy || "";
+  const entries = existing
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
+  if (!entries.includes("127.0.0.1")) entries.push("127.0.0.1");
+  const joined = entries.join(",");
+  env.NO_PROXY = joined;
+  if (env.no_proxy !== undefined) env.no_proxy = joined;
+  return env;
+}

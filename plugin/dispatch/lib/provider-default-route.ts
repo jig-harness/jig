@@ -3,7 +3,7 @@ import { codexResponsesConfig } from "../../shared/agent-harness/codex.ts";
 import { join } from "node:path";
 import { isMapping } from "../../shared/config-layers.ts";
 import { readBoundedText } from "../../shared/driver-report.ts";
-import { attempt, ok } from "../../shared/outcome.ts";
+import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { type Checked, invalid } from "./machine-values.ts";
 import { type Harness, isRoutingVariable } from "./provider-environment.ts";
 
@@ -53,6 +53,16 @@ function codexDotenvRefusal(configDir: string, pinned: boolean): string | null {
   return null;
 }
 
+function claudeBaseUrlRefusal(
+  value: unknown,
+  check: EndpointRefusal,
+  pinned: boolean,
+): string | null {
+  return pinned
+    ? "settings.json env.ANTHROPIC_BASE_URL overrides the profile's redirect-guarded endpoint"
+    : check(value, "settings.json env.ANTHROPIC_BASE_URL");
+}
+
 function claudeRouteRefusal(
   settings: Record<string, unknown>,
   check: EndpointRefusal,
@@ -65,7 +75,7 @@ function claudeRouteRefusal(
     // On Windows a settings entry can reach the same variable in either case.
     const name = key.toUpperCase();
     if (name === "ANTHROPIC_BASE_URL") {
-      const refusal = check(value, "settings.json env.ANTHROPIC_BASE_URL");
+      const refusal = claudeBaseUrlRefusal(value, check, pinned);
       if (refusal !== null) return refusal;
     }
     // Claude Code versions have disagreed about false-looking values here;
@@ -173,4 +183,52 @@ export function defaultRouteRefusal(
   return claude
     ? claudeRouteRefusal(parsed.value, check, pinnedEndpoint !== undefined)
     : codexRouteRefusal(parsed.value, check);
+}
+
+/** Whether Claude Code's `settings.json` sets `env.ANTHROPIC_BASE_URL` (which outranks process env), failing closed with cause when unreadable or malformed. */
+export function claudeSettingsBaseUrl(
+  configDir: string,
+): Outcome<boolean, "route-settings-unreadable" | "route-settings-invalid"> {
+  const read = attempt("route-settings-unreadable", "settings.json", () =>
+    readBoundedText(join(configDir, "settings.json"), SETTINGS_LIMIT),
+  );
+  if (!read.ok)
+    return (read.failure.cause as NodeJS.ErrnoException).code === "ENOENT"
+      ? ok(false)
+      : failed(
+          "route-settings-unreadable",
+          "settings.json cannot be read to verify the route",
+          read.failure.cause,
+        );
+  if (read.value === null)
+    return failed(
+      "route-settings-unreadable",
+      "settings.json is too large to verify the route",
+    );
+  const parsed = attempt<unknown, "route-settings-invalid">(
+    "route-settings-invalid",
+    "settings.json",
+    () => JSON.parse(read.value as string),
+  );
+  if (!parsed.ok)
+    return failed(
+      "route-settings-invalid",
+      "settings.json cannot be parsed to verify the route",
+      parsed.failure.cause,
+    );
+  if (!isMapping(parsed.value))
+    return failed(
+      "route-settings-invalid",
+      "settings.json cannot be parsed to verify the route",
+    );
+  const env = parsed.value.env;
+  if (env === undefined) return ok(false);
+  if (!isMapping(env))
+    return failed(
+      "route-settings-invalid",
+      "settings.json env must be an object",
+    );
+  return ok(
+    Object.keys(env).some((key) => key.toUpperCase() === "ANTHROPIC_BASE_URL"),
+  );
 }

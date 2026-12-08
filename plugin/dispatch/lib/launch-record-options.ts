@@ -224,7 +224,11 @@ function optionalProvider(value: Record<string, unknown>): boolean {
     HARNESS_VENDOR[harness as Harness] === value.vendor &&
     typeof p.provider === "string" &&
     typeof p.identity === "string" &&
-    (p.baseUrl === null || typeof p.baseUrl === "string")
+    (p.baseUrl === null || typeof p.baseUrl === "string") &&
+    (p.protocol === undefined || typeof p.protocol === "string") &&
+    (p.allowedHosts === undefined ||
+      (Array.isArray(p.allowedHosts) &&
+        p.allowedHosts.every((host) => typeof host === "string")))
   );
 }
 
