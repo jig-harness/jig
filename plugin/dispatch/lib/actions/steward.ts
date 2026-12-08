@@ -186,7 +186,7 @@ export async function applySteward(
   }
   const read = await readDigest(state, observation, backlog, queue, releases);
   if (!read.ok) {
-    // Give the admitted reservation back, so no later launch of the tick counts it.
+    // The pass stops before its open: drop the admitted launch's reservation, as an open that does not run does.
     delete state.admitting;
     return skip(read.failure.reason);
   }
