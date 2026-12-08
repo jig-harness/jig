@@ -394,7 +394,10 @@ when no drive will run again.
 
 ### Push hold
 
-The pass's pre-tool hook refuses direct Git pushes and merge commands.
+The pass's pre-tool hook refuses direct Git pushes and merge commands. It
+also refuses a shell script it cannot read before the script runs: one built
+by an expansion of the outer shell, or read from a pipe or a file on standard
+input.
 The guarded push updates the pull request's head branch after checking its
 target and the push hold. The drive can still synchronize the local branch
 with its base and clean up an interrupted merge. Commands from a person's
