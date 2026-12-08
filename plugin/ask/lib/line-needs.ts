@@ -6,6 +6,7 @@ import type {
   LineQueued,
   LineSnapshot,
 } from "../../dispatch/lib/dashboard-contract.ts";
+import type { AskAnswer } from "./answer.ts";
 import type { AskContext } from "./station.ts";
 
 /** Each context's line, read once. */
@@ -48,6 +49,24 @@ export function busyHolderNeed(
     (n) =>
       n.cause === "busy-holder" && (n.pr === pr || n.target === `PR #${pr}`),
   );
+}
+
+/** What the newest tick's delegated merge policy, in shadow mode, recorded about this pull request: its verdicts, then the reads it failed. */
+export function lineShadowMerges(
+  ctx: AskContext,
+  pr: number,
+): NonNullable<AskAnswer["shadow"]> {
+  const repo = ctx.address.repo.toLowerCase();
+  const line = lineOf(ctx)?.repos.find((r) => r.slug?.toLowerCase() === repo);
+  const entries = [
+    ...(line?.shadowMerges ?? []).map((v) => ({ ...v, read: true })),
+    ...(line?.failedReads ?? [])
+      .filter((f) => f.shadow === true)
+      .map((f) => ({ ...f, read: false })),
+  ];
+  return entries
+    .filter((entry) => entry.pr === pr)
+    .map(({ detail, read }) => ({ detail, read, local: true }));
 }
 
 /** Answered holds on this address from the same tick as its other readings. */

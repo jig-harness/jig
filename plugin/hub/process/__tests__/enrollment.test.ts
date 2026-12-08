@@ -303,9 +303,15 @@ test("a host enrolls by pinned identity, reports in scope, and backfills after e
         "report-v1",
         "report-drive-polls-v1",
         "report-line-parts-v1",
+        "budget-counts-v1",
         "read-v1",
         "changes-v1",
       ],
+      // The one enrolled host shares each budget with no other.
+      budgets: {
+        forge: { hosts: 1, scopes: [{ scope: "acme", hosts: 1 }] },
+        tracker: { hosts: 1, scopes: [{ scope: "DISPATCH", hosts: 1 }] },
+      },
     });
     // The watch credential reaches the change feed, signed like every answer.
     const watched = await call<{ cursor: string; resync: { code: string } }>(
@@ -349,7 +355,7 @@ test("a host enrolls by pinned identity, reports in scope, and backfills after e
       generation: 1,
       body: { state: "open" },
     };
-    const report = (records: (typeof row)[]) => ({
+    const report = (records: Record<string, unknown>[]) => ({
       incarnation: hello.incarnation,
       records,
     });
@@ -403,6 +409,28 @@ test("a host enrolls by pinned identity, reports in scope, and backfills after e
       knownIncarnation: true,
       acknowledgement: 3,
     });
+    // A line manifest its parts do not complete is acknowledged and refused,
+    // so the host stages the line again.
+    const manifest = {
+      ...row,
+      kind: "line-part",
+      key: "latest",
+      generation: 4,
+      revision: 5,
+      body: { count: 1, digest: "0".repeat(64) },
+    };
+    expect(
+      (await call(host, "report", report([manifest]), credential)).body,
+    ).toEqual({
+      acknowledgement: 5,
+      refused: [
+        {
+          repository: "acme/widgets",
+          generation: 4,
+          reason: "incomplete-line",
+        },
+      ],
+    });
     expectSpawnExit(hub.operator("backup"), 0);
     await hub.stop();
     const primary = join(hub.database, DATABASE_FILE);
@@ -447,7 +475,9 @@ test("a host enrolls by pinned identity, reports in scope, and backfills after e
       (await call(host, "hello", hello, first.body.credential)).status,
     ).toBe(200);
     expect((await call(host, "hello", hello, credential)).status).toBe(401);
-    expectSpawnExit(hub.operator("revoke", id), 0);
+    const revoked = hub.operator("revoke", id);
+    expectSpawnExit(revoked, 0);
+    expect(revoked.stdout.toString()).toContain("does not stop its dispatcher");
     expect(
       (await call(host, "hello", hello, first.body.credential)).status,
     ).toBe(401);

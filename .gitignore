@@ -11,6 +11,8 @@
 .agents/skills/
 node_modules/
 dist/
+# Bun may place transient compiled-module artifacts beside configuration files.
+.*.bun-build
 
 # The design-handback landing check's verification images (design-brief-builder).
 design/prototypes/*/.handback-render/
