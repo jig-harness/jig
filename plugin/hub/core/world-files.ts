@@ -5,7 +5,9 @@
  * pull request in its change areas by them. A renamed file counts under
  * both its names, as the dispatcher's own listing counts it. The forge lists
  * at most `FILES_LISTED` files; a listing that reaches it is kept as not
- * complete, which no host reads as the pull request's files.
+ * complete and without its names, which no host would read. The listing is
+ * read after the pull request's header, so a push between the two is put
+ * right by the read the push's `synchronize` delivery marks.
  */
 import type { FactWrite } from "./world-operations.ts";
 
@@ -40,9 +42,10 @@ export function filesFact(
     if (named === null) return null;
     names.push(...named);
   }
+  const complete = rows.length < FILES_LISTED;
   return {
     fact: FILES_FACT,
-    value: { head, names, complete: rows.length < FILES_LISTED },
+    value: { head, names: complete ? names : [], complete },
     version,
   };
 }

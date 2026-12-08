@@ -2,8 +2,9 @@
  * The hub's copy of a pull request's changed files (`world-files.ts`): an
  * open pull request's read lists them at its head, a renamed file under
  * both its names; a closed one's read lists none; a listing as long as the
- * forge's limit is kept as not complete; a row that does not read refuses
- * the read; the thread inventory's fingerprint does not rest on the files.
+ * forge's limit is kept as not complete, without its names; a row that
+ * does not read refuses the read; the thread inventory's fingerprint does
+ * not rest on the files.
  */
 import { expect, test } from "bun:test";
 import { ok } from "../../../shared/outcome.ts";
@@ -103,11 +104,15 @@ test("a row that does not read refuses the read", async () => {
   expect(answer.ok).toBe(false);
 });
 
-test("a listing as long as the forge lists at most is kept as not complete", () => {
+test("a listing as long as the forge lists at most is kept as not complete, without its names", () => {
   const rows = Array.from({ length: 3000 }, (_, i) => ({
     filename: `f${i}`,
   }));
-  expect(filesFact(rows, head, now)?.value).toMatchObject({ complete: false });
+  expect(filesFact(rows, head, now)?.value).toEqual({
+    head,
+    names: [],
+    complete: false,
+  });
   expect(filesFact(rows.slice(1), head, now)?.value).toMatchObject({
     complete: true,
   });
