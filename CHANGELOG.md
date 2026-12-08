@@ -404,6 +404,28 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.382.0] - 2026-12-08
+
+### Added
+
+- A repository can run its delegated merge policy in shadow mode before it
+  lets the dispatcher merge: set `pull_requests.merge.mode: shadow` on the
+  default branch. Each eligible apply tick then runs the merge stage's
+  admission checks against live pull requests and, where it would merge, records
+  `would merge PR #<n> at <head> under class <class>` instead; a refused
+  candidate records the reason a merging policy gives, and a failed read stays
+  a failed read. A shadow skips the last checks a merge makes just before its
+  write, so `would merge` means the admission passed. Shadow mode needs no
+  merge App; with `identity` set it also checks the App and branch protection
+  and records their answer. It sends no merge and writes no label, merge
+  journal entry or stop file; what earlier real merges still owe (recovering
+  an unverified merge, finishing audits) runs in either mode. The dispatch dashboard shows these records with
+  a `shadow merge` tag on the repository's line, and `jig ask` prints a pull
+  request's as its `shadow` field. Evidence that does not
+  read, in either mode, is now recorded as a failed read rather than as a
+  refusal. See
+  [Shadow mode](plugin/CONFIGURATION.md#shadow-mode).
+
 ## [0.381.1] - 2026-12-07
 
 ### Fixed
@@ -13690,7 +13712,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.381.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.382.0...HEAD
+[0.382.0]: https://github.com/jig-harness/jig/compare/v0.381.1...v0.382.0
 [0.381.1]: https://github.com/jig-harness/jig/compare/v0.381.0...v0.381.1
 [0.381.0]: https://github.com/jig-harness/jig/compare/v0.380.2...v0.381.0
 [0.380.2]: https://github.com/jig-harness/jig/compare/v0.380.1...v0.380.2
