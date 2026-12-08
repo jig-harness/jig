@@ -1644,12 +1644,14 @@ external monitor for the stopped-host notice.
    station's tags cost no API request, and a clone that cannot be trusted
    to reach the forge itself sends them to the forge. Its thread samples
    it counts from the copy's thread inventory of each pull request the
-   copy served. The other pull request reads outside the world view that
-   the App's permissions cover (park threads, the files a pull request
-   changes, reviewer-failure check runs, plan merge proofs and
-   pickup-condition liveness) stay direct until each moves to the hub, in
-   that order of measured cost; the board read, which grants the
-   readiness label, is a check at use. Fence read-backs, checks at use and
+   copy served, and serialization takes each served open pull request's
+   changed files from the copy, which lists them at its head (`files`, one
+   request per 100 files, conditional). The other pull request reads
+   outside the world view that the App's permissions cover (park threads,
+   reviewer-failure check runs, plan merge proofs and pickup-condition
+   liveness) stay direct until each moves to the hub, in that order of
+   measured cost; the board read, which grants the readiness label, is a
+   check at use. Fence read-backs, checks at use and
    reads within the host's fall-back share follow
    [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-07--reads-an-enrolled-dispatcher-keeps-v16).
    The fall-back share is built:

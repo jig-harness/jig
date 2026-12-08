@@ -1,20 +1,29 @@
 /**
- * dispatch: an enrolled tick reads the refs and files the hub's copy cannot
- * hold through its checkout's clone (`lib/clone-reads.ts`). Over the hub's
- * forge fixture with a catalog that serializes an area, the tick plans what
- * a direct tick plans, and sends the forge no base branch head and no
- * catalog read: one listing of the clone's remote answers every base tip,
- * and the catalog is fetched there. A clone whose remote has two URLs is
- * not trusted, and those reads go to the forge, as without a hub. Each tick
- * runs in a child with its own home (fixtures.ts); the world's Git reaches
- * the forge's URL at the world's origin (`bin-fixtures.ts`).
+ * dispatch: an enrolled tick's serialization reads. Over the hub's forge
+ * fixture with a catalog that serializes an area, the tick plans what a
+ * direct tick plans and sends the forge no base branch head, no catalog
+ * read and no file listing: one listing of the clone's remote answers every
+ * base tip and the catalog is fetched there (`lib/clone-reads.ts`), and the
+ * hub's copy lists each open pull request's changed files at its head
+ * (`hub-forge-facts.ts` `servedFiles`). A clone whose remote has two URLs is
+ * not trusted, and the refs and the catalog go to the forge; a hub that
+ * stops answering mid-tick sends the file listings to the forge, plans the
+ * same and notes it on the receipt. Each tick runs in a child with its own
+ * home (fixtures.ts); the world's Git reaches the forge's URL at the
+ * world's origin (`bin-fixtures.ts`).
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { SLUG, TICK_STAGES, type World } from "./fixtures.ts";
-import { fromCopy, heldCopy, signedHub } from "./hub-copy-fixture.ts";
+import {
+  type Copy,
+  fromCopy,
+  heldCopy,
+  type ReadAnswer,
+  signedHub,
+} from "./hub-copy-fixture.ts";
 import {
   closeFixture,
   enroll,
@@ -52,6 +61,9 @@ drive:
 
 /** What the forge is asked for a base branch's head or for the catalog. */
 const CLONE_PART = ["git/ref/heads/", `contents/${CATALOG_PATH}`];
+
+/** What the forge is asked for a pull request's changed files. */
+const FILES_PART = ["/pulls/7/files?", "/pulls/8/files?"];
 
 /** Commit `files` to the world's checkout and push them to its origin's `main`, where the clone's reads find them. */
 function publish(w: World, files: Record<string, string>): void {
@@ -96,9 +108,12 @@ function serializing(): World {
   return w;
 }
 
-/** An enrolled tick over `w`, its hub serving the fixture's copy; the forge calls it made. */
-async function enrolledTick(w: World) {
-  const hub = signedHub(fromCopy(heldCopy(w)));
+/** An enrolled tick over `w`, its hub serving the fixture's copy as `answering` says; the forge calls it made. */
+async function enrolledTick(
+  w: World,
+  answering: (copy: Copy) => ReadAnswer = fromCopy,
+) {
+  const hub = signedHub(answering(heldCopy(w)));
   try {
     enroll(w, hub.server.url.origin, hub.fingerprint);
     const receipt = await tick(w, { JIG_LOG: "debug" });
@@ -108,25 +123,27 @@ async function enrolledTick(w: World) {
   }
 }
 
-describe("an enrolled tick's reads through the clone", () => {
-  it("reads base branch heads and the catalog in the clone, planning what a direct tick plans", async () => {
+describe("an enrolled tick's serialization reads", () => {
+  it("reads base branch heads and the catalog in the clone and the files from the hub's copy, planning what a direct tick plans", async () => {
     const d = serializing();
     machineFile(d, [account(d, "a", "a@example.com")], {}, TICK_STAGES);
     const direct = await tick(d);
     const directCalls = forgeCalls(d);
     closeFixture();
     expect(making(directCalls, [`contents/${CATALOG_PATH}`])).not.toEqual([]);
+    expect(making(directCalls, FILES_PART)).toHaveLength(2);
     const { receipt, calls } = await enrolledTick(serializing());
     expect(receipt.hub).toBeUndefined();
     expect(outcome(receipt)).toEqual(outcome(direct));
     expect(making(calls, CLONE_PART)).toEqual([]);
+    expect(making(calls, FILES_PART)).toEqual([]);
     expect(receipt.repos[0]?.prFiles?.map((f) => f.status)).toEqual([
       "fresh",
       "fresh",
     ]);
   }, 120_000);
 
-  it("reads them on the forge, and says why, when the clone's remote has two URLs", async () => {
+  it("reads the base heads and the catalog on the forge, and says why, when the clone's remote has two URLs", async () => {
     const w = serializing();
     const r = Bun.spawnSync(
       [
@@ -147,5 +164,27 @@ describe("an enrolled tick's reads through the clone", () => {
     for (const what of ["the head of branch main", CATALOG_PATH])
       expect(receipt.stderr).toContain(`${what} was not read in the clone`);
     expect(receipt.stderr).toContain("2 URLs");
+  }, 120_000);
+
+  it("lists the files on the forge when the hub stops answering mid-tick, planning the same and noting it", async () => {
+    const d = serializing();
+    machineFile(d, [account(d, "a", "a@example.com")], {}, TICK_STAGES);
+    const direct = outcome(await tick(d));
+    closeFixture();
+    const { receipt, calls } = await enrolledTick(
+      serializing(),
+      (copy) => (targets) =>
+        targets.some((t) => t.kind === "pull") ? null : fromCopy(copy)(targets),
+    );
+    expect(receipt.hub?.code).toBeString();
+    expect(outcome(receipt)).toEqual(direct);
+    expect(making(calls, FILES_PART)).toHaveLength(2);
+    expect(receipt.repos[0]?.hubNotServed).toEqual([
+      {
+        part: "forge",
+        code: "not-held",
+        reason: "the hub answered no read of the pull requests",
+      },
+    ]);
   }, 120_000);
 });

@@ -26,6 +26,7 @@ import {
 } from "../clone-reads.ts";
 import {
   type FilesObservation,
+  heldFilesFirst,
   observePrFiles,
   summarizePrFiles,
 } from "./pr-files.ts";
@@ -43,6 +44,8 @@ export interface ForgeView {
   open: readonly ListedPr[];
   merged: ReadonlyArray<{ number: number }>;
   created: ReadonlyMap<number, string>;
+  /** The changed files the hub's copy served, by pull request (`ForgeRead.filesHeld`). */
+  filesHeld?: ReadonlyMap<number, string[]> | undefined;
 }
 
 /** `drive.change_areas_catalog` as configured; `null` when none is, `""` when it is not text. */
@@ -151,7 +154,7 @@ export async function observeContention(
     skipped,
     bound,
     undefined,
-    undefined,
+    heldFilesFirst(forge.filesHeld),
     clonedBranchHead(clone, repo.path),
   );
   report.prFiles = summarizePrFiles(prFiles.evidence);

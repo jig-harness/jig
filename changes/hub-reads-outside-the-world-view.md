@@ -19,10 +19,16 @@ release: minor
   hub's thread inventory of each pull request the hub's copy served whole
   and current, sending the forge no GraphQL count for them; a pull request
   the copy does not serve is counted on the forge.
+- The hub keeps each open pull request's changed files as the forge lists
+  them at its head (one conditional request per 100 files, under the App's
+  Pull requests permission), and an enrolled dispatcher's serialization
+  reads them from the copy instead of listing each pull request's files on
+  the forge; a listing at an earlier head or cut at the forge's 3,000-file
+  limit is read on the forge.
 - [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-07--reads-an-enrolled-dispatcher-keeps-v16)
   names the reads an enrolled dispatcher still makes on the forge: the
   board read and the release tag reads before a write, as checks at use,
-  and park threads, the files a pull request changes, reviewer-failure
-  check runs, plan merge proofs and pickup-condition liveness until each
-  moves to the hub, in the order of the cost the outbound-call ledger
-  measures. The hub's GitHub App keeps its permissions: no Contents.
+  and park threads, reviewer-failure check runs, plan merge proofs and
+  pickup-condition liveness until each moves to the hub, in the order of
+  the cost the outbound-call ledger measures. The hub's GitHub App keeps
+  its permissions: no Contents.

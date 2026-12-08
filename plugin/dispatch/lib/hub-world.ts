@@ -183,11 +183,14 @@ function followupStart(opened: OpenedRepo): string | null {
     : null;
 }
 
-/** `read`, with the unresolved thread counts the copy served (`ForgeReads.threadsHeld`), where it served any. */
-function withHeldThreads(read: ForgeRead, served: ForgeReads): ForgeRead {
-  return served.threadsHeld === undefined
-    ? read
-    : { ...read, threadsHeld: served.threadsHeld };
+/** `read`, with the thread counts and changed files the copy served (`ForgeReads.threadsHeld`, `filesHeld`), where it served them. */
+function withHeld(read: ForgeRead, served: ForgeReads): ForgeRead {
+  const { threadsHeld, filesHeld } = served;
+  return {
+    ...read,
+    ...(threadsHeld === undefined ? {} : { threadsHeld }),
+    ...(filesHeld === undefined ? {} : { filesHeld }),
+  };
 }
 
 /** What the hub's view reads beside the hub: the tick's own reads and bound, for the forge part. */
@@ -373,7 +376,7 @@ export function hubWorldView(
         return direct.forge(request);
       }
       return forgeFacts(
-        withHeldThreads(
+        withHeld(
           await readForge(
             request.repo,
             request.report,

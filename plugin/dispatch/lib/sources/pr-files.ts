@@ -231,6 +231,22 @@ function deferredRead(
   return null;
 }
 
+/**
+ * A pull request's changed files from `held`, the hub's copy, where it
+ * lists them at the pull request's head; otherwise read on the forge by
+ * `read`.
+ */
+export function heldFilesFirst(
+  held: ReadonlyMap<number, string[]> | undefined,
+  read: typeof pullRequestFiles = pullRequestFiles,
+): typeof pullRequestFiles {
+  if (held === undefined) return read;
+  return async (slug, pr, bound) => {
+    const files = held.get(pr);
+    return files === undefined ? read(slug, pr, bound) : ok([...files]);
+  };
+}
+
 export async function observePrFiles(
   slug: string,
   open: readonly ListedPr[],

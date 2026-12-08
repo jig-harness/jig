@@ -450,14 +450,15 @@ While the hub answers, an enrolled dispatcher still makes these reads:
   the release tag read before a release hand-off opens its tracker item or
   the steward re-runs a release's failed jobs.
 - **Pull request reads the App covers that have not moved yet.** Park
-  threads, the files a pull request changes, reviewer-failure check runs,
-  plan merge proofs and pickup-condition liveness stay direct until each
-  moves to the hub, in that order, the order of the cost the outbound-call
-  ledger measures for each. A park thread holding a comment whose author's
-  association in the hub's copy is not trusted stays a forge read after
-  the move, as the drive ledgers' comments do. Thread samples have moved:
-  the hub's thread inventory counts each served pull request's unresolved
-  threads.
+  threads, reviewer-failure check runs, plan merge proofs and
+  pickup-condition liveness stay direct until each moves to the hub, in
+  that order, the order of the cost the outbound-call ledger measures for
+  each. A park thread holding a comment whose author's association in the
+  hub's copy is not trusted stays a forge read after the move, as the
+  drive ledgers' comments do. Thread samples and the files a pull request
+  changes have moved: the hub's thread inventory counts each served pull
+  request's unresolved threads, and its copy lists an open pull request's
+  changed files at its head.
 - **Reads the hub cannot serve.** The host reads within its fall-back
   share when the hub does not answer or cannot supply a complete,
   current copy. Reads outside the world view that stay direct after

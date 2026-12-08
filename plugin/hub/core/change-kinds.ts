@@ -41,7 +41,7 @@ const UPDATED_AT = "updatedAt";
 
 /** The kind a fact belongs to; a fact this list does not know is `state`. */
 function factKind(fact: string): ChangeKind {
-  if (fact === "head") return "head";
+  if (fact === "head" || fact === "files") return "head";
   if (fact === "labels") return "labels";
   if (fact.startsWith("comment:") || fact === "driveLedgerActivityObserved")
     return "comments";

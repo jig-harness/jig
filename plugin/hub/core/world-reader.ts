@@ -20,6 +20,7 @@ import {
   type TargetKind,
   type TargetWrite,
 } from "./world-operations.ts";
+import { filesFact } from "./world-files.ts";
 import { readGitHubIssue, repositoryExtras } from "./world-repository.ts";
 import {
   checkFact,
@@ -211,7 +212,8 @@ type PullResource =
   | "statuses"
   | "reviews"
   | "comments"
-  | "issueComments";
+  | "issueComments"
+  | "files";
 
 interface PullReading {
   readonly answer: OutboundAnswer;
@@ -312,6 +314,13 @@ function pullResourceFacts(
         );
       if (fact !== "pending") keepNewest(facts, fact);
     }
+  }
+  // An open pull request's changed files, listed at its head.
+  if (header.open?.value === true) {
+    const files = filesFact(items.files, head, startedAt);
+    if (files === null)
+      return invalid("the hub's pull request files contain an unreadable row");
+    facts.set(files.fact, files);
   }
   return ok(facts);
 }
@@ -504,7 +513,13 @@ export function worldReader(
     )
       return invalid("the hub's pull request answer lacks its head or version");
 
-    const resources = await pullResources(context, repository, number, head);
+    const resources = await pullResources(
+      context,
+      repository,
+      number,
+      head,
+      header.open?.value === true,
+    );
     const read = resources.ok
       ? await completePull(context, repository, number, input, {
           answer: answer.value,
@@ -582,6 +597,7 @@ export function worldReader(
     repository: string,
     number: number,
     head: string,
+    open: boolean,
   ) {
     const api = `/repos/${repository}`;
     const route = `${api}/pulls/${number}`;
@@ -592,6 +608,7 @@ export function worldReader(
       reviews: [],
       comments: [],
       issueComments: [],
+      files: [],
     } as Record<PullResource, unknown[]>;
     const requests: Array<{
       key: PullResource;
@@ -612,6 +629,10 @@ export function worldReader(
         key: "issueComments",
         path: `${api}/issues/${number}/comments?per_page=100`,
       },
+      // An open one's changed files, which a dispatcher's serialization reads.
+      ...(open
+        ? [{ key: "files" as const, path: `${route}/files?per_page=100` }]
+        : []),
     ];
     let notModified = true;
     for (const request of requests) {

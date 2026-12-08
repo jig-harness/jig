@@ -459,6 +459,32 @@ export function servedThreads(
 }
 
 /**
+ * The changed files of each open pull request the copy served, by number,
+ * where the copy listed them in full at the head it holds (`files`):
+ * serialization places the pull request in its areas by them. A listing at
+ * an earlier head, cut at the forge's limit or that does not read is left
+ * out, and the pull request's files are listed on the forge.
+ */
+export function servedFiles(
+  pulls: ReadonlyMap<number, HubHeld>,
+): Map<number, string[]> {
+  const held = new Map<number, string[]>();
+  for (const [number, copy] of pulls) {
+    const files = fact(copy, "files");
+    if (
+      !isRecord(files) ||
+      files.head !== fact(copy, "head") ||
+      files.complete !== true ||
+      !Array.isArray(files.names) ||
+      !files.names.every((name) => typeof name === "string" && name !== "")
+    )
+      continue;
+    held.set(number, files.names as string[]);
+  }
+  return held;
+}
+
+/**
  * An open pull request as the repository's query lists it, for the
  * repository `slug`; not held when the copy holds it only in part or out
  * of date, malformed when a fact does not read.
