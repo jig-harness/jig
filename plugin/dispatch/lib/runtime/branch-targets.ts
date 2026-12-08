@@ -17,16 +17,12 @@ export async function branchTargets(
       : keyFromBranch(branch, join.keys, join.branchPattern);
   const prs: number[] = [];
   for (const { number, head, merged } of join.pullRequests) {
-    if (
-      branch !== head &&
-      (merged === undefined || branch !== followupBranch(number))
-    )
-      continue;
+    const start = merged?.mergeOid ?? merged?.headOid;
+    const dedicated =
+      isCommitOid(start) && branch === followupBranch(number, start);
+    if (branch !== head && !dedicated) continue;
     if (merged !== undefined) {
-      const commit =
-        branch === followupBranch(number)
-          ? (merged.mergeOid ?? merged.headOid)
-          : merged.headOid;
+      const commit = dedicated ? start : merged.headOid;
       if (path === "" || !isCommitOid(commit)) continue;
       const ancestry = await run(
         ["git", "merge-base", "--is-ancestor", commit, "HEAD"],

@@ -411,6 +411,12 @@ function troubleFacts(
   };
 }
 
+function mergeCommitOf(value: unknown): { mergeOid?: string } {
+  return isRecord(value) && typeof value.oid === "string"
+    ? { mergeOid: value.oid }
+    : {};
+}
+
 /** One pull request of a listing or a view, or why it does not read. */
 function listedPr(
   p: unknown,
@@ -441,9 +447,7 @@ function listedPr(
       : {}),
     ...text("createdAt"),
     ...text("mergedAt"),
-    ...(isRecord(p.mergeCommit) && typeof p.mergeCommit.oid === "string"
-      ? { mergeOid: p.mergeCommit.oid }
-      : {}),
+    ...mergeCommitOf(p.mergeCommit),
     ...text("headRefOid"),
     ...text("baseRefName"),
     ...text("baseRefOid"),

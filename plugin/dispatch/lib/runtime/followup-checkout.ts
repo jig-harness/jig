@@ -3,8 +3,8 @@ import { failed, ok } from "../../../shared/outcome.ts";
 import { run } from "../../../shared/proc.ts";
 import type { PullRequestTarget } from "./port.ts";
 
-export function followupBranch(pr: number): string {
-  return `jig-followup/pr-${pr}`;
+export function followupBranch(pr: number, commit: string): string {
+  return `jig-followup/pr-${pr}-${commit}`;
 }
 
 export function isCommitOid(oid: string | undefined): oid is string {
@@ -43,7 +43,7 @@ export async function followupCheckout(
       return refuse(`could not read commit ${commit} from the clone or origin`);
   }
   return ok({
-    branch: followupBranch(pr),
+    branch: followupBranch(pr, commit),
     base: commit,
     expectedHead: commit,
   });
