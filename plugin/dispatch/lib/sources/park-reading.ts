@@ -1,5 +1,9 @@
 /** Read a parked drive's answers into the dispatcher's report shape. */
 import {
+  readGitHubRepositoryLogin,
+  repositoryAuthorTrust,
+} from "../../../shared/trusted-authors.ts";
+import {
   parkAnswers,
   threadComments,
 } from "../../../skills/drive-pr/scripts/lib/driver/rearm.ts";
@@ -56,15 +60,38 @@ export async function readPark(
     ledger.parked.some((p) => p.kind === "thread")
       ? await keptParkThreads(slug, pr, bound)
       : null;
+  const left = secondsLeft(bound);
+  const credentialOptions = {
+    ...(left === undefined ? {} : { timeoutSec: left }),
+    ...(bound === undefined ? {} : { signal: bound.signal }),
+  };
+  const authorTrust = repositoryAuthorTrust(slug, credentialOptions);
+  let viewer: Promise<string | null> | undefined;
   const found = await parkAnswers(pr, ledger.parked, slug, listing, {
     acceptResolvedThreads: freshThreadState,
     // No thread is read once the tick's bound has ended; one in flight gets only the time the bound has left.
     threadComments: async (key) => {
-      const held = kept?.held(key) ?? null;
-      if (held !== null) return { comments: held, isResolved: false };
       if (ended(bound)) {
         failures.set(key, CUT_AT_BOUND);
         return null;
+      }
+      const held = kept?.held(key) ?? null;
+      if (held !== null) {
+        viewer ??= readGitHubRepositoryLogin(slug, credentialOptions);
+        const self = await viewer;
+        return {
+          comments: await Promise.all(
+            held.map(async (comment) => ({
+              ...comment,
+              authorRepositoryWriter: await authorTrust(
+                comment.author,
+                comment.association,
+                self,
+              ),
+            })),
+          ),
+          isResolved: false,
+        };
       }
       const read = await threadComments(
         key,

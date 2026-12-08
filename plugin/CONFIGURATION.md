@@ -955,7 +955,7 @@ What each level permits:
 
 No level decides a class the registry reserves. A person reverses a
 provisional decision by commenting on its thread (or on the pull request
-with a line `answer <key>: …`) as an owner, member or collaborator; the drive
+with a line `answer <key>: …`) as the signed-in user or an author with verified repository write access; the drive
 then parks it under `human-thread`. An unresolve alone reverses nothing.
 
 **`wide` and `off_hours` are not yet validated.** They ship opt-in as a
@@ -3305,6 +3305,69 @@ longer sent again within the call, and fails `rate-limited` until its
 exit `5` and its `RATE-LIMITED until <time>` line keep their meaning, and
 a failure that exited `1` before now exits `6` to `11` when a call to the
 tracker caused it.
+
+## The capacity plan catalog
+
+`jig dispatch capacity` reads no field of its own: it reads the machine's
+dispatch file, the dispatcher's state and receipts, and each account's
+session files, read-only
+([the capacity skill](skills/capacity/README.md#the-command)). Its
+`--ai-review-db` takes a reviewer's
+[review-usage export](skills/capacity/references/review-usage-schema.md),
+the one schema Jig defines for an external reviewer's tokens.
+
+[`/jig:capacity`](skills/capacity/README.md)'s simulator reads the plan
+catalog the plugin ships (`skills/capacity/catalog/plans.yaml`) and, over
+it, the machine's own file, `$JIG_HOME/capacity-plans.yaml`
+(`~/.jig/capacity-plans.yaml` by default) or the file `--catalog` names; a
+repository cannot set it. The machine's file has the shipped file's shape:
+
+```yaml
+version: 1
+# Drop the shipped plans and traps; default false.
+replace_defaults: false
+plans:
+  - id: claude-max          # a shipped id replaces that plan; a new id adds one
+    vendor: Anthropic
+    name: Claude Max
+    billing: flat           # or per-token, with token_prices
+    price: { amount: 100, currency: USD, source: { url: "https://…", read_on: "2026-12-03" } }
+    tiers: [frontier, mid, mechanical]
+    weekly_tokens: 4000000000   # the machine's own figure; null when unknown
+    seat_limit_per_person: null
+    constraints: []
+traps: []
+# Which plan each dispatch account is on, by its machine-file name.
+accounts:
+  claude-main: claude-max
+```
+
+An id used twice in one file, or an account or trap naming a plan the merged
+catalog does not have, refuses the file.
+
+| Field | Default | What it sets |
+| --- | --- | --- |
+| `version` | required | `1` |
+| `replace_defaults` | `false` | `true` drops the shipped plans and traps |
+| `plans[].id` | required | lower-case letters, digits and `._-`; a shipped id replaces that plan |
+| `plans[].vendor` | required | the vendor's name, as the page shows it |
+| `plans[].name` | required | the plan's name, as the page shows it |
+| `plans[].billing` | required | `flat` (a price a month per account) or `per-token` |
+| `plans[].price` | required | `amount` (`null` when unknown), `currency` (three letters), `source` (`url`, `https://` only, and `read_on`, `YYYY-MM-DD`); a price needs its source |
+| `plans[].token_prices` | `null` | a per-token plan's `uncached`, `cache_write`, `cache_read` and `output` prices per million tokens, `currency` and `source` |
+| `plans[].tiers` | required | the model tiers it serves: `frontier`, `mid`, `mechanical`; a model outside Jig's families is served by any plan |
+| `plans[].weekly_tokens` | `null` | tokens one account serves a week; `null` serves nothing until set on the page |
+| `plans[].seat_limit_per_person` | `null` | accounts one person may hold |
+| `plans[].allowance` | `null` | the usage the vendor states, as `text` and `source` |
+| `plans[].constraints` | `[]` | vendor terms, each `text`, `source` and `applies_above` (shown when the mix holds more accounts on the plan) |
+| `traps` | `[]` | each `id`, `model` (a regular expression, matched ignoring case), `plans`, `text` and `sources`: shown when the mix holds one of the plans and the report ran a matching model |
+| `accounts` | `{}` | each dispatch account's plan id, so the simulator starts from the real mix |
+
+A file with a field of the wrong shape, or that does not read as YAML, is
+refused, naming the file and the field or the parser's message. The
+default file is optional; a file `--catalog` names must exist. The skill's `SKILL.md` says how an agent refreshes prices and terms
+from each `source` page, only when asked and only from what the page
+states.
 
 ## The hub's settings file
 

@@ -241,7 +241,8 @@ export function keptMarkers(
   login: string | null,
 ): FollowupMarker[] | null {
   return kept !== undefined &&
-    stands(kept.updatedAt, kept.readAtMs, kept.login, pr, login, nowMs)
+    stands(kept.updatedAt, kept.readAtMs, kept.login, pr, login, nowMs) &&
+    kept.markers.length === 0
     ? kept.markers
     : null;
 }
@@ -256,7 +257,8 @@ export function keptClaims(
   const claims = kept?.claims ?? null;
   return kept !== undefined &&
     claims !== null &&
-    stands(kept.updatedAt, claims.readAtMs, kept.login, pr, login, nowMs)
+    stands(kept.updatedAt, claims.readAtMs, kept.login, pr, login, nowMs) &&
+    claims.claims.length === 0
     ? claims.claims
     : null;
 }

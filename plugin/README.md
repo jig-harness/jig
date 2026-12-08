@@ -74,7 +74,7 @@ runs, what it hands over to.
 | [promote-memory](skills/promote-memory/SKILL.md) | Turns an agent's private memory into a reviewed, shared document in the repository | `/jig:promote-memory` | Sends an architectural lesson to [adr](skills/adr/SKILL.md); a page it promotes gets a [descar](skills/descar/SKILL.md) pass before it becomes a permanent, approved document |
 | [descar](skills/descar/SKILL.md) | Removes review history, correction ledgers and finished-work rows from a promoted document, keeping what a reader needs now | `/jig:descar` | The pass a page [promote-memory](skills/promote-memory/SKILL.md) promoted gets before it becomes a permanent, approved document; runs on any docs page before it is promoted |
 
-**Inspect and analyse.** Tools that inspect the repository: `audit` records its findings; `code-stats` measures what it is made of; `docs` checks its docs tree; `changelog` keeps its changelog and version; `programmatic-execution` runs read-only analysis.
+**Inspect and analyse.** Tools that inspect the repository: `audit` records its findings; `code-stats` measures what it is made of; `docs` checks its docs tree; `changelog` keeps its changelog and version; `programmatic-execution` runs read-only analysis; `capacity` measures what a dispatch host's accounts spend and simulates other plan mixes.
 
 | Skill | What it does | Invoke as | Works with |
 |-------|--------------|-----------|------------|
@@ -82,6 +82,7 @@ runs, what it hands over to.
 | [code-stats](skills/code-stats/README.md) | Measures what the repository is made of: classifies every tracked file by area (what it is for), kind (what it is), language and module, counts its lines of code, and reports in the terminal, as JSON or as an interactive HTML report, with the share it could not classify. Detects without configuration; `.config/jig.yaml` corrects it, and `--explain` names the rule behind any file | `/jig:code-stats` | Stands alone for now; its JSON is meant as measured evidence for [audit](skills/audit/README.md) |
 | [docs](skills/docs/README.md) | Checks a docs tree in one pass against the docs-governance module's gates (frontmatter schema, generated index, `last_updated` dates, review scars, deferrals), flags drafts left stale, and lists the documents the project's type calls for and the tree lacks; holds those gates for a repository's hooks and CI | `/jig:docs` | Sends the scars it reports to [descar](skills/descar/SKILL.md); finds the decision records [adr](skills/adr/SKILL.md) keeps |
 | [changelog](skills/changelog/README.md) | Keeps a repository's changelog and version from change notes: each pull request adds a small note instead of editing the changelog, a release step writes the notes in after the merge, and the skill's commands check a branch and show the next release; a GitHub Action and workflow template run the check, the release and the tags in CI, and `/jig:changelog setup` walks through turning it on. On only where the repository's `.config/jig.yaml` sets `changelog.file` | `/jig:changelog` | Where it is on, [do-item](skills/do-item/SKILL.md) writes the note before it opens the pull request, [drive-pr](skills/drive-pr/SKILL.md) and [resolve-review-comments](skills/resolve-review-comments/SKILL.md) keep it true through review, and [resolve-conflicts](skills/resolve-conflicts/SKILL.md) converts a branch's changelog edits into a note before merging |
+| [capacity](skills/capacity/README.md) | Measures how a dispatch host's accounts, stages and models spent tokens and agent-hours over a window (`jig dispatch capacity`, read-only, with no network call), and writes an offline scenario simulator that scales development throughput against a plan catalog's prices, seat limits and terms and a monthly budget | `/jig:capacity` | Reads what the [dispatcher](#the-dispatcher) recorded and the accounts' session files; joins an external reviewer's [review-usage export](skills/capacity/references/review-usage-schema.md) |
 | [programmatic-execution](skills/programmatic-execution/SKILL.md) | Runs bulk read-only analysis as one script instead of many tool calls, so large outputs stay out of the conversation | `/jig:programmatic-execution` | Supports every other skill; none depends on it |
 
 The plugin also ships agents (a [subagent](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) is a separately prompted helper
@@ -296,7 +297,8 @@ jig dispatch [--apply] [--repo <path>]... [--followup-since <date>] [--json]
 `jig dispatch --help` lists its options, and `jig dispatch dashboard --help`,
 `jig dispatch log --help`, `jig dispatch line --help`,
 `jig dispatch clear --help`, `jig dispatch attach --help`,
-`jig dispatch probe --help`, `jig dispatch local --help`, `jig dispatch sweeps --help` and
+`jig dispatch probe --help`, `jig dispatch local --help`, `jig dispatch sweeps --help`,
+`jig dispatch capacity --help` and
 `jig dispatch check --help` list those of
 each subcommand. For each
 repository (`--repo`, else the machine file's, else the current one) it

@@ -10,7 +10,7 @@ import {
   renderParkedDecision,
   type ParkedDecision,
 } from "../../../../shared/decisions/park.ts";
-import { TRUSTED_ASSOCIATIONS } from "../../../../shared/trusted-authors.ts";
+import type { VerifiedAuthor } from "../../../../shared/trusted-authors.ts";
 import { redact, redactStrings } from "../../../../shared/redact.ts";
 import { answerTextFault, withoutAnswerRecord } from "./answer-comment.ts";
 import type { ParkedItem } from "./state/schema.ts";
@@ -19,7 +19,7 @@ import { parseDecisionRecord } from "./state/framed-park.ts";
 import { recordOptions, recordSteps } from "./state/park-frame.ts";
 import { parseMs } from "../../../../shared/time.ts";
 
-export interface CommentLike {
+export interface CommentLike extends VerifiedAuthor {
   author: string;
   association: string;
   at: string;
@@ -36,11 +36,26 @@ export function answerTime(c: CommentLike): string {
 /** The sole author and script-comment guard for answers. */
 export function isAnswer(c: CommentLike, after: number): boolean {
   return (
-    TRUSTED_ASSOCIATIONS.has(c.association) &&
+    c.authorRepositoryWriter === true &&
     c.author !== "" &&
     parseMs(answerTime(c)) > after &&
     !/^\*\*(accepted|rejected|wont-fix|deferred|moot)\*\*/.test(c.body) &&
     !withoutAnswerRecord(c.body).includes("<!--")
+  );
+}
+
+/**
+ * Whether `read` would take something from `c` were its author a writer,
+ * while that permission could not be read. A decision made without such a
+ * comment could drop a person's objection, so its reader treats it as unread.
+ */
+export function unverifiedAuthority(
+  c: CommentLike,
+  read: (asWriter: CommentLike) => unknown,
+): boolean {
+  return (
+    c.authorRepositoryWriter === null &&
+    (read({ ...c, authorRepositoryWriter: true }) ?? null) !== null
   );
 }
 

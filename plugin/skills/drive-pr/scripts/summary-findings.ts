@@ -4,7 +4,12 @@ export { MARKER_SAFE_FINGERPRINT } from "./lib/summary-answer.ts";
 import { summaryAnswerBlocks } from "../../../shared/summary-answer-blocks.ts";
 import { definedFields } from "../../../shared/defined-fields.ts";
 import { swallow } from "../../../shared/errors.ts";
-import { TRUSTED_ASSOCIATIONS } from "../../../shared/trusted-authors.ts";
+import {
+  repositoryAuthorTrust,
+  verifyGitHubComments,
+  type VerifiedAuthor,
+} from "../../../shared/trusted-authors.ts";
+import { resolveLogin } from "./lib/state/ledger-forge.ts";
 /**
  * Enumerate the review findings that exist ONLY in the reviewer's summary
  * comment — the ones that create no diff-anchorable thread — and say which of
@@ -599,25 +604,6 @@ export function classify(input: ClassifyInput): SummaryReport {
 }
 
 /**
- * A PR comment is world-writable. Anyone who can read the sticky comment can
- * read a finding's fingerprint and post the marker themselves, which would make
- * `drive-status.ts` treat the finding as answered and let the drive converge
- * over live work. So only comments from an author GitHub itself vouches for as
- * having write access to the repository count.
- *
- * `author_association` is the API's own answer to "who is this relative to the
- * repo", computed server-side; it cannot be spoofed by comment content.
- *
- * The set lives in `shared/trusted-authors.ts`, which every consumer reads
- * (this module re-exports it for drive-pr's own scripts), so every script
- * decides the same question about the same world-writable comment stream off
- * one set. `--trusted-associations` below stays as a read-only CLI surface
- * for callers outside this module graph (shell/jq tooling, ad-hoc
- * inspection) that cannot `import` a TypeScript constant.
- */
-export { TRUSTED_ASSOCIATIONS };
-
-/**
  * The closed outcome vocabulary, as `answer-summary-finding.ts` composes it and
  * `reply-to-thread.ts` enforces it: bold, lowercase, the body's literal opening.
  *
@@ -653,7 +639,7 @@ export function outcomeOf(body: string): string | null {
   return body.match(OUTCOME_OPENER)?.[1] ?? null;
 }
 
-export interface AddressedSource {
+export interface AddressedSource extends VerifiedAuthor {
   body: string;
   authorAssociation: string;
 }
@@ -875,7 +861,7 @@ function trustedAnswerBlocks(sources: AddressedSource[]): string[] {
   return sources
     .filter(
       (source) =>
-        TRUSTED_ASSOCIATIONS.has(source.authorAssociation) &&
+        source.authorRepositoryWriter === true &&
         outcomeOf(source.body) !== null,
     )
     .flatMap((source) => summaryAnswerBlocks(source.body));
@@ -929,7 +915,7 @@ export function findExactMarkers(
 
 // ── CLI ─────────────────────────────────────────────────────────────────────
 
-interface IssueComment {
+interface IssueComment extends VerifiedAuthor {
   id: number;
   body: string;
   user: { login: string };
@@ -978,12 +964,21 @@ async function issueCommentsFor(
   prNumber: number,
   checkFingerprintsArg: string | undefined,
 ): Promise<IssueComment[]> {
-  return JSON.parse(
+  const comments: IssueComment[] = JSON.parse(
     await slurp(
       `repos/${repo}/issues/${prNumber}/comments?per_page=100`,
       checkFingerprintsArg === undefined ? "observed" : "guarding",
     ),
   ).flat();
+  const possibleAnswer = (c: IssueComment) =>
+    !isReviewerLogin(c.user?.login ?? "") && outcomeOf(c.body ?? "") !== null;
+  if (!comments.some(possibleAnswer)) return comments;
+  return verifyGitHubComments(
+    comments,
+    repositoryAuthorTrust(repo),
+    possibleAnswer,
+    await resolveLogin(10),
+  );
 }
 
 /**
@@ -1058,14 +1053,13 @@ function emptyReport(pr: number): SummaryReport {
 }
 
 /** The comments that may carry an answer marker: every non-reviewer comment. */
-function markerSourcesOf(
-  comments: IssueComment[],
-): { body: string; authorAssociation: string }[] {
+function markerSourcesOf(comments: IssueComment[]): AddressedSource[] {
   return comments
     .filter((c) => !isReviewerLogin(c.user?.login ?? ""))
     .map((c) => ({
       body: c.body ?? "",
       authorAssociation: c.author_association ?? "",
+      authorRepositoryWriter: c.authorRepositoryWriter === true,
     }));
 }
 
@@ -1236,16 +1230,6 @@ async function main(): Promise<number> {
   const configuredReviewerOnly = process.argv.includes(
     "--configured-reviewer-only",
   );
-
-  // Printing mode, deliberately before anything that touches the network: a
-  // read-only surface for the ONE definition of "an author GitHub vouches
-  // for" for callers that cannot `import` this module's TRUSTED_ASSOCIATIONS
-  // constant directly (shell/jq tooling, ad-hoc inspection) — every in-tree
-  // TypeScript caller imports the constant instead.
-  if (rawArgv.includes("--trusted-associations")) {
-    for (const a of TRUSTED_ASSOCIATIONS) console.log(a);
-    return 0;
-  }
 
   // `--check-addressed fp1,fp2,... [--marker-sha SHA]` checks whether the
   // exact reply a caller is about to post already exists. Retrying after a

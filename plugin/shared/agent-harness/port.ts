@@ -20,6 +20,7 @@
  */
 import type { Dirent } from "node:fs";
 import type { Outcome } from "../outcome.ts";
+import type { TokenAnatomy } from "./token-anatomy.ts";
 
 /**
  * A registered harness's name: the value an account's `vendor` and a launch
@@ -198,6 +199,12 @@ export interface HarnessCapabilities {
   usage: boolean;
   /** Whether `classifyStop` reads an exit as a failure class. */
   classifyStop: boolean;
+  /**
+   * Whether `telemetry` reads its sessions' tokens over a window. A harness
+   * that declares it supplies the `telemetry` member; one that does not
+   * leaves it out, and a reader counts its launches without tokens.
+   */
+  telemetry: boolean;
 }
 
 /** `identify`'s answer. */
@@ -267,6 +274,98 @@ export interface PartlyReported {
   costUsd: number;
   unpricedInputTokens: number;
   unpricedOutputTokens: number;
+}
+
+/** One usage window of a quota reading: how much of it is spent and when it reopens. */
+export interface QuotaWindowReading {
+  /** The window's name as the program reports it (`primary`, `secondary`). */
+  name: string;
+  usedPercent: number;
+  /** The window's length in minutes; `null` when the program does not say. */
+  windowMinutes: number | null;
+  /** When the window reopens, ISO 8601 UTC; `null` when the program does not say. */
+  resetsAt: string | null;
+}
+
+/** An account's quota as its program last recorded it in a session file, read on this machine. */
+export interface QuotaReading {
+  /** When the program recorded it, ISO 8601 UTC. */
+  observedAt: string;
+  /** The plan the program names (`pro`), when it names one with a plan name's shape. */
+  plan: string | null;
+  windows: QuotaWindowReading[];
+}
+
+/** One request's tokens at the time the program recorded for it. */
+export interface TimedUsage {
+  atMs: number;
+  model: string;
+  tokens: TokenAnatomy;
+}
+
+/** What one session file says about the tokens its requests used in a window. */
+export interface SessionTelemetry {
+  /** Tokens by model label (`token-anatomy.ts`'s `modelLabel`). */
+  byModel: Record<string, TokenAnatomy>;
+  /** Each counted request with its time; empty where the program records none. */
+  timed: TimedUsage[];
+  /** Whether a usage record of the file did not read, so the counts are a floor. */
+  partial: boolean;
+  /** The model requests counted. */
+  requests: number;
+  /** The newest quota reading the file records in the window; `null` when it records none. */
+  quota: QuotaReading | null;
+  /**
+   * The session this file's session was started from, when the file says
+   * so (a Codex subagent's rollout names its parent's); its tokens count
+   * toward that session's launch. `null` for a session of its own.
+   */
+  parentSession: string | null;
+}
+
+/** A session file under an account's directory, with the session it counts toward. */
+export interface SessionFile {
+  /** The session id: the file's own, or for a subagent's file its parent session's. */
+  session: string;
+  path: string;
+}
+
+/** What a listing of an account's session files found, and what it could not read. */
+export interface SessionListing {
+  files: SessionFile[];
+  /** Directories and files that could not be read, with why: the listing left them out. */
+  unread: { path: string; cause: string }[];
+  /** Whether the listing stopped at its bound on entries read, so files past it were not listed. */
+  truncated: boolean;
+}
+
+/** The bounded directory walk a caller passes, as `TranscriptQuery.walk`. */
+export type DirectoryWalk = (
+  dir: string,
+  onEntry: (entry: Dirent) => boolean,
+) => boolean;
+
+/**
+ * What a harness says about its sessions' tokens over a window, for a
+ * reader that measures a fleet (`jig dispatch capacity`). Absent on a
+ * harness that supplies none; its launches are then counted without tokens.
+ */
+export interface HarnessTelemetry {
+  /**
+   * The session files under the account's directory `configDir` written at
+   * or after `sinceMs`; `not-supplied` when the program keeps its sessions
+   * where no file names them.
+   */
+  sessionFiles(
+    configDir: string,
+    sinceMs: number,
+    walk: DirectoryWalk,
+  ): Outcome<SessionListing, NotSupplied>;
+  /** A reader of one session file's lines, counting the requests made in `[sinceMs, untilMs)`. */
+  reader(window: { sinceMs: number; untilMs: number }): {
+    line(text: string): void;
+    result(): SessionTelemetry;
+  };
 }
 
 /**
@@ -353,6 +452,8 @@ export interface AgentHarness {
    */
   permissionRequestScan?(): PermissionRequestScanner;
   readonly capabilities: HarnessCapabilities;
+  /** Its sessions' tokens by what they bill as and its quota readings; present exactly when `capabilities.telemetry` is true. */
+  readonly telemetry?: HarnessTelemetry;
 }
 
 /**

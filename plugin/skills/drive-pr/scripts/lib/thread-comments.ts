@@ -1,15 +1,24 @@
 /** Read a complete review thread without coupling callers to drive state. */
 import { ghRepoEnvFor } from "../../../../shared/gh-repo-env.ts";
-import { isRecord } from "../../../../shared/guards.ts";
+import { isRecord, valueAt } from "../../../../shared/guards.ts";
+import {
+  type RepositoryAuthorTrust,
+  readGitHubRepositoryLogin,
+  repositoryAuthorTrust,
+} from "../../../../shared/trusted-authors.ts";
 import { swallow } from "../../../../shared/errors.ts";
 import { currentMs, parseMs } from "../../../../shared/time.ts";
-import type { OutboundFailure } from "../../../../shared/outbound/failure.ts";
+import {
+  type OutboundFailure,
+  outboundFailure,
+} from "../../../../shared/outbound/failure.ts";
 import { ghRunFailure } from "../../../../shared/outbound/github.ts";
+import { cachedRepoView } from "./gh-conditional.ts";
 import { ghCall, ghRepoEnv } from "./proc.ts";
 import type { CommentLike } from "./answer-forms.ts";
 
 const THREAD_QUERY =
-  "query($id:ID!){node(id:$id){... on PullRequestReviewThread{isResolved pullRequest{number repository{nameWithOwner}} comments(first:100){pageInfo{hasNextPage} nodes{url author{login} authorAssociation createdAt lastEditedAt body}}}}}";
+  "query($id:ID!){node(id:$id){... on PullRequestReviewThread{isResolved repository{nameWithOwner} pullRequest{number repository{nameWithOwner}} comments(first:100){pageInfo{hasNextPage} nodes{url author{login} authorAssociation viewerDidAuthor createdAt lastEditedAt body}}}}}";
 
 /** A complete review-thread read, including its current resolution state. */
 export interface ThreadComments {
@@ -40,6 +49,9 @@ function parseComment(comment: unknown): CommentLike | null {
   return {
     author: comment.author.login,
     association: comment.authorAssociation,
+    ...(comment.viewerDidAuthor === true
+      ? { authorRepositoryWriter: true }
+      : {}),
     at: comment.createdAt,
     editedAt: edited,
     url: comment.url,
@@ -104,20 +116,56 @@ function json(value: string): unknown {
   }
 }
 
-/** Read a thread completely; an unreadable or incomplete reply is never evidence. */
+/** Fill in each author's repository permission, keeping what the forge already vouched. */
+export async function verifyParkComments(
+  comments: CommentLike[],
+  trust: RepositoryAuthorTrust,
+  self: string | null = null,
+): Promise<CommentLike[]> {
+  const verified: CommentLike[] = [];
+  for (const comment of comments) {
+    verified.push({
+      ...comment,
+      authorRepositoryWriter:
+        comment.authorRepositoryWriter ??
+        (await trust(comment.author, comment.association, self)),
+    });
+  }
+  return verified;
+}
+
+/**
+ * A review thread's comments; `null` when they did not read, the failed
+ * call's class told to `failed`. An incomplete thread can hide a dispute,
+ * so never certify its answers.
+ *
+ * A node-id query names no repository, so a caller that runs outside the
+ * pull request's checkout passes `repo` (`owner/name`): it goes to the forge
+ * client as `GH_REPO`, where the account-routing wrapper and the governed
+ * quota find which owner the call is for. Without it the checkout's
+ * repository is resolved first, and the thread must belong to it.
+ */
 export async function threadComments(
   key: string,
   timeoutSec?: number,
   failed?: (failure: OutboundFailure) => void,
   repo?: string,
+  trust?: RepositoryAuthorTrust,
 ): Promise<ThreadComments | null> {
   const began = currentMs();
+  const remaining = () =>
+    timeoutSec === undefined
+      ? undefined
+      : Math.max(0, timeoutSec - (currentMs() - began) / 1000);
+  const target = repo ?? (await checkoutRepository(timeoutSec));
+  const graphTime = remaining();
+  if (target === null || graphTime === 0) return null;
   const res = await ghCall(
     ["api", "graphql", "-f", `query=${THREAD_QUERY}`, "-f", `id=${key}`],
     {
       stderr: "pipe",
-      env: repo === undefined ? ghRepoEnv() : ghRepoEnvFor(repo),
-      ...(timeoutSec === undefined ? {} : { timeoutSec }),
+      env: ghRepoEnvFor(target),
+      ...(graphTime === undefined ? {} : { timeoutSec: graphTime }),
     },
   );
   if (res.code !== 0) {
@@ -125,5 +173,68 @@ export async function threadComments(
     if (failure !== null) failed?.(failure);
     return null;
   }
-  return parseThreadComments(json(res.stdout));
+  const thread = threadInRepository(json(res.stdout), target, failed);
+  const verifyTime = remaining();
+  if (thread === null || verifyTime === 0) return thread;
+  const verify =
+    verifyTime === undefined && trust !== undefined
+      ? trust
+      : repositoryAuthorTrust(
+          target,
+          verifyTime === undefined ? {} : { timeoutSec: verifyTime },
+        );
+  const self = await readGitHubRepositoryLogin(target, {
+    env: ghRepoEnvFor(target),
+    ...(verifyTime === undefined ? {} : { timeoutSec: verifyTime }),
+  });
+  return {
+    ...thread,
+    comments: await verifyParkComments(thread.comments, verify, self),
+  };
+}
+
+function threadInRepository(
+  result: unknown,
+  target: string,
+  failed: ((failure: OutboundFailure) => void) | undefined,
+): ThreadComments | null {
+  const actual =
+    valueAt(result, "data", "node", "repository", "nameWithOwner") ??
+    valueAt(
+      result,
+      "data",
+      "node",
+      "pullRequest",
+      "repository",
+      "nameWithOwner",
+    );
+  if (
+    typeof actual === "string" &&
+    actual.toLowerCase() === target.toLowerCase()
+  )
+    return parseThreadComments(result);
+  const failure = outboundFailure(
+    "invalid",
+    "the parked thread did not identify itself as part of the target repository",
+  );
+  if (failed === undefined)
+    swallow(failure, "park answers discarded the thread");
+  else failed(failure);
+  return null;
+}
+
+async function checkoutRepository(timeoutSec?: number): Promise<string | null> {
+  const view = await cachedRepoView(
+    ["--json", "owner,name", "--jq", '.owner.login + "/" + .name'],
+    { env: ghRepoEnv(), ...(timeoutSec === undefined ? {} : { timeoutSec }) },
+  );
+  if (view.code !== 0) {
+    swallow(
+      ghRunFailure(view),
+      "park answers could not resolve the checkout repository",
+    );
+    return null;
+  }
+  const repo = view.stdout.trim();
+  return /^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? repo : null;
 }
