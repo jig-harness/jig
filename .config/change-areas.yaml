@@ -410,9 +410,9 @@ areas:
       - outputs:
           - "plugin/shared/vendor/js-yaml.mjs"
           - "plugin/shared/vendor/js-yaml.LICENSE"
-        source: ["package.json", "bun.lock", ".config/vendored-sources.yaml"]
-        command: "bun scripts/vendored-sources.ts verify js-yaml && cp node_modules/js-yaml/dist/js-yaml.mjs plugin/shared/vendor/js-yaml.mjs && cp node_modules/js-yaml/LICENSE plugin/shared/vendor/js-yaml.LICENSE"
-        check: "bun scripts/vendored-sources.ts verify js-yaml && git diff --no-index --exit-code node_modules/js-yaml/dist/js-yaml.mjs plugin/shared/vendor/js-yaml.mjs && git diff --no-index --exit-code node_modules/js-yaml/LICENSE plugin/shared/vendor/js-yaml.LICENSE"
+        source: ["package.json", "bun.lock", ".config/vendored-sources.yaml", "scripts/vendored-sources.ts"]
+        command: "bun scripts/vendored-sources.ts verify js-yaml --file dist/js-yaml.mjs --file LICENSE && cp node_modules/js-yaml/dist/js-yaml.mjs plugin/shared/vendor/js-yaml.mjs && cp node_modules/js-yaml/LICENSE plugin/shared/vendor/js-yaml.LICENSE"
+        check: "bun scripts/vendored-sources.ts verify js-yaml --file dist/js-yaml.mjs --file LICENSE && git diff --no-index --exit-code node_modules/js-yaml/dist/js-yaml.mjs plugin/shared/vendor/js-yaml.mjs && git diff --no-index --exit-code node_modules/js-yaml/LICENSE plugin/shared/vendor/js-yaml.LICENSE"
         notes: >-
           The plugin runs from a copy without node_modules, so the plugin ships
           js-yaml's own build, byte for byte (no generated header: the file
@@ -511,9 +511,9 @@ areas:
       profile: deep
     generated:
       - outputs: ["lib/vendor/js-yaml.mjs", "lib/vendor/js-yaml.LICENSE"]
-        source: ["package.json", "bun.lock", ".config/vendored-sources.yaml"]
-        command: "bun scripts/vendored-sources.ts verify js-yaml && cp node_modules/js-yaml/dist/js-yaml.mjs lib/vendor/js-yaml.mjs && cp node_modules/js-yaml/LICENSE lib/vendor/js-yaml.LICENSE"
-        check: "bun scripts/vendored-sources.ts verify js-yaml && git diff --no-index --exit-code node_modules/js-yaml/dist/js-yaml.mjs lib/vendor/js-yaml.mjs && git diff --no-index --exit-code node_modules/js-yaml/LICENSE lib/vendor/js-yaml.LICENSE"
+        source: ["package.json", "bun.lock", ".config/vendored-sources.yaml", "scripts/vendored-sources.ts"]
+        command: "bun scripts/vendored-sources.ts verify js-yaml --file dist/js-yaml.mjs --file LICENSE && cp node_modules/js-yaml/dist/js-yaml.mjs lib/vendor/js-yaml.mjs && cp node_modules/js-yaml/LICENSE lib/vendor/js-yaml.LICENSE"
+        check: "bun scripts/vendored-sources.ts verify js-yaml --file dist/js-yaml.mjs --file LICENSE && git diff --no-index --exit-code node_modules/js-yaml/dist/js-yaml.mjs lib/vendor/js-yaml.mjs && git diff --no-index --exit-code node_modules/js-yaml/LICENSE lib/vendor/js-yaml.LICENSE"
         notes: >-
           A second copy of the plugin's vendored parser, because lib/ is
           vendored without plugin/; lib/module-gates.test.ts compares both

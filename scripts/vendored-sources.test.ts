@@ -96,15 +96,13 @@ test("verify names the package and the reinstall step for a modified file, and n
     "installed dependency tiny 1.2.3 is modified",
   );
   expect(result.output).toContain("lib/main.js");
-  expect(result.output).toContain(
-    "bun pm cache rm && rm -rf node_modules && bun install",
-  );
+  expect(result.output).toContain("Remove this worktree's node_modules");
   expect(result.output).not.toContain(COPY_COMMAND);
   expect(result.output).not.toContain("cp node_modules");
 });
 
 test("verify names the record command when the lockfile was bumped", () => {
-  const dir = project({ lockIntegrity: "sha512-other" });
+  const dir = project({ lockIntegrity: `sha512-${"A".repeat(86)}==` });
   const result = run(["verify", "tiny", "--root", dir]);
   expectSpawnExit(result, 2);
   expect(result.output).toContain(
@@ -135,7 +133,7 @@ test("record writes the published hashes of the files it lists and keeps the hea
   const path = join(dir, ".config/vendored-sources.yaml");
   writeFileSync(
     path,
-    `# header\n\npackages:\n  tiny:\n    integrity: sha512-old\n    files:\n      lib/main.js: stale\n`,
+    `# header\n\npackages:\n  tiny:\n    integrity: sha512-${"A".repeat(86)}==\n    files:\n      lib/main.js: ${"a".repeat(64)}\n`,
   );
   expectSpawnExit(
     run(["record", "tiny", "--tarball", tarball, "--root", dir]),
@@ -145,7 +143,7 @@ test("record writes the published hashes of the files it lists and keeps the hea
   expect(text.startsWith("# header\n")).toBe(true);
   expect(text).toContain(`integrity: ${integrity}`);
   expect(text).toContain(`lib/main.js: ${sha(FILES["lib/main.js"])}`);
-  expect(text).not.toContain("stale");
+  expect(text).not.toContain("a".repeat(64));
   expectSpawnExit(run(["verify", "tiny", "--root", dir]), 0);
 });
 
@@ -168,6 +166,13 @@ test("record takes the files to pin for a new package", () => {
   const text = readFileSync(join(dir, ".config/vendored-sources.yaml"), "utf8");
   expect(text).toContain(`LICENSE: ${sha(FILES.LICENSE)}`);
   expect(text).not.toContain("lib/main.js");
+});
+
+test("verify requires every declared generated input to be pinned", () => {
+  const dir = project();
+  const result = run(["verify", "tiny", "--file", "missing.js", "--root", dir]);
+  expectSpawnExit(result, 2);
+  expect(result.output).toContain("does not pin tiny/missing.js");
 });
 
 test("record refuses a tarball that is not the one the lockfile pins", () => {
@@ -310,9 +315,7 @@ test.skipIf(process.platform === "win32")(
     const output = `${result.stdout}${result.stderr}`;
     expectSpawnExit(result, 2);
     expect(output).toContain("installed dependency tiny 1.2.3 is modified");
-    expect(output).toContain(
-      "bun pm cache rm && rm -rf node_modules && bun install",
-    );
+    expect(output).toContain("Remove this worktree's node_modules");
     expect(output).not.toContain("run `cp");
     expect(output).not.toContain("cp node_modules");
   },

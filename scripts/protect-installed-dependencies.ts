@@ -12,9 +12,9 @@
 // patch can be edited. Nothing is done on Windows, where a read-only file
 // cannot be deleted and the next install would fail.
 //
-// The install never fails here: an entry that cannot be read or changed is
-// reported with its error code and skipped. Exit 0 always, also when there is
-// no node_modules.
+// An entry that cannot be read or changed is reported with its error code and
+// makes the install fail. Reporting success would claim that shared files are
+// protected when they are not. Exit 0 when there is no node_modules.
 import { chmodSync, existsSync, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -109,4 +109,5 @@ if (import.meta.main && process.platform !== "win32") {
         ...describeSkipped(result.skipped),
       ].join("\n"),
     );
+  if (result.skipped.length > 0) process.exitCode = 2;
 }

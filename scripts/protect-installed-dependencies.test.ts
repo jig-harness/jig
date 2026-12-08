@@ -61,7 +61,7 @@ test("a file shared with another path is made read-only and a private one is lef
 });
 
 unreadableTest(
-  "an unreadable directory is reported with its error code and the run still exits 0",
+  "an unreadable directory is reported with its error code and fails the run",
   () => {
     const root = join(temp, "node_modules");
     const locked = join(root, "locked");
@@ -77,7 +77,7 @@ unreadableTest(
         stdout: "pipe",
         stderr: "pipe",
       });
-      expectSpawnExit(ran, 0);
+      expectSpawnExit(ran, 2);
       const stderr = `${ran.stderr}`;
       expect(stderr).toContain("skipped 1 entries");
       expect(stderr).toContain(`could not read directory ${locked} (EACCES)`);
@@ -99,7 +99,7 @@ unreadableTest(
         stdout: "pipe",
         stderr: "pipe",
       });
-      expectSpawnExit(ran, 0);
+      expectSpawnExit(ran, 2);
       expect(`${ran.stderr}`).toContain("skipped 5 entries");
       expect(`${ran.stderr}`).toContain("and 2 more");
     } finally {
@@ -167,6 +167,7 @@ refusalTest(
     const before = sha(two);
     const cached = cacheCopy(cache, "index.js");
     expect(statSync(cached).ino).toBe(statSync(one).ino);
+    expect(statSync(cached).ino).toBe(statSync(two).ino);
     expect(mode(one) & 0o222).toBe(0);
     expect(statSync(one).nlink).toBeGreaterThan(1);
 

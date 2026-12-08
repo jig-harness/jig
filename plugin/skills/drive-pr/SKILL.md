@@ -4577,13 +4577,13 @@ see `mailbox.ts`'s own doc comment for why acking is not folded into
   edit there changes the dependency for every other worktree on the machine.
   Change a dependency's behaviour only through a version bump in the
   manifest and lockfile, or through a patch committed to the repository
-  (Bun: `bun patch <package>`, then `bun patch --commit`; the private copy
+  (Bun: `bun patch <package>`, then `bun patch --commit <package>`; the private copy
   `bun patch` makes may keep a read-only mode, and its files, no longer
   shared, can be made writable before you edit them; other package
   managers have equivalents, such as `pnpm patch` and `patch-package`).
   When a check says an installed dependency is modified (it does not match
-  its published bytes), reinstall it from a clean cache (`bun pm cache rm`,
-  remove `node_modules`, then `bun install`) and never refresh a vendored
+  its published bytes), remove this worktree's `node_modules` and reinstall
+  with the repository's declared package manager from a clean source; never refresh a vendored
   copy from it. Other worktrees holding the same modified file report it
   the same way and reinstall too. A vendored copy that is stale against an
   installed dependency that verifies, or that was just reinstalled, is

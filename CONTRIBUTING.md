@@ -69,10 +69,11 @@ so moves that are harmless alone collide here.
   the repository: `bun patch <package>` makes a private copy, which may keep
   a read-only mode; only after `bun patch` (never before it: until then the
   files are still shared with the cache), `chmod -R u+w node_modules/<package>`
-  lets you edit that copy, and `bun patch --commit` records the patch. A
+  lets you edit that copy, and `bun patch --commit <package>` records the patch. A
   check that reports a modified installed dependency (one that does not match
   its published bytes) is answered by reinstalling it from a clean cache
-  (`bun pm cache rm && rm -rf node_modules && bun install`), never by
+  (remove this worktree's `node_modules` and reinstall with Bun from a clean
+  source), never by
   refreshing a vendored copy from it; other worktrees holding the same
   modified file report it the same way and reinstall too. A vendored copy
   that is stale against an installed dependency that verifies, or that was

@@ -11,7 +11,7 @@
 // the record from the package's published tarball after the tarball matches
 // the lockfile's integrity.
 //
-//   bun scripts/vendored-sources.ts verify <package>... [--root <dir>]
+//   bun scripts/vendored-sources.ts verify <package>... [--file <path-in-package>]... [--root <dir>]
 //   bun scripts/vendored-sources.ts record <package> [--tarball <file>]
 //       [--file <path-in-package>]... [--root <dir>]
 //
@@ -30,7 +30,7 @@ import { isRecord } from "../lib/record.ts";
 
 const RECORD = ".config/vendored-sources.yaml";
 const USAGE =
-  "usage: vendored-sources.ts verify <package>... [--root <dir>]\n       vendored-sources.ts record <package> [--tarball <file>] [--file <path>]... [--root <dir>]";
+  "usage: vendored-sources.ts verify <package>... [--file <path>]... [--root <dir>]\n       vendored-sources.ts record <package> [--tarball <file>] [--file <path>]... [--root <dir>]";
 const FETCH_DEADLINE_MS = 60_000;
 
 const DEFAULT_HEADER = `# The published bytes of the installed dependency files that vendored copies
@@ -63,7 +63,11 @@ interface Failure {
 }
 
 function failed(value: unknown): value is Failure {
-  return typeof value === "object" && value !== null && "error" in value;
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 1 &&
+    typeof value.error === "string"
+  );
 }
 
 function readText(path: string, what: string): string | Failure {
@@ -106,10 +110,16 @@ function entryProblem(name: string, entry: unknown): string | null {
   if (!isRecord(entry)) return `the entry for ${name} is not a map`;
   if (typeof entry.integrity !== "string")
     return `the entry for ${name} has no string integrity`;
+  if (!/^sha512-[A-Za-z0-9+/]+={0,2}$/.test(entry.integrity))
+    return `the entry for ${name} has an invalid sha512 integrity`;
   if (!isStringMap(entry.files))
     return `the entry for ${name} has no files map of strings`;
   if (Object.keys(entry.files).length === 0)
     return `the entry for ${name} lists no files, so nothing would be verified`;
+  if (
+    Object.values(entry.files).some((digest) => !/^[a-f0-9]{64}$/.test(digest))
+  )
+    return `the entry for ${name} has an invalid sha256 file digest`;
   return null;
 }
 
@@ -132,7 +142,11 @@ function readRecord(root: string): RecordFile | Failure {
   const path = join(root, RECORD);
   if (!existsSync(path)) return { header: DEFAULT_HEADER, packages: {} };
   const text = readFileSync(path, "utf8");
-  const header = text.match(/^(?:#.*\n)+/)?.[0] ?? DEFAULT_HEADER;
+  const packagesAt = text.indexOf("packages:");
+  const header =
+    packagesAt >= 0 && /^\s*(?:#|$)/.test(text)
+      ? text.slice(0, packagesAt)
+      : DEFAULT_HEADER;
   let data: unknown;
   try {
     data = Bun.YAML.parse(text);
@@ -188,6 +202,7 @@ function verifyOne(
   root: string,
   name: string,
   record: Record<string, Entry>,
+  requiredFiles: string[],
 ): Failure | null {
   const recorded = record[name];
   if (!recorded)
@@ -206,12 +221,18 @@ function verifyOne(
     return {
       error: `node_modules holds ${name} ${installed}, bun.lock pins ${locked.version}. Run \`bun install\`.`,
     };
+  for (const file of requiredFiles) {
+    if (!(file in recorded.files))
+      return {
+        error: `${RECORD} does not pin ${name}/${file}. Record the exact vendored inputs before copying them.`,
+      };
+  }
   for (const [file, expected] of Object.entries(recorded.files)) {
     const path = join(root, "node_modules", name, file);
     const actual = existsSync(path) ? sha256(readFileSync(path)) : null;
     if (actual !== expected)
       return {
-        error: `the installed dependency ${name} ${locked.version} is modified: ${file} does not match its published bytes. Reinstall it from a clean cache: \`bun pm cache rm && rm -rf node_modules && bun install\`. Never refresh a vendored copy from it.`,
+        error: `the installed dependency ${name} ${locked.version} is modified: ${file} does not match its published bytes. Remove this worktree's node_modules and reinstall with the repository's declared package manager from a clean source. Never refresh a vendored copy from it.`,
       };
   }
   return null;
@@ -226,17 +247,23 @@ export function readTar(tar: Uint8Array): Map<string, Uint8Array> {
       .split("\0")[0] ?? "";
   for (let at = 0; at + 512 <= tar.length; ) {
     if (tar.subarray(at, at + 512).every((byte) => byte === 0)) break;
-    const size = Number.parseInt(text(at + 124, 12).trim() || "0", 8);
+    const rawSize = text(at + 124, 12).trim();
+    if (rawSize !== "" && !/^[0-7]+$/.test(rawSize))
+      throw new Error(`invalid tar size at byte ${at}`);
+    const size = Number.parseInt(rawSize || "0", 8);
+    if (!Number.isSafeInteger(size) || size < 0)
+      throw new Error(`invalid tar size at byte ${at}`);
     const type = text(at + 156, 1);
     const prefix = text(at + 345, 155);
     const name = prefix ? `${prefix}/${text(at, 100)}` : text(at, 100);
     const start = at + 512;
+    const end = start + size;
+    const next = start + Math.ceil(size / 512) * 512;
+    if (end > tar.length || next > tar.length || next <= at)
+      throw new Error(`truncated tar member at byte ${at}`);
     if ((type === "0" || type === "") && name.startsWith("package/"))
-      files.set(
-        name.slice("package/".length),
-        tar.subarray(start, start + size),
-      );
-    at = start + Math.ceil(size / 512) * 512;
+      files.set(name.slice("package/".length), tar.subarray(start, end));
+    at = next;
   }
   return files;
 }
@@ -251,6 +278,7 @@ async function tarballBytes(
   const url = `https://registry.npmjs.org/${name}/-/${base}-${version}.tgz`;
   const response = await fetch(url, {
     signal: AbortSignal.timeout(FETCH_DEADLINE_MS),
+    redirect: "error",
   });
   if (!response.ok)
     return { error: `could not download ${url}: HTTP ${response.status}` };
@@ -309,7 +337,15 @@ async function recordOne(
   const listed = requested.length
     ? requested
     : Object.keys(packages[name]?.files ?? {});
-  const files = hashFiles(name, readTar(Bun.gunzipSync(bytes)), listed);
+  let contents: Map<string, Uint8Array>;
+  try {
+    contents = readTar(Bun.gunzipSync(bytes));
+  } catch (error) {
+    return {
+      error: `the tarball of ${name} is malformed (${error instanceof Error ? error.message : String(error)}). Nothing was recorded.`,
+    };
+  }
+  const files = hashFiles(name, contents, listed);
   if (failed(files)) return files;
   packages[name] = { integrity: locked.integrity, files };
   writeRecord(root, header, packages);
@@ -323,12 +359,13 @@ async function dispatch(
   root: string,
   values: { tarball?: string; file?: string[] },
 ): Promise<Failure | null> {
+  if (command === "verify" && values.tarball) return { error: USAGE };
   if (command === "verify" && names.length > 0) {
     const current = readRecord(root);
     if (failed(current)) return current;
     const { packages } = current;
     for (const name of names) {
-      const failure = verifyOne(root, name, packages);
+      const failure = verifyOne(root, name, packages, values.file ?? []);
       if (failure) return failure;
     }
     return null;
