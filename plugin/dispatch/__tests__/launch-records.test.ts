@@ -110,6 +110,12 @@ it("marks a stored record as reading only when the reader's validator accepts it
   expect(reads(bad.id)).toBe(0);
   writeRecord({ ...bad, version: 1 }, dir);
   expect(reads(bad.id)).toBe(1);
+  // A rewrite of a record whose indexed identity was edited leaves it unverified.
+  stateDb(dir)
+    .query("UPDATE launches SET item = '#2' WHERE id = ?")
+    .run(bad.id);
+  writeRecord({ ...bad, version: 1, facts: "rewritten" }, dir);
+  expect(reads(bad.id)).toBe(0);
   // A write by anything else (an older plugin) clears the marker.
   stateDb(dir)
     .query("UPDATE launches SET record = ? WHERE id = ?")

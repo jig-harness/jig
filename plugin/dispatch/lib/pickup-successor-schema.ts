@@ -78,11 +78,26 @@ export const MOVED_PICKUP = `CASE WHEN json_valid(record) THEN
     AND (action IS NOT 'pickup' OR repo IS NOT json_extract(record, '$.repo'))
   END`;
 
+/** Whether `row`'s stored record names the identity its indexed columns do, as `matchesLaunchIdentity` asks. */
+const identityAgrees = (
+  row: string,
+) => `CASE WHEN json_valid(${row}.record) THEN
+    json_extract(${row}.record, '$.id') IS ${row}.id
+    AND json_extract(${row}.record, '$.repo') IS ${row}.repo
+    AND json_extract(${row}.record, '$.action') IS ${row}.action
+    AND json_extract(${row}.record, '$.pr') IS ${row}.pr
+    AND json_extract(${row}.record, '$.item') IS ${row}.item
+    AND json_extract(${row}.record, '$.createdAt') IS ${row}.created_at
+  ELSE 0 END`;
+
 /**
  * Keep a pickup in the successor lookup after an edit to an indexed identity
  * column, which leaves the row naming a launch neither copy can vouch for.
  * Clearing the marker makes the lookup check it with the reader, as
- * `launches_record_reads_reset` does for a rewritten record.
+ * `launches_record_reads_reset` does for a rewritten record. The marker stays
+ * clear while the two copies disagree: markers already set are checked once
+ * here, and any writer that sets one later, an older plugin included, is held
+ * to the same comparison.
  */
 export const LAUNCH_IDENTITY_SCHEMA = `
   CREATE TRIGGER launches_identity_edit_unreads
@@ -93,6 +108,14 @@ export const LAUNCH_IDENTITY_SCHEMA = `
     BEGIN
       UPDATE launches SET record_reads = 0 WHERE id = NEW.id;
     END;
+  CREATE TRIGGER launches_record_reads_agrees
+    AFTER UPDATE OF record_reads ON launches
+    WHEN NEW.record_reads = 1 AND NOT ${identityAgrees("NEW")}
+    BEGIN
+      UPDATE launches SET record_reads = 0 WHERE id = NEW.id;
+    END;
+  UPDATE launches SET record_reads = 0
+    WHERE record_reads = 1 AND NOT ${identityAgrees("launches")};
   CREATE INDEX launches_moved_pickups
     ON launches (json_extract(record, '$.repo'))
     WHERE ${MOVED_PICKUP};

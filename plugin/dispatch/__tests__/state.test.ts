@@ -17,7 +17,10 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import { processTable } from "../../shared/process-table.ts";
 import { PICKUP_SUCCESSORS } from "../lib/launch-conditional-result.ts";
 import { readRecord } from "../lib/launches.ts";
-import { PICKUP_SUCCESSOR_SCHEMA } from "../lib/pickup-successor-schema.ts";
+import {
+  LAUNCH_IDENTITY_SCHEMA,
+  PICKUP_SUCCESSOR_SCHEMA,
+} from "../lib/pickup-successor-schema.ts";
 import { bootId } from "../../shared/liveness.ts";
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { readRows } from "../lib/log.ts";
@@ -227,6 +230,38 @@ describe("the state database", () => {
       .map((row) => (row as { id: string }).id)
       .sort();
     expect(byTime).toEqual(["earlier", "later"]);
+  });
+
+  it("clears markers an upgrade finds on records that disagree with their indexed identity", () => {
+    const db = new Database(":memory:");
+    cleanups.push(() => db.close());
+    const upgrade = MIGRATIONS.findIndex(
+      ({ sql }) => sql === LAUNCH_IDENTITY_SCHEMA,
+    );
+    expect(upgrade).toBeGreaterThan(0);
+    for (const migration of MIGRATIONS.slice(0, upgrade))
+      db.exec(migration.sql);
+    const insert = db.query(
+      "INSERT INTO launches (id, repo, action, item, created_at, record, record_reads) VALUES (?, ?, 'pickup', ?, '2026-11-01', ?, 1)",
+    );
+    const record = (id: string) =>
+      JSON.stringify({
+        id,
+        repo: SLUG,
+        action: "pickup",
+        item: "#1",
+        createdAt: "2026-11-01",
+      });
+    insert.run("agrees", SLUG, "#1", record("agrees"));
+    insert.run("edited", SLUG, "#2", record("edited"));
+
+    db.exec(LAUNCH_IDENTITY_SCHEMA);
+    expect(
+      db.query("SELECT id, record_reads FROM launches ORDER BY id").all(),
+    ).toEqual([
+      { id: "agrees", record_reads: 1 },
+      { id: "edited", record_reads: 0 },
+    ]);
   });
 
   it.each(["repo", "action"])(
