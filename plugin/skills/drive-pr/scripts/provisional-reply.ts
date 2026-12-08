@@ -157,14 +157,10 @@ async function existingReply(
     (c) => c.authorRepositoryWriter === true && isProvisionalReply(c.body),
   );
   if (found === undefined) return null;
-  const listed = comments.comments.map((c) => ({
-    authorRepositoryWriter: c.authorRepositoryWriter === true,
-    body: c.body,
-  }));
   return {
     url: found.url,
     outcome: qualifyingOutcome(found.body)?.outcome ?? "",
-    stands: standsOnProvisionalReply(listed),
+    stands: standsOnProvisionalReply(comments.comments),
   };
 }
 

@@ -85,6 +85,17 @@ export function standsOnProvisionalReply(
   }));
   const at = lastProvisionalIndex(list);
   if (at < 0) return false;
+  // A comment whose author's permission did not read may be a person's.
+  if (
+    comments
+      .slice(at + 1)
+      .some(
+        (c) =>
+          c.authorRepositoryWriter === null &&
+          isPersonsComment(true, text(c.body)),
+      )
+  )
+    return false;
   for (const c of list.slice(at + 1)) {
     if (c.authorRepositoryWriter === true && qualifyingOutcome(c.body))
       return false;

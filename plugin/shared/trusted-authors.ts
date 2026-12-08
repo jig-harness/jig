@@ -63,6 +63,7 @@ export async function readGitHubRepositoryPermission(
     },
   );
   if (result.code !== 0) {
+    if (namesNoUser(result.stdout)) return "none";
     swallow(
       ghRunFailure(result),
       "GitHub repository permission could not be verified",
@@ -75,6 +76,20 @@ export async function readGitHubRepositoryPermission(
   } catch (error) {
     swallow(error, "GitHub repository permission is not JSON");
     return null;
+  }
+}
+
+/**
+ * Whether a refused permission read says the login is no user account, as an
+ * app's bot is. That is a settled "cannot write", not an unreadable answer.
+ */
+export function namesNoUser(body: string): boolean {
+  try {
+    const message = valueAt(JSON.parse(body), "message");
+    return typeof message === "string" && message.endsWith(" is not a user");
+  } catch (error) {
+    swallow(error, "the permission refusal is not JSON");
+    return false;
   }
 }
 

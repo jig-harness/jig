@@ -1040,6 +1040,8 @@ stops a model. A team that runs passes unattended should know which:
   collaborator who can only read the repository. The governed forge
   transport verifies permissions once per login within a read. If permission
   cannot be verified, the comment remains visible and carries no authority.
+  A login that is no user account, as an app's bot is, cannot write: that
+  answer is settled, not unverified.
   Where leaving it out could change a decision, the decision waits instead: a
   listing with such a coordination record does not read, a park or need whose
   would-be answer carries it stays unanswered, a provisional ruling's reversal

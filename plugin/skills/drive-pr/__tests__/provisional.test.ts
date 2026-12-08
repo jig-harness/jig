@@ -17,6 +17,7 @@ import { PROVISIONAL_MARKER } from "../scripts/lib/outcome.ts";
 import {
   actionableParkKeys,
   listedThreadStandsOnProvisional,
+  standsOnProvisionalReply,
 } from "../scripts/lib/provisional.ts";
 import { provisionalBody } from "../scripts/provisional-reply.ts";
 import {
@@ -719,5 +720,22 @@ describe("certainReversal", () => {
     expect(read(null)).toBeUndefined();
     expect(read(false)).toBeNull();
     expect(read(true)?.author).toBe("other");
+  });
+});
+
+describe("standsOnProvisionalReply with an unverified author", () => {
+  const stands = (authorRepositoryWriter: boolean | null) =>
+    standsOnProvisionalReply([
+      { authorRepositoryWriter: false, body: "a finding" },
+      {
+        authorRepositoryWriter: true,
+        body: provisionalBody("**rejected** not a defect", "escalated"),
+      },
+      { authorRepositoryWriter, body: "I disagree" },
+    ]);
+
+  it("counts the thread as work", () => {
+    expect(stands(null)).toBe(false);
+    expect(stands(false)).toBe(true);
   });
 });

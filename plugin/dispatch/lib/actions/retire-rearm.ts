@@ -227,6 +227,36 @@ function endedBinding(
   };
 }
 
+/** Whether the request a retirement just ended is still the newest one, over a listing whose records all verify. */
+async function stillNewest(
+  run: Retirement,
+  pr: number,
+  requestId: number,
+): Promise<boolean> {
+  const { state, slug, label, login } = run;
+  const target = { repo: slug, number: pr };
+  const source = `PR #${pr} rearm request`;
+  const room = deadline(state);
+  if (room === null) return false;
+  const comments = await listCommentsKept(target, room);
+  if (!comments.ok) {
+    recordFault(run, source, comments.failure);
+    return false;
+  }
+  const checked = checkedCoordinationListing(
+    slug,
+    pr,
+    await verifyGitHubListing(slug, comments.value, login, room),
+  );
+  if (!checked.ok) {
+    recordFault(run, source, checked.failure);
+    return false;
+  }
+  return (
+    latestRearmBinding(target, login, checked.value, label)?.id === requestId
+  );
+}
+
 /** End this exact request before removing its shared label. */
 async function retire(
   run: Retirement,
@@ -252,26 +282,7 @@ async function retire(
       recordFault(run, source, ended.failure);
       return;
     }
-    room = deadline(state);
-    if (room === null) return;
-    const comments = await listCommentsKept(target, room);
-    if (!comments.ok) {
-      recordFault(run, source, comments.failure);
-      return;
-    }
-    const checked = checkedCoordinationListing(
-      slug,
-      pr,
-      await verifyGitHubListing(slug, comments.value, login, room),
-    );
-    if (!checked.ok) {
-      recordFault(run, source, checked.failure);
-      return;
-    }
-    if (
-      latestRearmBinding(target, login, checked.value, label)?.id !== requestId
-    )
-      return;
+    if (!(await stillNewest(run, pr, requestId))) return;
   }
   room = deadline(state);
   if (room === null) return;

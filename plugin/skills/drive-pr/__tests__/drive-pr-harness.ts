@@ -1908,6 +1908,8 @@ for a in "$@"; do
     */collaborators/*/permission)
       login="\${a%/permission}"
       login="\${login##*/}"
+      # A login whose permission read fails outright.
+      [ "$login" != unreadable ] || exit 1
       if [ "$login" = other ] && [ ! -f "$F/read-only-announcer" ]; then
         printf '%s' '{"permission":"write"}'
       elif [ "$login" = drive-user ]; then

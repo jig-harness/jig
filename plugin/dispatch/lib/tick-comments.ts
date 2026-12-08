@@ -82,7 +82,7 @@ export interface TickComments {
 const keyOf = (repo: string, pr: number) => `${repo}#${pr}`;
 
 /** Only coordination records need author permission evidence; ordinary discussion stays readable. */
-export function isSharedRecordComment(
+function isSharedRecordComment(
   comment: unknown,
   repo: string,
   pr: number,

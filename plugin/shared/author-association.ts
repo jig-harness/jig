@@ -1,6 +1,6 @@
 /**
- * What GitHub's `author_association` says about a comment's author, and
- * whether a login names a bot. Portable: the hub's core reads it.
+ * What GitHub's `author_association` says about a comment's author.
+ * Portable: the hub's core reads it.
  *
  * An association is a hint about the author, never proof of repository
  * write access: an organization member or a collaborator can hold read
@@ -14,12 +14,3 @@ export const VOUCHED_ASSOCIATIONS: ReadonlySet<string> = new Set([
   "MEMBER",
   "COLLABORATOR",
 ]);
-
-/**
- * Whether `login` names a bot account: GitHub appends `[bot]` to an App's
- * login. A bot's `author_association` is `NONE` for every reader, so a
- * reader that weighs associations asks this beside the association.
- */
-export function isBotAuthor(login: string | null | undefined): boolean {
-  return typeof login === "string" && login.endsWith("[bot]");
-}

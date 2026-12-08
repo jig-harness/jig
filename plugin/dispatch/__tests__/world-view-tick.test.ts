@@ -184,14 +184,8 @@ describe("a tick over a world view its caller supplies", () => {
     // each tick reads the wanted pickup's footprint itself, outside the view, as Control's reads are.
     const second = calls(w).slice(calls(w).indexOf(SECOND_TICK) + 1);
     expect(second.length).toBeGreaterThan(0);
-    for (const match of COVERED_CALLS.filter((m) => m !== "api user"))
+    for (const match of COVERED_CALLS)
       expect(second.filter((c) => c.includes(match))).toEqual([]);
-    // The comment listings the view does not cover are verified against their
-    // authors' repository permissions, which reads the credential's own login
-    // once: in a direct tick the forge part's read of it serves both.
-    expect(second.filter((c) => c.includes("api user"))).toEqual([
-      "api user --jq .login",
-    ]);
     expect(w.trackerOps().toSorted()).toEqual([
       "TrackerAssignedBy",
       "TrackerCollaborator",

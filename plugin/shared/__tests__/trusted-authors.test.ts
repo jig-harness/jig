@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  namesNoUser,
   isTrustedAuthor,
   repositoryAuthorTrust,
   verifyGitHubComments,
@@ -66,4 +67,12 @@ describe("GitHub repository author trust", () => {
     expect(isTrustedAuthor("writer", "OWNER", null)).toBe(false);
     expect(isTrustedAuthor("writer", "OWNER", null, true)).toBe(true);
   });
+});
+
+test("a login that is no user account settles as unable to write", () => {
+  expect(
+    namesNoUser('{"message":"some-bot is not a user","status":"404"}'),
+  ).toBe(true);
+  expect(namesNoUser('{"message":"Not Found","status":"404"}')).toBe(false);
+  expect(namesNoUser("")).toBe(false);
 });

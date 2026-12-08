@@ -264,7 +264,9 @@ describe("the bound an enrolled tick holds an open pull request's copy to", () =
     const read = await answer.value.repository("/unused");
     if (!read.ok) throw new Error(read.failure.reason);
     expect(read.value.source).toBe("hub");
-    expect([...read.value.overflow].sort((a, b) => a - b)).toEqual(idle);
+    expect([...read.value.overflow].sort((a, b) => a - b)).toEqual(
+      idle.slice(0, half),
+    );
   });
 
   it("holds to the active bound pull requests whose comments the copy does not hold without a complete hub ledger assessment", async () => {

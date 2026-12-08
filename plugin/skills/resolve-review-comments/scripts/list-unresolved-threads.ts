@@ -432,9 +432,9 @@ async function main(): Promise<number> {
           comments: comments.map((c) => ({
             author: c.author?.login ?? null,
             authorAssociation: c.authorAssociation ?? null,
+            // `null` is a permission that did not read, which is not "no".
             authorRepositoryWriter:
-              "authorRepositoryWriter" in c &&
-              c.authorRepositoryWriter === true,
+              "authorRepositoryWriter" in c ? c.authorRepositoryWriter : false,
             // A BODY can carry a reply-capable id too: cross-linking a review
             // comment embeds `#discussion_r<id>`, which the REST replies
             // endpoint accepts, so nulling the url fields alone still left a
