@@ -338,6 +338,7 @@ export interface StationPorts {
   releasePickup(
     item: string,
     record?: string | null,
+    unrecordedClaimAt?: string | null,
   ): Promise<Outcome<string, "refused" | "carried">>;
   /** Answer the whole-batch question of launch record `record`, whose anchor `item` stays carried, by releasing the members its pass never claimed. */
   continueBatch?(
@@ -459,6 +460,7 @@ const DISPATCHER_STEPS: Readonly<
           await ports.releasePickup(
             action.target,
             evidenceText(action, "record"),
+            evidenceText(action, "unrecordedClaimAt"),
           ),
         )
       : notHere("only an item's claim is released"),

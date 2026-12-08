@@ -195,7 +195,9 @@ async function readPerson(
     got.claimsUnread = claimsUnread(view);
     if (view.unavailable !== undefined) got.claimsCause = view.unavailableCause;
     const progress = view.progress();
-    got.claimed = progress.map(servedClaim);
+    got.claimed = progress.map((item) =>
+      servedClaim(item, identity, tracker.adapter === "github"),
+    );
     // Claims are monitored either way; an invalid scope only starts nothing.
     if (options.repoScope?.invalid !== undefined) return got;
     // The walk fills `got` as it goes, so a limit met in a later generation

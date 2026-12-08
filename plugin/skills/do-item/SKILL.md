@@ -836,13 +836,18 @@ implementation. Skip this check for issues about the repository's own code.
    Wait for any earlier command of this pass and use its result if it
    claimed the item. Otherwise re-read the item and, after a bounded
    backoff, retry with the same arguments while the pass has time.
-   A repeated claim from a dispatched pickup succeeds without another
-   write when run in its launch's workspace, its launch record lists the
-   claim, and the tracker confirms the same sole assignee and in-progress
-   state.
+   A dispatched claim records its intent on the launch before writing to the
+   tracker. It refuses to write when it cannot record the intent. If the
+   tracker reports exit `6` and says the request may have been applied,
+   retry with the same arguments in the same launch after a bounded backoff.
+   The command checks the launch, workspace and intended identity. When the
+   tracker confirms the item is in progress with that identity as its sole
+   assignee, the command records the claim and succeeds without writing to
+   the tracker again, even if the earlier command left no claim note.
 
-   Exit `0` is the claim. Exit `3` is a refusal with no change to the assignee
-   or state. An epic or an issue with sub-issues is refused with
+   Exit `0` is the claim. Exit `3` is a refusal. If it says the tracker
+   claim landed but the dispatcher could not record it, the tracker state
+   may already have changed. An epic or an issue with sub-issues is refused with
    `"why": "epic"`. Work proceeds through its children. The claim also refuses an
    issue already `in_progress`, `pr_open` or `blocked`, or assigned to someone
    else; its state is not
