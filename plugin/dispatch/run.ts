@@ -146,6 +146,7 @@ import {
   applyLaunchForwarder,
   startLaunchForwarder,
 } from "./lib/provider-forwarder.ts";
+import type { WrapperRefusal } from "./lib/cancellation.ts";
 import {
   NO_BACKGROUND_TASKS,
   passCommand,
@@ -531,9 +532,17 @@ async function abortBeforeStage(
   id: string,
   record: LaunchRecord,
   reason: string,
+  refusal?: WrapperRefusal,
 ): Promise<number> {
   console.error(`jig dispatch run: ${reason}; not starting`);
-  recordExit(id, { at: currentIso(), code: 2, signal: null });
+  recordExit(id, {
+    at: currentIso(),
+    code: 2,
+    signal: null,
+    ...(refusal === undefined
+      ? {}
+      : { beforeStage: true as const, wrapperRefused: refusal }),
+  });
   giveBackLaunch(record);
   await endSharedClaim(id);
   return 2;
@@ -574,7 +583,7 @@ async function runWithForwarder(
   if (!guard.ok) {
     if (guard.failure.cause !== undefined)
       swallow(guard.failure.cause, guard.failure.reason);
-    return abortBeforeStage(id, record, guard.failure.reason);
+    return abortBeforeStage(id, record, guard.failure.reason, "redirect-guard");
   }
   const forwarder = guard.value;
   const extraSecrets = forwarder === null ? [] : [forwarder.token];

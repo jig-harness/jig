@@ -14,6 +14,10 @@
  * HTTPS-to-HTTP downgrade, matching effective port, and membership in the
  * account's allowed hosts. Any redirect outside those bounds is refused with
  * HTTP 502 before a request body or credential can leave for that host.
+ *
+ * Each upstream request has a deadline for its response headers, so a silent
+ * provider cannot hold the launch. The body of a response that has started
+ * may stream for as long as the stage runs.
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import {
@@ -60,11 +64,15 @@ export interface ForwarderOptions {
   allowedHosts: readonly string[];
   fetchImpl?: typeof fetch;
   onRefusal?: (reason: string) => void;
+  /** How long each upstream request may wait for its response headers. */
+  responseTimeoutMs?: number;
 }
 
 const MAX_REDIRECT_HOPS = 5;
 const MAX_BODY_BYTES = 128 * 1024 * 1024;
 const IDLE_TIMEOUT_SEC = 0;
+/** Long enough for a non-streamed completion, which sends headers only when done. */
+const RESPONSE_TIMEOUT_MS = 10 * 60 * 1000;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 const REFUSED_METHODS = new Set(["CONNECT", "TRACE"]);
@@ -289,6 +297,12 @@ function validateRedirectTarget(
     : failed("redirect-refused", refusal);
 }
 
+/** How a hop is sent upstream. */
+interface Upstream {
+  fetchImpl: typeof fetch;
+  responseTimeoutMs: number;
+}
+
 interface HopState {
   url: URL;
   method: string;
@@ -315,19 +329,29 @@ async function readIncomingBody(
 async function sendHop(
   state: HopState,
   signal: AbortSignal,
-  fetchImpl: typeof fetch,
-): Promise<Outcome<Response, "aborted" | "upstream-failed">> {
+  upstream: Upstream,
+): Promise<
+  Outcome<Response, "aborted" | "upstream-timeout" | "upstream-failed">
+> {
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), upstream.responseTimeoutMs);
   try {
-    const res = await fetchImpl(state.url.href, {
+    const res = await upstream.fetchImpl(state.url.href, {
       method: state.method,
       headers: state.headers,
       ...(state.body === undefined ? {} : { body: state.body }),
       redirect: "manual",
-      signal,
+      signal: AbortSignal.any([signal, deadline.signal]),
     });
     return ok(res);
   } catch (error) {
     if (signal.aborted) return failed("aborted", "request aborted", error);
+    if (deadline.signal.aborted)
+      return failed(
+        "upstream-timeout",
+        `Jig got no response from provider host ${state.url.hostname} in time`,
+        error,
+      );
     log.warn("provider forwarder upstream request failed", {
       host: state.url.hostname,
       ...failureFields(error),
@@ -337,6 +361,9 @@ async function sendHop(
       `Jig could not reach provider host ${state.url.hostname}`,
       error,
     );
+  } finally {
+    // Only the wait for headers is bounded; the body may stream on.
+    clearTimeout(timer);
   }
 }
 
@@ -376,13 +403,20 @@ function advanceRedirectState(
   return { url: target, method: "GET", headers, body: undefined };
 }
 
+/** The answer for a hop that brought back no upstream response. */
+function unsentResponse(failure: { code: string; reason: string }): Response {
+  if (failure.code === "aborted") return new Response(null, { status: 499 });
+  const status = failure.code === "upstream-timeout" ? 504 : 502;
+  return jsonError(status, "jig_upstream_error", failure.reason);
+}
+
 /** Forward one validated request upstream, checking every redirect hop against `allowedHosts`. */
 async function forwardRequest(
   req: Request,
   initialUrl: URL,
   baseUrl: URL,
   allowedHosts: ReadonlySet<string>,
-  fetchImpl: typeof fetch,
+  upstream: Upstream,
   shutdown: AbortSignal,
   onRefusal?: (reason: string) => void,
 ): Promise<Response> {
@@ -399,11 +433,8 @@ async function forwardRequest(
   };
 
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
-    const sent = await sendHop(state, signal, fetchImpl);
-    if (!sent.ok)
-      return sent.failure.code === "aborted"
-        ? new Response(null, { status: 499 })
-        : jsonError(502, "jig_upstream_error", sent.failure.reason);
+    const sent = await sendHop(state, signal, upstream);
+    if (!sent.ok) return unsentResponse(sent.failure);
     const res = sent.value;
     if (!REDIRECT_STATUSES.has(res.status))
       return finalizeUpstreamResponse(res, state.method, onRefusal);
@@ -560,7 +591,10 @@ export function startProviderForwarder(
   const { baseUrl, allowedSet } = checked.value;
   const token = randomBytes(32).toString("hex");
   const tokenBuf = Buffer.from(token, "utf8");
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const upstream: Upstream = {
+    fetchImpl: options.fetchImpl ?? fetch,
+    responseTimeoutMs: options.responseTimeoutMs ?? RESPONSE_TIMEOUT_MS,
+  };
   const shutdown = new AbortController();
   let expectedHost = "";
   const gate: RequestGateContext = {
@@ -587,7 +621,7 @@ export function startProviderForwarder(
             auth.upstreamUrl,
             baseUrl,
             allowedSet,
-            fetchImpl,
+            upstream,
             shutdown.signal,
             options.onRefusal,
           );

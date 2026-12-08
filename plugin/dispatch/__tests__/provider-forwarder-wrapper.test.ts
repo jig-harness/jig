@@ -21,7 +21,12 @@ import {
 import { dump } from "../../shared/yaml.ts";
 import { providerIdentity } from "../lib/provider-account.ts";
 import { type World, world } from "./fixtures.ts";
-import { earlierRecord, exitWritten } from "./launch-fixtures.ts";
+import { existingStateDb } from "../lib/state.ts";
+import {
+  dispatchState,
+  earlierRecord,
+  exitWritten,
+} from "./launch-fixtures.ts";
 
 const RUN_TS = resolve(import.meta.dir, "../run.ts");
 const SENTINEL = "sentinel-profile-credential-9e3c7a";
@@ -45,6 +50,13 @@ function listen(fetchHandler: (req: Request) => Response | Promise<Response>) {
   });
   activeServers.push(server);
   return server;
+}
+
+function exitOf(w: World, id: string): unknown {
+  const row = existingStateDb(dispatchState(w))
+    ?.query("SELECT exit FROM launches WHERE id = ?")
+    .get(id) as { exit: string } | null | undefined;
+  return row ? JSON.parse(row.exit) : null;
 }
 
 describe("compatible profile end-to-end wrapper passes", () => {
@@ -380,6 +392,39 @@ writeFileSync(${JSON.stringify(driveProbe)}, JSON.stringify({
       });
       expectSpawnExit(drifted, 2);
       expect(drifted.stderr).toContain("no longer the provider account");
+
+      // A forwarder that cannot start is the wrapper's refusal, not a drive's exit.
+      const unguardedId = "20261208T160004Z-guard01";
+      earlierRecord(w, {
+        id: unguardedId,
+        token: "the-token",
+        account: "openscale-codex",
+        vendor: "codex",
+        action: "rearm",
+        pr: 44,
+        item: null,
+        workspace: { id: "repo-1::/ws/0", path: workspace },
+        configDir,
+        codexBypass: true,
+        codexPassArgs: ["--oss"],
+        credentialEnv: [],
+        provider: {
+          provider: "openscale-responses",
+          harness: "codex",
+          protocol: "openai-responses",
+          baseUrl,
+          allowedHosts: ["127.0.0.1"],
+          identity: providerIdentity("openscale-responses", REFERENCE, baseUrl),
+        },
+      });
+      const unguarded = await w.dispatch([unguardedId, "the-token"], RUN_TS, {
+        JIG_DISPATCH_DRIVE_SCRIPT: fakeDrive,
+      });
+      expectSpawnExit(unguarded, 2);
+      expect(exitOf(w, unguardedId)).toMatchObject({
+        beforeStage: true,
+        wrapperRefused: "redirect-guard",
+      });
       rmSync(driveProbe, { force: true });
     },
     30_000,

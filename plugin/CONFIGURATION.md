@@ -2857,7 +2857,8 @@ per-launch random path token, closed when the stage exits) that sends every
 upstream request with `redirect: "manual"` and refuses any redirect to a
 host outside the profile's `allowed_hosts`, to a different port, carrying
 URL credentials, or downgrading HTTPS to HTTP. Neither the request body nor
-the credential reaches a refused redirect target. A profile whose harness
+the credential reaches a refused redirect target. An upstream request that
+sends no response headers within 10 minutes is answered with HTTP 504. A profile whose harness
 has no redirect-guarded request path stays configured, not admitted. For a
 Claude Code profile, `$CLAUDE_CONFIG_DIR/settings.json` must not set
 `env.ANTHROPIC_BASE_URL` (which would override the forwarder). For a Codex

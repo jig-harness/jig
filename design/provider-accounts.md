@@ -376,6 +376,10 @@ closes it as soon as the stage exits:
   allowed hosts, and a 5-hop cap; any refusal returns HTTP 502 with
   `x-should-retry: false` before the request body or credential can reach
   that host.
+- **A silent provider.** Each upstream request has 10 minutes to send its
+  response headers, or the harness gets HTTP 504. A response that has started
+  may stream for as long as the stage runs. A forwarder that cannot start
+  refuses the launch before its stage (`redirect-guard`).
 
 ### The credential reference
 

@@ -65,6 +65,37 @@ function startForwarder(
 }
 
 describe("provider loopback forwarder", () => {
+  it("answers 504 when upstream sends no headers in time, and lets a started body outlast the deadline", async () => {
+    const upstream = listen((req) => {
+      if (new URL(req.url).pathname.endsWith("/silent"))
+        return new Promise<Response>(() => {});
+      return new Response(
+        new ReadableStream({
+          async start(controller) {
+            controller.enqueue(new TextEncoder().encode("first;"));
+            await Bun.sleep(600);
+            controller.enqueue(new TextEncoder().encode("late"));
+            controller.close();
+          },
+        }),
+      );
+    });
+    const started = startProviderForwarder({
+      upstreamBaseUrl: `http://127.0.0.1:${upstream.port}`,
+      allowedHosts: ["127.0.0.1"],
+      responseTimeoutMs: 200,
+    });
+    if (!started.ok) throw new Error(started.failure.reason);
+    activeForwarders.push(started.value);
+
+    const silent = await fetch(`${started.value.url}/silent`);
+    expect(silent.status).toBe(504);
+    expect(await silent.text()).toContain("no response");
+
+    const streamed = await fetch(`${started.value.url}/stream`);
+    expect(await streamed.text()).toBe("first;late");
+  });
+
   it("forwards JSON and SSE responses while preserving paths, query strings and headers", async () => {
     const seen: Array<{
       method: string;

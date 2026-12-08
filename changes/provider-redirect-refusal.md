@@ -8,6 +8,8 @@ release: minor
   compatible provider profiles in `jig dispatch`, routing guarded launches
   through an ephemeral per-launch loopback forwarder that enforces each
   account's allowed hosts across redirects (`plugin/dispatch/lib/provider-forwarder.ts`).
+  The forwarder answers HTTP 504 when a provider sends no response headers
+  within 10 minutes.
   Profiles whose harness lacks a redirect-guarded request path remain held
   with the reason reported. **Consumer action:** none.
 
