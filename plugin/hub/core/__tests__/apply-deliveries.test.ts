@@ -41,6 +41,13 @@ function world(partition: string, targets: readonly string[]) {
   );
 }
 
+function dueRead(target: string, kind: "pull" | "issue") {
+  const { ports } = harness;
+  return runUnit(ports, { name: "test-due", timeoutMs: 1000 }, (context) =>
+    ports.storage.run(context, REPO, takeDueRead, { now: ports.clock.now() }),
+  ).then((due) => expect(due).toEqual(ok({ target, kind })));
+}
+
 function pull(at: number, draft: boolean) {
   return {
     repository: { full_name: "acme/widgets" },
@@ -434,12 +441,8 @@ test("checks for a head GitHub has not announced trigger a read again after sync
     ).status,
   ).toBe(202);
   expect(await apply()).toEqual(ok(undefined));
-  const due = () =>
-    runUnit(ports, { name: "test-due", timeoutMs: 1000 }, (context) =>
-      ports.storage.run(context, REPO, takeDueRead, { now: ports.clock.now() }),
-    );
   ports.advance(10_000);
-  expect(await due()).toEqual(ok({ target: "pull:7", kind: "pull" }));
+  await dueRead("pull:7", "pull");
   expect(
     (
       await submit(
@@ -458,7 +461,7 @@ test("checks for a head GitHub has not announced trigger a read again after sync
   ).toBe(202);
   expect(await apply()).toEqual(ok(undefined));
   ports.advance(10_000);
-  expect(await due()).toEqual(ok({ target: "pull:7", kind: "pull" }));
+  await dueRead("pull:7", "pull");
 });
 
 test("an associated check cannot supply facts for an undiscovered head", async () => {
@@ -486,12 +489,8 @@ test("an associated check cannot supply facts for an undiscovered head", async (
     ).status,
   ).toBe(202);
   expect(await apply()).toEqual(ok(undefined));
-  const due = () =>
-    runUnit(ports, { name: "test-due", timeoutMs: 1000 }, (context) =>
-      ports.storage.run(context, REPO, takeDueRead, { now: ports.clock.now() }),
-    );
   ports.advance(10_000);
-  expect(await due()).toEqual(ok({ target: "pull:7", kind: "pull" }));
+  await dueRead("pull:7", "pull");
   const next = "c".repeat(40);
   expect(
     (
@@ -514,7 +513,7 @@ test("an associated check cannot supply facts for an undiscovered head", async (
   const copied = await world(REPO, ["pull:7"]);
   expect(copied.ok && copied.value[0]?.facts["check:8"]).toBeUndefined();
   ports.advance(10_000);
-  expect(await due()).toEqual(ok({ target: "pull:7", kind: "pull" }));
+  await dueRead("pull:7", "pull");
 });
 
 test("a body a departure cleared before it was applied applies as nothing and is then let go", async () => {
@@ -674,15 +673,7 @@ test("an unreadable comment delivery refreshes and signals a held conversation",
     read.ok && read.value[0]?.facts["driveLedgerActivityObserved"]?.version,
   ).toBe(ports.clock.now() + 1);
   ports.advance(10_000);
-  const due = await runUnit(
-    ports,
-    { name: "test-due", timeoutMs: 1000 },
-    (context) =>
-      ports.storage.run(context, REPO, takeDueRead, {
-        now: ports.clock.now(),
-      }),
-  );
-  expect(due).toEqual(ok({ target: "pull:7", kind: "pull" }));
+  await dueRead("pull:7", "pull");
 });
 
 test("an issue that is not a pull request is kept as a GitHub issue, and a deleted one is marked to be read", async () => {
@@ -716,15 +707,7 @@ test("an issue that is not a pull request is kept as a GitHub issue, and a delet
   await harness.github(payload("deleted"), "i2", { event: "issues" });
   expect(await apply()).toEqual(ok(undefined));
   ports.advance(10_000);
-  const due = await runUnit(
-    ports,
-    { name: "test-due", timeoutMs: 1000 },
-    (context) =>
-      ports.storage.run(context, REPO, takeDueRead, {
-        now: ports.clock.now(),
-      }),
-  );
-  expect(due).toEqual(ok({ target: "issue:12", kind: "issue" }));
+  await dueRead("issue:12", "issue");
 });
 
 test("a transferred issue is closed by its delivery, without a read", async () => {

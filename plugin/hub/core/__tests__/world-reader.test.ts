@@ -40,6 +40,27 @@ const pull = {
   labels: [{ name: "drive" }],
 };
 
+function pullReader(issueComments: unknown[] = []) {
+  return worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          if (request.path === "/graphql") return pullDetailsAnswer();
+          let body: unknown = [];
+          if (request.path.endsWith("/pulls/7")) body = pull;
+          if (request.path.includes("/labels?")) body = pull.labels;
+          if (request.path.includes("/check-runs?")) body = { check_runs: [] };
+          if (request.path.includes("/issues/7/comments?"))
+            body = issueComments;
+          return ok({ body, status: 200, notModified: false });
+        },
+      },
+    },
+    [],
+  );
+}
+
 test("a repository read publishes its open inventory and seeds each pull target", async () => {
   const calls: OutboundRequest[] = [];
   const reader = worldReader(
@@ -699,23 +720,7 @@ test("a pull request read keeps its conversation's comments", async () => {
     created_at: at,
     updated_at: at,
   };
-  const reader = worldReader(
-    {
-      clock: { now: () => now },
-      outbound: {
-        call: async (_context, request) => {
-          if (request.path === "/graphql") return pullDetailsAnswer();
-          let body: unknown = [];
-          if (request.path.endsWith("/pulls/7")) body = pull;
-          if (request.path.includes("/labels?")) body = pull.labels;
-          if (request.path.includes("/check-runs?")) body = { check_runs: [] };
-          if (request.path.includes("/issues/7/comments?")) body = [comment];
-          return ok({ body, status: 200, notModified: false });
-        },
-      },
-    },
-    [],
-  );
+  const reader = pullReader([comment]);
   const answer = await reader.read(context, {
     partition,
     target: "pull:7",
@@ -748,23 +753,7 @@ test("a pull request with more comments than the copy holds keeps none of them, 
     created_at: at,
     updated_at: at,
   }));
-  const reader = worldReader(
-    {
-      clock: { now: () => now },
-      outbound: {
-        call: async (_context, request) => {
-          if (request.path === "/graphql") return pullDetailsAnswer();
-          let body: unknown = [];
-          if (request.path.endsWith("/pulls/7")) body = pull;
-          if (request.path.includes("/labels?")) body = pull.labels;
-          if (request.path.includes("/check-runs?")) body = { check_runs: [] };
-          if (request.path.includes("/issues/7/comments?")) body = comments;
-          return ok({ body, status: 200, notModified: false });
-        },
-      },
-    },
-    [],
-  );
+  const reader = pullReader(comments);
   const answer = await reader.read(context, {
     partition,
     target: "pull:7",
