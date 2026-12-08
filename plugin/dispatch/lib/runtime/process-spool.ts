@@ -133,7 +133,7 @@ export function createRedactor(): (chunk: Buffer, final?: boolean) => Buffer {
 }
 
 /** Mask exact environment values before a bounded diagnostic tail is retained. */
-export function createOmissionRedactor(
+function createOmissionRedactor(
   omit: readonly string[],
 ): (chunk: string, final?: boolean) => string {
   const values = [...new Set(omit.filter((value) => value.length > 0))].sort(
@@ -168,6 +168,19 @@ export function createOmissionRedactor(
     pending = pending.slice(boundary);
     return mask(ready);
   };
+}
+
+/** Redact credentials and exact omissions before a diagnostic tail can retain either. */
+export function createDiagnosticRedactor(
+  omit: readonly string[],
+): (chunk: string, final?: boolean) => string {
+  const redactCredentials = createRedactor();
+  const redactOmissions = createOmissionRedactor(omit);
+  return (chunk, final = false) =>
+    redactOmissions(
+      redactCredentials(Buffer.from(chunk), final).toString("utf8"),
+      final,
+    );
 }
 
 /** Keep the tail in memory and bound the file even while a large chunk arrives. */

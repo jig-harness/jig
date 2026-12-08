@@ -2,6 +2,7 @@ import { keyFromBranch } from "../../../skills/do-item/scripts/lib/tracker/keys.
 import { run, type RunResult } from "../../../shared/proc.ts";
 import { followupBranch, isCommitOid } from "./followup-checkout.ts";
 import { diagnostic, omissions } from "./process-diagnostic.ts";
+import { createDiagnosticRedactor } from "./process-spool.ts";
 import type { JoinTargets } from "./port.ts";
 
 type Pull = JoinTargets["pullRequests"][number];
@@ -26,6 +27,7 @@ async function containsCommit(
       cwd: path,
       timeoutSec: 2,
       env: { ...process.env, GIT_NO_LAZY_FETCH: "1" },
+      redactStderr: createDiagnosticRedactor(omissions(process.env)),
       ...(signal === undefined ? {} : { signal }),
     },
   );
