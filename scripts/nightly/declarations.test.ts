@@ -10,7 +10,9 @@ import {
 const read = (lines: string[], runnerKeys = new Map<string, Kind>()) =>
   declarations(parse(lines.join("\n")), runnerKeys).map((d) => ({
     kind: d.kind,
-    chain: d.chain.map((title) => title.pattern?.source ?? title.text),
+    chain: d.chain.map((title) =>
+      title.among ? "(computed)" : (title.pattern?.source ?? title.text),
+    ),
     floating: d.floating,
   }));
 
@@ -73,7 +75,7 @@ describe("reading what a source declares", () => {
     ]);
   });
 
-  test("keeps each declaration's blocks, and floats one in a function that is no block's body", () => {
+  test("keeps each declaration's blocks, and floats one in a function that is no block's body inside the blocks that hold it", () => {
     expect(
       read([
         'describe("the outer block", () => {',
@@ -93,13 +95,45 @@ describe("reading what a source declares", () => {
     ).toEqual([
       top("block", "the outer block"),
       top("test", "the outer block", "the inner test"),
-      { kind: "test", chain: ["a helper's test"], floating: true },
+      {
+        kind: "test",
+        chain: ["the outer block", "a helper's test"],
+        floating: true,
+      },
       { kind: "block", chain: ["a shared block"], floating: true },
       {
         kind: "test",
         chain: ["a shared block", "a shared test"],
         floating: true,
       },
+      top("block", "(computed)"),
+      top("test", "(computed)", "under a title no literal spells"),
+    ]);
+  });
+
+  test("a computed title may take any string literal of its own file", () => {
+    const [declared] = declarations(
+      parse(
+        [
+          'const rows = [["accepts a plain name"], ["refuses an empty name"]];',
+          "for (const [name] of rows) test(name, () => {});",
+        ].join("\n"),
+      ),
+    );
+    const title = declared?.chain[0];
+    expect(title?.among?.has("refuses an empty name")).toBe(true);
+    expect(title?.among?.has("a name no row holds")).toBe(false);
+  });
+
+  test("printf and field placeholders are placeholders only under .each", () => {
+    expect(
+      read([
+        'it("honours $DRIVE_PR_QUOTA_MAX_SLEEP_SEC as written", () => {});',
+        'test.each([[1]])("checks row %p of the table", () => {});',
+      ]),
+    ).toEqual([
+      top("test", "honours $DRIVE_PR_QUOTA_MAX_SLEEP_SEC as written"),
+      top("test", "^checks row [^]* of the table$"),
     ]);
   });
 
@@ -123,8 +157,13 @@ describe("reading what a source declares", () => {
     ]);
   });
 
-  test("a title made mostly of placeholders declares nothing", () => {
-    expect(read(["test(`$" + "{a}: $" + "{b}`, () => {});"])).toEqual([]);
+  test("a title made mostly of placeholders is read as computed, taking only its file's strings", () => {
+    expect(
+      read([
+        'const rows = [["a first row of note", 1]];',
+        "test.each(rows)(`%s`, () => {});",
+      ]),
+    ).toEqual([top("test", "(computed)")]);
   });
 
   test("a source that does not parse is refused, not read as declaring nothing", () => {

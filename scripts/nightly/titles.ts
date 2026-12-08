@@ -7,11 +7,11 @@
 // files are parsed, so a string that only looks like a title (an assertion's
 // expected text, a fixture, a comment) never counts, and a test moved to
 // another block no longer answers to its old name. A test declared in a
-// floating function (a shared suite, a helper) answers under the titles of
-// any blocks the closure declares, since its caller decides where it sits. A
-// title that is computed some other way than a literal, by concatenation or
-// a parameter say, cannot be found, so its entry is reported: the remedy is
-// to name the test with a literal.
+// floating function (a shared suite, a helper) may sit under any sequence of
+// the closure's block titles before its own chain, since its caller decides
+// where it runs. A title that is neither a literal nor taken from one of its
+// file's string literals cannot be found, so its entry is reported: the
+// remedy is to name the test with a literal.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { UNNAMED } from "./baseline.ts";
@@ -23,16 +23,35 @@ import {
   parse,
   type Title,
   titleMatches,
+  UnparsableSource,
 } from "./declarations.ts";
 
-import { UnparsableSource } from "./declarations.ts";
-
-export { UnparsableSource };
+export { UnparsableSource } from "./declarations.ts";
 
 const EXTENSIONS = ["", ".ts", ".tsx", ".js", ".mjs", "/index.ts"];
 
 /** The files that can declare tests: a JSON or text import declares none. */
 const SCRIPT = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+
+/** Every string a JSON document holds, keys and values, where a table-driven test may take its titles. */
+function jsonStrings(text: string): string[] {
+  const found: string[] = [];
+  const visit = (value: unknown): void => {
+    if (typeof value === "string") found.push(value);
+    else if (Array.isArray(value)) value.forEach(visit);
+    else if (value && typeof value === "object")
+      for (const [key, inner] of Object.entries(value)) {
+        found.push(key);
+        visit(inner);
+      }
+  };
+  try {
+    visit(JSON.parse(text));
+  } catch {
+    // Data that is not JSON offers no rows; it declares nothing either way.
+  }
+  return found;
+}
 
 /**
  * A source that may declare a test or offer a runner: it calls a declarer or
@@ -67,13 +86,12 @@ function specifiers(source: string, file: string): string[] {
   }
 }
 
-/** Whether a resolved import is a script under `root`, outside its dependencies. */
-const followed = (root: string, path: string) =>
+/** Whether a resolved import is a file under `root`, outside its dependencies. */
+const inside = (root: string, path: string) =>
   !relative(root, path).startsWith("..") &&
-  SCRIPT.test(path) &&
   !path.split(sep).includes("node_modules");
 
-/** The relative imports of `file` that resolve to a script under `root`. */
+/** The relative imports of `file` that resolve to a file under `root`. */
 function imports(root: string, file: string, source: string): string[] {
   const found: string[] = [];
   for (const specifier of specifiers(source, file)) {
@@ -82,7 +100,7 @@ function imports(root: string, file: string, source: string): string[] {
     const path = EXTENSIONS.map((ext) => base + ext).find(
       (candidate) => existsSync(candidate) && statSync(candidate).isFile(),
     );
-    if (path && followed(root, path)) found.push(path);
+    if (path && inside(root, path)) found.push(path);
   }
   return found;
 }
@@ -147,7 +165,11 @@ export class TitleIndex {
         TEST_FILE.test(file) || MAY_DECLARE.test(source)
           ? parse(source, file)
           : undefined;
-      known = { parsed, imports: imports(this.root, path, source) };
+      const all = imports(this.root, path, source);
+      for (const data of all.filter((p) => p.endsWith(".json")))
+        for (const text of jsonStrings(readFileSync(data, "utf8")))
+          parsed?.strings.add(text);
+      known = { parsed, imports: all.filter((p) => SCRIPT.test(p)) };
       this.perFile.set(path, known);
     }
     return known;

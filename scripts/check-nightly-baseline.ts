@@ -53,7 +53,7 @@ export function checkNightlyBaseline(root = "."): number {
         ? `${platform}: ${file} no longer declares ${JSON.stringify(name)}`
         : `${platform}: ${file} does not exist`,
       remedy:
-        "remove the entry, or rename it to the test's current name; a test that now passes needs no entry",
+        "remove the entry, or rename it to the test's current name, or give a test whose title is built from parts a literal one; a test that now passes needs no entry",
     });
   }
   if (findings.length) {

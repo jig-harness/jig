@@ -6,26 +6,35 @@
 // cond ? test.skip : test`, or a name taken by destructuring from an object
 // whose property holds one (`const { browserIt } = await suite()`, where the
 // suite returns `{ browserIt: cond ? it : it.skip }`). Its title is its first
-// argument, a string or template literal; a title written with placeholders
-// (a template literal's `${…}`, `test.each`'s `%s`, `%p` and the rest, or
-// `$name` for a row's field) matches any text in their place. Each
-// declaration keeps the titles of the blocks around it: a function passed to
-// a declaration is that block's body, and any other function is floating,
-// since what it declares sits in whatever block calls it.
+// argument. A string literal matches itself; placeholders (a template
+// literal's `${…}`, and under `.each` its `%s`, `%p` and the rest, or `$name`
+// for a row's field) match any text in their place. A title computed some
+// other way (a loop's variable, a condition, an `.each` title that is all
+// placeholders) matches any string literal of its own file or of the JSON
+// data it imports, since a table-driven test takes its titles from rows
+// written there. Each declaration keeps the titles of the blocks around it: a
+// function passed to a declaration is that block's body, and any other
+// function floats, since what it declares sits wherever it is called: inside
+// the block that holds it, or for one at the top of a file, any block.
 import { parseSync } from "oxc-parser";
 
 /** What a test-declaring function declares. */
 export type Kind = "block" | "test";
 
-/** One title: the text it spells and, when it has placeholders, the pattern it matches. */
+/** One title: the text it spells, the pattern its placeholders make, or for a computed one the strings it may take. */
 export interface Title {
   text: string;
   pattern?: RegExp;
+  among?: ReadonlySet<string>;
 }
 
 /** Whether a title matches a name's run of parts. */
 export const titleMatches = (title: Title, name: string): boolean =>
-  title.pattern ? title.pattern.test(name) : title.text === name;
+  title.among
+    ? title.among.has(name)
+    : title.pattern
+      ? title.pattern.test(name)
+      : title.text === name;
 
 /** One `describe` or test: its title last in the chain of the blocks around it, outermost first. */
 export interface Declaration {
@@ -46,6 +55,8 @@ export interface Parsed {
   runnerKeys: Map<string, Kind>;
   /** The keys its declarations destructure, which another file's runner properties may supply. */
   destructures: Set<string>;
+  /** Every string literal it holds, and those of the JSON data it imports: the titles a computed title may take. */
+  strings: Set<string>;
 }
 
 const escapeRegex = (text: string) =>
@@ -57,12 +68,16 @@ const EACH_PLACEHOLDER = /%[spdifjo#]|\$[A-Za-z_][\w.]*/;
 /** The fewest characters outside placeholders a literal needs to count as a title. */
 const MIN_FIXED_TEXT = 8;
 
-/** The title a literal's parts spell, or none when it is mostly placeholders and would match any name. */
-function titleOf(parts: string[]): Title | undefined {
+/**
+ * The title a literal's parts spell, with `.each`'s placeholders when it
+ * declares through `.each`; none when it is mostly placeholders and would
+ * match any name.
+ */
+function titleOf(parts: string[], each: boolean): Title | undefined {
   const whole = parts.join("");
-  if (parts.length === 1 && !EACH_PLACEHOLDER.test(whole))
-    return { text: whole };
-  const fixed = parts.map((part) => part.split(EACH_PLACEHOLDER));
+  const placeholder = each ? EACH_PLACEHOLDER : /(?!)/;
+  if (parts.length === 1 && !placeholder.test(whole)) return { text: whole };
+  const fixed = parts.map((part) => part.split(placeholder));
   if (fixed.flat().join("").trim().length < MIN_FIXED_TEXT) return undefined;
   const pattern = fixed
     .map((pieces) => pieces.map(escapeRegex).join("[^]*"))
@@ -241,9 +256,7 @@ export class UnparsableSource extends Error {}
 
 /** Parse a source, and read the declarer properties it offers to the files that import it. */
 export function parse(source: string, file = "source.ts"): Parsed {
-  const parsed = parseSync(file.endsWith(".tsx") ? file : "source.ts", source, {
-    sourceType: "module",
-  });
+  const parsed = parseSync(file, source, { sourceType: "module" });
   if (parsed.errors.length)
     throw new UnparsableSource(
       `${file} does not parse: ${parsed.errors.map((e) => e.message).join("; ")}`,
@@ -253,8 +266,11 @@ export function parse(source: string, file = "source.ts"): Parsed {
     imported: [] as Array<[string, Kind]>,
     declarators: [] as AstNode[],
     properties: [] as AstNode[],
+    strings: new Set<string>(),
   };
   walk(program, (node) => {
+    const parts = literalParts(node);
+    if (parts?.length === 1) read.strings.add(parts[0] as string);
     read.imported.push(...importedDeclarers(node));
     if (node.type === "VariableDeclarator") read.declarators.push(node);
     if (node.type === "Property") read.properties.push(node);
@@ -269,7 +285,8 @@ export function parse(source: string, file = "source.ts"): Parsed {
   const destructures = new Set(
     read.declarators.flatMap((d) => destructured(d.id).map(([, key]) => key)),
   );
-  return { program, ...read, runnerKeys, destructures };
+  const { properties: _, ...kept } = read;
+  return { program, ...kept, runnerKeys, destructures };
 }
 
 const FUNCTIONS = new Set([
@@ -278,20 +295,30 @@ const FUNCTIONS = new Set([
   "FunctionDeclaration",
 ]);
 
-/** Where a declaration sits: the blocks around it, or none when one of them has a title no literal spells. */
-type Scope = Omit<Declaration, "kind"> | undefined;
+/** Where a declaration sits: the blocks around it. */
+type Scope = Omit<Declaration, "kind">;
+
+/** Whether a declarer callee goes through `.each`, whose rows fill its title's placeholders. */
+function throughEach(node: unknown): boolean {
+  if (!isNode(node)) return false;
+  if (node.type === "CallExpression") return throughEach(node.callee);
+  if (node.type !== "MemberExpression") return false;
+  return identifier(node.property) === "each" || throughEach(node.object);
+}
 
 class Collector {
   readonly found: Declaration[] = [];
   private readonly bound: Bound;
-  constructor(bound: Bound) {
+  private readonly strings: ReadonlySet<string>;
+  constructor(bound: Bound, strings: ReadonlySet<string>) {
     this.bound = bound;
+    this.strings = strings;
   }
 
   /** Collect what `node` declares, in `scope`; a function that is no block's body floats. */
   visit(node: AstNode, scope: Scope): void {
     const within = FUNCTIONS.has(node.type)
-      ? { chain: [], floating: true }
+      ? { chain: scope.chain, floating: true }
       : scope;
     const kind =
       node.type === "CallExpression"
@@ -301,17 +328,37 @@ class Collector {
     else for (const child of childrenOf(node)) this.visit(child, within);
   }
 
+  /** The arguments in a declarer's callee (`.each`'s rows, `.if`'s condition): a modifier's own call declares nothing. */
+  private callee(node: unknown, scope: Scope): void {
+    if (!isNode(node)) return;
+    if (node.type === "CallExpression") {
+      for (const argument of (node.arguments as unknown[]).filter(isNode))
+        this.visit(argument, scope);
+      this.callee(node.callee, scope);
+    } else if (node.type === "MemberExpression")
+      this.callee(node.object, scope);
+  }
+
+  /** A declaration's title: its literal's, or a computed one's, which takes any of the file's strings. */
+  private title(node: AstNode): Title {
+    const parts = literalParts((node.arguments as unknown[])[0]);
+    return (
+      (parts && titleOf(parts, throughEach(node.callee))) ?? {
+        text: "(computed)",
+        among: this.strings,
+      }
+    );
+  }
+
   /** One declaration, and what its body declares inside it. */
   private declaration(node: AstNode, kind: Kind, scope: Scope): void {
     const [first, ...rest] = node.arguments as unknown[];
-    const parts = literalParts(first);
-    const title = parts && titleOf(parts);
-    const inner: Scope =
-      title && scope
-        ? { chain: [...scope.chain, title], floating: scope.floating }
-        : undefined;
-    if (inner) this.found.push({ kind, ...inner });
-    this.visit(node.callee as AstNode, scope);
+    const inner: Scope = {
+      chain: [...scope.chain, this.title(node)],
+      floating: scope.floating,
+    };
+    this.found.push({ kind, ...inner });
+    this.callee(node.callee, scope);
     for (const argument of [first, ...rest].filter(isNode))
       if (argument !== first && FUNCTIONS.has(argument.type))
         for (const child of childrenOf(argument)) this.visit(child, inner);
@@ -328,7 +375,10 @@ export function declarations(
   parsed: Parsed,
   runnerKeys: Bound = new Map(),
 ): Declaration[] {
-  const collector = new Collector(declarers(parsed, runnerKeys));
+  const collector = new Collector(
+    declarers(parsed, runnerKeys),
+    parsed.strings,
+  );
   collector.visit(parsed.program, { chain: [], floating: false });
   return collector.found;
 }

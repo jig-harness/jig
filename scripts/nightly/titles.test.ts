@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TitleIndex } from "./titles.ts";
+import { TitleIndex, UnparsableSource } from "./titles.ts";
 
 const temporary: string[] = [];
 afterAll(() => {
@@ -116,6 +116,7 @@ describe("finding a recorded test in the source", () => {
       true,
     );
   });
+
   test("a test moved to another block no longer answers to its old name", () => {
     const root = repo({
       "lib/a.test.ts": [
@@ -169,5 +170,68 @@ describe("finding a recorded test in the source", () => {
     expect(
       titles.has("lib/a.test.ts", "the card > opens on a tap of its own space"),
     ).toBe(true);
+  });
+  test("a test a callback in a block declares answers only under that block", () => {
+    const root = repo({
+      "lib/a.test.ts": [
+        'describe("the first block", () => {});',
+        'describe("the second block", () => {',
+        '  ["one"].forEach(() => test("a callback\'s test", () => {}));',
+        "});",
+      ].join("\n"),
+    });
+    const titles = new TitleIndex(root);
+    expect(
+      titles.has("lib/a.test.ts", "the second block > a callback's test"),
+    ).toBe(true);
+    expect(
+      titles.has("lib/a.test.ts", "the first block > a callback's test"),
+    ).toBe(false);
+  });
+
+  test("a table-driven test answers under the rows its file writes", () => {
+    const root = repo({
+      "lib/a.test.ts": [
+        'describe("the checker", () => {',
+        '  for (const name of ["accepts a plain name", "refuses an empty name"])',
+        "    test(name, () => {});",
+        "});",
+      ].join("\n"),
+    });
+    const titles = new TitleIndex(root);
+    expect(
+      titles.has("lib/a.test.ts", "the checker > refuses an empty name"),
+    ).toBe(true);
+    expect(
+      titles.has("lib/a.test.ts", "the checker > a row nobody wrote"),
+    ).toBe(false);
+  });
+
+  test("a table-driven test answers under the rows of the JSON its file imports", () => {
+    const root = repo({
+      "lib/cases.json": '[["passes", "accepts a synced catalog"]]\n',
+      "lib/a.test.ts": [
+        'import cases from "./cases.json";',
+        "for (const [, label] of cases) test(String(label), () => {});",
+      ].join("\n"),
+    });
+    const titles = new TitleIndex(root);
+    expect(titles.has("lib/a.test.ts", "accepts a synced catalog")).toBe(true);
+    expect(titles.has("lib/a.test.ts", "a label no row holds")).toBe(false);
+  });
+
+  test("reads a script's imports past its #! line, and refuses an import that does not parse", () => {
+    const root = repo({
+      "lib/suite.ts":
+        '#!/usr/bin/env bun\nexport const suite = () => test("a shared case of note", () => {});\n',
+      "lib/broken.ts": 'export const x = test("unclosed", () => {\n',
+      "lib/a.test.ts": 'import { suite } from "./suite.ts";\nsuite();\n',
+      "lib/b.test.ts": 'import "./broken.ts";\ntest("a test", () => {});\n',
+    });
+    const titles = new TitleIndex(root);
+    expect(titles.has("lib/a.test.ts", "a shared case of note")).toBe(true);
+    expect(() => titles.has("lib/b.test.ts", "a test")).toThrow(
+      UnparsableSource,
+    );
   });
 });
