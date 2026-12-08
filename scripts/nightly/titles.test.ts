@@ -171,6 +171,24 @@ describe("finding a recorded test in the source", () => {
       titles.has("lib/a.test.ts", "the card > opens on a tap of its own space"),
     ).toBe(true);
   });
+
+  test("reads a helper that only calls a runner it destructures", () => {
+    const root = repo({
+      "lib/suite.ts":
+        "export const suite = () => ({ browserIt: hasBrowser ? it : it.skip });\n",
+      "lib/cases.ts": [
+        'import { suite } from "./suite.ts";',
+        "const { browserIt } = suite();",
+        'browserIt("a case the helper declares", () => {});',
+      ].join("\n"),
+      "lib/a.test.ts": 'import "./cases.ts";\n',
+    });
+    const titles = new TitleIndex(root);
+    expect(titles.has("lib/a.test.ts", "a case the helper declares")).toBe(
+      true,
+    );
+  });
+
   test("a test a callback in a block declares answers only under that block", () => {
     const root = repo({
       "lib/a.test.ts": [

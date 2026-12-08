@@ -9,9 +9,10 @@
 // another block no longer answers to its old name. A test declared in a
 // floating function (a shared suite, a helper) may sit under any nesting of
 // the closure's blocks before its own chain, since its caller decides where
-// it runs. The check is an approximation that reads no calls: an unused
-// helper or a computed title can keep an entry here. The nightly run, which
-// knows what ran, reports an entry its file's results no longer name. A title that is neither a literal nor taken from one of its
+// it runs. The check is an approximation that reads no calls or scopes: an
+// unused helper, a computed title or a local function named like a runner can
+// keep an entry here. The nightly run, which knows what ran, reports an entry
+// its file's results no longer name. A title that is neither a literal nor taken from one of its
 // file's string literals cannot be found, so its entry is reported: the
 // remedy is to name the test with a literal.
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -156,13 +157,17 @@ interface Closure {
   blocks: Declaration[];
 }
 
+/** One file read: its imports, and its tree, or its source while no cue to parse it has shown. */
+interface Read {
+  parsed: Parsed | undefined;
+  imports: string[];
+  data: string[];
+  source: string;
+}
+
 /** Finds a recorded test's declaration in a test file and what it imports; reads each file once. */
 export class TitleIndex {
-  /** Each file read: its imports, and its tree when it may declare. */
-  private readonly perFile = new Map<
-    string,
-    { parsed: Parsed | undefined; imports: string[] }
-  >();
+  private readonly perFile = new Map<string, Read>();
   private readonly perDeclarations = new Map<string, Declaration[]>();
   private readonly perTest = new Map<string, Closure>();
   private readonly root: string;
@@ -170,23 +175,30 @@ export class TitleIndex {
     this.root = root;
   }
 
-  private read(path: string) {
+  private read(path: string): Read {
     let known = this.perFile.get(path);
     if (!known) {
       const source = readFileSync(path, "utf8");
-      const file = relative(this.root, path);
-      const parsed =
-        TEST_FILE.test(file) || MAY_DECLARE.test(source)
-          ? parse(source, file)
-          : undefined;
       const all = imports(this.root, path, source);
-      for (const data of all.filter((p) => p.endsWith(".json")))
-        for (const text of jsonStrings(readFileSync(data, "utf8")))
-          parsed?.strings.add(text);
-      known = { parsed, imports: all.filter((p) => SCRIPT.test(p)) };
+      known = {
+        parsed: undefined,
+        imports: all.filter((p) => SCRIPT.test(p)),
+        data: all.filter((p) => p.endsWith(".json")),
+        source,
+      };
+      if (TEST_FILE.test(path) || MAY_DECLARE.test(source))
+        this.parse(path, known);
       this.perFile.set(path, known);
     }
     return known;
+  }
+
+  /** Parse a file read, with the strings of the JSON data it imports. */
+  private parse(path: string, known: Read): void {
+    known.parsed = parse(known.source, relative(this.root, path));
+    for (const data of known.data)
+      for (const text of jsonStrings(readFileSync(data, "utf8")))
+        known.parsed.strings.add(text);
   }
 
   /** The files a test file reaches by relative imports, itself first. */
@@ -225,6 +237,14 @@ export class TitleIndex {
     const runnerKeys = new Map(
       paths.flatMap((path) => [...(this.read(path).parsed?.runnerKeys ?? [])]),
     );
+    // A helper that only calls a runner it destructures shows no cue of its
+    // own, so one that names a runner the closure offers is parsed too.
+    for (const path of paths) {
+      const known = this.read(path);
+      const names = (key: string) => known.source.includes(key);
+      if (!known.parsed && [...runnerKeys.keys()].some(names))
+        this.parse(path, known);
+    }
     const found = paths.flatMap((path) => this.declared(path, runnerKeys));
     all = {
       declarations: found,
