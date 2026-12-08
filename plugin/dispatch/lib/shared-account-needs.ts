@@ -197,7 +197,9 @@ function coalesce(
     const details = [...new Set(group.map((s) => s.detail))].join("; ");
     return {
       ...first,
-      since: group.map((s) => s.since).sort()[0] as string,
+      since: group
+        .map((s) => s.since)
+        .sort((a, b) => a.localeCompare(b))[0] as string,
       window: group.find((s) => s.window !== null)?.window ?? null,
       reason: `URGENT: ${details}. ${first.actionHint}`,
     };
