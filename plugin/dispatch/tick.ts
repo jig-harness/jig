@@ -116,6 +116,7 @@ import { readActInputs } from "./lib/tick-act-inputs.ts";
 import { signInFallbackReport } from "./lib/actions/account-sign-in.ts";
 import { retireStaleWeightsRecords } from "./lib/actions/notify.ts";
 import { standingWeightsKeys } from "./lib/failure-notices.ts";
+import { retireSharedAccountNotices } from "./lib/shared-account-needs.ts";
 import { applyState } from "./lib/tick-apply.ts";
 import { copyAppliedLoad, loadReport } from "./lib/load.ts";
 import { readTickLoad } from "./lib/tick-load.ts";
@@ -478,6 +479,7 @@ async function startAct(started: StartedTick): Promise<void> {
         standingWeightsKeys(context.weights, options.machine),
         stateRoot(),
       );
+      retireSharedAccountNotices(options.machine, context.nowMs, stateRoot());
     } catch (error) {
       started.retireFailed = true;
       receipt.defect = defectOf("start", error);

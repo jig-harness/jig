@@ -18,6 +18,7 @@ import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
 import { accountName, slotsAndStages } from "./account-fields.ts";
+import { accountReserve, outsideConsumers } from "./account-reserve.ts";
 import type { MachineAccount } from "./machine-config.ts";
 import {
   type Checked,
@@ -44,6 +45,8 @@ const ACCOUNT_KEYS = [
   "identity",
   "max_per_account",
   "stages",
+  "outside_consumers",
+  "reserve",
 ];
 
 /** The harness each subscription vendor's own program is. */
@@ -84,12 +87,23 @@ function subscription(
   if (!identity.ok) return identity;
   const served = slotsAndStages(value, where, name.value, maxPerAccount);
   if (!served.ok) return served;
+  const consumers = outsideConsumers(
+    value.outside_consumers,
+    `${where}.outside_consumers`,
+  );
+  if (!consumers.ok) return consumers;
+  const reserve = accountReserve(value.reserve, `${where}.reserve`);
+  if (!reserve.ok) return reserve;
   return ok({
     name: name.value,
     vendor: vendor.value,
     configDir: configDir.value,
     identity: identity.value,
     ...served.value,
+    ...(consumers.value === undefined
+      ? {}
+      : { outsideConsumers: consumers.value }),
+    ...(reserve.value === undefined ? {} : { reserve: reserve.value }),
   });
 }
 

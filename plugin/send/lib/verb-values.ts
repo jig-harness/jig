@@ -99,6 +99,13 @@ export const SEND_VERBS = {
     meaning:
       "Ask the local dispatcher's next tick to clear the provider account's credential need and credential wall",
   },
+  "quota-failure": {
+    stations: ["account"],
+    person: false,
+    args: "--consumer <name> [--window <window>] [--reset-at <iso>] [--reason <text>]",
+    meaning:
+      "Report that an outside consumer sharing the local account failed on its quota: writes a report under the dispatch state that walls the account until the reported reset (or wall_backoff) and raises an urgent shared-account-quota need",
+  },
   pause: {
     stations: ["drive"],
     person: false,

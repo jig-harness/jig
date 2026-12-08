@@ -35,7 +35,13 @@ type Edit = {
 };
 
 const SETTINGS: Record<string, readonly string[]> = {
-  accounts: ["max_per_account", "model", "stages"],
+  accounts: [
+    "max_per_account",
+    "model",
+    "stages",
+    "outside_consumers",
+    "reserve",
+  ],
   priorities: ["enforce"],
   load: [
     "enforce",

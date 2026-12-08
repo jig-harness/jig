@@ -1,5 +1,6 @@
 /** Account admission, launch records and outcomes shared by the apply stages. */
 import type { HostTurn } from "../apply-order.ts";
+import { formatWallBlock } from "../account-reserve.ts";
 import type { SignInChecks } from "./account-sign-in.ts";
 import { identityOf } from "./account-identity.ts";
 import { allowListOf } from "./provider-check.ts";
@@ -152,9 +153,10 @@ function admissionChecks(state: Pick<ApplyState, "machine">): number {
   return Math.max(1, state.machine.accounts.length);
 }
 
-/** What the tick has left for reads that still leaves a runtime launch its preparation and its room; `null` for a tick that keeps no start. */
+/** What the tick has left for reads that still leaves a runtime launch its preparation and its room; `null` for a tick that keeps no start. `checksAhead`: the identity checks admission may still make, 0 for a read of an admitted launch. */
 export function readRoomMs(
   state: Pick<ApplyState, "startedAt" | "machine">,
+  checksAhead = admissionChecks(state),
 ): number | null {
   const left = timeLeftMs(state);
   return left === null
@@ -162,7 +164,7 @@ export function readRoomMs(
     : left -
         settleMs(
           state.machine.runtimeTimeoutMs,
-          admissionChecks(state) + PREPARATION_CALLS + LAUNCH_CALLS,
+          checksAhead + PREPARATION_CALLS + LAUNCH_CALLS,
         ) -
         settleMs(state.machine.workspaceTimeoutMs);
 }
@@ -561,7 +563,13 @@ export async function accountBlock(
       "admission",
     );
   if (state.halted !== undefined) return blocked(state.halted, "admission");
-  refreshWalls(state.table, state.records, currentMs(), state.root);
+  refreshWalls(
+    state.table,
+    state.records,
+    currentMs(),
+    state.root,
+    state.machine.wallBackoffMs,
+  );
   const slots = slotsOf(state.table, record);
   if (slots === undefined)
     return blocked(`${record.account} is no longer in the machine file`);
@@ -738,7 +746,13 @@ export async function admitAccount(
   delete state.admitting;
   if (state.halted !== undefined)
     return { outcome: waits(action, state.halted) };
-  refreshWalls(state.table, state.records, currentMs(), state.root);
+  refreshWalls(
+    state.table,
+    state.records,
+    currentMs(),
+    state.root,
+    state.machine.wallBackoffMs,
+  );
   const checked = await preflightHolds(state, repo, action, pickupDeadlineSec);
   if ("outcome" in checked) return checked;
   const { held } = checked;
@@ -815,7 +829,13 @@ async function changedWhileOpening(
 ): Promise<LaunchOutcome | null> {
   const name = slots.account.name;
   if (state.halted !== undefined) return waits(action, state.halted, name);
-  refreshWalls(state.table, state.records, currentMs(), state.root);
+  refreshWalls(
+    state.table,
+    state.records,
+    currentMs(),
+    state.root,
+    state.machine.wallBackoffMs,
+  );
   if (slots.wallUnrecorded)
     return waits(
       action,
@@ -826,7 +846,7 @@ async function changedWhileOpening(
   if (slots.wall !== null)
     return waits(
       action,
-      `${name} was walled until ${slots.wall.resetAt} while the workspace opened`,
+      `${name} was ${formatWallBlock(slots.wall)} while the workspace opened`,
       name,
       "accounts",
     );

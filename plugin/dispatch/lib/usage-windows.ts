@@ -53,6 +53,7 @@ import {
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { stateRoot } from "../receipts.ts";
 import { providerSignInNeeded } from "./account-startup.ts";
+import { subscriptionLineUsage } from "./codex-usage.ts";
 import { displayUsageWindow } from "./usage-display.ts";
 import type { LineUsage } from "./dashboard-contract.ts";
 import type { MachineAccount } from "./machine-config.ts";
@@ -78,7 +79,13 @@ const USAGE_TIMEOUT_MS = 10_000;
 /** The account a reading belongs to. */
 type UsageAccount = Pick<
   MachineAccount,
-  "name" | "vendor" | "configDir" | "identity" | "provider"
+  | "name"
+  | "vendor"
+  | "configDir"
+  | "identity"
+  | "provider"
+  | "outsideConsumers"
+  | "reserve"
 >;
 
 /** What the last read of an account found, as kept. */
@@ -399,6 +406,8 @@ export function lineUsage(
   root = stateRoot(),
   nowMs = currentMs(),
 ): LineUsage | null {
+  if (account.provider === undefined)
+    return subscriptionLineUsage(account, nowMs);
   const reading = readUsageReading(account, root);
   if (reading === null) return null;
   const windows = reading.windows;

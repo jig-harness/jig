@@ -2,7 +2,7 @@
   "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
   "schema": 1,
   "latestRelease": {
-    "version": "0.391.2",
+    "version": "0.392.0",
     "date": "2026-12-08"
   },
   "releases": [
@@ -684,6 +684,20 @@
               "value": "path"
             }
           ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.392.0",
+      "actions": [
+        {
+          "id": "0.392.0#a8cea40e",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "Shared-account quota reserves in `dispatch.yaml` and `dispatch.local.yaml`: accounts can declare `outside_consumers` and a per-window `reserve` (free percentage kept for outside consumers, such as `reserve: { weekly: 20 }`). Admission reads Codex rollout `rate_limits` dynamically from each account's configured `config_dir`, stops admitting new launches at or above `100% - reserve`, resumes once the window resets, and holds shared Codex accounts closed as unread when their usage telemetry cannot be read, may be incomplete, or lacks a reserved window.",
+          "instruction": "On dispatcher hosts where a subscription login is shared with an outside consumer, declare `outside_consumers` and `reserve` on that account in `dispatch.local.yaml` and verify with `jig dispatch line --json`.",
+          "hints": []
         }
       ],
       "retracts": []

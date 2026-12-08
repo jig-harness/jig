@@ -602,6 +602,20 @@ export function holdsBefore(
 }
 
 /**
+ * Mark the memory and account slots this tick's launches hold now; the
+ * returned call puts them back, for a launch that stops right after its
+ * admission. Validation runs are not restored: use it only for a kind that
+ * counts none, such as the steward.
+ */
+export function markSpent(state: LoadState): () => void {
+  const { spentBytes, spentSlots } = state;
+  return () => {
+    state.spentBytes = spentBytes;
+    state.spentSlots = spentSlots;
+  };
+}
+
+/**
  * Count (`sign` 1) or give back (`sign` -1) a launch another tick admitted
  * while this one waited outside the act lock (`act-yield.ts`): its memory
  * among the earlier launches' reservations, its account slot and the

@@ -142,6 +142,8 @@ export type NeedCause =
 /** One thing the line waits on a person for. */
 export interface LineNeed {
   cause: NeedCause;
+  /** Set when the need requires urgent human attention (for example a shared account nearing or hitting its quota limit). */
+  urgent?: true;
   /** What the person does about it (`shared/acts.ts`). Absent from a line written before it was kept; a reader then derives it the same way. */
   act?: NeedAct;
   /** The stage it is about. */
@@ -198,24 +200,28 @@ export interface LineWall {
   source: string;
 }
 
-/** One usage window of a plan that reports them (OpenCode Go), as last read. */
+/** One usage window of a plan or subscription that reports them, as last read. */
 export interface LineUsageWindow {
-  /** `rolling` (five hours), `weekly` or `monthly`. */
+  /** `short` (Codex <=24h), `rolling` (five hours), `weekly` or `monthly`. */
   name: string;
-  /** `rate-limited` once the window is spent, or `reset` after the stored window ends. */
+  /** `ok`, `reserved` (at or above declared reserve), `rate-limited` once the window is spent, or `reset` after the stored window ends. */
   status: string;
   /** Null when the cached utilization expired. */
   percent: number | null;
   resetsAt: string;
+  /** Declared free-percent reserve for this window, when configured. */
+  reserve?: number;
 }
 
-/** An account's usage windows as last read before a launch on it (`usage-windows.ts`). */
+/** An account's usage windows as last read (`usage-windows.ts`, `codex-usage.ts`). */
 export interface LineUsage {
   /** When the windows were read; `null` when no read has succeeded. */
   readAt: string | null;
   windows: LineUsageWindow[];
-  /** The last read, when it failed: the launch went ahead and nothing was parked. */
+  /** The last read, when it failed or could not be read. */
   failure: { at: string; code: string; reason: string } | null;
+  /** Set when usage telemetry could not be read for this account. */
+  unread?: string;
 }
 
 /** One account on this machine. */
@@ -230,6 +236,10 @@ export interface LineAccount {
   held: number;
   /** The launching stages it serves, when the machine file narrows them (`accounts[].stages`); absent, every one. */
   stages?: string[];
+  /** Outside consumers declared as sharing this account (`accounts[].outside_consumers`); absent when unshared. */
+  outsideConsumers?: string[];
+  /** Declared free-percent reserve per usage window (`accounts[].reserve`); absent when none. */
+  reserve?: Record<string, number>;
   wall: LineWall | null;
   /** A launch ended on this account's wall and the wall was never recorded: no launch is admitted until a person clears that record. */
   wallUnrecorded: boolean;
