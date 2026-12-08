@@ -1035,7 +1035,10 @@ re-arm hands to the next pass as guidance. Choosing **Finish by hand** or
 **Re-scope or close**, or writing a free answer, keeps the drive stopped. The
 re-arm that reads it records the answer, stops with
 [`INDETERMINATE`](../../protocol/drive-exits.md) for you to act on, and asks
-nothing again, until you arm it with `--past-ceiling`. `jig dispatch` reads
+nothing again, until you arm it with `--past-ceiling`. Its closing report
+names the park and your answer as a stop you chose, with cause
+`needs-person` and the next step to carry the answer out or arm past the
+ceiling, never as a tool failure to investigate. `jig dispatch` reads
 the answer too and launches no re-arm for it: it reports the drive as stopped
 by you, naming the decision and the option you chose, and leaves the pull
 request's labels as parked. Only **Continue driving** and **Allow one more
