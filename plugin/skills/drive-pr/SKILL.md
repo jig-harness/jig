@@ -4587,7 +4587,9 @@ see `mailbox.ts`'s own doc comment for why acking is not folded into
   (Bun: `bun patch <package>`, then `bun patch --commit <package>`; the private copy
   `bun patch` makes may keep a read-only mode, and its files, no longer
   shared, can be made writable before you edit them; other package
-  managers have equivalents, such as `pnpm patch` and `patch-package`).
+  managers have equivalents, such as `pnpm patch`. For `patch-package`,
+  first make a private copy to edit, then generate the committed patch from
+  that copy; never edit the installed package).
   When a check says an installed dependency is modified (it does not match
   its published bytes), remove this worktree's `node_modules` and reinstall
   with the repository's declared package manager from a clean source; never refresh a vendored
