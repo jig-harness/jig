@@ -166,6 +166,65 @@ describe("a pass's cost", () => {
     });
   });
 
+  test("a model that used no tokens does not name the usage", () => {
+    const context = (model: string) =>
+      JSON.stringify({ type: "turn_context", payload: { model } });
+    const total = (input_tokens: number) =>
+      JSON.stringify({
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: {
+              input_tokens,
+              cached_input_tokens: 0,
+              output_tokens: 0,
+            },
+          },
+        },
+      });
+    const rollout = [context("a"), total(100), context("b"), total(100)].join(
+      "\n",
+    );
+    for (const read of [
+      codex.usage(rollout),
+      codex.usage([context("a"), total(100), context("b")].join("\n")),
+    ])
+      expect(read).toMatchObject({ ok: true, value: { model: "a" } });
+    expect(
+      codex.usageBySource?.([rollout, `${context("c")}\n${total(0)}`]),
+    ).toMatchObject({ ok: true, value: { usage: { model: "a" } } });
+    // Tokens no turn named stay unnamed.
+    expect(codex.usage(`${total(100)}\n${context("b")}`)).toMatchObject({
+      ok: true,
+      value: { model: null },
+    });
+
+    const request = (id: string, model: string, input_tokens: number) =>
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          id,
+          model,
+          usage: {
+            input_tokens,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+            output_tokens: 0,
+          },
+        },
+      });
+    expect(
+      claudeCode.usage(
+        [
+          request("1", "a", 100),
+          request("2", "b", 0),
+          request("3", "b", 0),
+        ].join("\n"),
+      ),
+    ).toMatchObject({ ok: true, value: { model: "a" } });
+  });
+
   test("a Codex rollout with no total makes its launch's usage unavailable", () => {
     const whole = fixture("codex-rollout-usage.jsonl");
     const none = JSON.stringify({ type: "session_meta", payload: {} });

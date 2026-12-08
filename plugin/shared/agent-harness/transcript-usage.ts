@@ -139,10 +139,11 @@ function claudeRequest(
   };
 }
 
-/** The model that wrote the most output among `requests`. */
+/** The model that wrote the most output among the requests that used tokens, or among all of them where none did. */
 function mainModel(requests: readonly Request[]): string | null {
+  const used = requests.filter((r) => r.input + r.output > 0);
   const output = new Map<string, number>();
-  for (const r of requests)
+  for (const r of used.length > 0 ? used : requests)
     if (r.model !== null)
       output.set(r.model, (output.get(r.model) ?? 0) + r.output + 1);
   let best: string | null = null;
@@ -178,6 +179,19 @@ interface CodexRollout {
 
 function usedTokens(use: ModelUsage): boolean {
   return use.inputTokens + use.outputTokens > 0;
+}
+
+/**
+ * The model of the last rise that used tokens, so where one model used them
+ * all it is that one, and a later turn that used nothing does not name the
+ * usage. `named` where no rise used any.
+ */
+function codexModel(
+  rises: readonly ModelUsage[],
+  named: string | null,
+): string | null {
+  const last = rises.findLast(usedTokens);
+  return last === undefined ? named : last.model;
 }
 
 /** Each model's share of `uses`; `undefined` where fewer than two used any tokens, and `model` and the totals then say it all. */
@@ -316,13 +330,13 @@ export function codexUsageBySource(
 function codexTotalOf(rollouts: readonly CodexRollout[]): HarnessUsage {
   const sum = (of: (usage: HarnessUsage) => number) =>
     rollouts.reduce((total, r) => total + of(r.usage), 0);
-  const byModel = byModelOf(rollouts.flatMap((r) => r.rises));
-  const used = rollouts.filter((r) => r.rises.some(usedTokens));
+  const rises = rollouts.flatMap((r) => r.rises);
+  const byModel = byModelOf(rises);
   return {
     ...(byModel === undefined ? {} : { byModel }),
     inputTokens: sum((u) => u.inputTokens),
     outputTokens: sum((u) => u.outputTokens),
-    model: (used.at(-1) ?? rollouts.at(-1))?.usage.model ?? null,
+    model: codexModel(rises, rollouts.at(-1)?.usage.model ?? null),
     costUsd: null,
     tokens: {
       input: sum((u) => u.tokens?.input ?? 0),
@@ -383,7 +397,7 @@ function codexRollout(text: string): Outcome<CodexRollout, NotSupplied> {
     ...(byModel === undefined ? {} : { byModel }),
     inputTokens: input,
     outputTokens: output,
-    model,
+    model: codexModel(rises, model),
     costUsd: null,
     // A rollout names no cache writes: its cached input is what was read.
     tokens: {
