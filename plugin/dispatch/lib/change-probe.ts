@@ -62,7 +62,7 @@ import { forgeProbeMs } from "./probe-config.ts";
 import { readProbeFile, writeProbeFile } from "./probe-file.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import {
-  DEFAULT_PROBE_SHARE,
+  effectiveProbeShare,
   inProbe,
 } from "../../shared/outbound/probe-share.ts";
 import {
@@ -619,7 +619,7 @@ function tooSoon(
   const floor = floorSeconds(
     forgeSpends(previous.spends),
     "forge",
-    machine.probeShare ?? DEFAULT_PROBE_SHARE,
+    effectiveProbeShare("github", machine.probeShare),
   ).seconds;
   if (floor * 1000 <= (forgeProbeMs(machine) ?? 0)) return null;
   const next = previous.probedAt + floor * 1000 * FLOOR_SLACK;
