@@ -10,5 +10,6 @@ release: patch
   other worktree on the machine. They name the declared routes instead: a
   version bump in the manifest and lockfile, or a patch committed to the
   repository (`bun patch <package>` and `bun patch --commit` with Bun), and
-  say that a failing vendored-copy check is answered by reinstalling from a
-  clean cache, not by refreshing the copy. **Consumer action:** none.
+  say that a check reporting a modified installed dependency is answered by
+  reinstalling from a clean cache, not by refreshing a vendored copy from
+  it. **Consumer action:** none.

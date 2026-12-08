@@ -1031,14 +1031,17 @@ implementation. Skip this check for issues about the repository's own code.
    so an edit there changes the dependency for every other worktree on the
    machine. Change a dependency's behaviour only through a version bump in
    the manifest and lockfile, or through a patch committed to the repository
-   (Bun: `bun patch <package>`, then `bun patch --commit`, with `chmod -R
-   u+w node_modules/<package>` in between when the copy it makes is
-   read-only; other package managers have equivalents, such as `pnpm patch`
-   and `patch-package`). When a check says an installed dependency is
-   modified, or a vendored copy no longer matches its installed source,
-   reinstall from a clean cache (`bun pm cache rm`, remove `node_modules`,
-   then `bun install`) instead of refreshing the vendored copy from the
-   installed files.
+   (Bun: `bun patch <package>`, then `bun patch --commit`; the private copy
+   `bun patch` makes may keep a read-only mode, and its files, no longer
+   shared, can be made writable before you edit them; other package
+   managers have equivalents, such as `pnpm patch` and `patch-package`).
+   When a check says an installed dependency is modified (it does not match
+   its published bytes), reinstall it from a clean cache (`bun pm cache rm`,
+   remove `node_modules`, then `bun install`) and never refresh a vendored
+   copy from it. Other worktrees holding the same modified file report it
+   the same way and reinstall too. A vendored copy that is stale against an
+   installed dependency that verifies, or that was just reinstalled, is
+   refreshed with its regenerate command as usual.
 
    **Pickup footprint (exact) — after reading the code, before delegating.**
    Once the item is claimed and you have read the code the change concerns,
