@@ -201,6 +201,46 @@ describe("unreadable outside-consumer reports", () => {
   });
 });
 
+describe("outside-consumer report paths that hold no valid report", () => {
+  const invalid = [
+    "{not json",
+    "[]",
+    JSON.stringify({ account: "codex-shared", reportedAt: NOW_ISO }),
+  ];
+
+  it.each(invalid)("holds a shared account on the report %s", (body) => {
+    const root = temp();
+    const shared = account(join(root, "home"));
+    const dir = join(root, "outside-quota", shared.name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "bad.json"), body);
+    const wall = outsideQuotaWall(shared, NOW_MS, BACKOFF_MS, root);
+    expect(wall?.source).toContain("not a valid");
+    const { outsideConsumers: _, ...unshared } = shared;
+    expect(outsideQuotaWall(unshared, NOW_MS, BACKOFF_MS, root)).toBeNull();
+  });
+
+  it.each(["outside-quota", "outside-quota/codex-shared"])(
+    "holds a shared account when %s is a file",
+    (path) => {
+      const root = temp();
+      const shared = account(join(root, "home"));
+      mkdirSync(join(root, path, ".."), { recursive: true });
+      writeFileSync(join(root, path), "");
+      const wall = outsideQuotaWall(shared, NOW_MS, BACKOFF_MS, root);
+      expect(wall?.source).toContain("unread");
+    },
+  );
+
+  it("ignores a file beside the report directories", () => {
+    const root = temp();
+    mkdirSync(join(root, "outside-quota"));
+    writeFileSync(join(root, "outside-quota", "notes"), "");
+    const shared = account(join(root, "home"));
+    expect(outsideQuotaWall(shared, NOW_MS, BACKOFF_MS, root)).toBeNull();
+  });
+});
+
 describe("one quota incident, one notice", () => {
   it("joins a breach and the reports of the same reset", () => {
     const root = temp();

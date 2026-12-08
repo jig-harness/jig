@@ -12,8 +12,9 @@
  * An active report walls the account until its reported `resetAt`, or until
  * `reportedAt + wallBackoffMs` when no reset was given, and raises an urgent
  * `shared-account-quota` need. Expired reports are pruned on read unless
- * `prune: false` is passed. A report directory or file that cannot be read
- * is not an empty one: a shared account is held while it stays unread.
+ * `prune: false` is passed. Only an absent report path is no report: a
+ * directory or file that cannot be read, or a report file that is not a valid
+ * report, holds a shared account while it stays that way.
  */
 import {
   mkdirSync,
@@ -130,10 +131,9 @@ function parseReportMapping(
   };
 }
 
-/** Why `path` could not be read, or `null` for one that is not there (`ENOENT`, or a stray file where a directory goes). */
+/** Why `path` could not be read, or `null` for one that is not there. */
 function readFailure(error: unknown, path: string): string | null {
-  const code = (error as NodeJS.ErrnoException).code;
-  if (code === "ENOENT" || code === "ENOTDIR") return null;
+  if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
   swallow(error, `could not read outside-quota path ${path}`);
   return `could not read ${path}: ${(error as Error).message}`;
 }
@@ -150,19 +150,30 @@ function readReportFile(
     if (why !== null) unread.push(why);
     return null;
   }
+  const invalid = `${path} is not a valid outside-consumer quota report`;
   try {
     const value: unknown = JSON.parse(text);
-    return isMapping(value) ? parseReportMapping(value) : null;
+    const report = isMapping(value) ? parseReportMapping(value) : null;
+    if (report === null) unread.push(invalid);
+    return report;
   } catch (error) {
-    swallow(error, `${path} is not a valid outside-consumer quota report`);
+    swallow(error, invalid);
+    unread.push(invalid);
     return null;
   }
 }
 
-function dirEntries(dir: string, unread: string[]): string[] {
+/** The names under `dir`; `strayFile` says a file at `dir` is no report directory. */
+function dirEntries(
+  dir: string,
+  unread: string[],
+  strayFile = false,
+): string[] {
   try {
     return readdirSync(dir);
   } catch (error) {
+    if (strayFile && (error as NodeJS.ErrnoException).code === "ENOTDIR")
+      return [];
     const why = readFailure(error, dir);
     if (why !== null) unread.push(why);
     return [];
@@ -227,7 +238,8 @@ export function scanOutsideQuotaReports(
   const unread: string[] = [];
   for (const dirName of dirEntries(base, unread)) {
     const dir = join(base, dirName);
-    for (const file of dirEntries(dir, unread)) {
+    // A file beside the report directories is ignored unless it took this account's place.
+    for (const file of dirEntries(dir, unread, dirName !== account.name)) {
       if (!file.endsWith(".json")) continue;
       const found = resolveActiveReport(
         join(dir, file),
