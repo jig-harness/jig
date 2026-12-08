@@ -747,6 +747,31 @@ function sessionOf(
   };
 }
 
+function localSettingsNeeds(input: LineInput): LineNeed[] {
+  const reason = input.machine.localProblem;
+  if (reason === undefined) return [];
+  const cause = "dispatch-local-settings";
+  const known = input.previousNeeds?.find((need) => need.cause === cause);
+  return [
+    {
+      cause,
+      act: "Investigate",
+      stage: "steer",
+      repo: "host",
+      target: cause,
+      title: "Host-local dispatch settings are invalid",
+      reason,
+      since: known?.since ?? input.finishedAt,
+      pr: null,
+      item: null,
+      url: null,
+      workspaces: [],
+      decisions: [],
+      notified: null,
+    },
+  ];
+}
+
 export function buildLine(input: LineInput): LineSnapshot {
   const views = input.reports.flatMap((report) =>
     report.slug === null
@@ -778,6 +803,9 @@ export function buildLine(input: LineInput): LineSnapshot {
     ...(input.machine.localSources === undefined
       ? {}
       : { localSources: input.machine.localSources }),
+    ...(input.machine.localValues === undefined
+      ? {}
+      : { localValues: input.machine.localValues }),
     intervalMs: input.machine.intervalMs,
     longestTickMs: Math.max(...recentTicksMs),
     recentTicksMs,
@@ -806,6 +834,7 @@ export function buildLine(input: LineInput): LineSnapshot {
       .filter((s): s is LineSession => s !== null),
     needs: [
       ...outboundNeeds(input, input.previousNeeds ?? [], input.finishedAt),
+      ...localSettingsNeeds(input),
       ...views.flatMap((v) =>
         needsOf(v, input.finishedAt, input.previousNeeds ?? []),
       ),

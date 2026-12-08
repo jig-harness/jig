@@ -395,7 +395,8 @@ open, that has none, or whose pull request cannot be read reads as
 `pr_open`, nothing moves before the merge.
 
 After the merge, the item moves to `done`, or to `ops_pending` while a
-manual step remains. A team whose `done` means merged and verified by
+manual step it holds itself remains (it carries the manual-operations
+label); a step filed as an item of its own does not keep it open. A team whose `done` means merged and verified by
 someone else sets `do_item.post_merge_state` to `in_review` or
 `ops_pending`: no agent then moves the item further, and the closing comment
 says who closes it (`do_item.post_merge_closer`). That needs

@@ -422,6 +422,19 @@ function addTickLocked(receipt: TickReceipt, sweep: boolean): Outcome<void> {
   );
 }
 
+/** A partial tick can keep the earlier machine snapshot and still report its own load. */
+function withCurrentLoadSettings<T>(
+  previous: Record<string, T> | undefined,
+  current: Record<string, T> | undefined,
+): Record<string, T> {
+  return Object.fromEntries([
+    ...Object.entries(previous ?? {}).filter(
+      ([key]) => !key.startsWith("load."),
+    ),
+    ...Object.entries(current ?? {}).filter(([key]) => key.startsWith("load.")),
+  ]);
+}
+
 /** Explain the local settings that shaped this tick's reported decisions. */
 function withSettingReasons(
   line: LineSnapshot,
@@ -438,20 +451,25 @@ function withSettingReasons(
         };
   const load = receipt.load;
   if (load === undefined) return withPriorities;
-  const localSources = { ...withPriorities.localSources };
-  for (const key of ["load.enforce", "load.load_per_core"])
-    delete localSources[key];
-  for (const [key, source] of Object.entries(machine.localSources ?? {}))
-    if (key === "load.enforce" || key === "load.load_per_core")
-      localSources[key] = source;
-  const { localSources: _previousSources, ...withoutPreviousSources } =
-    withPriorities;
-  // A partial tick can keep the earlier machine snapshot and still report its own load.
+  const {
+    localSources: previousSources,
+    localValues: previousValues,
+    ...withoutPreviousSettings
+  } = withPriorities;
+  const localSources = withCurrentLoadSettings(
+    previousSources,
+    machine.localSources,
+  );
+  const localValues = withCurrentLoadSettings(
+    previousValues,
+    machine.localValues,
+  );
   const threshold = machine.localSources?.["load.load_per_core"];
   const enforce = machine.localSources?.["load.enforce"];
   return {
-    ...withoutPreviousSources,
+    ...withoutPreviousSettings,
     ...(Object.keys(localSources).length === 0 ? {} : { localSources }),
+    ...(Object.keys(localValues).length === 0 ? {} : { localValues }),
     load: {
       ...load,
       ...(enforce === undefined
