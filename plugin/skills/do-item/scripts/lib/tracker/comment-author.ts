@@ -29,6 +29,8 @@ export function trackerCommentTrust(
           ...(signal === undefined ? {} : { signal }),
           ...(direct
             ? {
+                // The endpoint is not what a kept answer is keyed by.
+                permissionStore: null,
                 async readPermission(repo, login, options) {
                   const deadline = AbortSignal.timeout(
                     (options.timeoutSec ?? 10) * 1000,
