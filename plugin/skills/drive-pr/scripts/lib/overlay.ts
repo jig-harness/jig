@@ -15,21 +15,18 @@ import { MODEL_TOKEN_PATTERN } from "../../../do-item/scripts/lib/routing-fields
 import { isAbsolute, join } from "node:path";
 import { ciRepairSettings } from "../../../../shared/ci-status.ts";
 import { attempt, ok, type Outcome } from "../../../../shared/outcome.ts";
-import {
-  layersFingerprint,
-  mergeLayers,
-} from "../../../../shared/config-layers.ts";
+import { layersFingerprint } from "../../../../shared/config-layers.ts";
 import { DecodeError, isDistinctNameList } from "../../../../shared/guards.ts";
 import {
   botEntries,
   configSource,
   consumerRoot,
-  layeredConfig,
   readConfig,
   readRemoteName,
   remoteName,
   type ReviewBot,
 } from "../../../../shared/consumer.ts";
+import { ciRepairPolicySource } from "../../../../shared/ci-repair-policy.ts";
 import {
   POLICY_BASE_VARIABLE,
   POLICY_BOUND_VARIABLE,
@@ -67,55 +64,20 @@ export function readOptionalOverlay(): Record<string, unknown> {
 /**
  * Configuration that controls a CI-repair delegate.  A driver reads the
  * repository layer of this control-plane choice from its reviewed base
- * snapshot: the pull request it repairs must not select its own repair skill
- * or model.  The user and environment layers still apply above that snapshot.
- * Outside a driver, retain the ordinary working-tree configuration used by a
- * manual repair.
+ * snapshot (`shared/ci-repair-policy.ts`): the pull request it repairs must
+ * not select its own repair skill or model.  The user and environment
+ * layers still apply above that snapshot.  Outside a driver, retain the
+ * ordinary working-tree configuration used by a manual repair.
  */
 export function ciRepairPolicyOverlay(): Record<string, unknown> {
-  const baseCommit = (process.env[POLICY_BASE_VARIABLE] ?? "").trim();
-  const boundCommit = (process.env[POLICY_BOUND_VARIABLE] ?? "").trim();
-  // An empty policy base occurs outside a driver too, where a manual repair
-  // reads its checkout.  A driver marks a failed lookup separately: letting
-  // that path read the checkout would let the PR select its own repair
-  // routing precisely when the trusted policy is unavailable.
-  if (baseCommit === "") {
-    if (process.env.DRIVE_PR_POLICY_BASE_UNREADABLE !== "1")
-      return readOptionalOverlay();
-    throw new DecodeError(
-      configSource("routing.subagents.ci_repair"),
-      "$.routing.subagents.ci_repair",
-      "the base branch's configuration cannot be read (no base-branch snapshot is available)",
-    );
-  }
-  const commit = boundCommit || baseCommit;
-  const variable =
-    boundCommit === "" ? POLICY_BASE_VARIABLE : POLICY_BOUND_VARIABLE;
-  const branch = boundCommit === "" ? "base" : "integration";
-  const root = consumerRoot(process.cwd(), process.env);
-  const snapshot = readSnapshotAt(
-    commit,
-    variable,
-    branch,
-    process.env,
-    root,
-    false,
+  const source = ciRepairPolicySource();
+  if (source.from === "working-tree") return readOptionalOverlay();
+  if (source.from === "trusted") return source.values;
+  throw new DecodeError(
+    configSource("routing.subagents.ci_repair"),
+    "$.routing.subagents.ci_repair",
+    `the ${source.branch} branch's configuration cannot be read (${source.reason})`,
   );
-  if (snapshot.from !== "base") {
-    const reason =
-      snapshot.from === "unreadable"
-        ? snapshot.reason
-        : "no base-branch snapshot is available";
-    throw new DecodeError(
-      configSource("routing.subagents.ci_repair"),
-      "$.routing.subagents.ci_repair",
-      `the ${branch} branch's configuration cannot be read (${reason})`,
-    );
-  }
-  // A null repository text keeps the pull request's file and JIG_OVERLAY out:
-  // only the person- and run-owned layers may override the trusted snapshot.
-  const hostLayers = layeredConfig(root, process.env, null).values;
-  return mergeLayers(snapshot.values, hostLayers);
 }
 
 function section(name: string): Record<string, unknown> {

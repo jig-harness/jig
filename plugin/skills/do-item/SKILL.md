@@ -135,6 +135,11 @@ bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../dispatch/bunfig.toml" "${C
 ```
 
 Use `scout`, `review_standard`, `review_high_risk` or `ci_repair`.
+The `ci_repair` role reads its repository configuration from the trusted
+base snapshot a driver names (`$DRIVE_PR_POLICY_BASE`, or
+`$DRIVE_PR_POLICY_BOUND` for a stacked pull request), never a pull
+request's own checkout, and a snapshot it cannot read fails the resolution;
+inside a driver a repaired branch never routes its own repair delegate.
 Use the returned `model` when the harness accepts it and the effective
 agent definition leaves its model open. A null result keeps the step’s
 existing model choice, normally inherited from the parent session. A pinned

@@ -1873,6 +1873,13 @@ Then:
   Substitute `<stage>` only when the trusted pass context supplies one;
   otherwise omit that final argument.
 
+  The helper resolves the `ci_repair` role from the same trusted base
+  snapshot and host-layer policy as the driver's own CI-repair reads
+  (`$DRIVE_PR_POLICY_BASE`, or the integration branch's
+  `$DRIVE_PR_POLICY_BOUND` for a stacked pull request), never the pull
+  request's checkout, and a snapshot it cannot read fails the resolution —
+  so the branch being repaired never routes its own repair delegate.
+
   Use the returned `model` if the delegated harness accepts it and the
   effective agent definition leaves it open. A null result or pinned
   definition keeps the existing model. When the harness cannot accept a
