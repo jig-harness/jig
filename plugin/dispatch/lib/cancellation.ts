@@ -5,7 +5,8 @@ import type { ReadRecord } from "./launches.ts";
  * (`LaunchExit.wrapperRefused`): its account parked on a spent usage window
  * (`rate-limited`), the provider refused its key (`unauthorized`), the
  * credential command failed or hit its own rate limit, the command timed
- * out (`unreachable`), or the account changed since admission (`changed`).
+ * out (`unreachable`), the account changed since admission (`changed`), or
+ * the per-launch provider forwarder could not start (`redirect-guard`).
  */
 export type WrapperRefusal =
   | "rate-limited"
@@ -13,7 +14,8 @@ export type WrapperRefusal =
   | "credential-rate-limited"
   | "unauthorized"
   | "unreachable"
-  | "changed";
+  | "changed"
+  | "redirect-guard";
 
 /**
  * Whether the launch's wrapper refused it before its stage started
@@ -36,8 +38,8 @@ const PARKING: ReadonlySet<WrapperRefusal> = new Set([
 /**
  * Whether the wrapper refused the launch before its stage because the
  * account is parked or held: the work is launched again once the account
- * admits it. A refusal that holds nothing (`unreachable`, `changed`) is not
- * one, and counts as an attempt, so a refusal that repeats every tick is
+ * admits it. A refusal that holds nothing (`unreachable`, `changed`,
+ * `redirect-guard`) is not one, and counts as an attempt, so a refusal that repeats every tick is
  * bounded by the drive's attempt limits.
  */
 export function parkedBeforeStage(r: ReadRecord): boolean {

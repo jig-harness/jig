@@ -613,9 +613,10 @@ throw new Error("the OpenCode wrapper did not finish: " + readProcessStartupLog(
         ).toBe(true);
         const stage = JSON.parse(readFileSync(stageFile, "utf8"));
         expect(stage).toMatchObject(expected);
-        expect(JSON.parse(stage.OPENCODE_CONFIG_CONTENT)).toMatchObject({
-          providers: { [provider]: { settings: { baseURL: baseUrl } } },
-        });
+        expect(
+          JSON.parse(stage.OPENCODE_CONFIG_CONTENT)?.providers?.[provider]
+            ?.settings?.baseURL,
+        ).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{64}$/);
       }
     },
     30_000,

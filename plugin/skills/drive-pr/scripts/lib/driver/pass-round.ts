@@ -10,6 +10,11 @@
 import { StringDecoder } from "node:string_decoder";
 import { recordRoundSession } from "../../../../../dispatch/lib/round-sessions.ts";
 import {
+  CODEX_NAME,
+  CODEX_PROFILE_BASE_URL_ENV,
+  withCodexProfileBaseUrl,
+} from "../../../../../shared/agent-harness/codex.ts";
+import {
   type AgentHarness,
   harnessOfProgram,
   type PermissionRequestScanner,
@@ -190,6 +195,49 @@ function observePassOutput(
   };
 }
 
+function preparePassSpawn(
+  argv: string[],
+  harness: AgentHarness | null,
+  options: RunOptions,
+):
+  | {
+      ok: true;
+      argv: string[];
+      env: Record<string, string | undefined> | undefined;
+    }
+  | { ok: false; result: RoundPassResult } {
+  const baseEnv = options.env ?? process.env;
+  const profileBaseUrl = baseEnv[CODEX_PROFILE_BASE_URL_ENV];
+  let env: Record<string, string | undefined> | undefined =
+    harness?.environment.headlessVariables === undefined
+      ? options.env
+      : { ...baseEnv, ...harness.environment.headlessVariables(baseEnv) };
+  if (typeof profileBaseUrl !== "string" || profileBaseUrl === "")
+    return { ok: true, argv, env };
+  if (harness?.name !== CODEX_NAME) {
+    console.error(
+      `drive.ts: ${CODEX_PROFILE_BASE_URL_ENV} requires a Codex pass command`,
+    );
+    return {
+      ok: false,
+      result: {
+        code: 2,
+        stdout: "",
+        stderr: "",
+        stderrTail: "",
+        timedOut: false,
+        spawnFailed: true,
+        bufferExceeded: false,
+        providerWall: null,
+        permissionRequest: null,
+      },
+    };
+  }
+  env = { ...(env ?? baseEnv) };
+  delete env[CODEX_PROFILE_BASE_URL_ENV];
+  return { ok: true, argv: withCodexProfileBaseUrl(argv, profileBaseUrl), env };
+}
+
 /** Stamp a pass's round at spawn and record its id as soon as it is known. */
 export async function runRoundPass(
   argv: string[],
@@ -203,23 +251,16 @@ export async function runRoundPass(
       recordSession(launch, pr, round, id, startedAt);
   };
   const harness = harnessOfProgram(argv[0]);
+  const prepared = preparePassSpawn(argv, harness, options);
+  if (!prepared.ok) return prepared.result;
   const output = observePassOutput(
     harness,
     options,
     launch === null ? null : keep,
   );
-  const result = await runObservedPass(argv, {
+  const result = await runObservedPass(prepared.argv, {
     ...options,
-    ...(harness?.environment.headlessVariables === undefined
-      ? {}
-      : {
-          env: {
-            ...(options.env ?? process.env),
-            ...harness.environment.headlessVariables(
-              options.env ?? process.env,
-            ),
-          },
-        }),
+    ...(prepared.env === undefined ? {} : { env: prepared.env }),
     stdout: "inherit",
     stderr: "inherit",
     detached: true,
