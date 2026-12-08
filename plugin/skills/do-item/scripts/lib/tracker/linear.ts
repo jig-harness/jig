@@ -46,6 +46,7 @@ import {
 } from "./linear-pool.ts";
 import * as lf from "./linear-facets.ts";
 import { linearDependencyState, queueOperations } from "./linear-queue.ts";
+import { parseRelation, relationOperations } from "./linear-relations.ts";
 import { namedState } from "./config-error.ts";
 import { LINEAR_CREATION_QUIET_MS } from "./assignment-window.ts";
 import {
@@ -54,7 +55,6 @@ import {
   type IssueComments,
   type IssueFact,
   type IssuePatch,
-  type IssueRelation,
   type IssueSummary,
   type LabelledIssueState,
   type LedgerIssue,
@@ -67,12 +67,7 @@ import {
   type WindowSpec,
 } from "./port.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
-import {
-  checkPatch,
-  checkPriority,
-  checkRelation,
-  requireTitle,
-} from "./requests.ts";
+import { checkPatch, checkPriority, requireTitle } from "./requests.ts";
 
 export {
   cliTransport,
@@ -545,37 +540,6 @@ query TrackerSearch($filter: IssueFilter!, $includeArchived: Boolean!, $after: S
   }
 }`;
 
-const RELATIONS_QUERY = `
-query TrackerRelations($id: String!, $after: String) {
-  issue(id: $id) {
-    relations(first: 100, after: $after) {
-      pageInfo { hasNextPage endCursor }
-      nodes { id type relatedIssue { identifier } }
-    }
-  }
-}`;
-
-const INVERSE_RELATIONS_QUERY = `
-query TrackerInverseRelations($id: String!, $after: String) {
-  issue(id: $id) {
-    inverseRelations(first: 100, after: $after) {
-      pageInfo { hasNextPage endCursor }
-      nodes { id type issue { identifier } }
-    }
-  }
-}`;
-
-const RELATE_MUTATION = `
-mutation TrackerRelate($input: IssueRelationCreateInput!) {
-  issueRelationCreate(input: $input) { success }
-}`;
-
-/**
- * Linear's relation type that records no decision: a relation the tracker
- * suggests by likeness, which the port has no counterpart for.
- */
-const SUGGESTED_RELATION = "similar";
-
 /** A label as Linear lists it, with its id. */
 interface LinearLabel extends TrackerLabel {
   id: string;
@@ -631,32 +595,6 @@ function plainFields(patch: IssuePatch): Record<string, unknown> {
   for (const f of ["title", "description", "priority"] as const)
     if (patch[f] !== undefined) input[f] = patch[f];
   return input;
-}
-
-/** One relation node, seen from the issue read; `[]` for a suggestion. */
-function parseRelation(
-  raw: unknown,
-  where: string,
-  other: "relatedIssue" | "issue",
-): IssueRelation[] {
-  const n = record(raw, where);
-  const type = str(n.type, `${where}.type`);
-  const issue = str(
-    record(n[other], `${where}.${other}`).identifier,
-    `${where}.${other}.identifier`,
-  );
-  if (type === SUGGESTED_RELATION) return [];
-  const outgoing = other === "relatedIssue";
-  if (type === "blocks")
-    return [{ type: outgoing ? "blocks" : "blocked_by", issue }];
-  // Linear's `duplicate` marks the relation's `issue` as the duplicate of its
-  // `relatedIssue`.
-  if (type === "duplicate")
-    return [{ type: outgoing ? "duplicate" : "duplicated_by", issue }];
-  if (type === "related") return [{ type, issue }];
-  // A relation this port cannot name could be the one that blocks the issue,
-  // so it fails the read rather than vanishing from it.
-  throw new ShapeError(`${where}: unknown relation type '${type}'`);
 }
 
 function isoRange(w: WindowSpec): { gte: string; lt: string } {
@@ -1273,40 +1211,7 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
       );
     },
 
-    async listRelations(key) {
-      const read = async (
-        query: string,
-        field: "relations" | "inverseRelations",
-        other: "relatedIssue" | "issue",
-      ) =>
-        (
-          await pageAll(
-            transport,
-            query,
-            { id: key },
-            (d) => record(d.issue, `issue ${key}`)[field],
-            `${field} of ${key}`,
-          )
-        ).flatMap((raw, i) =>
-          parseRelation(raw, `${field} of ${key}[${i}]`, other),
-        );
-      return [
-        ...(await read(RELATIONS_QUERY, "relations", "relatedIssue")),
-        ...(await read(INVERSE_RELATIONS_QUERY, "inverseRelations", "issue")),
-      ];
-    },
-
-    async relate(key, type, target, signal) {
-      checkRelation(key, type, target);
-      const issueId = (await issueIdAndTeam(key, signal)).id;
-      const relatedIssueId = (await issueIdAndTeam(target, signal)).id;
-      const input = { issueId, relatedIssueId, type };
-      const data = await transport(RELATE_MUTATION, { input }, signal);
-      assertMutationOk(
-        record(data, "data").issueRelationCreate,
-        `recording that ${key} ${type} ${target}`,
-      );
-    },
+    ...relationOperations({ transport, pageAll, issueId: issueIdAndTeam }),
   };
   return lf.linearFacets(tracker, opts.facets, estimates);
 }

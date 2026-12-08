@@ -174,8 +174,6 @@ plans parallel by default, holds and order stated as relation statements,
 and a plan kept current, its mechanical edits applied and its judgment
 edits approved. What it will build, one pull request per step:
 
-- **The tracker interface removes a relation**, on GitHub Issues, Linear
-  and Jira.
 - **The planner moves in** as `/jig:plan-epic`, with its tests, and the
   consumer's copy is deleted in the same rollout.
 - **Filing hands its epic to the planner**: `/jig:file-issue`'s split ends
