@@ -356,7 +356,7 @@ test.each([
   'sh <<< "$(cat /tmp/commands.sh)"',
   'bash <<< "$SCRIPT"',
   'bash -c "$(cat /tmp/commands.sh)"',
-  "sh -c ${SCRIPT}",
+  `sh -c \${SCRIPT}`,
   "sh -c `cat /tmp/commands.sh`",
   "bash <(cat /tmp/commands.sh)",
   "sh <<EOF\n$(cat /tmp/commands.sh)\nEOF",

@@ -570,24 +570,30 @@ function isForgeMerge(name: string, args: string[]): boolean {
   return (group === "pr" || group === "mr") && action === "merge";
 }
 
-type CommandStep = EnvUnwrap & { stdinFromFile?: boolean };
-
-function unwrapCommandStep(
-  name: string,
-  args: string[],
-  argv: string[],
-): CommandStep | null {
-  const prefix = unwrapPrefix(name, args);
-  if (prefix !== null) return prefix;
-  const governed = unwrapGovernedCommand(argv);
-  return governed === null ? null : { kind: "argv", ...governed };
-}
-
 const FILE_INPUT: CommandInput = {
   heredocs: [],
   hereStrings: [],
   externalStdin: true,
 };
+
+type CommandStep = EnvUnwrap & { stdin: CommandInput };
+
+function unwrapCommandStep(
+  name: string,
+  args: string[],
+  argv: string[],
+  stdin: CommandInput,
+): CommandStep | null {
+  const prefix = unwrapPrefix(name, args);
+  if (prefix !== null) return { ...prefix, stdin };
+  const governed = unwrapGovernedCommand(argv);
+  if (governed === null) return null;
+  return {
+    kind: "argv",
+    argv: governed.argv,
+    stdin: governed.stdinFromFile ? FILE_INPUT : stdin,
+  };
+}
 
 function refusalForCommand(
   argv: string[],
@@ -605,11 +611,10 @@ function refusalForCommand(
       return "drive pass guard: refusing direct forge merge; a person merges the pull request";
     if (SHELL_EXECUTABLES.has(name))
       return inspectShellCommand(args, depth, stdin);
-    const next = unwrapCommandStep(name, args, current);
+    const next = unwrapCommandStep(name, args, current, stdin);
     if (next === null) return null;
     if (next.kind === "depth-limit") return DEPTH_LIMIT_REFUSAL;
-    if (next.stdinFromFile) stdin = FILE_INPUT;
-    current = next.argv;
+    ({ argv: current, stdin } = next);
   }
   return current.length > 0 ? DEPTH_LIMIT_REFUSAL : null;
 }
