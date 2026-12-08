@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "Jig adds an optional shared control plane, the hub: a portable core behind small ports, its state partitioned per repository and per host, run by a process adapter (Bun and SQLite, in a container under its own OS user on a machine that runs sessions) and then a Cloudflare adapter, fed by the forge's and the tracker's signed webhooks with coalesced reads, a re-validation of active targets and an hourly reconciliation sweep, the shared reader of the forge and the tracker for enrolled dispatchers, and a change feed that wakes dispatchers and drive passes instead of their polling; hosts confirm every fact that gates a write on the forge at use and pin the hub's identity at enrollment; building it waits on a week's measurement of what hosts spend; it puts claims with leases in front of the forge and tracker claims, notices a stopped host, serves one view of every host and may offer work; no level of use requires it, hosts keep authority and their own credentials, and a hub that is down returns its hosts to dispatching alone"
 lifecycle: permanent
-version: "1.6"
-last_updated: 2026-12-07
+version: "1.7"
+last_updated: 2026-12-08
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -168,7 +168,9 @@ units off the webhook listener's event loop.
   share, and each host reports the polls its drive passes did not make
   ([Amendments](#amendments)).
 - While its hub answers, an enrolled dispatcher reads the hub's world view
-  and keeps the direct reads named in the [amendment](#2026-12-07--reads-an-enrolled-dispatcher-keeps-v16).
+  and keeps the direct reads named in the amendments of
+  [2026-12-07](#2026-12-07--reads-an-enrolled-dispatcher-keeps-v16) and
+  [2026-12-08](#2026-12-08--routes-of-the-reads-outside-the-world-view-v17).
 - Only `/webhooks/` is public. On the process adapter a
   [tunnel](../../GLOSSARY.md) the hub's machine opens outward (Cloudflare
   Tunnel or Tailscale Funnel, for two) publishes that path and nothing
@@ -416,6 +418,42 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2026-12-08 · Routes of the reads outside the world view (v1.7)
+
+Touches the 2026-12-07 list of reads an enrolled dispatcher keeps. Each
+read outside the world view has one of these routes:
+
+- **Refs and files through the clone.** One listing of the clone's remote
+  answers every branch tip and tag of a repository for the tick: the base
+  branch heads that serialization and a stopped drive's conflict compare
+  against, and the release tags the release station waits for. The
+  change-area catalog is fetched as the configuration file is. When the
+  clone cannot be trusted to reach the forge itself, the host reads them
+  on the forge.
+- **From the hub's copy.** The hub's thread inventory counts each served
+  pull request's unresolved threads for the thread samples. The hub lists
+  an open pull request's changed files at its head, under the App's Pull
+  requests permission, and keeps a listing only when the pull request
+  still names the same head, base branch and base commit after the last
+  page. Serialization reads it from the copy where it is whole, at the head,
+  base branch and base commit the copy holds, and the base branch's live
+  tip is still that base commit; otherwise the host lists the files on the
+  forge.
+- **Checks at use.** The board read grants or withdraws the readiness label
+  from facts read on a pull request's head, and reads the configuration
+  file at the default branch's head in the same query. A release hand-off
+  reads its tag before it opens its tracker item, and the steward before
+  it re-runs a release's failed jobs. These stay forge reads.
+- **Direct until each moves to the hub.** Park threads, reviewer-failure
+  check runs, plan merge proofs and pickup-condition liveness move to the
+  hub in that order, the order of the cost the outbound-call ledger
+  measures for each, and stay forge reads until then. A park thread holding
+  a comment whose author's association in the hub's copy is not trusted
+  stays a forge read after its move, as the drive ledgers' comments do.
+
+None of these routes needs a permission beyond the App's: it has no
+Contents permission.
 
 ### 2026-12-07 · Reads an enrolled dispatcher keeps (v1.6)
 

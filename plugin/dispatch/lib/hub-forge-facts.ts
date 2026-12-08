@@ -35,7 +35,14 @@
  * author's association are comments, and the hub may be told another
  * association than the host. The base branch's live tip
  * (`baseTipOid`) is not served either: the hub cannot read a branch, so a
- * reader that needs it reads it (`sources/pr-files.ts`).
+ * reader that needs it reads it (`sources/pr-files.ts`), through the
+ * checkout's clone on an enrolled tick (`clone-reads.ts`).
+ *
+ * Beside the query, each open pull request the copy served gives the tick
+ * its unresolved thread count, for the thread samples (`servedThreads`),
+ * and, where the copy listed them whole at the head it holds, its changed
+ * files, for serialization (`servedFiles`), which takes them only while the
+ * base branch's live tip is the base commit they were listed at.
  */
 import { parseMs } from "../../shared/time.ts";
 import { PULL_READ_INCOMPLETE } from "../../hub/core/world-operations.ts";
@@ -437,6 +444,54 @@ function wholePull(held: HubHeld): Held<number> {
   return typeof hold === "string"
     ? notHeld(number, `is incomplete (${hold})`)
     : ok(number);
+}
+
+/**
+ * The unresolved review threads of each open pull request the copy served
+ * (`heldOpenPull`), by number: the thread samples count them there. A count
+ * reads no comment, so no author's association bears on it, as on the
+ * forge's own count.
+ */
+export function servedThreads(
+  nodes: readonly Record<string, unknown>[],
+): Map<number, number> {
+  const held = new Map<number, number>();
+  for (const node of nodes)
+    if (
+      typeof node.number === "number" &&
+      typeof node.unresolvedThreads === "number"
+    )
+      held.set(node.number, node.unresolvedThreads);
+  return held;
+}
+
+/**
+ * The changed files of each open pull request the copy served, by number,
+ * where the copy listed them in full at the head and base it holds
+ * (`files`): serialization places the pull request in its areas by them. A
+ * listing at an earlier head, base branch or base commit, cut at the
+ * forge's limit, not read by the hub or that does not read is left out, and
+ * the pull request's files are listed on the forge.
+ */
+export function servedFiles(
+  pulls: ReadonlyMap<number, HubHeld>,
+): Map<number, string[]> {
+  const held = new Map<number, string[]>();
+  for (const [number, copy] of pulls) {
+    const files = fact(copy, "files");
+    if (
+      !isRecord(files) ||
+      !["head", "baseRef", "baseHead"].every(
+        (name) => isText(files[name]) && files[name] === fact(copy, name),
+      ) ||
+      files.complete !== true ||
+      !Array.isArray(files.names) ||
+      !files.names.every((name) => typeof name === "string" && name !== "")
+    )
+      continue;
+    held.set(number, files.names as string[]);
+  }
+  return held;
 }
 
 /**

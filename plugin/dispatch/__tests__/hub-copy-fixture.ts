@@ -228,16 +228,28 @@ function checkEntry(
       ];
 }
 
-/** One pull request's facts as the copy holds them, confirmed at `at`. */
+/** One pull request's facts as the copy holds them, confirmed at `at`; an open one's changed files where the forge lists them (`files`). */
 function pullFacts(
   pr: Listed,
   comments: readonly Comment[],
   threads: number,
   at: number,
+  files: readonly string[] | null = null,
 ): Record<string, unknown> {
   const head = pr.headRefOid ?? "a".repeat(40);
   const facts: Record<string, unknown> = {
     ...headerFacts(pr, head),
+    ...(files === null || pr.mergedAt !== undefined
+      ? {}
+      : {
+          files: {
+            head,
+            baseRef: pr.baseRefName ?? null,
+            baseHead: pr.baseRefOid ?? null,
+            names: files,
+            complete: true,
+          },
+        }),
     commentsHeld: true,
     threadInventory: "inventory",
     ...Object.fromEntries(
@@ -322,7 +334,13 @@ export function heldCopy(w: World, at = currentMs()): Copy {
       departed: false,
       copiedAt: at,
       confirmedAt: at,
-      facts: pullFacts(pr, comments(pr.number), threads(pr.number), at),
+      facts: pullFacts(
+        pr,
+        comments(pr.number),
+        threads(pr.number),
+        at,
+        json<string[] | null>(`files-${pr.number}.json`, null),
+      ),
     });
   return copy;
 }
