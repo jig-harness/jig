@@ -1,0 +1,71 @@
+// Scope: the files `bun install` shares with bun's global cache. On Linux and
+// macOS the installer hardlinks each package file from the cache into every
+// worktree's node_modules, so one in-place write to an installed file changes
+// that file in the cache and in every other worktree on the machine. This
+// script runs after each install (package.json `postinstall`) and removes the
+// write permission from every installed file that shares its inode with
+// another path (link count above one): an in-place write is then refused,
+// while a write that replaces the file (`sed -i`, `mv`) only changes this
+// worktree's directory entry. A file with a link count of one is private (a
+// copying install, a `bun patch` copy) and stays as it is, so a declared
+// patch can be edited. Nothing is done on Windows, where a read-only file
+// cannot be deleted and the next install would fail.
+//
+// The install never fails here: an entry that cannot be read or changed is
+// reported and skipped. Exit 0 always, also when there is no node_modules.
+import { chmodSync, existsSync, lstatSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+
+const WRITE_BITS = 0o222;
+
+export interface ProtectResult {
+  /** Shared files made read-only. */
+  protectedFiles: number;
+  /** Entries that could not be read or changed. */
+  skipped: string[];
+}
+
+/** Make every shared regular file under `dir` read-only, without following symlinks. */
+export function protectInstalledDependencies(dir: string): ProtectResult {
+  const result: ProtectResult = { protectedFiles: 0, skipped: [] };
+  if (!existsSync(dir)) return result;
+  const pending = [dir];
+  for (let path = pending.pop(); path !== undefined; path = pending.pop()) {
+    try {
+      for (const entry of readdirSync(path, { withFileTypes: true })) {
+        const full = join(path, entry.name);
+        if (entry.isDirectory()) pending.push(full);
+        else if (entry.isFile()) protectFile(full, result);
+      }
+    } catch {
+      result.skipped.push(path);
+    }
+  }
+  return result;
+}
+
+function protectFile(file: string, result: ProtectResult): void {
+  try {
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.nlink <= 1 || (stat.mode & WRITE_BITS) === 0)
+      return;
+    chmodSync(file, stat.mode & 0o7777 & ~WRITE_BITS);
+    result.protectedFiles += 1;
+  } catch {
+    result.skipped.push(file);
+  }
+}
+
+if (import.meta.main && process.platform !== "win32") {
+  const result = protectInstalledDependencies(
+    join(process.argv[2] ?? process.cwd(), "node_modules"),
+  );
+  const skipped =
+    result.skipped.length > 0
+      ? `, skipped ${result.skipped.length} unreadable (first: ${result.skipped[0]})`
+      : "";
+  if (result.protectedFiles > 0 || skipped)
+    console.log(
+      `protect-installed-dependencies: ${result.protectedFiles} files shared with the install cache made read-only${skipped}`,
+    );
+}

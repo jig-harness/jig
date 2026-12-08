@@ -1,0 +1,132 @@
+import { afterAll, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import {
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
+import { protectInstalledDependencies } from "./protect-installed-dependencies.ts";
+
+const script = resolve(import.meta.dir, "protect-installed-dependencies.ts");
+const temp = mkdtempSync(join(tmpdir(), "jig-protect-"));
+afterAll(() => rmSync(temp, { recursive: true, force: true }));
+
+const refusal =
+  process.platform === "win32" || process.getuid?.() === 0
+    ? "skipped: this account can write read-only files (root) or the platform has no mode bits (Windows)"
+    : null;
+const refusalTest = refusal ? test.skip : test;
+if (refusal) console.log(refusal);
+
+function sha(file: string): string {
+  return createHash("sha256").update(readFileSync(file)).digest("hex");
+}
+
+function mode(file: string): number {
+  return statSync(file).mode & 0o777;
+}
+
+test("a file shared with another path is made read-only and a private one is left alone", () => {
+  if (process.platform === "win32") return;
+  const root = join(temp, "unit");
+  const shared = join(root, "a", "shared.js");
+  const alias = join(temp, "unit-alias.js");
+  const priv = join(root, "a", "node_modules", "b", "private.js");
+  mkdirSync(join(root, "a", "node_modules", "b"), { recursive: true });
+  writeFileSync(shared, "x");
+  linkSync(shared, alias);
+  writeFileSync(priv, "y");
+  const result = protectInstalledDependencies(root);
+  expect(result).toEqual({ protectedFiles: 1, skipped: [] });
+  expect(mode(shared) & 0o222).toBe(0);
+  expect(mode(priv) & 0o200).toBe(0o200);
+  expect(protectInstalledDependencies(join(temp, "missing"))).toEqual({
+    protectedFiles: 0,
+    skipped: [],
+  });
+});
+
+/** The cache's copy of the package file `name` (the install tree's hardlink source). */
+function cacheCopy(cache: string, name: string): string {
+  const found = [...new Bun.Glob(`@T@*/${name}`).scanSync({ cwd: cache })][0];
+  if (!found) throw new Error(`no cached ${name} under ${cache}`);
+  return join(cache, found);
+}
+
+function run(command: string[], cwd: string, env: Record<string, string>) {
+  const result = Bun.spawnSync(command, {
+    cwd,
+    env: { ...process.env, ...env },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return {
+    exitCode: result.exitCode,
+    stdout: result.stdout,
+    stderr: result.stderr,
+  };
+}
+
+refusalTest(
+  "an install through a shared cache leaves the cache and other projects untouched by an edit",
+  () => {
+    const cache = join(temp, "cache");
+    const env = { BUN_INSTALL_CACHE_DIR: cache };
+    const source = join(temp, "tiny");
+    mkdirSync(source, { recursive: true });
+    writeFileSync(
+      join(source, "package.json"),
+      JSON.stringify({ name: "tiny", version: "1.0.0" }),
+    );
+    writeFileSync(join(source, "index.js"), "module.exports = 1;\n");
+    const packed = run(
+      ["bun", "pm", "pack", "--destination", temp],
+      source,
+      env,
+    );
+    expectSpawnExit(packed, 0, "bun pm pack");
+
+    const projects = ["one", "two"].map((name) => {
+      const dir = join(temp, name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "package.json"),
+        JSON.stringify({
+          name,
+          private: true,
+          dependencies: { tiny: "file:../tiny-1.0.0.tgz" },
+          scripts: { postinstall: `bun ${script}` },
+        }),
+      );
+      expectSpawnExit(run(["bun", "install"], dir, env), 0, `install ${name}`);
+      return join(dir, "node_modules", "tiny", "index.js");
+    });
+    const [one, two] = projects as [string, string];
+    const before = sha(two);
+    const cached = cacheCopy(cache, "index.js");
+    expect(statSync(cached).ino).toBe(statSync(one).ino);
+    expect(mode(one) & 0o222).toBe(0);
+    expect(statSync(one).nlink).toBeGreaterThan(1);
+
+    expect(() => writeFileSync(one, "tampered\n")).toThrow(/EACCES|EPERM/);
+
+    // A write that replaces the file changes this project's entry only.
+    const replacement = `${one}.new`;
+    writeFileSync(replacement, "replaced\n");
+    renameSync(replacement, one);
+    expect(readFileSync(one, "utf8")).toBe("replaced\n");
+
+    expect(sha(two)).toBe(before);
+    expect(sha(cached)).toBe(before);
+    expect(readFileSync(two, "utf8")).toBe("module.exports = 1;\n");
+  },
+  60_000,
+);
