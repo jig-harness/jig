@@ -545,7 +545,8 @@ describe("a pass-usage row", () => {
     const record = subscriptionLaunch("claude", configDir, SESSION);
     settleProviderEnd(record, { code: 0, output: "" }, { root });
     expect(passUsageOf(record.id, root)?.subagentTokens).toBe(7);
-    expect(passUsageOf(record.id, root)?.subagentRoles?.["__proto__"]).toBe(7);
+    const roles = passUsageOf(record.id, root)?.subagentRoles ?? {};
+    expect(Object.entries(roles)).toEqual([["__proto__", 7]]);
   });
 
   it("classes how a pass ended", () => {

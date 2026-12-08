@@ -26,8 +26,9 @@
  * Claude Code files a session's subagents apart, so its transcripts are read
  * through one request index (`claudeCodeUsageBySource`): a request two of
  * them hold is counted once, for the whole and for the one that first held it.
- * Codex's rollouts are each read on their own first (`codexUsageBySource`).
+ * Codex's rollouts are each read on their own and summed (`codexUsageBySource`).
  */
+import { swallow } from "../errors.ts";
 import { failed, ok, type Outcome } from "../outcome.ts";
 import type {
   HarnessUsage,
@@ -47,8 +48,8 @@ function lines(text: string): Line[] | null {
       if (typeof value !== "object" || value === null || Array.isArray(value))
         return null;
       out.push(value as Line);
-    } catch {
-      // A torn transcript must not make the rest look complete.
+    } catch (error) {
+      swallow(error, "a torn transcript must not make the rest look complete");
       return null;
     }
   }
@@ -169,11 +170,21 @@ function codexTotal(record: Line): CodexTotal | "invalid" | null {
   };
 }
 
+/** One Codex rollout, read on its own. */
+interface CodexRollout {
+  usage: HarnessUsage;
+  rises: ModelUsage[];
+}
+
+function usedTokens(use: ModelUsage): boolean {
+  return use.inputTokens + use.outputTokens > 0;
+}
+
 /** Each model's share of `uses`; `undefined` where fewer than two used any tokens, and `model` and the totals then say it all. */
 function byModelOf(uses: readonly ModelUsage[]): ModelUsage[] | undefined {
   const models = new Map<string | null, ModelUsage>();
   for (const use of uses) {
-    if (use.inputTokens + use.outputTokens === 0) continue;
+    if (!usedTokens(use)) continue;
     const sum = models.get(use.model);
     models.set(use.model, {
       model: use.model,
@@ -279,22 +290,57 @@ function riseOf(
   };
 }
 
-/** What several Codex rollouts report together; unavailable unless each one reads, so a sibling's total never stands for a whole launch. */
+/**
+ * What several Codex rollouts report together: the sum of each one's own read,
+ * so no running total or model carries from one into the next. Unavailable
+ * unless each one reads, so a sibling's total never stands for a whole launch.
+ */
 export function codexUsageBySource(
   sources: readonly string[],
 ): Outcome<SourcedUsage, NotSupplied> {
-  const shares: number[] = [];
+  const rollouts: CodexRollout[] = [];
   for (const text of sources) {
-    const read = codexUsage(text);
+    const read = codexRollout(text);
     if (!read.ok) return read;
-    shares.push(read.value.inputTokens + read.value.outputTokens);
+    rollouts.push(read.value);
   }
-  const whole = codexUsage(sources.join("\n"));
-  return whole.ok ? ok({ usage: whole.value, shares }) : whole;
+  if (rollouts.length === 0)
+    return failed("not-supplied", "the transcript reports no usage");
+  return ok({
+    usage: codexTotalOf(rollouts),
+    shares: rollouts.map((r) => r.usage.inputTokens + r.usage.outputTokens),
+  });
 }
 
-/** What a Codex rollout (one or several, joined by newlines) reports a pass used: each session's last running total. */
+/** The whole usage of rollouts read apart, each model's share kept. */
+function codexTotalOf(rollouts: readonly CodexRollout[]): HarnessUsage {
+  const sum = (of: (usage: HarnessUsage) => number) =>
+    rollouts.reduce((total, r) => total + of(r.usage), 0);
+  const byModel = byModelOf(rollouts.flatMap((r) => r.rises));
+  const used = rollouts.filter((r) => r.rises.some(usedTokens));
+  return {
+    ...(byModel === undefined ? {} : { byModel }),
+    inputTokens: sum((u) => u.inputTokens),
+    outputTokens: sum((u) => u.outputTokens),
+    model: (used.at(-1) ?? rollouts.at(-1))?.usage.model ?? null,
+    costUsd: null,
+    tokens: {
+      input: sum((u) => u.tokens?.input ?? 0),
+      cacheWrite: 0,
+      cacheRead: sum((u) => u.tokens?.cacheRead ?? 0),
+      output: sum((u) => u.tokens?.output ?? 0),
+    },
+  };
+}
+
+/** What a Codex rollout reports a pass used: each of its sessions' last running total. */
 export function codexUsage(text: string): Outcome<HarnessUsage, NotSupplied> {
+  const read = codexRollout(text);
+  return read.ok ? ok(read.value.usage) : read;
+}
+
+/** One rollout's usage, and each rise of its running totals under the model that used it. */
+function codexRollout(text: string): Outcome<CodexRollout, NotSupplied> {
   let input = 0;
   let cached = 0;
   let output = 0;
@@ -333,7 +379,7 @@ export function codexUsage(text: string): Outcome<HarnessUsage, NotSupplied> {
   if (!counted)
     return failed("not-supplied", "the transcript reports no usage");
   const byModel = byModelOf(rises);
-  return ok({
+  const usage: HarnessUsage = {
     ...(byModel === undefined ? {} : { byModel }),
     inputTokens: input,
     outputTokens: output,
@@ -346,5 +392,6 @@ export function codexUsage(text: string): Outcome<HarnessUsage, NotSupplied> {
       cacheRead: cached,
       output,
     },
-  });
+  };
+  return ok({ usage, rises });
 }

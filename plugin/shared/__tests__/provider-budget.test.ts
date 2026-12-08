@@ -130,6 +130,42 @@ describe("a pass's cost", () => {
     expect(read.ok).toBe(false);
   });
 
+  test("Codex rollouts carry no running total or model into one another", () => {
+    const total = (input: number) =>
+      JSON.stringify({
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: {
+              input_tokens: input,
+              cached_input_tokens: 0,
+              output_tokens: 0,
+            },
+          },
+        },
+      });
+    const context = JSON.stringify({
+      type: "turn_context",
+      payload: { model: "a" },
+    });
+    expect(
+      codex.usageBySource?.([`${context}\n${total(100)}`, total(200)]),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        usage: {
+          inputTokens: 300,
+          byModel: [
+            { model: "a", inputTokens: 100, outputTokens: 0 },
+            { model: null, inputTokens: 200, outputTokens: 0 },
+          ],
+        },
+        shares: [100, 200],
+      },
+    });
+  });
+
   test("a Codex rollout with no total makes its launch's usage unavailable", () => {
     const whole = fixture("codex-rollout-usage.jsonl");
     const none = JSON.stringify({ type: "session_meta", payload: {} });
