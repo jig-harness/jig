@@ -138,14 +138,15 @@ import { resolve } from "node:path";
 import { swallow } from "../shared/errors.ts";
 import { passOutput } from "./lib/pass-output.ts";
 import { captureIdentity, type ProcessIdentity } from "../shared/liveness.ts";
-import { endOwnTab, withoutRunTabMarker } from "../shared/orca-tabs.ts";
-import { LAUNCH_VARIABLE } from "../shared/launched-session.ts";
+import { endOwnTab } from "../shared/orca-tabs.ts";
 import { resolveAccountIdentity } from "../skills/drive-pr/scripts/lib/identity.ts";
 import { harnessNamed } from "../shared/agent-harness/index.ts";
 import {
-  NO_BACKGROUND_TASKS,
-  passCommand,
-} from "../skills/drive-pr/scripts/lib/pass-command.ts";
+  applyLaunchForwarder,
+  startLaunchForwarder,
+} from "./lib/provider-forwarder.ts";
+import type { WrapperRefusal } from "./lib/cancellation.ts";
+import { passCommand } from "../skills/drive-pr/scripts/lib/pass-command.ts";
 import { DRIVE_EXIT } from "../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { driveTs } from "../skills/drive-pr/scripts/lib/driver/paths.ts";
 import * as providerLaunch from "./lib/provider-launch.ts";
@@ -165,10 +166,7 @@ import {
   printKeptReport,
   recordAndSay,
 } from "./lib/run-report.ts";
-import {
-  DRIVER_REPORT_VARIABLE,
-  readDriverReport,
-} from "../shared/driver-report.ts";
+import { readDriverReport } from "../shared/driver-report.ts";
 import { settleAtExit } from "./lib/shared-launches.ts";
 import { labelFollowupRun } from "./lib/followup-label.ts";
 import {
@@ -181,10 +179,9 @@ import { failureText } from "./lib/text.ts";
 import { configuredPassArgs } from "../skills/drive-pr/scripts/lib/pass-args.ts";
 import {
   effectivePassAt,
-  ROUTING_STAGE_ENV,
   withHarnessModel,
 } from "../skills/drive-pr/scripts/lib/pass-model.ts";
-import { RESOLVED_PARKS_PR_ENV } from "../skills/drive-pr/scripts/lib/driver/rearm.ts";
+import { buildStageEnv } from "./lib/stage-env.ts";
 import {
   enterAfterStage,
   newerStateRefusal,
@@ -271,17 +268,6 @@ function driveCommand(record: LaunchRecord, script: string): StageCommand {
       ...pass,
     ],
   };
-}
-
-/** Only a launch bound to a person's re-arm request can clear resolved parks. */
-function resolvedParkPr(record: LaunchRecord): string {
-  if (
-    record.action !== "rearm" ||
-    record.rearmLabel == null ||
-    typeof record.rearmRequestId !== "number"
-  )
-    return "";
-  return String(record.pr);
 }
 
 /** The host's extra pass words the record kept at admission: only a harness that keeps them there carries them, and one that takes none is pinned to none. */
@@ -522,6 +508,72 @@ async function executeStage(
     : run();
 }
 
+/** Abort a launch before its stage starts, returning its slot and spend reservation. */
+async function abortBeforeStage(
+  id: string,
+  record: LaunchRecord,
+  reason: string,
+  refusal?: WrapperRefusal,
+): Promise<number> {
+  console.error(`jig dispatch run: ${reason}; not starting`);
+  recordExit(id, {
+    at: currentIso(),
+    code: 2,
+    signal: null,
+    ...(refusal === undefined
+      ? {}
+      : { beforeStage: true as const, wrapperRefused: refusal }),
+  });
+  giveBackLaunch(record);
+  await endSharedClaim(id);
+  return 2;
+}
+
+/** Run the stage inside a per-launch redirect forwarder when its provider route is guarded. */
+async function runWithForwarder(
+  id: string,
+  record: LaunchRecord,
+  workspacePath: string,
+  command: StageCommand,
+  owner?: RunOptions["owner"],
+): Promise<number> {
+  const guard = startLaunchForwarder(record);
+  if (!guard.ok) {
+    if (guard.failure.cause !== undefined)
+      swallow(guard.failure.cause, guard.failure.reason);
+    return abortBeforeStage(id, record, guard.failure.reason, "redirect-guard");
+  }
+  const forwarder = guard.value;
+  const extraSecrets = forwarder === null ? [] : [forwarder.token];
+  const collector =
+    record.vendor === "opencode" ? openCodeUsageCollector() : undefined;
+  let ran: Ran;
+  try {
+    const endpoint = forwarder?.mode === "env" ? forwarder.url : undefined;
+    const { argv, env } = applyLaunchForwarder(
+      command.argv,
+      buildStageEnv(id, record, endpoint),
+      forwarder,
+      isDrive(record),
+    );
+    ran = await runStage(argv, workspacePath, env, {
+      ...runOptions(record),
+      ...(collector === undefined ? {} : { usageCollector: collector }),
+      ...(owner === undefined ? {} : { owner }),
+      secrets: [...providerLaunch.stageSecrets(record), ...extraSecrets],
+    });
+  } finally {
+    await forwarder?.stop();
+  }
+  return finishCollectedStage(
+    record,
+    ran,
+    command.model,
+    collector,
+    extraSecrets,
+  );
+}
+
 async function runStageIn(
   id: string,
   record: LaunchRecord,
@@ -539,54 +591,15 @@ async function runStageIn(
       version.code === 0 && !version.timedOut
         ? openCodeVersionProblem(version.stdout)
         : "could not verify the required OpenCode version";
-    if (problem !== null) {
-      console.error(`jig dispatch run: ${problem}; not starting`);
-      recordExit(id, { at: currentIso(), code: 2, signal: null });
-      giveBackLaunch(record);
-      await endSharedClaim(id);
-      return 2;
-    }
+    if (problem !== null) return abortBeforeStage(id, record, problem);
   }
   let command: StageCommand;
   try {
     command = stageCommand(record, stewardRuntime);
   } catch (error) {
-    console.error(`jig dispatch run: ${failureText(error)}; not starting`);
-    recordExit(id, { at: currentIso(), code: 2, signal: null });
-    giveBackLaunch(record);
-    await endSharedClaim(id);
-    return 2;
+    return abortBeforeStage(id, record, failureText(error));
   }
-  const collector =
-    record.vendor === "opencode" ? openCodeUsageCollector() : undefined;
-  const ran = await runStage(
-    command.argv,
-    record.workspace.path,
-    // The tab's own command is this wrapper; the drive it runs is not. What
-    // it starts is a session the line started, named by its launch record.
-    // A pass of its own starts no background task, as a drive's passes do.
-    {
-      ...withoutRunTabMarker(
-        providerLaunch.stageEnvironment(process.env, record),
-      ),
-      ...(ownPass(record) ? NO_BACKGROUND_TASKS : {}),
-      [LAUNCH_VARIABLE]: id,
-      [RESOLVED_PARKS_PR_ENV]: resolvedParkPr(record),
-      // A drive the line starts is the rearm stage's: its passes read that row of routing.stages.
-      ...(isDrive(record) ? { [ROUTING_STAGE_ENV]: "rearm" } : {}),
-      JIG_OUTBOUND_CALLER: `pass:${record.action}:${record.id}`,
-      ...(isDrive(record)
-        ? { [DRIVER_REPORT_VARIABLE]: driverReportFile(id) }
-        : {}),
-    },
-    {
-      ...runOptions(record),
-      ...(collector === undefined ? {} : { usageCollector: collector }),
-      ...(owner === undefined ? {} : { owner }),
-      secrets: providerLaunch.stageSecrets(record),
-    },
-  );
-  return finishCollectedStage(record, ran, command.model, collector);
+  return runWithForwarder(id, record, record.workspace.path, command, owner);
 }
 
 /** Keep the diagnostic while this process still holds the launch credential. */
@@ -595,11 +608,16 @@ function finishCollectedStage(
   ran: Ran,
   model: StageCommand["model"],
   collector: ReturnType<typeof openCodeUsageCollector> | undefined,
+  extraSecrets: readonly string[] = [],
 ): Promise<number> {
   if (model !== undefined) ran.model = model;
   if (collector !== undefined)
     writeOpenCodeDiagnostic(record, ran, collector.diagnostic());
-  return finishRun(record.id, record, providerLaunch.redactedRan(ran, record));
+  return finishRun(
+    record.id,
+    record,
+    providerLaunch.redactedRan(ran, record, extraSecrets),
+  );
 }
 
 /** A separate process owns the stage and its exit, surviving wrapper death to stop it. */
