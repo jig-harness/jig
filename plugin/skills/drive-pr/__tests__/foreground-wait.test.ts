@@ -1102,11 +1102,13 @@ describe("foreground-wait.ts", () => {
     async () => {
       const zombieFile = join(cwd, "zombie.pid");
       // `exec` replaces the shell with a process that never reaps its child.
+      // The child exits only once that has happened: a shell still running
+      // when its child exits reaps it, and no zombie is left to find.
       const parent = Bun.spawn(
         [
           "bash",
           "-c",
-          `sleep 0.01 & echo $! > ${JSON.stringify(zombieFile)}; exec sleep 60`,
+          `(while kill -0 $$; do case "$(ps -o comm= -p $$)" in *sleep) break ;; esac; sleep 0.01; done) & echo $! > ${JSON.stringify(zombieFile)}; exec sleep 60`,
         ],
         { stdout: "ignore", stderr: "ignore" },
       );
