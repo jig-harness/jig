@@ -473,6 +473,12 @@ describe("delegated merge tracker evidence", () => {
     expect(workLinks([linked], TEAM).itemsOf(7)).toEqual([]);
   });
 
+  it("does not read a quoted issue-link example", () => {
+    expect(
+      mergeItemKeys(pr({ number: 7, body: "> Refs ENG-42" }), TEAM),
+    ).toEqual([]);
+  });
+
   it("does not interpret unqualified numbers in the pull request repository as issues in another repository", () => {
     expect(
       mergeItemKeys(pr({ number: 7, body: "Refs #42" }), {

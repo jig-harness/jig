@@ -458,6 +458,41 @@ describe("checkConfiguration reads only what the tick can read", () => {
     expect(checkConfiguration(root).map((f) => f.part)).toEqual(["dispatch"]);
   });
 
+  it.skipIf(process.platform === "win32")(
+    "refuses a configuration FIFO before reading from it",
+    () => {
+      const root = dir();
+      mkdirSync(join(root, ".config"));
+      const fifo = Bun.spawnSync(["mkfifo", join(root, ".config/jig.yaml")], {
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(fifo, 0, "mkfifo");
+      const reader = join(import.meta.dir, "../lib/config-check.ts");
+      const source = `import { checkConfiguration } from ${JSON.stringify(reader)};
+      console.log(JSON.stringify(checkConfiguration(${JSON.stringify(root)})));`;
+      const run = Bun.spawnSync(
+        [
+          process.execPath,
+          "--no-env-file",
+          `--config=${join(import.meta.dir, "../bunfig.toml")}`,
+          "-e",
+          source,
+        ],
+        {
+          timeout: 3_000,
+          killSignal: "SIGKILL",
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      expectSpawnExit(run, 0, "configuration check");
+      expect(run.stdout.toString()).toContain(
+        ".config/jig.yaml is not a regular file",
+      );
+    },
+  );
+
   it("refuses a committed configuration missing from the checkout, as a sparse checkout leaves it", () => {
     const root = dir({ ".config/jig.yaml": TRACKER });
     commitAll(root);
@@ -490,21 +525,41 @@ describe("checkConfiguration reads only what the tick can read", () => {
     expect(findings[0]?.message).not.toContain("SECRET-BYTES");
   });
 
-  it("measures a catalog by its committed bytes, so a checkout's line endings do not refuse it", () => {
+  it.each(["catalog.yaml", "linked-catalog.yaml"])(
+    "measures %s by the target's committed bytes despite CRLF",
+    (path) => {
+      const body = "areas:\n  docs:\n    paths: [docs/**]\n";
+      const root = dir({
+        ".config/jig.yaml": withCatalog(path),
+        "catalog.yaml": `${body}#${"x".repeat(INLINE_CONTENT_LIMIT - body.length - 2 - 20)}\n${"\n".repeat(19)}`,
+      });
+      if (path !== "catalog.yaml")
+        symlinkSync("catalog.yaml", join(root, path));
+      commitAll(root, true);
+      // The same file as a checkout with CRLF conversion would write it.
+      const crlf = readFileSync(join(root, "catalog.yaml"), "utf8").replace(
+        /\n/g,
+        "\r\n",
+      );
+      writeFileSync(join(root, "catalog.yaml"), crlf);
+      expect(Buffer.byteLength(crlf)).toBeGreaterThan(INLINE_CONTENT_LIMIT);
+      expect(checkConfiguration(root)).toEqual([]);
+    },
+  );
+
+  it("refuses a committed catalog target past the inline limit through an internal link", () => {
     const body = "areas:\n  docs:\n    paths: [docs/**]\n";
     const root = dir({
-      ".config/jig.yaml": withCatalog("catalog.yaml"),
-      "catalog.yaml": `${body}#${"x".repeat(INLINE_CONTENT_LIMIT - body.length - 2 - 20)}\n${"\n".repeat(19)}`,
+      ".config/jig.yaml": withCatalog("linked-catalog.yaml"),
+      "catalog.yaml": `${body}#${"x".repeat(INLINE_CONTENT_LIMIT - body.length - 1)}\n`,
     });
-    commitAll(root, true);
-    // The same file as a checkout with CRLF conversion would write it.
-    const crlf = readFileSync(join(root, "catalog.yaml"), "utf8").replace(
-      /\n/g,
-      "\r\n",
+    symlinkSync("catalog.yaml", join(root, "linked-catalog.yaml"));
+    commitAll(root);
+    const findings = checkConfiguration(root);
+    expect(findings.map((f) => f.part)).toEqual(["catalog"]);
+    expect(findings[0]?.message).toContain(
+      "linked-catalog.yaml is larger than the forge's inline limit",
     );
-    writeFileSync(join(root, "catalog.yaml"), crlf);
-    expect(Buffer.byteLength(crlf)).toBeGreaterThan(INLINE_CONTENT_LIMIT);
-    expect(checkConfiguration(root)).toEqual([]);
   });
 
   it("measures a modified catalog by its bytes on disk, not by the committed blob", () => {

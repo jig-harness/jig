@@ -20,6 +20,7 @@ import {
   type TargetKind,
   type TargetWrite,
 } from "./world-operations.ts";
+import { filesFact, sameComparison } from "./world-files.ts";
 import { readGitHubIssue, repositoryExtras } from "./world-repository.ts";
 import {
   checkFact,
@@ -196,6 +197,19 @@ function threadPage(
   return ok({ facts, next: result.value.next });
 }
 
+/**
+ * The REST observations a thread inventory rests on: every resource read but
+ * the changed files, which no thread reads and whose patches would only
+ * lengthen the fingerprint's input.
+ */
+function threadObservations(
+  items: Record<PullResource, unknown[]>,
+): Record<string, unknown[]> {
+  return Object.fromEntries(
+    Object.entries(items).filter(([key]) => key !== "files"),
+  );
+}
+
 /** Fingerprint the REST observations on which the last thread inventory was based. */
 function restFingerprint(resources: readonly unknown[]): string {
   const serialized = JSON.stringify(resources);
@@ -211,7 +225,8 @@ type PullResource =
   | "statuses"
   | "reviews"
   | "comments"
-  | "issueComments";
+  | "issueComments"
+  | "files";
 
 interface PullReading {
   readonly answer: OutboundAnswer;
@@ -221,7 +236,18 @@ interface PullReading {
   readonly family: {
     readonly items: Record<PullResource, unknown[]>;
     readonly notModified: boolean;
+    /** Why the changed files were not read, which fails no other fact. */
+    readonly filesUnread?: string | undefined;
   };
+}
+
+/**
+ * Whether a failed files listing leaves the rest of its pull request's read
+ * standing: a spent quota or budget would stop the later calls too, so that
+ * one fails the read, which is then tried again whole.
+ */
+function filesAlone(code: string): boolean {
+  return code !== "rate-limited" && code !== "local-contention";
 }
 
 function keepNewest(facts: Map<string, FactWrite>, fact: FactWrite): void {
@@ -286,6 +312,25 @@ function withComments(
   return ok(undefined);
 }
 
+/** Adds an open pull request's changed files, listed at its head and base. */
+function addFilesFact(
+  facts: Map<string, FactWrite>,
+  { header, family, head, startedAt }: PullReading,
+): void {
+  if (header.open?.value !== true) return;
+  const unread = family.filesUnread;
+  const files = filesFact(
+    unread === undefined ? family.items.files : { unread },
+    {
+      head,
+      baseRef: facts.get("baseRef")?.value ?? null,
+      baseHead: facts.get("baseHead")?.value ?? null,
+    },
+    startedAt,
+  );
+  facts.set(files.fact, files);
+}
+
 function pullResourceFacts(
   reading: PullReading,
 ): OutboundOutcome<Map<string, FactWrite>> {
@@ -313,6 +358,7 @@ function pullResourceFacts(
       if (fact !== "pending") keepNewest(facts, fact);
     }
   }
+  addFilesFact(facts, reading);
   return ok(facts);
 }
 
@@ -358,7 +404,7 @@ function inventoryFacts(
       : []),
     {
       fact: "threadInventory",
-      value: restFingerprint([answer.body, family.items]),
+      value: restFingerprint([answer.body, threadObservations(family.items)]),
       version,
     },
   ];
@@ -482,6 +528,29 @@ export function worldReader(
     return tooMany("the hub's thread read exceeded its page cap");
   }
 
+  /**
+   * Why the files just listed are not kept: the pull request, read again
+   * after the last page, no longer names the comparison `document` did, or
+   * that read could not say. Nothing when they are.
+   */
+  async function movedWhileListed(
+    context: UnitContext,
+    repository: string,
+    route: string,
+    document: unknown,
+  ): Promise<OutboundOutcome<string | undefined>> {
+    const again = await rest(context, repository, route);
+    if (!again.ok)
+      return filesAlone(again.failure.code)
+        ? ok(`${again.failure.code}: ${again.failure.reason}`)
+        : again;
+    return ok(
+      sameComparison(document, again.value.body)
+        ? undefined
+        : "the pull request moved while its files were listed",
+    );
+  }
+
   async function pull(
     context: UnitContext,
     repository: string,
@@ -504,7 +573,14 @@ export function worldReader(
     )
       return invalid("the hub's pull request answer lacks its head or version");
 
-    const resources = await pullResources(context, repository, number, head);
+    const resources = await pullResources(
+      context,
+      repository,
+      number,
+      head,
+      header,
+      answer.value.body,
+    );
     const read = resources.ok
       ? await completePull(context, repository, number, input, {
           answer: answer.value,
@@ -562,7 +638,7 @@ export function worldReader(
       reading = {
         ...reading,
         family: {
-          items,
+          ...reading.family,
           notModified: reading.family.notModified && comments.value.notModified,
         },
       };
@@ -582,6 +658,8 @@ export function worldReader(
     repository: string,
     number: number,
     head: string,
+    header: TargetWrite,
+    document: unknown,
   ) {
     const api = `/repos/${repository}`;
     const route = `${api}/pulls/${number}`;
@@ -592,6 +670,7 @@ export function worldReader(
       reviews: [],
       comments: [],
       issueComments: [],
+      files: [],
     } as Record<PullResource, unknown[]>;
     const requests: Array<{
       key: PullResource;
@@ -612,8 +691,13 @@ export function worldReader(
         key: "issueComments",
         path: `${api}/issues/${number}/comments?per_page=100`,
       },
+      // An open one's changed files, which a dispatcher's serialization reads.
+      ...(header.open?.value === true
+        ? [{ key: "files" as const, path: `${route}/files?per_page=100` }]
+        : []),
     ];
     let notModified = true;
+    let filesUnread: string | undefined;
     for (const request of requests) {
       const result = await pages(
         context,
@@ -621,11 +705,26 @@ export function worldReader(
         request.path,
         request.wrapper,
       );
-      if (!result.ok) return result;
-      items[request.key] = result.value.items;
-      notModified &&= result.value.notModified;
+      if (result.ok) {
+        items[request.key] = result.value.items;
+        notModified &&= result.value.notModified;
+      } else if (request.key === "files" && filesAlone(result.failure.code)) {
+        filesUnread = `${result.failure.code}: ${result.failure.reason}`;
+        notModified = false;
+      } else return result;
     }
-    return ok({ items, notModified });
+    if (header.open?.value === true && filesUnread === undefined) {
+      const moved = await movedWhileListed(
+        context,
+        repository,
+        route,
+        document,
+      );
+      if (!moved.ok) return moved;
+      filesUnread = moved.value;
+      notModified &&= filesUnread === undefined;
+    }
+    return ok({ items, notModified, filesUnread });
   }
 
   async function pullFacts(
