@@ -83,9 +83,14 @@ export async function openPullRequestWorkspace(
   timeoutMs: number,
   holders?: HolderPolicy,
 ): Promise<RuntimeReceipt> {
+  const started = currentMs();
   const followup =
     target.purpose === "followup"
-      ? await followupCheckout(repo.path, target, timeoutMs)
+      ? await followupCheckout(
+          repo.path,
+          target,
+          Math.max(1, timeoutMs - (currentMs() - started)),
+        )
       : null;
   if (followup !== null && !followup.ok)
     return { ok: false, detail: followup.failure.reason };
@@ -97,7 +102,7 @@ export async function openPullRequestWorkspace(
       createFlags: ["--pr", String(target.pr)],
       ...(followup === null ? { pr: target.pr } : followup.value),
     },
-    timeoutMs,
+    Math.max(1, timeoutMs - (currentMs() - started)),
     holders,
   );
 }

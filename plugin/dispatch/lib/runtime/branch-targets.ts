@@ -1,5 +1,5 @@
 import { keyFromBranch } from "../../../skills/do-item/scripts/lib/tracker/keys.ts";
-import { run } from "../../../shared/proc.ts";
+import { run, type RunResult } from "../../../shared/proc.ts";
 import { followupBranch, isCommitOid } from "./followup-checkout.ts";
 import type { JoinTargets } from "./port.ts";
 
@@ -17,8 +17,8 @@ async function containsCommit(
   path: string,
   commit: string | undefined,
   signal?: AbortSignal,
-): Promise<boolean> {
-  if (path === "" || !isCommitOid(commit)) return false;
+): Promise<{ present: boolean; diagnostic?: string }> {
+  if (path === "" || !isCommitOid(commit)) return { present: false };
   const ancestry = await run(
     ["git", "merge-base", "--is-ancestor", commit, "HEAD"],
     {
@@ -28,7 +28,18 @@ async function containsCommit(
       ...(signal === undefined ? {} : { signal }),
     },
   );
-  return ancestry.code === 0;
+  if (ancestry.code === 0) return { present: true };
+  if (ancestry.code === 1) return { present: false };
+  return { present: false, diagnostic: runDiagnostic(ancestry) };
+}
+
+function runDiagnostic(result: RunResult): string {
+  const state = result.spawnFailed
+    ? "could not start"
+    : result.timedOut
+      ? "timed out"
+      : `exited ${result.code}`;
+  return `git merge-base ${state}${result.stderrTail === "" ? "" : `: ${result.stderrTail}`}`;
 }
 
 /** What a branch names, with ancestry proof for a merged pull request's workspace. */
@@ -44,12 +55,21 @@ export async function branchTargets(
       ? null
       : keyFromBranch(branch, join.keys, join.branchPattern);
   const prs: number[] = [];
+  const diagnostics: string[] = [];
   for (const pr of join.pullRequests) {
-    const matches =
+    const match =
       pr.merged === undefined
-        ? branch === pr.head
+        ? { present: branch === pr.head }
         : await containsCommit(path, requiredCommit(branch, pr), signal);
-    if (matches) prs.push(pr.number);
+    if (match.present) prs.push(pr.number);
+    if (match.diagnostic !== undefined)
+      diagnostics.push(`PR #${pr.number}: ${match.diagnostic}`);
   }
-  return { prs, items: key === null ? [] : [key] };
+  return {
+    prs,
+    items: key === null ? [] : [key],
+    ...(diagnostics.length === 0
+      ? {}
+      : { unverifiableReason: diagnostics.join("; ") }),
+  };
 }

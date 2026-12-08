@@ -499,7 +499,13 @@ describe("a merged pull request from the hub's copy", () => {
     without: string[] = [],
   ) => ({
     ...held(
-      { state: "closed", merged: true, mergedAt: MERGED_AT, ...extra },
+      {
+        state: "closed",
+        merged: true,
+        mergedAt: MERGED_AT,
+        mergeCommit: "b".repeat(40),
+        ...extra,
+      },
       without,
     ),
     open: false,
@@ -516,6 +522,7 @@ describe("a merged pull request from the hub's copy", () => {
       title: "Bump a dependency",
       head: "renovate/dep",
       headOid: "a".repeat(40),
+      mergeOid: "b".repeat(40),
       mergedAt: MERGED_AT,
       createdAt: AT,
     };
@@ -537,6 +544,7 @@ describe("a merged pull request from the hub's copy", () => {
     expect(code(merge({}, ["mergedAt"]))).toBe("not-held");
     expect(code(merge({}, ["labels"]))).toBe("not-held");
     expect(code(merge({}, ["labels"]), false)).toBe("served");
+    expect(code(merge({}, ["mergeCommit"]))).toBe("not-held");
     // A copy with no description is not one with an empty description.
     expect(code(merge({}, ["body"]))).toBe("not-held");
     expect(code(merge({}, ["body"]), false)).toBe("served");

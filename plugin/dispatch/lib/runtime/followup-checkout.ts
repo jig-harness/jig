@@ -1,6 +1,7 @@
 /** A fresh follow-up uses a branch of its own, pinned to the merge result when available. */
 import { failed, ok } from "../../../shared/outcome.ts";
 import { run } from "../../../shared/proc.ts";
+import { currentMs } from "../../../shared/time.ts";
 import type { PullRequestTarget } from "./port.ts";
 
 export function followupBranch(pr: number, commit: string): string {
@@ -21,13 +22,21 @@ export async function followupCheckout(
   const commit = mergeOid ?? headOid;
   if (!isCommitOid(commit))
     return refuse("the merge and head commits did not read");
-  const timeoutSec = Math.max(1, Math.ceil(timeoutMs / 1000));
+  const started = currentMs();
+  const timeoutSec = () =>
+    Math.max(
+      1,
+      Math.ceil(Math.max(1, timeoutMs - (currentMs() - started)) / 1000),
+    );
+  const diagnostic = (what: string, result: Awaited<ReturnType<typeof run>>) =>
+    `${what} ${result.spawnFailed ? "could not start" : result.timedOut ? "timed out" : `exited ${result.code}`}${result.stderrTail === "" ? "" : `: ${result.stderrTail}`}`;
   const present = () =>
     run(["git", "cat-file", "-e", `${commit}^{commit}`], {
       cwd: path,
-      timeoutSec,
+      timeoutSec: timeoutSec(),
     });
-  if ((await present()).code !== 0) {
+  const local = await present();
+  if (local.code !== 0) {
     const fetched = await run(
       [
         "git",
@@ -37,10 +46,17 @@ export async function followupCheckout(
         "origin",
         mergeOid ?? `refs/pull/${pr}/head`,
       ],
-      { cwd: path, timeoutSec },
+      { cwd: path, timeoutSec: timeoutSec() },
     );
-    if (fetched.code !== 0 || (await present()).code !== 0)
-      return refuse(`could not read commit ${commit} from the clone or origin`);
+    if (fetched.code !== 0)
+      return refuse(
+        `could not fetch commit ${commit} from origin (${diagnostic("git fetch", fetched)})`,
+      );
+    const verified = await present();
+    if (verified.code !== 0)
+      return refuse(
+        `origin fetched but could not read commit ${commit} (${diagnostic("git cat-file", verified)})`,
+      );
   }
   return ok({
     branch: followupBranch(pr, commit),

@@ -202,6 +202,9 @@ async function joins(
     items: [...new Set([...links.items, ...named.items])].sort((a, b) =>
       a.localeCompare(b),
     ),
+    ...(named.unverifiableReason === undefined
+      ? {}
+      : { unverifiableReason: named.unverifiableReason }),
   };
 }
 
@@ -280,13 +283,20 @@ async function workspaceOf(
 ): Promise<Workspace> {
   const branch = branchOf(row);
   const listed = agents(row);
+  const targets = await joins(row, branch, join, signal);
   return {
     id: String(row.worktreeId ?? row.path ?? ""),
     path: text(row.path),
     branch,
-    ...(await joins(row, branch, join, signal)),
+    prs: targets.prs,
+    items: targets.items,
     agents: listed ?? [],
-    unverifiableTerminals: unverifiable(row, listed),
+    unverifiableTerminals:
+      unverifiable(row, listed) +
+      (targets.unverifiableReason === undefined ? 0 : 1),
+    ...(targets.unverifiableReason === undefined
+      ? {}
+      : { unverifiableReason: targets.unverifiableReason }),
     comment: text(row.comment),
     unread: typeof row.unread === "boolean" ? row.unread : null,
     name: text(row.displayName),

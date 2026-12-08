@@ -374,6 +374,8 @@ export function heldMerge(held: HubHeld, withLabels: boolean): Held<MergedPr> {
   if (!read.ok) return read;
   if (held.open || fact(held, "merged") !== true)
     return notHeld(number.value, "is not merged");
+  if (fact(held, "mergeCommit") === undefined)
+    return notHeld(number.value, "holds no merge commit");
   const labelled = withLabels ? mergeLabels(held, number.value) : ok(null);
   if (!labelled.ok) return labelled;
   // GitHub's empty description is held as null; no fact is a copy held in part.
