@@ -1,0 +1,238 @@
+/**
+ * Where a merged item ends, and where the steps a person still owes for the
+ * merge are tracked: one open item per owed step, never two.
+ *
+ * Two shapes, decided by the item's own labels:
+ *
+ * - **The item is the steps' home** (it carries the manual-operations label,
+ *   `issue_tracker.labels.manual_ops`): its operator checklist is where the
+ *   owed steps live, so it parks in `ops_pending` whatever the repository's
+ *   `do_item.post_merge_state`, the out-of-tree arm files no item of its own
+ *   for those steps, and the closing comment names who closes it.
+ * - **Otherwise** each unchecked out-of-tree step is filed as an item of its
+ *   own by the out-of-tree arm, so no step keeps the merged item open: it
+ *   moves to the repository's post-merge state (`done` by default, which an
+ *   item the closing keyword already closed stays in, never reopened).
+ *
+ * An item that ends short of `done` is left open, and the follow-up's
+ * report lists it with its state, what it waits on and who closes it.
+ */
+import { isMapping } from "../../../../shared/config-layers.ts";
+import { failed, ok, type Outcome } from "../../../../shared/outcome.ts";
+import type { PostMergeState } from "../../../do-item/scripts/lib/post-merge.ts";
+import type { Facts } from "./facts.ts";
+import type { RunFile } from "./run.ts";
+
+/** Where the merge's owed out-of-tree steps are tracked. */
+export type StepsHome =
+  /** The merged item itself, through its operator checklist. */
+  | "item"
+  /** Each step in an item of its own, filed by the out-of-tree arm. */
+  | "own-items"
+  /** No step is owed. */
+  | "none";
+
+/** What the post-merge rule does with one merged item. */
+export interface ItemPlan {
+  key: string;
+  /** The canonical state the tracker arm moves the item to. */
+  state: PostMergeState;
+  /** Whether the item stays open after the follow-up. */
+  open: boolean;
+  stepsHome: StepsHome;
+  /** Whether the out-of-tree arm files the unchecked steps as items of their own. */
+  fileSteps: boolean;
+  /** The unchecked steps the item waits on while it stays open as their home. */
+  waitsOn: string[];
+  /** The closing comment's sentence on who closes an item left open; null when it ends done. */
+  closing: string | null;
+  reason: string;
+}
+
+/** What `planItem` reads. */
+export interface ItemInput {
+  key: string;
+  /** The item's label names. */
+  labels: readonly string[];
+  /** The repository's manual-operations label. */
+  manualOpsLabel: string;
+  /** The merged pull request's out-of-tree section. */
+  outOfTree: Facts["outOfTree"];
+  /** `do_item.post_merge_state` and `do_item.post_merge_closer`. */
+  policy: { state: PostMergeState; closer: string | null };
+}
+
+/** Whether `labels` holds `label`, ignoring case. */
+function carries(labels: readonly string[], label: string): boolean {
+  const want = label.trim().toLowerCase();
+  return labels.some((l) => l.trim().toLowerCase() === want);
+}
+
+/** The sentence naming who closes an item the follow-up leaves open. */
+function closingOf(
+  state: PostMergeState,
+  closer: string | null,
+  home: boolean,
+): string | null {
+  if (state === "done") return null;
+  const who = closer ?? "A person";
+  return home
+    ? `${who} closes this item once every step it waits on is recorded done.`
+    : `${who} closes this item once its completion is verified.`;
+}
+
+/** Where `input`'s item ends after its merge, and where its owed steps are tracked. */
+export function planItem(input: ItemInput): ItemPlan {
+  const unchecked = input.outOfTree.steps
+    .filter((s) => !s.done)
+    .map((s) => s.text);
+  if (carries(input.labels, input.manualOpsLabel)) {
+    const state: PostMergeState = "ops_pending";
+    return {
+      key: input.key,
+      state,
+      open: true,
+      stepsHome: "item",
+      fileSteps: false,
+      waitsOn: unchecked.length > 0 ? unchecked : ["its operator checklist"],
+      closing: closingOf(state, input.policy.closer, true),
+      reason: `${input.key} carries ${input.manualOpsLabel}: it is the home of the steps a person owes, so it parks in ops_pending and the out-of-tree arm files no item of its own for them`,
+    };
+  }
+  const state = input.policy.state;
+  const owed = unchecked.length > 0;
+  return {
+    key: input.key,
+    state,
+    open: state !== "done",
+    stepsHome: owed ? "own-items" : "none",
+    fileSteps: owed,
+    waitsOn: [],
+    closing: closingOf(state, input.policy.closer, false),
+    reason: owed
+      ? `${unchecked.length} unchecked out-of-tree step${unchecked.length === 1 ? "" : "s"} ${unchecked.length === 1 ? "is" : "are"} each filed as an item of its own, so none keeps ${input.key} open: it moves to ${state}${state === "done" ? " and is never reopened" : ""}`
+      : `no out-of-tree step is owed and ${input.key} carries no ${input.manualOpsLabel}: it moves to ${state}`,
+  };
+}
+
+/**
+ * The plans of a merge's items, read together: when one item is the home of
+ * the owed steps, the others leave them to it, so a batch tracks each step
+ * once.
+ */
+export function planItems(inputs: readonly ItemInput[]): ItemPlan[] {
+  const plans = inputs.map(planItem);
+  const home = plans.find((p) => p.stepsHome === "item");
+  if (home === undefined) return plans;
+  return plans.map((p) =>
+    p === home || p.stepsHome === "item"
+      ? p
+      : {
+          ...p,
+          stepsHome: "none",
+          fileSteps: false,
+          reason: `the owed steps live in ${home.key}, which carries the manual-operations label: ${p.key} moves to ${p.state}`,
+        },
+  );
+}
+
+/** One merged item the follow-up leaves open, for its report. */
+export interface LeftOpen {
+  key: string;
+  state: PostMergeState;
+  waitsOn: string[];
+  closing: string;
+}
+
+/** The planned items that stay open, in key order of the plan. */
+export function leftOpen(plans: Partial<Record<string, ItemPlan>>): LeftOpen[] {
+  return Object.values(plans).flatMap((p) =>
+    p === undefined || !p.open
+      ? []
+      : [
+          {
+            key: p.key,
+            state: p.state,
+            waitsOn: p.waitsOn,
+            closing: p.closing ?? "A person closes this item.",
+          },
+        ],
+  );
+}
+
+/** An item as `get_issue.ts` prints it: its key and its label names. */
+export interface IssueRead {
+  key: string;
+  labels: string[];
+}
+
+/** The key and labels of `value`, `get_issue.ts`'s JSON for one found item. */
+export function issueOf(
+  value: unknown,
+  source: string,
+): Outcome<IssueRead, "not-an-issue"> {
+  if (!isMapping(value) || value.found === false)
+    return failed("not-an-issue", `${source} holds no found item`);
+  const key = value.identifier;
+  const labels = value.labels;
+  if (typeof key !== "string" || key.trim() === "")
+    return failed("not-an-issue", `${source} names no identifier`);
+  if (
+    !Array.isArray(labels) ||
+    !labels.every((l): l is string => typeof l === "string")
+  )
+    return failed(
+      "not-an-issue",
+      `${source}: ${key} carries no readable label list, so whether it is the steps' home cannot be told`,
+    );
+  return ok({ key, labels });
+}
+
+/**
+ * `run` with the plans of `issues`, which must be every item the merge
+ * closes, each once: read together, a batch tracks each owed step once.
+ */
+export function withItemPlans(
+  run: RunFile,
+  issues: readonly IssueRead[],
+  manualOpsLabel: string,
+  policy: ItemInput["policy"],
+): Outcome<{ run: RunFile; plans: ItemPlan[] }, "items-mismatch"> {
+  const wanted = run.facts.items.map((i) => i.key);
+  if (wanted.length === 0)
+    return failed(
+      "items-mismatch",
+      "the merge closes no tracker item, so there is nothing to plan",
+    );
+  const given = issues.map((i) => i.key);
+  const foreign = given.filter((k) => !wanted.includes(k));
+  const missing = wanted.filter((k) => !given.includes(k));
+  const twice = given.filter((k, i) => given.indexOf(k) !== i);
+  if (foreign.length + missing.length + twice.length > 0)
+    return failed(
+      "items-mismatch",
+      [
+        foreign.length > 0
+          ? `not closed by this merge: ${foreign.join(", ")}`
+          : "",
+        missing.length > 0 ? `missing: ${missing.join(", ")}` : "",
+        twice.length > 0 ? `given twice: ${twice.join(", ")}` : "",
+      ]
+        .filter((t) => t !== "")
+        .join("; ") +
+        `; pass the issue file of every item the merge closes (${wanted.join(", ")}), each once`,
+    );
+  const plans = planItems(
+    issues.map((i) => ({
+      key: i.key,
+      labels: i.labels,
+      manualOpsLabel,
+      outOfTree: run.facts.outOfTree,
+      policy,
+    })),
+  );
+  return ok({
+    run: { ...run, items: Object.fromEntries(plans.map((p) => [p.key, p])) },
+    plans,
+  });
+}
