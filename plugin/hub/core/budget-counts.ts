@@ -8,11 +8,14 @@
  * tracker queue are an upper bound on the hosts sharing any one quota inside
  * it. A quota can span scopes, though: a GitHub user's limit is one across
  * every owner that user's tokens reach, a Linear user's across every team.
- * So the answer carries, beside the count per scope, the count per service
- * (every live host approved for any of the service's scopes, the asking
- * host always included), and a host that falls back divides its share by
- * the service's count (`plugin/shared/outbound/fallback-share.ts`): it may
- * get a smaller share than it needs, never a larger one.
+ * So the answer carries, beside the count per scope, the count per service,
+ * and a host that falls back divides its share by the service's count
+ * (`plugin/shared/outbound/fallback-share.ts`). The forge's counts every
+ * host approved for a repository. The tracker's counts every host approved
+ * for a repository or a queue: a repository names its own tracker, so a
+ * host with no queue may still read one. The asking host is always counted,
+ * and so is every host not revoked: one whose credential expired still
+ * reads for itself.
  */
 import type { Enrollment } from "./host-operations.ts";
 import type { HostScope } from "./host-wire.ts";
@@ -21,7 +24,7 @@ import type { HostScope } from "./host-wire.ts";
 export const BUDGET_COUNTS_CAPABILITY = "budget-counts-v1";
 
 /**
- * One service's counts: every host approved for any of its scopes, and the
+ * One service's counts: every host that may read the service, and the
  * hosts approved for each scope the asking host is (a forge owner, lower
  * case; a tracker queue, upper case).
  */
@@ -55,15 +58,19 @@ function queues(scope: HostScope): Set<string> {
 function count(
   self: string,
   mine: ReadonlySet<string>,
-  live: readonly { host: string; scopes: ReadonlySet<string> }[],
+  others: readonly {
+    host: string;
+    reads: boolean;
+    scopes: ReadonlySet<string>;
+  }[],
 ): ServiceCount {
   const hosts = new Set([self]);
-  for (const other of live) if (other.scopes.size > 0) hosts.add(other.host);
+  for (const other of others) if (other.reads) hosts.add(other.host);
   const scopes = [...mine]
     .sort((left, right) => left.localeCompare(right))
     .map((scope) => {
       const sharing = new Set([self]);
-      for (const other of live)
+      for (const other of others)
         if (other.scopes.has(scope)) sharing.add(other.host);
       return { scope, hosts: sharing.size };
     });
@@ -72,28 +79,35 @@ function count(
 
 /**
  * The counts for `self`, whose approved scope is `scope`, among `hosts`:
- * those not revoked and whose credential is still live at `now` count.
+ * every host not revoked counts, whether or not its credential is live.
  */
 export function budgetCounts(
   self: string,
   scope: HostScope,
   hosts: readonly Enrollment[],
-  now: number,
 ): BudgetCounts {
-  const live = hosts.filter(
-    (host) =>
-      host.host !== self && host.revokedAt === null && host.expiresAt > now,
+  const others = hosts.filter(
+    (host) => host.host !== self && host.revokedAt === null,
   );
   return {
     forge: count(
       self,
       owners(scope),
-      live.map((host) => ({ host: host.host, scopes: owners(host.scope) })),
+      others.map((host) => ({
+        host: host.host,
+        reads: host.scope.repositories.length > 0,
+        scopes: owners(host.scope),
+      })),
     ),
     tracker: count(
       self,
       queues(scope),
-      live.map((host) => ({ host: host.host, scopes: queues(host.scope) })),
+      others.map((host) => ({
+        host: host.host,
+        reads:
+          host.scope.repositories.length > 0 || host.scope.queues.length > 0,
+        scopes: queues(host.scope),
+      })),
     ),
   };
 }

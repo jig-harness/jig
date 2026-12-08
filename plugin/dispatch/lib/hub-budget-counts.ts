@@ -4,8 +4,8 @@
  * that answered, and applied while the host reads for itself
  * (`plugin/shared/outbound/fallback-share.ts`).
  *
- * The count is the service's: every enrolled host approved for any of its
- * scopes. The hub's answer also counts each scope, but a host's quota can
+ * The count is the service's: every enrolled host that may read the
+ * service. The hub's answer also counts each scope, but a host's quota can
  * span scopes (a GitHub user's limit covers every owner the user's tokens
  * read), so only the service's count bounds the hosts sharing it.
  *

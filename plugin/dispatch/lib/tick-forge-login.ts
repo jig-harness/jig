@@ -30,7 +30,6 @@ async function loginSlot(
     const scope = ghRunScope(["api", "user"], process.env);
     let token = explicit;
     if (token === null) {
-      if (scope === null) return null;
       const read = await run([program, "auth", "token", "--no-refresh"], {
         timeoutSec: Math.min(timeoutSec ?? 1, 1),
         maxBufferBytes: 4096,

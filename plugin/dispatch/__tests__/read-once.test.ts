@@ -251,6 +251,44 @@ console.log(await tickForgeLogin());`,
     expect(ghCalls(w)).toEqual(["first", "second", "second"]);
   });
 
+  it("keeps a stored login's identity when the run names no repository", async () => {
+    const w = fixture();
+    const bin = join(w.root, "stored-bin");
+    mkdirSync(bin);
+    writeFakeProgram(
+      join(bin, "gh"),
+      String.raw`#!/usr/bin/env bun
+const args = process.argv.slice(2);
+if (args.join(" ") === "auth token --no-refresh") console.log("fixture-stored-token");
+else if (args[0] === "api" && args[1] === "user") {
+  require("node:fs").appendFileSync(process.env.DISPATCH_FAKE_DIR + "/gh-calls.log", "read\n");
+  console.log("stored");
+} else process.exit(1);
+`,
+    );
+    const outside = join(w.root, "no-repository");
+    mkdirSync(outside);
+    const entry = join(w.root, "read-stored-login.ts");
+    writeFileSync(
+      entry,
+      `import { tickForgeLogin } from ${JSON.stringify(join(import.meta.dir, "../lib/tick-forge-login.ts"))};
+process.chdir(${JSON.stringify(outside)});
+console.log(await tickForgeLogin());`,
+    );
+    const env = {
+      PATH: `${bin}${delimiter}${w.env.PATH ?? ""}`,
+      GH_TOKEN: "",
+      GITHUB_TOKEN: "",
+      GH_REPO: "",
+    };
+    for (let tick = 0; tick < 2; tick++) {
+      const result = await w.dispatch([], entry, env);
+      expectSpawnExit(result, 0);
+      expect(result.stdout.trim()).toBe("stored");
+    }
+    expect(ghCalls(w)).toEqual(["read"]);
+  });
+
   it("fails each repository's runtime record alike when Orca's host-wide listing fails", async () => {
     const w = fixture();
     const second = join(w.root, "second");

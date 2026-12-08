@@ -269,10 +269,12 @@ whose `hello` answer names `report-drive-polls-v1`; a hub on an earlier
 release is never sent one.
 
 A `hello` answer that names `budget-counts-v1` carries `budgets`: for
-`forge` and `tracker`, `hosts`, the enrolled hosts approved for any of the
-service's scopes (the asking host always counted), and `scopes`, one
-`{scope, hosts}` for each forge owner and tracker queue in the host's
-approved scope. Revoked and expired hosts do not count. The hub counts
+`forge` and `tracker`, `hosts`, the enrolled hosts that may read the
+service (for `forge`, those approved for a repository; for `tracker`, those
+approved for a repository or a queue; the asking host always counted), and
+`scopes`, one `{scope, hosts}` for each forge owner and tracker queue in
+the host's approved scope. Revoked hosts do not count; a host whose
+credential expired counts until it is revoked. The hub counts
 from the approved scopes only; the host sends nothing about its
 credentials. The host keeps the service counts beside its hub retry record
 (`hub-budgets-<fingerprint>.json` in the dispatcher's state directory), and

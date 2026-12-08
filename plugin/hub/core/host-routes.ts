@@ -92,7 +92,7 @@ async function budgetsFor(
   at: number,
 ): Promise<BudgetCounts | null> {
   const hosts = await directory(ports.storage, context)(listHosts, null);
-  if (hosts.ok) return budgetCounts(auth.host, auth.scope, hosts.value, at);
+  if (hosts.ok) return budgetCounts(auth.host, auth.scope, hosts.value);
   ports.observability.event(context, {
     name: "hub.hello.budgets-unread",
     at,

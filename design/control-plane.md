@@ -641,8 +641,9 @@ hub's identity key ([Reaching the hub](#reaching-the-hub-only-the-webhook-path-i
   answers with its own capabilities, the repositories it serves for this
   host and, for each, the host that owns it
   ([Owner duties](#owner-duties)), and how many enrolled hosts share the
-  budgets it reads (`budget-counts-v1`): for the forge and for the
-  tracker, the hosts approved for any of the service's scopes, and, for
+  budgets it reads (`budget-counts-v1`): for the forge, the hosts
+  approved for a repository; for the tracker, the hosts approved for a
+  repository or a queue, since a repository names its own tracker; and, for
   each forge owner and tracker queue in the host's approved scope, the
   hosts approved for it. The hub counts from the approved scopes alone:
   `hello` carries no login, key, token or hash of one
@@ -874,13 +875,17 @@ hub serves the copies the hosts reported.
   the same way. The host keeps the last count beside its retry record and
   applies it while the hub does not answer; a host that never received a
   count, or whose hub answered without one, reads with its whole share,
-  and so does a host whose hub answers `hello` but fails its reads. A
-  host may get a smaller share than it needs, never a larger one: hosts
-  with quotas of their own pause earlier than they must, and hosts on one
-  quota whose answers report the quota's own balance all stop at the
-  divided floor together. A revoked or expired host is not counted, since
-  revoking a host is taken to stop its dispatcher. The App's budget is
-  the hub's alone, so no host falls back onto it.
+  and so does a host whose hub answers `hello` but fails its reads. By the
+  count it was given, a host may get a smaller share than it needs, never
+  a larger one: hosts with quotas of their own pause earlier than they
+  must, and hosts on one quota whose answers report the quota's own
+  balance all stop at the divided floor together. The count is as old as
+  the host's last `hello`: a host that enrolled since then is not in it
+  until the next one, so a hub that stops in between leaves the earlier
+  hosts with the larger share. A revoked host is not counted, since
+  revoking a host is taken to stop its dispatcher. A host whose credential
+  expired is counted until it is revoked, since it still reads for itself.
+  The App's budget is the hub's alone, so no host falls back onto it.
 
 ### How fresh each fact is
 

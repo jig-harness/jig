@@ -46,12 +46,17 @@ export function setProbeShare(share: number | null): void {
 }
 
 /**
- * The probes' part of `system`'s allowance in this process: divided, while
- * the host reads for itself, by the hub's count of the hosts that share the
- * service's budget (`fallback-share.ts`).
+ * The probes' part of `system`'s allowance, `share` of it
+ * (`DEFAULT_PROBE_SHARE` when none is named): divided, while the host reads
+ * for itself, by the hub's count of the hosts that share the service's
+ * budget (`fallback-share.ts`). Admission and the floor a probe waits out
+ * both take it from here, so a divided share is also paced across the hour.
  */
-function currentProbeShare(system: string): number {
-  return (probeShare ?? DEFAULT_PROBE_SHARE) / fallbackDivisor(system);
+export function effectiveProbeShare(
+  system: string,
+  share: number | null | undefined,
+): number {
+  return (share ?? DEFAULT_PROBE_SHARE) / fallbackDivisor(system);
 }
 
 /** Run `fn` as a probe: every request it makes is recorded and admitted as the probe's. */
@@ -229,7 +234,7 @@ export function admitProbeRequest(request: {
             request.window === "complexity" ? 2 : 1,
             Math.ceil(perRequest ?? 0),
           ),
-    share: currentProbeShare(request.system),
+    share: effectiveProbeShare(request.system, probeShare),
     now,
   });
 }
