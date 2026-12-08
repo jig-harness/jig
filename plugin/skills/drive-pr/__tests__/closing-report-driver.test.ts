@@ -8,7 +8,12 @@ import {
   CONCLUDED_MAX,
   checkClosingReport,
   type ClosingReport,
+  STEP_MAX,
 } from "../../../shared/closing-report.ts";
+import {
+  openSecretScope,
+  rememberSecret,
+} from "../../../shared/credentials.ts";
 import type { ParkedDecision } from "../../../shared/decisions/park.ts";
 import { driverRuntime } from "../scripts/lib/driver/runtime.ts";
 import {
@@ -470,6 +475,31 @@ describe("the driver's closing report", () => {
       expect(report.suggested_next.step).toContain("123456 --past-ceiling");
     } finally {
       driverRuntime.personStop = null;
+    }
+  });
+
+  test("redacts a person's recorded answer whole before cutting it to the bound", () => {
+    const release = openSecretScope("person-stop-cut");
+    const secret = "opaque-value-0123456789abcdef";
+    rememberSecret(secret);
+    driverRuntime.personStop = {
+      park: "divergence-stop",
+      // The secret starts inside the bound and ends past it.
+      choice: `${"c".repeat(STEP_MAX - 12)} ${secret}`,
+    };
+    try {
+      const report = composeDriverReport({
+        pr: "42",
+        code: DRIVE_EXIT.INDETERMINATE,
+        state: null,
+        round: null,
+      });
+      expect(checkClosingReport(report)).toEqual([]);
+      expect(report.person_stop?.choice).toContain("<redacted>");
+      expect(JSON.stringify(report)).not.toContain("opaque");
+    } finally {
+      driverRuntime.personStop = null;
+      release();
     }
   });
 

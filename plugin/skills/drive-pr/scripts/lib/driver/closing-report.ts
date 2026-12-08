@@ -196,7 +196,10 @@ function applyPersonStop(
     driverRuntime.stopProbe?.code === code
   )
     return;
-  report.person_stop = { ...stop, choice: cutTo(stop.choice, STEP_MAX) };
+  report.person_stop = {
+    ...stop,
+    choice: cutTo(redactReportText(stop.choice), STEP_MAX),
+  };
   report.cause = "needs-person";
   report.suggested_next = {
     step: personStopStep(pr, stop),
