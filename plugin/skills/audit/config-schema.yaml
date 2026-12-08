@@ -1433,7 +1433,7 @@ fields:
     type: map
     values_type: { type: map, values_type: string }
     read_by: [do-item, drive-pr, review, work-batch]
-    since: next
+    since: 0.390.0
   routing.efforts:
     type: map
     values_type: { type: map, values_type: string }
