@@ -10,6 +10,7 @@
  * request the test sets, and `lsof` a fake reporting no process holding the
  * worktree, so the proof does not depend on what else the machine has mounted.
  */
+import { ageHeadReflog } from "./age-head-reflog.ts";
 import { expect } from "bun:test";
 import {
   chmodSync,
@@ -46,7 +47,13 @@ export function cleanupFixtures(): void {
 export type Fixture = ReturnType<typeof setup>;
 
 export function setup(regenerable_paths?: string[], verify = false) {
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "gc-agent-")));
+  // Linux verifier tests need a complete trusted path. The test runner's
+  // private temporary directory can itself sit beneath a group-writable
+  // sandbox directory, which correctly makes a verifier there unavailable.
+  const temporaryRoot = process.platform === "linux" ? "/tmp" : tmpdir();
+  const root = realpathSync.native(
+    mkdtempSync(join(temporaryRoot, "gc-agent-")),
+  );
   made.push(root);
   const { repo, user, bin, env, command } = setupWorktreeFixture(root);
   // A declared root that does not hold the agent tool's worktrees.
@@ -225,7 +232,7 @@ process.exit(result.exitCode ?? 1);
 }
 
 /** Every entry of the worktree and its git directory, eight days old. */
-export function idle(f: Fixture): void {
+export function idle(f: Fixture, { head = true } = {}): void {
   const then = new Date(Date.now() - 8 * DAY_MS);
   const age = (path: string): void => {
     if (lstatSync(path).isDirectory())
@@ -234,7 +241,11 @@ export function idle(f: Fixture): void {
     else utimesSync(path, then, then);
   };
   age(f.tree);
-  age(join(f.repo, ".git", "worktrees", "agent-a1"));
+  if (head) {
+    const admin = join(f.repo, ".git", "worktrees", "agent-a1");
+    ageHeadReflog(admin, then);
+    age(admin);
+  }
 }
 
 export function gc(f: Fixture, args: string[], platform?: NodeJS.Platform) {

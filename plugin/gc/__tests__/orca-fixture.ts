@@ -10,6 +10,7 @@
  * request, and `lsof` a fake reporting no process holding the worktree, so the
  * proof does not depend on what else the machine has mounted.
  */
+import { ageHeadReflog } from "./age-head-reflog.ts";
 import { expect } from "bun:test";
 import {
   chmodSync,
@@ -266,6 +267,7 @@ function makeIdle(tree: string, admin: string): void {
     if (!lstatSync(path).isSymbolicLink()) utimesSync(path, then, then);
   };
   age(tree);
+  ageHeadReflog(admin, then);
   age(admin);
 }
 
