@@ -19,6 +19,21 @@ function repo(files: Record<string, string>): string {
   return root;
 }
 
+/** Asserts which recorded names the index answers for `lib/a.test.ts`. */
+function expectAnswers(
+  files: Record<string, string>,
+  { found = [], missing = [] }: { found?: string[]; missing?: string[] },
+): void {
+  const titles = new TitleIndex(repo(files));
+  const answers = [...found, ...missing].map(
+    (name) => `${name}: ${titles.has("lib/a.test.ts", name)}`,
+  );
+  expect(answers).toEqual([
+    ...found.map((name) => `${name}: true`),
+    ...missing.map((name) => `${name}: false`),
+  ]);
+}
+
 describe("finding a recorded test in the source", () => {
   test("a commented-out import supplies no titles", () => {
     const root = repo({
@@ -34,240 +49,225 @@ describe("finding a recorded test in the source", () => {
   });
 
   test("a string an imported file holds outside a declaration is no title", () => {
-    const root = repo({
-      "lib/fixtures.ts": [
-        'export const NAME = "a removed test of note";',
-        'export const rows = { data: "./data.json" };',
-      ].join("\n"),
-      "lib/data.json": '{ "title": "a test named only in data" }\n',
-      "lib/a.test.ts": [
-        'import { NAME } from "./fixtures.ts";',
-        'import data from "./data.json";',
-        'test("a test that still exists", () => {});',
-      ].join("\n"),
-    });
-    const titles = new TitleIndex(root);
-    expect(titles.has("lib/a.test.ts", "a test that still exists")).toBe(true);
-    expect(titles.has("lib/a.test.ts", "a removed test of note")).toBe(false);
-    expect(titles.has("lib/a.test.ts", "a test named only in data")).toBe(
-      false,
+    expectAnswers(
+      {
+        "lib/fixtures.ts": [
+          'export const NAME = "a removed test of note";',
+          'export const rows = { data: "./data.json" };',
+        ].join("\n"),
+        "lib/data.json": '{ "title": "a test named only in data" }\n',
+        "lib/a.test.ts": [
+          'import { NAME } from "./fixtures.ts";',
+          'import data from "./data.json";',
+          'test("a test that still exists", () => {});',
+        ].join("\n"),
+      },
+      {
+        found: ["a test that still exists"],
+        missing: ["a removed test of note", "a test named only in data"],
+      },
     );
   });
 
   test("finds titles in the test file and what it imports, placeholders included", () => {
-    const root = repo({
-      "lib/shared/suite.ts":
-        'export const suite = () => it("a browser is available where one is required", () => {});\n',
-      "lib/a.test.ts": [
-        'import { suite } from "./shared/suite.ts";',
-        'describe("outer > block", () => {',
-        '  test.each([[1]])("each row %p is checked", () => {});',
-        '  test.each([{ n: 1 }])("names $n in its title", () => {});',
-        "});",
-        "suite();",
-      ].join("\n"),
-    });
-    const titles = new TitleIndex(root);
-    expect(
-      titles.has(
-        "lib/a.test.ts",
-        "a browser is available where one is required",
-      ),
-    ).toBe(true);
-    expect(
-      titles.has(
-        "lib/a.test.ts",
-        'outer > block > each row {"pr":1} is checked',
-      ),
-    ).toBe(true);
-    expect(
-      titles.has("lib/a.test.ts", "outer > block > names 1 in its title"),
-    ).toBe(true);
-    expect(titles.has("lib/a.test.ts", "outer > block > (unnamed)")).toBe(true);
-    expect(titles.has("lib/a.test.ts", "(unnamed)")).toBe(true);
-    expect(titles.has("lib/a.test.ts", "outer > block > a renamed test")).toBe(
-      false,
+    expectAnswers(
+      {
+        "lib/shared/suite.ts":
+          'export const suite = () => it("a browser is available where one is required", () => {});\n',
+        "lib/a.test.ts": [
+          'import { suite } from "./shared/suite.ts";',
+          'describe("outer > block", () => {',
+          '  test.each([[1]])("each row %p is checked", () => {});',
+          '  test.each([{ n: 1 }])("names $n in its title", () => {});',
+          "});",
+          "suite();",
+        ].join("\n"),
+      },
+      {
+        found: [
+          "a browser is available where one is required",
+          'outer > block > each row {"pr":1} is checked',
+          "outer > block > names 1 in its title",
+          "outer > block > (unnamed)",
+          "(unnamed)",
+        ],
+        missing: [
+          "outer > block > a renamed test",
+          "another block > each row 1 is checked",
+        ],
+      },
     );
-    expect(
-      titles.has("lib/a.test.ts", "another block > each row 1 is checked"),
-    ).toBe(false);
   });
 
   test("a name's last title is a test's and the titles before it blocks'", () => {
-    const root = repo({
-      "lib/a.test.ts": [
-        'describe("the outer block", () => {',
-        '  test("the inner test", () => {});',
-        "});",
-      ].join("\n"),
-    });
-    const titles = new TitleIndex(root);
-    expect(
-      titles.has("lib/a.test.ts", "the outer block > the inner test"),
-    ).toBe(true);
-    expect(
-      titles.has("lib/a.test.ts", "the inner test > the outer block"),
-    ).toBe(false);
-    expect(titles.has("lib/a.test.ts", "the outer block")).toBe(false);
-    expect(titles.has("lib/a.test.ts", "the inner test > (unnamed)")).toBe(
-      false,
-    );
-    expect(titles.has("lib/a.test.ts", "the outer block > (unnamed)")).toBe(
-      true,
+    expectAnswers(
+      {
+        "lib/a.test.ts": [
+          'describe("the outer block", () => {',
+          '  test("the inner test", () => {});',
+          "});",
+        ].join("\n"),
+      },
+      {
+        found: [
+          "the outer block > the inner test",
+          "the outer block > (unnamed)",
+        ],
+        missing: [
+          "the inner test > the outer block",
+          "the outer block",
+          "the inner test > (unnamed)",
+        ],
+      },
     );
   });
 
   test("a test moved to another block no longer answers to its old name", () => {
-    const root = repo({
-      "lib/a.test.ts": [
-        'describe("the first block", () => {});',
-        'describe("the second block", () => {',
-        '  test("the moved test", () => {});',
-        "});",
-      ].join("\n"),
-    });
-    const titles = new TitleIndex(root);
-    expect(
-      titles.has("lib/a.test.ts", "the second block > the moved test"),
-    ).toBe(true);
-    expect(
-      titles.has("lib/a.test.ts", "the first block > the moved test"),
-    ).toBe(false);
-    expect(titles.has("lib/a.test.ts", "the moved test")).toBe(false);
+    expectAnswers(
+      {
+        "lib/a.test.ts": [
+          'describe("the first block", () => {});',
+          'describe("the second block", () => {',
+          '  test("the moved test", () => {});',
+          "});",
+        ].join("\n"),
+      },
+      {
+        found: ["the second block > the moved test"],
+        missing: ["the first block > the moved test", "the moved test"],
+      },
+    );
   });
 
   test("a shared suite's test answers under the blocks of the file that calls it", () => {
-    const root = repo({
-      "lib/suite.ts":
-        'export const suite = () => test("a shared case of note", () => {});\n',
-      "lib/a.test.ts": [
-        'import { suite } from "./suite.ts";',
-        'describe("the calling block", () => suite());',
-      ].join("\n"),
-    });
-    const titles = new TitleIndex(root);
-    expect(
-      titles.has("lib/a.test.ts", "the calling block > a shared case of note"),
-    ).toBe(true);
-    expect(
-      titles.has("lib/a.test.ts", "an unknown block > a shared case of note"),
-    ).toBe(false);
+    expectAnswers(
+      {
+        "lib/suite.ts":
+          'export const suite = () => test("a shared case of note", () => {});\n',
+        "lib/a.test.ts": [
+          'import { suite } from "./suite.ts";',
+          'describe("the calling block", () => suite());',
+        ].join("\n"),
+      },
+      {
+        found: ["the calling block > a shared case of note"],
+        missing: ["an unknown block > a shared case of note"],
+      },
+    );
   });
 
   test("a runner a suite returns declares the tests of the file that destructures it", () => {
-    const root = repo({
-      "lib/suite.ts":
-        "export const suite = async () => ({ browserIt: hasBrowser ? it : it.skip });\n",
-      "lib/a.test.ts": [
-        'import { suite } from "./suite.ts";',
-        "const { browserIt } = await suite();",
-        'describe("the card", () => {',
-        '  browserIt("opens on a tap of its own space", async () => {});',
-        "});",
-      ].join("\n"),
-    });
-    const titles = new TitleIndex(root);
-    expect(
-      titles.has("lib/a.test.ts", "the card > opens on a tap of its own space"),
-    ).toBe(true);
+    expectAnswers(
+      {
+        "lib/suite.ts":
+          "export const suite = async () => ({ browserIt: hasBrowser ? it : it.skip });\n",
+        "lib/a.test.ts": [
+          'import { suite } from "./suite.ts";',
+          "const { browserIt } = await suite();",
+          'describe("the card", () => {',
+          '  browserIt("opens on a tap of its own space", async () => {});',
+          "});",
+        ].join("\n"),
+      },
+      { found: ["the card > opens on a tap of its own space"] },
+    );
   });
 
   test("reads a helper that only calls a runner it destructures", () => {
-    const root = repo({
-      "lib/suite.ts":
-        "export const suite = () => ({ browserIt: hasBrowser ? it : it.skip });\n",
-      "lib/cases.ts": [
-        'import { suite } from "./suite.ts";',
-        "const { browserIt } = suite();",
-        'browserIt("a case the helper declares", () => {});',
-      ].join("\n"),
-      "lib/a.test.ts": 'import "./cases.ts";\n',
-    });
-    const titles = new TitleIndex(root);
-    expect(titles.has("lib/a.test.ts", "a case the helper declares")).toBe(
-      true,
+    expectAnswers(
+      {
+        "lib/suite.ts":
+          "export const suite = () => ({ browserIt: hasBrowser ? it : it.skip });\n",
+        "lib/cases.ts": [
+          'import { suite } from "./suite.ts";',
+          "const { browserIt } = suite();",
+          'browserIt("a case the helper declares", () => {});',
+        ].join("\n"),
+        "lib/a.test.ts": 'import "./cases.ts";\n',
+      },
+      { found: ["a case the helper declares"] },
     );
   });
 
   test("follows a runner a wrapper forwards under another key", () => {
-    const root = repo({
-      "lib/suite.ts":
-        "export const suite = () => ({ browserIt: hasBrowser ? it : it.skip });\n",
-      "lib/wrapper.ts": [
-        'import { suite } from "./suite.ts";',
-        "export const wrap = () => {",
-        "  const { browserIt } = suite();",
-        "  return { wrappedIt: browserIt };",
-        "};",
-      ].join("\n"),
-      "lib/a.test.ts": [
-        'import { wrap } from "./wrapper.ts";',
-        "const { wrappedIt } = wrap();",
-        'wrappedIt("a case through the wrapper", () => {});',
-      ].join("\n"),
-    });
-    const titles = new TitleIndex(root);
-    expect(titles.has("lib/a.test.ts", "a case through the wrapper")).toBe(
-      true,
+    expectAnswers(
+      {
+        "lib/suite.ts":
+          "export const suite = () => ({ browserIt: hasBrowser ? it : it.skip });\n",
+        "lib/wrapper.ts": [
+          'import { suite } from "./suite.ts";',
+          "export const wrap = () => {",
+          "  const { browserIt } = suite();",
+          "  return { wrappedIt: browserIt };",
+          "};",
+        ].join("\n"),
+        "lib/a.test.ts": [
+          'import { wrap } from "./wrapper.ts";',
+          "const { wrappedIt } = wrap();",
+          'wrappedIt("a case through the wrapper", () => {});',
+        ].join("\n"),
+      },
+      { found: ["a case through the wrapper"] },
     );
   });
 
   test("a runner offered through .each keeps its placeholders across files and wrappers", () => {
-    const root = repo({
-      "lib/suite.ts":
-        "export const suite = () => ({ row: test.each([[1]]) });\n",
-      "lib/wrapper.ts": [
-        'import { suite } from "./suite.ts";',
-        "export const wrap = () => {",
-        "  const { row } = suite();",
-        "  return { wrapped: row };",
-        "};",
-      ].join("\n"),
-      "lib/a.test.ts": [
-        'import { wrap } from "./wrapper.ts";',
-        'import { suite } from "./suite.ts";',
-        "const { row } = suite();",
-        "const { wrapped } = wrap();",
-        'row("checks row %s of it", () => {});',
-        'wrapped("wraps row %s of it", () => {});',
-      ].join("\n"),
-    });
-    const titles = new TitleIndex(root);
-    expect(titles.has("lib/a.test.ts", "checks row 1 of it")).toBe(true);
-    expect(titles.has("lib/a.test.ts", "wraps row 1 of it")).toBe(true);
+    expectAnswers(
+      {
+        "lib/suite.ts":
+          "export const suite = () => ({ row: test.each([[1]]) });\n",
+        "lib/wrapper.ts": [
+          'import { suite } from "./suite.ts";',
+          "export const wrap = () => {",
+          "  const { row } = suite();",
+          "  return { wrapped: row };",
+          "};",
+        ].join("\n"),
+        "lib/a.test.ts": [
+          'import { wrap } from "./wrapper.ts";',
+          'import { suite } from "./suite.ts";',
+          "const { row } = suite();",
+          "const { wrapped } = wrap();",
+          'row("checks row %s of it", () => {});',
+          'wrapped("wraps row %s of it", () => {});',
+        ].join("\n"),
+      },
+      { found: ["checks row 1 of it", "wraps row 1 of it"] },
+    );
   });
 
   test("a key offered both plain and through .each reads its placeholders", () => {
-    const root = repo({
-      "lib/plain.ts": "export const plain = () => ({ row: test });\n",
-      "lib/each.ts": "export const rows = () => ({ row: test.each([[1]]) });\n",
-      "lib/a.test.ts": [
-        'import "./plain.ts";',
-        'import { rows } from "./each.ts";',
-        "const { row } = rows();",
-        'row("checks row %s of it", () => {});',
-      ].join("\n"),
-    });
-    const titles = new TitleIndex(root);
-    expect(titles.has("lib/a.test.ts", "checks row 1 of it")).toBe(true);
+    expectAnswers(
+      {
+        "lib/plain.ts": "export const plain = () => ({ row: test });\n",
+        "lib/each.ts":
+          "export const rows = () => ({ row: test.each([[1]]) });\n",
+        "lib/a.test.ts": [
+          'import "./plain.ts";',
+          'import { rows } from "./each.ts";',
+          "const { row } = rows();",
+          'row("checks row %s of it", () => {});',
+        ].join("\n"),
+      },
+      { found: ["checks row 1 of it"] },
+    );
   });
 
   test("a test a callback in a block declares answers only under that block", () => {
-    const root = repo({
-      "lib/a.test.ts": [
-        'describe("the first block", () => {});',
-        'describe("the second block", () => {',
-        '  ["one"].forEach(() => test("a callback\'s test", () => {}));',
-        "});",
-      ].join("\n"),
-    });
-    const titles = new TitleIndex(root);
-    expect(
-      titles.has("lib/a.test.ts", "the second block > a callback's test"),
-    ).toBe(true);
-    expect(
-      titles.has("lib/a.test.ts", "the first block > a callback's test"),
-    ).toBe(false);
+    expectAnswers(
+      {
+        "lib/a.test.ts": [
+          'describe("the first block", () => {});',
+          'describe("the second block", () => {',
+          '  ["one"].forEach(() => test("a callback\'s test", () => {}));',
+          "});",
+        ].join("\n"),
+      },
+      {
+        found: ["the second block > a callback's test"],
+        missing: ["the first block > a callback's test"],
+      },
+    );
   });
 
   test("sibling blocks never combine into a floating test's prefix", () => {
@@ -291,47 +291,49 @@ describe("finding a recorded test in the source", () => {
   });
 
   test("reads a helper that calls a runner with a space, or only through an alias", () => {
-    const root = repo({
-      "lib/spaced.ts":
-        'export const a = () => test\n  ("a spaced case of note", () => {});\n',
-      "lib/alias.ts":
-        'const run = test;\nexport const b = () => run("an aliased case of note", () => {});\n',
-      "lib/a.test.ts": 'import "./spaced.ts";\nimport "./alias.ts";\n',
-    });
-    const titles = new TitleIndex(root);
-    expect(titles.has("lib/a.test.ts", "a spaced case of note")).toBe(true);
-    expect(titles.has("lib/a.test.ts", "an aliased case of note")).toBe(true);
+    expectAnswers(
+      {
+        "lib/spaced.ts":
+          'export const a = () => test\n  ("a spaced case of note", () => {});\n',
+        "lib/alias.ts":
+          'const run = test;\nexport const b = () => run("an aliased case of note", () => {});\n',
+        "lib/a.test.ts": 'import "./spaced.ts";\nimport "./alias.ts";\n',
+      },
+      { found: ["a spaced case of note", "an aliased case of note"] },
+    );
   });
 
   test("a table-driven test answers under the rows its file writes", () => {
-    const root = repo({
-      "lib/a.test.ts": [
-        'describe("the checker", () => {',
-        '  for (const name of ["accepts a plain name", "refuses an empty name"])',
-        "    test(name, () => {});",
-        "});",
-      ].join("\n"),
-    });
-    const titles = new TitleIndex(root);
-    expect(
-      titles.has("lib/a.test.ts", "the checker > refuses an empty name"),
-    ).toBe(true);
-    expect(
-      titles.has("lib/a.test.ts", "the checker > a row nobody wrote"),
-    ).toBe(false);
+    expectAnswers(
+      {
+        "lib/a.test.ts": [
+          'describe("the checker", () => {',
+          '  for (const name of ["accepts a plain name", "refuses an empty name"])',
+          "    test(name, () => {});",
+          "});",
+        ].join("\n"),
+      },
+      {
+        found: ["the checker > refuses an empty name"],
+        missing: ["the checker > a row nobody wrote"],
+      },
+    );
   });
 
   test("a table-driven test answers under the rows of the JSON its file imports", () => {
-    const root = repo({
-      "lib/cases.json": '[["passes", "accepts a synced catalog"]]\n',
-      "lib/a.test.ts": [
-        'import cases from "./cases.json";',
-        "for (const [, label] of cases) test(String(label), () => {});",
-      ].join("\n"),
-    });
-    const titles = new TitleIndex(root);
-    expect(titles.has("lib/a.test.ts", "accepts a synced catalog")).toBe(true);
-    expect(titles.has("lib/a.test.ts", "a label no row holds")).toBe(false);
+    expectAnswers(
+      {
+        "lib/cases.json": '[["passes", "accepts a synced catalog"]]\n',
+        "lib/a.test.ts": [
+          'import cases from "./cases.json";',
+          "for (const [, label] of cases) test(String(label), () => {});",
+        ].join("\n"),
+      },
+      {
+        found: ["accepts a synced catalog"],
+        missing: ["a label no row holds"],
+      },
+    );
   });
 
   test("reads a script's imports past its #! line, and refuses an import that does not parse", () => {
