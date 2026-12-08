@@ -12,14 +12,15 @@ Dispatcher shared-account quota reserves, Codex usage reporting, and urgent aler
   Admission reads Codex rollout `rate_limits` dynamically from each account's
   configured `config_dir`, stops admitting new launches at or above
   `100% - reserve`, resumes once the window resets, and holds shared Codex
-  accounts closed as unread when their usage telemetry cannot be read.
+  accounts closed as unread when their usage telemetry cannot be read, may be
+  incomplete, or lacks a reserved window.
   **Consumer action:** advised at machine. On dispatcher hosts where a
   subscription login is shared with an outside consumer, declare
   `outside_consumers` and `reserve` on that account in `dispatch.local.yaml`
   and verify with `jig dispatch line --json`.
-- Urgent, notified `shared-account-quota` host need: raised once per account
-  and window when a declared reserve is crossed, when a shared account hits a
-  usage limit, or when an outside consumer reports a quota failure, and
+- Urgent, notified `shared-account-quota` host need: sent once per account
+  and window reset, at once even on a channel's first tick, when a declared
+  reserve is crossed, when a shared account hits a usage limit, or when an outside consumer reports a quota failure, and
   cleared automatically once the window or wall resets. **Consumer action:**
   none.
 - Outside-consumer quota-failure reporting channel via

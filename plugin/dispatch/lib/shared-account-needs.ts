@@ -2,19 +2,22 @@
  * Urgent, notified needs for shared accounts (`shared-account-quota`):
  *
  * 1. **Reserve crossed**: an account with a declared `reserve` reached
- *    `100% - reserve` on an active usage window — one need per account and
- *    window, clearing automatically once that window resets below the reserve.
+ *    `100% - reserve` on an active usage window, clearing automatically once
+ *    that window resets below the reserve.
  * 2. **Usage limit wall on a shared account**: an explicit usage-limit wall
- *    stands on an account declaring `outside_consumers` — clears when the wall
+ *    stands on an account declaring `outside_consumers`; clears when the wall
  *    lifts.
  * 3. **Outside-consumer quota-failure report**: an active report in
- *    `<stateRoot>/outside-quota/` — raises the urgent need and walls the
+ *    `<stateRoot>/outside-quota/` raises the urgent need and walls the
  *    account even when no dispatcher pass ran on it, clearing at the reported
  *    reset (or after `wall_backoff` when none was given).
  *
- * Notice keys open with `host shared-account-quota `, so delivery at the
- * host's home repository suppresses duplicates across ticks and repositories,
- * and stale suppression records retire once each incident clears.
+ * Sources that name one account and one reset are one incident, and so are
+ * the reports of one window that give no reset. Notice keys open with
+ * `host shared-account-quota `, so delivery at the host's home repository
+ * suppresses duplicates across ticks and repositories. A suppression record
+ * retires once its incident clears, and stays while a source of the
+ * account's incidents cannot be read.
  */
 import { swallow } from "../../shared/errors.ts";
 import { isoFromMs } from "../../shared/time.ts";
@@ -23,13 +26,18 @@ import {
   evaluateReserve,
   hasReserve,
   isSharedAccount,
+  missingReserveWindows,
 } from "./account-reserve.ts";
 import { readSubscriptionUsage } from "./codex-usage.ts";
 import type { LineNeed, LineNotified } from "./dashboard-contract.ts";
 import type { MachineAccount } from "./machine-config.ts";
-import { dropStoredRecords, storedWeightsRecords } from "./notice-records.ts";
+import {
+  dropStoredRecords,
+  storedWeightsKeys,
+  storedWeightsRecords,
+} from "./notice-records.ts";
 import { failingNotice } from "./notices.ts";
-import { readOutsideQuotaReports } from "./outside-quota.ts";
+import { scanOutsideQuotaReports } from "./outside-quota.ts";
 import { stateDb } from "./state.ts";
 import type { Action } from "./types.ts";
 import { accountWall, type Wall } from "./walls.ts";
@@ -40,7 +48,8 @@ const HOST_NOTICE = "host";
 /** Prefix of every shared-account quota notice key (under `HOST_NOTICE`). */
 const SHARED_ACCOUNT_QUOTA_KEY = `${HOST_NOTICE} shared-account-quota `;
 
-interface SharedAccountIncident {
+/** What one source says of an incident. */
+interface SharedAccountSignal {
   /** Notice key suffix after `host ` (so full key is `host ${keySuffix}`). */
   keySuffix: string;
   /** Full notice key (`host shared-account-quota ...`). */
@@ -49,10 +58,20 @@ interface SharedAccountIncident {
   target: string;
   title: string;
   since: string;
-  reason: string;
+  detail: string;
   actionHint: string;
   window: string | null;
   resetAt: string;
+}
+
+/** One incident, with every source that names it. */
+interface SharedAccountIncident extends SharedAccountSignal {
+  reason: string;
+}
+
+/** The incident an account and a reported reset name. */
+function resetSuffix(account: string, resetAt: string): string {
+  return `shared-account-quota ${account} resets ${resetAt}`;
 }
 
 function consumersText(consumers: readonly string[] | undefined): string {
@@ -65,7 +84,7 @@ function reserveIncidents(
   account: MachineAccount,
   nowMs: number,
   wallBackoffMs: number,
-): SharedAccountIncident[] {
+): SharedAccountSignal[] {
   if (!hasReserve(account) || account.provider !== undefined) return [];
   const reading = readSubscriptionUsage(account);
   if (reading === null || !reading.ok) return [];
@@ -74,7 +93,7 @@ function reserveIncidents(
   const actionHint =
     "Shift the outside consumer to another account, add quota, or wait until the window resets; the dispatcher has stopped admitting new launches on this account.";
   return evaluated.breaches.map((breach) => {
-    const keySuffix = `shared-account-quota ${account.name} reserve ${breach.window} resets ${breach.resetsAt}`;
+    const keySuffix = resetSuffix(account.name, breach.resetsAt);
     return {
       keySuffix,
       key: `${HOST_NOTICE} ${keySuffix}`,
@@ -82,7 +101,7 @@ function reserveIncidents(
       target: `account ${account.name} (${breach.window})`,
       title: `URGENT: shared account ${account.name} reached its ${breach.window} reserve`,
       since: reading.readAt,
-      reason: `URGENT: account ${account.name} (shared with ${consumers}) reached its ${breach.window} reserve of ${breach.reservePercent}% free (${breach.usedPercent}% used, admission threshold ${breach.thresholdPercent}%, resets ${breach.resetsAt}). ${actionHint}`,
+      detail: `account ${account.name} (shared with ${consumers}) reached its ${breach.window} reserve of ${breach.reservePercent}% free (${breach.usedPercent}% used, admission threshold ${breach.thresholdPercent}%, resets ${breach.resetsAt})`,
       actionHint,
       window: breach.window,
       resetAt: breach.resetsAt,
@@ -94,7 +113,7 @@ function explicitWallIncident(
   account: MachineAccount,
   nowMs: number,
   root: string,
-): SharedAccountIncident | null {
+): SharedAccountSignal | null {
   if (!isSharedAccount(account)) return null;
   let wall: Wall | null;
   try {
@@ -109,7 +128,7 @@ function explicitWallIncident(
   const consumers = consumersText(account.outsideConsumers);
   const actionHint =
     "Shift the outside consumer to another account or add quota before it stalls; the dispatcher has stopped admitting launches on this account until the wall lifts.";
-  const keySuffix = `shared-account-quota ${account.name} wall resets ${wall.resetAt}`;
+  const keySuffix = resetSuffix(account.name, wall.resetAt);
   return {
     keySuffix,
     key: `${HOST_NOTICE} ${keySuffix}`,
@@ -117,7 +136,7 @@ function explicitWallIncident(
     target: `account ${account.name} (usage limit)`,
     title: `URGENT: shared account ${account.name} hit a usage limit`,
     since: wall.since ?? isoFromMs(nowMs),
-    reason: `URGENT: account ${account.name} (shared with ${consumers}) reported a usage limit (${wall.source}), walled until ${wall.resetAt}. ${actionHint}`,
+    detail: `account ${account.name} (shared with ${consumers}) reported a usage limit (${wall.source}), walled until ${wall.resetAt}`,
     actionHint,
     window: null,
     resetAt: wall.resetAt,
@@ -129,23 +148,22 @@ function outsideConsumerIncidents(
   nowMs: number,
   wallBackoffMs: number,
   root: string,
-): SharedAccountIncident[] {
-  const reports = readOutsideQuotaReports(
+): SharedAccountSignal[] {
+  const { reports } = scanOutsideQuotaReports(
     account,
     nowMs,
     wallBackoffMs,
     root,
     false,
   );
-  const seen = new Set<string>();
-  const out: SharedAccountIncident[] = [];
+  const out: SharedAccountSignal[] = [];
   const actionHint =
     "Shift the outside consumer to a healthy account or wait for quota reset; the dispatcher has walled this account against new launches.";
   for (const report of reports) {
-    const winPart = report.window === null ? "" : ` ${report.window}`;
-    const keySuffix = `shared-account-quota ${account.name} outside-consumer ${report.consumer}${winPart} resets ${report.effectiveResetAt}`;
-    if (seen.has(keySuffix)) continue;
-    seen.add(keySuffix);
+    // A reset the consumer did not give moves with each report, so it names no incident.
+    const keySuffix = report.resetReported
+      ? resetSuffix(account.name, report.effectiveResetAt)
+      : `shared-account-quota ${account.name} ${report.window ?? "quota"} reset-unreported`;
     const windowLabel =
       report.window === null ? "quota" : `${report.window} window`;
     const resetLabel = report.resetReported
@@ -158,13 +176,32 @@ function outsideConsumerIncidents(
       target: `account ${account.name} (${report.window ?? report.consumer})`,
       title: `URGENT: outside consumer ${report.consumer} hit quota on ${account.name}`,
       since: report.reportedAt,
-      reason: `URGENT: outside consumer ${report.consumer} reported a quota failure on account ${account.name} (${windowLabel}, ${resetLabel}): ${report.reason}. ${actionHint}`,
+      detail: `outside consumer ${report.consumer} reported a quota failure on account ${account.name} (${windowLabel}, ${resetLabel}): ${report.reason}`,
       actionHint,
       window: report.window,
       resetAt: report.effectiveResetAt,
     });
   }
   return out;
+}
+
+/** One incident per notice key, in the order its first source came. */
+function coalesce(
+  signals: readonly SharedAccountSignal[],
+): SharedAccountIncident[] {
+  const byKey = new Map<string, SharedAccountSignal[]>();
+  for (const signal of signals)
+    byKey.set(signal.key, [...(byKey.get(signal.key) ?? []), signal]);
+  return [...byKey.values()].map((group) => {
+    const first = group[0] as SharedAccountSignal;
+    const details = [...new Set(group.map((s) => s.detail))].join("; ");
+    return {
+      ...first,
+      since: group.map((s) => s.since).sort()[0] as string,
+      window: group.find((s) => s.window !== null)?.window ?? null,
+      reason: `URGENT: ${details}. ${first.actionHint}`,
+    };
+  });
 }
 
 /** Collect every active shared-account quota incident across `accounts`. */
@@ -174,16 +211,45 @@ function collectSharedAccountIncidents(
   wallBackoffMs: number,
   root = stateRoot(),
 ): SharedAccountIncident[] {
-  const incidents: SharedAccountIncident[] = [];
+  const signals: SharedAccountSignal[] = [];
   for (const account of accounts) {
-    incidents.push(...reserveIncidents(account, nowMs, wallBackoffMs));
+    signals.push(...reserveIncidents(account, nowMs, wallBackoffMs));
     const wall = explicitWallIncident(account, nowMs, root);
-    if (wall !== null) incidents.push(wall);
-    incidents.push(
+    if (wall !== null) signals.push(wall);
+    signals.push(
       ...outsideConsumerIncidents(account, nowMs, wallBackoffMs, root),
     );
   }
-  return incidents;
+  return coalesce(signals);
+}
+
+/** Whether a source of `account`'s incidents cannot be read, so their absence clears nothing. */
+function incidentsUnread(
+  account: MachineAccount,
+  nowMs: number,
+  wallBackoffMs: number,
+  root: string,
+): boolean {
+  if (hasReserve(account)) {
+    const reading = readSubscriptionUsage(account);
+    if (
+      reading !== null &&
+      (!reading.ok ||
+        missingReserveWindows(account.reserve, reading.windows).length > 0)
+    )
+      return true;
+  }
+  if (isSharedAccount(account))
+    try {
+      accountWall(account, nowMs, root, false);
+    } catch (error) {
+      swallow(error, `the wall of ${account.name} could not be read`);
+      return true;
+    }
+  return (
+    scanOutsideQuotaReports(account, nowMs, wallBackoffMs, root, false)
+      .unread !== null
+  );
 }
 
 /** Build `LineNeed` entries for every active shared-account quota incident. */
@@ -247,19 +313,29 @@ export function sharedAccountQuotaActions(
   }));
 }
 
-/** Standing notice keys for all current shared-account quota incidents. */
+/**
+ * Standing notice keys: every current incident's, and those already told of
+ * an account whose sources cannot all be read.
+ */
 export function standingSharedAccountQuotaKeys(
   accounts: readonly MachineAccount[],
   nowMs: number,
   wallBackoffMs: number,
   root = stateRoot(),
 ): string[] {
-  return collectSharedAccountIncidents(
-    accounts,
-    nowMs,
-    wallBackoffMs,
-    root,
-  ).map((incident) => incident.key);
+  const standing = new Set(
+    collectSharedAccountIncidents(accounts, nowMs, wallBackoffMs, root).map(
+      (incident) => incident.key,
+    ),
+  );
+  for (const account of accounts)
+    if (incidentsUnread(account, nowMs, wallBackoffMs, root))
+      for (const key of storedWeightsKeys(
+        stateDb(root),
+        `${SHARED_ACCOUNT_QUOTA_KEY}${account.name} `,
+      ))
+        standing.add(key);
+  return [...standing];
 }
 
 /** Drop suppression rows for shared-account quota incidents that have cleared. */

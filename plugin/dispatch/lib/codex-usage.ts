@@ -10,7 +10,11 @@
 import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import type { LiveQuotaReading } from "../../shared/agent-harness/port.ts";
 import { isoFromMs } from "../../shared/time.ts";
-import { isSharedAccount } from "./account-reserve.ts";
+import {
+  isSharedAccount,
+  missingReserveWindows,
+  missingWindowsReason,
+} from "./account-reserve.ts";
 import type { LineUsage, LineUsageWindow } from "./dashboard-contract.ts";
 import type { MachineAccount } from "./machine-config.ts";
 import { displayUsageWindow } from "./usage-display.ts";
@@ -89,9 +93,13 @@ export function subscriptionLineUsage(
     };
   });
 
+  const missing = shared
+    ? missingReserveWindows(account.reserve, reading.windows)
+    : [];
   return {
     readAt: reading.readAt,
     windows,
     failure: null,
+    ...(missing.length === 0 ? {} : { unread: missingWindowsReason(missing) }),
   };
 }

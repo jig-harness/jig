@@ -20,7 +20,12 @@ import { swallow } from "../errors.ts";
 import { currentMs, isoFromMs, parseMs } from "../time.ts";
 import type { LiveQuotaReading, LiveQuotaWindow } from "./port.ts";
 
-const MAX_SCAN_ENTRIES = 5000;
+/**
+ * Every rollout is stat'ed, because a resumed session appends to its original
+ * dated directory, so no directory can be ruled out by its name. The time
+ * budget bounds the walk; this count only bounds what it holds in memory.
+ */
+const MAX_SCAN_ENTRIES = 200_000;
 const MAX_SCAN_MS = 2000;
 const TAIL_BYTES = 256 * 1024;
 const INSTANT_LIMIT_MS = 8.64e15;
@@ -82,6 +87,7 @@ function parseWindowSlot(value: unknown): ParsedWindow | null {
   };
 }
 
+/** The file's last bytes; `""` for a file that is gone, `null` when it could not be read. */
 function readTail(path: string): string | null {
   let fd: number | null = null;
   try {
@@ -99,8 +105,8 @@ function readTail(path: string): string | null {
     }
     return buf.subarray(0, filled).toString("utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-      swallow(error, `could not read Codex rollout ${path}`);
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    swallow(error, `could not read Codex rollout ${path}`);
     return null;
   } finally {
     if (fd !== null) {
@@ -310,23 +316,39 @@ function newestInBody(
   return best;
 }
 
+/**
+ * The newest reading across `files` (newest mtime first). `incomplete` names
+ * why a file left unexamined or unreadable could hold a newer one.
+ */
 function findNewestReading(files: readonly CandidateFile[]): {
   best: RecordReading | null;
-  hitFileCap: boolean;
+  incomplete: string | null;
 } {
   let best: { reading: RecordReading; path: string } | null = null;
+  let unreadable: CandidateFile | null = null;
   let readCount = 0;
+  const couldSupersede = (file: CandidateFile): boolean =>
+    best === null || file.mtimeMs + MTIME_SKEW_MARGIN_MS >= best.reading.ts;
   for (const file of files) {
-    if (best !== null && file.mtimeMs + MTIME_SKEW_MARGIN_MS < best.reading.ts)
-      break;
+    if (!couldSupersede(file)) break;
     if (readCount >= MAX_FILES_READ)
-      return { best: best?.reading ?? null, hitFileCap: best === null };
+      return {
+        best: best?.reading ?? null,
+        incomplete: `only the ${MAX_FILES_READ} newest rollout files were read`,
+      };
     readCount++;
     const body = readTail(file.path);
-    if (body === null || !body.includes('"rate_limits"')) continue;
-    best = newestInBody(body, file.path, best);
+    if (body === null) unreadable ??= file;
+    else if (body.includes('"rate_limits"'))
+      best = newestInBody(body, file.path, best);
   }
-  return { best: best?.reading ?? null, hitFileCap: false };
+  return {
+    best: best?.reading ?? null,
+    incomplete:
+      unreadable !== null && couldSupersede(unreadable)
+        ? `rollout file ${unreadable.path} could not be read`
+        : null,
+  };
 }
 
 /** Read the newest Codex usage telemetry for `configDir` (`CODEX_HOME`). */
@@ -346,12 +368,12 @@ export function readCodexQuotaWindows(configDir: string): LiveQuotaReading {
       reason: `no Codex rollout files found under ${sessionsDir}`,
     };
 
-  const { best, hitFileCap } = findNewestReading(scan.files);
-  if (hitFileCap)
+  const { best, incomplete } = findNewestReading(scan.files);
+  if (incomplete !== null)
     return {
       ok: false,
       truncated: true,
-      reason: `no Codex rate_limits telemetry found in the ${MAX_FILES_READ} newest rollout files under ${sessionsDir}`,
+      reason: `the newest Codex rate_limits telemetry under ${sessionsDir} is not known: ${incomplete}`,
     };
   if (best === null)
     return {

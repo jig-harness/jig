@@ -124,7 +124,7 @@ export function hasReserve(account: Pick<MachineAccount, "reserve">): boolean {
 }
 
 /** Whether `account`'s harness provides a local quota-window usage source. */
-export function hasLocalUsageSource(
+function hasLocalUsageSource(
   account: Pick<MachineAccount, "vendor" | "provider">,
 ): boolean {
   return (
@@ -166,6 +166,24 @@ function unreadEvaluation(
       source,
     },
   };
+}
+
+/** The reserved windows `windows` says nothing about. */
+export function missingReserveWindows(
+  reserve: AccountReserve | undefined,
+  windows: readonly LiveQuotaWindow[],
+): ReserveWindowName[] {
+  return RESERVE_WINDOWS.filter(
+    (name) =>
+      reserve?.[name] !== undefined && !windows.some((w) => w.name === name),
+  );
+}
+
+/** Why a reading without these reserved windows leaves their usage unread. */
+export function missingWindowsReason(
+  missing: readonly ReserveWindowName[],
+): string {
+  return `the newest usage reading carries no ${missing.join(" or ")} window`;
 }
 
 function collectBreaches(
@@ -217,8 +235,17 @@ export function evaluateReserve(
     return { breaches: [], unreadHold: null, wall: null };
 
   const breaches = collectBreaches(account.reserve, reading.windows, nowMs);
-  if (breaches.length === 0)
-    return { breaches: [], unreadHold: null, wall: null };
+  if (breaches.length === 0) {
+    const missing = missingReserveWindows(account.reserve, reading.windows);
+    return missing.length === 0
+      ? { breaches: [], unreadHold: null, wall: null }
+      : unreadEvaluation(
+          account,
+          missingWindowsReason(missing),
+          nowMs,
+          wallBackoffMs,
+        );
+  }
 
   const latestResetMs = Math.max(...breaches.map((b) => parseMs(b.resetsAt)));
   const details = breaches

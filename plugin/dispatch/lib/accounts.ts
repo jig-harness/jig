@@ -109,7 +109,6 @@ import { serves, type ServedStage } from "./account-stages.ts";
 import {
   evaluateReserve,
   formatWallBlock,
-  hasLocalUsageSource,
   hasReserve,
   isSharedAccount,
 } from "./account-reserve.ts";
@@ -525,10 +524,7 @@ function effectiveAccountWall(
   if (explicit !== null) walls.push(explicit);
   const outside = outsideQuotaWall(account, nowMs, wallBackoffMs, root);
   if (outside !== null) walls.push(outside);
-  if (
-    hasLocalUsageSource(account) &&
-    (isSharedAccount(account) || hasReserve(account))
-  ) {
+  if (isSharedAccount(account) || hasReserve(account)) {
     const reading = readSubscriptionUsage(account);
     const reserved = evaluateReserve(account, reading, nowMs, wallBackoffMs);
     if (reserved.wall !== null) walls.push(reserved.wall);

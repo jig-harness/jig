@@ -12,7 +12,8 @@
  * An active report walls the account until its reported `resetAt`, or until
  * `reportedAt + wallBackoffMs` when no reset was given, and raises an urgent
  * `shared-account-quota` need. Expired reports are pruned on read unless
- * `prune: false` is passed.
+ * `prune: false` is passed. A report directory or file that cannot be read
+ * is not an empty one: a shared account is held while it stays unread.
  */
 import {
   mkdirSync,
@@ -27,6 +28,7 @@ import { isMapping } from "../../shared/config-layers.ts";
 import { swallow } from "../../shared/errors.ts";
 import { currentMs, isoFromMs, parseMs } from "../../shared/time.ts";
 import { stateRoot } from "../receipts.ts";
+import { isSharedAccount } from "./account-reserve.ts";
 import type { MachineAccount } from "./machine-config.ts";
 import type { Wall } from "./walls.ts";
 
@@ -48,12 +50,21 @@ export interface OutsideQuotaReport {
 }
 
 /** A read report resolved with its effective wall reset timestamp. */
-export interface ActiveOutsideQuotaReport extends OutsideQuotaReport {
+interface ActiveOutsideQuotaReport extends OutsideQuotaReport {
   effectiveResetAt: string;
   resetReported: boolean;
 }
 
-type AccountKey = Pick<MachineAccount, "name" | "vendor" | "configDir">;
+type AccountKey = Pick<
+  MachineAccount,
+  "name" | "vendor" | "configDir" | "outsideConsumers"
+>;
+
+/** What the report tree says of an account, and why part of it could not be read. */
+interface OutsideQuotaScan {
+  reports: ActiveOutsideQuotaReport[];
+  unread: string | null;
+}
 
 function reportsDir(account: string, root: string): string {
   return join(root, "outside-quota", account);
@@ -119,9 +130,28 @@ function parseReportMapping(
   };
 }
 
-function readReportFile(path: string): OutsideQuotaReport | null {
+/** Why `path` could not be read, or `null` for one that is not there (`ENOENT`, or a stray file where a directory goes). */
+function readFailure(error: unknown, path: string): string | null {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code === "ENOENT" || code === "ENOTDIR") return null;
+  swallow(error, `could not read outside-quota path ${path}`);
+  return `could not read ${path}: ${(error as Error).message}`;
+}
+
+function readReportFile(
+  path: string,
+  unread: string[],
+): OutsideQuotaReport | null {
+  let text: string;
   try {
-    const value: unknown = JSON.parse(readFileSync(path, "utf8"));
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    const why = readFailure(error, path);
+    if (why !== null) unread.push(why);
+    return null;
+  }
+  try {
+    const value: unknown = JSON.parse(text);
     return isMapping(value) ? parseReportMapping(value) : null;
   } catch (error) {
     swallow(error, `${path} is not a valid outside-consumer quota report`);
@@ -129,12 +159,12 @@ function readReportFile(path: string): OutsideQuotaReport | null {
   }
 }
 
-function dirEntries(dir: string): string[] {
+function dirEntries(dir: string, unread: string[]): string[] {
   try {
     return readdirSync(dir);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    swallow(error, `could not list outside-quota directory ${dir}`);
+    const why = readFailure(error, dir);
+    if (why !== null) unread.push(why);
     return [];
   }
 }
@@ -159,8 +189,9 @@ function resolveActiveReport(
   nowMs: number,
   wallBackoffMs: number,
   prune: boolean,
+  unread: string[],
 ): ActiveOutsideQuotaReport | null {
-  const report = readReportFile(path);
+  const report = readReportFile(path, unread);
   if (report === null) return null;
   const reportedMs = parseMs(report.reportedAt);
   const resetReported =
@@ -184,18 +215,19 @@ function resolveActiveReport(
  * Active outside-consumer quota-failure reports belonging to `account` at
  * `nowMs`. Expired reports are pruned unless `prune` is `false`.
  */
-export function readOutsideQuotaReports(
+export function scanOutsideQuotaReports(
   account: AccountKey,
   nowMs: number,
   wallBackoffMs: number,
   root = stateRoot(),
   prune = true,
-): ActiveOutsideQuotaReport[] {
+): OutsideQuotaScan {
   const base = join(root, "outside-quota");
   const active: ActiveOutsideQuotaReport[] = [];
-  for (const dirName of dirEntries(base)) {
+  const unread: string[] = [];
+  for (const dirName of dirEntries(base, unread)) {
     const dir = join(base, dirName);
-    for (const file of dirEntries(dir)) {
+    for (const file of dirEntries(dir, unread)) {
       if (!file.endsWith(".json")) continue;
       const found = resolveActiveReport(
         join(dir, file),
@@ -204,6 +236,7 @@ export function readOutsideQuotaReports(
         nowMs,
         wallBackoffMs,
         prune,
+        unread,
       );
       if (found !== null) active.push(found);
     }
@@ -211,25 +244,13 @@ export function readOutsideQuotaReports(
   active.sort(
     (a, b) => parseMs(b.effectiveResetAt) - parseMs(a.effectiveResetAt),
   );
-  return active;
+  return { reports: active, unread: unread[0] ?? null };
 }
 
-/** The wall implied by the latest active outside-consumer quota-failure report for `account`, or `null`. */
-export function outsideQuotaWall(
+function reportWall(
   account: AccountKey,
-  nowMs: number,
-  wallBackoffMs: number,
-  root = stateRoot(),
-  prune = true,
-): Wall | null {
-  const latest = readOutsideQuotaReports(
-    account,
-    nowMs,
-    wallBackoffMs,
-    root,
-    prune,
-  )[0];
-  if (latest === undefined) return null;
+  latest: ActiveOutsideQuotaReport,
+): Wall {
   const win = latest.window === null ? "" : ` (${latest.window})`;
   const until = latest.resetReported
     ? `resets ${latest.effectiveResetAt}`
@@ -242,5 +263,41 @@ export function outsideQuotaWall(
     refusal: "outside-consumer",
     since: latest.reportedAt,
     source: `outside consumer ${latest.consumer} reported quota failure${win}: ${latest.reason} (${until})`,
+  };
+}
+
+/**
+ * The wall implied by `account`'s outside-consumer quota-failure reports: the
+ * latest active one, or for a shared account whose reports could not all be
+ * read, a `wall_backoff` hold when that ends later. `null` when open.
+ */
+export function outsideQuotaWall(
+  account: AccountKey,
+  nowMs: number,
+  wallBackoffMs: number,
+  root = stateRoot(),
+  prune = true,
+): Wall | null {
+  const { reports, unread } = scanOutsideQuotaReports(
+    account,
+    nowMs,
+    wallBackoffMs,
+    root,
+    prune,
+  );
+  const latest = reports[0];
+  const reported = latest === undefined ? null : reportWall(account, latest);
+  if (unread === null || !isSharedAccount(account)) return reported;
+  const heldUntilMs = nowMs + wallBackoffMs;
+  if (reported !== null && parseMs(reported.resetAt) >= heldUntilMs)
+    return reported;
+  return {
+    account: account.name,
+    vendor: account.vendor,
+    configDir: account.configDir,
+    resetAt: isoFromMs(heldUntilMs),
+    refusal: "outside-consumer",
+    since: isoFromMs(nowMs),
+    source: `outside-consumer quota reports unread: ${unread}`,
   };
 }

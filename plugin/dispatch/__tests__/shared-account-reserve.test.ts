@@ -20,7 +20,7 @@ import {
   readMachineConfig,
 } from "../lib/machine-config.ts";
 import {
-  readOutsideQuotaReports,
+  scanOutsideQuotaReports,
   writeOutsideQuotaReport,
 } from "../lib/outside-quota.ts";
 import {
@@ -29,7 +29,6 @@ import {
   sharedAccountQuotaNeeds,
   standingSharedAccountQuotaKeys,
 } from "../lib/shared-account-needs.ts";
-import { markChannelStarted } from "../lib/notice-records.ts";
 import { closeStateDb, stateDb } from "../lib/state.ts";
 import { accountsOf } from "../lib/tick-line.ts";
 import { writeLine } from "../lib/line-store.ts";
@@ -439,9 +438,6 @@ describe("urgent notified shared-account-quota need", () => {
       workspaces: [],
     };
 
-    // Mark channel started so the new urgent cause delivers immediately.
-    markChannelStarted("alerts", "example-org/example-repo", NOW_ISO, root);
-
     const standing = standingSharedAccountQuotaKeys(
       [shared],
       NOW_MS,
@@ -493,8 +489,8 @@ describe("urgent notified shared-account-quota need", () => {
         root,
       ),
     });
-    expect(report1.unplaced).toEqual([]);
-    expect(report1.notifications).toHaveLength(1);
+    expect(report2.unplaced).toEqual([]);
+    expect(report2.notifications).toHaveLength(1);
     expect(delivered).toHaveLength(1);
     expect(report2.notifications[0]?.outcome).toBe("suppressed");
 
@@ -746,7 +742,7 @@ accounts:
         outsideConsumers: ["review-service"],
         reserve: { weekly: 20 },
       });
-      const reports = readOutsideQuotaReports(
+      const { reports } = scanOutsideQuotaReports(
         account,
         NOW_MS,
         WALL_BACKOFF_MS,
