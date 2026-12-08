@@ -460,6 +460,27 @@ function carriedRefusal(
   return failed("carried", reason);
 }
 
+/** Why a Release offer for an unrecorded claim is no longer safe to apply. */
+function changedUnrecordedClaim(
+  item: string,
+  current: Issue,
+  verifiedAt: string | null,
+): string | null {
+  if (verifiedAt === null || current.updatedAt === verifiedAt) return null;
+  return `${item} changed since the line verified the unrecorded claim`;
+}
+
+/** What a successful release did, whether the item was already unclaimed. */
+function releasedPickupMessage(
+  item: string,
+  state: string,
+  unclaimed: boolean,
+): string {
+  if (unclaimed)
+    return `${item} was not claimed; released its ended launch record, so a later tick picks it up afresh`;
+  return `moved ${item} to ${state}; a later tick picks it up afresh`;
+}
+
 async function releasePickup(
   inputs: StationInputs,
   item: string,
@@ -478,10 +499,8 @@ async function releasePickup(
   const read = await readItem(inputs, tracker, item);
   if (!read.ok) return read;
   const current = read.value;
-  if (unrecordedClaimAt !== null && current.updatedAt !== unrecordedClaimAt)
-    return refused(
-      `${item} changed since the line verified the unrecorded claim`,
-    );
+  const changed = changedUnrecordedClaim(item, current, unrecordedClaimAt);
+  if (changed !== null) return refused(changed);
   const carried = carriedRefusal(
     inputs,
     { tracker, issue: current },
@@ -497,11 +516,7 @@ async function releasePickup(
   const unreleased =
     recordId === null ? null : releaseRecord(inputs, item, recordId);
   if (unreleased !== null) return refused(`${item} is free, but ${unreleased}`);
-  return ok(
-    unclaimed
-      ? `${item} was not claimed; released its ended launch record, so a later tick picks it up afresh`
-      : `moved ${item} to ${state}; a later tick picks it up afresh`,
-  );
+  return ok(releasedPickupMessage(item, state, unclaimed));
 }
 
 /** The anchor `item` of launch record `id`'s whole-batch question read afresh, carried; why not. */

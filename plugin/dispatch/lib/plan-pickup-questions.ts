@@ -22,11 +22,7 @@ import type { ReadRecord } from "./launches.ts";
 import type { PickupInput } from "./plan-pickups.ts";
 import { recoverablePickupFailure } from "./steward-recovery-failure.ts";
 import type { Action, ClaimedItem, WantedItem } from "./types.ts";
-import {
-  ambiguousClaimReason,
-  refusalOf,
-  unnotedClaimReason,
-} from "./pickup-refusal.ts";
+import { refusalOf, unnotedClaimReason } from "./pickup-refusal.ts";
 import { inPrOpen, readLaunchPr } from "./stalled-pr.ts";
 import { readCarriage } from "./carried-pr.ts";
 import { parseMs } from "../../shared/time.ts";
@@ -113,16 +109,13 @@ export function unrecordedClaimNeed(
 
 /** Match the refusal for this launch, including older refusals logged only in the report. */
 function claimRefusedAsStarted(latest: ReadRecord, item: ClaimedItem): boolean {
-  const unrecordedClaims = [
-    unnotedClaimReason(latest.record.id, item.key),
-    ambiguousClaimReason(latest.record.id, item.key),
-  ];
+  const unnotedClaim = unnotedClaimReason(latest.record.id, item.key);
   if (latest.refusal != null) {
     const refusal = refusalOf(latest.refusal, item.key);
     return (
       refusal !== null &&
       item.updatedAt === refusal.updatedAt &&
-      unrecordedClaims.some((opening) => refusal.reason.startsWith(opening))
+      refusal.reason.startsWith(unnotedClaim)
     );
   }
   const report = latest.report;
@@ -135,9 +128,7 @@ function claimRefusedAsStarted(latest: ReadRecord, item: ClaimedItem): boolean {
   const concluded = report.report.concluded.toLowerCase();
   const namesItem = report.report.evidence?.includes(`item:${item.key}`);
   const describesRefusal =
-    unrecordedClaims.some((opening) =>
-      concluded.includes(opening.toLowerCase()),
-    ) && namesItem === true;
+    concluded.includes(unnotedClaim.toLowerCase()) && namesItem === true;
   const updated = parseMs(item.updatedAt);
   return (
     describesRefusal &&

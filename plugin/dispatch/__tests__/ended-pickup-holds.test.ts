@@ -26,7 +26,10 @@ import {
 import { leftBehindWorkspaces } from "../lib/actions/pickup-hold.ts";
 import { planPickups } from "../lib/plan-pickups.ts";
 import { stationDecision } from "../lib/line-station.ts";
-import { unnotedClaimReason } from "../lib/pickup-refusal.ts";
+import {
+  ambiguousClaimReason,
+  unnotedClaimReason,
+} from "../lib/pickup-refusal.ts";
 import type { Workspace } from "../lib/runtime/port.ts";
 import { closeStateDb } from "../lib/state.ts";
 import type { DispatchSection, WantedItem } from "../lib/types.ts";
@@ -802,6 +805,14 @@ it("offers Release when a served claim landed without its launch note", () => {
   expect(planPickups(input).actions[0]?.evidence.unrecordedClaimAt).toBe(
     updatedAt,
   );
+
+  launch.refusal = {
+    reason: `${ambiguousClaimReason(launch.record.id, "#7")} after a lost response`,
+    updatedAt,
+  };
+  expect(planPickups(input).actions).toEqual([]);
+
+  launch.refusal = { reason: noteFailure, updatedAt };
 
   for (const claimMarker of ["found", "unread"] as const) {
     const [item] = input.claimed;
