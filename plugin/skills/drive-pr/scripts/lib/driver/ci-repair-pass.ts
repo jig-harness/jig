@@ -63,7 +63,7 @@ export async function afterTakeover(
  * repaired nothing, so it spends no CI-repair charge, and the driver's next
  * gate dispatches the review round. Checked only when nothing outranks the
  * pass's own result (a takeover, a mailbox directive, a closed pull request
- * or a provider wall).
+ * or a provider wall) and the pass ended cleanly: exit 0, no deadline.
  */
 async function stoodDownForReview(
   context: DriveRoundContext,
@@ -77,7 +77,12 @@ async function stoodDownForReview(
     driverRuntime.compromised !== "" ||
     repair.postPassMailboxExit !== null ||
     repair.code === 5 ||
-    repair.providerWall != null
+    repair.providerWall != null ||
+    // A pass that failed, or was killed at its deadline (its tree possibly
+    // still running, its locks cleared), did not cleanly stand down: a
+    // review finding that arrived meanwhile must not waive its charge.
+    repair.code !== 0 ||
+    repair.timedOut
   )
     return false;
   const read = await readStandDown(context, head);

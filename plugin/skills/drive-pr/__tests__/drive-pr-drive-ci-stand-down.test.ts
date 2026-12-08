@@ -171,6 +171,42 @@ describe("drive.ts and its CI passes judge review threads alike", () => {
   );
 
   it(
+    "charges a ci-repair pass that failed even when review work arrived meanwhile",
+    async () => {
+      const base = writeFixture(failing([]));
+      const clean = writeFixture(failing([]));
+      const review = writeFixture(
+        failing([{ id: "PRRT_new", path: "a.ts", bot: true }]),
+      );
+      const r = await runDriveIn(
+        base.dir,
+        base.stateDir,
+        [
+          "--keep-draft",
+          "--no-head-sync",
+          "--",
+          ...numberedPass({
+            1: `${threadsFrom("REVIEW_FIXTURE")}; ${PASS_GATE}; exit 1`,
+            2: `${threadsFrom("CLEAN_FIXTURE")}; exit 0`,
+            "*": "exit 3",
+          }),
+        ],
+        undefined,
+        {
+          env: {
+            DRIVE_PR_CI_REPAIR_ROUNDS: "1",
+            REVIEW_FIXTURE: review.dir,
+            CLEAN_FIXTURE: clean.dir,
+          },
+        },
+      );
+      expect(r.stderr).not.toContain("The CI-repair pass stood down on head");
+      expect(r.stderr).toContain("Charged CI repair");
+    },
+    DRIVE_TIMEOUT,
+  );
+
+  it(
     "routes a ci-diagnose stand-down for review work to a review round, keeping the head's diagnosis and stand-down count",
     async () => {
       const base = writeFixture(failing([]));
