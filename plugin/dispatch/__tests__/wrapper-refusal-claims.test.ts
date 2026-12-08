@@ -18,6 +18,7 @@ import { localRecoverySpent } from "../lib/no-cause-stops.ts";
 import { endOfRecord } from "../lib/shared-launch-ends.ts";
 import { foreignHold } from "../lib/shared-launches.ts";
 import type { DrivenPr } from "../lib/types.ts";
+import { launchRecord } from "./launch-record-fixture.ts";
 
 const WHO: LaunchClaim = {
   hostId: "",
@@ -29,32 +30,13 @@ const WHO: LaunchClaim = {
 };
 
 function record(id: string, over: Partial<LaunchRecord> = {}): LaunchRecord {
-  return {
-    version: 1,
-    id,
-    token: "t",
+  return launchRecord(id, {
     action: "takeover",
-    repo: "o/a",
-    repoPath: "/r",
-    pr: 7,
-    account: "a",
     vendor: "opencode",
-    configDir: "/c",
-    wallBackoffMs: 1,
-    replaces: null,
     facts: "generation 1, exit null, heartbeat x",
     createdAt: "2026-01-01T03:00:00.000Z",
-    workspace: null,
-    attempts: [],
-    item: null,
-    agentId: null,
-    model: null,
-    effort: null,
-    released: false,
-    command: null,
-    marker: null,
     ...over,
-  };
+  });
 }
 
 function refused(
