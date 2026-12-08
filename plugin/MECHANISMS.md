@@ -214,21 +214,32 @@ development and shipped as a version.
   reaches the job and the command without a new install
   (`runtime/launcher.ts`). It refuses to run a script that lives inside a git
   checkout, which a worktree cleanup could remove. For a job it also checks
-  that the copy is a released one before anything from the copy runs, the
-  scheduled upgrade included: it computes the copy's git tree id (the
-  bookkeeping folder Claude Code adds at the top left out) and looks for it
-  among the `plugin` trees of the release channel commits that record the
-  copy's version in their `Jig-Version` trailer, read from the clone of the
-  `jig` marketplace the agent tool that named the copy keeps. A copy that is
-  not found is refused with one of four stable reasons and exit 1: `modified-copy` (the
-  version is recorded and this is not its tree), `no-release-record` (the
-  marketplace is no git clone or holds no commit for that version),
+  that the copy is a released one before the job runs anything from it
+  (`runtime/released-copy.ts`, copied beside the launcher). It computes the
+  copy's git tree id, the hash git gives a folder's exact contents (the
+  bookkeeping entries Claude Code adds at the top, `.in_use` and
+  `.orphaned_at`, left out), and compares it with the clone of the `jig`
+  marketplace the agent tool that named the copy keeps: the copy must equal
+  the `plugin` tree of the clone's current commit, which is what the tool
+  installs from (a release channel commit, the tag a pin names, or `main` for
+  a machine that follows development), or the `plugin` tree of a commit in
+  the clone that records the copy's version in its `Jig-Version` trailer (a
+  full clone whose channel has moved past the installed version). Git reads
+  the clone's own object store with every `GIT_*` variable of the caller
+  dropped and no system or user configuration. A copy that fails is refused
+  with one of four stable reasons and exit 1: `modified-copy` (the clone
+  holds a tree for the copy's version and this is not it), `no-release-record`
+  (the marketplace is no git clone, holds no plugin folder, or has moved to
+  another version and none of its newest 5000 commits records the copy's),
   `loaded-in-place` (Claude Code loads the plugin from a local folder) or
   `unverifiable` (the copy, the marketplace list or git could not be read).
-  The refusal goes to stderr and to `refusal.json` beside the launcher, which
-  a verified run removes. The check runs again on the copy an upgrade moves
-  the job to, and for a woken tick; the `jig` command a person runs is not
-  checked. `jig upgrade` has each
+  The refusal goes to stderr and to `refusal.json` beside the launcher
+  (written whole, then renamed), which a verified run removes. The check runs
+  on the copy the job starts with and again on the copy it would run after
+  the scheduled upgrade, whatever the upgrade reported, and for a woken tick;
+  the scheduled upgrade checks the copy a plugin update has just installed
+  before it runs that copy's `jig upgrade --jobs-only`. The `jig` command a
+  person runs is not checked. `jig upgrade` has each
   agent tool update the plugin on the channel it follows
   (`runtime/harness.ts`), printing each command first, then runs the newly
   installed copy's `jig upgrade --jobs-only`, which refreshes each job's
@@ -1058,11 +1069,16 @@ stops a model. A team that runs passes unattended should know which:
   the repository's instructions
   (`modules/M1-gates-enforcement-ladder/reference/ratchet/ratchet.ts`).
 - **The installed copy.** The launcher refuses a plugin copy that does not
-  match a release (`runtime/launcher.ts`), which holds against an edit to
-  the copy alone. The marketplace clone it checks against, the launcher's
-  own copy and the job's definition sit in the same user's files, so a
-  session that rewrites those as well gets past the check; this is an
-  accepted risk. The `jig` command a person runs is not checked.
+  match a release (`runtime/launcher.ts`, `runtime/released-copy.ts`), which
+  holds against an edit to the copy alone. The marketplace clone it checks
+  against, the launcher's own copy, the job's definition and the `git` found
+  on the job's `PATH` are all under the same user's control, so a session that
+  changes those as well gets past the check; this is an accepted risk. A copy
+  whose marketplace moved past it without the plugin following (Claude Code's
+  clone is shallow) is refused as `no-release-record` until `jig upgrade` or
+  the agent tool's own update brings the two together again; the job's own
+  scheduled upgrade cannot repair it, because the check runs first. The `jig`
+  command a person runs is not checked.
 - **The site's sync record.** In Jig, `website/content-sync.yaml` is written
   by `scripts/website-sync.ts --advance` by instruction; no check stops a
   hand edit.

@@ -53,12 +53,14 @@ function copyVersionOf(copy: string): string {
  * Commits the files of `copy` into the clone at `clone` (made on first use) as
  * a channel commit for `version` (the copy's own unless given): its `plugin/`
  * folder holds the copy, as the channel holds the plugin as installed.
- * Returns the commit's id.
+ * `channel: false` makes a plain source commit with no trailers instead, as a
+ * marketplace pinned at a tag or following `main` holds. Returns the commit's id.
  */
 export function recordRelease(
   clone: string,
   copy: string,
   version: string = copyVersionOf(copy),
+  channel = true,
 ): string {
   mkdirSync(clone, { recursive: true });
   git(clone, ["init", "--quiet", "--initial-branch=stable"]);
@@ -74,7 +76,9 @@ export function recordRelease(
     "--quiet",
     "--allow-empty",
     "--message",
-    `Release ${version}\n\nJig-Channel: latest\nJig-Action: promote\nJig-Version: ${version}\nJig-Source: test`,
+    channel
+      ? `Release ${version}\n\nJig-Channel: latest\nJig-Action: promote\nJig-Version: ${version}\nJig-Source: test`
+      : `Source commit for ${version}`,
   ]);
   return git(clone, ["rev-parse", "HEAD"]);
 }
@@ -107,4 +111,9 @@ else
   console.log(JSON.stringify([{ id: "jig@jig", scope: "user", installPath: ${options.install} }]));
 `,
   );
+}
+
+/** A second clone of the marketplace at `from`, with the same history and no files checked out: all the launcher reads. */
+export function copyClone(from: string, to: string): void {
+  git(from, ["clone", "--quiet", "--no-checkout", "--local", from, to]);
 }

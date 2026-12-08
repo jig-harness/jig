@@ -96,6 +96,8 @@ export interface Machine {
   movePlugin(directory: string): void;
   /** What the channel offers next: the release an upgrade takes each agent tool to. */
   release(version: string, path: string): void;
+  /** Records the plugin copy at `directory`, as it is now, as a release the channel holds: a test that changes the installed copy on purpose calls it after. */
+  publish(directory: string): void;
   /** What each agent tool fake has installed. */
   agents(): AgentState;
   /** Changes what the agent tool fakes have installed and answer (`agent-fakes.ts`). */
@@ -257,6 +259,7 @@ export function machine(variant: Variant): Machine {
       agents.update((state) => {
         state.newest = { version, path };
       }),
+    publish: agents.publish,
     agents: agents.read,
     agentState: agents.update,
     agentCalls: agents.calls,

@@ -315,36 +315,44 @@ function installedRuntime(fallback: Programs): Runtime {
 }
 
 /**
- * A failed check when the launcher in `directory` last refused the installed
- * plugin copy (`refusal.json`, which a verified launch removes); null when it
- * has not.
+ * What the launcher in `directory` last refused the installed plugin copy for
+ * (`refusal.json`, which a verified launch removes), as a sentence; null when
+ * it has not refused one.
  */
-function refusalCheck(id: string, directory: string): DoctorCheck | null {
+function refusalNote(directory: string): string | null {
   const file = join(directory, "refusal.json");
   if (!existsSync(file)) return null;
-  const fix = "jig upgrade, or reinstall the plugin through the agent tool";
   try {
     const record: unknown = JSON.parse(readFileSync(file, "utf8"));
     if (isRecord(record) && typeof record.code === "string")
-      return fail(
-        id,
-        `the launcher refused the installed plugin copy at ${String(record.at)} (${record.code}): ${String(record.reason)}; the next verified run clears this`,
-        fix,
-      );
+      return `the launcher refused the installed plugin copy at ${String(record.at)} (${record.code}): ${String(record.reason)}; the next verified run clears this`;
   } catch (error) {
     swallow(error, `${file} does not read, so it is reported as damaged`);
   }
-  return fail(id, `${file} does not read as a refusal record`, fix);
+  return `${file} does not read as a refusal record`;
 }
 
-/** Whether the launcher copy in `directory` is the installed plugin's. */
+/** Whether the launcher copy in `directory` is the installed plugin's, and whether the launcher has refused the plugin copy. */
 function launcherCheck(
   id: string,
   directory: string,
   runtime: string | Error,
 ): DoctorCheck {
-  const refused = refusalCheck(id, directory);
-  if (refused !== null) return refused;
+  const files = launcherFilesCheck(id, directory, runtime);
+  const refusal = refusalNote(directory);
+  if (refusal === null) return files;
+  const fix = "jig upgrade, or reinstall the plugin through the agent tool";
+  return files.status === "fail"
+    ? { ...files, detail: `${refusal}; ${files.detail}` }
+    : fail(id, refusal, fix);
+}
+
+/** Whether the launcher copy in `directory` is the installed plugin's. */
+function launcherFilesCheck(
+  id: string,
+  directory: string,
+  runtime: string | Error,
+): DoctorCheck {
   if (runtime instanceof Error)
     return fail(
       id,

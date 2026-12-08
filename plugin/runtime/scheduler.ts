@@ -199,11 +199,12 @@ export async function checkLauncherResolves(): Promise<
     return failed("unresolved", reasonOf(error), error);
   }
 }
-const LAUNCHER_FILES = ["launcher.ts", "bunfig.toml"];
+/** The files of a launcher copy: the launcher, the release check it imports, and its trusted startup file. */
+const LAUNCHER_FILES = ["launcher.ts", "released-copy.ts", "bunfig.toml"];
 /**
- * Replaces the launcher and its trusted startup file in `directory`. Both are
- * copied beside their targets before either is replaced, so a failed copy
- * leaves the previous pair in place.
+ * Replaces the launcher, its release check and its trusted startup file in
+ * `directory`. All are copied beside their targets before any is replaced, so
+ * a failed copy leaves the previous files in place.
  */
 export function installLauncher(directory: string): void {
   mkdirSync(directory, { recursive: true, mode: 0o700 });

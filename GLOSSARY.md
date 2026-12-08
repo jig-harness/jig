@@ -2478,11 +2478,15 @@ make, use the entry's term instead.
   then runs the job on the copy now installed. A pinned machine and one
   that opted out receive nothing; each job's receipt says what the upgrade
   came to ([plugin/README.md](plugin/README.md#automatic-updates)).
+- **Git tree id** — the hash git gives a folder's exact contents: every file
+  name, mode and byte, so changing any one of them changes it. Two folders
+  with the same tree id hold the same files.
 - **Released copy** — an installed plugin copy whose files are exactly those
-  of a version the *release channel* published: its git tree id equals the
-  `plugin` folder of a channel commit that names the copy's version, in the
-  clone of the marketplace the agent tool keeps. A scheduled job's launcher
-  runs only a released copy and refuses any other with a named reason
+  the agent tool's `jig` marketplace holds: its git tree id equals the
+  `plugin` folder of the marketplace clone's current commit (a *release
+  channel* commit, the tag a pin names, or `main`) or of a commit in the clone
+  that records the copy's version. A scheduled job's launcher runs only a
+  released copy and refuses any other with a named reason
   ([plugin/MECHANISMS.md](plugin/MECHANISMS.md#the-jig-command-and-its-timers)).
 - **Trusted publishing** — publishing to a package registry without a
   stored token: the registry is told once which repository and workflow may

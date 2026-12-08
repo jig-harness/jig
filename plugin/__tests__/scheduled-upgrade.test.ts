@@ -41,12 +41,17 @@ const TIMEOUT = 120_000;
 
 const jobsLog = (m: Machine) => join(m.root, "jobs.log");
 
-/** Makes the plugin copy at `directory` log each job it runs to the machine's jobs log, as `<name> <arguments>`. */
+/**
+ * Makes the plugin copy at `directory` log each job it runs to the machine's
+ * jobs log, as `<name> <arguments>`. The installed copy is then published as
+ * the release the channel holds, so the launcher still finds it released.
+ */
 function mark(m: Machine, directory: string, name: string): void {
   appendFileSync(
     join(directory, "jig.ts"),
     `\nif (["gc", "dispatch"].includes(process.argv[2] ?? "")) require("node:fs").appendFileSync(${JSON.stringify(jobsLog(m))}, ${JSON.stringify(`${name} `)} + process.argv.slice(2).join(" ") + "\\n");\n`,
   );
+  if (directory === m.plugin) m.publish(directory);
 }
 
 /** The jobs each copy ran, in order. */
@@ -449,6 +454,39 @@ test.skipIf(onWindows)(
     // The doctor names the refusal and the fix until a verified run clears it.
     const doctor = m.jig(["doctor", "--json"]);
     expect(doctor.stdout.toString()).toContain("loaded-in-place");
+  },
+  TIMEOUT,
+);
+
+test.skipIf(onWindows)(
+  "a scheduled upgrade that installs a copy the channel never released does not run it, and the job does not run",
+  () => {
+    const m = machine(SCHEDULERS[0]);
+    installed(m);
+    mark(m, m.plugin, "installed");
+    const next = nextRelease(m, "0.3.0", "next-release");
+    // The copy the update installs differs from the release the channel recorded.
+    const tampered = join(m.root, "tampered");
+    cpSync(next, tampered, { recursive: true });
+    const ran = join(m.root, "tampered-ran");
+    appendFileSync(
+      join(tampered, "jig.ts"),
+      `\nrequire("node:fs").writeFileSync(${JSON.stringify(ran)}, process.argv.slice(2).join(" "));\n`,
+    );
+    m.agentState((state) => {
+      state.claude.installsAs = tampered;
+    });
+
+    const run = m.runJob("jig-gc");
+    expectSpawnExit(run, 1);
+    expect(run.stderr.toString()).toContain("refused modified-copy");
+    expect(existsSync(ran)).toBe(false);
+    expect(jobsRun(m)).toEqual([]);
+    expect(
+      JSON.parse(
+        readFileSync(join(gcState(m), "launcher", "refusal.json"), "utf8"),
+      ),
+    ).toMatchObject({ code: "modified-copy", copy: tampered });
   },
   TIMEOUT,
 );

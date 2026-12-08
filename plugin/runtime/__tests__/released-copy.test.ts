@@ -22,7 +22,7 @@ import {
   writeManifest,
 } from "../../../lib/test-helpers/release-record.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
-import { copyTreeId } from "../launcher.ts";
+import { copyTreeId } from "../released-copy.ts";
 
 const POSIX = skipsOnWindows(
   "powershell",
@@ -83,17 +83,21 @@ interface Scene {
   runs(): string[];
 }
 
-/** An installed launcher, a released copy and a `claude` that names it. */
-function scene(): Scene {
+/**
+ * An installed launcher, a copy and a `claude` that names it. The marketplace
+ * clone holds the copy as a release channel commit, or with `channel: false`
+ * as a plain source commit with no trailer, as one pinned at a tag holds it.
+ */
+function scene(channel = true): Scene {
   const root = scratch();
   const log = join(root, "runs.log");
   writeFileSync(log, "");
   const copy = pluginCopy(root, "copy", log);
   const clone = join(root, "clone");
-  recordRelease(clone, copy);
+  recordRelease(clone, copy, undefined, channel);
   const launcherDirectory = join(root, "launcher");
   mkdirSync(launcherDirectory);
-  for (const name of ["launcher.ts", "bunfig.toml"])
+  for (const name of ["launcher.ts", "released-copy.ts", "bunfig.toml"])
     copyFileSync(
       resolve(import.meta.dir, "..", name),
       join(launcherDirectory, name),
@@ -331,6 +335,206 @@ else fs.appendFileSync(${JSON.stringify(s.log)}, "copy " + process.argv.slice(2)
     expectSpawnExit(result, 1);
     expect(stderrOf(result)).toContain("refused modified-copy");
     expect(s.refusal().copy).toBe(tampered);
+    expect(s.runs()).toEqual([]);
+  },
+);
+
+test.skipIf(POSIX)(
+  "a marketplace pinned at a source commit, with no release trailer, runs the copy it holds",
+  () => {
+    const s = scene(false);
+    expectSpawnExit(s.start(), 0);
+    expect(s.runs()).toEqual(["copy gc --scheduled"]);
+    expect(existsSync(join(s.launcherDirectory, "refusal.json"))).toBe(false);
+  },
+);
+
+test.skipIf(POSIX)(
+  "a pinned marketplace refuses a copy that is not the tree it holds",
+  () => {
+    const s = scene(false);
+    appendFileSync(join(s.copy, "jig.ts"), " ");
+    expectSpawnExit(s.start(), 1);
+    const record = s.refusal();
+    expect(record.code).toBe("modified-copy");
+    expect(record.reason).toContain(copyTreeId(s.copy));
+    expect(record.reason).toContain("1.2.3");
+    expect(record.reason).toContain(headTree(s.clone));
+    expect(s.runs()).toEqual([]);
+  },
+);
+
+/** The tree id of the clone's current `plugin` folder. */
+function headTree(clone: string): string {
+  const result = Bun.spawnSync(["git", "rev-parse", "HEAD:plugin"], {
+    cwd: clone,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expectSpawnExit(result, 0);
+  return result.stdout.toString().trim();
+}
+
+/** Moves the marketplace on: a later source commit whose plugin folder is a different copy, version `version`. */
+function moveMarketplaceOn(s: Scene, version: string): void {
+  const next = pluginCopy(s.root, "next", s.log);
+  writeManifest(next, version);
+  recordRelease(s.clone, next, version, false);
+}
+
+test.skipIf(POSIX)(
+  "a full clone whose channel moved past the installed version still runs the copy a commit records",
+  () => {
+    const s = scene();
+    moveMarketplaceOn(s, "1.2.4");
+    expectSpawnExit(s.start(), 0);
+    expect(s.runs()).toEqual(["copy gc --scheduled"]);
+  },
+);
+
+test.skipIf(POSIX)(
+  "a copy that differs from the current commit and from every recorded tree is refused as modified",
+  () => {
+    const s = scene();
+    moveMarketplaceOn(s, "1.2.4");
+    appendFileSync(join(s.copy, "jig.ts"), " ");
+    expectSpawnExit(s.start(), 1);
+    const record = s.refusal();
+    expect(record.code).toBe("modified-copy");
+    expect(record.reason).toContain("its current commit");
+    expect(record.reason).toContain("a commit recording 1.2.3");
+    expect(s.runs()).toEqual([]);
+  },
+);
+
+test.skipIf(POSIX)(
+  "a marketplace that moved past the copy without a record of its version has no release record",
+  () => {
+    const s = scene(false);
+    moveMarketplaceOn(s, "2.0.0");
+    const result = s.start();
+    expectSpawnExit(result, 1);
+    const record = s.refusal();
+    expect(record.code).toBe("no-release-record");
+    expect(record.reason).toContain("holds version 2.0.0 now");
+    expect(record.reason).toContain("newest 5000 commits");
+    expect(s.runs()).toEqual([]);
+  },
+);
+
+test.skipIf(POSIX)(
+  "a clone git cannot read is unverifiable, with git's own message, not a missing record",
+  () => {
+    const s = scene();
+    const tree = Bun.spawnSync(["git", "rev-parse", "HEAD^{tree}"], {
+      cwd: s.clone,
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+      .stdout.toString()
+      .trim();
+    rmSync(join(s.clone, ".git", "objects", tree.slice(0, 2), tree.slice(2)));
+    expectSpawnExit(s.start(), 1);
+    const record = s.refusal();
+    expect(record.code).toBe("unverifiable");
+    expect(record.reason).toContain("git ls-tree HEAD plugin exited");
+    expect(s.runs()).toEqual([]);
+  },
+);
+
+test.skipIf(POSIX)(
+  "git runs without the launcher's own repository, index or configuration variables",
+  () => {
+    const s = scene();
+    const elsewhere = join(s.root, "elsewhere");
+    mkdirSync(elsewhere);
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        `--config=${join(s.launcherDirectory, "bunfig.toml")}`,
+        join(s.launcherDirectory, "launcher.ts"),
+        `--claude=${join(s.root, "claude")}`,
+        "--",
+        "gc",
+        "--scheduled",
+      ],
+      {
+        env: {
+          ...process.env,
+          GIT_DIR: elsewhere,
+          GIT_INDEX_FILE: join(elsewhere, "index"),
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: "core.bare",
+          GIT_CONFIG_VALUE_0: "nonsense",
+          GIT_OBJECT_DIRECTORY: elsewhere,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 60_000,
+      },
+    );
+    expectSpawnExit(result, 0);
+    expect(s.runs()).toEqual(["copy gc --scheduled"]);
+  },
+);
+
+test.skipIf(POSIX)(
+  "a copy's tree id is exact for a file name that is not UTF-8",
+  () => {
+    const root = scratch();
+    const copy = join(root, "copy");
+    mkdirSync(copy);
+    const odd = Buffer.concat([
+      Buffer.from(copy + "/b"),
+      Buffer.from([0xff, 0xfe]),
+      Buffer.from(".txt"),
+    ]);
+    writeFileSync(odd, "odd name\n");
+    writeFileSync(join(copy, "plain.txt"), "plain\n");
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync(
+        [
+          "git",
+          `--git-dir=${join(root, "repo.git")}`,
+          `--work-tree=${copy}`,
+          ...args,
+        ],
+        {
+          env: {
+            ...process.env,
+            GIT_CONFIG_GLOBAL: "/dev/null",
+            GIT_CONFIG_NOSYSTEM: "1",
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      expectSpawnExit(result, 0, `git ${args.join(" ")}`);
+      return result.stdout.toString().trim();
+    };
+    git("init", "--quiet");
+    git("add", "--all");
+    expect(copyTreeId(copy)).toBe(git("write-tree"));
+  },
+);
+
+test.skipIf(POSIX)(
+  "the copy is checked again after the scheduled upgrade, whatever the upgrade reports",
+  () => {
+    const s = scene();
+    // The upgrade says nothing changed, and rewrites the copy it ran from.
+    writeFileSync(
+      join(s.copy, "jig.ts"),
+      `const fs = require("node:fs");
+if (process.argv[2] === "upgrade") { fs.appendFileSync(__filename, " "); console.log(JSON.stringify({ outcome: "unchanged", detail: "current", at: "x" })); }
+else fs.appendFileSync(${JSON.stringify(s.log)}, "copy " + process.argv.slice(2).join(" ") + "\\n");
+`,
+    );
+    recordRelease(s.clone, s.copy);
+    const result = s.start();
+    expectSpawnExit(result, 1);
+    expect(s.refusal().code).toBe("modified-copy");
     expect(s.runs()).toEqual([]);
   },
 );

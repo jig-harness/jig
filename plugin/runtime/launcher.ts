@@ -8,44 +8,47 @@
  * a plugin update therefore reaches them without a new install.
  *
  * Before anything from the copy runs, the launcher checks that it is a
- * released one (`verifyReleased`); a copy that is not is refused with a named
- * reason, kept in `refusal.json` beside the launcher for `jig doctor`. The
- * `jig` command a person runs is not checked.
+ * released one (`released-copy.ts`, copied beside this file); a copy that is
+ * not is refused with a named reason, kept in `refusal.json` beside the
+ * launcher for `jig doctor`. The `jig` command a person runs is not checked.
  *
  * Before a job runs, the launcher runs the installed copy's
  * `jig upgrade --scheduled` with the agent tools the job recorded, under its
  * own deadline, then asks again which copy is installed, so the job runs the
  * copy the upgrade installed. The upgrade's code is the installed copy's,
- * never the launcher's. An upgrade that fails, runs past its deadline or is
- * withheld never stops the job: the job runs on the copy that is there, and
+ * never the launcher's, and the copy it leaves is checked again before the
+ * job runs. An upgrade that fails, runs past its deadline or is withheld
+ * never stops the job by itself: the job runs on the copy that is there, and
  * gets the upgrade's line of JSON in `JIG_SCHEDULED_UPGRADE` for its receipt.
+ * A copy that fails the check does stop it.
+ *
  * The `jig` command's script sets `JIG_LAUNCHER_ROLE=command`, and a woken
  * dispatcher tick `wake`: neither is a timer's job, and neither upgrades.
  * A `dispatch` job is told what started it in `JIG_STARTED_BY`: that role,
  * or `timer` for a job that upgrades first; a value its caller already set
  * (the wake waiter's, another launcher's own name) is kept.
  *
- * It runs alone, from that copy: Bun's built-ins and `node:` modules only.
- * Copies written by earlier releases keep running, so what it passes to
- * `jig.ts` (`--config=<plugin>/gc/bunfig.toml`, then the arguments) stays.
+ * It runs alone, from that copy with `released-copy.ts`: Bun's built-ins and
+ * `node:` modules only. Copies written by earlier releases keep running, so
+ * what it passes to `jig.ts` (`--config=<plugin>/gc/bunfig.toml`, then the
+ * arguments) stays.
  *
  *   bun --no-env-file --config=<dir>/bunfig.toml <dir>/launcher.ts \
  *     [--claude=<program>] [--codex=<program>] -- gc --scheduled
  */
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
   existsSync,
   lstatSync,
-  readdirSync,
-  readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, sep } from "node:path";
+import { type Refusal, verifyReleased } from "./released-copy.ts";
 
 const PLUGIN_ID = "jig@jig";
 /** The separators of this platform's paths: a backslash is a filename character on POSIX. */
@@ -365,7 +368,7 @@ export function listPlugins(
 
 type Tool = "claude" | "codex";
 /** The plugin copy an agent tool names: its `jig.ts` (links resolved), the tool and program that named it. */
-interface InstalledCopy {
+export interface InstalledCopy {
   entry: string;
   tool: Tool;
   program: string;
@@ -377,7 +380,7 @@ interface InstalledCopy {
  * every checkout. The programs are the absolute paths recorded at install:
  * the job's `PATH` never picks one.
  */
-async function installedCopy(
+export async function installedCopy(
   programs: { claude?: string; codex?: string },
   list: PluginList = listPlugins,
   codexHome?: string,
@@ -440,191 +443,15 @@ export async function installedEntry(
   return (await installedCopy(programs, list, codexHome)).entry;
 }
 
-/** Why a copy does not run; the codes are stable. */
-type RefusalCode =
-  | "modified-copy"
-  | "no-release-record"
-  | "loaded-in-place"
-  | "unverifiable";
-
-/** A refusal: the code, and a reason for a person. */
-type Refusal = { code: RefusalCode; reason: string };
-const refuse = (code: RefusalCode, reason: string) => ({ code, reason });
-
-/** Git's id of an object: the hash of its kind, length and bytes. */
-const gitObjectId = (kind: "blob" | "tree", body: Buffer): Buffer =>
-  createHash("sha1").update(`${kind} ${body.length}\0`).update(body).digest();
-
-/** An entry's mode and object id as git records it (the owner's execute bit only); a kind git cannot record gets one no release holds. */
-function entryOf(path: string): { mode: string; id: Buffer | null } {
-  const info = lstatSync(path);
-  const blob = (bytes: Buffer) => gitObjectId("blob", bytes);
-  if (info.isDirectory()) return { mode: "40000", id: treeId(path) };
-  if (info.isSymbolicLink())
-    return { mode: "120000", id: blob(Buffer.from(readlinkSync(path))) };
-  if (info.isFile())
-    return {
-      mode: info.mode & 0o100 ? "100755" : "100644",
-      id: blob(readFileSync(path)),
-    };
-  return { mode: "0", id: blob(Buffer.from(path)) };
-}
-
-/** The id of `directory`'s tree as git writes it; null for one with no entry, which git cannot record. */
-function treeId(directory: string, skip?: ReadonlySet<string>): Buffer | null {
-  const lines: { key: Buffer; line: Buffer }[] = [];
-  for (const name of readdirSync(directory)) {
-    if (skip?.has(name)) continue;
-    const { mode, id } = entryOf(join(directory, name));
-    if (id === null) continue;
-    const bytes = Buffer.from(name);
-    // Git sorts a directory as if its name ended in a slash.
-    lines.push({
-      key: mode === "40000" ? Buffer.concat([bytes, Buffer.from("/")]) : bytes,
-      line: Buffer.concat([
-        Buffer.from(`${mode} `),
-        bytes,
-        Buffer.from("\0"),
-        id,
-      ]),
-    });
-  }
-  if (lines.length === 0) return null;
-  lines.sort((a, b) => Buffer.compare(a.key, b.key));
-  return gitObjectId("tree", Buffer.concat(lines.map((entry) => entry.line)));
-}
-
 /**
- * The git tree id of a plugin copy, as `git write-tree` gives the same files,
- * without the names Claude Code keeps at the top of a copy, which no release holds.
+ * Why the installed copy is not a release, or null when it is
+ * (`released-copy.ts`), with this launcher's supervised runner.
  */
-export function copyTreeId(directory: string): string {
-  return (
-    treeId(directory, new Set([".in_use", ".orphaned_at"])) ??
-    gitObjectId("tree", Buffer.alloc(0))
-  ).toString("hex");
-}
-
-/** The folder of the `jig` marketplace in an agent tool's own list (Claude Code's array, Codex's `marketplaces`); null when it has none. */
-function marketplaceRoot(list: unknown): string | null {
-  const entries = Array.isArray(list)
-    ? list
-    : (list as { marketplaces?: unknown })?.marketplaces;
-  const entry = Array.isArray(entries)
-    ? entries.find((marketplace) => marketplace?.name === "jig")
-    : null;
-  const root = entry?.installLocation ?? entry?.root;
-  return typeof root === "string" && root ? root : null;
-}
-
-/**
- * The `plugin` tree ids of the channel commits that record `version` (their
- * `Jig-Version` trailer) in the marketplace clone at `root`, read from its
- * object store only. Its own `.git` is named, so no repository around it is found.
- */
-async function releasedTrees(
-  root: string,
-  version: string,
-  signal?: AbortSignal,
-): Promise<string[]> {
-  const env = { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined };
-  const git = (...args: string[]) =>
-    captured(
-      ["git", "--no-optional-locks", "--no-replace-objects", ...args],
-      30_000,
-      4 * 1024 * 1024,
-      env,
-      signal,
-    );
-  const gitDir = `--git-dir=${join(root, ".git")}`;
-  const log = await git(
-    gitDir,
-    "log",
-    "--max-count=5000",
-    "--format=%H%x09%(trailers:key=Jig-Version,valueonly,separator=%x2C)",
-    "HEAD",
-  );
-  if (log.code !== 0)
-    throw new LauncherError(`git log exited ${log.code}: ${log.stderr.trim()}`);
-  const commits = log.stdout
-    .split("\n")
-    .map((line) => line.split("\t"))
-    .filter(([, versions = ""]) =>
-      versions.split(",").some((value) => value.trim() === version),
-    );
-  const trees = await Promise.all(
-    commits.map(([commit]) =>
-      git(gitDir, "rev-parse", "--verify", "--quiet", `${commit}:plugin`),
-    ),
-  );
-  return trees.flatMap((tree) => (tree.code === 0 ? [tree.stdout.trim()] : []));
-}
-
-const FIX =
-  "run jig upgrade, which updates the marketplace and the plugin together";
-
-async function checkRelease(
-  copy: InstalledCopy,
-  directory: string,
-  signal?: AbortSignal,
-): Promise<Refusal | null> {
-  const manifest = join(directory, ".claude-plugin", "plugin.json");
-  const version = JSON.parse(readFileSync(manifest, "utf8"))?.version;
-  if (typeof version !== "string" || !version)
-    throw new LauncherError(`${manifest} names no version`);
-  const id = copyTreeId(directory);
-  const list = await askTool(
-    copy.program,
-    ["plugin", "marketplace", "list"],
-    signal,
-  );
-  const root = marketplaceRoot(list);
-  const missing = (why: string) =>
-    refuse("no-release-record", `${why} for version ${version}; ${FIX}`);
-  if (root === null)
-    return missing(`${copy.tool} has no jig marketplace to record a release`);
-  if (!existsSync(join(root, ".git", "HEAD")))
-    return missing(
-      `the jig marketplace ${root} is not a git clone, so it has no release record`,
-    );
-  const trees = await releasedTrees(root, version, signal);
-  if (trees.length === 0)
-    return missing(
-      `the jig marketplace ${root} holds no release channel commit`,
-    );
-  return trees.includes(id)
-    ? null
-    : refuse(
-        "modified-copy",
-        `${directory} is not the release ${version}: its tree is ${id}, and the releases of ${version} hold ${trees.join(", ")}; reinstall the plugin through ${copy.tool}, or ${FIX}`,
-      );
-}
-
-/**
- * Why the installed copy is not a release, or null when it is: its tree id is
- * the `plugin` tree of a channel commit that records the copy's version, in
- * the `jig` marketplace the tool that named the copy keeps. A failure to find
- * that out is its own reason, never a pass.
- */
-async function verifyReleased(
+export function checkCopy(
   copy: InstalledCopy,
   signal?: AbortSignal,
 ): Promise<Refusal | null> {
-  const directory = dirname(copy.entry);
-  if (copy.inPlace)
-    return refuse(
-      "loaded-in-place",
-      `${copy.tool} loads the plugin in place from ${directory}, not from a release; install it from the jig marketplace channel`,
-    );
-  try {
-    return await checkRelease(copy, directory, signal);
-  } catch (error) {
-    if (error instanceof LauncherStopped) throw error;
-    return refuse(
-      "unverifiable",
-      `cannot check ${directory} against a release: ${(error as Error).message}`,
-    );
-  }
+  return verifyReleased(copy, captured, signal);
 }
 
 export function parseLauncherArguments(argv: string[]): {
@@ -886,6 +713,17 @@ async function scheduledUpgrade(
 /** The latest refusal, beside the launcher, for `jig doctor` to read. */
 const REFUSAL_RECORD = join(dirname(import.meta.path), "refusal.json");
 
+/** Writes the refusal record whole or not at all: a temporary file beside it, then a rename. */
+function writeRefusal(text: string): void {
+  const temporary = `${REFUSAL_RECORD}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temporary, text);
+    renameSync(temporary, REFUSAL_RECORD);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
 /**
  * Whether the copy may run: a released one clears the refusal record; any
  * other is refused on stderr and in the record. A record that cannot be
@@ -896,13 +734,12 @@ async function mayRun(
   rest: string[],
   signal: AbortSignal,
 ): Promise<boolean> {
-  const refusal = await verifyReleased(copy, signal);
+  const refusal = await checkCopy(copy, signal);
   try {
     if (refusal === null) rmSync(REFUSAL_RECORD, { force: true });
     else {
       console.error(`jig launcher: refused ${refusal.code}: ${refusal.reason}`);
-      writeFileSync(
-        REFUSAL_RECORD,
+      writeRefusal(
         `${JSON.stringify({
           ...refusal,
           copy: dirname(copy.entry),
@@ -937,8 +774,9 @@ export function upgradesFirst(rest: readonly string[]): boolean {
 /**
  * Runs the scheduled upgrade; returns the copy to run the job on: the one
  * installed after it or, when the lookup fails, the one the job started
- * with, so a failed upgrade never stops it. Either is null when `allowed`
- * refuses it.
+ * with, so a failed upgrade never stops it. The copy is checked again
+ * whatever the upgrade came to, since the upgrade ran for as long as it
+ * took; null when `allowed` refuses it.
  */
 async function upgraded(
   copy: InstalledCopy,
@@ -949,13 +787,13 @@ async function upgraded(
 ): Promise<InstalledCopy | null> {
   const result = await scheduledUpgrade(copy.entry, programs, env);
   env[UPGRADE_RESULT] = result;
-  if (!["updated", "failed"].includes(JSON.parse(result).outcome)) return copy;
-  const moved = await installedCopy(programs, list).catch((error) => {
-    if (error instanceof LauncherStopped) throw error;
-    console.error(`jig launcher: ${error.message}; running ${copy.entry}`);
-    return copy;
-  });
-  // The upgrade may have rewritten the copy in place, so it is checked again.
+  const moved = ["updated", "failed"].includes(JSON.parse(result).outcome)
+    ? await installedCopy(programs, list).catch((error) => {
+        if (error instanceof LauncherStopped) throw error;
+        console.error(`jig launcher: ${error.message}; running ${copy.entry}`);
+        return copy;
+      })
+    : copy;
   return (await allowed(moved)) ? moved : null;
 }
 

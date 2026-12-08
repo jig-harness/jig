@@ -243,14 +243,17 @@ write is never replaced or removed. The component forms `jig gc install`,
 the same as the commands above and keep working, unlisted in the help.
 
 A scheduled job runs only a plugin copy that is a release: before anything
-from the copy runs, its launcher compares the copy with the release
-channel commits in the clone of the `jig` marketplace that Claude Code or
-Codex keeps, and refuses a copy that was changed after it was installed, one
-whose version the clone does not record, and one Claude Code loads in place
-from a local folder. A refused job runs nothing, prints
-`jig launcher: refused <reason>` and leaves a record that `jig doctor`
-reports until a later run passes the check; `jig upgrade` is the fix. The
-`jig` command you run yourself is not checked.
+from the copy runs, its launcher computes the copy's git tree id (the hash
+git gives a folder's exact contents) and compares it with the `jig`
+marketplace clone that Claude Code or Codex keeps. The copy must equal what
+the clone's current commit holds (so a marketplace [pinned](#update-pin-or-remove)
+at a tag, or following `main`, keeps working) or what a commit in the clone
+records for the copy's version. A copy that was changed after it was
+installed, one whose version the clone no longer records, one that cannot be
+checked and one Claude Code loads in place from a local folder are refused.
+A refused job runs nothing, prints `jig launcher: refused <reason>` and leaves
+a record that `jig doctor` reports until a later run passes the check;
+`jig upgrade` is the fix. The `jig` command you run yourself is not checked.
 
 `jig --help` (or `jig help <command>`) lists every command and its options,
 and `jig completion bash`, `zsh`, `fish`, `pwsh` or `nu` prints a completion

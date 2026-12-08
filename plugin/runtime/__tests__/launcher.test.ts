@@ -33,11 +33,11 @@ import {
   upgradesFirst,
 } from "../launcher.ts";
 
-/** The launcher as install leaves it: its file and startup config, alone. */
+/** The launcher as install leaves it: its file, the release check beside it and its startup config, alone. */
 function installedLauncher(root: string): { launcher: string; config: string } {
   const directory = join(root, "launcher");
   mkdirSync(directory);
-  for (const name of ["launcher.ts", "bunfig.toml"])
+  for (const name of ["launcher.ts", "released-copy.ts", "bunfig.toml"])
     copyFileSync(resolve(import.meta.dir, "..", name), join(directory, name));
   return {
     launcher: join(directory, "launcher.ts"),
