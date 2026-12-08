@@ -8,7 +8,10 @@ import {
 } from "./ci-attempts.ts";
 import { failedRunsToTell, failedStatusesToTell } from "./failed-runs.ts";
 import type { FailingChecks } from "./infra-recovery.ts";
-import { ciRepairPolicyOverlay, ciRepairSkillSetting } from "./../overlay.ts";
+import {
+  ciRepairPolicyOverlay,
+  ciRepairSkillSetting,
+} from "./../ci-repair-overlay.ts";
 import { ciRepairPassModel } from "../pass-model.ts";
 import { type RepairCi, runRepairPass } from "./repair.ts";
 import type { DriveRoundContext } from "./round-context.ts";

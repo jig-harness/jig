@@ -13,8 +13,6 @@ import { MODEL_TOKEN_PATTERN } from "../../../do-item/scripts/lib/routing-fields
  * rather than a silent default.
  */
 import { isAbsolute, join } from "node:path";
-import { ciRepairSettings } from "../../../../shared/ci-status.ts";
-import { attempt, ok, type Outcome } from "../../../../shared/outcome.ts";
 import { layersFingerprint } from "../../../../shared/config-layers.ts";
 import { DecodeError, isDistinctNameList } from "../../../../shared/guards.ts";
 import {
@@ -26,7 +24,6 @@ import {
   remoteName,
   type ReviewBot,
 } from "../../../../shared/consumer.ts";
-import { ciRepairPolicySource } from "../../../../shared/ci-repair-policy.ts";
 import {
   POLICY_BASE_VARIABLE,
   POLICY_BOUND_VARIABLE,
@@ -59,25 +56,6 @@ export function readOptionalOverlay(): Record<string, unknown> {
   const value = readConfig();
   cache = { key, value };
   return value;
-}
-
-/**
- * Configuration that controls a CI-repair delegate.  A driver reads the
- * repository layer of this control-plane choice from its reviewed base
- * snapshot (`shared/ci-repair-policy.ts`): the pull request it repairs must
- * not select its own repair skill or model.  The user and environment
- * layers still apply above that snapshot.  Outside a driver, retain the
- * ordinary working-tree configuration used by a manual repair.
- */
-export function ciRepairPolicyOverlay(): Record<string, unknown> {
-  const source = ciRepairPolicySource();
-  if (source.from === "working-tree") return readOptionalOverlay();
-  if (source.from === "trusted") return source.values;
-  throw new DecodeError(
-    configSource("routing.subagents.ci_repair"),
-    "$.routing.subagents.ci_repair",
-    `the ${source.branch} branch's configuration cannot be read (${source.reason})`,
-  );
 }
 
 function section(name: string): Record<string, unknown> {
@@ -644,22 +622,6 @@ export function requiredChecksSetting(): string[] | undefined {
  */
 export function ciHoldLabelSetting(): string | undefined {
   return optionalString("ci", "hold_label");
-}
-
-/**
- * `ci.repair_skill`: the skill a CI-repair pass is told to load before it
- * repairs, `undefined` when the repository names none; a failure when the
- * configuration cannot be read or the name is not a skill's.
- */
-export function ciRepairSkillSetting(
-  overlay: () => Record<string, unknown> = readOptionalOverlay,
-): Outcome<string | undefined> {
-  const config = attempt("invalid-config", "the configuration", () =>
-    overlay(),
-  );
-  if (!config.ok) return config;
-  const read = ciRepairSettings(config.value);
-  return read.ok ? ok(read.value.repairSkill) : read;
 }
 
 /**

@@ -12,8 +12,6 @@ import {
   baseBranch,
   changeAreasCatalogPath,
   ciHoldLabelSetting,
-  ciRepairPolicyOverlay,
-  ciRepairSkillSetting,
   isReviewerLogin,
   requiredChecksSetting,
   reviewedShaMarker,
@@ -29,6 +27,10 @@ import {
   stickyMarker,
   validationPlanCommand,
 } from "../scripts/lib/overlay.ts";
+import {
+  ciRepairPolicyOverlay,
+  ciRepairSkillSetting,
+} from "../scripts/lib/ci-repair-overlay.ts";
 import { isReviewerCheck } from "../scripts/lib/status/evidence.ts";
 
 const KEYS = [

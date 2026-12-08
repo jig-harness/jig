@@ -20,6 +20,17 @@ export const SCRATCH_POLICY_PRELOAD = join(
   "scratch-policy-preload.ts",
 );
 
+/** The argv that runs `script` under the preload, for a test's own spawn. */
+export function scratchPolicyArgv(script: string, ...args: string[]): string[] {
+  return [
+    process.execPath,
+    "--preload",
+    SCRATCH_POLICY_PRELOAD,
+    script,
+    ...args,
+  ];
+}
+
 /** `runDrive` with a readable scratch base unless the caller names a preload. */
 export const runDrive: typeof rawRunDrive = (fixture, args, cwd, opts = {}) =>
   rawRunDrive(fixture, args, cwd, {

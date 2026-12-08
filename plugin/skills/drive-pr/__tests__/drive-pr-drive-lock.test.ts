@@ -46,13 +46,13 @@ import {
   simulateTakeover,
   worktreeLockNameFor,
 } from "./drive-loop-harness.ts";
-import { SCRATCH_POLICY_PRELOAD } from "./scratch-policy.ts";
 import {
   deadPid,
   loginEnv,
   useTrackedTree,
 } from "./drive-pr-pickup-fixtures.ts";
 import { lockNames, lockRow } from "./state-rows.ts";
+import { scratchPolicyArgv } from "./scratch-policy.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 
 /** The account a driver lock's diagnostics name; `undefined` while it is not held or carries none. */
@@ -753,13 +753,8 @@ describe("drive.ts loop control", () => {
         `#!/bin/sh\nif [ -e ${JSON.stringify(firstMarker)} ]; then : > ${JSON.stringify(secondMarker)}; else : > ${JSON.stringify(firstMarker)}; fi\nsleep 1\nexit 0\n`,
       );
 
-      // The scratch repository has no fetchable base, and a CI repair fails
-      // closed without one: the preload names a readable base commit.
       const proc = Bun.spawn(
-        [
-          process.execPath,
-          "--preload",
-          SCRATCH_POLICY_PRELOAD,
+        scratchPolicyArgv(
           join(SCRIPTS, "drive.ts"),
           "999",
           "--keep-draft",
@@ -770,7 +765,7 @@ describe("drive.ts loop control", () => {
           "claude",
           "-p",
           "/drive-pr 999",
-        ],
+        ),
         {
           // The fixture's `reviewedSha`/`head` are `scratchClean.head` — a
           // real SHA in the SCRATCH repo, not this test process's own cwd.

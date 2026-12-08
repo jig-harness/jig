@@ -111,7 +111,7 @@ describe("drive.ts loop control", () => {
     try {
       writeFileSync(
         join(programs, "claude"),
-        '#!/bin/sh\nprintf \'%s model=%s stage=%s\\n\' "$DRIVE_PR_ROUND_TASK" "$2" "${DRIVE_PR_ROUTING_STAGE-unset}" >&2\nexit 1\n',
+        `#!/bin/sh\nprintf '%s model=%s stage=%s\\n' "$DRIVE_PR_ROUND_TASK" "$2" "\${DRIVE_PR_ROUTING_STAGE-unset}" >&2\nexit 1\n`,
         { mode: 0o755 },
       );
       const r = await runDrive(
@@ -309,16 +309,7 @@ describe("drive.ts loop control", () => {
           },
         }));
         const { diagnoseCi } = await import(driver + "/ci-diagnosis.ts");
-        const result = await diagnoseCi(
-          {
-            pr: "999",
-            agent: ["echo"],
-            passModelOverride: true,
-          },
-          process.env.TEST_HEAD,
-          "checks",
-          {},
-        );
+        const result = await diagnoseCi({ pr: "999", agent: ["echo"], passModelOverride: true }, process.env.TEST_HEAD, "checks", {});
         process.exit(result);`,
       ],
       {
