@@ -179,16 +179,21 @@ reconciliation.
    `reason`) and keeps them in the run; `settle` refuses a merge whose items
    have none. Exit `2` is an issue file it cannot read, a call that does not
    name every item the merge closes once, or a configuration it cannot read.
+   An item `get_issue.ts` cannot find or read cannot be planned: record the
+   tracker arm `unread`, naming it, which ends the run failed for a person.
 3. **Status**: move each item to its plan's `state` with
    `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" transition <KEY> <state> --post-merge`,
    which refuses a move to done the setting forbids; report a refusal and
    leave the item where it is. Never reopen an item the merge closed to
-   park it in `ops_pending` when the plan's `state` is `done`. An item that
+   park it in `ops_pending` when the plan's `state` is `done`. When the move
+   to `ops_pending` prints `skipped` (the tracker names no such state),
+   hold the item in `in_review` instead, as `do-item`'s `manual-ops` rule
+   says. An item that
    is itself an epic is closed only by the epic rule below.
 4. **Closing comment**: the merge commit; for an item left open, the steps
    it waits on as unchecked boxes and the plan's `closing`, which names who
-   closes it; for one that ends done, each owed step's own item. Write it to
-   a file and post it:
+   closes it; for one that ends done, each owed step's own item, so post it
+   once the out-of-tree arm has filed them. Write it to a file and post it:
    `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" comment <KEY> --body-file <file>`.
 5. **The epic** (the item's parent, or an `epics` entry): `do-item`'s
    parent-status rule decides its status

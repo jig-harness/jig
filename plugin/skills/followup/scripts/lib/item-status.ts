@@ -124,16 +124,24 @@ export function planItems(inputs: readonly ItemInput[]): ItemPlan[] {
   const plans = inputs.map(planItem);
   const home = plans.find((p) => p.stepsHome === "item");
   if (home === undefined) return plans;
-  return plans.map((p) =>
-    p === home || p.stepsHome === "item"
-      ? p
-      : {
-          ...p,
-          stepsHome: "none",
-          fileSteps: false,
-          reason: `the owed steps live in ${home.key}, which carries the manual-operations label: ${p.key} moves to ${p.state}`,
-        },
-  );
+  return plans.map((p) => {
+    if (p === home) return p;
+    // Another manual-ops item keeps its own checklist open, but the merge's
+    // out-of-tree steps live in the first home only.
+    if (p.stepsHome === "item")
+      return {
+        ...p,
+        stepsHome: "none",
+        waitsOn: ["its operator checklist"],
+        reason: `${p.key} carries the manual-operations label and parks in ops_pending for its own operator checklist; the merge's out-of-tree steps live in ${home.key}`,
+      };
+    return {
+      ...p,
+      stepsHome: "none",
+      fileSteps: false,
+      reason: `the owed steps live in ${home.key}, which carries the manual-operations label: ${p.key} moves to ${p.state}`,
+    };
+  });
 }
 
 /** One merged item the follow-up leaves open, for its report. */

@@ -466,9 +466,12 @@ steps a single issue gets after its pull request merges, not only the first.
    `Closes`; with `refs`, post-merge policy transitions the issue instead.
 2. **For each row**:
    - **Status**: `/jig:do-item`'s post-merge status rule decides: `done`,
-     or `ops_pending` when a manual, operational or legal step remains
-     (always so for an issue carrying the manual-operations label), capped
-     at `do_item.post_merge_state` (`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" post-merge`).
+     or `ops_pending` when the issue itself holds the step that remains
+     (it carries the manual-operations label), capped at
+     `do_item.post_merge_state`. An unchecked out-of-tree step alone does
+     not park the issue: the post-merge follow-up files it as an item of
+     its own, so it is tracked once and an issue the merge closed stays
+     closed (`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" post-merge`).
      Move it with `--post-merge`:
      `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" transition "<KEY>" <state> --post-merge`;
      a refusal (exit 3) leaves the issue where it is, for a person.

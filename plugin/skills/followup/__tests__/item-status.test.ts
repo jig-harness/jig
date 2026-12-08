@@ -137,6 +137,18 @@ describe("a merged item's plan", () => {
     ]);
     expect(openItemsFor(plans)).toEqual(["ENG-13"]);
   });
+
+  test("in a batch with two manual-ops items, the steps live in the first only", () => {
+    const plans = planItems([
+      input({ key: "ENG-12", labels: ["manual-ops"] }),
+      input({ key: "ENG-13", labels: ["manual-ops"] }),
+    ]);
+    expect(plans.map((p) => [p.key, p.state, p.stepsHome, p.waitsOn])).toEqual([
+      ["ENG-12", "ops_pending", "item", [LIVE_CHECK]],
+      ["ENG-13", "ops_pending", "none", ["its operator checklist"]],
+    ]);
+    expect(plans.some((p) => p.fileSteps)).toBe(false);
+  });
 });
 
 function runOf(facts: Facts = factsOf({ outOfTree: ONE_STEP })): RunFile {
