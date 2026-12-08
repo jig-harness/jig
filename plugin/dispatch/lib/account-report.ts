@@ -13,6 +13,7 @@ import type { AccountWeights } from "./local-weights.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import type { ReadRecord } from "./launches.ts";
 import { type ServedStage, stageAccounts } from "./account-stages.ts";
+import { formatWallBlock } from "./account-reserve.ts";
 
 export interface AccountWeightReport {
   account: string;
@@ -32,7 +33,7 @@ export function weightReport(
     (slots.wallUnrecorded
       ? "wall not recorded"
       : slots.wall !== null
-        ? `walled until ${slots.wall.resetAt}`
+        ? formatWallBlock(slots.wall)
         : slots.held >= slots.account.maxPerAccount
           ? "at safety ceiling"
           : null);
@@ -84,6 +85,7 @@ export function accountsReport(
         undefined,
         input.weights,
         driversOf(input.drivers),
+        machine.wallBackoffMs,
       )
     ).map((slots) =>
       weightReport(

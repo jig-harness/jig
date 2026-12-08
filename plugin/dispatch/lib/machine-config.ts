@@ -141,6 +141,7 @@ import {
   credentialSettings,
   type ProviderAccount,
 } from "./provider-account.ts";
+import type { AccountReserve } from "./account-reserve.ts";
 import {
   type MachineStage,
   machineStages,
@@ -185,6 +186,10 @@ export interface MachineAccount {
   maxPerAccountSource?: string;
   /** The launching stages it serves (`account-stages.ts`); absent, every one. */
   stages?: ServedStage[];
+  /** Outside consumers that share this account (`accounts[].outside_consumers`); absent when unshared. */
+  outsideConsumers?: string[];
+  /** Reserved free share (percent) per usage window (`accounts[].reserve`); absent when none. */
+  reserve?: AccountReserve;
   /** A provider account's fields (`kind: provider`); absent for a subscription account, whose vendor is its provider. */
   provider?: ProviderAccount;
 }

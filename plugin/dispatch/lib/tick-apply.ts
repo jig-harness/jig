@@ -13,7 +13,7 @@
  * once per tick.
  */
 import { applyDelegatedMerge } from "./tick-merge.ts";
-import { standingWeightsKeys } from "./failure-notices.ts";
+import { standingHostNoticeKeys } from "./failure-notices.ts";
 import { serialUndecided } from "./serial-pickups.ts";
 import type { Contention } from "./contention.ts";
 import { passTimeoutSeconds } from "../../skills/drive-pr/scripts/lib/driver/settings.ts";
@@ -62,7 +62,7 @@ import {
   hasCommand,
   type LabelConfig,
 } from "./labels.ts";
-import { nextTickIndex } from "../receipts.ts";
+import { nextTickIndex, stateRoot } from "../receipts.ts";
 import { pickupArms, pickupAsked, type PickupArms } from "./pickup-arms.ts";
 import type { ReadRecord } from "./launches.ts";
 import type {
@@ -144,6 +144,7 @@ export function applyState(
       undefined,
       weights,
       driversOf(drivers),
+      machine.wallBackoffMs,
     ),
     weights,
     last: lastAccount(records),
@@ -242,7 +243,12 @@ export async function actObserved(
         }),
     );
   const inputs: ApplyInputs = {
-    hostStanding: standingWeightsKeys(context.weights, context.options.machine),
+    hostStanding: standingHostNoticeKeys(
+      context.weights,
+      context.options.machine,
+      context.nowMs,
+      apply.root ?? stateRoot(),
+    ),
     forge,
     repo,
     runtime: context.runtime,

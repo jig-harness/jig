@@ -103,7 +103,16 @@ import {
 } from "./runtime/process-environment.ts";
 import type { MachineAccount } from "./machine-config.ts";
 import { serves, type ServedStage } from "./account-stages.ts";
-import { accountWall, type Wall } from "./walls.ts";
+import {
+  evaluateReserve,
+  formatWallBlock,
+  hasLocalUsageSource,
+  hasReserve,
+  isSharedAccount,
+} from "./account-reserve.ts";
+import { readSubscriptionUsage } from "./codex-usage.ts";
+import { outsideQuotaWall } from "./outside-quota.ts";
+import { accountWall, latestOf, type Wall } from "./walls.ts";
 import {
   interactiveProviderRefusal,
   providerHold,
@@ -476,6 +485,32 @@ function unrecordedAccounts(
   );
 }
 
+/** Default backoff used when evaluating reserve/outside-consumer walls without an explicit machine wallBackoffMs. */
+const DEFAULT_WALL_BACKOFF_MS = 60 * 60_000;
+
+/** Effective wall on `account`: explicit walls, outside-consumer quota-failure reports, and reserve/unread holds. */
+function effectiveAccountWall(
+  account: MachineAccount,
+  nowMs: number,
+  root: string | undefined,
+  wallBackoffMs: number,
+): Wall | null {
+  const walls: Wall[] = [];
+  const explicit = accountWall(account, nowMs, root);
+  if (explicit !== null) walls.push(explicit);
+  const outside = outsideQuotaWall(account, nowMs, wallBackoffMs, root);
+  if (outside !== null) walls.push(outside);
+  if (
+    hasLocalUsageSource(account) &&
+    (isSharedAccount(account) || hasReserve(account))
+  ) {
+    const reading = readSubscriptionUsage(account);
+    const reserved = evaluateReserve(account, reading, nowMs, wallBackoffMs);
+    if (reserved.wall !== null) walls.push(reserved.wall);
+  }
+  return latestOf(walls);
+}
+
 export function slotTable(
   accounts: MachineAccount[],
   records: ReadRecord[],
@@ -483,6 +518,7 @@ export function slotTable(
   root?: string,
   weights?: AccountWeights,
   drivers: readonly HostDriver[] = [],
+  wallBackoffMs = DEFAULT_WALL_BACKOFF_MS,
 ): Slots[] {
   const held = heldByAccount(accounts, records, drivers);
   const unrecorded = unrecordedAccounts(accounts, records, root);
@@ -496,7 +532,7 @@ export function slotTable(
             configured: null,
             reason: "account weight was not read",
           }),
-    wall: accountWall(account, nowMs, root),
+    wall: effectiveAccountWall(account, nowMs, root, wallBackoffMs),
     wallUnrecorded: unrecorded.has(account.name),
     spend: spendOf(account, nowMs),
   }));
@@ -512,6 +548,7 @@ export function refreshWalls(
   records: ReadRecord[],
   nowMs: number,
   root?: string,
+  wallBackoffMs = DEFAULT_WALL_BACKOFF_MS,
 ): void {
   const unrecorded = unrecordedAccounts(
     table.map((s) => s.account),
@@ -519,7 +556,12 @@ export function refreshWalls(
     root,
   );
   for (const slots of table) {
-    slots.wall = accountWall(slots.account, nowMs, root);
+    slots.wall = effectiveAccountWall(
+      slots.account,
+      nowMs,
+      root,
+      wallBackoffMs,
+    );
     slots.spend = spendOf(slots.account, nowMs);
     if (unrecorded.has(slots.account.name)) slots.wallUnrecorded = true;
   }
@@ -550,7 +592,7 @@ function describeSlots(table: Slots[], launch: LaunchKind): string {
       const weight = `${s.account.name} weight ${s.weight.configured ?? "unreadable"} (effective ${effectiveAccountWeight(s, refused)})`;
       if (refused !== null) return `${weight} (${refused})`;
       const capped = capRefusal(s.spend);
-      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.account.maxPerAccountSource === undefined ? "" : ` (max_per_account from ${s.account.maxPerAccountSource})`}${s.wall === null ? "" : ` (walled until ${s.wall.resetAt})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}`;
+      return `${weight}, ${s.held}/${s.account.maxPerAccount}${s.account.maxPerAccountSource === undefined ? "" : ` (max_per_account from ${s.account.maxPerAccountSource})`}${s.wall === null ? "" : ` (${formatWallBlock(s.wall)})`}${s.wallUnrecorded ? " (wall not recorded)" : ""}${capped === null ? capNote(s.spend) : ` (${capped})`}`;
     })
     .join(", ");
 }
@@ -603,7 +645,7 @@ export function replaySlotBlock(
   if (slots.wallUnrecorded)
     return `${slots.account.name} ended on a wall that was not recorded`;
   if (slots.wall !== null)
-    return `${slots.account.name} is walled until ${slots.wall.resetAt}`;
+    return `${slots.account.name} is ${formatWallBlock(slots.wall)}`;
   return null;
 }
 
@@ -617,7 +659,7 @@ function closed(slots: Slots, launch: LaunchKind): string | null {
   if (weightBlock !== null) return weightBlock;
   if (slots.wallUnrecorded)
     return "its wall was not recorded; it stays closed until that launch record is cleared";
-  if (slots.wall !== null) return `walled until ${slots.wall.resetAt}`;
+  if (slots.wall !== null) return formatWallBlock(slots.wall);
   const capped = capRefusal(slots.spend);
   if (capped !== null) return capped;
   return (
@@ -757,7 +799,7 @@ function takenSlotBlock(slots: Slots): string | null {
   if (slots.wallUnrecorded)
     return `${slots.account.name}, whose slot it takes, ended on a wall that was not recorded`;
   if (slots.wall !== null)
-    return `${slots.account.name}, whose slot it takes, is walled until ${slots.wall.resetAt}`;
+    return `${slots.account.name}, whose slot it takes, is ${formatWallBlock(slots.wall)}`;
   const capped = capRefusal(slots.spend);
   return capped === null ? null : `${slots.account.name}: ${capped}`;
 }

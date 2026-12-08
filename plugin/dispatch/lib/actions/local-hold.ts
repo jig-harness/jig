@@ -19,7 +19,13 @@ export function localHold(
   action: Action,
   pickupDeadlineSec = 0,
 ): LaunchOutcome | null {
-  refreshWalls(state.table, state.records, currentMs(), state.root);
+  refreshWalls(
+    state.table,
+    state.records,
+    currentMs(),
+    state.root,
+    state.machine.wallBackoffMs,
+  );
   const admitted = admission(state, action, new Set(), pickupDeadlineSec);
   if ("waits" in admitted) return waits(action, admitted.waits);
   if (state.load === undefined) return null;

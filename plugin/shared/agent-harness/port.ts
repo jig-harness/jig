@@ -205,7 +205,31 @@ export interface HarnessCapabilities {
    * leaves it out, and a reader counts its launches without tokens.
    */
   telemetry: boolean;
+  /** Whether `readQuotaWindows` reads live subscription quota windows from the account's directory. */
+  quotaWindows?: boolean;
 }
+
+/** One active quota window read from a harness's local telemetry. */
+export interface LiveQuotaWindow {
+  name: string;
+  status: string;
+  percent: number;
+  resetsAt: string;
+}
+
+/** Result of reading live quota windows for an account directory. */
+export type LiveQuotaReading =
+  | {
+      ok: true;
+      readAt: string;
+      windows: LiveQuotaWindow[];
+      reachedType: string | null;
+    }
+  | {
+      ok: false;
+      reason: string;
+      truncated?: boolean;
+    };
 
 /** `identify`'s answer. */
 export interface HarnessIdentity {
@@ -454,6 +478,8 @@ export interface AgentHarness {
   readonly capabilities: HarnessCapabilities;
   /** Its sessions' tokens by what they bill as and its quota readings; present exactly when `capabilities.telemetry` is true. */
   readonly telemetry?: HarnessTelemetry;
+  /** Read live subscription quota windows from `configDir` when `capabilities.quotaWindows` is true. */
+  readQuotaWindows?(configDir: string): LiveQuotaReading;
 }
 
 /**

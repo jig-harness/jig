@@ -692,6 +692,7 @@ function usageText(
   clockNow: Clock,
 ): string | null {
   if (usage === undefined) return null;
+  if (usage.unread !== undefined) return `Usage unread: ${usage.unread}`;
   const { nowMs, timeZone } = clockNow;
   const today = hostDay(nowMs, timeZone);
   const read =
@@ -703,7 +704,14 @@ function usageText(
             if (w.percent === null || resetAt <= nowMs)
               return `${w.name} reset, awaiting next read`;
             const spent = w.status === "rate-limited" || w.percent >= 100;
-            return `${w.name} ${w.percent}%${spent ? ", spent" : ""}, resets ${stamp(resetAt, today, timeZone)}`;
+            const stateTag = spent
+              ? ", spent"
+              : w.status === "reserved"
+                ? ", at reserve"
+                : "";
+            const reserveTag =
+              w.reserve === undefined ? "" : ` (reserve ${w.reserve}%)`;
+            return `${w.name} ${w.percent}%${stateTag}${reserveTag}, resets ${stamp(resetAt, today, timeZone)}`;
           })
           .join("; ")}`;
   return `${read}${usageFailureText(usage.failure, nowMs)}`;

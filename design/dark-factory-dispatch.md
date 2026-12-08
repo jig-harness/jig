@@ -1840,11 +1840,27 @@ person or a repair session started or took over by hand. Each driver's
 lock names the account identity its passes bill, which picks the listed
 account whose slot it holds; a driver whose process is gone holds none.
 Other sessions a person started are not counted: the runtime does not
-report their account, and a person who shares an account with the
-dispatcher lowers its cap. A headless pass is admitted on an
-account with a free slot and no wall in effect, the accounts taken in turn
-starting after the account of the most recent launch record, so the turn
-survives between ticks without state of its own.
+report their account. When an account is shared with a critical outside
+consumer (such as an automated pull-request reviewer), the host declares
+`accounts[].outside_consumers` and a per-window `accounts[].reserve` (a
+percentage of each usage window kept free, in `dispatch.yaml` or its
+host-local layer `dispatch.local.yaml`, resolved dynamically against each
+account's configured `config_dir`). **Shared-account invariant:** the
+dispatcher never drains a shared account silently — admission reads each
+Codex account's `rate_limits` telemetry from its `config_dir` rollouts,
+holds the account as walled before any active reserved window reaches
+`100% - reserve` (leaving already-running passes to finish) and resumes
+after the window resets, fails closed at the reserve when a shared Codex
+account's usage cannot be read (marking it unread on the line; a shared
+Claude account is flagged unread and admitted up to its cap until a Claude
+usage source exists), and raises one urgent, notified `shared-account-quota`
+need per account and window when a reserve is crossed, when a shared account
+reports a usage limit, or when the outside consumer reports a quota failure
+through `jig send account@host#<name> quota-failure` (or a report file under
+`~/.local/state/jig/dispatch/outside-quota/<account>/`). A headless pass is
+admitted on an account with a free slot and no wall in effect, the accounts
+taken in turn starting after the account of the most recent launch record, so
+the turn survives between ticks without state of its own.
 
 A takeover is the exception to "a free slot": it replaces a driver whose
 launch record holds a slot, and a wedged driver never gives that slot
@@ -1923,7 +1939,13 @@ control step (see Control): that session shows as waiting, holds its slot, and i
 reported once it has waited past `dispatch.blocked_after` (30 minutes by
 default). A wall a follow-up's pass meets after it started ends the pass short
 of `done`, so it is notified as a failed follow-up; it is not written as
-the account's wall. A wall met at startup is the one written, above.
+the account's wall. A wall met at startup is the one written, above. An outside consumer's
+quota-failure report (`jig send account@host#<name> quota-failure`, stored
+under `~/.local/state/jig/dispatch/outside-quota/<account>/`) and a
+declared per-window `reserve` crossed in a Codex account's rollout telemetry
+also hold the account as walled for admission (until the window or reported
+reset, or `wall_backoff` when no reset is given) and raise an urgent,
+notified `shared-account-quota` need.
 
 **Binding a session to its account.** A headless pass is bound to its
 account through the configuration directory of that account's Orca
@@ -3511,9 +3533,11 @@ has reviewed the plan.
   the host holds a connection to ([control-plane.md](control-plane.md#the-change-feed));
   the sources stay behind interfaces such a channel can replace, and no
   inbound route to the host is ever opened.
-- **Pre-emptive quota pacing.** Admission reacts to walls already met;
-  spreading load before a wall is reached needs usage telemetry Jig does
-  not read yet.
+- **Pre-emptive quota pacing across unshared accounts.** Shared accounts
+  now enforce per-window reserves and urgent alerting from Codex rollout
+  telemetry and outside-consumer failure reports; ranking accounts by weekly
+  quota and filling the soonest-resetting one first across unshared accounts
+  remains future work.
 - **Interactive pickups**, until an Orca agent launch that binds its agent
   to an account is shown to work; drives, follow-ups and pickups run as
   headless passes meanwhile.

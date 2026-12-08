@@ -37,8 +37,13 @@ export interface Wall {
    */
   vendor?: string;
   configDir?: string;
-  /** A provider's refusal the wall stands for (`provider-park.ts`): its class; absent for a usage-limit wall. */
-  refusal?: "rate-limited" | "too-costly" | "unauthorized";
+  /** A provider refusal, shared-account reserve hold, or outside-consumer report the wall stands for; absent for an ordinary usage-limit wall. */
+  refusal?:
+    | "rate-limited"
+    | "too-costly"
+    | "unauthorized"
+    | "reserve"
+    | "outside-consumer";
   /** When that refusal was read; absent for a usage-limit wall. */
   since?: string;
 }
@@ -103,7 +108,7 @@ function* wallFiles(
   }
 }
 
-function latestOf(walls: Wall[]): Wall | null {
+export function latestOf(walls: readonly Wall[]): Wall | null {
   let latest: Wall | null = null;
   for (const wall of walls)
     if (latest === null || parseMs(wall.resetAt) > parseMs(latest.resetAt))

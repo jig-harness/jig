@@ -426,13 +426,10 @@ export type NotifyCause =
   | "pickup-question"
   | "pickup-ended"
   | "ready"
+  | "shared-account-quota"
   | FailureCause;
 
-/**
- * The causes of the failure ledger (`failures.ts`): an action that failed
- * `failures.notify_after` times in a row, a repository whose turn did, and
- * this host's ticks of one scope that exited 1 as often.
- */
+/** Failure-ledger causes: repeated action, repository, tick or grouped host failures. */
 export type FailureCause =
   | "action-failing"
   | "repository-failing"

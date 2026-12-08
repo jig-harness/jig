@@ -1,0 +1,372 @@
+/**
+ * Read a Codex subscription account's live usage windows from the rollout
+ * telemetry Codex writes under `<configDir>/sessions/` (`CODEX_HOME`).
+ *
+ * Windows are classified by `window_minutes` (`<= 24h` is `short`, `> 24h` is
+ * `weekly`), never by `primary` vs `secondary`, matching `drive-pr`'s Codex
+ * quota adapter.
+ */
+import {
+  closeSync,
+  type Dirent,
+  fstatSync,
+  openSync,
+  readdirSync,
+  readSync,
+  statSync,
+} from "node:fs";
+import { join } from "node:path";
+import { swallow } from "../errors.ts";
+import { currentMs, isoFromMs, parseMs } from "../time.ts";
+import type { LiveQuotaReading, LiveQuotaWindow } from "./port.ts";
+
+const MAX_SCAN_ENTRIES = 5000;
+const MAX_SCAN_MS = 2000;
+const TAIL_BYTES = 256 * 1024;
+const INSTANT_LIMIT_MS = 8.64e15;
+const MTIME_SKEW_MARGIN_MS = 60_000;
+const MAX_FILES_READ = 64;
+
+interface ParsedWindow {
+  name: "short" | "weekly";
+  usedPercent: number;
+  resetsAt: string;
+}
+
+interface CandidateFile {
+  path: string;
+  mtimeMs: number;
+}
+
+interface ScanState {
+  files: CandidateFile[];
+  scanned: number;
+  truncated: boolean;
+  statFailed: boolean;
+  deadlineMs: number;
+}
+
+interface ScanOutcome {
+  files: CandidateFile[];
+  truncated: boolean;
+  error: string | null;
+}
+
+interface RecordReading {
+  ts: number;
+  ok: boolean;
+  windows: LiveQuotaWindow[];
+  reachedType: string | null;
+  error?: string;
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function parseWindowSlot(value: unknown): ParsedWindow | null {
+  if (typeof value !== "object" || value === null) return null;
+  const o = value as Record<string, unknown>;
+  const windowMinutes = finiteNumber(o.window_minutes);
+  const resetsAtSec = finiteNumber(o.resets_at);
+  const usedPercent = finiteNumber(o.used_percent);
+  if (windowMinutes === null || windowMinutes <= 0) return null;
+  if (resetsAtSec === null || usedPercent === null) return null;
+  const resetMs = Math.trunc(resetsAtSec * 1000);
+  if (Math.abs(resetMs) > INSTANT_LIMIT_MS) return null;
+  if (usedPercent < 0 || usedPercent > 100) return null;
+  return {
+    name: windowMinutes <= 24 * 60 ? "short" : "weekly",
+    usedPercent,
+    resetsAt: isoFromMs(resetMs),
+  };
+}
+
+function readTail(path: string): string | null {
+  let fd: number | null = null;
+  try {
+    fd = openSync(path, "r");
+    const size = fstatSync(fd).size;
+    if (size <= 0) return "";
+    const length = Math.min(size, TAIL_BYTES);
+    const offset = size - length;
+    const buf = Buffer.alloc(length);
+    let filled = 0;
+    while (filled < length) {
+      const n = readSync(fd, buf, filled, length - filled, offset + filled);
+      if (n <= 0) break;
+      filled += n;
+    }
+    return buf.subarray(0, filled).toString("utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      swallow(error, `could not read Codex rollout ${path}`);
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch (error) {
+        swallow(error, `could not close Codex rollout ${path}`);
+      }
+    }
+  }
+}
+
+function consumeScanSlot(state: ScanState): boolean {
+  if (state.scanned >= MAX_SCAN_ENTRIES || currentMs() > state.deadlineMs) {
+    state.truncated = true;
+    return false;
+  }
+  state.scanned++;
+  return true;
+}
+
+function recordJsonlFile(dir: string, name: string, state: ScanState): void {
+  const fullPath = join(dir, name);
+  try {
+    state.files.push({ path: fullPath, mtimeMs: statSync(fullPath).mtimeMs });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      state.statFailed = true;
+  }
+}
+
+function readDirEntries(
+  dir: string,
+  depth: number,
+  state: ScanState,
+): { entries: Dirent[] } | { error: string | null } {
+  try {
+    return { entries: readdirSync(dir, { withFileTypes: true }) };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (depth === 0)
+      return {
+        error:
+          code === "ENOENT"
+            ? `no Codex sessions directory at ${dir}`
+            : `could not read Codex sessions directory ${dir}: ${(error as Error).message}`,
+      };
+    if (code !== "ENOENT") state.statFailed = true;
+    return { error: null };
+  }
+}
+
+function walkDir(dir: string, depth: number, state: ScanState): string | null {
+  const read = readDirEntries(dir, depth, state);
+  if ("error" in read) return read.error;
+  for (const entry of read.entries) {
+    if (entry.isDirectory() || !entry.name.endsWith(".jsonl")) continue;
+    if (!consumeScanSlot(state)) return null;
+    recordJsonlFile(dir, entry.name, state);
+  }
+  if (depth >= 3) return null;
+  const dirs = read.entries
+    .filter((e) => e.isDirectory())
+    .sort((a, b) => b.name.localeCompare(a.name));
+  for (const entry of dirs) {
+    if (!consumeScanSlot(state)) return null;
+    walkDir(join(dir, entry.name), depth + 1, state);
+    if (state.truncated) return null;
+  }
+  return null;
+}
+
+function scanRolloutFiles(sessionsDir: string): ScanOutcome {
+  const state: ScanState = {
+    files: [],
+    scanned: 0,
+    truncated: false,
+    statFailed: false,
+    deadlineMs: currentMs() + MAX_SCAN_MS,
+  };
+  const rootError = walkDir(sessionsDir, 0, state);
+  if (rootError !== null)
+    return { files: [], truncated: false, error: rootError };
+  state.files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return {
+    files: state.files,
+    truncated: state.truncated || state.statFailed,
+    error: null,
+  };
+}
+
+function parseJsonObject(line: string): Record<string, unknown> | null {
+  if (!line.includes('"rate_limits"')) return null;
+  try {
+    const parsed: unknown = JSON.parse(line);
+    return typeof parsed === "object" && parsed !== null
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch (error) {
+    swallow(error, "ignoring non-JSON rollout line");
+    return null;
+  }
+}
+
+function asObject(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function extractRateLimits(
+  line: string,
+): { ts: number; limits: Record<string, unknown> } | null {
+  const record = parseJsonObject(line);
+  if (record?.type !== "event_msg" || typeof record.timestamp !== "string")
+    return null;
+  const ts = parseMs(record.timestamp);
+  if (!Number.isFinite(ts)) return null;
+  const payload = asObject(record.payload);
+  if (payload?.type !== "token_count") return null;
+  const limits = asObject(payload.rate_limits);
+  return limits?.limit_id === "codex" ? { ts, limits } : null;
+}
+
+function orderedWindows(
+  primary: ParsedWindow | null,
+  secondary: ParsedWindow | null,
+  reached: string | null,
+): LiveQuotaWindow[] {
+  const byName = new Map<"short" | "weekly", LiveQuotaWindow>();
+  const slots: Array<["primary" | "secondary", ParsedWindow | null]> = [
+    ["primary", primary],
+    ["secondary", secondary],
+  ];
+  for (const [slotName, parsedWin] of slots) {
+    if (parsedWin === null) continue;
+    const isReached = reached === slotName || parsedWin.usedPercent >= 100;
+    const existing = byName.get(parsedWin.name);
+    if (existing === undefined || parsedWin.usedPercent > existing.percent) {
+      byName.set(parsedWin.name, {
+        name: parsedWin.name,
+        status: isReached ? "rate-limited" : "ok",
+        percent: parsedWin.usedPercent,
+        resetsAt: parsedWin.resetsAt,
+      });
+    }
+  }
+  const ordered: LiveQuotaWindow[] = [];
+  const shortWin = byName.get("short");
+  const weeklyWin = byName.get("weekly");
+  if (shortWin !== undefined) ordered.push(shortWin);
+  if (weeklyWin !== undefined) ordered.push(weeklyWin);
+  return ordered;
+}
+
+function parseTokenCountLine(line: string): RecordReading | null {
+  const extracted = extractRateLimits(line);
+  if (extracted === null) return null;
+  const { ts, limits: l } = extracted;
+  const primary = parseWindowSlot(l.primary);
+  const secondary = parseWindowSlot(l.secondary);
+  const reached =
+    typeof l.rate_limit_reached_type === "string" &&
+    l.rate_limit_reached_type !== ""
+      ? l.rate_limit_reached_type
+      : null;
+  const malformed =
+    (l.primary != null && primary === null) ||
+    (l.secondary != null && secondary === null);
+  if (malformed)
+    return {
+      ts,
+      ok: false,
+      windows: [],
+      reachedType: reached,
+      error:
+        "a Codex rate_limits window in the newest rollout record is malformed",
+    };
+  const windows = orderedWindows(primary, secondary, reached);
+  if (windows.length === 0)
+    return {
+      ts,
+      ok: false,
+      windows: [],
+      reachedType: reached,
+      error:
+        "the newest Codex rate_limits record carried no readable usage windows",
+    };
+  return { ts, ok: true, windows, reachedType: reached };
+}
+
+function newestInBody(
+  body: string,
+  path: string,
+  current: { reading: RecordReading; path: string } | null,
+): { reading: RecordReading; path: string } | null {
+  let best = current;
+  for (const line of body.split("\n")) {
+    const parsed = parseTokenCountLine(line);
+    if (parsed === null) continue;
+    if (best !== null) {
+      if (parsed.ts < best.reading.ts) continue;
+      if (parsed.ts === best.reading.ts && path !== best.path) continue;
+    }
+    best = { reading: parsed, path };
+  }
+  return best;
+}
+
+function findNewestReading(files: readonly CandidateFile[]): {
+  best: RecordReading | null;
+  hitFileCap: boolean;
+} {
+  let best: { reading: RecordReading; path: string } | null = null;
+  let readCount = 0;
+  for (const file of files) {
+    if (best !== null && file.mtimeMs + MTIME_SKEW_MARGIN_MS < best.reading.ts)
+      break;
+    if (readCount >= MAX_FILES_READ)
+      return { best: best?.reading ?? null, hitFileCap: best === null };
+    readCount++;
+    const body = readTail(file.path);
+    if (body === null || !body.includes('"rate_limits"')) continue;
+    best = newestInBody(body, file.path, best);
+  }
+  return { best: best?.reading ?? null, hitFileCap: false };
+}
+
+/** Read the newest Codex usage telemetry for `configDir` (`CODEX_HOME`). */
+export function readCodexQuotaWindows(configDir: string): LiveQuotaReading {
+  const sessionsDir = join(configDir, "sessions");
+  const scan = scanRolloutFiles(sessionsDir);
+  if (scan.error !== null) return { ok: false, reason: scan.error };
+  if (scan.truncated)
+    return {
+      ok: false,
+      truncated: true,
+      reason: `Codex rollout scan under ${sessionsDir} was truncated before finishing`,
+    };
+  if (scan.files.length === 0)
+    return {
+      ok: false,
+      reason: `no Codex rollout files found under ${sessionsDir}`,
+    };
+
+  const { best, hitFileCap } = findNewestReading(scan.files);
+  if (hitFileCap)
+    return {
+      ok: false,
+      truncated: true,
+      reason: `no Codex rate_limits telemetry found in the ${MAX_FILES_READ} newest rollout files under ${sessionsDir}`,
+    };
+  if (best === null)
+    return {
+      ok: false,
+      reason: `no Codex rate_limits telemetry found in rollouts under ${sessionsDir}`,
+    };
+  if (!best.ok)
+    return {
+      ok: false,
+      reason: best.error ?? "Codex rate_limits telemetry could not be read",
+    };
+  return {
+    ok: true,
+    readAt: isoFromMs(best.ts),
+    windows: best.windows,
+    reachedType: best.reachedType,
+  };
+}
