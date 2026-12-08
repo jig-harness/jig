@@ -28,10 +28,10 @@ import {
 
 export type { MergeIdentity, MergeMethod } from "./merge-policy-config.ts";
 
-export interface MergePolicy extends BaseMergePolicy {
+export type MergePolicy = BaseMergePolicy & {
   /** The repository's human-in-the-loop label, including its configured spelling. */
   hitlLabel: string;
-}
+};
 
 /** Read the merge rules and the repository's independent human-decision veto. */
 export function parseMergePolicy(

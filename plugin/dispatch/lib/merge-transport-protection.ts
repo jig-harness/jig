@@ -10,7 +10,7 @@ import {
 } from "../../shared/outbound/github.ts";
 import { currentMs } from "../../shared/time.ts";
 import { ghCall } from "../../skills/drive-pr/scripts/lib/proc.ts";
-import { refused } from "./merge-transport-app.ts";
+import { asUnread, refused, unreadable } from "./merge-transport-app.ts";
 import { ended, secondsLeft, type TickBound } from "./sources/bounded.ts";
 import type { RepoTarget } from "./types.ts";
 
@@ -46,8 +46,7 @@ export function protectionReader(
     try {
       return ok(JSON.parse(splitHeaders(answer.stdout).body));
     } catch {
-      return refused(
-        "invalid",
+      return unreadable(
         "GitHub returned unreadable JSON for the repository's merge protection",
       );
     }
@@ -64,15 +63,11 @@ function validId(id: unknown): id is number {
 function classicProtection(value: unknown, login: string): Called<void> {
   if (value === null) return ok(undefined);
   if (!isRecord(value))
-    return refused(
-      "invalid",
-      "GitHub returned unreadable classic branch protection",
-    );
+    return unreadable("GitHub returned unreadable classic branch protection");
   const review = value.required_pull_request_reviews;
   if (review === undefined || review === null) return ok(undefined);
   if (!isRecord(review))
-    return refused(
-      "invalid",
+    return unreadable(
       "GitHub returned unreadable classic pull-request review rules",
     );
   const bypass = review.bypass_pull_request_allowances;
@@ -82,8 +77,7 @@ function classicProtection(value: unknown, login: string): Called<void> {
     !Array.isArray(bypass.apps) ||
     !bypass.apps.every((app) => isRecord(app) && typeof app.slug === "string")
   )
-    return refused(
-      "invalid",
+    return unreadable(
       "classic pull-request App bypasses could not be verified",
     );
   if (
@@ -110,9 +104,9 @@ function bypassActors(value: unknown, id: number, appId: number): Called<void> {
         (actor.actor_type !== "Integration" || validId(actor.actor_id)),
     )
   )
-    return refused(
-      "unauthorized",
+    return unreadable(
       `the bypass actors of ruleset ${id} could not be verified`,
+      "unauthorized",
     );
   if (
     value.bypass_actors.some(
@@ -127,8 +121,7 @@ function bypassActors(value: unknown, id: number, appId: number): Called<void> {
 }
 
 function activeRulesetIds(value: unknown): Called<Set<number>> {
-  const incomplete = refused(
-    "invalid",
+  const incomplete = unreadable(
     "GitHub did not return the full list of active rules for the base",
   );
   if (!list(value)) return incomplete;
@@ -144,8 +137,7 @@ function activeRulesetIds(value: unknown): Called<Set<number>> {
 }
 
 function visibleRulesetIds(value: unknown): Called<Set<number>> {
-  const incomplete = refused(
-    "invalid",
+  const incomplete = unreadable(
     "GitHub did not return the full list of repository and inherited rulesets",
   );
   if (!list(value)) return incomplete;
@@ -162,8 +154,13 @@ export async function verifyProtection(
   repo: RepoTarget,
   appId: number,
   appLogin: string,
-  read: ProtectionRead,
+  send: ProtectionRead,
 ): Promise<Called<void>> {
+  // A protection endpoint that does not answer leaves the check unread, whatever the class.
+  const read: ProtectionRead = async (at) => {
+    const answer = await send(at);
+    return answer.ok ? answer : asUnread(answer.failure);
+  };
   const path = `repos/${repo.slug}`;
   const branch = encodeURIComponent(repo.defaultBranch);
   const classic = await read(`${path}/branches/${branch}/protection`);
@@ -184,8 +181,7 @@ export async function verifyProtection(
   const visible = visibleRulesetIds(rulesets.value);
   if (!visible.ok) return visible;
   if ([...active.value].some((id) => !visible.value.has(id)))
-    return refused(
-      "invalid",
+    return unreadable(
       "an active rule names a ruleset outside the visible listing",
     );
 
