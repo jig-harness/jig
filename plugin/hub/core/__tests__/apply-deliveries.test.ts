@@ -626,8 +626,6 @@ test("a comment delivery marks an unheld conversation newer without retaining it
               {
                 fact: "driveLedgerActivityObserved",
                 value: true,
-                // The earlier assessment and this delivery share a receipt
-                // millisecond; the delivery must still supersede it.
                 version: at + 1_000,
               },
             ],
@@ -655,6 +653,36 @@ test("a comment delivery marks an unheld conversation newer without retaining it
   expect(
     read.ok && read.value[0]?.facts["driveLedgerActivityObserved"]?.version,
   ).toBe(ports.clock.now() + 1);
+});
+
+test("an unreadable comment delivery refreshes and signals a held conversation", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const at = ports.clock.now();
+  await harness.github(
+    { ...comment(at, "created", "ledger v1"), comment: { id: 41 } },
+    "c1",
+    { event: "issue_comment" },
+  );
+  expect(await apply()).toEqual(ok(undefined));
+  const read = await world(REPO, ["pull:7"]);
+  expect(read.ok && read.value[0]?.facts["comment:41"]).toBeUndefined();
+  expect(
+    read.ok && read.value[0]?.facts["driveLedgerActivityObserved"]?.value,
+  ).toBe(true);
+  expect(
+    read.ok && read.value[0]?.facts["driveLedgerActivityObserved"]?.version,
+  ).toBe(ports.clock.now() + 1);
+  ports.advance(10_000);
+  const due = await runUnit(
+    ports,
+    { name: "test-due", timeoutMs: 1000 },
+    (context) =>
+      ports.storage.run(context, REPO, takeDueRead, {
+        now: ports.clock.now(),
+      }),
+  );
+  expect(due).toEqual(ok({ target: "pull:7", kind: "pull" }));
 });
 
 test("an issue that is not a pull request is kept as a GitHub issue, and a deleted one is marked to be read", async () => {

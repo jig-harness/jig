@@ -324,6 +324,7 @@ async function commentWrites(
         target,
         kind: "pull",
         facts: fact === null ? [observed] : [fact, observed],
+        ...(fact === null ? { mark: true, moved: ["comments"] } : {}),
         ...(head === null ? {} : { forHead: head }),
       };
     }),
