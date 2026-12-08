@@ -5,7 +5,7 @@ status: approved
 description: "A person's own preferences (time zone, routine, timed override, personal chat delivery) will live in one host-local person profile, $JIG_HOME/person.yaml or the file serve[].profile names, read by one fail-closed reader; serve[] in the machine file stays host authorization and identity; individual priorities stay in a sibling file; every weekly schedule and time zone will go through one shared Temporal schedule primitive with five invariants; a routine never widens autonomy; teams, devices and hub sync stay out"
 lifecycle: permanent
 version: "1.0"
-last_updated: 2026-12-07
+last_updated: 2026-12-08
 owner: maintainers
 decision_date: 2026-11-27
 supersedes: ~
@@ -82,7 +82,11 @@ priorities enforcement and load thresholds. The machine file defines
 account identity, routing and billing. When the local file is invalid, the
 dispatcher reports a host need and uses the last valid local settings if
 they still validate against the machine file, or the machine file's
-values otherwise. The machine file must always validate.
+values otherwise. When it cannot trust the saved settings, because a valid
+edit could not be saved or the saved copy is unreadable, it closes admission
+on every account instead; a directory that accepts no write at all is the
+one case it cannot record for later reads. The machine file must always
+validate.
 [Host-local dispatch settings](../../plugin/CONFIGURATION.md#host-local-dispatch-settings)
 
 ### 1. A person's profile is host-local, beside the machine file (ruling 1A)

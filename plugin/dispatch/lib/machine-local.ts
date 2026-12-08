@@ -1,7 +1,11 @@
 /** Apply the host's live overrides to a separately validated machine file. */
 import { randomUUID } from "node:crypto";
 import {
+  closeSync,
+  constants,
   existsSync,
+  lstatSync,
+  openSync,
   realpathSync,
   renameSync,
   unlinkSync,
@@ -226,9 +230,20 @@ function publish(
   if (current.value?.text !== overlay?.text) return RECHECK_LIVE_SETTINGS;
   const previous = readHostLocalFile(cache);
   if (!previous.ok) return previous.failure.reason;
-  if (clear && previous.value === null) return null;
   const settings = clear ? null : JSON.stringify(overlay?.settings);
-  if (previous.value?.text === settings) return null;
+  if (previous.value !== null || settings !== null) {
+    const written = writeSnapshot(cache, previous.value?.text, settings);
+    if (written !== null) return written;
+  }
+  return reopenAdmission(local, cache, overlay);
+}
+
+function writeSnapshot(
+  cache: string,
+  previous: string | undefined,
+  settings: string | null,
+): string | null {
+  if (previous === settings) return null;
   const tracked = hostLocalTrackingProblem(cache);
   if (tracked !== null) return tracked;
   if (settings === null) {
@@ -245,6 +260,29 @@ function publish(
   return null;
 }
 
+/**
+ * Remove the closure marker once the snapshot holds the live settings. Runs
+ * under the snapshot lock; a reader that could not take the lock may write
+ * the marker at any moment, so the live file is read again after the
+ * removal and the marker restored when it no longer matches what was saved.
+ */
+export function reopenAdmission(
+  local: string,
+  cache: string,
+  overlay: Overlay | null,
+): string | null {
+  const marker = admissionMarker(cache);
+  if (!admissionClosed(cache)) return null;
+  const kept = markerProblem(marker);
+  if (kept !== null) return kept;
+  unlinkSync(marker);
+  const after = readHostLocalFile(local);
+  if (after.ok && after.value?.text === overlay?.text) return null;
+  const restored = markAdmissionClosed(cache);
+  return restored === null
+    ? RECHECK_LIVE_SETTINGS
+    : `${marker}: could not restore admission closure: ${restored}`;
+}
 /** Never let a reader that saw older settings replace a newer snapshot. */
 function remember(
   local: string,
@@ -252,7 +290,7 @@ function remember(
   overlay: Overlay | null,
   clear: boolean,
 ): string | null {
-  if (clear && !existsSync(cache)) return null;
+  if (clear && !existsSync(cache) && !admissionClosed(cache)) return null;
   const deadline = performance.now() + 2000;
   try {
     const root = realpathSync(dirname(cache));
@@ -292,18 +330,46 @@ function admissionMarker(cache: string): string {
   return `${cache}.admission-closed`;
 }
 
+/** Any entry at the marker's name closes admission, a dangling link included. */
+function admissionClosed(cache: string): boolean {
+  return (
+    lstatSync(admissionMarker(cache), { throwIfNoEntry: false }) !== undefined
+  );
+}
+
+/**
+ * Create the marker without following a link or truncating anything: an
+ * existing entry at its name already closes admission and is left as it is.
+ */
 function markAdmissionClosed(cache: string): string | null {
   try {
-    writeFileSync(admissionMarker(cache), "", { mode: 0o600 });
+    closeSync(
+      openSync(
+        admissionMarker(cache),
+        constants.O_WRONLY |
+          constants.O_CREAT |
+          constants.O_EXCL |
+          constants.O_NOFOLLOW,
+        0o600,
+      ),
+    );
     return null;
   } catch (error) {
-    return (error as Error).message;
+    return (error as NodeJS.ErrnoException).code === "EEXIST"
+      ? null
+      : (error as Error).message;
   }
 }
 
-function clearAdmissionClosed(cache: string): void {
-  const marker = admissionMarker(cache);
-  if (existsSync(marker)) unlinkSync(marker);
+/** Why the entry at the marker's name is not a marker this reader may remove. */
+function markerProblem(marker: string): string | null {
+  const stats = lstatSync(marker);
+  if (!stats.isFile() || stats.size !== 0)
+    return `${marker} is not an empty regular file; admission stays closed until it is removed`;
+  const tracked = hostLocalTrackingProblem(marker);
+  return tracked === null
+    ? null
+    : `${tracked}; admission stays closed until it is removed`;
 }
 
 function fallback(
@@ -315,7 +381,7 @@ function fallback(
   closeWhenMissing = false,
 ): { config: MachineConfig; problems: string[] } {
   const marker = admissionMarker(cache);
-  if (existsSync(marker))
+  if (admissionClosed(cache))
     return {
       config: closeAdmission(base, `${marker} (admission closed)`),
       problems: [
@@ -414,10 +480,7 @@ export function readMachineLocal(
       };
     }
     const effective = record(config, edits, local);
-    if (problem === null) {
-      clearAdmissionClosed(cache);
-      return effective;
-    }
+    if (problem === null) return effective;
     const markerProblem = markAdmissionClosed(cache);
     return {
       ...closeAdmission(
@@ -429,7 +492,7 @@ export function readMachineLocal(
         ...(markerProblem === null
           ? []
           : [
-              `${admissionMarker(cache)}: could not record admission closure: ${markerProblem}`,
+              `${admissionMarker(cache)}: could not record admission closure (${markerProblem}); until these settings are saved, an invalid local file falls back to the last saved settings`,
             ]),
       ].join("; "),
     };

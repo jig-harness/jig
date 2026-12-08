@@ -2794,7 +2794,26 @@ billing settings in the machine file. These include `vendor`, `kind`,
 
 If the local file is invalid, dispatch continues with the last valid
 local settings that still validate against the current machine file.
-It uses the machine file's values if it has no usable saved settings.
+It uses the machine file's values if it has never saved any settings.
+
+Each read that finds a valid local file saves it, under a lock, as
+`dispatch.local.yaml.last-valid.json` beside it. Admission closes on every
+account (no new launches) when the dispatcher cannot trust that saved copy:
+
+- The read could not save the settings it validated. It also creates an
+  empty `dispatch.local.yaml.last-valid.json.admission-closed` marker,
+  which keeps admission closed on later reads that fall back. The next
+  read that saves the live settings removes the marker. It leaves anything
+  else at that name, such as a link, a file with content or a file Git
+  tracks, and admission stays closed until you remove it.
+- The saved copy cannot be read or no longer parses.
+
+Keeping admission closed across reads needs the directory to accept one
+write. If neither the saved copy nor the marker can be written, the read
+that validated the settings still closes admission and reports the
+failure. An invalid local file read after that falls back to the last copy
+that was saved.
+
 The dispatcher reports the local file and its validation error as a host
 need, and `jig doctor` fails with the diagnostic. Billing terms come from
 the machine file in all cases. `jig doctor` and `jig dispatch line` show the

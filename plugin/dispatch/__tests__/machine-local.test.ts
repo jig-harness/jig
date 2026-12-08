@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -15,7 +16,7 @@ import {
   parseMachineConfigText,
   readMachineConfig,
 } from "../lib/machine-config.ts";
-import { readMachineLocal } from "../lib/machine-local.ts";
+import { readMachineLocal, reopenAdmission } from "../lib/machine-local.ts";
 import {
   admitRearm,
   admitHostDriverTakeover,
@@ -569,6 +570,100 @@ localTest("closes admission when publishing local settings fails", () => {
     value: { accounts: [{ maxPerAccount: 0 }] },
   });
 });
+
+localTest("never follows or truncates an entry at the marker's name", () => {
+  const { dir, file, local } = fixture("    max_per_account: 2\n");
+  const cache = `${local}.last-valid.json`;
+  const marker = `${cache}.admission-closed`;
+  const target = join(dir, "elsewhere.txt");
+  writeFileSync(target, "keep", { mode: 0o600 });
+  symlinkSync(target, marker);
+  mkdirSync(cache);
+  writeFileSync(local, "accounts: {account-a: {max_per_account: 0}}", {
+    mode: 0o600,
+  });
+
+  const read = readMachineConfig(file);
+  expect(read).toMatchObject({
+    ok: true,
+    value: { accounts: [{ maxPerAccount: 0 }] },
+  });
+  expect(readFileSync(target, "utf8")).toBe("keep");
+
+  // An older positive snapshot must not reopen admission while a dangling
+  // link holds the marker's name.
+  rmSync(cache, { recursive: true });
+  writeFileSync(cache, '{"accounts":{"account-a":{"max_per_account":1}}}', {
+    mode: 0o600,
+  });
+  rmSync(target);
+  writeFileSync(local, "accounts: [", { mode: 0o600 });
+  const dangling = readMachineConfig(file);
+  expect(dangling).toMatchObject({
+    ok: true,
+    value: { accounts: [{ maxPerAccount: 0 }] },
+  });
+  if (!dangling.ok) return;
+  expect(dangling.value?.localProblem).toContain("admission closed");
+});
+
+localTest(
+  "a saved read reopens admission, unless the marker is not empty",
+  () => {
+    const { file, local } = fixture("    max_per_account: 2\n");
+    const marker = `${local}.last-valid.json.admission-closed`;
+    writeFileSync(marker, "", { mode: 0o600 });
+    writeFileSync(local, "accounts: {account-a: {max_per_account: 1}}", {
+      mode: 0o600,
+    });
+    expect(readMachineConfig(file)).toMatchObject({
+      ok: true,
+      value: { accounts: [{ maxPerAccount: 1 }] },
+    });
+    expect(existsSync(marker)).toBe(false);
+    writeFileSync(local, "accounts: [", { mode: 0o600 });
+    expect(readMachineConfig(file)).toMatchObject({
+      ok: true,
+      value: { accounts: [{ maxPerAccount: 1 }] },
+    });
+
+    writeFileSync(marker, "someone's notes", { mode: 0o600 });
+    writeFileSync(local, "accounts: {account-a: {max_per_account: 1}}", {
+      mode: 0o600,
+    });
+    const kept = readMachineConfig(file);
+    expect(kept).toMatchObject({
+      ok: true,
+      value: { accounts: [{ maxPerAccount: 0 }] },
+    });
+    if (!kept.ok) return;
+    expect(kept.value?.localProblem).toContain("not an empty regular file");
+    expect(readFileSync(marker, "utf8")).toBe("someone's notes");
+  },
+);
+
+localTest(
+  "restores the marker when the live file moved on while it was removed",
+  () => {
+    const { local } = fixture("    max_per_account: 2\n");
+    const cache = `${local}.last-valid.json`;
+    const marker = `${cache}.admission-closed`;
+    const saved = "accounts: {account-a: {max_per_account: 1}}";
+    writeFileSync(local, "accounts: {account-a: {max_per_account: 0}}", {
+      mode: 0o600,
+    });
+    writeFileSync(marker, "", { mode: 0o600 });
+
+    // The publisher saved `saved`; the live file now holds a newer hold
+    // another reader could not save, so the marker must survive.
+    const problem = reopenAdmission(local, cache, {
+      text: saved,
+      settings: { accounts: { "account-a": { max_per_account: 1 } } },
+    });
+    expect(problem).toBe("the live settings changed while they were saved");
+    expect(existsSync(marker)).toBe(true);
+  },
+);
 
 localTest("closes admission when a saved overlay is invalid", () => {
   const { file, local } = fixture("    max_per_account: 2\n");
