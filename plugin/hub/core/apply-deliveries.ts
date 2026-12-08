@@ -9,6 +9,7 @@ import { runJob } from "./jobs.ts";
 import { DIRECTORY_PARTITION, parsePartition } from "./partitions.ts";
 import type { HubPorts } from "./ports.ts";
 import type { JobHandler } from "./scheduling.ts";
+import { METRIC } from "./signals.ts";
 import type { UnitContext } from "./unit.ts";
 import {
   githubReadHint,
@@ -403,19 +404,61 @@ function observeHeldBodyBytes(
 ): void {
   if (source !== "github" || heldBodyBytes === undefined) return;
   ports.observability.metric(context, {
-    name: "hub_webhook_held_body_bytes",
+    name: METRIC.webhookHeldBodyBytes,
     value: heldBodyBytes,
     at: ports.clock.now(),
     labels: { source, partition },
   });
 }
 
+/** The time from a delivery's admission to its copy, once applied. */
+function observeApplied(
+  ports: HubPorts,
+  context: UnitContext,
+  delivery: UnappliedDelivery,
+): void {
+  const at = ports.clock.now();
+  ports.observability.metric(context, {
+    name: METRIC.webhookApplyLagMs,
+    value: Math.max(0, at - delivery.receivedAt),
+    at,
+    labels: { source: delivery.source },
+  });
+}
+
+/**
+ * Deliveries per target one page's writes reached: several deliveries for
+ * one target coalesce into its one copy and, when it is marked, one read.
+ * A delivery that reaches several targets counts once per target it
+ * reached, so a page whose deliveries each reach two targets reports one
+ * delivery per target, not half of one.
+ */
+function observeCoalesced(
+  ports: HubPorts,
+  context: UnitContext,
+  applied: readonly { source: string; targets: readonly string[] }[],
+): void {
+  for (const source of new Set(applied.map((one) => one.source))) {
+    const mine = applied.filter((one) => one.source === source);
+    const targets = new Set(mine.flatMap((one) => one.targets));
+    const reaching = mine.reduce((total, one) => total + one.targets.length, 0);
+    if (targets.size === 0) continue;
+    ports.observability.metric(context, {
+      name: METRIC.webhookCoalesced,
+      value: reaching / targets.size,
+      at: ports.clock.now(),
+      labels: { source },
+    });
+  }
+}
+
+/** Applies one delivery; the targets its writes reached. */
 async function applyOne(
   ports: HubPorts,
   context: UnitContext,
   partition: string,
   delivery: UnappliedDelivery,
-): Promise<Outcome<void>> {
+): Promise<Outcome<readonly string[]>> {
   const now = ports.clock.now();
   // Older admissions used GitHub's display spelling. Write the canonical
   // copy first, then acknowledge the original row if its partition differs.
@@ -449,7 +492,10 @@ async function applyOne(
     applied: world === partition ? applied : [],
   });
   if (!saved.ok) return saved;
+  const targets = writes.value.map((write) => `${world}/${write.target}`);
   if (world === partition) {
+    // The same transaction acknowledged the delivery, so its lag is final.
+    observeApplied(ports, context, delivery);
     observeHeldBodyBytes(
       ports,
       context,
@@ -457,8 +503,11 @@ async function applyOne(
       delivery.source,
       saved.value.heldBodyBytes,
     );
-    return ok(undefined);
+    return ok(targets);
   }
+  // The original row is still pending here: its apply lag is sampled only
+  // once the transaction that acknowledges it has succeeded, so a delivery
+  // the retry picks up again is not counted as applied twice.
   const acknowledged = await ports.storage.run(context, partition, writeWorld, {
     writes: [],
     now,
@@ -466,6 +515,7 @@ async function applyOne(
     applied,
   });
   if (!acknowledged.ok) return acknowledged;
+  observeApplied(ports, context, delivery);
   observeHeldBodyBytes(
     ports,
     context,
@@ -473,7 +523,7 @@ async function applyOne(
     delivery.source,
     acknowledged.value.heldBodyBytes,
   );
-  return ok(undefined);
+  return ok(targets);
 }
 
 /** One bounded page from a partition, applied in receipt order. */
@@ -487,10 +537,18 @@ async function applyPage(
       limit: BODY_BATCH,
     });
     if (!pending.ok) return pending;
+    const applied: { source: string; targets: readonly string[] }[] = [];
     for (const delivery of pending.value) {
       const result = await applyOne(ports, context, partition, delivery);
-      if (!result.ok) return result;
+      if (!result.ok) {
+        // Deliveries whose transactions committed before this failure are
+        // still counted: the page's sample covers its committed portion.
+        observeCoalesced(ports, context, applied);
+        return result;
+      }
+      applied.push({ source: delivery.source, targets: result.value });
     }
+    observeCoalesced(ports, context, applied);
     if (pending.value.length < BODY_BATCH) break;
   }
   return ok(undefined);

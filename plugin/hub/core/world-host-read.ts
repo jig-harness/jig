@@ -48,6 +48,7 @@ import { withWorldReadLease } from "./world-read-lease.ts";
 import { persistWorldRead } from "./world-read-write.ts";
 import { pullReadHold, type WorldReader } from "./world-reader.ts";
 import { ACTIVE_REPORT_MS, drift } from "./world-refresh.ts";
+import { METRIC, type ReadServed } from "./signals.ts";
 import { stepWorldInventory } from "./world-inventory.ts";
 
 const MINUTE_MS = 60_000;
@@ -282,7 +283,7 @@ async function markLate(
         ? {}
         : {
             markFailure: marked.failure.code,
-            markReason: marked.failure.reason,
+            reason: marked.failure.reason,
           }),
     },
   });
@@ -305,6 +306,41 @@ const bound = (
     : notOlderThan;
 
 /** Whether a copy answered stale for `cause` is read in the background. */
+/** Whether a read went through to the forge or the tracker inside the call. */
+interface ReadTrace {
+  through: boolean;
+}
+
+/** A read's arguments after its trace. */
+type TraceRest<T> = T extends [ReadTrace, ...infer Rest] ? Rest : never;
+
+/** Counts one target of a host's `read` by how it was served: from the copy, through, or neither. */
+function countServed(
+  ports: ReadPorts,
+  context: UnitContext,
+  host: string,
+  answer: Outcome<ReadResult>,
+  trace: ReadTrace,
+): void {
+  // Classified from the outcome, not from what the call attempted: a
+  // failed refresh answers from a retained copy or none, and an answer
+  // that holds no copy served none, so neither reads as through or from
+  // the copy.
+  const served: ReadServed = trace.through
+    ? "through"
+    : answer.ok &&
+        answer.value.failure === undefined &&
+        answer.value.copy !== null
+      ? "copy"
+      : "stale";
+  ports.observability.metric(context, {
+    name: METRIC.readTargets,
+    value: 1,
+    at: ports.clock.now(),
+    labels: { host, served },
+  });
+}
+
 const marks = (cause: StaleCause | undefined) =>
   cause === "refresh-late" || cause === "read-through-budget";
 
@@ -341,11 +377,13 @@ export function hostWorldReader(
     );
   }
 
-  /** One target's answer; a late or unbudgeted refresh marks it for the background, and says when that mark failed. */
+  /** One target's answer, counted by how it was served; a late or unbudgeted refresh marks it for the background, and says when that mark failed. */
   async function one(
-    ...args: Parameters<typeof readOne>
+    ...args: TraceRest<Parameters<typeof readOne>>
   ): Promise<Outcome<ReadResult>> {
-    const answer = await readOne(...args);
+    const trace: ReadTrace = { through: false };
+    const answer = await readOne(trace, ...args);
+    countServed(ports, args[0], args[1], answer, trace);
     if (!answer.ok) return answer;
     const { cause } = answer.value;
     if (cause === undefined || !marks(cause)) return answer;
@@ -354,6 +392,7 @@ export function hostWorldReader(
   }
 
   async function readOne(
+    trace: ReadTrace,
     context: UnitContext,
     host: string,
     target: ReadTarget,
@@ -447,9 +486,12 @@ export function hostWorldReader(
           ...refreshFailed({ code: "rate-limited" }),
           cause: "read-through-budget",
         });
+      // The read went through only when the upstream answered: a failed
+      // refresh that returns a retained copy must not count as through.
       if (target.inventory && target.queue !== undefined) {
         const inventory = await readQueue(ports, reader, unit, target.queue);
         if (!inventory.ok) return inventory;
+        trace.through = true;
         return currentCopy(unit, inventory.value);
       }
       const answer = await reader.read(unit, {
@@ -468,6 +510,7 @@ export function hostWorldReader(
         ...(latest === undefined ? {} : { held: latest }),
       });
       if (!answer.ok) return currentCopy(unit, refreshFailed(answer.failure));
+      trace.through = true;
       const saved = await persistWorldRead(
         ports,
         unit,

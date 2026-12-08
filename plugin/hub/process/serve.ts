@@ -12,7 +12,7 @@
  * stops when its signal aborts, removes that record and puts back the
  * reporter it replaced.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { systemClock } from "../../shared/clock.ts";
 import { type DropReporter, reportDroppedWith } from "../../shared/dropped.ts";
@@ -21,6 +21,7 @@ import { currentIso } from "../../shared/time.ts";
 import { signalingStorage } from "../core/change-wait.ts";
 import { hostChanges } from "../core/changes.ts";
 import { loadIdentity } from "../core/host-enrollment.ts";
+import { observedHostRoutes } from "../core/host-observed.ts";
 import { hostRoutes } from "../core/host-routes.ts";
 import { hostWorldReader } from "../core/world-host-read.ts";
 import { worldReader } from "./world-reader.ts";
@@ -43,7 +44,10 @@ import { runUnit, type UnitContext } from "../core/unit.ts";
 import { createStorage } from "../storage/storage.ts";
 import { JOB_NAMES } from "./jobs.ts";
 import type { BoundListener } from "./listeners.ts";
-import { dropReporter, processObservability } from "./observability.ts";
+import { dropReporter } from "./observability.ts";
+import { readJsonRecord } from "./health-record.ts";
+import { hubObserver } from "./observe.ts";
+import { receiveTelemetry } from "./telemetry-forward.ts";
 import { HUB_JOBS } from "./runner.ts";
 import { wakingWorker } from "./changes.ts";
 import { type ProcessScheduling, processScheduling } from "./scheduling.ts";
@@ -113,12 +117,8 @@ function isServeRecord(value: unknown): value is ServeRecord {
 
 /** Reads what the running hub recorded; null when there is no record. */
 export function readServeRecord(database: string): ServeRecord | null {
-  const text = attempt("absent", "", () =>
-    readFileSync(join(database, SERVE_RECORD), "utf8"),
-  );
-  if (!text.ok) return null;
-  const parsed = attempt("invalid", "", (): unknown => JSON.parse(text.value));
-  return parsed.ok && isServeRecord(parsed.value) ? parsed.value : null;
+  const read = readJsonRecord(join(database, SERVE_RECORD), isServeRecord);
+  return read.ok ? read.value : null;
 }
 
 /** The webhook listener's routes for the sources the settings name, over their secrets files. */
@@ -257,7 +257,17 @@ export async function startHub(
   const jobs = options.jobs ?? { module: HUB_JOBS, names: JOB_NAMES };
   const linear = settings.webhookSources.linear;
   const outboundSetup = outboundSettings(settings, options.identity.uid);
-  const { changes, runner } = wakingWorker(
+  const observer = hubObserver({
+    settings,
+    sqlite,
+    clock: systemClock,
+    version: version.ok ? version.value.version : "unknown",
+    ...(options.observability === undefined
+      ? {}
+      : { base: options.observability }),
+  });
+  const { observability } = observer;
+  const { changes, runner: worker } = wakingWorker(
     { clock: systemClock },
     file,
     jobs.module,
@@ -265,8 +275,10 @@ export async function startHub(
       ...outboundSetup,
       linearQueues: linear?.queues ?? [],
     },
+    undefined,
+    receiveTelemetry(observability),
   );
-  const observability = options.observability ?? processObservability();
+  const runner = observer.observeRunner(worker);
   const storage = signalingStorage(createStorage(sqlite.db, sqlite), changes);
   const hostBase = { storage, clock: systemClock, observability, changes };
   // Give webhook admissions and scheduled writes time to take the lock.
@@ -309,6 +321,7 @@ export async function startHub(
     ),
   };
   const shutdown = async () => {
+    observer.stop();
     scheduling.stop();
     await runner.stop();
     sqlite.close();
@@ -326,24 +339,30 @@ export async function startHub(
   }
   const routes = options.routes ?? {
     ...intakeRoutes(ports, settings, options),
-    host: hostRoutes({
-      ports: hostBase,
-      identity: identity.value,
-      releaseAt: version.ok ? version.value.releaseAt : 0,
-      readWorld: hostWorldReader(
-        { ...ports, ...hostBase },
-        worldReader(
+    feed: new Map([["/health", observer.feedHealth]]),
+    host: observedHostRoutes(
+      hostBase,
+      hostRoutes({
+        ports: hostBase,
+        identity: identity.value,
+        releaseAt: version.ok ? version.value.releaseAt : 0,
+        readWorld: hostWorldReader(
           { ...ports, ...hostBase },
-          settings.webhookSources.linear?.queues ?? [],
+          worldReader(
+            { ...ports, ...hostBase },
+            settings.webhookSources.linear?.queues ?? [],
+          ),
+          (thrown) => {
+            const code = sqlite.classify(thrown);
+            return code === "busy" || code === "unavailable" ? code : null;
+          },
         ),
-        (thrown) => {
-          const code = sqlite.classify(thrown);
-          return code === "busy" || code === "unavailable" ? code : null;
-        },
-      ),
-      changes: hostChanges({ ports: hostBase, identity: identity.value }),
-    }),
+        changes: hostChanges({ ports: hostBase, identity: identity.value }),
+        health: observer.hostHealth,
+      }),
+    ),
   };
+  observer.start();
   return listen(ports, {
     routes,
     bound,
