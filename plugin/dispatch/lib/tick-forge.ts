@@ -108,7 +108,7 @@ export interface ForgeRead {
   filesHeld?: ReadonlyMap<number, string[]>;
 }
 
-/** What the forge's part of a tick reads through beside the forge itself: the repository's query, the tick's comment listings, the login read once per tick, and the pool its listings run through. */
+/** What the forge's part of a tick reads through beside the forge itself: the repository's query, the tick's comment listings, the login read once per repository per tick, and the pool its listings run through. */
 export interface ForgeReads {
   baseHead?: TickReads["baseHead"];
   /** The unresolved review threads of each open pull request the hub's copy served whole and current (`ForgeRead.threadsHeld`). */
@@ -121,7 +121,7 @@ export interface ForgeReads {
     prs: readonly number[],
   ): Promise<CommentsOutcome>;
   comments: TickComments;
-  login(): Promise<string | null>;
+  login(repo?: string): Promise<string | null>;
   pool: Pool;
   /** The tick's bound, which no listing starts after; absent for a tick no launcher bounds. */
   bound?: TickBound;
@@ -146,7 +146,8 @@ function prefetch(
   slug: string,
   prs: readonly { number: number }[],
 ): void {
-  for (const p of prs) comments.read(slug, p.number).catch(() => undefined);
+  for (const p of prs)
+    (comments.prefetch ?? comments.read)(slug, p.number).catch(() => undefined);
 }
 
 /** Whether the listing asks where each head lives: for pickup arms, and for the adoption of a trusted bot's pull request. */
@@ -214,7 +215,7 @@ export async function readForge(
   try {
     const [queried, login] = await Promise.all([
       reads.repository(repo.path),
-      reads.login(),
+      reads.login(repo.slug),
     ]);
     // The tick's query of the repository, else the pull request listing on its own.
     const open = queried.ok

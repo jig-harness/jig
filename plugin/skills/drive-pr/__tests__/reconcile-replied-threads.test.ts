@@ -80,6 +80,23 @@ beforeAll(() => {
   // and an ordinary thread-list query both arrive as `gh api graphql ...`.
   const stub = `#!/usr/bin/env bash
 set -euo pipefail
+case "$1 $2" in
+  'api '*/collaborators/*/permission)
+    F="\${RRT_FIXTURES:?fixture dir not set}"
+    if [ -f "$F/permission-lookup-fails" ]; then exit 1; fi
+    if [ -f "$F/read-only-authors" ]; then
+      printf '%s' '{"permission":"read"}'
+      exit 0
+    fi
+    login="\${2%/permission}"
+    login="\${login##*/}"
+    jq -nc --arg login "$login" '
+      {permission: (if any(inputs | .data.repository.pullRequest.reviewThreads.nodes[].comments.nodes[];
+          .author.login == $login and (.authorAssociation as $association | ["MEMBER","COLLABORATOR","OWNER"] | index($association) != null))
+        then "write" else "read" end)}
+    ' "$F"/threads*.json
+    exit 0 ;;
+esac
 (
   # This fixture models ambient PR/repository lookup, so none of its commands
   # accepts an extra selector after the two-word subcommand. Check positionals
@@ -379,42 +396,6 @@ function run(
   ghDir = binDir,
 ): { stdout: string; stderr: string; exitCode: number } {
   return runTs(SCRIPT, args, fixtureDir, stateDir, ghDir);
-}
-
-/**
- * A regression class no text scan over this script's source can rule out:
- * a consumer that builds its OWN Set
- * with the same initial members as `TRUSTED_ASSOCIATIONS` — `const trusted =
- * new Set(['OWNER', 'MEMBER', 'COLLABORATOR'])` — passes every import check,
- * every "no local const TRUSTED_ASSOCIATIONS" check, and every call-site
- * regex, because the decoy's members happen to match today. It only reveals
- * itself once the two sets DIVERGE.
- *
- * This forces that divergence at runtime instead of reading source text: it
- * mutates the actually-exported `TRUSTED_ASSOCIATIONS` object before
- * `reconcile-replied-threads.ts` ever loads, then dynamically imports the
- * script (its `runMain(...)` call at module top level fires unconditionally
- * on import — no `import.meta.main` guard — so a plain `import()` runs it
- * exactly as a direct `bun reconcile-replied-threads.ts` invocation would).
- * Module resolution is cached by absolute path within one process, so the
- * script's own `import { TRUSTED_ASSOCIATIONS } from './summary-findings.ts'`
- * resolves to the SAME mutated object — there is no other way for it to
- * observe the deletion. A consumer holding a structurally separate copy
- * would not: it would keep trusting the removed association, and this test
- * would fail to see the outcome flip.
- */
-function writeMutationWrapper(dir: string, deleteAssociation: string): string {
-  const wrapperPath = join(dir, "mutation-wrapper.ts");
-  writeFileSync(
-    wrapperPath,
-    [
-      `import { TRUSTED_ASSOCIATIONS } from ${JSON.stringify(join(SCRIPTS, "summary-findings.ts"))};`,
-      `TRUSTED_ASSOCIATIONS.delete(${JSON.stringify(deleteAssociation)});`,
-      `await import(${JSON.stringify(SCRIPT)});`,
-      "",
-    ].join("\n"),
-  );
-  return wrapperPath;
 }
 
 /** Seed completed triage and require the accepted-hold setup to succeed. */
@@ -1004,7 +985,7 @@ describe("reconcile-replied-threads.ts", () => {
     expect(lines(stdout)).toHaveLength(0);
   });
 
-  it("genuinely depends on the LIVE TRUSTED_ASSOCIATIONS object, not a same-valued copy", () => {
+  it("requires live repository write permission for a MEMBER reply", () => {
     const { dir, stateDir } = writeFixture([
       {
         id: "PRRT_member_mutated",
@@ -1023,23 +1004,19 @@ describe("reconcile-replied-threads.ts", () => {
         ],
       },
     ]);
-    // Baseline, unmutated: a MEMBER reply qualifies today (mirrors the plain
-    // **rejected** test above) — the control for the comparison below.
-    const baseline = run(["999"], dir, stateDir);
-    expect(baseline.exitCode).toBe(0);
-    expect(lines(baseline.stdout)).toHaveLength(1);
+    const writable = run(["999", "--dry-run"], dir, stateDir);
+    expectSpawnExit(writable, 0);
+    expect(lines(writable.stdout)).toHaveLength(1);
 
-    // Same fixture, but with 'MEMBER' deleted from the object
-    // reconcile-replied-threads.ts actually imports, before it loads. If the
-    // script reads that live object, MEMBER is no longer trusted and the
-    // identical reply is ignored — same as the NONE case above. If it instead
-    // holds a structurally separate copy that happened to start with the same
-    // three members, the mutation is invisible to it and this would still
-    // report one qualifying reply, exactly like the baseline.
-    const wrapper = writeMutationWrapper(dir, "MEMBER");
-    const mutated = runTs(wrapper, ["999"], dir, stateDir);
-    expect(mutated.exitCode).toBe(0);
-    expect(lines(mutated.stdout)).toHaveLength(0);
+    writeFileSync(join(dir, "read-only-authors"), "");
+    const readOnly = run(["999", "--dry-run"], dir, stateDir);
+    expectSpawnExit(readOnly, 0);
+    expect(lines(readOnly.stdout)).toHaveLength(0);
+
+    writeFileSync(join(dir, "permission-lookup-fails"), "");
+    const unreadable = run(["999", "--dry-run"], dir, stateDir);
+    expectSpawnExit(unreadable, 0);
+    expect(lines(unreadable.stdout)).toHaveLength(0);
   });
 
   it("ignores a trusted comment that does not open with the outcome-token grammar", () => {

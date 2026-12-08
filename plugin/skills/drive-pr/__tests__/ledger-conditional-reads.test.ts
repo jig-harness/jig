@@ -164,7 +164,9 @@ describe("every drive reader of the conversation lists it conditionally", () => 
     expect(
       /import \{ parkAnswers \} from "\.\/park-answers\.ts"/.test(rearm),
     ).toBe(true);
-    expect(/await prComments\(String\(pr\), repo\)/.test(answers)).toBe(true);
+    expect(/await prComments\(String\(pr\), repo, trust\)/.test(answers)).toBe(
+      true,
+    );
     expect(/await parkAnswers\(/.test(rearm)).toBe(true);
   });
 });

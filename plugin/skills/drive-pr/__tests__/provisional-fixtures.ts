@@ -71,6 +71,12 @@ if (args[0] === "api" && args[1] === "user") {
   if (!has("login")) process.exit(1);
   out(read("login").trim() + "\\n");
 }
+const permissionPath = args.find((a) => a.includes("/collaborators/") && a.endsWith("/permission"));
+if (permissionPath !== undefined) {
+  const author = permissionPath.split("/").at(-2);
+  const writers = ["operator", "lead", "alice", "bob"];
+  out(JSON.stringify({ permission: writers.includes(author) ? "write" : "read" }));
+}
 if (joined.includes("pullRequest{number repository")) {
   const id = value("id=") || value("threadId=");
   const target = has("thread-" + id + "-pr.json")
@@ -89,7 +95,7 @@ if (joined.includes("viewer { login }")) {
   for (const r of replies) {
     comments.push({ author: { login: r.author, __typename: "User" }, authorAssociation: "MEMBER", body: r.body, createdAt: r.createdAt });
   }
-  out(JSON.stringify({ data: { viewer: { login }, node: { id, comments: { nodes: comments, pageInfo: { hasNextPage: false, endCursor: null } } } } }));
+  out(JSON.stringify({ data: { viewer: { login }, node: { id, repository: { nameWithOwner: "example-org/example-repo" }, comments: { nodes: comments, pageInfo: { hasNextPage: false, endCursor: null } } } } }));
 }
 if (joined.includes("addPullRequestReviewThreadReply")) {
   const req = JSON.parse(fs.readFileSync(0, "utf8"));
@@ -115,7 +121,7 @@ if (joined.includes("node(id:$id)") || joined.includes("node(id:")) {
   const id = value("id=");
   if (!has("thread-" + id + ".json")) { process.stderr.write("no thread " + id + "\\n"); process.exit(1); }
   const comments = JSON.parse(read("thread-" + id + ".json"));
-  out(JSON.stringify({ data: { node: { isResolved: has("resolved.txt") && read("resolved.txt").split("\\n").includes(id), comments: { pageInfo: { hasNextPage: has("more-" + id) }, nodes: comments } } } }));
+  out(JSON.stringify({ data: { node: { repository: { nameWithOwner: "example-org/example-repo" }, isResolved: has("resolved.txt") && read("resolved.txt").split("\\n").includes(id), comments: { pageInfo: { hasNextPage: has("more-" + id) }, nodes: comments } } } }));
 }
 const issue = joined.match(/issues\\/(\\d+)\\/comments/);
 if (issue && has("fail-comments-after")) {

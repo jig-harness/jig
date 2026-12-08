@@ -34,6 +34,7 @@ const body = () =>
 const asComment = (text: string) => ({
   author: "owner",
   association: "OWNER",
+  authorRepositoryWriter: true,
   at: AT,
   url: "u",
   body: text,
@@ -74,14 +75,14 @@ describe("the answer comment", () => {
     const text = body();
     expect(answersKey(text, "PRRT_k1")).toBe(true);
     expect(isAnswer(asComment(text), Date.parse(AT) - 1)).toBe(true);
-    expect(isPersonsComment("OWNER", text)).toBe(true);
+    expect(isPersonsComment(true, text)).toBe(true);
     expect(withoutAnswerRecord(text)).toBe("answer PRRT_k1: keep it");
   });
 
   it("does not make a comment with another marker, or a damaged record, a person's answer", () => {
     const other = `${body()}\n<!-- drive-pr-ledger -->`;
     expect(isAnswer(asComment(other), 0)).toBe(false);
-    expect(isPersonsComment("OWNER", other)).toBe(false);
+    expect(isPersonsComment(true, other)).toBe(false);
     const damaged = body().replace('"kind":"drive-answer"', '"kind":"nothing"');
     expect(withoutAnswerRecord(damaged)).toBe(damaged);
     expect(isAnswer(asComment(damaged), 0)).toBe(false);
@@ -119,6 +120,7 @@ const listed = (id: number, text: string, at: string) => ({
   body: text,
   user: { login: "owner" },
   author_association: "OWNER",
+  authorRepositoryWriter: true,
   created_at: at,
   updated_at: at,
   html_url: `https://example.test/pull/12#issuecomment-${id}`,
@@ -245,7 +247,7 @@ describe("the answers the dashboard's Send writes from a browser", () => {
     for (const c of comments) {
       expect(isAnswer(asComment(c.body), Date.parse(AT) - 1)).toBe(true);
       expect(answersKey(c.body, c.key)).toBe(true);
-      expect(isPersonsComment("OWNER", c.body)).toBe(true);
+      expect(isPersonsComment(true, c.body)).toBe(true);
     }
     const found = await parkAnswers(12, [parked, second], "o/r", [
       listed(1, comments[0]?.body ?? "", AT),

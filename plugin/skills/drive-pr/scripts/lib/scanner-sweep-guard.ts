@@ -6,7 +6,6 @@ import {
   readAlert,
 } from "../../../resolve-review-comments/scripts/lib/code-scanning.ts";
 import { swallow } from "../../../../shared/errors.ts";
-import { TRUSTED_ASSOCIATIONS } from "../summary-findings.ts";
 import { isTransparentFollowUp } from "./bot-confirmation.ts";
 import { hasLeaveOpenMarker, qualifyingOutcome } from "./outcome.ts";
 import { ghCall, run, tsArgv } from "./proc.ts";
@@ -134,6 +133,7 @@ export function awaitsAlert(
 interface ThreadComment {
   author: string | null;
   authorAssociation: string | null;
+  authorRepositoryWriter?: boolean;
   body: string | null;
   url: string | null;
 }
@@ -153,9 +153,7 @@ export function threadAwaitsAlert(t: {
   for (let i = t.comments.length - 1; i >= 1; i--) {
     const c = t.comments[i];
     if (c === undefined) return false;
-    const trusted =
-      c.authorAssociation !== null &&
-      TRUSTED_ASSOCIATIONS.has(c.authorAssociation);
+    const trusted = c.authorRepositoryWriter === true;
     const outcome = trusted ? qualifyingOutcome(c.body ?? "")?.outcome : null;
     if (outcome) return awaitsAlert(t.comments[0], outcome);
     const confirmation =

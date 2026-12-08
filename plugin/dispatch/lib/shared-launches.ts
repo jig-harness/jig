@@ -63,14 +63,20 @@ import {
 } from "../../shared/records/shared.ts";
 import { digest, localWriter } from "../../shared/records/writer.ts";
 import { stateRoot } from "../receipts.ts";
-import { factsOf, settledConflict, spentWords } from "./actions/drive-hold.ts";
+import {
+  factsOf,
+  refusalWait,
+  sameRefusalFacts,
+  settledConflict,
+  spentWords,
+} from "./actions/drive-hold.ts";
 import { redrivesAllowed } from "./redrive-config.ts";
 import type { LaunchClaimer } from "./actions/launch.ts";
 import type { FollowupOutcome } from "./followup-outcomes.ts";
 import { retriedDeath, retryableFollowup } from "./session-startup.ts";
 import { routineEnd, routineRerun } from "./routine-reruns.ts";
 import { waitEnd } from "./followup-waits.ts";
-import { resolveLogin } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
+import { readGitHubRepositoryLogin } from "../../shared/trusted-authors.ts";
 import { DRIVER_REFUSAL_EXITS } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import {
   isDrive,
@@ -249,13 +255,13 @@ function refusedOn(
   if (
     latest === null ||
     refused === null ||
-    !sameFacts(latest.says.value.facts, factsOf(pr))
+    !sameRefusalFacts(pr, latest.says.value.facts, latest.says.value.change)
   )
     return null;
   return {
     kind: "refused",
     claim: latest,
-    why: `${claimWords(latest)} ended ${refused}, drive.ts's refusal, on these same ledger facts; it is not ${again} again until they change`,
+    why: `${claimWords(latest)} ended ${refused}, drive.ts's refusal, on these same ledger facts; it is not ${again} again ${refusalWait(pr)}`,
   };
 }
 
@@ -284,6 +290,8 @@ export function foreignHold(
       claim: latest,
       why: `${claimWords(latest)} holds its launch: that host has not written its end`,
     };
+  if (pr.evidence.rearm === true && pr.class !== "unarmed")
+    return { kind: "none" };
   return (
     (pr.evidence.rearm === true ? null : refusedOn(pr, latest, "launched")) ??
     armedOrRedriven(pr, theirs) ?? { kind: "none" }
@@ -852,7 +860,9 @@ export async function settleAtExit(
   if (retryableFollowup(r) || routineEnd(r) || waitEnd(r, root)) return [];
   const nowIso = currentIso();
   if (owedAtExit(r, nowIso) === null) return [];
-  const login = await resolveLogin(AT_EXIT_CALL_SEC);
+  const login = await readGitHubRepositoryLogin(r.record.repo, {
+    timeoutSec: AT_EXIT_CALL_SEC,
+  });
   const records = forgeShared({ login, timeoutSec: AT_EXIT_CALL_SEC });
   return settleRecordClaims({ records, host: hostOf(root) }, r, nowIso, root);
 }

@@ -779,4 +779,26 @@ export const MACHINE: RecordKind[] = [
     meaning:
       "The fleet-health snapshot the repository's own dashboard publishes, from which a drive's round brief carries an advisory warning for its pull request; it never decides a state or an exit.",
   },
+  {
+    name: "review-usage-meta",
+    medium: "machine",
+    owner: "dispatch/lib/review-usage-db.ts",
+    foreign: "an external AI reviewer",
+    at: "<--ai-review-db path>, table jig_review_usage_meta",
+    table: "jig_review_usage_meta",
+    version: 1,
+    meaning:
+      "A review-usage export's marker rows: its schema name, its version and the name its reviewer goes by, which jig dispatch capacity checks before it reads the export's rows.",
+  },
+  {
+    name: "review-usage",
+    medium: "machine",
+    owner: "dispatch/lib/review-usage-db.ts",
+    foreign: "an external AI reviewer",
+    at: "<--ai-review-db path>, table jig_review_usage",
+    table: "jig_review_usage",
+    version: 1,
+    meaning:
+      "One model's tokens in one review an external AI reviewer ran, by tier, which jig dispatch capacity counts as the ai-review stage, each review once.",
+  },
 ];

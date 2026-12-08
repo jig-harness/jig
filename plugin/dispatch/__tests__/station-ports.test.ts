@@ -501,6 +501,7 @@ describe("the answers on an item of another tracker", () => {
             {
               author: "Jig Factory",
               association: "MEMBER",
+              authorRepositoryWriter: true,
               at: "2026-11-12T11:00:00.000Z",
               editedAt: null,
               url: `ENG-12#comment-c-27-u-factory`,
@@ -512,6 +513,7 @@ describe("the answers on an item of another tracker", () => {
           {
             author: "Dana Lee",
             association: "MEMBER",
+            authorRepositoryWriter: true,
             at: "2026-11-12T11:00:00.000Z",
             editedAt: "2026-11-12T12:00:00.000Z",
             url: "https://linear.app/acme/issue/ENG-12/x#comment-7",
@@ -520,6 +522,7 @@ describe("the answers on an item of another tracker", () => {
           {
             author: "Guest",
             association: "NONE",
+            authorRepositoryWriter: false,
             at: "2026-11-12T11:00:00.000Z",
             editedAt: null,
             url: "ENG-12#comment-c-guest",
@@ -528,6 +531,7 @@ describe("the answers on an item of another tracker", () => {
           {
             author: "",
             association: "NONE",
+            authorRepositoryWriter: false,
             at: "2026-11-12T11:00:00.000Z",
             editedAt: null,
             url: "ENG-12#comment-c-bot",

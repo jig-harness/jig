@@ -10,6 +10,31 @@ export interface ClosingIssueReference {
   repository: string;
 }
 
+export type PullState = "OPEN" | "CLOSED" | "MERGED";
+
+/** State and labels read together before a rearm request changes a pull request. */
+export interface PullStateLabels {
+  state: PullState;
+  labels: string[];
+  head?: string;
+  mergeable?: string;
+  baseRef?: string;
+}
+
+/** Optional fields from the same pull-request state read. */
+export function pullStateFields(
+  value: Record<string, unknown>,
+): Pick<PullStateLabels, "head" | "mergeable" | "baseRef"> {
+  const head = value.headRefOid;
+  const mergeable = value.mergeable;
+  const baseRef = value.baseRefName;
+  return {
+    ...(typeof head === "string" ? { head } : {}),
+    ...(typeof mergeable === "string" ? { mergeable } : {}),
+    ...(typeof baseRef === "string" ? { baseRef } : {}),
+  };
+}
+
 /** A non-empty string field, or `null` when absent or empty. */
 function nonEmptyText(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;

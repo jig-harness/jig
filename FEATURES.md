@@ -164,6 +164,12 @@ and the host's lane weights, and reports that shortlist beside what it
 started. A host that opts in has its pickups start in the shortlist's order;
 how many start is still the host's to say.
 
+To plan the accounts behind the line, `jig dispatch capacity` reports what
+each account, stage and model spent over the last days. It reads only what
+the host already recorded and sends nothing. `/jig:capacity` turns that
+report into an offline page. There a person scales development work, edits
+the mix of plans and sees what the mix carries and what it costs.
+
 Nothing needs restarting after a night: the timer ran every few minutes. In
 the morning a person reads one report of what the drives and the dispatcher
 did. They answer each park from the phone and merge what converged.
@@ -190,7 +196,8 @@ is removing.
   [`steward`](plugin/skills/steward/README.md),
   [`drive-pr`](plugin/skills/drive-pr/README.md),
   [`operator`](plugin/skills/operator/SKILL.md),
-  [`priorities`](plugin/skills/priorities/README.md)
+  [`priorities`](plugin/skills/priorities/README.md),
+  [`capacity`](plugin/skills/capacity/README.md)
 - **Practice:** [M7](modules/M7-pr-lifecycle-review/),
   [M12](modules/M12-parallel-agent-ergonomics/),
   [M11](modules/M11-process-observability/),

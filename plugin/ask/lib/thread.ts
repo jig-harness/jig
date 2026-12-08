@@ -95,6 +95,7 @@ export function answerEntries(
         {
           author: c.login,
           association: c.association,
+          authorRepositoryWriter: c.authorRepositoryWriter === true,
           at: c.createdAt,
           editedAt: c.updatedAt || null,
           url: c.url,

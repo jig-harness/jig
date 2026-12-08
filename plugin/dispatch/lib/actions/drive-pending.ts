@@ -68,6 +68,24 @@ export function movedSinceRecord(
 export const staleSince = (record: LaunchRecord, read: DrivenPr) =>
   changedStale(record.redrive, read);
 
+/** A stop-scoped request may reserve a different change if this launch never started. */
+export function releaseMovedRequest(
+  state: ApplyState,
+  record: LaunchRecord,
+  read: DrivenPr,
+): string | null {
+  if (
+    !unstartedRearm(record) ||
+    read.evidence.staleConverged !== true ||
+    read.readFailed === true
+  )
+    return null;
+  const why = staleSince(record, read);
+  return why !== null && dropPendingRecord(state, record)
+    ? `${why}; its unstarted launch record was released`
+    : null;
+}
+
 /**
  * Why a pending record is not replayed, as `why` reads it, releasing the
  * record when it is a steward re-drive no launch started and a readable read

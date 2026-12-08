@@ -1,0 +1,423 @@
+<!doctype html>
+<!--
+  Template for /jig:capacity's scenario simulator. The renderer
+  (lib/render.ts) puts the report and the catalog where the data
+  placeholder is, and the simulator's own arithmetic (lib/simulate.ts,
+  transpiled) where the code placeholder is. Self-contained: no network,
+  no storage. Every value from the data reaches the page as text, never
+  as markup.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dispatch capacity</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f4f4f2;
+    --surface-1: #fcfcfb;
+    --border: #dddcd6;
+    --text-primary: #111110;
+    --text-secondary: #4d4c48;
+    --text-muted: #6f6e68;
+    --accent: #2a62c9;
+    --warn: #a35200;
+    --bad: #b3261e;
+    --good: #1d7a4c;
+    --t-frontier: #6a4bd1;
+    --t-mid: #2a78d6;
+    --t-mechanical: #1baf7a;
+    --t-unclassified: #9a9890;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --surface-0: #121211;
+      --surface-1: #1b1b1a;
+      --border: #33332f;
+      --text-primary: #f0efec;
+      --text-secondary: #c3c2b7;
+      --text-muted: #94938b;
+      --accent: #7aa7f5;
+      --warn: #f0a050;
+      --bad: #ff8a80;
+      --good: #5fd39a;
+      --t-frontier: #a08cf0;
+      --t-mid: #5a9ff0;
+      --t-mechanical: #3fcf98;
+      --t-unclassified: #7d7b74;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface-0: #121211;
+    --surface-1: #1b1b1a;
+    --border: #33332f;
+    --text-primary: #f0efec;
+    --text-secondary: #c3c2b7;
+    --text-muted: #94938b;
+    --accent: #7aa7f5;
+    --warn: #f0a050;
+    --bad: #ff8a80;
+    --good: #5fd39a;
+    --t-frontier: #a08cf0;
+    --t-mid: #5a9ff0;
+    --t-mechanical: #3fcf98;
+    --t-unclassified: #7d7b74;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--surface-0);
+    color: var(--text-primary);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 20px 16px 48px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  h2 { font-size: 1.1rem; margin: 0 0 10px; }
+  section {
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-top: 16px;
+  }
+  .muted { color: var(--text-muted); }
+  .note { color: var(--text-secondary); font-size: 0.9rem; margin: 0 0 10px; }
+  .scroll { overflow-x: auto; max-width: 100%; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--text-secondary); font-weight: 600; font-size: 0.85rem; }
+  .bar { display: flex; height: 10px; min-width: 120px; border-radius: 5px; overflow: hidden; background: var(--border); }
+  .bar span { display: block; height: 100%; }
+  .t-frontier { background: var(--t-frontier); }
+  .t-mid { background: var(--t-mid); }
+  .t-mechanical { background: var(--t-mechanical); }
+  .t-unclassified { background: var(--t-unclassified); }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.85rem; color: var(--text-secondary); margin: 8px 0 0; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0; }
+  .stats div { background: var(--surface-0); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  .stats dt { color: var(--text-muted); font-size: 0.8rem; }
+  .stats dd { margin: 2px 0 0; font-size: 1.15rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 12px; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; color: var(--text-secondary); }
+  input, select, button {
+    font: inherit; color: var(--text-primary); background: var(--surface-0);
+    border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px;
+  }
+  input[type="range"] { padding: 0; accent-color: var(--accent); }
+  td input { width: 8.5em; text-align: right; }
+  td input.count { width: 4.5em; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  .add { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
+  .add select { flex: 1 1 220px; min-width: 0; }
+  ul.list { margin: 0; padding-left: 18px; }
+  ul.list li { margin: 4px 0; }
+  .k-budget, .k-seat-limit, .k-spof { color: var(--bad); }
+  .k-constraint, .k-trap { color: var(--warn); }
+  .k-unknown, .k-assumption { color: var(--text-secondary); }
+  .deficit { color: var(--bad); font-weight: 600; }
+  .ok { color: var(--good); }
+  a { color: var(--accent); }
+  .src { font-size: 0.8rem; margin-left: 4px; }
+  td.models { white-space: normal; text-align: left; min-width: 190px; }
+  .models div { font-size: 0.8rem; color: var(--text-secondary); margin-top: 3px; }
+  .notice { border-color: var(--warn); }
+  .notice h2 { color: var(--warn); }
+  .partial { display: block; color: var(--warn); font-size: 0.85rem; font-weight: 500; margin-top: 2px; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <h1>Dispatch capacity</h1>
+    <p id="window" class="muted"></p>
+  </header>
+  <section id="incomplete" class="notice" hidden>
+    <h2>Incomplete</h2>
+    <p class="note">The report could not read everything; what it left out is not in the numbers below, and the scenario's results are partial.</p>
+    <ul id="gaps" class="list"></ul>
+  </section>
+  <section>
+    <h2>Findings</h2>
+    <ul id="findings" class="list"></ul>
+  </section>
+  <section>
+    <h2>Workload anatomy</h2>
+    <p class="note">Tokens each stage used over the window, by what they bill as, and the model tiers they ran on.</p>
+    <div class="scroll"><table><thead><tr><th>Stage</th><th>Launches</th><th>Sessions</th><th>Tokens</th><th>Uncached</th><th>Cache write</th><th>Cache read</th><th>Output</th><th>Reasoning</th><th>Cache hit</th><th>Tiers and models</th></tr></thead><tbody id="stages"></tbody></table></div>
+    <div id="legend" class="legend"></div>
+  </section>
+  <section>
+    <h2>Accounts</h2>
+    <p class="note">Ceiling, wall and manual 0 are shares of the ticks that weighed the account.</p>
+    <div class="scroll"><table><thead><tr><th>Account</th><th>Harness</th><th>Launches</th><th>Agent-hours/day</th><th>Tokens</th><th>Ceiling</th><th>Wall</th><th>Manual 0</th><th>Quota</th><th>Startup</th></tr></thead><tbody id="accounts"></tbody></table></div>
+  </section>
+  <section>
+    <h2>Coupling</h2>
+    <dl id="coupling" class="stats"></dl>
+  </section>
+  <section>
+    <h2>Scenario</h2>
+    <p class="note">Scale development (pickup) throughput: the tokens of pickups and of the work they bring (re-arms, follow-ups, takeovers, reviews) are multiplied by it; steward and interactive work stay as measured. Each tier's demand is served by the plans that cover it. Work is assumed to move between the models of a tier. A weekly figure the page filled in is an estimate from this machine's own sessions, shown as at least: an account also used elsewhere has more.</p>
+    <div class="controls">
+      <label><span>Development throughput <output id="multOut"></output></span>
+        <input type="range" id="mult" min="0.75" max="2.5" step="0.05" value="1">
+      </label>
+      <label><span>Monthly budget (<span id="cur"></span>)</span>
+        <input type="number" id="budget" min="0" step="1" placeholder="none">
+      </label>
+      <label>People who hold the accounts
+        <input type="number" id="persons" min="1" step="1" value="1">
+      </label>
+    </div>
+    <div class="scroll"><table><thead><tr><th>Plan</th><th>Accounts</th><th>Weekly tokens each</th><th>Serves a week</th><th>Used a week</th><th>Monthly cost</th><th>Actions</th></tr></thead><tbody id="mix"></tbody></table></div>
+    <div class="add">
+      <select id="addPlan" aria-label="Plan to add"></select>
+      <button type="button" id="addBtn">Add plan</button>
+    </div>
+    <dl id="headline" class="stats"></dl>
+    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Tier</th><th>Demand a week</th><th>Served</th><th>Deficit</th><th>Capacity left</th></tr></thead><tbody id="tiers"></tbody></table></div>
+    <h2 style="margin-top:14px">Guardrails</h2>
+    <ul id="warnings" class="list"></ul>
+  </section>
+  <section>
+    <h2>Plan catalog</h2>
+    <p class="note">Prices and terms as read from each vendor's page on the date shown; check the page before a decision.</p>
+    <div class="scroll"><table><thead><tr><th>Plan</th><th>Billing</th><th>Price</th><th>Tiers</th><th>Allowance and terms</th></tr></thead><tbody id="plans"></tbody></table></div>
+  </section>
+</main>
+<script type="application/json" id="capacity-data">/*__CAPACITY_DATA__*/</script>
+<script>
+(function () {
+"use strict";
+/*__SIMULATE__*/
+var data = JSON.parse(document.getElementById("capacity-data").textContent);
+var snapshot = data.snapshot;
+var catalog = data.catalog;
+var scenario = {
+  devMultiplier: 1,
+  mix: data.mix,
+  budget: null,
+  budgetCurrency: data.currency,
+  persons: 1
+};
+function safeUrl(value) {
+  try {
+    var url = new URL(value);
+    return url.protocol === "https:" && url.hostname !== "" && !url.username && !url.password;
+  } catch (_) {
+    return false;
+  }
+}
+
+function el(tag, attrs, children) {
+  var node = document.createElement(tag);
+  if (attrs) for (var k in attrs) {
+    if (k === "text") node.textContent = attrs[k];
+    else if (k === "class") node.className = attrs[k];
+    else node.setAttribute(k, attrs[k]);
+  }
+  (children || []).forEach(function (c) {
+    node.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
+  });
+  return node;
+}
+function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); return node; }
+function fmt(n) {
+  if (n === null || n === undefined) return "unknown";
+  if (n === Infinity) return "no cap";
+  if (n >= 1e9) return (n / 1e9).toFixed(2) + "B";
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
+  if (n >= 1e3) return (n / 1e3).toFixed(0) + "k";
+  return String(Math.round(n));
+}
+function pct(n) { return n === null || n === undefined ? "–" : n.toFixed(1) + "%"; }
+function money(n, cur) { return n === null ? "unknown" : n.toFixed(2) + " " + cur; }
+function total(t) { return t.uncached + t.cacheWrite + t.cacheRead + t.output + t.reasoning; }
+function row(cells, header) {
+  return el("tr", null, cells.map(function (c) {
+    var attrs = c instanceof Element && c.getAttribute("data-cell") === "models" ? { class: "models" } : null;
+    return c instanceof Node ? el(header ? "th" : "td", attrs, [c]) : el(header ? "th" : "td", { text: String(c) });
+  }));
+}
+function sourceLink(s) {
+  if (!s || !safeUrl(s.url)) return null;
+  return el("a", { href: s.url, target: "_blank", rel: "noopener noreferrer", class: "src", text: "source, read " + s.readOn });
+}
+function tierBar(models) {
+  var sums = { frontier: 0, mid: 0, mechanical: 0, unclassified: 0 };
+  var all = 0;
+  models.forEach(function (m) { var n = total(m.tokens); sums[simTier(m.tier)] += n; all += n; });
+  var bar = el("div", { class: "bar", role: "img", "aria-label": SIM_TIERS.map(function (t) { return t + " " + (all ? Math.round(100 * sums[t] / all) : 0) + "%"; }).join(", ") });
+  SIM_TIERS.forEach(function (t) {
+    if (all && sums[t]) bar.appendChild(el("span", { class: "t-" + t, style: "width:" + (100 * sums[t] / all).toFixed(2) + "%" }));
+  });
+  return bar;
+}
+
+function renderGaps() {
+  var gaps = snapshotGaps(snapshot);
+  var list = clear(document.getElementById("gaps"));
+  gaps.forEach(function (g) { list.appendChild(el("li", { text: g })); });
+  document.getElementById("incomplete").hidden = gaps.length === 0;
+}
+
+function renderStatic() {
+  renderGaps();
+  document.getElementById("window").textContent =
+    snapshot.window.days + " days from " + snapshot.window.since + " to " + snapshot.window.until + "; report made " + snapshot.generatedAt;
+  var findings = clear(document.getElementById("findings"));
+  if (snapshot.findings.length === 0) findings.appendChild(el("li", { text: "None." }));
+  snapshot.findings.forEach(function (f) {
+    var text = f.kind === "frontier-on-mechanical-stage"
+      ? "Frontier model " + f.model + " runs " + f.valuePct + "% of the mechanical stage " + f.subject + " (finding at " + f.thresholdPct + "%)."
+      : f.kind === "safety-ceiling-outage"
+        ? "Account " + f.subject + " was held at its safety ceiling in " + f.valuePct + "% of ticks (finding above " + f.thresholdPct + "%)."
+        : "Stage " + f.subject + " reads " + f.valuePct + "% of its input from the cache (finding below " + f.thresholdPct + "%).";
+    findings.appendChild(el("li", { text: text }));
+  });
+  var stages = clear(document.getElementById("stages"));
+  snapshot.stages.forEach(function (s) {
+    var models = el("div", { "data-cell": "models" }, [tierBar(s.models)]);
+    s.models.slice(0, 3).forEach(function (m) { models.appendChild(el("div", { text: m.model + " " + m.sharePct + "%" })); });
+    stages.appendChild(row([
+      s.tier ? s.stage + " " + s.tier : s.stage,
+      s.launches === null ? "–" : s.launches,
+      s.sessions,
+      fmt(total(s.tokens)), fmt(s.tokens.uncached), fmt(s.tokens.cacheWrite), fmt(s.tokens.cacheRead), fmt(s.tokens.output), fmt(s.tokens.reasoning),
+      pct(s.cacheHitPct),
+      models
+    ]));
+  });
+  var legend = clear(document.getElementById("legend"));
+  SIM_TIERS.forEach(function (t) { legend.appendChild(el("span", null, [el("i", { class: "t-" + t }), t])); });
+  var accounts = clear(document.getElementById("accounts"));
+  snapshot.accounts.forEach(function (a) {
+    var q = (a.quota.reading ? a.quota.reading.windows : []).map(function (w) { return w.name + " " + w.usedPercent + "%"; });
+    if (a.quota.wall) q.push("walled until " + a.quota.wall.resetAt);
+    accounts.appendChild(row([
+      a.name, a.harness, a.launches, a.agentHoursPerDay,
+      a.telemetryGap ? "unread" : fmt(total(a.tokens)),
+      pct(a.safetyCeilingPct), pct(a.wallHitPct), pct(a.manualZeroPct),
+      q.length ? q.join(", ") : "no reading",
+      a.startup && a.startup.problem ? a.startup.problem : "ok"
+    ]));
+  });
+  var c = snapshot.coupling;
+  var coupling = clear(document.getElementById("coupling"));
+  [["Pickups", c.pickups], ["Rearm / pickup", c.rearmPerPickup], ["Follow-up / pickup", c.followupPerPickup],
+   ["Takeover / pickup", c.takeoverPerPickup], ["Review / pickup", c.reviewPerPickup],
+   ["Concurrency p50", c.concurrency.p50], ["p90", c.concurrency.p90], ["p99", c.concurrency.p99], ["Max", c.concurrency.max]
+  ].forEach(function (p) {
+    coupling.appendChild(el("div", null, [el("dt", { text: p[0] }), el("dd", { text: p[1] === null ? "–" : String(p[1]) })]));
+  });
+  var plans = clear(document.getElementById("plans"));
+  catalog.plans.forEach(function (p) {
+    var price = p.billing === "flat"
+      ? (p.price.amount === null ? "unknown" : p.price.amount + " " + p.price.currency + "/month")
+      : ["in " + (p.tokenPrices.uncached === null ? "?" : p.tokenPrices.uncached),
+         "cache read " + (p.tokenPrices.cacheRead === null ? "?" : p.tokenPrices.cacheRead),
+         "out " + (p.tokenPrices.output === null ? "?" : p.tokenPrices.output)].join(", ") + " " + p.tokenPrices.currency + "/M";
+    var priceCell = el("span", { text: price });
+    var link = sourceLink(p.billing === "flat" ? p.price.source : p.tokenPrices.source);
+    if (link) priceCell.appendChild(link);
+    var terms = el("div", { style: "white-space:normal;text-align:left;min-width:220px" });
+    if (p.allowance) { var a = el("div", { text: p.allowance.text }); var al = sourceLink(p.allowance.source); if (al) a.appendChild(al); terms.appendChild(a); }
+    p.constraints.forEach(function (k) { var d = el("div", { text: k.text }); var kl = sourceLink(k.source); if (kl) d.appendChild(kl); terms.appendChild(d); });
+    plans.appendChild(row([p.vendor + " " + p.name, p.billing, priceCell, p.tiers.length ? p.tiers.join(", ") : "outside Jig's families", terms]));
+  });
+  var add = clear(document.getElementById("addPlan"));
+  catalog.plans.forEach(function (p) { add.appendChild(el("option", { value: p.id, text: p.vendor + " " + p.name })); });
+  document.getElementById("cur").textContent = scenario.budgetCurrency;
+}
+
+function numberOrNull(value) {
+  if (value === "") return null;
+  var n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function renderScenario() {
+  var result = simulate(snapshot, catalog, scenario);
+  document.getElementById("multOut").textContent = scenario.devMultiplier.toFixed(2) + "×";
+  var mix = clear(document.getElementById("mix"));
+  result.lines.forEach(function (line, i) {
+    var m = scenario.mix[i];
+    var count = el("input", { type: "number", min: "0", step: "1", class: "count", value: String(m.count), "aria-label": "Accounts on " + line.label });
+    count.addEventListener("change", function () { m.count = Math.max(0, Math.floor(Number(count.value) || 0)); renderScenario(); });
+    var plan = catalog.plans.filter(function (p) { return p.id === m.plan; })[0];
+    var perToken = plan && plan.billing === "per-token";
+    var weekly = el("input", { type: "number", min: "0", step: "1000000", placeholder: perToken ? "no cap" : "unknown", "aria-label": "Weekly tokens of " + line.label });
+    var shown = m.weeklyTokens !== undefined ? m.weeklyTokens : (plan ? plan.weeklyTokens : null);
+    if (shown !== null && shown !== undefined) weekly.value = String(shown);
+    if (perToken) weekly.disabled = true;
+    weekly.addEventListener("change", function () { m.weeklyTokens = numberOrNull(weekly.value); delete m.atLeast; renderScenario(); });
+    var remove = el("button", { type: "button", text: "Remove", "aria-label": "Remove " + line.label });
+    remove.addEventListener("click", function () { scenario.mix.splice(i, 1); renderScenario(); });
+    var serves = fmt(line.capacity === null && perToken ? Infinity : line.capacity);
+    if (m.atLeast && line.capacity !== null) serves = "at least " + serves;
+    mix.appendChild(row([line.label, count, weekly, serves, fmt(line.used), money(line.monthlyCost, line.currency || scenario.budgetCurrency), remove]));
+  });
+  var headline = clear(document.getElementById("headline"));
+  var cost = money(result.monthlyCost, scenario.budgetCurrency);
+  var paidByToken = result.lines.some(function (l) {
+    return l.used > 0 && catalog.plans.some(function (p) { return p.id === l.plan && p.billing === "per-token"; });
+  });
+  if (result.usagePartial && paidByToken && result.monthlyCost !== null) cost = "at least " + cost;
+  [["Max sustainable dev multiplier", multiplierText(result)],
+   ["Primary bottleneck", bottleneckText(result)],
+   ["Monthly cost", cost]
+  ].forEach(function (p) {
+    var dd = el("dd", { text: p[1] });
+    if (!result.complete) dd.appendChild(el("span", { class: "partial", text: "partial: some capacity, prices or inputs unknown" }));
+    headline.appendChild(el("div", null, [el("dt", { text: p[0] }), dd]));
+  });
+  var tiers = clear(document.getElementById("tiers"));
+  // A figure is a floor or a ceiling by what is missing; with both missing, neither.
+  function bound(n, floor, ceiling) {
+    if (floor && ceiling) return "unknown (" + fmt(n) + " from what was read)";
+    return (floor ? "at least " : ceiling ? "at most " : "") + fmt(n);
+  }
+  result.tiers.forEach(function (t) {
+    var open = result.openTiers.indexOf(t.tier) >= 0;
+    var room = result.roomTiers.indexOf(t.tier) >= 0;
+    var partial = result.usagePartial;
+    var short = t.deficit > 0 ? bound(t.deficit, partial, open) : partial ? "none in the usage read" : "none";
+    var deficit = el("span", { class: t.deficit > 0 ? "deficit" : "ok", text: short });
+    var left = t.surplus === null ? "no cap" : bound(t.surplus, room, partial);
+    tiers.appendChild(row([t.tier, bound(t.demand, partial, false), bound(t.served, open || partial, false), deficit, left]));
+  });
+  var warnings = clear(document.getElementById("warnings"));
+  if (result.warnings.length === 0) warnings.appendChild(el("li", { text: "None." }));
+  result.warnings.forEach(function (w) {
+    var item = el("li", { class: "k-" + w.kind, text: w.text });
+    w.sources.forEach(function (s) { var l = sourceLink(s); if (l) item.appendChild(l); });
+    warnings.appendChild(item);
+  });
+}
+
+document.getElementById("mult").addEventListener("input", function (e) {
+  scenario.devMultiplier = Number(e.target.value); renderScenario();
+});
+document.getElementById("budget").addEventListener("input", function (e) {
+  scenario.budget = numberOrNull(e.target.value); renderScenario();
+});
+document.getElementById("persons").addEventListener("input", function (e) {
+  var n = Math.floor(Number(e.target.value));
+  scenario.persons = Number.isFinite(n) && n >= 1 ? n : 1; renderScenario();
+});
+document.getElementById("addBtn").addEventListener("click", function () {
+  var id = document.getElementById("addPlan").value;
+  if (id) { scenario.mix.push({ plan: id, count: 1 }); renderScenario(); }
+});
+renderStatic();
+renderScenario();
+})();
+</script>
+</body>
+</html>

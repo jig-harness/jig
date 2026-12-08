@@ -377,6 +377,21 @@ describe("the ledger written from the drive state", () => {
     ).toEqual([1]);
   });
 
+  it("refuses to write when a ledger author's permission cannot be read", async () => {
+    const forge = fakeForge(
+      [forgeComment(30, ledgerBody(ledger(50, 9)), "other-bot")],
+      { login: "drive-bot" },
+    );
+    writeFileSync(
+      join(forge.dir, "permissions.json"),
+      JSON.stringify({ "other-bot": null }),
+    );
+    const r = await handoff(forge);
+    expectSpawnExit(r, LEDGER_NOT_WRITTEN_EXIT);
+    expect(r.stderr).toContain("permission could not be read");
+    expect(forge.comments()).toHaveLength(1);
+  });
+
   it("never overwrites a ledger in a version this code does not read", async () => {
     const v9 = ledgerBody(ledger(3)).replace(
       '"ledgerVersion":2',

@@ -32,6 +32,7 @@ const FORGE = JSON.stringify(join(SCRIPTS, "lib", "state", "ledger-forge.ts"));
 const TAKEOVER = JSON.stringify(
   join(SCRIPTS, "lib", "driver", "takeover-check.ts"),
 );
+const RUNTIME = JSON.stringify(join(SCRIPTS, "lib", "driver", "runtime.ts"));
 const ID = `{ actor: "wt-bbbbbbbbbbbbbbbb", clone: "clone-b", login: "drive-bot" }`;
 
 /** Run `body` (with driver, ledger, forge, takeover and filesystem modules in scope) in a subprocess. */
@@ -213,6 +214,33 @@ console.log("DRIVER " + process.env.DRIVE_PR_LEDGER_DRIVER);`,
       expect(r.stdout).toContain("DRIVER undefined");
     });
   }
+
+  it("holds the pass when a rival claim's author permission cannot be read", async () => {
+    const rival = forgeComment(900, claim("clone-c", 2), "other");
+    const forge = fakeForge([rival], { login: "drive-bot" });
+    writeFileSync(
+      join(forge.dir, "permissions.json"),
+      JSON.stringify({ other: null }),
+    );
+    const r = await probe(
+      forge,
+      `const { driverRuntime } = await import(${RUNTIME});
+console.log("RENEWAL " + (await t.standDownOnNewerClaim("999")));
+console.log("PASS " + (await t.standDownOnNewerClaim("999", { beforePass: true })));
+const stop = driverRuntime.stopProbe;
+console.log("PROBE " + stop?.state + " " + stop?.failure + " " + stop?.retrySafe);
+console.log("DRIVER " + (process.env.DRIVE_PR_LEDGER_DRIVER !== undefined));`,
+      { DRIVE_PR_LEDGER_DRIVER: driverEnv("clone-b") },
+    );
+    expectSpawnExit(r, 0);
+    // A heartbeat renewal keeps waiting; the guard before a pass holds the
+    // drive, since the unread claim may be a successor's.
+    expect(r.stdout).toContain("RENEWAL null");
+    expect(r.stdout).toContain("PASS 1");
+    expect(r.stdout).toContain("PROBE TAKEOVER_AUTHORITY_UNREADABLE read true");
+    expect(r.stdout).toContain("DRIVER true");
+    expect(r.stderr).toContain("permission could not be read");
+  });
 
   for (const [failure, stdout, code] of [
     ["transport failure", "", 1],

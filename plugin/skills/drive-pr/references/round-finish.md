@@ -107,8 +107,7 @@ The guard (`checkUntriagedThreads` in `finish-round.ts`) refuses only when
   too, not "no record at all". The narrowest case is checked via `currentReplyOutcome`, which
   requires the qualifying reply to be the thread's own literal *latest*
   comment. `currentReplyOutcome` shares its primitives with `triage-thread.ts`
-  (`TRUSTED_ASSOCIATIONS` +
-  `qualifyingOutcome`) but is deliberately *stricter* than it: `triage-
+  (verified GitHub author permission and `qualifyingOutcome`) but is deliberately *stricter* than it: `triage-
   thread.ts`'s own "last qualifying reply" scan walks backward and accepts
   the first trusted qualifying reply it finds anywhere in the thread's
   history, which is right for *its* purpose (deciding what outcome a

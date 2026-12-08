@@ -128,9 +128,12 @@ async function readRepository(
 }
 
 /** The forge's login, or undefined when it does not read: the direct read reads it again and reports its failure on its record. */
-async function loginOf(reads: TickReads): Promise<string | null | undefined> {
+async function loginOf(
+  reads: TickReads,
+  repo: string,
+): Promise<string | null | undefined> {
   try {
-    return await reads.login();
+    return await reads.login(repo);
   } catch (error) {
     swallow(
       error,
@@ -366,7 +369,7 @@ export function hubWorldView(
             : request.report.followupSince,
           request.nowMs,
         ),
-        loginOf(own.reads),
+        loginOf(own.reads, request.repo.slug),
       ]);
       const served =
         login === undefined || copies === null
