@@ -1,135 +1,43 @@
 // Whether a test bun names still exists in the source: the check that keeps
 // the nightly baseline (baseline.ts) from naming tests that are gone. A
-// test's full name is its `describe` titles and its own, joined by ` > `;
-// each title must be a string literal in the test file or in a file it
-// imports, directly or not, by a relative path, since shared suites declare
-// tests for the files that import them. A title written with placeholders
-// (a template literal's `${…}`, `test.each`'s `%s`, `%p` and the rest, or
-// `$name` for a row's field) matches any text in their place. A title that
-// is computed some other way, by concatenation say, cannot be found, so its
-// entry is reported: the remedy is to name the test with a literal.
+// test's full name is its `describe` titles and its own, joined by ` > `.
+// Each title must be declared, as the first argument of a `describe`, `test`
+// or `it` call, in the test file or in a file it imports, directly or not,
+// by a relative path, since shared suites declare tests for the files that
+// import them. The files are parsed, so a string that only looks like a
+// title (an assertion's expected text, a fixture, a comment) never counts,
+// and the name's last title must be a test's while the titles before it are
+// blocks'. A declaration is a call to `describe`, `test` or `it`, to one of
+// their modifiers (`test.skip`, `test.if(…)`, `describe.each(…)` and the
+// rest), or to a name the file binds to one: an aliased import from
+// `bun:test`, or a constant such as `const localTest = cond ? test.skip :
+// test`. A title written with placeholders (a template literal's `${…}`,
+// `test.each`'s `%s`, `%p` and the rest, or `$name` for a row's field)
+// matches any text in their place. A title that is computed some other way,
+// by concatenation or a parameter say, cannot be found, so its entry is
+// reported: the remedy is to name the test with a literal.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { parseSync } from "oxc-parser";
 import { UNNAMED } from "./baseline.ts";
 
-/** The string literals of a source, with their placeholders as wildcards. */
+/** Titles with their placeholders as wildcards. */
 export interface Literals {
   plain: Set<string>;
   patterns: RegExp[];
 }
 
-const ESCAPES: Record<string, string> = {
-  n: "\n",
-  t: "\t",
-  r: "\r",
-  b: "\b",
-  f: "\f",
-  v: "\v",
-  "0": "\0",
-};
-
-const QUOTES = new Set(["'", '"', "`"]);
-
-/** Where the `${…}` that opens at `at` ends, past any literal inside it. */
-function skipInterpolation(source: string, at: number): number {
-  let depth = 1;
-  let i = at + 2;
-  while (i < source.length && depth > 0) {
-    const c = source[i] ?? "";
-    if (QUOTES.has(c)) {
-      i = readLiteral(source, i).end;
-      continue;
-    }
-    if (c === "{") depth++;
-    if (c === "}") depth--;
-    i++;
-  }
-  return i;
+/** The titles a source declares: its blocks' and its tests'. */
+export interface Declared {
+  blocks: Literals;
+  tests: Literals;
 }
 
-/** One step through a literal: a character of its text, a `${…}` it splits at, or a line end that cuts it off. */
-type Piece = { text: string; next: number } | { split: number } | { cut: true };
-
-function piece(source: string, i: number, template: boolean): Piece {
-  const c = source[i] ?? "";
-  if (c === "\n" && !template) return { cut: true };
-  if (template && source.startsWith("${", i))
-    return { split: skipInterpolation(source, i) };
-  if (c !== "\\") return { text: c, next: i + 1 };
-  return readEscape(source, i);
-}
-
-const HEX = /^[0-9a-fA-F]+$/;
-
-type Step = { text: string; next: number };
-
-/** The character `length` hex digits after the `\x` or `\u` at `i` spell, when they are all there. */
-function fixedEscape(
-  source: string,
-  i: number,
-  length: number,
-): Step | undefined {
-  const digits = source.slice(i + 2, i + 2 + length);
-  if (digits.length !== length || !HEX.test(digits)) return undefined;
-  return {
-    text: String.fromCharCode(parseInt(digits, 16)),
-    next: i + 2 + length,
-  };
-}
-
-/** The code point `\u{…}` at `i` spells, when it is well formed. */
-function braceEscape(source: string, i: number): Step | undefined {
-  const close = source.indexOf("}", i + 3);
-  const digits = close < 0 ? "" : source.slice(i + 3, close);
-  const point = HEX.test(digits) ? parseInt(digits, 16) : Infinity;
-  if (point > 0x10ffff) return undefined;
-  return { text: String.fromCodePoint(point), next: close + 1 };
-}
-
-/** The escape sequence at `i`, a backslash: its character, and where it ends. */
-function readEscape(source: string, i: number): Step {
-  const next = source[i + 1] ?? "";
-  const plain = { text: next, next: i + 2 };
-  if (next === "x") return fixedEscape(source, i, 2) ?? plain;
-  if (next === "u")
-    return (
-      (source[i + 2] === "{" ? braceEscape(source, i) : undefined) ??
-      fixedEscape(source, i, 4) ??
-      plain
-    );
-  if (next === "\r" && source[i + 2] === "\n") return { text: "", next: i + 3 };
-  return { text: ESCAPES[next] ?? (next === "\n" ? "" : next), next: i + 2 };
-}
-
-/**
- * The literal whose opening quote is at `at`: its text split around each
- * `${…}`, unescaped, and where it ends. A quoted literal a line end cuts off
- * has no parts.
- */
-function readLiteral(
-  source: string,
-  at: number,
-): { parts: string[]; end: number } {
-  const quote = source[at];
-  const parts: string[] = [];
-  let text = "";
-  let i = at + 1;
-  while (i < source.length && source[i] !== quote) {
-    const step = piece(source, i, quote === "`");
-    if ("cut" in step) return { parts: [], end: i };
-    if ("split" in step) {
-      parts.push(text);
-      text = "";
-      i = step.split;
-    } else {
-      text += step.text;
-      i = step.next;
-    }
-  }
-  return i < source.length
-    ? { parts: [...parts, text], end: i + 1 }
-    : { parts: [], end: i };
-}
+const emptyLiterals = (): Literals => ({ plain: new Set(), patterns: [] });
+const emptyDeclared = (): Declared => ({
+  blocks: emptyLiterals(),
+  tests: emptyLiterals(),
+});
 
 const escapeRegex = (text: string) =>
   text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -140,20 +48,7 @@ const EACH_PLACEHOLDER = /%[spdifjo#]|\$[A-Za-z_][\w.]*/;
 /** The fewest characters outside placeholders a literal needs to count as a title. */
 const MIN_FIXED_TEXT = 8;
 
-/** Where the comment at `at` ends, or undefined when none starts there. */
-function commentEnd(source: string, at: number): number | undefined {
-  const [open, close] = source.startsWith("//", at)
-    ? ["//", "\n"]
-    : source.startsWith("/*", at)
-      ? ["/*", "*/"]
-      : [];
-  if (!open || !close) return undefined;
-  const end = source.indexOf(close, at + open.length);
-  if (end < 0) return source.length;
-  return close === "*/" ? end + close.length : end;
-}
-
-/** Record one literal's parts as a plain title, or as a pattern when it has placeholders. */
+/** Record one title's parts as a plain title, or as a pattern when it has placeholders. */
 function record(parts: string[], into: Literals): void {
   if (!parts.length) return;
   const whole = parts.join("");
@@ -162,7 +57,7 @@ function record(parts: string[], into: Literals): void {
     return;
   }
   const fixed = parts.map((part) => part.split(EACH_PLACEHOLDER));
-  // A literal that is mostly placeholders would match any title.
+  // A title that is mostly placeholders would match any name.
   if (fixed.flat().join("").trim().length < MIN_FIXED_TEXT) return;
   const pattern = fixed
     .map((pieces) => pieces.map(escapeRegex).join("[^]*"))
@@ -170,68 +65,224 @@ function record(parts: string[], into: Literals): void {
   into.patterns.push(new RegExp(`^${pattern}$`));
 }
 
-/** The literals of a source, skipping comments. */
-export function literals(
-  source: string,
-  into: Literals = { plain: new Set(), patterns: [] },
-): Literals {
-  let i = 0;
-  while (i < source.length) {
-    const past = commentEnd(source, i);
-    if (past !== undefined) i = past;
-    else if (QUOTES.has(source[i] ?? "")) {
-      const { parts, end } = readLiteral(source, i);
-      record(parts, into);
-      i = end;
-    } else i++;
+/** What the oxc tree holds that the walk reads. */
+interface AstNode {
+  type: string;
+  [key: string]: unknown;
+}
+
+const isNode = (value: unknown): value is AstNode =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof (value as { type?: unknown }).type === "string";
+
+/** A node's child nodes, in source order. */
+const childrenOf = (node: AstNode): AstNode[] =>
+  Object.entries(node)
+    .filter(([key]) => key !== "parent")
+    .flatMap(([, value]) => (Array.isArray(value) ? value : [value]))
+    .filter(isNode);
+
+function walk(node: AstNode, visit: (node: AstNode) => void): void {
+  visit(node);
+  for (const child of childrenOf(node)) walk(child, visit);
+}
+
+const identifier = (node: unknown): string | undefined =>
+  isNode(node) && node.type === "Identifier" ? String(node.name) : undefined;
+
+/** The string a literal node spells, as its text split around each `${…}`; none for any other node. */
+function literalParts(node: unknown): string[] | undefined {
+  if (!isNode(node)) return undefined;
+  if (node.type === "Literal" && typeof node.value === "string")
+    return [node.value];
+  if (node.type !== "TemplateLiteral" || !Array.isArray(node.quasis))
+    return undefined;
+  return (node.quasis as AstNode[]).map((quasi) => {
+    const value = quasi.value as { cooked?: string | null; raw: string };
+    return value.cooked ?? value.raw;
+  });
+}
+
+/** What a test-declaring function declares. */
+type Kind = "block" | "test";
+
+/** bun's test-declaring functions, as `bun:test` exports them and as globals. */
+const DECLARERS: Record<string, Kind> = {
+  describe: "block",
+  test: "test",
+  it: "test",
+};
+
+/** The modifiers a declarer carries, each declaring what the declarer does: `test.skip`, `test.if(…)`, `describe.each(…)`. */
+const MODIFIERS = new Set([
+  "skip",
+  "only",
+  "todo",
+  "if",
+  "skipIf",
+  "todoIf",
+  "each",
+  "failing",
+  "concurrent",
+  "serial",
+]);
+
+/**
+ * What a callee declares, when it is a declarer: a bound name, or a modifier
+ * of one, or the call a modifier such as `.if(…)` or `.each(…)` returns.
+ */
+function declares(
+  node: unknown,
+  bound: ReadonlyMap<string, Kind>,
+): Kind | undefined {
+  if (!isNode(node)) return undefined;
+  const name = identifier(node);
+  if (name !== undefined) return bound.get(name);
+  if (node.type === "MemberExpression") {
+    const property = identifier(node.property);
+    return !node.computed && property && MODIFIERS.has(property)
+      ? declares(node.object, bound)
+      : undefined;
   }
+  if (node.type === "CallExpression") {
+    const callee = node.callee;
+    return isNode(callee) && callee.type === "MemberExpression"
+      ? declares(callee, bound)
+      : undefined;
+  }
+  if (node.type === "ConditionalExpression") {
+    const yes = declares(node.consequent, bound);
+    return yes !== undefined && yes === declares(node.alternate, bound)
+      ? yes
+      : undefined;
+  }
+  if (node.type === "ParenthesizedExpression" || node.type === "TSAsExpression")
+    return declares(node.expression, bound);
+  return undefined;
+}
+
+/**
+ * The names a program binds to a declarer: bun's own, an aliased import of
+ * one from `bun:test`, and a constant whose value is a declarer or a
+ * modifier of one, followed until no new name appears.
+ */
+function declarers(program: AstNode): Map<string, Kind> {
+  const bound = new Map(Object.entries(DECLARERS));
+  const constants: AstNode[] = [];
+  walk(program, (node) => {
+    if (
+      node.type === "ImportDeclaration" &&
+      (node.source as AstNode | undefined)?.value === "bun:test"
+    )
+      for (const specifier of (node.specifiers ?? []) as AstNode[]) {
+        const imported = identifier(specifier.imported);
+        const local = identifier(specifier.local);
+        const kind = imported ? DECLARERS[imported] : undefined;
+        if (kind && local) bound.set(local, kind);
+      }
+    if (node.type === "VariableDeclarator" && identifier(node.id))
+      constants.push(node);
+  });
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const constant of constants) {
+      const name = identifier(constant.id) as string;
+      const kind = declares(constant.init, bound);
+      if (kind && !bound.has(name)) {
+        bound.set(name, kind);
+        grew = true;
+      }
+    }
+  }
+  return bound;
+}
+
+/** A source that does not parse: its titles cannot be read. */
+export class UnparsableSource extends Error {}
+
+function parse(source: string, file: string): AstNode {
+  const parsed = parseSync(file.endsWith(".tsx") ? file : "source.ts", source, {
+    sourceType: "module",
+  });
+  if (parsed.errors.length)
+    throw new UnparsableSource(
+      `${file} does not parse: ${parsed.errors.map((e) => e.message).join("; ")}`,
+    );
+  return parsed.program as unknown as AstNode;
+}
+
+/** The titles a source declares, each a `describe`'s or a test's. */
+export const declaredTitles = (source: string, file = "source.ts"): Declared =>
+  titlesOf(parse(source, file));
+
+function titlesOf(program: AstNode): Declared {
+  const into = emptyDeclared();
+  const bound = declarers(program);
+  walk(program, (node) => {
+    if (node.type !== "CallExpression") return;
+    const kind = declares(node.callee, bound);
+    const parts = kind && literalParts((node.arguments as unknown[])[0]);
+    if (kind && parts)
+      record(parts, kind === "block" ? into.blocks : into.tests);
+  });
   return into;
 }
 
-const IMPORT =
-  /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(["'])(\.{1,2}\/[^"']+)\1/g;
 const EXTENSIONS = ["", ".ts", ".tsx", ".js", ".mjs", "/index.ts"];
 
-/** `source` with each comment replaced by a space: a commented-out import imports nothing. */
-function withoutComments(source: string): string {
-  let out = "";
-  let i = 0;
-  while (i < source.length) {
-    const past = commentEnd(source, i);
-    if (past !== undefined) {
-      out += " ";
-      i = past;
-    } else if (QUOTES.has(source[i] ?? "")) {
-      const { end } = readLiteral(source, i);
-      out += source.slice(i, end);
-      i = end;
-    } else out += source[i++];
-  }
-  return out;
+/** The files that can declare tests: a JSON or text import declares none. */
+const SCRIPT = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+
+/** The specifiers a program imports or re-exports from, static and dynamic. */
+function specifiers(program: AstNode): string[] {
+  const found: string[] = [];
+  walk(program, (node) => {
+    const from =
+      node.type === "ImportDeclaration" ||
+      node.type === "ExportNamedDeclaration" ||
+      node.type === "ExportAllDeclaration" ||
+      node.type === "ImportExpression"
+        ? literalParts(node.source)
+        : undefined;
+    if (from?.length === 1 && from[0] !== undefined) found.push(from[0]);
+  });
+  return found;
 }
 
 /** The relative imports of `file` that resolve to a file under `root`. */
-function imports(root: string, file: string, source: string): string[] {
+function imports(root: string, file: string, program: AstNode): string[] {
   const found: string[] = [];
-  for (const match of withoutComments(source).matchAll(IMPORT)) {
-    const base = resolve(dirname(file), match[2] ?? "");
+  for (const specifier of specifiers(program)) {
+    if (!/^\.{1,2}\//.test(specifier)) continue;
+    const base = resolve(dirname(file), specifier);
     const path = EXTENSIONS.map((ext) => base + ext).find(
       (candidate) => existsSync(candidate) && statSync(candidate).isFile(),
     );
     const inside = path && !relative(root, path).startsWith("..");
-    if (path && inside && !path.split(sep).includes("node_modules"))
+    if (
+      path &&
+      inside &&
+      SCRIPT.test(path) &&
+      !path.split(sep).includes("node_modules")
+    )
       found.push(path);
   }
   return found;
 }
 
+const merge = (from: Literals, into: Literals) => {
+  for (const text of from.plain) into.plain.add(text);
+  into.patterns.push(...from.patterns);
+};
+
 /** Finds test titles in a test file and what it imports; reads each file once. */
 export class TitleIndex {
   private readonly perFile = new Map<
     string,
-    { literals: Literals; imports: string[] }
+    { declared: Declared; imports: string[] }
   >();
-  private readonly perTest = new Map<string, Literals>();
+  private readonly perTest = new Map<string, Declared>();
   private readonly root: string;
   constructor(root: string) {
     this.root = root;
@@ -241,26 +292,27 @@ export class TitleIndex {
     let known = this.perFile.get(path);
     if (!known) {
       const source = readFileSync(path, "utf8");
+      const program = parse(source, relative(this.root, path));
       known = {
-        literals: literals(source),
-        imports: imports(this.root, path, source),
+        declared: titlesOf(program),
+        imports: imports(this.root, path, program),
       };
       this.perFile.set(path, known);
     }
     return known;
   }
 
-  /** The literals of the test file and every file it reaches by a relative import. */
-  private closure(file: string): Literals {
+  /** The titles the test file and every file it reaches by a relative import declare. */
+  private closure(file: string): Declared {
     let all = this.perTest.get(file);
     if (all) return all;
-    all = { plain: new Set(), patterns: [] };
+    all = emptyDeclared();
     const queue = [resolve(join(this.root, file))];
     const seen = new Set(queue);
     for (let path = queue.shift(); path; path = queue.shift()) {
-      const { literals: found, imports: next } = this.read(path);
-      for (const text of found.plain) all.plain.add(text);
-      all.patterns.push(...found.patterns);
+      const { declared, imports: next } = this.read(path);
+      merge(declared.blocks, all.blocks);
+      merge(declared.tests, all.tests);
       for (const imported of next)
         if (!seen.has(imported)) {
           seen.add(imported);
@@ -272,22 +324,32 @@ export class TitleIndex {
   }
 
   /**
-   * Whether every title of `name` is found. A title may itself hold ` > `,
-   * so the name's parts are matched as runs of one or more parts each.
+   * Whether `name` is declared: each title before the last a block's, the
+   * last a test's, or a block's for a hook's failure, `(unnamed)`. A title
+   * may itself hold ` > `, so the name's parts are matched as runs of one or
+   * more parts each. Throws an UnparsableSource for a file that does not parse.
    */
   has(file: string, name: string): boolean {
     const found = this.closure(file);
-    const matches = (title: string) =>
-      found.plain.has(title) ||
-      found.patterns.some((pattern) => pattern.test(title));
+    const matches = (titles: Literals, title: string) =>
+      titles.plain.has(title) ||
+      titles.patterns.some((pattern) => pattern.test(title));
     const parts = name.split(" > ");
-    if (parts.at(-1) === UNNAMED) parts.pop();
-    const reachable = [true];
+    const hook = parts.at(-1) === UNNAMED;
+    if (hook) parts.pop();
+    if (!parts.length) return hook;
+    const run = (start: number, end: number) =>
+      parts.slice(start, end).join(" > ");
+    // blocks[end]: the first `end` parts are a chain of block titles.
+    const blocks = [true];
     for (let end = 1; end <= parts.length; end++)
-      reachable[end] = Array.from({ length: end }, (_, start) => start).some(
-        (start) =>
-          reachable[start] && matches(parts.slice(start, end).join(" > ")),
+      blocks[end] = Array.from({ length: end }, (_, start) => start).some(
+        (start) => blocks[start] && matches(found.blocks, run(start, end)),
       );
-    return reachable[parts.length] === true;
+    if (hook) return blocks[parts.length] === true;
+    return Array.from({ length: parts.length }, (_, start) => start).some(
+      (start) =>
+        blocks[start] && matches(found.tests, run(start, parts.length)),
+    );
   }
 }

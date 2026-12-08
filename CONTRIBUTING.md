@@ -502,7 +502,10 @@ recorded with the text its failure message holds
 (`{ name: "(unnamed)", failure: "EBUSY: resource busy or locked" }`), so it
 excuses only that failure and never another hook failing in the same scope.
 `bun run gates` fails on an entry whose test can no longer be found
-(`scripts/check-nightly-baseline.ts`).
+(`scripts/check-nightly-baseline.ts`): each title must be declared by a
+`describe`, `test` or `it` call in the test file or a file it imports, the
+last one a test's, so a string that only looks like a title never keeps an
+entry alive.
 
 ### Where Jig's gates fall short
 

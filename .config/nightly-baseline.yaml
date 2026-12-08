@@ -28,14 +28,14 @@ groups:
         - "jig dispatch probe --apply > runs the tick of the repository a new review comment landed on, and none the next minute"
         - "jig dispatch probe --apply > wakes nothing and exits 1 when the forge does not answer"
       plugin/dispatch/__tests__/codex.test.ts:
-        - "jig dispatch --apply picks up an item on a Codex account > starts a headless Codex pass with the bypass, bound through CODEX_HOME, and keeps the route for the implementer"
+        - "jig dispatch --apply picks up an item on a Codex account > starts a headless Codex pass with the bypass and the host's drive.codex_pass_args, bound through CODEX_HOME, and keeps the route for the implementer"
       plugin/dispatch/__tests__/drift.test.ts:
         - "stage drift > reports a drive whose unresolved threads rose across two rounds as drifting, and notifies it once"
       plugin/dispatch/__tests__/failed-rearm.test.ts:
         - "a failed re-arm > of a pull request behind its branch is held, notified once with both heads and the recovery"
       plugin/dispatch/__tests__/failure-ledger.test.ts:
         - "jig dispatch backs off a label write that keeps failing > waits between tries, notifies a person once past three failures in a row, and clears the row once the write succeeds"
-        - "jig dispatch tells a person about a repository whose turn keeps failing > notifies after three failing ticks in a row, and one tick that reads it whole clears the row and retires the notice"
+        - "jig dispatch tells a person about a repository whose turn keeps failing > notifies each scope on its own under failures.group: scope, after three failing ticks in a row, and one tick that reads it whole clears the row and retires the notice"
       plugin/dispatch/__tests__/followup-death.test.ts:
         - "runs a follow-up that died again once, past its stale failed marker, and hands a second death to a person"
       plugin/dispatch/__tests__/followup-lane.test.ts:
@@ -97,7 +97,7 @@ groups:
         - "a silent driver no launch started > is taken over once this clone's doctor reads its holder DEAD"
         - "a silent driver no launch started > is taken over once this clone's doctor reads its holder WEDGED"
       plugin/dispatch/__tests__/pickup.test.ts:
-        - "jig dispatch --apply picks up assigned items > does not pick an item up again once its pass ended without claiming it"
+        - "jig dispatch --apply picks up assigned items > asks a person, once, whether to pick an item up again once its pass ended without claiming it"
         - "jig dispatch --apply picks up assigned items > gives an assigned todo item exactly one headless do-item pass across three ticks, on Orca's own answer"
         - "jig dispatch --apply picks up assigned items > holds a pickup its start rules refused, with the reason, until the item changes"
         - "jig dispatch --apply picks up assigned items > keeps the route on the record for the implementer, and runs the pass without it"
@@ -116,7 +116,7 @@ groups:
         - "a parked drive whose pull request conflicts with its base > is re-driven once for its head, carrying stale rather than parked while it is owed"
         - "a parked drive whose pull request conflicts with its base > needs a person once the re-drive stops 9 at the same pair, and is re-driven again when the base moves"
         - "a parked drive whose pull request conflicts with its base > stays parked while the forge reports it mergeable or is still computing"
-        - "jig dispatch --apply re-drives a drive that stopped on a conflict > gives a converged re-drive that stops 9 one more attempt under the new key, then tells a person"
+        - "jig dispatch --apply re-drives a drive that stopped on a conflict > re-drives a converged conflict once per pair of heads, then tells a person"
         - "jig dispatch --apply re-drives a drive that stopped on a conflict > makes a new attempt when the base moves, and when the head moves, and tells a person of each stop"
         - "jig dispatch --apply re-drives a drive that stopped on a conflict > reads another exit of a re-drive as the table says for that exit"
         - "jig dispatch --apply re-drives a drive that stopped on a conflict > tells a person once when its own re-drive stops 9 at the same change, and launches nothing more"

@@ -15,7 +15,7 @@ import {
   reportFindings,
 } from "../lib/findings.ts";
 import { readBaseline } from "./nightly/baseline.ts";
-import { TitleIndex } from "./nightly/titles.ts";
+import { TitleIndex, UnparsableSource } from "./nightly/titles.ts";
 
 export const BASELINE_FILE = ".config/nightly-baseline.yaml";
 const RULE = "nightly-baseline";
@@ -38,7 +38,14 @@ export function checkNightlyBaseline(root = "."): number {
   for (const { platform, file, name } of entries) {
     const path = join(root, file);
     const present = existsSync(path) && statSync(path).isFile();
-    if (present && titles.has(file, name)) continue;
+    let declared: boolean;
+    try {
+      declared = present && titles.has(file, name);
+    } catch (error) {
+      if (!(error instanceof UnparsableSource)) throw error;
+      return couldNotCheck(RULE, error.message);
+    }
+    if (declared) continue;
     findings.push({
       rule: RULE,
       file: BASELINE_FILE,

@@ -90,3 +90,15 @@ test("a malformed or duplicated entry fails the check, and a missing baseline ca
   );
   expectSpawnExit(run(repo(undefined)), 2);
 });
+
+test("a recorded test file that does not parse cannot be checked", () => {
+  const root = repo(
+    group('      lib/a.test.ts: ["outer > spells the path"]\n'),
+  );
+  writeFileSync(join(root, "lib/a.test.ts"), 'describe("outer", () => {\n');
+  const result = run(root);
+  expectSpawnExit(result, 2);
+  expect(result.stderr.toString() + result.stdout.toString()).toContain(
+    "does not parse",
+  );
+});
