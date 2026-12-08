@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { maskCredentials } from "../../shared/credentials.ts";
 import {
   TRUNCATED_LINE,
+  createDiagnosticRedactor,
   createRedactor,
 } from "../lib/runtime/process-spool.ts";
 
@@ -128,6 +129,20 @@ describe("credential value boundaries", () => {
       }
     });
   }
+});
+
+describe("diagnostic redaction boundaries", () => {
+  test("omits an environment value that contains a credential-shaped substring", () => {
+    const secret = "private-prefix token=abc private-suffix";
+    const input = `before ${secret} after\n`;
+    for (let at = 0; at <= input.length; at++) {
+      const redact = createDiagnosticRedactor([secret]);
+      const output = redact(input.slice(0, at)) + redact(input.slice(at), true);
+      expect(output).toBe("before [omitted] after\n");
+      expect(output).not.toContain("private-prefix");
+      expect(output).not.toContain("private-suffix");
+    }
+  });
 });
 
 describe("ambiguous credential boundaries", () => {

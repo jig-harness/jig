@@ -174,13 +174,13 @@ function createOmissionRedactor(
 export function createDiagnosticRedactor(
   omit: readonly string[],
 ): (chunk: string, final?: boolean) => string {
-  const redactCredentials = createRedactor();
   const redactOmissions = createOmissionRedactor(omit);
+  const redactCredentials = createRedactor();
   return (chunk, final = false) =>
-    redactOmissions(
-      redactCredentials(Buffer.from(chunk), final).toString("utf8"),
+    redactCredentials(
+      Buffer.from(redactOmissions(chunk, final)),
       final,
-    );
+    ).toString("utf8");
 }
 
 /** Keep the tail in memory and bound the file even while a large chunk arrives. */
