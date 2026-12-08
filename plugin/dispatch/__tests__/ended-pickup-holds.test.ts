@@ -810,7 +810,20 @@ it("offers Release when a served claim landed without its launch note", () => {
     reason: `${ambiguousClaimReason(launch.record.id, "#7")} after a lost response`,
     updatedAt,
   };
-  expect(planPickups(input).actions).toEqual([]);
+  const ambiguousNeed = planPickups(input).actions[0];
+  if (ambiguousNeed?.cause !== "pickup-question")
+    throw new Error("expected an ambiguous-claim pickup question");
+  expect(ambiguousNeed.reason).toContain("may have landed");
+  const ambiguousCard = stationDecision(
+    { ...ambiguousNeed, cause: ambiguousNeed.cause },
+    {
+      slug: SLUG,
+      itemsOnForge: true,
+      carriedBy: () => [],
+    },
+  );
+  expect(ambiguousCard?.decision?.call.recommended).toBe("hold");
+  expect(ambiguousCard?.decision?.alreadyDone).not.toContain("claim landed");
 
   launch.refusal = { reason: noteFailure, updatedAt };
 
