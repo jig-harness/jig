@@ -46,7 +46,7 @@ describe("the items a merge closes", () => {
     expect(read.items.map((item) => item.key)).toEqual(["ENG-12", "ENG-13"]);
   });
 
-  test("does not treat reference lines as transition targets when the configured issue-link policy differs", () => {
+  test("does not treat reference prose as a transition target when the configured issue-link policy differs", () => {
     const read = itemOf(
       {
         issue_tracker: { adapter: "linear", team: "ENG" },
@@ -58,7 +58,7 @@ describe("the items a merge closes", () => {
     expect(read.items.map((item) => item.key)).toEqual(["ENG-12"]);
   });
 
-  test("does not treat reference lines as transition targets when issue links are disabled", () => {
+  test("does not treat reference prose as a transition target when issue links are disabled", () => {
     const read = itemOf(
       {
         issue_tracker: { adapter: "linear", team: "ENG" },
@@ -68,6 +68,26 @@ describe("the items a merge closes", () => {
       "eng-12-batch",
     );
     expect(read.items.map((item) => item.key)).toEqual(["ENG-12"]);
+  });
+
+  test("keeps refs rows from a work-batch inventory after its link policy changes", () => {
+    const body = [
+      "| Issue | Commits | What changed |",
+      "| --- | --- | --- |",
+      "| Refs ENG-12 | `abc1234` | Keeps the table's inventory |",
+      "| Refs ENG-13 | `def5678` | Preserves every batch member |",
+    ].join("\n");
+    for (const issueLink of ["closes", "none"]) {
+      const read = itemOf(
+        {
+          issue_tracker: { adapter: "linear", team: "ENG" },
+          pull_requests: { issue_link: issueLink },
+        },
+        body,
+        "eng-12-batch",
+      );
+      expect(read.items.map((item) => item.key)).toEqual(["ENG-12", "ENG-13"]);
+    }
   });
 
   test("a refs-policy batch reads qualified GitHub issue-link lines", () => {

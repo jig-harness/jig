@@ -338,6 +338,33 @@ function repositoryFromPullRequestUrl(url: string): string | undefined {
 }
 
 /** The item the merge closes and the epics it is part of. */
+function batchInventoryReferenceKeys(
+  body: string,
+  keys: IssueKeys,
+  qualifiedRepository: string | undefined,
+  includeBare: boolean,
+): string[] {
+  const lines = body.split(/\r?\n/);
+  const header = /^\s*\|\s*issue\s*\|\s*commits\s*\|\s*what changed\s*\|\s*$/i;
+  const separator = /^\s*\|[\s:|-]+\|\s*$/;
+  const rows: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!header.test(lines[index] ?? "")) continue;
+    if (!separator.test(lines[index + 1] ?? "")) continue;
+    for (let row = index + 2; row < lines.length; row += 1) {
+      const line = lines[row] ?? "";
+      if (!/^\s*\|/.test(line)) break;
+      rows.push(line);
+    }
+  }
+  return referencedKeys(
+    rows.join("\n"),
+    keys,
+    qualifiedRepository,
+    includeBare,
+  );
+}
+
 export function itemOf(
   values: Record<string, unknown>,
   body: string,
@@ -383,6 +410,12 @@ export function itemOf(
       ...(issueLink === "refs"
         ? referencedKeys(body, keys, qualifiedRepository, readBareLinks)
         : []),
+      ...batchInventoryReferenceKeys(
+        body,
+        keys,
+        qualifiedRepository,
+        readBareLinks,
+      ),
     ]),
   ];
   const fromBranch = keyFromBranch(branch, keys, branchPattern(values));
