@@ -54,7 +54,7 @@ make, use the entry's term instead.
 - **Scaffolding** — everything in a repo that exists to guide agents (and
   humans): instruction files, *skills*, *rules*, glossaries, checkers. Not the
   product code itself.
-- **Software factory** — a way of producing software in which work enters in a
+- <a id="software-factory"></a>**Software factory** — a way of producing software in which work enters in a
   standard form, passes through the same stations and checks every time, and
   comes out measured, so output stays predictable as volume grows. When AI
   agents run the stations, the factory depends on the repository's
@@ -68,7 +68,7 @@ make, use the entry's term instead.
   of them, from pick-up to a merged pull request and its follow-ups. The
   *dispatcher* is no station: it starts stations of the line when nobody is at
   the keyboard. See [FACTORY.md](FACTORY.md).
-- **Line** (execution line) — the row of *stations* one work item passes
+- <a id="line"></a>**Line** (execution line) — the row of *stations* one work item passes
   through once a team has decided to build it: pick-up, build, open, drive,
   repair, merge and follow-up. Follow-up items enter it again at pick-up,
   so the line is a loop. The *dispatcher* starts its stations when nobody is
