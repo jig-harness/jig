@@ -121,6 +121,25 @@ async function replayPickupClaim(
         reason: `launch record ${launch} may have written ${key}, but its marker has no post-write claim record; recover the ambiguous claim before another pickup`,
       };
   }
+  return replayRecordedClaim(
+    tracker,
+    key,
+    launch,
+    previous,
+    person,
+    usesMarker,
+  );
+}
+
+/** Re-read a recorded claim and confirm that no later marker supersedes it. */
+async function replayRecordedClaim(
+  tracker: Tracker,
+  key: string,
+  launch: string,
+  previous: PickupClaimAttempt["previous"],
+  person: string | undefined,
+  usesMarker: boolean,
+): Promise<ClaimResult | null> {
   const issue = await tracker.poolIssue(key);
   if (previous === "refused")
     return stateRefusal(
