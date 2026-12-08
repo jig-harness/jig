@@ -83,8 +83,19 @@ test("the website sync stage rejects malformed records without Git history", asy
     const commit = "1".repeat(40);
     writeFileSync(path, `commit: ${commit}\n`);
     expect(await stage.check(root)).toBe(1);
+    const script = join(process.cwd(), "scripts/check-website-sync-record.ts");
+    expectSpawnExit(
+      Bun.spawnSync([process.execPath, script], { cwd: root }),
+      1,
+      "check-website-sync-record malformed record",
+    );
     writeFileSync(path, `commit: ${commit}\ndate: "2026-01-01"\n`);
     expect(await stage.check(root)).toBe(0);
+    expectSpawnExit(
+      Bun.spawnSync([process.execPath, script], { cwd: root }),
+      0,
+      "check-website-sync-record valid record",
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

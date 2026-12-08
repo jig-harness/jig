@@ -87,7 +87,4 @@ export function checkWebsiteSyncRecord(root: string): number {
   }
 }
 
-if (import.meta.main)
-  cli(() =>
-    checkWebsiteSyncRecord(join(import.meta.dir, "..")) === 0 ? 0 : 2,
-  );
+if (import.meta.main) cli(() => checkWebsiteSyncRecord(process.cwd()));
