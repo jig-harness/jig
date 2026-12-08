@@ -55,6 +55,31 @@ so moves that are harmless alone collide here.
 - **Install only with `bun install`**: another package manager writes its own
   lockfile beside `bun.lock` and installs versions the gates and CI do not
   test.
+- **Never edit an installed dependency**: on Linux `bun install` hardlinks
+  every installed file from Bun's global cache (each worktree's file is the
+  same file on disk as the cache's, not a copy), so one in-place edit under
+  `node_modules` changes that dependency in every worktree on the machine.
+  The install's `postinstall` step (a script the package manager runs after
+  each install; `scripts/protect-installed-dependencies.ts`) therefore makes
+  each shared file read-only. It covers the root install; `website/` has its
+  own install, which it does not cover.
+  `scripts/vendored-sources.ts` holds the vendored copies to the published
+  bytes (`.config/vendored-sources.yaml`). Change a dependency's behaviour by
+  bumping it in `package.json` and `bun.lock`, or with a patch committed to
+  the repository: `bun patch <package>` makes a private copy, which may keep
+  a read-only mode; only after `bun patch` (never before it: until then the
+  files are still shared with the cache), `chmod -R u+w node_modules/<package>`
+  lets you edit that copy, and `bun patch --commit <package>` records the patch. A
+  check that reports a modified installed dependency (one that does not match
+  its published bytes) is answered by reinstalling it from a clean cache
+  (remove this worktree's `node_modules` and reinstall with Bun from a clean
+  source), never by
+  refreshing a vendored copy from it; other worktrees holding the same
+  modified file report it the same way and reinstall too. A vendored copy
+  that is stale against an installed dependency that verifies, or that was
+  just reinstalled, is refreshed with its regenerate command as usual. A CI
+  install with scripts off skips the read-only step; those checkouts are not
+  shared.
 - **Suite runs admitted by the machine's load**: `bun run test`, and so
   `bun run gates`, runs the suite under the machine-wide resource lock
   ([M12](modules/M12-parallel-agent-ergonomics/README.md)'s
@@ -521,6 +546,7 @@ meet a rule:
 | `check-licences`, `check-changelog`, `check-audit-fit`, `change-areas --check`, `review-risk --check`, `check-workflow-safety` | Findings name no rule and are not annotated in CI | Their messages already name the file and the fix in prose; moving them to the shared format is open work |
 | `check-instruction-paths` | Findings name no rule or fix | It reports through M2's referenced-paths check, whose output format belongs to M2 |
 | `check-schedules-declared` | Findings name no rule and no file or line, and are not annotated in CI | It reports through M11's heartbeat check (`UNDECLARED <id> …`), whose output format belongs to M11 |
+| `check-hub-telemetry` | Findings name no rule and are not annotated in CI | It reports through M11's no-dark-instruments, event-schema and heartbeat checks, whose output formats belong to M11 |
 | The ratchet (`bun run quality`) | A missing merge base passes locally, reported as skipped | So the pre-push hook works in a shallow clone; CI, the authority, exits 2 |
 | Unused code (`bun run deadcode`, fallow) | Entry points are declared by folder pattern in `.fallowrc.jsonc` (the scripts, tools, skill scripts and reference gates folders) rather than file by file | Those folders hold the scripts a hook, CI, a skill or a reader runs by path; listing each from its invocation is open work |
 

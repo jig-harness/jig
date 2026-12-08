@@ -25,9 +25,11 @@ import {
   asObject,
   CREDENTIAL_MS,
   DRIVE_POLLS_CAPABILITY,
+  DRIVE_POLLS_KIND,
   LINE_PART_CAPABILITY,
   readHello,
   readReport,
+  type ReportRecord,
   REPORT_BUSY_CODE,
   REPORT_BYTES,
   ROTATE_MS,
@@ -36,10 +38,12 @@ import {
 import { hostPartition } from "./partitions.ts";
 import type { HubPorts } from "./ports.ts";
 import { codedResponse } from "./routes.ts";
+import { METRIC } from "./signals.ts";
 import type { HubRequest, HubResponse, RequestHandler } from "./serving.ts";
 import type { UnitContext } from "./unit.ts";
 
-type HostPorts = Pick<HubPorts, "storage" | "observability">;
+type HostPorts = Pick<HubPorts, "storage" | "observability"> &
+  Partial<Pick<HubPorts, "clock">>;
 type Answer = Promise<Outcome<HubResponse>>;
 const AUTH_FAILURE = "a live host credential is required";
 const REPORT_RETRY_MS = 250;
@@ -63,6 +67,8 @@ interface HostOptions {
   readonly readWorld?: HostCall;
   /** The change feed (`changes.ts`), which the watch credential may call too. */
   readonly changes?: HostCall;
+  /** The hub's `health` (`health.ts`), which the watch credential may call too. */
+  readonly health?: (context: UnitContext) => Answer;
 }
 
 type HostCall = (
@@ -211,6 +217,7 @@ async function report({
     },
   );
   if (!saved.ok) return saved;
+  if (!saved.value.stale) countSavedPolls(ports, context, auth.host, page);
   if (saved.value.stale)
     return ok(
       codedResponse(409, "stale-report", "a newer revision is already stored"),
@@ -236,6 +243,31 @@ async function report({
       refused.length > 0 ? { acknowledgement, refused } : { acknowledgement },
     ),
   );
+}
+
+/**
+ * The polls a host's drive passes did not make while the change feed held
+ * their wait, as the host reported them: one sample per repository and day.
+ */
+function countSavedPolls(
+  ports: HostPorts,
+  context: UnitContext,
+  host: string,
+  page: { readonly records: readonly ReportRecord[] },
+): void {
+  const { observability, clock } = ports;
+  if (clock === undefined) return;
+  for (const record of page.records) {
+    if (record.kind !== DRIVE_POLLS_KIND) continue;
+    const polls = asObject(record.body)?.polls;
+    if (typeof polls !== "number" || !Number.isFinite(polls)) continue;
+    observability.metric(context, {
+      name: METRIC.changesPollsSaved,
+      value: polls,
+      at: clock.now(),
+      labels: { host, repository: record.repository, day: record.key },
+    });
+  }
 }
 
 async function authenticate(
@@ -368,7 +400,12 @@ export function hostRoutes(
       },
     ],
   ]);
-  const { readWorld, changes } = options;
+  const { readWorld, changes, health } = options;
+  if (health)
+    routes.set(
+      "health",
+      wrapHost(options, ({ context }) => health(context), true),
+    );
   if (readWorld)
     routes.set(
       "read",

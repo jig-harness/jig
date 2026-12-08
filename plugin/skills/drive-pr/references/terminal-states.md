@@ -652,9 +652,14 @@ entries. A gate whose keys did not move records a round of no movement, which en
 in a row (`newFindings > fixedFindings`; a tie does not diverge) with a
 finding still open park `divergence-stop`
 ([`HITL_PARKED`](../../../protocol/drive-exits.md)).
-Only a **Continue driving** answer clears the count. Any other answer to
-either circuit park is recorded as `circuitStop`: every later launch stops
-with `INDETERMINATE` without asking again, until a person's `--past-ceiling`.
+**Continue driving** clears the count. **Allow one more budget** raises the
+ceiling. Both choices take effect with or without a note, and the next pass
+receives the note. A different choice or a free answer records
+`circuitStop`. Every later launch stops with `INDETERMINATE` until a person
+arms with `--past-ceiling`. The driver's closing report names the park and
+the answer (`person_stop`) with cause `needs-person` and a next step that
+carries the answer out or arms past the ceiling, not the tool-failure entry
+of `INDETERMINATE`. Dispatch reports the exit as `stopped by person`.
 
 **A second, earlier guard catches the spin `--max-rounds` only bounds**: the
 stall stop ([`STALLED`](../../../protocol/drive-exits.md)). Each ROUND_READY gate fingerprints the observable

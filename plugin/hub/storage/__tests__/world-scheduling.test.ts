@@ -54,7 +54,7 @@ function fixture() {
         _context: UnitContext,
         sample: { name: string; value: number },
       ) => {
-        if (sample.name === "hub.world.drift") metrics.push(sample.value);
+        if (sample.name === "hub_world_drift") metrics.push(sample.value);
         return ok(undefined);
       },
     },
@@ -509,7 +509,6 @@ test.each(["facts", "threads"])(
             call: async (_unit, request) => {
               let body: unknown = [];
               if (request.path.endsWith("/pulls/1")) {
-                reads++;
                 body = {
                   state: "open",
                   labels: [{ name: "drive" }],
@@ -518,6 +517,8 @@ test.each(["facts", "threads"])(
                   head: { sha: "a".repeat(40) },
                 };
               } else if (request.path.includes("/check-runs?")) {
+                // Once per pull read; the header is read again after the files.
+                reads++;
                 body = { check_runs: [] };
               } else if (
                 request.path.includes("/reviews?") &&

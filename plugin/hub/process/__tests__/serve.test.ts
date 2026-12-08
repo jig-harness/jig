@@ -41,6 +41,7 @@ import type { RequestHandler } from "../../core/serving.ts";
 import { FRONT_SECRET_HEADER, startListener } from "../listeners.ts";
 import { openHubSqlite } from "../sqlite.ts";
 import { HUB_JOBS } from "../runner.ts";
+import { readHealthRecord } from "../health-record.ts";
 import { readServeRecord, type RunningHub, startHub } from "../serve.ts";
 import { type HubSettings, parseHubSettings } from "../settings.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
@@ -162,6 +163,43 @@ test("the listeners bind the settings' loopback addresses, recorded in serve.jso
   expect(statSync(socket).mode & 0o777).toBe(0o600);
   const answer = await fetch("http://hub/anything", { unix: socket });
   expect(answer.status).toBe(404);
+});
+
+test("a started hub serves its health on the feed listener and to hosts, and writes it for the doctor", async () => {
+  const settings = settingsIn(SOCKET_FEED);
+  const stop = new AbortController();
+  stops.push(stop);
+  const started = await startHub({
+    settings,
+    identity,
+    stop: stop.signal,
+    jobs: { module: HUB_JOBS, names: hubJobs.JOB_NAMES },
+  });
+  if (!started.ok) throw new Error(started.failure.reason);
+  const hub = started.value;
+  const socket = join(settings.database, "..", "feed", "feed.sock");
+  const answer = await fetch("http://hub/health", { unix: socket });
+  expect(answer.status).toBe(200);
+  const health = (await answer.json()) as { class: string; jobs: unknown[] };
+  expect(["green", "degraded", "stale", "red"]).toContain(health.class);
+  expect(health.jobs.length).toBeGreaterThan(0);
+  // On the host listener it is a host call: a credential is required.
+  const hosted = await fetch(`${url(hub, "host")}/v1/health`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      [NONCE_HEADER]: randomToken(),
+    },
+    body: "{}",
+  });
+  expect(hosted.status).toBe(401);
+  expect(
+    ((await hosted.json()) as { error: { code: string } }).error.code,
+  ).toBe("invalid-credential");
+  const written = readHealthRecord(settings.database);
+  expect(written.ok && written.value?.report.jobs.length).toBe(
+    health.jobs.length,
+  );
 });
 
 test("a feed opened to the front's group leaves the socket to its directory to guard, and never looks the group up", async () => {

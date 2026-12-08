@@ -152,26 +152,50 @@ fact (no closing keyword and no key in the branch name); every `epics` entry
 is still reconciled by step 4, and the deferred findings still apply. Record
 `not-owed` only when `epics` is empty too.
 
-Steps 1 to 3 run once for **each** entry of `items`, and step 4 for each
-item's epic: a batch's every closed item gets its status, its closing comment
-and its epic's reconciliation.
+Steps 1, 3 and 4 run once for **each** entry of `items`, step 2 once for
+all of them, and step 5 for each item's epic: a batch's every closed item
+gets its plan, its status, its closing comment and its epic's
+reconciliation.
 
-1. Read the item: `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/get_issue.ts" <KEY>`.
-2. **Status**: `do-item`'s post-merge status rule decides between done and
-   ops-pending (a step a person takes outside the code remains: an open
-   out-of-tree step or the `manual-ops` label), capped at
-   `do_item.post_merge_state`:
-   `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" post-merge`.
-   Move it with
+1. Read each item and write its JSON to a file of its own:
+   `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/get_issue.ts" <KEY>`.
+2. **Plan where every item ends**, all of them in one call, before any arm
+   moves or files anything:
+
+   ```bash
+   bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" item <issue.json>...
+   ```
+
+   Each step a person still owes for the merge is tracked in exactly one
+   open item, and the plan says which. An item carrying the
+   manual-operations label (`issue_tracker.labels.manual_ops`) is the home
+   of the owed steps: it parks in `ops_pending`, and the out-of-tree arm
+   files no item of its own for them (`fileSteps: false`). Otherwise each
+   unchecked out-of-tree step gets an item of its own from the out-of-tree
+   arm, so no step keeps the merged item open: it moves to
+   `do_item.post_merge_state` (`done` by default), and an item the closing
+   keyword already closed stays closed. It prints one plan per item
+   (`state`, `open`, `stepsHome`, `fileSteps`, `waitsOn`, `closing`,
+   `reason`) and keeps them in the run; `settle` refuses a merge whose items
+   have none. Exit `2` is an issue file it cannot read, a call that does not
+   name every item the merge closes once, or a configuration it cannot read.
+   An item `get_issue.ts` cannot find or read cannot be planned: record the
+   tracker arm `unread`, naming it, which ends the run failed for a person.
+3. **Status**: move each item to its plan's `state` with
    `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" transition <KEY> <state> --post-merge`,
    which refuses a move to done the setting forbids; report a refusal and
-   leave the item where it is. An item that is itself an epic is closed
-   only by the epic rule below.
-3. **Closing comment**: the merge commit, the out-of-tree steps as unchecked
-   boxes, and `closing` from `post-merge` when the item stops short of done.
-   Write it to a file and post it:
+   leave the item where it is. Never reopen an item the merge closed to
+   park it in `ops_pending` when the plan's `state` is `done`. When the move
+   to `ops_pending` prints `skipped` (the tracker names no such state),
+   hold the item in `in_review` instead, as `do-item`'s `manual-ops` rule
+   says. An item that
+   is itself an epic is closed only by the epic rule below.
+4. **Closing comment**: the merge commit; for an item left open, the steps
+   it waits on as unchecked boxes and the plan's `closing`, which names who
+   closes it; for one that ends done, each owed step's own item, so post it
+   once the out-of-tree arm has filed them. Write it to a file and post it:
    `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" comment <KEY> --body-file <file>`.
-4. **The epic** (the item's parent, or an `epics` entry): `do-item`'s
+5. **The epic** (the item's parent, or an `epics` entry): `do-item`'s
    parent-status rule decides its status
    (`${CLAUDE_SKILL_DIR}/../do-item/scripts/reconcile_parent_status.ts`, as
    `../do-item/SKILL.md` Step 5a feeds it). Epic closure requires verified
@@ -208,10 +232,13 @@ pull request with no item, its issue-free form).
 
 ### out-of-tree: steps a person takes outside the code
 
-Each step of `outOfTree.steps` not checked off is done or filed: carry it
-out where your authority covers it, else file it as an item carrying the
-repository's manual-operations label (`issue_tracker.labels.manual_ops`)
-and record it `owed` with the item. The dispatcher keeps that label on the
+Each step of `outOfTree.steps` not checked off is done or tracked in
+exactly one open item: carry it out where your authority covers it; else,
+when the tracker arm's plan made a merged item the steps' home
+(`stepsHome: item`), file nothing and record it `owed` with that item;
+otherwise file it as an item carrying the repository's manual-operations
+label (`issue_tracker.labels.manual_ops`) and record it `owed` with the
+item. The dispatcher keeps that label on the
 merged pull request until every step is checked off or this follow-up ends
 done. A declared section that says "None" (or "N/A") is evidence: `not-owed`. A
 heading with no step and no such statement is an unfilled template:
@@ -477,7 +504,9 @@ settles its arm and is never a reason to stop.
 bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" settle
 ```
 
-It prints one row per arm (verdict, items, evidence) and how the run ends.
+It prints one row per arm (verdict, items, evidence), every merged item
+the run leaves open with its state, what it waits on and who closes it
+(`leftOpen` in `--json`), and how the run ends.
 It refuses (exit `1`, naming each arm) while an arm has no verdict: record
 it, then settle again. Report the table first; when every arm is
 `not-owed`, say so in one line: an honest "nothing is owed" is a result.
@@ -493,7 +522,9 @@ Then end as `settle` says:
 In a run by hand, mark the marker done as soon as the last act succeeds and
 the ending is done. A wait leaves it open. In a session the dispatcher started, the wrapper
 ends the marker; record only what the table's last column says. Its closing
-report comes last, with the `jig dispatch report` command its prompt names.
+report comes last, with the `jig dispatch report` command its prompt names,
+and names each merged item `settle` lists as left open, with its state: a
+run that leaves one open never reads as a plain settled merge.
 
 ## Questions, waits and rate limits
 

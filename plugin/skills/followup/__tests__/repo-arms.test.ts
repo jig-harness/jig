@@ -75,7 +75,8 @@ function integrated(
   gitRun(root, "update-ref", "refs/remotes/origin/main", "HEAD");
   startRun(
     root,
-    factsOf({ changeAreas: areas }),
+    // No item: these runs are about the repository's arms, not the tracker.
+    factsOf({ changeAreas: areas, item: null, items: [] }),
     planArms({ mode: "post-merge", changelog: false, orca: false, off: [] }),
   );
   return root;
@@ -531,7 +532,7 @@ describe("followup.ts with repository arms", () => {
     });
     startRun(
       root,
-      factsOf({ changeAreas: DOCS_AREA }),
+      factsOf({ changeAreas: DOCS_AREA, item: null, items: [] }),
       planArms({ mode: "post-merge", changelog: false, orca: false, off: [] }),
     );
     expectSpawnExit(runScript(root, ["arms"]), 0);

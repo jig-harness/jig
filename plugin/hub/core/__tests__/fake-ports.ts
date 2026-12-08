@@ -143,3 +143,25 @@ export function repositoryAnswer(
   if (path.includes("/pulls?state=open")) return answer(held.open ?? []);
   return null;
 }
+
+/** A completed pull-details GraphQL response. */
+export function pullDetailsAnswer(
+  threads: { id: string; isResolved: boolean }[] = [],
+  closing: { number: number; repository: { nameWithOwner: string } }[] = [],
+): OutboundOutcome<OutboundAnswer> {
+  return ok({
+    body: {
+      repository: {
+        pullRequest: {
+          reviewThreads: { pageInfo: { hasNextPage: false }, nodes: threads },
+          closingIssuesReferences: {
+            pageInfo: { hasNextPage: false },
+            nodes: closing,
+          },
+        },
+      },
+    },
+    status: 200,
+    notModified: false,
+  });
+}

@@ -10,8 +10,14 @@ import type {
 import type { UnitContext } from "../unit.ts";
 import type { HeldTarget } from "../world-operations.ts";
 import { worldReader } from "../world-reader.ts";
+import { worldReader as processWorldReader } from "../../process/world-reader.ts";
+import {
+  ledgerFromState,
+  renderLedger,
+} from "../../../skills/drive-pr/scripts/lib/state/ledger.ts";
+import { freshState } from "../../../skills/drive-pr/scripts/lib/state/schema.ts";
 import { MERGE_PAGES } from "../world-repository.ts";
-import { repositoryAnswer } from "./fake-ports.ts";
+import { pullDetailsAnswer, repositoryAnswer } from "./fake-ports.ts";
 
 const linearId = "01234567-89ab-cdef-0123-456789abcdef";
 const now = 1_800_000_000_000;
@@ -34,26 +40,25 @@ const pull = {
   labels: [{ name: "drive" }],
 };
 
-/** The details query's answer: `threads` (each id and whether it is resolved) and the issues `closing` names. */
-function detailsAnswer(
-  threads: { id: string; isResolved: boolean }[] = [],
-  closing: { number: number; repository: { nameWithOwner: string } }[] = [],
-): OutboundOutcome<OutboundAnswer> {
-  return ok({
-    body: {
-      repository: {
-        pullRequest: {
-          reviewThreads: { pageInfo: { hasNextPage: false }, nodes: threads },
-          closingIssuesReferences: {
-            pageInfo: { hasNextPage: false },
-            nodes: closing,
-          },
+function pullReader(issueComments: unknown[] = []) {
+  return worldReader(
+    {
+      clock: { now: () => now },
+      outbound: {
+        call: async (_context, request) => {
+          if (request.path === "/graphql") return pullDetailsAnswer();
+          let body: unknown = [];
+          if (request.path.endsWith("/pulls/7")) body = pull;
+          if (request.path.includes("/labels?")) body = pull.labels;
+          if (request.path.includes("/check-runs?")) body = { check_runs: [] };
+          if (request.path.includes("/issues/7/comments?"))
+            body = issueComments;
+          return ok({ body, status: 200, notModified: false });
         },
       },
     },
-    status: 200,
-    notModified: false,
-  });
+    [],
+  );
 }
 
 test("a repository read publishes its open inventory and seeds each pull target", async () => {
@@ -110,7 +115,7 @@ test("revalidates every REST resource and reads threads on every active pull ref
         call: async (_context, request) => {
           calls.push(request);
           if (request.path === "/graphql")
-            return detailsAnswer(
+            return pullDetailsAnswer(
               [{ id: "thread", isResolved: true }],
               [{ number: 3, repository: { nameWithOwner: repository } }],
             );
@@ -216,7 +221,7 @@ test("a trusted running ledger triggers active details even when its conversatio
       outbound: {
         call: async (_context, request) => {
           calls.push(request);
-          if (request.path === "/graphql") return detailsAnswer();
+          if (request.path === "/graphql") return pullDetailsAnswer();
           let body: unknown = [];
           if (request.path.endsWith("/pulls/7")) body = { ...pull, labels: [] };
           if (request.path.includes("/check-runs?")) body = { check_runs: [] };
@@ -265,9 +270,25 @@ test("a trusted running ledger triggers active details even when its conversatio
   ).toBe(true);
 });
 
-test("a bot's running ledger triggers active details, an untrusted person's does not", async () => {
-  const runningLedger =
-    '<!-- drive-pr-ledger -->\n<!-- drive-pr-ledger-data\n{"driver":{"state":"running"}}\n-->';
+test("the process reader classifies running, idle and malformed ledgers", async () => {
+  const ledger = (state: "running" | "stopped") => {
+    const rendered = renderLedger(
+      ledgerFromState(freshState(7), {
+        generation: 1,
+        driver: {
+          actor: "drive-bot",
+          clone: "clone",
+          heartbeat: at,
+          state,
+        },
+        narrative: [],
+        claims: [],
+      }),
+    );
+    if ("error" in rendered) throw new Error(rendered.error);
+    return rendered.body;
+  };
+  const runningLedger = ledger("running");
   const by = (login: string, association: string) => ({
     id: 1,
     body: runningLedger,
@@ -276,12 +297,12 @@ test("a bot's running ledger triggers active details, an untrusted person's does
     user: { login },
   });
   let comments: unknown[] = [by("drive-bot[bot]", "NONE")];
-  const reader = worldReader(
+  const reader = processWorldReader(
     {
       clock: { now: () => now },
       outbound: {
         call: async (_context, request) => {
-          if (request.path === "/graphql") return detailsAnswer();
+          if (request.path === "/graphql") return pullDetailsAnswer();
           let body: unknown = [];
           if (request.path.endsWith("/pulls/7")) body = { ...pull, labels: [] };
           if (request.path.includes("/check-runs?")) body = { check_runs: [] };
@@ -305,11 +326,33 @@ test("a bot's running ledger triggers active details, an untrusted person's does
       (fact) => fact.fact === "driveLedgerMayBeActive",
     )?.value;
   };
-  // A bot's association is `NONE` for every reader, and a host may drive under
-  // a bot login; the host still identifies its canonical ledger as its own.
-  expect(await activity()).toBe(true);
-  comments = [by("outsider", "CONTRIBUTOR")];
-  expect(await activity()).toBe(false);
+  const scenarios: [unknown[], boolean][] = [
+    [comments, true],
+    [[{ ...by("drive-bot[bot]", "NONE"), body: ledger("stopped") }], false],
+    [[by("private-member", "CONTRIBUTOR")], true],
+    [
+      [
+        {
+          ...by("private-member", "CONTRIBUTOR"),
+          body: runningLedger.replace('"ledgerVersion":2', '"ledgerVersion":9'),
+        },
+      ],
+      true,
+    ],
+    [
+      [
+        {
+          ...by("private-member", "CONTRIBUTOR"),
+          body: "<!-- drive-pr-ledger -->",
+        },
+      ],
+      true,
+    ],
+  ];
+  for (const [nextComments, expectedActive] of scenarios) {
+    comments = nextComments;
+    expect(await activity()).toBe(expectedActive);
+  }
 });
 
 test("Linear inventory pages use the full served queue and preserve source versions", async () => {
@@ -382,7 +425,7 @@ test("a malformed pull resource row refuses the read without replacing its held 
       clock: { now: () => now },
       outbound: {
         call: async (_context, request) => {
-          if (request.path === "/graphql") return detailsAnswer();
+          if (request.path === "/graphql") return pullDetailsAnswer();
           let body: unknown = [];
           if (request.path.endsWith("/pulls/7")) body = pull;
           if (request.path.includes("/labels?")) body = pull.labels;
@@ -677,23 +720,7 @@ test("a pull request read keeps its conversation's comments", async () => {
     created_at: at,
     updated_at: at,
   };
-  const reader = worldReader(
-    {
-      clock: { now: () => now },
-      outbound: {
-        call: async (_context, request) => {
-          if (request.path === "/graphql") return detailsAnswer();
-          let body: unknown = [];
-          if (request.path.endsWith("/pulls/7")) body = pull;
-          if (request.path.includes("/labels?")) body = pull.labels;
-          if (request.path.includes("/check-runs?")) body = { check_runs: [] };
-          if (request.path.includes("/issues/7/comments?")) body = [comment];
-          return ok({ body, status: 200, notModified: false });
-        },
-      },
-    },
-    [],
-  );
+  const reader = pullReader([comment]);
   const answer = await reader.read(context, {
     partition,
     target: "pull:7",
@@ -726,23 +753,7 @@ test("a pull request with more comments than the copy holds keeps none of them, 
     created_at: at,
     updated_at: at,
   }));
-  const reader = worldReader(
-    {
-      clock: { now: () => now },
-      outbound: {
-        call: async (_context, request) => {
-          if (request.path === "/graphql") return detailsAnswer();
-          let body: unknown = [];
-          if (request.path.endsWith("/pulls/7")) body = pull;
-          if (request.path.includes("/labels?")) body = pull.labels;
-          if (request.path.includes("/check-runs?")) body = { check_runs: [] };
-          if (request.path.includes("/issues/7/comments?")) body = comments;
-          return ok({ body, status: 200, notModified: false });
-        },
-      },
-    },
-    [],
-  );
+  const reader = pullReader(comments);
   const answer = await reader.read(context, {
     partition,
     target: "pull:7",

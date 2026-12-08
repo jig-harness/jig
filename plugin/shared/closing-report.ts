@@ -128,8 +128,22 @@ export interface ClosingReport {
    */
   retry_safe?: true;
   gate_failure?: GateFailure;
+  /**
+   * The circuit park whose recorded answer keeps a drive stopped. Only the
+   * driver's report is read for it (`dispatch/lib/log.ts`): pass output can
+   * print anything, so it is never inferred from output.
+   */
+  person_stop?: PersonStop;
   evidence?: string[];
 }
+
+export interface PersonStop {
+  park: (typeof PERSON_STOP_PARKS)[number];
+  /** The option chosen, or `a free answer`. */
+  choice: string;
+}
+
+const PERSON_STOP_PARKS = ["divergence-stop", "round-ceiling"] as const;
 
 /** The forms an evidence reference takes, each a kind and what it names. */
 const EVIDENCE_FORMS: ReadonlyArray<[string, RegExp]> = [
@@ -248,6 +262,14 @@ function checkRetrySafe(c: Checker, value: Json): void {
     );
 }
 
+function checkPersonStop(c: Checker, value: Json): void {
+  if (!Object.hasOwn(value, "person_stop")) return;
+  const stop = value.person_stop;
+  if (!c.object(stop, "$.person_stop", ["park", "choice"], [])) return;
+  oneOf(c, stop.park, "$.person_stop.park", PERSON_STOP_PARKS);
+  bounded(c, stop.choice, "$.person_stop.choice", STEP_MAX);
+}
+
 /** Every problem with `value` as a closing report, each with its JSON path; none when it passes. */
 export function checkClosingReport(value: unknown): string[] {
   const c = new Checker();
@@ -262,6 +284,7 @@ export function checkClosingReport(value: unknown): string[] {
         "cause",
         "retry_safe",
         "gate_failure",
+        "person_stop",
         "evidence",
       ],
     )
@@ -286,6 +309,7 @@ export function checkClosingReport(value: unknown): string[] {
       c.fail("$.gate_failure", "requires the gates-failed cause");
     }
   }
+  checkPersonStop(c, value);
   if (Object.hasOwn(value, "evidence")) checkEvidence(c, value.evidence);
   return c.problems;
 }

@@ -17,6 +17,7 @@
  *     bun tracker.ts search [--include-closed] [--] <text>
  *     bun tracker.ts relations <issue-key>
  *     bun tracker.ts relate <issue-key> <blocks|related|duplicate> <target-key>
+ *     bun tracker.ts unrelate <issue-key> blocks <target-key>
  *     bun tracker.ts migrate-relations [--dry-run]
  *     bun tracker.ts sync-plan-blocks <epic-key> [--dry-run]
  *     bun tracker.ts available-labels             # every label issues can carry
@@ -46,7 +47,7 @@
  * `claim` first runs it, before the claim lock and any write, with the
  * issue's `get_issue.ts` JSON on standard input: exit 0 goes on; exit 3
  * refuses (exit 3 here, the command's first line of output the reason,
- * `"why": "preflight"` and the item's `updatedAt` in the JSON); any other
+ * an `updatedAt` in the JSON); any other
  * exit, or a run past its deadline, refuses too. Where the repository sets
  * `do_item.claim_from`, an item in a state outside it, or in a status that
  * maps to no canonical state, is refused (exit 3, `"why": "state"`). With
@@ -97,6 +98,9 @@
  * may close `a`). `relations` reports each relation from the issue's side:
  * `blocks`, `blocked_by`, `related`, `duplicate` (it is a duplicate of the
  * other) and `duplicated_by` (the other is a duplicate of it).
+ * `unrelate <a> blocks <b>` removes the record that `a` blocks `b` and
+ * prints `removed`: `false`, with nothing written, when the tracker holds
+ * none, the same on every adapter.
  *
  * `migrate-relations` converts the relations an adapter once kept as text
  * into the tracker's own (GitHub: the `related` comments become related
@@ -196,6 +200,7 @@ import { executionPlanBlock } from "./select_execution_issue.ts";
 import { runEntry, UsageError } from "./lib/cli.ts";
 import { startCommand } from "./lib/start-command.ts";
 import { ATTACHMENT_OPERATIONS } from "./lib/attachment-ops.ts";
+import { RELATION_OPERATIONS } from "./lib/relation-ops.ts";
 import { footprintOperations } from "./lib/footprint-ops.ts";
 import { ownTrackerConfig } from "./lib/tracker/config.ts";
 import { closerSentence, parsePostMerge } from "./lib/post-merge.ts";
@@ -211,8 +216,8 @@ import {
   type NewIssue,
   OPEN_STATE_TYPES,
   RELATION_TYPES,
-  type RelationType,
   type Tracker,
+  UNRELATE_TYPES,
   TrackerRequestError,
 } from "./lib/tracker/port.ts";
 import { labelsAsConfig } from "../../../shared/tracker-labels.ts";
@@ -233,6 +238,7 @@ const USAGE = `usage:
   tracker.ts search [--include-closed] [--] <text>   (-- ends the options)
   tracker.ts relations <issue-key>
   tracker.ts relate <issue-key> <${RELATION_TYPES.join("|")}> <target-key>
+  tracker.ts unrelate <issue-key> <${UNRELATE_TYPES.join("|")}> <target-key>
   tracker.ts migrate-relations [--dry-run]
   tracker.ts sync-plan-blocks <epic-key> [--dry-run]
   tracker.ts available-labels
@@ -816,49 +822,6 @@ const OPERATIONS: Record<string, Operation> = {
       });
     },
   },
-  relations: {
-    arity: 1,
-    takes: "one issue key",
-    indent: true,
-    run: ([key]) => openTracker().listRelations(key as string),
-  },
-  relate: {
-    arity: 3,
-    takes: "an issue key, a relation type and a target key",
-    run: async ([key, type, target]) => {
-      if (!(RELATION_TYPES as readonly string[]).includes(type as string))
-        throw new UsageError(
-          `'${type}' is not a relation type (${RELATION_TYPES.join(", ")})`,
-        );
-      await openTracker().relate(
-        key as string,
-        type as RelationType,
-        target as string,
-      );
-      return { issue: key, type, target };
-    },
-  },
-  "migrate-relations": {
-    arity: 0,
-    takes: "no argument",
-    flags: ["--dry-run"],
-    indent: true,
-    run: async (_args, flags) => {
-      const tracker = openTracker();
-      if (tracker.migrateRelations === undefined)
-        throw new UsageError(
-          `the ${tracker.adapter} adapter keeps every relation in the tracker's own, so there is nothing to migrate`,
-        );
-      return tracker.migrateRelations({ dryRun: flags.has("--dry-run") });
-    },
-    exitOf: (out) => {
-      const report = out as { unresolved?: unknown[]; unmarked?: unknown[] };
-      return (report.unresolved?.length ?? 0) > 0 ||
-        (report.unmarked?.length ?? 0) > 0
-        ? 1
-        : 0;
-    },
-  },
   "sync-plan-blocks": {
     arity: 1,
     takes: "one epic key",
@@ -882,6 +845,7 @@ const OPERATIONS: Record<string, Operation> = {
     indent: true,
     run: () => openTracker().facetStores(),
   },
+  ...RELATION_OPERATIONS,
   ...ATTACHMENT_OPERATIONS,
   ...footprintOperations(),
 };

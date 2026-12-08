@@ -525,7 +525,7 @@ export async function observeRepo(
     pool.run(async () => {
       const skipped = await optionalSkipped(reads, context.bound);
       const threads = boundedThreads(
-        tickThreadReader(repo.slug),
+        tickThreadReader(repo.slug, forge.threadsHeld),
         context.bound,
       );
       await observeRunning(
@@ -561,6 +561,7 @@ export async function observeRepo(
         threads,
         stillSkipped,
         context.bound,
+        reads.clone,
       );
     }),
   );

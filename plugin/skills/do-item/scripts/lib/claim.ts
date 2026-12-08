@@ -67,7 +67,7 @@ export type ClaimResult =
       blockers?: OpenBlocker[];
       /** A `blockers` refusal: what starting ahead of them risks. */
       consequence?: string;
-      /** A preflight refusal: the item's `updatedAt` as the command saw it. */
+      /** A refusal that read the item: its `updatedAt` as the claim saw it. */
       updatedAt?: string;
     }
   | {
@@ -128,6 +128,7 @@ export function claimFromRefusal(
   stateName: string,
   claimFrom: readonly CanonicalState[] | null,
   context: StateContext = null,
+  updatedAt?: string,
 ): ClaimRefusal | null {
   if (claimFrom === null) return null;
   const states = canonicalStatesOf(tracker, stateName, context);
@@ -143,6 +144,7 @@ export function claimFromRefusal(
       states.length === 0
         ? `${key} is in ${stateName}, which maps to no canonical state; do_item.claim_from lets work start only from ${allowed}`
         : `${key} is in ${stateName} (${states.join(", ")}); do_item.claim_from lets work start only from ${allowed}`,
+    ...(updatedAt === undefined ? {} : { updatedAt }),
   };
 }
 
@@ -407,6 +409,7 @@ function startAdmission(
     before.state.name,
     rules.claimFrom,
     context,
+    before.updatedAt,
   );
   if (outside !== null) return { refusal: outside };
   const prOpen = tracker.stateName("pr_open", context);

@@ -63,11 +63,21 @@ if (args[0] === "repo" && args[1] === "view") {
 if (args[0] === "pr" && args[1] === "view") {
   const n = args[2];
   if (!has("pr-" + n + ".json")) { process.stderr.write("no pull request " + n + "\\n"); process.exit(1); }
-  out(read("pr-" + n + ".json"));
+  const pr = JSON.parse(read("pr-" + n + ".json"));
+  if (args.includes("--jq")) out(String(pr.headRefOid ?? "") + "\\n");
+  out(JSON.stringify(pr));
 }
 if (args[0] === "api" && args[1] === "user") {
   if (!has("login")) process.exit(1);
   out(read("login").trim() + "\\n");
+}
+if (joined.includes("pullRequest{number repository")) {
+  const id = value("id=") || value("threadId=");
+  const target = has("thread-" + id + "-pr.json")
+    ? JSON.parse(read("thread-" + id + "-pr.json"))
+    : { number: 12, repository: { nameWithOwner: "example-org/example-repo" } };
+  const comments = JSON.parse(read("thread-" + id + ".json"));
+  out(JSON.stringify({ data: { node: { __typename: "PullRequestReviewThread", id, isResolved: has("resolved.txt") && read("resolved.txt").split("\\n").includes(id), pullRequest: target, comments: { pageInfo: { hasNextPage: has("more-" + id) }, nodes: comments } } } }));
 }
 if (joined.includes("pullRequest { number state }"))
   out(JSON.stringify({ data: { node: { __typename: "PullRequestReviewThread", id: value("threadId="), pullRequest: { number: 12, state: "OPEN" } } } }));

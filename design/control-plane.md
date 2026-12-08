@@ -559,8 +559,9 @@ through the scheduling port.
   installation, and the hub's reads count against the installation's own
   limits, not any person's. The App asks for these permissions and no
   others: Metadata, Pull requests, Issues, Checks, Commit statuses and
-  Actions, each read-only. Contents is excluded, so the App cannot read
-  repository files through Contents endpoints. Pull requests read can still
+  Actions, each read-only. The App has no Contents or organization
+  Projects permission. The host reads repository files in its clone and
+  reads project-board queues directly. Pull requests read can still
   expose changed code through a pull request's diff or patch, so a leaked App
   key exposes the metadata and changed code those endpoints permit, but not
   general repository-file access. What a host needs from a repository's own
@@ -575,7 +576,8 @@ through the scheduling port.
   then it is admitted, the move out of every queue is applied as a
   departure, and the issue's content is purged. On Jira it is a service account with
   read access to the served projects only, which the change probe's small
-  question reads with; an Atlassian OAuth application replaces it if
+  question reads with. Provision the account when a team asks the hub to
+  serve its Jira queue. An Atlassian OAuth application replaces it if
   Jira's webhooks become verifiable and the hub takes them. The hub writes nothing on the forge or the tracker:
   the forge claim and the tracker claim are written by the hosts, as
   today. A hub that is later given a write (a notice on the forge, say)
@@ -759,17 +761,11 @@ hub serves the copies the hosts reported.
 
 ### The world view: events first, reconciled
 
-- **The hub is the only reader for enrolled dispatchers.** While its hub
-  answers, an enrolled host's tick and change probe make no forge or
-  tracker read of their own for what they observe: the observe phase and
-  the change probe go to the hub. Three kinds of read stay with the host:
-  the read-back that is part of a fence (the forge claim and the tracker
-  claim, which the host writes), the check of a fact that gates a write,
-  made at use ([How fresh each fact is](#how-fresh-each-fact-is)), and
-  every read a session makes, which a drive pass on an enrolled host makes
-  when the [change feed](#the-change-feed) says its pull request moved
-  rather than on a timer. When the hub does not answer, the host reads
-  for itself, as without a hub.
+- **The hub serves enrolled dispatchers.** The observe phase and change
+  probe use the hub for what its world view holds. The host keeps the
+  direct reads named in [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-07--reads-an-enrolled-dispatcher-keeps-v16).
+  Drive passes read with their host's credentials when the
+  [change feed](#the-change-feed) says their pull request moved.
 - **Events are the main feed.** The forge and the tracker tell the hub of
   each change by webhook: GitHub through the hub's App, Linear through the
   hub's application's signed webhook. The hub turns each delivery into a
@@ -940,7 +936,7 @@ instead, and read the forge only when their target moved.
 - **Signals, not data.** An answer names targets, their new versions and
   the kinds that moved, and carries none of the facts. A woken dispatcher
   reads the changed facts through the hub's `read`, as its tick does, and
-  reads the forge only for a fence's read-back and a check at use. A woken
+  keeps the direct reads allowed by ADR-0016. A woken
   drive pass reads its own pull request's facts from the forge, with its
   host's credentials and conditional requests, for the kinds that moved and
   no others, as a session's facts never pass through the hub. A subscriber
@@ -1065,9 +1061,12 @@ monitor sets it, and a setting that names one is checked to be wired.
 - **What telemetry may carry.** An event, span or log line carries codes,
   ids, counts, durations, target names and versions. It never carries a
   request's or a delivery's body, a header, a token, a URL's credentials or
-  comment text, and a failure's `cause` is exported as its class and code
-  only. A test runs the core over fixtures that hold a token and comment
-  text and fails when either reaches an exported line.
+  comment text. An export carries a failure as its code and class only.
+  The local structured log may also keep a failure's reason, the sentence
+  the hub writes for the person who runs it, with any secret in it
+  replaced; that reason never leaves the machine. A test runs the core over
+  fixtures that hold a token and comment text, a failure reason among
+  them, and fails when either reaches an exported line.
 - **One registry.** The hub's events are declared once and checked by M11's
   event-schema lint, and its metrics are declared in a metric registry
   with their source; M11's no-dark-instruments check fails the gates for a
@@ -1098,8 +1097,13 @@ monitor sets it, and a setting that names one is checked to be wired.
   - the change feed: subscribers held, per kind of subscriber, wake-ups,
     cursors expired, and the polls subscribers did not make, which each
     host counts and reports;
-  - change-to-host latency: from a delivery's admission to the first
-    host answer that names the change;
+  - change-to-host latency: from the change-log bump a delivery's apply or
+    a read made to an answer to a host that names it. A host's cursor
+    names each bump once, but an answer can name a bump an earlier answer
+    already named (a replayed cursor, a second subscription on the same
+    host), so each answer that names bumps records one sample, the age of
+    the oldest bump it names, replay included; the apply lag before the
+    bump is its own signal;
   - quota spent per credential, per repository and per named operation,
     from the cost ledger of [outbound calls](outbound-calls.md), kept
     through the storage port;
@@ -1122,10 +1126,14 @@ monitor sets it, and a setting that names one is checked to be wired.
 | Change-feed wake latency, excluding the intentional hold, 95th percentile over 10 minutes | over 500 milliseconds | over 2 seconds |
 | Change-to-host latency, 95th percentile over 1 hour | over 2 minutes | over 10 minutes |
 | Share of `read` answered by a read-through, over 1 hour | over 20% | over 50% |
-| Drift, share of a sweep's targets | over 2% | over 10% |
+| Drift, share of the targets the sweep read over the last hour (one sweep's cadence) found changed | over 2% | over 10% |
 | A budget's remaining share | under 20% | under 5% |
 | The hub's GitHub spend for a repository, against one host's baseline, trailing 24 hours | over 1.2 times | over 2 times |
 | A sweep or re-validation run | late by half its cadence | late by a whole cadence |
+
+The spend row is judged against one host's daily requests per repository
+as `observability.spend_baseline` sets them; without that setting, or for a
+repository it does not name, the row is not judged.
 
 ### What it spends, and how that is checked
 
@@ -1139,9 +1147,9 @@ number of hosts:
   dispatcher, both from the cost ledger. The expected figure is 0.3 to 0.5
   times, from webhooks replacing polls.
 - **Must pass:** enrolled hosts' own dispatcher reads that spend a forge
-  limit are about zero: what remains is the fences' read-backs and the
-  checks at use, which conditional requests answer "not modified" for
-  free when nothing changed.
+  limit are about zero beyond the direct reads allowed by ADR-0016.
+  Conditional requests for checks at use spend no quota when the forge
+  answers "not modified".
 - **Tracked:** change-to-host latency, the share of reads served from the
   hub's copy, and drive passes' forge requests per pull request per active hour,
   about 120 per active hour when they poll and a few dozen if they wait on
@@ -1446,7 +1454,7 @@ for a team without a private network, is left out until a team needs it.
 | Part of Jig | Without a hub | With a hub |
 | --- | --- | --- |
 | `do-item`, `drive-pr`, `work-batch` and the review skills | Their own fences | Unchanged: they never call the hub, except an enrolled host's drive pass making the optional watch call below |
-| The dispatcher's tick | Reads the forge and the tracker itself | Reads only the hub's world view, bar a fence's read-back; asks it before each claim; reports its records; falls back to reading itself |
+| The dispatcher's tick | Reads the forge and the tracker itself | Reads the hub's world view, keeping the direct reads allowed by ADR-0016; asks the hub before each claim and reports its records |
 | The change probes (one per service, each on its own interval) | Ask the forge, Linear and Jira ([refresh cadences](dark-factory-dispatch.md#refresh-cadences)) | Replaced by the hub's change feed while it answers, which the events move; run again when it does not |
 | The dispatcher's local loop | Reads the host's gauges, processes and sessions, and calls nothing outside | Unchanged: the hub cannot see this host's processes |
 | A drive pass waiting for checks | Polls its pull request every 30 seconds | Waits on the change feed and reads only the kinds that moved where its waiting cache can reuse the report it held; polls as without a hub when the feed does not answer |
@@ -1621,15 +1629,35 @@ external monitor for the stopped-host notice.
    on their own on the forge and the rest from the copy; past that the
    repository's query reads the whole forge part. The receipt names each
    part the hub did not serve and why (`hubNotServed`).
-   Still its own: the tracker's queues, which the copy does not hold as the
-   tracker adapters read them (a GitHub Issues queue's fields, types and
-   board status, a Linear queue's relations, parents and labels, any Jira
-   queue); and the forge's login, which the tick keeps on the host and
-   reuses for up to an hour while it can identify the same credential, so
-   that a renamed account stops being trusted under its old name. A login
-   cache miss
-   makes one governed GitHub REST request to `GET /user`. A cache hit
-   makes no network request. The fall-back share is built:
+   The hub will serve Linear and board-less GitHub Issues queues when
+   queue support lands. The enrolled dispatcher keeps GitHub Issues
+   project-board queues, Jira queues pending a hub service account, and
+   the forge login, which it caches for up to an hour while it can identify
+   the same credential and invalidates when the credential changes, so a
+   renamed account is not trusted under its old name. A cache miss makes one
+   governed GitHub REST request to `GET /user`; a cache hit makes no network
+   request. It reads
+   its configuration, branch tips, tags and change-area catalog through
+   the checkout's clone: one listing of the clone's remote a tick answers
+   every branch tip and tag of the repository, so the base branch heads of
+   serialization and of a stopped drive's conflict and the release
+   station's tags cost no API request, and a clone that cannot be trusted
+   to reach the forge itself sends them to the forge. Its thread samples
+   it counts from the copy's thread inventory of each pull request the
+   copy served, and serialization takes each served open pull request's
+   changed files from the copy, which lists them at its head and base (`files`, one
+   request per 100 files, conditional), while the base branch's live tip is
+   still that base commit, and from the forge otherwise. The other pull request reads
+   outside the world view that the App's permissions cover (park threads,
+   reviewer-failure check runs, plan merge proofs and pickup-condition
+   liveness) stay direct until each moves to the hub, in that order of
+   measured cost; the board read, which grants the readiness label, is a
+   check at use
+   ([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-08--routes-of-the-reads-outside-the-world-view-v17)).
+   Fence read-backs, checks at use and reads within the host's fall-back
+   share follow
+   [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-07--reads-an-enrolled-dispatcher-keeps-v16).
+   The fall-back share is built:
    `hello` counts the hosts that share each service's budget from the
    approved scopes, at no outbound cost (one read of the hub's own
    directory), and a host reading for itself divides its shares by it.
@@ -1655,7 +1683,7 @@ hub:
   requests and GraphQL points apart, is at most 1.2 times what one host
   spent reading those repositories alone for the dispatcher;
 - the enrolled hosts' own dispatcher reads that spend a forge limit are
-  about zero, the fences' read-backs and the checks at use aside;
+  about zero beyond the direct reads allowed by ADR-0016;
 - change-to-host latency, the share of reads served from the hub's copy
   and drive passes' requests per pull request per day are reported against
   the measured baseline;

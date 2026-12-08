@@ -266,6 +266,8 @@ export interface Overlay {
 export function jira(
   answer: Answer,
   overlay: Overlay = {},
+  /** A transport to send through instead of `answer`, such as the real one over a fake fetch. */
+  transport?: JiraTransport,
 ): { t: Tracker; calls: Call[]; client: Client } {
   const config = parseTrackerConfig({
     issue_tracker: {
@@ -284,7 +286,7 @@ export function jira(
     site: SITE,
     model: jiraModel(config.states, config.jira),
     settings: config.jira,
-    transport: f.transport,
+    transport: transport ?? f.transport,
     facets: resolveFacets(
       facetInputs(config),
       overlay.taxonomy === undefined

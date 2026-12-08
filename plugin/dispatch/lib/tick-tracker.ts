@@ -1,3 +1,4 @@
+import { claimSettingsOf } from "../../skills/do-item/scripts/lib/claim-settings.ts";
 /**
  * The tracker's part of a repository's tick: the configuration's keys and
  * served policy, the pickups wanted (`sources/tracker.ts`, answered from the
@@ -195,6 +196,7 @@ function servedPolicyOf(
   const scope = scopeOf(values);
   return {
     mergeEvidence,
+    claimFrom: claimSettingsOf(values).claimFrom,
     hitl: config.labels.hitl,
     manualOps: config.labels.manualOps,
     ...(typeof item?.execution_plan_block === "string"
@@ -221,7 +223,7 @@ function servedPolicyOf(
 export async function readTracker(
   request: TrackerRequest,
   bound: TickBound | undefined,
-  reads: Pick<TickReads, "budget" | "servedViews" | "pool">,
+  reads: Pick<TickReads, "budget" | "servedViews" | "pool" | "clone">,
 ): Promise<Tracked> {
   const { values, repo, section, report, where, nowMs, records } = request;
   const tracked: Tracked = {
@@ -337,6 +339,7 @@ export async function readTracker(
       reading.wanted,
       !lowBudget(await reads.budget()),
       bound,
+      reads.clone,
     );
     // The reading leaves its claims unknown itself; a failed item read
     // leaves them known and only the pickups partial.
