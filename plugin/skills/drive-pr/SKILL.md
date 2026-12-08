@@ -4578,6 +4578,25 @@ see `mailbox.ts`'s own doc comment for why acking is not folded into
   is active, including one that lands during the pre-push hook — see § The
   drive mailbox. Do not work around that refusal with a
   bare `git push`; clear the hold instead.
+- **Never edit an installed dependency.** Do not change a file under
+  `node_modules` or in the package manager's cache: on most machines the
+  install links those files from one shared cache into every worktree, so an
+  edit there changes the dependency for every other worktree on the machine.
+  Change a dependency's behaviour only through a version bump in the
+  manifest and lockfile, or through a patch committed to the repository
+  (Bun: `bun patch <package>`, then `bun patch --commit <package>`; the private copy
+  `bun patch` makes may keep a read-only mode, and its files, no longer
+  shared, can be made writable before you edit them; other package
+  managers have equivalents, such as `pnpm patch`. For `patch-package`,
+  first make a private copy to edit, then generate the committed patch from
+  that copy; never edit the installed package).
+  When a check says an installed dependency is modified (it does not match
+  its published bytes), remove this worktree's `node_modules` and reinstall
+  with the repository's declared package manager from a clean source; never refresh a vendored
+  copy from it. Other worktrees holding the same modified file report it
+  the same way and reinstall too. A vendored copy that is stale against an
+  installed dependency that verifies, or that was just reinstalled, is
+  refreshed with its regenerate command as usual.
 - **Never hand-assemble the round finish.** `finish-round.ts` is step 6 — the
   push, the stamp, the head-sync wait, the drain — in one command, because
   each step of that ordering is one an agent gets wrong by hand.
