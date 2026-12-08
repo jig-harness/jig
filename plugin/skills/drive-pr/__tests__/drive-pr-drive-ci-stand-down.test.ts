@@ -13,6 +13,7 @@ import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.
 import { CI_REPAIR_SPENT_EXIT } from "../scripts/lib/driver/settings.ts";
 import {
   DORMANT_ARM,
+  type FixtureThread,
   REVIEWER_RUN,
   SCRIPTS,
   scratchClean,
@@ -29,7 +30,7 @@ useDrivePrSuite();
 /** Each drive below runs several passes and status reads. */
 const DRIVE_TIMEOUT = 180_000;
 
-const failing = (threads: Parameters<typeof rawFixture>[0]["threads"]) => ({
+const failing = (threads: FixtureThread[]) => ({
   threads,
   head: scratchClean.head,
   reviewedSha: scratchClean.head,
