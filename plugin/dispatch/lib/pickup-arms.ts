@@ -1,4 +1,4 @@
-/** The first drives handed back by completed process-runtime pickups. */
+/** The first drives handed back by completed pickups. */
 import type { ReadRecord } from "./launches.ts";
 import type { RepoTarget } from "./types.ts";
 

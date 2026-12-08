@@ -19,8 +19,8 @@
  *    fewest unresolved review threads, most rounds, oldest creation time,
  *    then lowest number, so the ordinary ranking is consistent across groups.
  * 4. the first of each group leads it; a pull request in two groups is held
- *    unless it leads both. A group can give the fix its slot while another
- *    group still holds it.
+ *    unless it leads both. A group gives the fix its slot only when the fix
+ *    then leads every group it is in.
  *
  * A pull request whose place cannot be told this tick (its files do not
  * read, the catalog does not read, or, in a group of two or more, a
@@ -313,27 +313,44 @@ async function orderGroup(
       return `${target(pr.number)}'s review threads do not read (${count}), so the group's order cannot be told`;
     placed.push({ ...base, threads: count });
   }
-  return leadExpedited(placed.sort(closer), input.failingChecks);
+  return placed.sort(closer);
 }
 
-function leadExpedited(
+/** The expedited fix one group would give its failing leader's slot to. */
+function yieldsTo(
   placed: Member[],
   failingChecks: ReadonlySet<number> | undefined,
-): Member[] {
+): Member | undefined {
   // Only yield a slot if no other host following the ordinary order could
   // launch a competing drive from this group while the fix is starting.
   const available = placed.filter((m) => !m.mergeable || m.driving);
   const [fix] = available;
   const [leader] = placed;
-  if (
-    available.length === 1 &&
+  return available.length === 1 &&
     fix?.expedited &&
     !fix.driving &&
     leader?.mergeable &&
     failingChecks?.has(leader.pr.number)
-  )
-    return [fix, ...placed.filter((m) => m !== fix)];
-  return placed;
+    ? fix
+    : undefined;
+}
+
+/** Move each fix to the front only when it then leads every group it is in: a partial move holds a leader for no drive. */
+function leadExpedited(
+  ordered: Map<string, Member[]>,
+  unplaced: ReadonlyMap<number, string>,
+  failingChecks: ReadonlySet<number> | undefined,
+): void {
+  const waiting = new Set(unplaced.keys());
+  for (const members of ordered.values()) {
+    const first = yieldsTo(members, failingChecks) ?? members[0];
+    for (const m of members) if (m !== first) waiting.add(m.pr.number);
+  }
+  for (const [area, members] of ordered) {
+    const fix = yieldsTo(members, failingChecks);
+    if (fix !== undefined && !waiting.has(fix.pr.number))
+      ordered.set(area, [fix, ...members.filter((m) => m !== fix)]);
+  }
 }
 
 /**
@@ -391,7 +408,6 @@ export async function readContention(
     groups: [],
     held: [],
   };
-  const leaders = new Map<string, number>();
   const ordered = new Map<string, Member[]>();
   for (const area of areas.keys()) {
     const members = groups.get(area);
@@ -415,8 +431,14 @@ export async function readContention(
       continue;
     }
     ordered.set(area, why);
-    leaders.set(area, (why[0] as Member).pr.number);
   }
+  leadExpedited(ordered, unplaced, input.failingChecks);
+  const leaders = new Map(
+    [...ordered].map(([area, members]) => [
+      area,
+      (members[0] as Member).pr.number,
+    ]),
+  );
   const held = heldOf(ordered, leaders, unplaced);
   for (const [area, members] of ordered)
     report.groups.push(groupReport(area, members));

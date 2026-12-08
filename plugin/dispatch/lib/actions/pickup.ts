@@ -292,22 +292,23 @@ async function workspaceFor(
     : undefined;
   if (joined !== undefined)
     return {
-      workspace: {
-        id: joined.id,
-        path: joined.path,
-        ...(state.runtime.name === "process" ? { branch: joined.branch } : {}),
-      },
+      workspace: { id: joined.id, path: joined.path, branch: joined.branch },
     };
-  return openWithinBudget(state, repo, {
+  const branch = renderBranchName(
+    ctx.branchPattern,
+    ctx.keys.toBranch(issue.identifier),
+    issue.title,
+  );
+  const opened = await openWithinBudget(state, repo, {
     item: issue.identifier,
-    branch: renderBranchName(
-      ctx.branchPattern,
-      ctx.keys.toBranch(issue.identifier),
-      issue.title,
-    ),
+    branch,
     tracker: ctx.tracker.adapter,
     dispatched: named,
   });
+  // The first drive is armed only for the branch the record names.
+  return "workspace" in opened
+    ? { ...opened, workspace: { branch, ...opened.workspace } }
+    : opened;
 }
 
 /** The machine file's startup-failure threshold, carried on the record when set. */

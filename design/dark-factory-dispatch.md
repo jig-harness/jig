@@ -1398,7 +1398,7 @@ the group and is planned as any pull request is. Every other member is
 `held: serialized behind #N in <area>`; its notifications go on. A pull
 request in two groups is held unless it leads both. The ordinary ranking
 is consistent across groups, and a group yields only to its sole unfinished
-member. When the leader merges or leaves the group,
+member, and only when that member then leads every group it is in. When the leader merges or leaves the group,
 the next tick promotes the next, which the re-drive of a stale converged
 drive then launches once per change. A drive in progress ranks above
 review progress so that a leader mid-drive, whose threads rise and fall

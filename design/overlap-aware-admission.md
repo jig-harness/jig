@@ -339,7 +339,7 @@ A repository whose base-branch fixes are filed High lists `high` as well.
 An empty list expedites nothing. The launch records whether the pickup was
 expedited. A converged serialized-area leader with failing checks yields to the pull
 request named by that pickup when all other members are converged and mergeable
-and no drive is active.
+and no drive is active, if it then leads every serialized area it is in.
 
 ### Pausing pickups on a red base
 

@@ -98,6 +98,34 @@ describe("serialization's decision", () => {
     expect([...c.held.keys()].sort()).toEqual([2, 3]);
   });
 
+  it("moves the expedited fix ahead only when it then leads every group it is in", async () => {
+    const decide = (failingChecks: Set<number>) =>
+      readContention(
+        {
+          ...input([
+            drive(1, "done", { exit: 0 }),
+            drive(2),
+            drive(3, "done", { exit: 0 }),
+          ]),
+          expedited: new Set([2]),
+          failingChecks,
+        },
+        reads(
+          { 1: ["db/1"], 2: ["db/2", "schema/2"], 3: ["schema/3"] },
+          { 1: 0, 2: 0, 3: 0 },
+        ),
+      );
+    const one = await decide(new Set([1]));
+    expect(one.report?.groups.map((g) => g.leader)).toEqual(["PR #1", "PR #3"]);
+    expect(one.held.has(1)).toBe(false);
+    const both = await decide(new Set([1, 3]));
+    expect(both.report?.groups.map((g) => g.leader)).toEqual([
+      "PR #2",
+      "PR #2",
+    ]);
+    expect(both.held.has(2)).toBe(false);
+  });
+
   it("orders members the same whatever the input order when some creation times are unknown", async () => {
     const created = new Map([
       [1, "2026-03-01T00:00:00Z"],
