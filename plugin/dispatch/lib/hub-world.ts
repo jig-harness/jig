@@ -365,17 +365,19 @@ export function hubWorldView(
           notServed(request.repo.slug, failure.failure, request.report);
         return direct.forge(request);
       }
+      const read = await readForge(
+        request.repo,
+        request.report,
+        request.section,
+        request.labels,
+        request.nowMs,
+        request.shared,
+        served.value,
+        request.pickupArms,
+      );
+      const { threadsHeld } = served.value;
       return forgeFacts(
-        await readForge(
-          request.repo,
-          request.report,
-          request.section,
-          request.labels,
-          request.nowMs,
-          request.shared,
-          served.value,
-          request.pickupArms,
-        ),
+        threadsHeld === undefined ? read : { ...read, threadsHeld },
       );
     },
   };

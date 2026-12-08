@@ -91,6 +91,7 @@ import {
   heldComments,
   heldMerge,
   heldOpenPull,
+  servedThreads,
 } from "./hub-forge-facts.ts";
 import {
   HUB_READ_TARGETS,
@@ -784,6 +785,8 @@ export async function hubForgeReads(
   notedOnTheirOwn(slug, pulls.value.oversized, copy.stale, request.report);
   const single = await readOnTheirOwn(slug, own.value, reads);
   if (!single.ok) return single;
+  // Counted before the pull requests read on their own join the copy's.
+  const threadsHeld = servedThreads(nodes);
   nodes.push(...single.value.nodes);
   const merges = servedMerges(copies.merges, request, now);
   if (merges !== null && !merges.ok)
@@ -803,6 +806,7 @@ export async function hubForgeReads(
     login: reads.login,
     pool: reads.pool,
     baseHead: reads.baseHead,
+    threadsHeld,
     ...(reads.bound === undefined ? {} : { bound: reads.bound }),
     ...(merges?.ok === true ? mergeReads(merges.value, slug, reads) : {}),
   });

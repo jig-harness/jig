@@ -440,6 +440,25 @@ function wholePull(held: HubHeld): Held<number> {
 }
 
 /**
+ * The unresolved review threads of each open pull request the copy served
+ * (`heldOpenPull`), by number: the thread samples count them there. A count
+ * reads no comment, so no author's association bears on it, as on the
+ * forge's own count.
+ */
+export function servedThreads(
+  nodes: readonly Record<string, unknown>[],
+): Map<number, number> {
+  const held = new Map<number, number>();
+  for (const node of nodes)
+    if (
+      typeof node.number === "number" &&
+      typeof node.unresolvedThreads === "number"
+    )
+      held.set(node.number, node.unresolvedThreads);
+  return held;
+}
+
+/**
  * An open pull request as the repository's query lists it, for the
  * repository `slug`; not held when the copy holds it only in part or out
  * of date, malformed when a fact does not read.
