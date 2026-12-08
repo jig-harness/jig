@@ -135,7 +135,7 @@ import {
   path,
 } from "./machine-values.ts";
 import { machineAccounts } from "./machine-accounts.ts";
-import { mergeMachineLocal } from "./machine-local.ts";
+import { readMachineLocal } from "./machine-local.ts";
 import {
   type CredentialSettings,
   credentialSettings,
@@ -219,6 +219,10 @@ export interface MachineConfig {
   path: string;
   /** Local overrides by setting path, with the file each came from. */
   localSources?: Record<string, string>;
+  /** Effective overrides in the machine file's units and spelling. */
+  localValues?: Record<string, unknown>;
+  /** Why the local file or its fallback snapshot needs attention. */
+  localProblem?: string;
   /** The hub identity this host enrolled with, pinned by its public-key fingerprint. */
   hub?: MachineHub;
   /** People authorized by this host, never by a repository overlay. */
@@ -923,22 +927,11 @@ export function readMachineConfig(
   // otherwise invalid shared machine file acceptable.
   const baseConfig = parseMachineConfig(decoded.value, file);
   if (!baseConfig.ok) return invalid(`${file}: ${baseConfig.failure.reason}`);
-  const merged = mergeMachineLocal(decoded.value, file);
-  if (!merged.ok) return merged;
-  const config = parseMachineConfig(merged.value.values, file);
-  if (!config.ok) return invalid(`${file}: ${config.failure.reason}`);
-  const sources = merged.value.sources;
-  const accounts = config.value.accounts.map((account) => {
-    const source = sources[`accounts.${account.name}.max_per_account`];
-    return source === undefined
-      ? account
-      : { ...account, maxPerAccountSource: source };
-  });
-  return ok({
-    ...config.value,
-    accounts,
-    ...(Object.keys(sources).length ? { localSources: sources } : {}),
-  });
+  return ok(
+    readMachineLocal(decoded.value, baseConfig.value, file, (values) =>
+      parseMachineConfig(values, file),
+    ),
+  );
 }
 
 function readMachineYaml(

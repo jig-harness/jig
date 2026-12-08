@@ -46,6 +46,8 @@ import {
   type ClosingIssueReference,
   closingReferences,
   labelNames,
+  type PullStateLabels,
+  pullStateFields,
 } from "./forge-pr-fields.ts";
 import {
   type CausedFailure,
@@ -621,18 +623,16 @@ export function closedWithLabel(
   );
 }
 
-type PullState = "OPEN" | "CLOSED" | "MERGED";
-
 /** A pull request’s state, labels, and head, checked together before a request is retired. */
 export async function pullStateLabels(
   slug: string,
   pr: number,
   timeoutSec?: number,
   includeHead = false,
-): Promise<
-  Outcome<{ state: PullState; labels: string[]; head?: string }, "unreadable">
-> {
-  const fields = includeHead ? "state,labels,headRefOid" : "state,labels";
+): Promise<Outcome<PullStateLabels, "unreadable">> {
+  const fields = includeHead
+    ? "state,labels,headRefOid,mergeable,baseRefName"
+    : "state,labels";
   const view = await ghJson(
     ["pr", "view", String(pr), "--repo", slug, "--json", fields],
     "the pull request view",
@@ -644,12 +644,11 @@ export async function pullStateLabels(
   if (state !== "OPEN" && state !== "CLOSED" && state !== "MERGED")
     return unreadable(`PR #${pr} has an unknown state`);
   const labels = labelNames(field(view.value, "labels"), `PR #${pr}`);
-  const head = field(view.value, "headRefOid");
   return labels.ok
     ? ok({
         state,
         labels: labels.value,
-        ...(typeof head === "string" ? { head } : {}),
+        ...(isRecord(view.value) ? pullStateFields(view.value) : {}),
       })
     : labels;
 }

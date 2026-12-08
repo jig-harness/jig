@@ -699,6 +699,19 @@ function model(entry: unknown, at: string): Checked<ProviderModel> {
   );
 }
 
+/** Match the full model, its variant-free ID, or its ID without the provider prefix. */
+export function listedProviderModel(
+  account: ProviderAccount,
+  model: string,
+): string | undefined {
+  const base = model.split("#")[0] ?? model;
+  const prefix = `${account.provider}/`;
+  const bare = base.startsWith(prefix) ? base.slice(prefix.length) : base;
+  return [model, base, bare].find((id) =>
+    account.models?.some((entry) => entry.id === id),
+  );
+}
+
 function defaultModel(
   value: unknown,
   where: string,

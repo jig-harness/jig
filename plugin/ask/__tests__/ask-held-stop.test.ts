@@ -13,6 +13,7 @@ import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts"
 import { stoppedLedger } from "../../dispatch/__tests__/fixtures.ts";
 import {
   claimRecord,
+  recordExit,
   type LaunchRecord,
   writeRecord,
 } from "../../dispatch/lib/launches.ts";
@@ -26,6 +27,7 @@ import {
   type SendWorld,
   sendWorld,
 } from "../../send/__tests__/send-fixtures.ts";
+import { REARM_REQUEST } from "../../dispatch/lib/rearm-binding.ts";
 import type { ProcessIdentity } from "../../shared/liveness.ts";
 import { claimBody } from "../../shared/records/forge-claims.ts";
 import {
@@ -84,7 +86,12 @@ function answeredPark(
 }
 
 /** A re-arm's launch record of the pull request, created at `createdAt`. */
-function launch(w: SendWorld, createdAt: string, id = RECORD): void {
+function launch(
+  w: SendWorld,
+  createdAt: string,
+  id = RECORD,
+  facts = "",
+): void {
   const r: LaunchRecord = {
     version: 1,
     id,
@@ -99,7 +106,7 @@ function launch(w: SendWorld, createdAt: string, id = RECORD): void {
     configDir: join(w.root, "config-a"),
     wallBackoffMs: 3_600_000,
     replaces: null,
-    facts: "",
+    facts,
     createdAt,
     workspace: { id: "repo-1::ws", path: w.repo },
     attempts: [],
@@ -276,6 +283,48 @@ describe("a stopped drive a launch of unknown process holds", () => {
     const { waiting } = (await ask(w)).waitsOn as { waiting: string };
     expect(waiting).toContain(RECORD);
     expect(waiting).not.toContain("re-drive on any account");
+  });
+
+  it("names a refused re-drive and how to retry the stale converged drive", async () => {
+    const w = world();
+    const ledger = stoppedLedger(12, 0, { verifiedSha: "b".repeat(40) });
+    pullRequest(w, 12, [], [ledgerOn(701, ledger)]);
+    launch(
+      w,
+      currentIso(),
+      RECORD,
+      `generation ${ledger.generation}, exit 0, heartbeat ${ledger.driver.heartbeat}`,
+    );
+    claimElsewhere(w, currentIso());
+    recordExit(RECORD, { at: currentIso(), code: 11, signal: null }, w.state);
+    const waits = (await ask(w)).waitsOn as { person: string; why: string };
+    expect(waits.person).toBe("re-arm");
+    expect(waits.why).toContain(`launch record ${RECORD} ended 11`);
+    expect(waits.why).toContain("until its head");
+    expect(waits.why).toContain(`jig send drive@${REPO}#12 rearm`);
+
+    pullRequest(
+      w,
+      12,
+      ["jig:rearm"],
+      [
+        ledgerOn(701, ledger),
+        comment(
+          702,
+          claimBody(REARM_REQUEST, {
+            key: "rearm",
+            generation: ledger.generation,
+            writer: localWriter("forge", "maintainer"),
+            at: currentIso(),
+            payload: { label: "jig:rearm", stopComment: 701 },
+            text: "",
+          }),
+        ),
+      ],
+    );
+    expect(JSON.stringify((await ask(w)).waitsOn)).toContain(
+      "rearm request is queued",
+    );
   });
 
   it("names the hold on a stop only a person settles, since no re-arm passes it", async () => {
