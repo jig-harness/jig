@@ -52,3 +52,18 @@ it("keeps an explicit link to a merged pull request only while the checkout hold
   expect(reset.prs).toEqual([8, 9]);
   expect(reset.unverifiableReason).toBeUndefined();
 });
+
+it("keeps a link to a merged pull request with no usable commit, as unverifiable", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "verified-links-"));
+  cleanup.push(dir);
+  git(dir, "init", "-q");
+  git(dir, "commit", "-q", "--allow-empty", "-m", "one");
+  const join_ = {
+    keys: null,
+    branchPattern: "",
+    pullRequests: [{ number: 7, head: "b", merged: { headOid: "nope" } }],
+  };
+  const result = await verifiedLinks([7], join_, dir);
+  expect(result.prs).toEqual([7]);
+  expect(result.unverifiableReason).toContain("PR #7");
+});

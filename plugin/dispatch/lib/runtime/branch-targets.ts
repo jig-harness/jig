@@ -102,8 +102,10 @@ export async function verifiedLinks(
     }
     let present = false;
     let failed: string | undefined;
-    for (const commit of [merged.mergeOid, merged.headOid]) {
-      if (!isCommitOid(commit)) continue;
+    const usable = [merged.mergeOid, merged.headOid].filter(isCommitOid);
+    if (usable.length === 0)
+      failed = "no usable merge or head commit to check the link against";
+    for (const commit of usable) {
       const seen = await containsCommit(path, commit, signal);
       present ||= seen.present;
       failed ??= seen.diagnostic;
