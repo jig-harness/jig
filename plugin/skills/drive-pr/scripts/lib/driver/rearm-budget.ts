@@ -359,6 +359,8 @@ export async function roundBudget(
     await carryStopMeasure(pr);
     return personStop;
   }
+  // This launch drives on, so no stop it reaches is the person's.
+  driverRuntime.personStop = null;
   const override = launch.pastCeiling || pastCeilingAnswered();
   const rearm = launch.rearm || override;
   const spent = await spentRounds(pr, rearm);

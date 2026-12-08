@@ -172,18 +172,19 @@ function stallStop(
 }
 
 /**
- * The line for a stop this driver recorded itself: a person's recorded
- * answer to a circuit park, which keeps the drive stopped by choice and is
- * no failure, else the status probe report it stopped on; `null` for
- * neither.
+ * The line for a stop this driver recorded itself: the status probe report
+ * or failure it stopped on, else a person's recorded answer to a circuit
+ * park, which keeps the drive stopped by choice and is no failure; `null`
+ * for neither. A failure recorded with the same exit wins, so a person's
+ * stop never hides one.
  */
 function ownStop(pr: string, code: number): string | null {
-  const person = driverRuntime.personStop;
-  if (code === exitOf("INDETERMINATE") && person !== null)
-    return `PR #${pr}'s drive stopped by a person: the ${person.park} park was answered with ${oneLine(person.choice)}, so the drive stays stopped and asks nothing again (exit ${code})`;
   const probe = driverRuntime.stopProbe;
-  return probe?.code === code
-    ? `PR #${pr} stopped at ${probe.state} (exit ${code}): ${probe.reason}`
+  if (probe?.code === code)
+    return `PR #${pr} stopped at ${probe.state} (exit ${code}): ${probe.reason}`;
+  const person = driverRuntime.personStop;
+  return code === exitOf("INDETERMINATE") && person !== null
+    ? `PR #${pr}'s drive stopped by a person: the ${person.park} park was answered with ${oneLine(person.choice)}, so the drive stays stopped and asks nothing again (exit ${code})`
     : null;
 }
 

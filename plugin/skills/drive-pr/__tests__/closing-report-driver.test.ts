@@ -468,6 +468,35 @@ describe("the driver's closing report", () => {
     });
   });
 
+  test("keeps a failure the driver recorded with the same exit, beside a recorded circuit stop", () => {
+    driverRuntime.personStop = {
+      park: "divergence-stop",
+      choice: "Finish by hand",
+    };
+    driverRuntime.stopProbe = {
+      code: DRIVE_EXIT.INDETERMINATE,
+      state: "DRIVER_FAILURE",
+      reason: "uncaught driver error: boom",
+      failure: "tool",
+    };
+    try {
+      const report = composeDriverReport({
+        pr: "42",
+        code: DRIVE_EXIT.INDETERMINATE,
+        state: null,
+        round: null,
+      });
+      expect(report.person_stop).toBeUndefined();
+      expect(report.cause).toBe("tool-failed");
+      expect(report.concluded).toContain("uncaught driver error: boom");
+      expect(report.concluded).not.toContain("stopped by a person");
+      expect(report.suggested_next.act).toBe("Investigate");
+    } finally {
+      driverRuntime.personStop = null;
+      driverRuntime.stopProbe = null;
+    }
+  });
+
   test("never reads a recorded circuit stop into another exit's report", () => {
     driverRuntime.personStop = {
       park: "divergence-stop",

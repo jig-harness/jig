@@ -1148,7 +1148,8 @@ stops admit it on a mechanical state:
   The next pass receives the note as guidance. Any other answer to `round-ceiling`, and any answer to
   `divergence-stop` but **Continue driving**, keeps the drive stopped: the
   re-arm records it as `circuitStop` and stops with `INDETERMINATE`, asking
-  nothing again, until a person's `--past-ceiling`. The dispatcher reads the
+  nothing again, until a person's `--past-ceiling`; its closing report names
+  the park and the answer with cause `needs-person`, not a tool failure. The dispatcher reads the
   same answer and launches no re-arm for it: of the answered parks, only an
   ordinary one, **Continue driving** and **Allow one more budget** re-arm,
   and a stop-keeping circuit answer beside any other answers keeps the
