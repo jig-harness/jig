@@ -629,6 +629,7 @@ browserIt(
             ).body,
             author: "maintainer-a",
             association: "MEMBER",
+            authorRepositoryWriter: true,
             url: `https://github.com/${need.repo}/issues/${17 + i}#issuecomment-7`,
             at: "2026-11-15T21:00:00Z",
           },
