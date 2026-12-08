@@ -413,7 +413,7 @@ function tree(directory: string): Record<string, string> {
 }
 
 test.skipIf(onWindows)(
-  "a scheduled run on a plugin loaded in place from a local marketplace leaves that folder untouched, records the skip in the receipt and runs the job",
+  "a scheduled run on a plugin loaded in place from a local marketplace is refused before anything runs, and the folder stays untouched",
   () => {
     const m = machine(SCHEDULERS[0]);
     const folder = join(m.root, "local-marketplace");
@@ -435,14 +435,20 @@ test.skipIf(onWindows)(
     nextRelease(m, "0.3.0", "next-release");
     const before = tree(folder);
 
-    expectSpawnExit(m.runJob("jig-gc"), 0);
+    const run = m.runJob("jig-gc");
+    expectSpawnExit(run, 1);
+    expect(run.stderr.toString()).toContain("refused loaded-in-place");
     expect(tree(folder)).toEqual(before);
     expect(updates(m)).toEqual([]);
-    expect(lastUpgrade(m)).toMatchObject({
-      outcome: "skipped",
-      detail: expect.stringContaining(`loaded in place from ${folder}`),
-    });
-    expect(jobsRun(m)).toEqual(["folder gc --scheduled"]);
+    expect(lastUpgrade(m)).toBeUndefined();
+    expect(jobsRun(m)).toEqual([]);
+    const refusal = JSON.parse(
+      readFileSync(join(gcState(m), "launcher", "refusal.json"), "utf8"),
+    );
+    expect(refusal).toMatchObject({ code: "loaded-in-place", copy: folder });
+    // The doctor names the refusal and the fix until a verified run clears it.
+    const doctor = m.jig(["doctor", "--json"]);
+    expect(doctor.stdout.toString()).toContain("loaded-in-place");
   },
   TIMEOUT,
 );

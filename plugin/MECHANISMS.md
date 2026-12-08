@@ -213,7 +213,22 @@ development and shipped as a version.
   `codex plugin list --json`) for the installed plugin copy, so an update
   reaches the job and the command without a new install
   (`runtime/launcher.ts`). It refuses to run a script that lives inside a git
-  checkout, which a worktree cleanup could remove. `jig upgrade` has each
+  checkout, which a worktree cleanup could remove. For a job it also checks
+  that the copy is a released one before anything from the copy runs, the
+  scheduled upgrade included: it computes the copy's git tree id (the
+  bookkeeping folder Claude Code adds at the top left out) and looks for it
+  among the `plugin` trees of the release channel commits that record the
+  copy's version in their `Jig-Version` trailer, read from the clone of the
+  `jig` marketplace the agent tool that named the copy keeps. A copy that is
+  not found is refused with one of four stable reasons and exit 1: `modified-copy` (the
+  version is recorded and this is not its tree), `no-release-record` (the
+  marketplace is no git clone or holds no commit for that version),
+  `loaded-in-place` (Claude Code loads the plugin from a local folder) or
+  `unverifiable` (the copy, the marketplace list or git could not be read).
+  The refusal goes to stderr and to `refusal.json` beside the launcher, which
+  a verified run removes. The check runs again on the copy an upgrade moves
+  the job to, and for a woken tick; the `jig` command a person runs is not
+  checked. `jig upgrade` has each
   agent tool update the plugin on the channel it follows
   (`runtime/harness.ts`), printing each command first, then runs the newly
   installed copy's `jig upgrade --jobs-only`, which refreshes each job's
@@ -238,7 +253,8 @@ development and shipped as a version.
   writing a stamp naming its process (`runtime/upgrade-stamp.ts`) unless the
   latest one is younger than `upgrade.every` (an attempt whose process
   died counting as a failed one) or names a process still running it, withholds it for a harness pinned to a tag or ref, skips
-  a plugin loaded in place from a local folder, and otherwise runs the same
+  a plugin loaded in place from a local folder (a job's launcher refuses
+  that copy before this runs), and otherwise runs the same
   update and refresh as `jig upgrade`, leaving a loaded launchd job's file
   alone. `jig doctor` (`runtime/doctor.ts`) checks Bun, the
   agent tools, the plugin in each tool, each launcher copy, the latest
@@ -257,7 +273,11 @@ development and shipped as a version.
   upgrades; no session is involved.
 - **If it fails.** A job that cannot find the installed copy stops with a
   message naming what to run; the scheduler's own log holds it, and
-  `jig doctor` names the check that fails and its fix. A person reads it.
+  `jig doctor` names the check that fails and its fix. A job whose copy is
+  refused runs nothing and leaves `refusal.json`; `jig doctor` fails the
+  job's launcher check naming the reason until a verified run clears the
+  record, and the fix is `jig upgrade` or a reinstall of the plugin through
+  the agent tool. A person reads it.
   A defect is a Jig change.
 
 ### Resource collection (`jig gc`)
@@ -1037,9 +1057,12 @@ stops a model. A team that runs passes unattended should know which:
   any commit of the range; that only a person may ask for one is a rule of
   the repository's instructions
   (`modules/M1-gates-enforcement-ladder/reference/ratchet/ratchet.ts`).
-- **The installed copy.** The scheduled jobs run whichever plugin copy the
-  agent tool reports installed, with no check that it matches a released
-  version (`runtime/launcher.ts`).
+- **The installed copy.** The launcher refuses a plugin copy that does not
+  match a release (`runtime/launcher.ts`), which holds against an edit to
+  the copy alone. The marketplace clone it checks against, the launcher's
+  own copy and the job's definition sit in the same user's files, so a
+  session that rewrites those as well gets past the check; this is an
+  accepted risk. The `jig` command a person runs is not checked.
 - **The site's sync record.** In Jig, `website/content-sync.yaml` is written
   by `scripts/website-sync.ts --advance` by instruction; no check stops a
   hand edit.

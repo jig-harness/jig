@@ -15,6 +15,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
+import {
+  recordRelease,
+  writeClaudeFake,
+  writeManifest,
+} from "../../../lib/test-helpers/release-record.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import {
   claudePluginDirectory,
@@ -533,17 +538,19 @@ test.skipIf(
     const root = realpathSync(mkdtempSync(join(tmpdir(), "gc-launcher-")));
     const before = pluginCopy(root, "before");
     const after = pluginCopy(root, "after");
+    const clone = join(root, "clone");
+    for (const copy of [before, after]) {
+      writeManifest(copy);
+      recordRelease(clone, copy);
+    }
     const { launcher, config } = installedLauncher(root);
     const current = join(root, "current");
     const claude = join(root, "bin", "claude");
     mkdirSync(join(root, "bin"));
-    writeFakeProgram(
-      claude,
-      `#!/usr/bin/env bun
-import { readFileSync } from "node:fs";
-console.log(JSON.stringify([{ id: "jig@jig", scope: "user", installPath: readFileSync(${JSON.stringify(current)}, "utf8") }]));
-`,
-    );
+    writeClaudeFake(claude, {
+      install: `readFileSync(${JSON.stringify(current)}, "utf8")`,
+      clone,
+    });
     const start = (installed: string) => {
       writeFileSync(current, installed);
       return Bun.spawnSync(
@@ -623,10 +630,12 @@ test.skipIf(
     const copy = oldCopy(root, log);
     const { launcher, config } = installedLauncher(root);
     const claude = join(root, "claude");
-    writeFakeProgram(
-      claude,
-      `#!/usr/bin/env bun\nconsole.log(JSON.stringify([{ id: "jig@jig", scope: "user", installPath: ${JSON.stringify(copy)} }]));\n`,
-    );
+    writeManifest(copy);
+    writeClaudeFake(claude, {
+      install: JSON.stringify(copy),
+      clone: join(root, "clone"),
+    });
+    recordRelease(join(root, "clone"), copy);
     const start = (role?: string) =>
       Bun.spawnSync(
         [
@@ -705,10 +714,12 @@ else require("node:fs").appendFileSync(${JSON.stringify(log)}, (process.env.JIG_
     );
     const { launcher, config } = installedLauncher(root);
     const claude = join(root, "claude");
-    writeFakeProgram(
-      claude,
-      `#!/usr/bin/env bun\nconsole.log(JSON.stringify([{ id: "jig@jig", scope: "user", installPath: ${JSON.stringify(realpathSync(directory))} }]));\n`,
-    );
+    writeManifest(directory);
+    recordRelease(join(root, "clone"), directory);
+    writeClaudeFake(claude, {
+      install: JSON.stringify(realpathSync(directory)),
+      clone: join(root, "clone"),
+    });
     const start = (
       env: Record<string, string | undefined>,
       job: string[] = ["dispatch", "--apply"],
@@ -779,10 +790,12 @@ else fs.appendFileSync(${JSON.stringify(log)}, (process.env.JIG_SCHEDULED_UPGRAD
 `,
     );
     const claude = join(root, "claude");
-    writeFakeProgram(
-      claude,
-      `#!/usr/bin/env bun\nconsole.log(JSON.stringify([{ id: "jig@jig", scope: "user", installPath: ${JSON.stringify(realpathSync(directory))} }]));\n`,
-    );
+    writeManifest(directory);
+    recordRelease(join(root, "clone"), directory);
+    writeClaudeFake(claude, {
+      install: JSON.stringify(realpathSync(directory)),
+      clone: join(root, "clone"),
+    });
     const run = (line: string) => {
       writeFileSync(printed, line);
       const result = Bun.spawnSync(

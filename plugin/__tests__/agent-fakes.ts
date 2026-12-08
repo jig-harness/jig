@@ -17,10 +17,23 @@
  * belongs to (the directory's own outside a git checkout), or the one a test
  * names (`scopedUpdateRedirect`); with `--json` it prints a result line
  * naming the directory it updated.
+ *
+ * Each tool also keeps its `jig` marketplace as a git clone beside the state
+ * file, and when asked for its marketplaces records the plugin copy it holds
+ * (`release-record.ts`) in that clone, so the launcher's release check finds
+ * the copy a test installs, whatever copy that is. The default marketplace
+ * entry names the clone (`installLocation` for Claude Code, `root` for Codex);
+ * a test's own `marketplace` entry is printed as given.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { writeFakeProgram } from "../../lib/test-helpers/fake-program.ts";
+
+const RELEASE_RECORD = resolve(
+  import.meta.dir,
+  "../../lib/test-helpers/release-record.ts",
+);
+const LAUNCHER = resolve(import.meta.dir, "../runtime/launcher.ts");
 
 const SOURCE = "https://github.com/jig-harness/jig.git";
 
@@ -70,7 +83,7 @@ if (line === "--version") console.log("2.1.300 (Claude Code)");
 else if (line === "plugin list --json")
   console.log(JSON.stringify([{ id: "jig@jig", scope: "user", version: tool.version, enabled: tool.enabled, installPath: tool.path, ...(tool.readFromFolder ? { readFromFolder: tool.readFromFolder } : {}) }, ...scoped.map((entry) => ({ id: "jig@jig", scope: entry.scope, version: entry.version, enabled: true, installPath: entry.installPath, projectPath: entry.projectPath }))]));
 else if (line === "plugin marketplace list --json")
-  console.log(JSON.stringify([tool.marketplace ?? { name: "jig", source: "git", url: SOURCE, ref: "stable" }]));
+  console.log(JSON.stringify([{ installLocation: recordCopy(tool.path), ...(tool.marketplace ?? { name: "jig", source: "git", url: SOURCE, ref: "stable" }) }]));
 else if (line === "plugin marketplace update jig") { failing(); tool.snapshot = state.newest; }
 else if (line === "plugin update jig@jig --scope user") { failing(); Object.assign(tool, tool.snapshot); }
 else if (scopeUpdate) {
@@ -102,19 +115,23 @@ if (line === "--version") console.log("codex-cli 0.159.0");
 else if (line === "plugin list --json")
   console.log(JSON.stringify({ installed: [{ pluginId: "jig@jig", version: tool.version, enabled: tool.enabled }] }));
 else if (line === "plugin marketplace list --json")
-  console.log(JSON.stringify({ marketplaces: [tool.marketplace ?? { name: "jig", marketplaceSource: { sourceType: "git", source: SOURCE } }] }));
+  console.log(JSON.stringify({ marketplaces: [{ root: recordCopy(join(process.env.CODEX_HOME || join(homedir(), ".codex"), "plugins", "cache", "jig", "jig", tool.version), tool.path), ...(tool.marketplace ?? { name: "jig", marketplaceSource: { sourceType: "git", source: SOURCE } }) }] }));
 else if (line === "plugin marketplace upgrade jig") { failing(); tool.snapshot = state.newest; }
 else if (line === "plugin add jig@jig") { failing(); Object.assign(tool, tool.snapshot); }
 else refuse();
 `;
 
 function fakeSource(name: "claude" | "codex", state: string, log: string) {
+  const clone = join(dirname(state), `marketplace-${name}`);
   return `#!/usr/bin/env bun
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { copyTreeId } from ${JSON.stringify(LAUNCHER)};
+import { recordRelease } from ${JSON.stringify(RELEASE_RECORD)};
 const SOURCE = ${JSON.stringify(SOURCE)};
+const CLONE = ${JSON.stringify(clone)};
 const line = process.argv.slice(2).join(" ");
 appendFileSync(${JSON.stringify(log)}, ${JSON.stringify(name)} + " " + line + "\\n");
 const state = JSON.parse(readFileSync(${JSON.stringify(state)}, "utf8"));
@@ -122,6 +139,33 @@ const tool = state[${JSON.stringify(name)}];
 function refuse() {
   console.error("unexpected: " + line);
   process.exit(2);
+}
+// Records the first of these copies that exists in the marketplace clone, once
+// per distinct copy; fakes that start together take turns.
+function recordCopy(...copies) {
+  const lock = CLONE + ".lock";
+  try {
+    const copy = copies.find((path) => existsSync(join(path, ".claude-plugin", "plugin.json")));
+    if (copy === undefined) return CLONE;
+    for (;;) {
+      try { mkdirSync(lock); break; } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+      }
+    }
+    try {
+      const marker = join(CLONE, ".git", "recorded-" + copyTreeId(copy));
+      if (!existsSync(marker)) {
+        recordRelease(CLONE, copy);
+        writeFileSync(marker, "");
+      }
+    } finally {
+      rmSync(lock, { recursive: true, force: true });
+    }
+  } catch (error) {
+    console.error("fake marketplace: " + error.message);
+  }
+  return CLONE;
 }
 function failing() {
   if (!tool.fail) return;

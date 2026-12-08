@@ -18,7 +18,7 @@
  * receipt. Last, the audit's configuration-fit check on the repository,
  * offline. A third component's checks come through the same interface.
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { shellQuote } from "../shared/cli.ts";
@@ -314,12 +314,37 @@ function installedRuntime(fallback: Programs): Runtime {
   };
 }
 
+/**
+ * A failed check when the launcher in `directory` last refused the installed
+ * plugin copy (`refusal.json`, which a verified launch removes); null when it
+ * has not.
+ */
+function refusalCheck(id: string, directory: string): DoctorCheck | null {
+  const file = join(directory, "refusal.json");
+  if (!existsSync(file)) return null;
+  const fix = "jig upgrade, or reinstall the plugin through the agent tool";
+  try {
+    const record: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (isRecord(record) && typeof record.code === "string")
+      return fail(
+        id,
+        `the launcher refused the installed plugin copy at ${String(record.at)} (${record.code}): ${String(record.reason)}; the next verified run clears this`,
+        fix,
+      );
+  } catch (error) {
+    swallow(error, `${file} does not read, so it is reported as damaged`);
+  }
+  return fail(id, `${file} does not read as a refusal record`, fix);
+}
+
 /** Whether the launcher copy in `directory` is the installed plugin's. */
 function launcherCheck(
   id: string,
   directory: string,
   runtime: string | Error,
 ): DoctorCheck {
+  const refused = refusalCheck(id, directory);
+  if (refused !== null) return refused;
   if (runtime instanceof Error)
     return fail(
       id,

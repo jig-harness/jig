@@ -208,7 +208,8 @@ jig run       [COMPONENT...]
   install of it in Claude Code, with its directory and version, failing
   one older than the user-scope install or whose directory is gone; the
   `jig` command's launcher
-  copy; the latest scheduled upgrade, which fails while that upgrade failed,
+  copy; a job's launcher that last refused the installed plugin copy, with the reason;
+  the latest scheduled upgrade, which fails while that upgrade failed,
   naming it and the agent tool's error; for each component, or those named, its machine file, its job's
   launcher copy against the installed plugin's, the programs its job names
   and its last run's receipt (for the dispatcher, a failed last tick also
@@ -240,6 +241,16 @@ moving either. A file at `~/.local/bin/jig` that `jig install` did not
 write is never replaced or removed. The component forms `jig gc install`,
 `jig dispatch install`, `jig gc receipts` and `jig dispatch receipts` do
 the same as the commands above and keep working, unlisted in the help.
+
+A scheduled job runs only a plugin copy that is a release: before anything
+from the copy runs, its launcher compares the copy with the release
+channel commits in the clone of the `jig` marketplace that Claude Code or
+Codex keeps, and refuses a copy that was changed after it was installed, one
+whose version the clone does not record, and one Claude Code loads in place
+from a local folder. A refused job runs nothing, prints
+`jig launcher: refused <reason>` and leaves a record that `jig doctor`
+reports until a later run passes the check; `jig upgrade` is the fix. The
+`jig` command you run yourself is not checked.
 
 `jig --help` (or `jig help <command>`) lists every command and its options,
 and `jig completion bash`, `zsh`, `fish`, `pwsh` or `nu` prints a completion
@@ -3120,8 +3131,9 @@ has the plugin; with neither, install with the commands above, or with
   failing tool's output is shortened in each line, so a flood of it never
   stops a job. A machine [pinned](#update-pin-or-remove)
   to a tag receives nothing. A plugin Claude Code loads in place from a
-  local marketplace folder is skipped, with the skip in the receipt, and
-  the folder is left to whoever maintains it. `jig install --no-upgrade`,
+  local marketplace folder is not a release: the job's launcher refuses it
+  before the upgrade or the job runs, and the folder is left to whoever
+  maintains it. `jig install --no-upgrade`,
   or `upgrade: off` in the user file, opts the machine out
   ([CONFIGURATION.md](CONFIGURATION.md#upgrade-user-file-only)). The `jig`
   command, a woken dispatcher tick and the dispatcher's change probe never

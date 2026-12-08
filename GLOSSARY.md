@@ -2475,10 +2475,15 @@ make, use the entry's term instead.
   their own: before collection's run and each dispatcher tick, the job's launcher has the
   installed plugin copy update the plugin on the *release channel* the
   machine follows, at most once per interval whichever timer fires first,
-  then runs the job on the copy now installed. A pinned machine, one whose
-  plugin is loaded in place from a local folder, and one that opted out
-  receive nothing; each job's receipt says what the upgrade came to
-  ([plugin/README.md](plugin/README.md#automatic-updates)).
+  then runs the job on the copy now installed. A pinned machine and one
+  that opted out receive nothing; each job's receipt says what the upgrade
+  came to ([plugin/README.md](plugin/README.md#automatic-updates)).
+- **Released copy** — an installed plugin copy whose files are exactly those
+  of a version the *release channel* published: its git tree id equals the
+  `plugin` folder of a channel commit that names the copy's version, in the
+  clone of the marketplace the agent tool keeps. A scheduled job's launcher
+  runs only a released copy and refuses any other with a named reason
+  ([plugin/MECHANISMS.md](plugin/MECHANISMS.md#the-jig-command-and-its-timers)).
 - **Trusted publishing** — publishing to a package registry without a
   stored token: the registry is told once which repository and workflow may
   publish a package, the publishing job proves it is that workflow with a
