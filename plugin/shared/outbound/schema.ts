@@ -94,4 +94,10 @@ export const BUDGET_MIGRATIONS: readonly Migration[] = [
     additive: true,
     sql: "CREATE INDEX provider_pass_account_end ON provider_pass (account, ended_at);",
   },
+  {
+    // The idempotency keys of records written once (`ledger.ts`): a provider
+    // pass's launch, so settling it again adds nothing to its hour.
+    additive: true,
+    sql: "CREATE TABLE outbound_cost_once (key TEXT PRIMARY KEY, at INTEGER NOT NULL);",
+  },
 ];
