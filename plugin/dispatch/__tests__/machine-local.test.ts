@@ -550,7 +550,9 @@ localTest(
 
 localTest("closes admission when publishing local settings fails", () => {
   const { file, local } = fixture("    max_per_account: 2\n");
-  mkdirSync(`${local}.last-valid.json`);
+  const cache = `${local}.last-valid.json`;
+  const marker = `${cache}.admission-closed`;
+  mkdirSync(cache);
   writeFileSync(local, "accounts: {account-a: {max_per_account: 0}}", {
     mode: 0o600,
   });
@@ -565,6 +567,7 @@ localTest("closes admission when publishing local settings fails", () => {
     "admission closed",
   );
   expect(read.value?.localProblem).toContain("admission closed");
+  expect(existsSync(marker)).toBe(true);
 
   writeFileSync(local, "accounts: [", { mode: 0o600 });
   expect(readMachineConfig(file)).toMatchObject({

@@ -299,7 +299,12 @@ function remember(
       const saved = tryFileLockSync(
         key,
         () => {
-          const problem = publish(local, cache, overlay, clear);
+          let problem: string | null;
+          try {
+            problem = publish(local, cache, overlay, clear);
+          } catch (error) {
+            problem = (error as Error).message;
+          }
           // A reader that observes an invalid live file must never recover an
           // older snapshot after this publication attempt releases the lock.
           // Record the closure while the snapshot lock still excludes it.
