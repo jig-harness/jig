@@ -35,7 +35,6 @@ import {
 } from "../scripts/lib/proc";
 import { threadFrom } from "../scripts/lib/sample.ts";
 import { MAX_STATUS_PUBLISHERS } from "../scripts/lib/status/evidence.ts";
-import { TRUSTED_ASSOCIATIONS } from "../scripts/summary-findings";
 
 import {
   SCRIPTS,
@@ -66,164 +65,25 @@ async function withKillGrace<T>(ms: number, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-describe("TRUSTED_ASSOCIATIONS has exactly one definition", () => {
-  // `announce-merge-ready.ts` and `reconcile-replied-threads.ts` used to each
-  // spawn `summary-findings.ts --trusted-associations` to read this vocabulary
-  // back over a pipe — a 72KB module load to read a constant that was already
-  // exported from the same file. `reconcile-replied-threads.ts` now `import`s
-  // it directly, and `announce-merge-ready.ts` reads its announcements as
-  // claims of the shared forge-claims module, whose trust check is
-  // `shared/trusted-authors.ts`'s own rule over the same set. The claim worth
-  // pinning is not just "gating works" (the per-caller trust-gate tests below
-  // already exercise OWNER/MEMBER vs. an untrusted association, via a real
-  // spawn of each script — not a text scan): it is that there is nowhere left
-  // for a second, drifting copy to hide.
-  //
-  // Text-matching source is inherently one counterexample behind a hand-rolled
-  // rewrite (e.g. a comment retaining the old call shape while the real code
-  // moved to a hardcoded set would satisfy a naive `toMatch`). Every check
-  // below therefore runs against LIVE code with `//` line comments stripped
-  // first — closing exactly that counterexample.
-  //
-  // A subtler decoy goes further: a consumer that builds its OWN Set with
-  // TODAY's members (`new Set(['OWNER', 'MEMBER', 'COLLABORATOR'])`) passes
-  // every text check here, because the decoy agrees with the export right now —
-  // it only reveals itself once the two diverge. No text scan, comment-stripped
-  // or not, can rule that out, so the answer is to parse or pin — a real
-  // runtime dependency: "genuinely depends on the LIVE TRUSTED_ASSOCIATIONS
-  // object" in each consumer's own describe block (announce-merge-ready.ts here
-  // in this file, reconcile-replied-threads.ts in its own test file) mutates
-  // the actually-exported object before the script loads and asserts the
-  // observable behaviour changes — something a structurally separate copy,
-  // however faithfully it starts out matching, cannot do. Both are
-  // mutation-tested against the exact decoy described above, confirmed to fail
-  // on it.
-  //
-  // What remains out of scope, deliberately: a deliberately adversarial
-  // rewrite that fabricates matching text around different live logic (e.g. a
-  // string-built CLI flag for the retired `--trusted-associations` spawn) —
-  // no test in this codebase defends against hostile obfuscation of its own
-  // source, only against accidental drift.
-  const CONSUMERS = ["reconcile-replied-threads.ts", "lib/sample.ts"];
-  const USAGE: Record<string, RegExp> = {
-    "reconcile-replied-threads.ts": /\bTRUSTED_ASSOCIATIONS\.has\(/,
-    "lib/sample.ts": /\bTRUSTED_ASSOCIATIONS\.has\(/,
+it("requires verified author permission to count a sampled reply", () => {
+  const thread = {
+    id: "T-permission",
+    path: "a.ts",
+    line: 1,
+    isResolved: true,
   };
-
-  /** Drops everything from `//` to end-of-line, so a comment reproducing a
-   * call shape can no longer stand in for the live code it once matched. */
-  function stripLineComments(src: string): string {
-    return src
-      .split("\n")
-      .map((line) => {
-        const idx = line.indexOf("//");
-        return idx === -1 ? line : line.slice(0, idx);
-      })
-      .join("\n");
-  }
-
-  it("summary-findings.ts still exports OWNER/MEMBER/COLLABORATOR", () => {
-    expect([...TRUSTED_ASSOCIATIONS].sort()).toEqual([
-      "COLLABORATOR",
-      "MEMBER",
-      "OWNER",
-    ]);
-  });
-
-  it.each(CONSUMERS)(
-    "%s imports TRUSTED_ASSOCIATIONS and passes it to its own trust check",
-    (rel) => {
-      const live = stripLineComments(readFileSync(join(SCRIPTS, rel), "utf8"));
-      // `\.\.?/` because lib/sample.ts imports it as '../summary-findings.ts'
-      // (one directory up) while the other two consumers import it as
-      // './summary-findings.ts' (siblings) — both are the SAME file.
-      expect(live).toMatch(
-        /import\s*\{[^}]*\bTRUSTED_ASSOCIATIONS\b[^}]*\}\s*from\s*['"]\.\.?\/summary-findings\.ts['"]/,
-      );
-      // A local `const TRUSTED_ASSOCIATIONS = …` would shadow the import and
-      // make it dead weight — the single-definition property would be false
-      // despite the import statement still being present.
-      expect(live).not.toMatch(/\bconst\s+TRUSTED_ASSOCIATIONS\s*=/);
-      // And the import alone proves nothing if the call site stopped using it —
-      // pin the exact expression that feeds the imported set into this
-      // consumer's own trust check.
-      const usage = USAGE[rel];
-      if (usage === undefined) throw new Error(`no USAGE pattern for ${rel}`);
-      expect(live).toMatch(usage);
-    },
-  );
-
-  it("announce-merge-ready.ts reads its announcements through the forge-claims module, whose trust check is the shared rule", () => {
-    const shared = join(SCRIPTS, "..", "..", "..", "shared");
-    const read = (path: string) =>
-      stripLineComments(readFileSync(path, "utf8"));
-    const announce = read(join(SCRIPTS, "lib", "announce.ts"));
-    const claims = read(join(shared, "records", "forge-claims.ts"));
-    const rule = read(join(shared, "trusted-authors.ts"));
-    expect(read(join(SCRIPTS, "announce-merge-ready.ts"))).toMatch(
-      /\bannouncements\(\s*pr\s*\)/,
-    );
-    expect(announce).toMatch(/\blist\(\s*onPr\(pr\)\s*,\s*MERGE_READY\s*\)/);
-    expect(claims).toMatch(
-      /import\s*\{[^}]*\bisTrustedAuthor\b[^}]*\}\s*from\s*['"]\.\.\/trusted-authors\.ts['"]/,
-    );
-    expect(claims).toMatch(
-      /\bisTrustedAuthor\(\s*login\s*,\s*association\s*,\s*self\s*\)/,
-    );
-    expect(rule).toMatch(/\bTRUSTED_ASSOCIATIONS\.has\(\s*association\s*\)/);
-    for (const live of [announce, claims])
-      expect(live).not.toMatch(/\bconst\s+TRUSTED_ASSOCIATIONS\s*=/);
-  });
-
-  it("neither consumer spawns summary-findings.ts to read the vocabulary anymore", () => {
-    for (const rel of [...CONSUMERS, "announce-merge-ready.ts"]) {
-      const live = stripLineComments(readFileSync(join(SCRIPTS, rel), "utf8"));
-      expect(live).not.toContain("--trusted-associations");
-    }
-  });
-
-  it("lib/sample.ts genuinely depends on the LIVE TRUSTED_ASSOCIATIONS object, not a same-valued copy", () => {
-    // Same regression class as the subprocess mutation tests for the other
-    // two consumers (announce-merge-ready.ts here in this file,
-    // reconcile-replied-threads.ts in its own test file) — a local `new
-    // Set(['OWNER', 'MEMBER', 'COLLABORATOR'])` in lib/sample.ts (its
-    // pre-fix shape) would pass every text check above, because it agrees
-    // with the export right now.
-    //
-    // lib/sample.ts has no CLI entry point (no `runMain`, unlike the other
-    // two) — it is a plain library module, already imported at this file's
-    // top level alongside `TRUSTED_ASSOCIATIONS` itself, both resolving to
-    // the SAME `summary-findings.ts` module record. So this proves the
-    // dependency the simplest way available for a pure function: mutate the
-    // shared object directly and call `threadFrom` (which reaches
-    // `TRUSTED_ASSOCIATIONS` through the private `settledFrom` helper) before
-    // and after. A structurally separate copy would not observe the
-    // deletion and would report the same outcome both times.
-    const node = { id: "T-mutation", path: "a.ts", line: 1, isResolved: true };
-    const comments = [
-      {
-        url: "https://example.invalid/1",
-        authorAssociation: "MEMBER",
-        createdAt: "2026-08-01T00:00:00Z",
-        author: { login: "a-human", __typename: "User" },
-        body: "**rejected** — already handled upstream.",
-      },
-    ];
-
-    const baseline = threadFrom(node, comments, false);
-    expect(baseline.outcome).toBe("rejected");
-
-    expect(TRUSTED_ASSOCIATIONS.has("MEMBER")).toBe(true);
-    TRUSTED_ASSOCIATIONS.delete("MEMBER");
-    try {
-      const mutated = threadFrom(node, comments, false);
-      expect(mutated.outcome).toBeNull();
-    } finally {
-      // Restore — this Set is shared with every other test in this file via
-      // the module cache; leaving it mutated would poison whatever runs next.
-      TRUSTED_ASSOCIATIONS.add("MEMBER");
-    }
-  });
+  const comment = {
+    url: "https://example.invalid/1",
+    authorAssociation: "MEMBER",
+    createdAt: "2026-08-01T00:00:00Z",
+    author: { login: "a-human", __typename: "User" },
+    body: "**rejected** — already handled upstream.",
+  };
+  expect(threadFrom(thread, [comment], false).outcome).toBeNull();
+  expect(
+    threadFrom(thread, [{ ...comment, authorRepositoryWriter: true }], false)
+      .outcome,
+  ).toBe("rejected");
 });
 
 // ── Every outbound `gh` call is bounded ─────────────────────────────────────

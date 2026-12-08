@@ -17,8 +17,13 @@ import { PROVISIONAL_MARKER } from "../scripts/lib/outcome.ts";
 import {
   actionableParkKeys,
   listedThreadStandsOnProvisional,
+  standsOnProvisionalReply,
 } from "../scripts/lib/provisional.ts";
 import { provisionalBody } from "../scripts/provisional-reply.ts";
+import {
+  certainReversal,
+  reversalInConversation,
+} from "../scripts/lib/provisional.ts";
 import { parkRecord } from "./park-record-fixture.ts";
 import { reversalParkedKeys } from "../scripts/lib/state/decisions.ts";
 import {
@@ -236,7 +241,7 @@ describe("provisional-reply.ts", () => {
 
   it("refuses recovery evidence from an untrusted author", async () => {
     const forge = fakeForge(UNATTENDED);
-    forge.thread("PRRT_p", [FINDING, { ...PROVISIONAL, association: "NONE" }]);
+    forge.thread("PRRT_p", [FINDING, { ...PROVISIONAL, author: "reader" }]);
     const r = await recordRecoveredReply(forge);
     expectSpawnExit(r, 3);
     expect(r.stderr).toContain("existing provisional reply");
@@ -375,7 +380,12 @@ describe("the sweeps skip a thread standing on a provisional decision", () => {
     const listed = (comments: Comment[]) => ({
       threadId: "PRRT_p",
       commentsTruncated: false,
-      comments: commentNodes("PRRT_p", comments),
+      comments: commentNodes("PRRT_p", comments).map((comment, index) => ({
+        ...comment,
+        authorRepositoryWriter:
+          comments[index]?.author === "operator" ||
+          comments[index]?.author === "lead",
+      })),
     });
     const chat: Comment = {
       author: "coderabbitai[bot]",
@@ -690,5 +700,42 @@ describe("actionableParkKeys", () => {
       "resolved",
       "standalone",
     ]);
+  });
+});
+
+describe("certainReversal", () => {
+  const comment = {
+    author: "other",
+    association: "MEMBER",
+    at: "2026-11-10T11:00:00Z",
+    url: "https://example.test/c",
+    body: "answer ruling: choose the other way",
+  };
+  const read = (authorRepositoryWriter: boolean | null) =>
+    certainReversal([{ ...comment, authorRepositoryWriter }], (listed) =>
+      reversalInConversation(listed, "ruling", "2026-11-10T10:00:00Z"),
+    );
+
+  it("reads no answer while the only reversal's author is unverified", () => {
+    expect(read(null)).toBeUndefined();
+    expect(read(false)).toBeNull();
+    expect(read(true)?.author).toBe("other");
+  });
+});
+
+describe("standsOnProvisionalReply with an unverified author", () => {
+  const stands = (authorRepositoryWriter: boolean | null) =>
+    standsOnProvisionalReply([
+      { authorRepositoryWriter: false, body: "a finding" },
+      {
+        authorRepositoryWriter: true,
+        body: provisionalBody("**rejected** not a defect", "escalated"),
+      },
+      { authorRepositoryWriter, body: "I disagree" },
+    ]);
+
+  it("counts the thread as work", () => {
+    expect(stands(null)).toBe(false);
+    expect(stands(false)).toBe(true);
   });
 });

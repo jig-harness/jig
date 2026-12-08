@@ -1,11 +1,11 @@
 ---
 title: "ADR-0026: The agent harness is an interface, and a session runtime is a separate one"
 type: adr
-status: approved
+status: amended
 description: "The program that runs an AI model as an agent is reached through one agent-harness interface, with Claude Code and Codex as its first two implementations and OpenCode as an opt-in third; where a session runs stays ADR-0011's session runtime, and the two vary independently"
 lifecycle: permanent
-version: "1.1"
-last_updated: 2026-12-03
+version: "1.2"
+last_updated: 2026-12-07
 owner: maintainers
 decision_date: 2026-11-20
 supersedes: ~
@@ -20,7 +20,7 @@ tags: [adr, dispatcher, agents, harness, providers]
 
 # ADR-0026: The agent harness is an interface, and a session runtime is a separate one
 
-**Status:** Approved · **Date:** 2026-11-20 · **Deciders:** Jig's maintainers through pull-request review
+**Status:** Amended · **Date:** 2026-11-20 · **Deciders:** Jig's maintainers through pull-request review
 
 ## Context
 
@@ -93,7 +93,11 @@ caller holds to a value or an
    [wall](../../GLOSSARY.md).
 9. **`transcript`**: where a session's transcript is and how to read it, for a
    closing report recovered from it.
-10. **`capabilities`**: what the program has, as facts the callers check:
+10. **`telemetry`**: the sessions' token anatomy and quota readings over a
+    window. An implementation that supplies it declares that fact through
+    `capabilities`; callers leave the account's telemetry unread when it does
+    not.
+11. **`capabilities`**: what the program has, as facts the callers check:
     background tasks, subagents, hooks, skills, permission modes, a structured
     question. A skill never branches on a harness's name; it branches on a
     capability.
@@ -194,3 +198,14 @@ the provider obligations of any change to a launch. Whether a third-party
 harness may receive a given login is not mechanically checkable beyond the
 pin that enables one provider, the loader that refuses a third-party harness
 a subscription account, and the tests that read both.
+
+## Amendments
+
+### 2026-12-04 · The `telemetry` operation (v1.2)
+
+Touches the Decision's list of operations, which gains `telemetry`: the
+sessions' token anatomy and quota readings over a window, read from the
+program's own session files. It is optional. An implementation that supplies
+it says so through `capabilities`, and a caller that reads an account's
+telemetry leaves it unread, and says so, when the account's harness does not.
+The dispatcher's capacity report is its first caller.

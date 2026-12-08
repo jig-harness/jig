@@ -184,7 +184,7 @@ export async function runDriverRounds({
   }): Promise<"clear" | "resumed" | number> => {
     const outcome = await mailboxOnly();
     if (outcome !== "clear" || opts?.beforePass !== true) return outcome;
-    return (await standDownOnNewerClaim(pr)) ?? outcome;
+    return (await standDownOnNewerClaim(pr, { beforePass: true })) ?? outcome;
   };
   const context: DriveRoundContext = {
     backlogVerificationHeads: new Set(),

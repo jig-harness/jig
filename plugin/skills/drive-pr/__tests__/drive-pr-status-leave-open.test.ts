@@ -37,6 +37,7 @@ describe("drive-status.ts structuralEscalationDue", () => {
     const clarificationReply = {
       author: "example-user-2",
       authorAssociation: "OWNER",
+      authorRepositoryWriter: true,
       body: `Can you clarify which caller you mean?\n\n${NO_OUTCOME_MARKER}`,
     };
 

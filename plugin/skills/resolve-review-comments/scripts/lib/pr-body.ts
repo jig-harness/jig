@@ -11,9 +11,14 @@
  * confirmed in it. Every forge call carries the plugin's `gh` deadline.
  */
 import { summaryAnswerBlocks } from "../../../../shared/summary-answer-blocks.ts";
-import { isRecord } from "../../../../shared/guards.ts";
+import { isRecord, valueAt } from "../../../../shared/guards.ts";
 import { ghCall } from "../../../../shared/proc.ts";
-import { TRUSTED_ASSOCIATIONS } from "../../../../shared/trusted-authors.ts";
+import { ghRepoEnvFor } from "../../../../shared/gh-repo-env.ts";
+import { ghRunFailure } from "../../../../shared/outbound/github.ts";
+import {
+  readGitHubRepositoryLogin,
+  repositoryAuthorTrust,
+} from "../../../../shared/trusted-authors.ts";
 import { SECTION_ANCHOR } from "./deferred-section.ts";
 
 const WRITE_ATTEMPTS = 3;
@@ -61,6 +66,7 @@ export interface AnswerComment {
   body: string;
   /** The forge's `author_association` for the comment's author. */
   association: string;
+  trustedAuthor?: boolean;
 }
 
 /**
@@ -114,7 +120,7 @@ export function deferredReplies(
   prUrl: string,
 ): DeferredReply[] {
   return answers
-    .filter((answer) => TRUSTED_ASSOCIATIONS.has(answer.association))
+    .filter((answer) => answer.trustedAuthor === true)
     .flatMap((answer): DeferredReply[] => {
       const isDeferred = (body: string): boolean =>
         body.startsWith("**deferred**") && linksSection(body, prUrl);
@@ -142,7 +148,7 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $pr: Int!, $endCur
         pageInfo { hasNextPage endCursor }
         nodes {
           isResolved
-          comments(first: 100) { pageInfo { hasNextPage } nodes { url body authorAssociation } }
+          comments(first: 100) { pageInfo { hasNextPage } nodes { url body authorAssociation author { login } } }
         }
       }
     }
@@ -170,10 +176,10 @@ const THREAD_PATHS_JQ = `.data.repository.pullRequest.reviewThreads.nodes[] | {t
  * whatever its visible replies say: a reply past the page is one the census
  * cannot see.
  */
-const THREAD_REPLIES_JQ = `.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved) | {thread: .comments.nodes[0].url, truncated: .comments.pageInfo.hasNextPage, replies: [.comments.nodes[1:][] | {url, body, association: .authorAssociation}]} | @json`;
+const THREAD_REPLIES_JQ = `.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved) | {thread: .comments.nodes[0].url, truncated: .comments.pageInfo.hasNextPage, replies: [.comments.nodes[1:][] | {url, body, association: .authorAssociation, login: (.author.login // "")}]} | @json`;
 
 /** Each top-level comment, one JSON object per line. */
-const COMMENTS_JQ = `.[] | {url: .html_url, body: (.body // ""), association: .author_association} | @json`;
+const COMMENTS_JQ = `.[] | {url: .html_url, body: (.body // ""), association: .author_association, login: (.user.login // "")} | @json`;
 
 /** The JSON lines `gh … --jq` printed, each checked by `ok`. */
 function jsonLines<T>(
@@ -191,13 +197,14 @@ function jsonLines<T>(
     });
 }
 
-type Comment = Omit<AnswerComment, "thread">;
+type Comment = Omit<AnswerComment, "thread"> & { login: string };
 
 const isComment = (v: unknown): v is Comment =>
   isRecord(v) &&
   typeof v.url === "string" &&
   typeof v.body === "string" &&
-  typeof v.association === "string";
+  typeof v.association === "string" &&
+  typeof v.login === "string";
 
 interface ThreadLine {
   thread: string;
@@ -226,6 +233,34 @@ async function gh(args: string[], stdin?: string): Promise<string> {
       `gh exited ${r.code}: ${r.stderr.trim().split("\n").at(-1) ?? ""}`,
     );
   return r.stdout;
+}
+
+/** Bind the signed-in identity and permission reads to the selected GitHub host. */
+async function deferredAuthorTrust() {
+  const repo = await ghCall(["repo", "view", "--json", "nameWithOwner,url"], {
+    timeoutSec: 10,
+  });
+  if (repo.code !== 0)
+    throw new PrBodyError(
+      "could not identify the repository for deferred answers",
+      { cause: ghRunFailure(repo) },
+    );
+  const details: unknown = JSON.parse(repo.stdout);
+  const slug = valueAt(details, "nameWithOwner");
+  const url = valueAt(details, "url");
+  const host =
+    typeof url === "string" ? /^https:\/\/([^/]+)\//.exec(url)?.[1] : undefined;
+  if (
+    typeof slug !== "string" ||
+    !/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(slug) ||
+    host === undefined
+  )
+    throw new PrBodyError(
+      "the forge returned no repository name or host for deferred answers",
+    );
+  const env = { ...ghRepoEnvFor(slug), GH_HOST: host };
+  const self = await readGitHubRepositoryLogin(slug, { env });
+  return { trust: repositoryAuthorTrust(slug, { env }), self };
 }
 
 /** The forge through the signed-in `gh` client. */
@@ -297,12 +332,23 @@ export function ghPrBodyForge(): PrBodyForge {
         isComment,
         `pull request #${pr}'s comments could not be read`,
       );
-      return [
+      const answers = [
         ...threads.flatMap((t) =>
           t.replies.map((r) => ({ ...r, thread: t.thread })),
         ),
         ...comments,
-      ];
+      ].filter((comment) => comment.body.includes("**deferred**"));
+      if (answers.length === 0) return [];
+      const { trust, self } = await deferredAuthorTrust();
+      const verified: AnswerComment[] = [];
+      for (const { login, ...answer } of answers) {
+        verified.push({
+          ...answer,
+          trustedAuthor:
+            (await trust(login, answer.association, self)) === true,
+        });
+      }
+      return verified;
     },
     async threadPaths(pr) {
       const lines = jsonLines(

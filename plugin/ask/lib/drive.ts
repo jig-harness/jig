@@ -149,6 +149,8 @@ interface DriveReads {
 /** The ledger a snapshot holds, or why it holds none this reader reads; `null` reason when it holds none at all. */
 function ledgerOf(snapshot: LedgerSnapshot | null): Ledger | string | null {
   if (snapshot === null) return "the pull request's comments were not read";
+  if (snapshot.unreadable.length > 0)
+    return "a drive ledger or claim author's repository permission could not be verified";
   const canonical = snapshot.canonical;
   if (canonical === null)
     return snapshot.malformed.length > 0
@@ -426,6 +428,35 @@ function ledgerOnly(r: DriveReads): boolean {
 }
 
 /** The holder: this machine's launch, else an open launch claim, else a live driver nobody dispatched. */
+const UNVERIFIED_CLAIM =
+  "a drive launch claim author's repository permission could not be verified";
+
+/** Whether a launch claim's author could not be verified, so the claim may hold the drive. */
+function launchClaimUnverified(r: DriveReads): boolean {
+  return r.claims.some((claim) => claim.authorityUnverified === true);
+}
+
+/** The holder the records name, or none once the running driver died. */
+function liveHolder(
+  r: DriveReads,
+  ledger: Ledger | null,
+  ctx: AskContext,
+  died: ReturnType<typeof diedOf>,
+): Holder | "none" {
+  return died === null ? holderOf(r, ledger, ctx) : "none";
+}
+
+/** A holder that cannot be ruled out: a launch claim whose author's repository permission did not read. */
+function unverifiedHolder(r: DriveReads): Holder {
+  return {
+    stage: "rearm",
+    host: "unknown",
+    generation: r.row?.generation ?? null,
+    process: "unknown",
+    why: UNVERIFIED_CLAIM,
+  };
+}
+
 function holderOf(
   r: DriveReads,
   ledger: Ledger | null,
@@ -638,6 +669,7 @@ function rawComment(c: CommentFields): Record<string, unknown> {
     body: c.body,
     user: { login: c.login },
     author_association: c.association,
+    authorRepositoryWriter: c.authorRepositoryWriter,
     created_at: c.createdAt,
     updated_at: c.updatedAt,
   };
@@ -649,7 +681,7 @@ async function commentsOf(
   pr: number,
 ): Promise<{ raw: unknown[] | null; comments: CommentFields[] | null }> {
   const { reading, address } = ctx;
-  const listed = await readComments(reading, address.repo, pr);
+  const listed = await readComments(reading, address.repo, pr, ctx.login);
   for (const record of [
     "drive-ledger",
     "dispatch-launch-claim",
@@ -753,11 +785,13 @@ export async function readDrive(
     row: await localDriveRow(ctx.reading, ctx.checkout, pr, mode),
   };
   const ledger = ledgerOf(reads.snapshot);
-  const read = typeof ledger === "string" ? null : ledger;
+  const claimAuthorityUnreadable = launchClaimUnverified(reads);
+  const coordination = claimAuthorityUnreadable ? UNVERIFIED_CLAIM : ledger;
+  const read = typeof coordination === "string" ? null : coordination;
   if (read !== null) reads.parks = await readParkAnswers(ctx, pr, read, raw);
   reads.keptAnswers = await keptAnswerEntries(ctx, pr, read, raw);
   const { state, detail } = pull.read
-    ? stateOf(ledger, doc, reads.row)
+    ? stateOf(coordination, doc, reads.row)
     : {
         state: "unknown",
         detail:
@@ -765,9 +799,14 @@ export async function readDrive(
       };
   const presence = await runningPresence(read, doc, ledgerOnly(reads));
   const died = diedOf(presence);
-  const holder = died === null ? holderOf(reads, read, ctx) : "none";
+  const holder = claimAuthorityUnreadable
+    ? unverifiedHolder(reads)
+    : liveHolder(reads, read, ctx, died);
   const armHold =
-    pull.read && doc.state === "OPEN" && ledger === null && holder === "none"
+    pull.read &&
+    doc.state === "OPEN" &&
+    coordination === null &&
+    holder === "none"
       ? unarmedHold(pr, doc.head, reads.records, reads.claims, ctx.host ?? "")
       : null;
   const base = await baseHeadOf(ctx, read, doc);
@@ -799,7 +838,7 @@ export async function readDrive(
     parks: reads.parks,
     pull: { doc, read: pull.read },
     comments,
-    ledger,
+    ledger: coordination,
     ledgerCommentId: reads.snapshot?.canonical?.comment.id ?? null,
     armHold,
     base,

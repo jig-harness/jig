@@ -13,6 +13,8 @@
  * | re-arm a drive | the `rearm` stage is on; the dispatch labels are on; no hold label | adds the rearm label, a person's command the tick then carries out |
  * | clear a launch record | it is pending and its launch cannot be retried, or its state is unknown with every process judged, none running, no session joined to its target and no account wall resting on it | removes it, as `jig dispatch clear` does |
  */
+import { verifyGitHubListing } from "../../shared/trusted-authors.ts";
+import { checkedCoordinationListing } from "./tick-comments.ts";
 import {
   CANONICAL_STATES,
   type CanonicalState,
@@ -705,7 +707,15 @@ async function rearmDrive(
     return refused(`PR #${pr} already carries ${label}`);
   const comments = await listCommentsKept(target, { timeoutSec: 60 });
   if (!comments.ok) return refused(comments.failure.reason);
-  const { canonical } = snapshotFromListing(comments.value, inputs.login);
+  const verified = checkedCoordinationListing(
+    slug,
+    pr,
+    await verifyGitHubListing(slug, comments.value, inputs.login, {
+      timeoutSec: 10,
+    }),
+  );
+  if (!verified.ok) return refused(verified.failure.reason);
+  const { canonical } = snapshotFromListing(verified.value, inputs.login);
   if (
     canonical?.parsed.kind !== "ledger" ||
     !rearmableStop(canonical.parsed.ledger)
@@ -795,7 +805,13 @@ export function stationPorts(inputs: StationInputs): StationPorts {
         { repo, number },
         { timeoutSec: 60 },
       );
-      return listed.ok ? ok(conversationOf(listed.value)) : listed;
+      return listed.ok
+        ? ok(
+            conversationOf(
+              await verifyGitHubListing(repo, listed.value, inputs.login),
+            ),
+          )
+        : listed;
     },
     trackerComments: (item) => readTrackerAnswers(inputs.tracker, item, self),
     rerunReleaseGates: (tag) => {

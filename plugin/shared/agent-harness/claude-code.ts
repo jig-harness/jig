@@ -20,6 +20,8 @@ import {
   claudeCodeUsage,
   claudeCodeUsageBySource,
 } from "./transcript-usage.ts";
+import { claudeCodeSessionFiles } from "./session-files.ts";
+import { claudeCodeTelemetryReader } from "./session-telemetry.ts";
 import type {
   AccountIdentity,
   AgentHarness,
@@ -171,6 +173,7 @@ const capabilities: HarnessCapabilities = {
   structuredQuestion: true,
   usage: true,
   classifyStop: false,
+  telemetry: true,
 };
 
 /** Claude Code's transcript of the session under the account's directory, in any project. */
@@ -297,4 +300,8 @@ export const claudeCode: AgentHarness = {
   usageBySource: claudeCodeUsageBySource,
   classifyStop: () => NOT_SUPPLIED("stop classification"),
   capabilities,
+  telemetry: {
+    sessionFiles: claudeCodeSessionFiles,
+    reader: claudeCodeTelemetryReader,
+  },
 };

@@ -6,9 +6,13 @@ import {
 } from "../status/poll-pacing.ts";
 import { newerClaim } from "../state/ledger.ts";
 import {
+  AUTHOR_PERMISSION_UNREAD,
   readCompleteLedgerSnapshot,
   readLedgerSnapshot,
 } from "../state/ledger-forge.ts";
+import { recordProbeStop } from "../status/probe-stop.ts";
+import { DRIVE_EXIT } from "../status/terminal-states.ts";
+import { driverRuntime } from "./runtime.ts";
 import {
   LEDGER_DRIVER_ENV,
   ledgerDriverFromEnv,
@@ -19,6 +23,9 @@ const TAKEOVER_POLL_MS = 60_000;
 
 /** A listing the check could not use, and why. */
 type Unread = { unread: string; expected?: boolean };
+
+/** The probe state of a drive held because a claim's author could not be verified. */
+export const TAKEOVER_AUTHORITY_UNREADABLE = "TAKEOVER_AUTHORITY_UNREADABLE";
 
 async function checkForNewerClaim(
   pr: string,
@@ -46,12 +53,37 @@ async function checkForNewerClaim(
   return TAKEN_OVER_EXIT;
 }
 
-/** Read fresh before a pass is dispatched or after a ledger renewal. */
+/**
+ * Read fresh before a pass is dispatched or after a ledger renewal. A claim
+ * or ledger whose author's repository permission could not be read may be a
+ * successor's: before a pass (`beforePass`) the drive stops rather than run
+ * beside it, with a read-failure stop the line may re-drive, since nothing
+ * was dispatched. A renewal inside a wait keeps waiting, and the next guard
+ * before a pass reads again.
+ */
 export async function standDownOnNewerClaim(
   pr: string,
+  opts: { beforePass?: boolean } = {},
 ): Promise<number | null> {
   const result = await checkForNewerClaim(pr);
-  return typeof result === "object" && result !== null ? null : result;
+  if (typeof result !== "object" || result === null) return result;
+  if (
+    opts.beforePass !== true ||
+    !result.unread.startsWith(AUTHOR_PERMISSION_UNREAD)
+  )
+    return null;
+  const code = DRIVE_EXIT.INDETERMINATE;
+  const reason = `PR #${pr}'s takeover claims could not be checked before a pass: ${result.unread}`;
+  driverRuntime.stopProbe = recordProbeStop(code, {
+    state: TAKEOVER_AUTHORITY_UNREADABLE,
+    reason,
+    failure: "read",
+    retrySafe: true,
+  });
+  console.error(
+    `drive.ts: ${reason}; stopping before the pass, since an unverified claim may be another clone's takeover. Re-arm once the permission reads.`,
+  );
+  return code;
 }
 
 /**

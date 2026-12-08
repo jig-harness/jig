@@ -12,7 +12,7 @@
  * issue is reported and left alone, as is one already in triage or closed.
  */
 
-import { TRUSTED_ASSOCIATIONS } from "../../../../shared/trusted-authors.ts";
+import { trackerCommentTrust } from "../../../do-item/scripts/lib/tracker/comment-author.ts";
 import { currentMs } from "../../../../shared/time.ts";
 import { familyRequired, missingRequired, SIZE_GROUP } from "./validate.ts";
 import type { Taxonomy } from "./taxonomy.ts";
@@ -241,11 +241,14 @@ async function act(
   const comments = await tracker.listComments(opts.key, opts.writer.signal);
   // Anyone can write the marker: only a comment of this credential, or of an
   // author with write access, is proof that the notice was posted.
-  const posted = comments.some(
-    (c) =>
-      c.body.startsWith(marker) &&
-      (c.self === true || TRUSTED_ASSOCIATIONS.has(c.authorAssociation ?? "")),
-  );
+  const trust = trackerCommentTrust(tracker, opts.key, opts.writer.signal);
+  let posted = false;
+  for (const comment of comments) {
+    if (comment.body.startsWith(marker) && (await trust(comment))) {
+      posted = true;
+      break;
+    }
+  }
   if (!posted)
     await writeIfUnchanged(tracker, kept, missing, opts, "comment on", (s) =>
       tracker.postComment(opts.key, openComment(missing, opts.move), s),

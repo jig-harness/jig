@@ -862,7 +862,12 @@ export async function unresolvedThreads(
 ): Promise<UnresolvedThread[] | null> {
   // `--no-alerts`: the status reads threads, never their code scanning
   // alerts, so it spends no alert read per poll.
-  const args = [pr, "--no-alerts", ...(botsOnly ? ["--bots-only"] : [])];
+  const args = [
+    pr,
+    "--no-alerts",
+    "--verify-authors",
+    ...(botsOnly ? ["--bots-only"] : []),
+  ];
   const r = await run(tsArgv(listScript, args), {
     timeoutSec,
     stderr: "ignore",

@@ -34,7 +34,6 @@ import {
 } from "../../../shared/json-input.ts";
 import { parseArgs, runEntry } from "./lib/cli.ts";
 import { currentMs, parseMs } from "../../../shared/time.ts";
-import { isTrustedAuthor } from "../../../shared/trusted-authors.ts";
 
 export interface ScoutFindingsComment {
   body: string;
@@ -46,6 +45,8 @@ export interface ScoutFindingsComment {
   authorAssociation?: string;
   /** True when the signed-in credential wrote the comment. */
   self?: boolean;
+  /** Whether the tracker reader verified the author. */
+  trustedAuthor?: boolean;
 }
 
 /** Runtime guard for one parsed-JSON array element — see the `main()` call site. */
@@ -61,7 +62,8 @@ export function isScoutFindingsCommentShape(
     (v.author === undefined || typeof v.author === "string") &&
     (v.authorAssociation === undefined ||
       typeof v.authorAssociation === "string") &&
-    (v.self === undefined || typeof v.self === "boolean")
+    (v.self === undefined || typeof v.self === "boolean") &&
+    (v.trustedAuthor === undefined || typeof v.trustedAuthor === "boolean")
   );
 }
 
@@ -85,17 +87,9 @@ function isScoutFindingsComment(body: string): boolean {
   return /^##\s*scout findings\b/i.test(body.trim());
 }
 
-/**
- * Whether the tracker vouches for the comment's author, by the one rule the
- * loop's other readers use. A comment that names no association (a cache
- * that carries none, a tool that drops it) is not vouched for.
- */
+/** Whether the tracker reader verified the author, or the credential wrote it. */
 function isTrustedComment(c: ScoutFindingsComment): boolean {
-  return isTrustedAuthor(
-    c.author ?? "",
-    c.authorAssociation ?? "",
-    c.self === true ? (c.author ?? "") : null,
-  );
+  return c.trustedAuthor === true || c.self === true;
 }
 
 /**
