@@ -1651,8 +1651,10 @@ external monitor for the stopped-host notice.
    reviewer-failure check runs, plan merge proofs and pickup-condition
    liveness) stay direct until each moves to the hub, in that order of
    measured cost; the board read, which grants the readiness label, is a
-   check at use. Fence read-backs, checks at use and
-   reads within the host's fall-back share follow
+   check at use
+   ([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-08--routes-of-the-reads-outside-the-world-view-v17)).
+   Fence read-backs, checks at use and reads within the host's fall-back
+   share follow
    [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-07--reads-an-enrolled-dispatcher-keeps-v16).
    The fall-back share is built:
    `hello` counts the hosts that share each service's budget from the
