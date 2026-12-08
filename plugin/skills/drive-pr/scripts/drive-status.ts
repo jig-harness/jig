@@ -46,7 +46,9 @@ import { pullUrlMismatch, pullUrlParts } from "./lib/status/pr-url.ts";
  *   --timeout SECONDS    give up waiting (default 1800). Exits 4.
  *   --interval SECONDS   poll spacing while waiting (default 30, min 5).
  *   --bots-only          count only bot-authored threads, matching the set a
- *                        --bots-only pass actually resolves.
+ *                        --bots-only pass actually resolves. Also on when
+ *                        $DRIVE_PR_BOTS_ONLY is 1, which a --bots-only drive
+ *                        exports to every pass it runs.
  *   --head SHA           the local head to compare the API head against.
  *                        Defaults to `git rev-parse HEAD`; pass explicitly
  *                        when driving from outside the PR's worktree.
@@ -441,6 +443,13 @@ async function main(): Promise<number> {
         pr = a;
     }
   }
+
+  // A drive states its thread scope once, in `$DRIVE_PR_BOTS_ONLY`, and every
+  // pass it dispatches inherits it: the pass's gate then counts exactly the
+  // threads the driver's own reads count, so the two cannot disagree over a
+  // thread one of them leaves out. The variable only narrows, never widens an
+  // explicit --bots-only.
+  if (process.env.DRIVE_PR_BOTS_ONLY === "1") botsOnly = true;
 
   if (!isDigits(timeoutRaw) || !isDigits(intervalRaw))
     fail(2, "--timeout and --interval take whole seconds");

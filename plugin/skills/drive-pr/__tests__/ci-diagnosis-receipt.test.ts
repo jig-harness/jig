@@ -128,8 +128,25 @@ describe("readDiagnosis", () => {
   });
 
   it("reads the stand-down and stale-head markers", () => {
-    expect(read({ standDown: true })).toEqual({ standDown: true });
+    expect(read({ standDown: true })).toEqual({
+      standDown: true,
+      threads: [],
+    });
     expect(read({ staleHead: true })).toEqual({ staleHead: true });
+  });
+
+  it("reads the threads a stand-down names, and refuses any other shape", () => {
+    expect(read({ standDown: true, threads: ["PRRT_a", "PRRT_b"] })).toEqual({
+      standDown: true,
+      threads: ["PRRT_a", "PRRT_b"],
+    });
+    expect(read({ standDown: true, threads: "PRRT_a" })).toBeNull();
+    expect(read({ standDown: true, threads: ["a b"] })).toBeNull();
+    expect(read({ standDown: true, threads: [1] })).toBeNull();
+    expect(
+      read({ standDown: true, threads: Array(21).fill("PRRT_a") }),
+    ).toBeNull();
+    expect(read({ standDown: true, reason: "review" })).toBeNull();
   });
 
   it("refuses a missing or unparsable report", () => {
@@ -232,7 +249,13 @@ describe("judgeReceipt", () => {
   });
 
   it("passes the stand-down marker through", async () => {
-    expect(await judge({ standDown: true }, null)).toEqual({ standDown: true });
+    const marker = { standDown: true, threads: ["PRRT_a"] } as const;
+    expect(
+      await judge({ ...marker, threads: [...marker.threads] }, null),
+    ).toEqual({
+      standDown: true,
+      threads: ["PRRT_a"],
+    });
   });
 });
 

@@ -366,6 +366,9 @@ then gathers CI evidence again. An unchanged or unreadable attempt cannot
 spend a repair or certify convergence. The wait uses
 `DRIVE_PR_FINAL_CI_WITNESS_POLLS` (180 polls when that setting is `0`) and
 stops with [`INDETERMINATE`](../../protocol/drive-exits.md) if no completed replacement appears.
+A `ci-repair` pass that stood down because review work appeared (§ 0) is
+not charged when the driver's own read of the unchanged head finds that work
+too (`ROUND_READY`): the next round is the review round.
 Once each failing check's repair budget is spent, the drive starts one
 `ci-diagnose` session on that head (§ 0); it stops with
 [`CI_REPAIR_SPENT`](../../protocol/drive-exits.md) when that session could not complete the repair; the handoff
@@ -1856,6 +1859,9 @@ repairing CI on a PR this fresh gate now reports as
 `PR_CONFLICTING`, where CI cannot be meaningfully assessed at all. A
 mismatch is not a special case: it stops the round exactly like any *other*
 exit does, so the driver's own next gate read decides what to dispatch next.
+A `ci-repair` pass that stands down this way pushes nothing; the driver reads
+the head itself, and when that read finds the review work too it charges no
+CI repair and dispatches the review round.
 
 Then:
 
@@ -1942,9 +1948,16 @@ Then:
      the pull request's head is no longer `$DRIVE_PR_CI_DIAGNOSIS_HEAD` when
      you start, write only `{"staleHead": true}` and stop without a push. When
      the fresh gate no longer reads `CONVERGED` (a new finding made the head
-     `ROUND_READY`), write only `{"standDown": true}` and stop without a push:
-     the driver releases the reservation, keeps the head's diagnosis unspent
-     and re-gates.
+     `ROUND_READY`), write only `{"standDown": true, "threads": [...]}`, the
+     ids in the gate's `work.unresolvedThreadKeys` (at most 20; leave
+     `threads` out when it names none), and stop without a push. The driver
+     releases the reservation, keeps the head's diagnosis unspent and reads
+     the head itself with the same view. When its read finds the review work
+     too, the stand-down is not counted against the head and the next round
+     is the review round. When it does not, the two reads disagree: the
+     stand-down counts, and the second one on the head stops the drive with
+     [`CI_REPAIR_SPENT`](../../protocol/drive-exits.md), its reason naming
+     the threads the receipt listed.
 
   A pass that ends without a valid receipt stops the drive with the diagnosis
   missing, so write it even when the repair needs a person: say so in
@@ -2018,6 +2031,12 @@ bun "${CLAUDE_SKILL_DIR}/scripts/drive-status.ts" [PR] --json --once --bump-atte
 
 Proceed only on exit `0`. Anything else is the answer for *this* gate's own
 question ("is there new reviewer work") — report it and stop *this round*.
+
+The gate's thread scope is the drive's, without a flag here: a drive run
+with `--bots-only` exports `$DRIVE_PR_BOTS_ONLY=1` to every pass, and
+`drive-status.ts` then counts only bot-started threads, as the driver's own
+reads do. The two reads therefore count the same open threads, and a thread
+the driver leaves out of its count is left out of the pass's too.
 A `CONVERGED` draft in an interactive round may still owe the Ready
 transition first: § 7 says when.
 

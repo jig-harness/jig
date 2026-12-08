@@ -318,6 +318,11 @@ describe("drive.ts loop control", () => {
       );
       expect(r.stderr.match(/Running diagnosing CI repair/g)?.length).toBe(2);
       expect(r.stderr).toContain("stood down 2 times on this head");
+      // The driver's read never saw the review work the pass stood down
+      // for, so the stop says the two reads disagree.
+      expect(r.stderr).toContain(
+        "its gate read open review work (threads: none named) that the driver's read (CONVERGED) does not count",
+      );
       expectSpawnExit({ ...r, stdout: null }, CI_REPAIR_SPENT_EXIT);
     },
     DIAGNOSING_DRIVE_TIMEOUT,
