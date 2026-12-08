@@ -150,6 +150,8 @@ test("an unrelated executable cannot claim the governed wrapper shape", () => {
 
 test.each([
   "cat <<EOF\n$(git push origin HEAD)\nEOF",
+  'echo "$(if git push origin HEAD; then :; fi)"',
+  "cat <<EOF\n'`git push origin HEAD`'\nEOF",
   "env -i git push origin HEAD",
   "sudo -u user git push origin HEAD",
   "bun shared/command.ts --cwd /tmp git push origin HEAD",

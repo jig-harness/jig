@@ -270,13 +270,24 @@ const COMPOUND_COMMAND_PREFIXES = new Set([
   "do",
 ]);
 
-function nestedCommandWords(values: string[], segment: string): string[][] {
+function nestedCommandWords(
+  values: string[],
+  segment: string,
+  allowQuotedExpansions = false,
+): string[][] {
+  const substitutions = [
+    ...dollarSubstitutionWords(segment, allowQuotedExpansions),
+    ...processSubstitutionWords(segment),
+  ];
   return [
     values,
     ...compoundCommandWords(values),
-    ...dollarSubstitutionWords(segment),
-    ...processSubstitutionWords(segment),
     ...envSplitStringWords(values),
+    ...substitutions.flatMap((substitution) => [
+      substitution,
+      ...compoundCommandWords(substitution),
+      ...envSplitStringWords(substitution),
+    ]),
   ];
 }
 
@@ -298,19 +309,26 @@ function compoundCommandWords(values: string[]): string[][] {
   return candidates;
 }
 
-function dollarSubstitutionWords(segment: string): string[][] {
-  return substitutionWords(segment, ["$("]);
+function dollarSubstitutionWords(
+  segment: string,
+  allowQuotedOpeners = false,
+): string[][] {
+  return substitutionWords(segment, ["$("], allowQuotedOpeners);
 }
 
 /** Return every executable substitution, including nested substitutions. */
-function substitutionWords(text: string, openers: string[]): string[][] {
+function substitutionWords(
+  text: string,
+  openers: string[],
+  allowQuotedOpeners = false,
+): string[][] {
   const commands: string[][] = [];
   let quote: "'" | '"' | null = null;
   for (let index = 0; index < text.length; index++) {
     const quoted = quotedTextEnd(text, index, quote);
     if (quoted !== null) {
       ({ index, quote } = quoted);
-      continue;
+      if (!allowQuotedOpeners) continue;
     }
     const opener = openers.find((candidate) =>
       text.startsWith(candidate, index),
@@ -396,12 +414,15 @@ function unquotedHereDocBodies(command: string): string[] {
   return result;
 }
 
-function refusalInText(command: string): string | null {
+function refusalInText(
+  command: string,
+  allowQuotedExpansions = false,
+): string | null {
   for (const segment of segments(command)) {
     const values = words(segment);
     for (const argv of [
-      ...nestedCommandWords(values, segment),
-      ...backtickCommands(segment),
+      ...nestedCommandWords(values, segment, allowQuotedExpansions),
+      ...backtickCommands(segment, allowQuotedExpansions),
     ]) {
       const refusal = refusalForArgv(commandWordsFromValues(argv));
       if (refusal !== null) return refusal;
@@ -411,16 +432,19 @@ function refusalInText(command: string): string | null {
 }
 
 /** Extract command substitutions that remain active outside single quotes. */
-function backtickCommands(text: string): string[][] {
+function backtickCommands(
+  text: string,
+  allowQuotedBackticks = false,
+): string[][] {
   const commands: string[][] = [];
   let quote: "'" | '"' | null = null;
   for (let index = 0; index < text.length; index++) {
     const quoted = quotedTextEnd(text, index, quote);
     if (quoted !== null) {
       ({ index, quote } = quoted);
-      continue;
+      if (!allowQuotedBackticks) continue;
     }
-    const end = backtickEnd(text, index, quote);
+    const end = backtickEnd(text, index, allowQuotedBackticks ? null : quote);
     if (end === null) continue;
     commands.push(...segments(text.slice(index + 1, end)).map(words));
     index = end;
@@ -454,7 +478,7 @@ function backtickEnd(
 
 function refusalInUnquotedHereDocs(command: string): string | null {
   for (const body of unquotedHereDocBodies(command)) {
-    const refusal = refusalInText(body);
+    const refusal = refusalInText(body, true);
     if (refusal !== null) return refusal;
   }
   return null;
