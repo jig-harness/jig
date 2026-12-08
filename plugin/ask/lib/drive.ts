@@ -74,7 +74,12 @@ import {
   type WaitsOn,
 } from "./answer.ts";
 import { type HoldFacts, heldStopWait } from "./hold-wait.ts";
-import { placeLedger, readyFailureCiHoldDetail } from "./drive-placement.ts";
+import {
+  placeLedger,
+  readyFailureCiHoldDetail,
+  staleConvergedWait,
+  staleReason,
+} from "./drive-placement.ts";
 import { actOfLineNeed } from "../../shared/acts.ts";
 import { busyHolderNeed } from "./line-needs.ts";
 import { personAct } from "./waiting.ts";
@@ -134,6 +139,7 @@ interface DriveReads {
   pull: PullDoc;
   comments: CommentFields[] | null;
   snapshot: LedgerSnapshot | null;
+  rawComments: unknown[] | null;
   claims: SharedClaim[];
   records: ReadRecord[];
   rows: LogRow[];
@@ -270,13 +276,6 @@ function conflictSettled(
   return settled?.class === "needs-person" ? settled.why : null;
 }
 
-/** A stall bound to its tree is re-driven only there, and whether an open workspace holds it is the dispatcher's read of its runtime, not this one's. */
-function staleWhy(placed: { why: string; stale?: { tree?: unknown } }): string {
-  return placed.stale?.tree === undefined
-    ? placed.why
-    : `${placed.why}; the dispatcher refuses it, and a person recovers the work, where no open workspace on its host holds that tree`;
-}
-
 /** Whether a running launch answers for the drive: it says nothing of a park, a stale ledger or a silent one. */
 function runningLaunchSpeaks(holder: Holder | "none", cls: string): boolean {
   const alive = holder !== "none" && holder.process === "alive";
@@ -290,7 +289,6 @@ function rearmWait(dispatched: boolean, why: string): WaitsOn {
     : personWait("re-arm", `${why}; no dispatcher is known to re-arm it`);
 }
 
-/** What the hold diagnosis reads of this machine's launch records. */
 function holdFactsOf(dispatched: boolean, r: DriveReads): HoldFacts {
   return {
     dispatched,
@@ -323,12 +321,14 @@ function waitsOnOf(
     return personWait(personAct(busy.cause), busy.reason, {
       act: actOfLineNeed(busy),
     });
-  const placed = placeLedger(ledger, r, base);
-  const settled = conflictSettled(placed, ledger, r, ctx.host);
-  if (settled !== null) return personWait("re-arm", settled);
   // A dispatcher re-arms what settles by itself: this machine's, or one whose launch claims are on the pull request.
   const dispatched = ctx.dispatches || current(r.claims) !== null;
   const rearm = (why: string): WaitsOn => rearmWait(dispatched, why);
+  const placed = placeLedger(ledger, r, base);
+  const staleWait = staleConvergedWait(placed, r, ctx);
+  const settled =
+    staleWait === null ? conflictSettled(placed, ledger, r, ctx.host) : null;
+  if (settled !== null) return personWait("re-arm", settled);
   const onHold = heldStopWait(
     holder,
     placed.class,
@@ -353,7 +353,7 @@ function waitsOnOf(
     case "re-armable":
       return rearm(placed.why);
     case "stale":
-      return rearm(staleWhy(placed));
+      return staleWait ?? rearm(staleReason(placed));
     case "refused":
     case "unplaced":
       return { waiting: placed.why };
@@ -685,6 +685,7 @@ export interface DriveReading {
   ledgerCommentId: number | null;
   /** Why the current head of a pull request with no ledger is held from arming. */
   armHold: UnarmedHold | null;
+  base: PrFacts["base"];
   /** The drive as its own listing in a checkout here reads it. */
   row: DriveRow | null;
   /** This machine's launch records of the drive. */
@@ -718,6 +719,7 @@ export async function readDrive(
       ledger: null,
       ledgerCommentId: null,
       armHold: null,
+      base: undefined,
       row: null,
       records: [],
       presence: null,
@@ -736,6 +738,7 @@ export async function readDrive(
     pull: doc,
     comments,
     snapshot: comments === null ? null : snapshotFrom(comments, ctx.login),
+    rawComments: raw,
     claims:
       raw === null
         ? []
@@ -799,6 +802,7 @@ export async function readDrive(
     ledger,
     ledgerCommentId: reads.snapshot?.canonical?.comment.id ?? null,
     armHold,
+    base,
     row: reads.row,
     records: reads.records,
     presence,
@@ -830,7 +834,7 @@ function shownState(
 }
 
 /** The head of the pull request's base branch, which the classifier reads only for a ledger whose stop a conflict re-drives; noted in the sources. */
-async function baseHeadOf(
+export async function baseHeadOf(
   ctx: AskContext,
   ledger: Ledger | null,
   doc: PullDoc,
