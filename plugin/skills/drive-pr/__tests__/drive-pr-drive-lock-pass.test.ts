@@ -35,6 +35,7 @@ import {
   plantClaim,
   pollUntil,
   awaitFixtureMarker,
+  awaitFixturePidMarker,
   simulateTakeover,
 } from "./drive-loop-harness.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -99,7 +100,7 @@ describe("drive.ts loop control", () => {
     }
 
     async function capturePassTree(dir: string) {
-      await awaitPassStart(dir);
+      expect(await awaitFixturePidMarker(join(dir, "pass-started"))).toBe(true);
       const captured = await captureProcessTree(
         Number(readFileSync(join(dir, "pass-started"), "utf8")),
       );

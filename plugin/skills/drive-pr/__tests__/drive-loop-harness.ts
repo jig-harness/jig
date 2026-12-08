@@ -50,6 +50,19 @@ export async function awaitFixtureMarker(marker: string): Promise<boolean> {
     ),
   );
   const deadline = Date.now() + budgetMs;
+  while (!existsSync(marker) && Date.now() < deadline) await Bun.sleep(25);
+  return existsSync(marker);
+}
+
+/** Wait until a fixture marker contains the spawned process's numeric id. */
+export async function awaitFixturePidMarker(marker: string): Promise<boolean> {
+  const budgetMs = Number(
+    byPlatform(
+      "native Windows must launch the CLI and Git Bash fixture chain before a pass can announce itself",
+      { windows: "60000", posix: "25000" },
+    ),
+  );
+  const deadline = Date.now() + budgetMs;
   while (Date.now() < deadline) {
     if (existsSync(marker)) {
       // A writer creates the marker before it writes the process id. Do not
