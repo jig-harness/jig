@@ -82,6 +82,7 @@ export const OUTCOME_CLASSES = [
   "startup breaker",
   "parked for a person",
   "arm pending",
+  "stopped by person",
   "stalled",
   "died",
   "refused",
@@ -567,11 +568,32 @@ function driveEndedClass(
     return { class: "stalled", reason: `taken over (${answer})` };
   if (s.kind !== "ended" || s.exit.code === null)
     return { class: "died", reason: answer };
-  const probe = readProbeStop(s.exit.context ?? "");
+  const context = s.exit.context ?? "";
+  const circuit = circuitExitClass(s.exit.code, r.record.pr, context);
+  if (circuit !== null) return circuit;
+  const probe = readProbeStop(context);
   const placed = driveClass(s.exit.code, facts.merged, probe);
   return probe?.code === s.exit.code
     ? { ...placed, probeStopped: true }
     : placed;
+}
+
+/** The driver emits this diagnostic when it reads a recorded circuit stop. */
+function circuitExitClass(
+  code: number,
+  pr: number | null,
+  context: string,
+): { class: OutcomeClass; reason: string } | null {
+  if (code !== DRIVE_EXIT.INDETERMINATE) return null;
+  const stop =
+    /^circuit breaker: a person answered the (divergence-stop|round-ceiling) park of PR #(\d+) with (.+) at [^,\r\n]+, so the drive stays stopped and asks nothing again\./m.exec(
+      context,
+    );
+  if (stop === null || Number(stop[2]) !== pr) return null;
+  return {
+    class: "stopped by person",
+    reason: `exit ${code}, ${stop[1]} park answered with ${stop[3]}`,
+  };
 }
 
 /** A launch its wrapper refused before the stage: the account's park or hold, never a drive's exit. */

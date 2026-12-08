@@ -116,7 +116,7 @@ function overrideAnswerIdentity(verdicts: readonly PendingVerdict[]): string {
  * does (the raise happens only at the ceiling, so an answer read again by a
  * later arm raises nothing more); a "Continue driving" answer to
  * `divergence-stop` starts the count of diverging rounds again. Any other
- * answer to either park (finish by hand, re-scope, a note or a free answer)
+ * answer to either park (finish by hand, re-scope or a free answer)
  * is recorded as `circuitStop`, and the drive stays stopped for that person
  * without asking the same question again, until a person arms it with
  * `--past-ceiling`.

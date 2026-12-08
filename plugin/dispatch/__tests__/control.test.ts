@@ -251,6 +251,21 @@ describe("the outcome classifier", () => {
     });
   });
 
+  it("names the circuit park and choice when a person's answer stopped a drive", () => {
+    const ended = exited(1);
+    if (ended.state.kind !== "ended") throw new Error("expected a drive exit");
+    ended.state.exit.context =
+      "circuit breaker: a person answered the divergence-stop park of PR #" +
+      ended.record.pr +
+      " with Finish by hand at " +
+      AT +
+      ", so the drive stays stopped and asks nothing again. To drive it on, a person arms it with --past-ceiling: drive";
+    expect(classifyEnded(ended, AT, NONE)).toEqual({
+      class: "stopped by person",
+      reason: "exit 1, divergence-stop park answered with Finish by hand",
+    });
+  });
+
   it("classes an interactive session by its result, else by the wall it still waited on", () => {
     const pickup = { action: "pickup" as const, pr: null, item: "#12" };
     const done = { ...exited(0, pickup), result: "done" as const };
