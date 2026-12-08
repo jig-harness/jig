@@ -32,7 +32,7 @@ export function inlineJson(value: unknown): string {
 export function simulatorCode(source = readFileSync(SIMULATE, "utf8")): string {
   const js = new Bun.Transpiler({ loader: "ts" }).transformSync(source);
   const code = js.replace(/^export (?=(const|function|let|class) )/gm, "");
-  if (/^\s*(import|export)\b/m.test(code) || /<\/script/i.test(code))
+  if (/^[^\S\n]*(import|export)\b/m.test(code) || /<\/script/i.test(code))
     throw new Defect(
       "simulate.ts cannot be inlined: it imports, exports or closes a script",
     );
