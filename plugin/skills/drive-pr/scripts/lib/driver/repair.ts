@@ -318,6 +318,7 @@ export async function runRepairPass(
       dispatched: true,
       code: res.code,
       timedOut: true,
+      unwitnessed: true,
       postPassMailboxExit: null,
     };
   }

@@ -501,11 +501,22 @@ async function settleDiagnosis(
   result: {
     code: number;
     timedOut?: boolean;
+    unwitnessed?: boolean;
     postPassMailboxExit: number | null;
     postPassStop?: number;
   },
   receipt: Receipt,
 ): Promise<number | "continue"> {
+  // A deadline whose kill could not be witnessed leaves a descendant that may
+  // still run with the drive's locks dropped: whatever the receipt says, the
+  // drive stops, and never retry-safe, since only a person can confirm the
+  // process tree is gone.
+  if (result.unwitnessed === true)
+    return stopFinalCi(
+      "read CI diagnosis",
+      "the diagnosing pass reached its deadline and its termination could not be witnessed; confirm its process tree is gone before re-arming",
+      "tool",
+    );
   // A pass that hit its deadline may have left a descendant running with the
   // drive's locks released, so its stand-down never dispatches another round.
   if (
