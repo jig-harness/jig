@@ -404,6 +404,13 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.390.1] - 2026-12-08
+
+### Fixed
+
+- A drive and the CI passes it dispatches now count open review threads the same way. A `--bots-only` drive exports its thread scope to every pass (`$DRIVE_PR_BOTS_ONLY`), so a pass's gate no longer counts a thread the drive's own account started that the driver leaves out, and no longer stands down over it while the driver keeps redispatching CI repair until the head's budget is spent.
+- A `ci-repair` or `ci-diagnose` pass that stands down because review work appeared on the head is routed to a review round once the driver's own read of the head finds that work too: the repair is not charged, the head's diagnosis stays unspent and the stand-down is not counted. A stand-down the driver's read does not confirm still counts, and the stop it reaches says the two reads disagree and names the threads the pass reported.
+
 ## [0.390.0] - 2026-12-08
 
 ### Added
@@ -13986,7 +13993,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.390.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.390.1...HEAD
+[0.390.1]: https://github.com/jig-harness/jig/compare/v0.390.0...v0.390.1
 [0.390.0]: https://github.com/jig-harness/jig/compare/v0.389.2...v0.390.0
 [0.389.2]: https://github.com/jig-harness/jig/compare/v0.389.1...v0.389.2
 [0.389.1]: https://github.com/jig-harness/jig/compare/v0.389.0...v0.389.1
