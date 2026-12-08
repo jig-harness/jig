@@ -29,6 +29,7 @@ import {
   LINE_PART_UNITS,
 } from "../core/host-wire.ts";
 import { sha256 } from "../core/sha256.ts";
+import { LineRefusals, lineStaging } from "./line-staging.ts";
 import { type HubDatabase, implement } from "./prepared.ts";
 import { hubReportCheckpoints, hubReports } from "./schema.ts";
 
@@ -271,12 +272,15 @@ export function reportOperations() {
       const insert = db.insert(hubReports);
       const checkpointed = (kind: string) =>
         kind === "receipt" || kind === LINE_PART_KIND;
-      const rows = stored.some(({ kind }) => checkpointed(kind))
+      // The rows are bound when the page is written, without the generations
+      // the staging quota or an incomplete manifest refused.
+      const filtered = stored.some(({ kind }) => checkpointed(kind));
+      const rows = filtered
         ? insert.select(sql`
             SELECT ${partition}, ${incarnation}, value ->> '$.repository',
               value ->> '$.kind', value ->> '$.key', value ->> '$.generation',
               value ->> '$.revision', value ->> '$.body', ${now}
-            FROM json_each(${JSON.stringify(writable)})
+            FROM json_each(${sql.placeholder("rows")})
             WHERE value ->> '$.kind' NOT IN ('receipt', ${LINE_PART_KIND}) OR value ->> '$.revision' >
               coalesce((SELECT ${hubReportCheckpoints.acknowledgement}
                 FROM ${hubReportCheckpoints}
@@ -376,6 +380,7 @@ export function reportOperations() {
             .prepare();
           return { head, earlier, clearOrdinary };
         });
+      const staging = lineStaging(db, partition, incarnation, writable, now);
       const checkpoint = db
         .insert(hubReportCheckpoints)
         .values({ partition, incarnation, acknowledgement })
@@ -400,6 +405,7 @@ export function reportOperations() {
             clearOrdinary,
           ]),
           ...oversized.map(({ discard }) => discard),
+          ...staging.statements,
           checkpoint,
         ],
         run: () => {
@@ -417,26 +423,49 @@ export function reportOperations() {
             return { stale: true } as const;
           }
           const after = prior?.acknowledgement ?? 0;
-          const fresh = manifests.filter(({ head }) => head.revision > after);
+          const refusals = new LineRefusals();
+          staging.admit(after, refusals);
+          const fresh = manifests.filter(
+            ({ head }) => head.revision > after && !refusals.covers(head),
+          );
           // Check a manifest against earlier pages and this page before it
-          // can replace the prior line, including on an incomplete retry.
-          for (const { head, earlier } of fresh) {
+          // can replace the prior line, including on an incomplete retry. A
+          // manifest its parts do not complete is acknowledged and refused
+          // with its generation, so the host stages the line again.
+          const published = fresh.filter(({ head, earlier }) => {
             const incoming = stored.filter(
               (row) =>
-                row.repository === head.repository && row.revision > after,
+                row.repository === head.repository &&
+                row.revision > after &&
+                !refusals.covers(row),
             );
-            if (!assembleParts(head, [...earlier.all(), ...incoming]))
-              return { stale: true, reason: "incomplete-line" } as const;
-          }
+            if (assembleParts(head, [...earlier.all(), ...incoming]))
+              return true;
+            refusals.refuse(
+              head.repository,
+              head.generation,
+              "incomplete-line",
+            );
+            return false;
+          });
           // A page may mix an already accepted revision with fresh rows.
           // The upsert leaves each equal row untouched, including an expired body.
           if (!prior) retire.run();
-          write.run();
+          if (filtered)
+            write.run({
+              rows: JSON.stringify(
+                writable.filter((row) => !refusals.covers(row)),
+              ),
+            });
+          else write.run();
           for (const [index, head] of lineHeads.entries())
-            if (head.revision > after) prune[index]?.run();
+            if (head.revision > after && !refusals.covers(head))
+              prune[index]?.run();
           // Preserve the revision of the old line while removing its body so
           // it cannot reappear when an older part of the newer line expires.
-          for (const { clearOrdinary } of fresh) clearOrdinary.run();
+          for (const { clearOrdinary } of published) clearOrdinary.run();
+          staging.discard(refusals);
+          const refused = refusals.list();
           const skipped = oversized
             .filter(({ head }) => head.revision > after)
             .map(({ head, discard }) => {
@@ -448,6 +477,7 @@ export function reportOperations() {
           return {
             stale: false,
             acknowledgement,
+            ...(refused.length > 0 ? { refused } : {}),
             ...(skipped.length > 0 ? { skipped } : {}),
           } as const;
         },

@@ -211,14 +211,6 @@ async function report({
     },
   );
   if (!saved.ok) return saved;
-  if (saved.value.stale && saved.value.reason === "incomplete-line")
-    return ok(
-      codedResponse(
-        400,
-        "incomplete-line",
-        "the line manifest does not match a complete JSON line",
-      ),
-    );
   if (saved.value.stale)
     return ok(
       codedResponse(409, "stale-report", "a newer revision is already stored"),
@@ -230,7 +222,20 @@ async function report({
       code: "line-too-large",
       fields: { host: auth.host, ...line },
     });
-  return ok(hostJson({ acknowledgement: saved.value.acknowledgement }));
+  const { acknowledgement, refused = [] } = saved.value;
+  for (const { reason, ...line } of refused)
+    ports.observability.event(context, {
+      name: "hub.report.line-refused",
+      at: request.receivedAt,
+      code: reason,
+      fields: { host: auth.host, ...line },
+    });
+  // A host stages a refused generation's line again; an older one ignores the list.
+  return ok(
+    hostJson(
+      refused.length > 0 ? { acknowledgement, refused } : { acknowledgement },
+    ),
+  );
 }
 
 async function authenticate(

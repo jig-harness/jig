@@ -355,7 +355,7 @@ test("a host enrolls by pinned identity, reports in scope, and backfills after e
       generation: 1,
       body: { state: "open" },
     };
-    const report = (records: (typeof row)[]) => ({
+    const report = (records: Record<string, unknown>[]) => ({
       incarnation: hello.incarnation,
       records,
     });
@@ -408,6 +408,28 @@ test("a host enrolls by pinned identity, reports in scope, and backfills after e
     expect((await call(host, "hello", hello, credential)).body).toMatchObject({
       knownIncarnation: true,
       acknowledgement: 3,
+    });
+    // A line manifest its parts do not complete is acknowledged and refused,
+    // so the host stages the line again.
+    const manifest = {
+      ...row,
+      kind: "line-part",
+      key: "latest",
+      generation: 4,
+      revision: 5,
+      body: { count: 1, digest: "0".repeat(64) },
+    };
+    expect(
+      (await call(host, "report", report([manifest]), credential)).body,
+    ).toEqual({
+      acknowledgement: 5,
+      refused: [
+        {
+          repository: "acme/widgets",
+          generation: 4,
+          reason: "incomplete-line",
+        },
+      ],
     });
     expectSpawnExit(hub.operator("backup"), 0);
     await hub.stop();
