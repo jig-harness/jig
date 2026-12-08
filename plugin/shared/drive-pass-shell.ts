@@ -6,13 +6,28 @@
 
 export const MAX_SHELL_DEPTH = 32;
 
-export type CommandInspector = (argv: string[], depth: number) => string | null;
+export const DEPTH_LIMIT_REFUSAL =
+  "drive pass guard: refusing a command nested past the inspection depth limit";
 
-interface HereDoc {
+export interface HereDocRecord {
   delimiter: string;
   quoted: boolean;
   stripTabs: boolean;
+  body?: string;
+  asShellScript?: boolean;
 }
+
+export interface CommandInput {
+  heredocs: HereDocRecord[];
+  hereStrings: string[];
+  externalStdin: boolean;
+}
+
+export type CommandInspector = (
+  argv: string[],
+  depth: number,
+  input: CommandInput,
+) => string | null;
 
 type Token =
   | { kind: "eof" }
@@ -177,7 +192,7 @@ class ShellScanner {
   private readonly src: string;
   private readonly inspect: CommandInspector;
   private readonly depth: number;
-  private pendingHereDocs: HereDoc[] = [];
+  private pendingHereDocs: HereDocRecord[] = [];
   private buffered: Token | null = null;
 
   constructor(src: string, inspect: CommandInspector, depth = 0) {
@@ -283,7 +298,7 @@ class ShellScanner {
     return this.readWord();
   }
 
-  private readHereDocBody(doc: HereDoc): string {
+  private readHereDocBody(doc: HereDocRecord): string {
     const lines: string[] = [];
     while (this.pos < this.src.length) {
       const nl = this.src.indexOf("\n", this.pos);
@@ -302,12 +317,23 @@ class ShellScanner {
       const doc = this.pendingHereDocs.shift();
       if (doc === undefined) return;
       const body = this.readHereDocBody(doc);
-      if (!doc.quoted && this.refusal === null) this.scanHereDocBody(body);
+      doc.body = body;
+      if (this.refusal !== null) continue;
+      if (doc.asShellScript) {
+        this.recordRefusal(
+          walkShellCommands(body, this.inspect, this.depth + 1),
+        );
+      } else if (!doc.quoted) {
+        this.scanHereDocBody(body);
+      }
     }
   }
 
   private scanHereDocBody(body: string): void {
-    if (this.depth >= MAX_SHELL_DEPTH) return;
+    if (this.depth >= MAX_SHELL_DEPTH) {
+      this.recordRefusal(DEPTH_LIMIT_REFUSAL);
+      return;
+    }
     const sub = new ShellScanner(body, this.inspect, this.depth + 1);
     while (sub.pos < body.length && sub.refusal === null) {
       const ch = body[sub.pos] ?? "";
@@ -407,7 +433,10 @@ class ShellScanner {
   }
 
   private parseNestedSub(): void {
-    if (this.depth >= MAX_SHELL_DEPTH) return;
+    if (this.depth >= MAX_SHELL_DEPTH) {
+      this.recordRefusal(DEPTH_LIMIT_REFUSAL);
+      return;
+    }
     const savedDocs = this.pendingHereDocs;
     const savedBuf = this.buffered;
     this.pendingHereDocs = [];
@@ -591,6 +620,7 @@ class ShellScanner {
   }
 
   private parseList(stopOnParen: boolean, stopOnCaseEnd: boolean): void {
+    let pipedIn = false;
     while (this.refusal === null) {
       const token = this.nextToken();
       if (token.kind === "eof") return;
@@ -600,20 +630,31 @@ class ShellScanner {
           "stop"
         )
           return;
+        pipedIn = token.value === "|" || token.value === "|&";
         continue;
       }
       if (stopOnCaseEnd && isUnquotedWord(token, "esac")) {
         this.unread(token);
         return;
       }
-      if (
-        token.kind === "word" &&
-        !token.quoted &&
-        this.handleCommandKeyword(token.value, stopOnParen)
-      )
-        continue;
-      this.parseSimpleCommand(token, stopOnParen, stopOnCaseEnd);
+      pipedIn = this.parseListItem(token, stopOnParen, stopOnCaseEnd, pipedIn);
     }
+  }
+
+  private parseListItem(
+    token: Exclude<Token, { kind: "eof" | "op" }>,
+    stopOnParen: boolean,
+    stopOnCaseEnd: boolean,
+    pipedIn: boolean,
+  ): boolean {
+    if (
+      token.kind === "word" &&
+      !token.quoted &&
+      this.handleCommandKeyword(token.value, stopOnParen)
+    ) {
+      return token.value === "time" || token.value === "!" ? pipedIn : false;
+    }
+    return this.parseSimpleCommand(token, stopOnParen, stopOnCaseEnd, pipedIn);
   }
 
   private handleCommandKeyword(word: string, stopOnParen: boolean): boolean {
@@ -758,14 +799,26 @@ class ShellScanner {
     }
   }
 
-  private consumeRedirection(op: string): void {
+  private consumeRedirection(op: string, input: CommandInput): void {
     const target = this.nextToken();
-    if ((op === "<<" || op === "<<-") && target.kind === "word") {
-      this.pendingHereDocs.push({
-        delimiter: target.value,
-        quoted: target.quoted,
-        stripTabs: op === "<<-",
-      });
+    if (op === "<<" || op === "<<-") {
+      if (target.kind === "word") {
+        const doc: HereDocRecord = {
+          delimiter: target.value,
+          quoted: target.quoted,
+          stripTabs: op === "<<-",
+        };
+        this.pendingHereDocs.push(doc);
+        input.heredocs.push(doc);
+      }
+      return;
+    }
+    if (op === "<<<") {
+      if (target.kind === "word") input.hereStrings.push(target.value);
+      return;
+    }
+    if (op === "<" || op === "<>" || op === "<&") {
+      input.externalStdin = true;
     }
   }
 
@@ -793,9 +846,10 @@ class ShellScanner {
     token: Exclude<Token, { kind: "eof" | "op" }>,
     argv: string[],
     state: { firstUnquoted: boolean },
+    input: CommandInput,
   ): void {
     if (token.kind === "redir") {
-      this.consumeRedirection(token.value);
+      this.consumeRedirection(token.value, input);
       return;
     }
     if (argv.length === 0 && token.assignment) {
@@ -811,9 +865,16 @@ class ShellScanner {
     first: Token,
     stopOnParen: boolean,
     stopOnCaseEnd: boolean,
-  ): void {
+    pipedIn: boolean,
+  ): boolean {
     const argv: string[] = [];
     const state = { firstUnquoted: false };
+    const input: CommandInput = {
+      heredocs: [],
+      hereStrings: [],
+      externalStdin: pipedIn,
+    };
+    let endsWithPipe = false;
     for (
       let token: Token = first;
       this.refusal === null && token.kind !== "eof";
@@ -826,14 +887,16 @@ class ShellScanner {
           stopOnParen,
           stopOnCaseEnd,
         );
-        if (outcome === "function") return;
+        if (outcome === "function") return false;
+        endsWithPipe = token.value === "|" || token.value === "|&";
         break;
       }
-      this.appendSimpleCommandToken(token, argv, state);
+      this.appendSimpleCommandToken(token, argv, state, input);
     }
     if (this.refusal === null && argv.length > 0) {
-      this.recordRefusal(this.inspect(argv, this.depth));
+      this.recordRefusal(this.inspect(argv, this.depth, input));
     }
+    return endsWithPipe;
   }
 }
 
@@ -843,6 +906,6 @@ export function walkShellCommands(
   inspect: CommandInspector,
   depth = 0,
 ): string | null {
-  if (depth >= MAX_SHELL_DEPTH) return null;
+  if (depth >= MAX_SHELL_DEPTH) return DEPTH_LIMIT_REFUSAL;
   return new ShellScanner(command, inspect, depth).scan();
 }

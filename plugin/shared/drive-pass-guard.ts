@@ -1,6 +1,11 @@
 /** Refuse direct pushes and merges from an unattended drive pass. */
 
-import { MAX_SHELL_DEPTH, walkShellCommands } from "./drive-pass-shell.ts";
+import {
+  type CommandInput,
+  DEPTH_LIMIT_REFUSAL,
+  MAX_SHELL_DEPTH,
+  walkShellCommands,
+} from "./drive-pass-shell.ts";
 
 export const PASS_GUARD_ENV = "JIG_DRIVE_PASS_GUARD";
 
@@ -167,11 +172,16 @@ function splitEnvString(payload: string): string[] {
   return result;
 }
 
+const UNINSPECTABLE_SHELL_STDIN_REFUSAL =
+  "drive pass guard: refusing a shell invocation reading an uninspectable script from stdin";
+
+type EnvUnwrap = { kind: "argv"; argv: string[] } | { kind: "depth-limit" };
+
 function splitEnvPayload(
   payload: string,
   rest: string[],
   depth: number,
-): string[] {
+): EnvUnwrap {
   return unwrapEnv([...splitEnvString(payload), ...rest], depth + 1);
 }
 
@@ -180,7 +190,7 @@ function unwrapEnvShortBundle(
   args: string[],
   index: number,
   depth: number,
-): { nextIndex: number; unwrapped?: string[] } {
+): { nextIndex: number; unwrapped?: EnvUnwrap } {
   const splitAt = bundle.indexOf("S");
   const valueAt = bundle.search(/[uC]/);
   if (splitAt >= 0 && (valueAt < 0 || splitAt < valueAt)) {
@@ -205,7 +215,7 @@ function unwrapEnvSplitOption(
   args: string[],
   index: number,
   depth: number,
-): string[] | null {
+): EnvUnwrap | null {
   if (value === "--split-string") {
     return splitEnvPayload(args[index + 1] ?? "", args.slice(index + 2), depth);
   }
@@ -223,15 +233,21 @@ function stepEnvOption(
   args: string[],
   index: number,
   depth: number,
-): { nextIndex: number; done?: string[] } {
+): { nextIndex: number; done?: EnvUnwrap } {
   const value = args[index] ?? "";
   if (value === "--")
-    return { nextIndex: index + 1, done: args.slice(index + 1) };
+    return {
+      nextIndex: index + 1,
+      done: { kind: "argv", argv: args.slice(index + 1) },
+    };
   if (/^[A-Za-z_][A-Za-z_0-9]*=/.test(value)) return { nextIndex: index + 1 };
   const split = unwrapEnvSplitOption(value, args, index, depth);
   if (split !== null) return { nextIndex: args.length, done: split };
   if (!value.startsWith("-"))
-    return { nextIndex: index, done: args.slice(index) };
+    return {
+      nextIndex: index,
+      done: { kind: "argv", argv: args.slice(index) },
+    };
   if (!value.startsWith("--") && value.length > 1) {
     const bundle = unwrapEnvShortBundle(value.slice(1), args, index, depth);
     return bundle.unwrapped === undefined
@@ -241,15 +257,15 @@ function stepEnvOption(
   return { nextIndex: index + (ENV_OPTIONS_WITH_VALUE.has(value) ? 2 : 1) };
 }
 
-function unwrapEnv(args: string[], depth = 0): string[] {
-  if (depth >= MAX_SHELL_DEPTH) return [];
+function unwrapEnv(args: string[], depth = 0): EnvUnwrap {
+  if (depth >= MAX_SHELL_DEPTH) return { kind: "depth-limit" };
   let index = 0;
   while (index < args.length) {
     const step = stepEnvOption(args, index, depth);
     if (step.done !== undefined) return step.done;
     index = step.nextIndex;
   }
-  return [];
+  return { kind: "argv", argv: [] };
 }
 
 function shortOptionConsumesNext(
@@ -292,18 +308,23 @@ function isCommandLookup(args: string[]): boolean {
   return false;
 }
 
-function unwrapPrefix(name: string, args: string[]): string[] | null {
+function unwrapPrefix(name: string, args: string[]): EnvUnwrap | null {
   if (name === "env") return unwrapEnv(args);
   if (name === "command") {
-    if (isCommandLookup(args)) return [];
-    return unwrapPrefixOptions(args, {
-      optionsWithValue: new Set(),
-      allowAssignments: false,
-      skipPositionals: 0,
-    });
+    if (isCommandLookup(args)) return { kind: "argv", argv: [] };
+    return {
+      kind: "argv",
+      argv: unwrapPrefixOptions(args, {
+        optionsWithValue: new Set(),
+        allowAssignments: false,
+        skipPositionals: 0,
+      }),
+    };
   }
   const rule = PREFIX_RULES[name];
-  return rule === undefined ? null : unwrapPrefixOptions(args, rule);
+  return rule === undefined
+    ? null
+    : { kind: "argv", argv: unwrapPrefixOptions(args, rule) };
 }
 
 function findBunScriptIndex(argv: string[]): number {
@@ -345,9 +366,24 @@ function isShellFlagWithValue(value: string): boolean {
   );
 }
 
-function shellInlineScript(args: string[]): string | null {
+interface ShellInvocation {
+  hasC: boolean;
+  hasS: boolean;
+  operand: string | null;
+}
+
+function recordShellShortFlags(
+  value: string,
+  flags: { hasC: boolean; hasS: boolean },
+): void {
+  if (!value.startsWith("-") || value.startsWith("--")) return;
+  if (value.includes("c")) flags.hasC = true;
+  if (value.includes("s")) flags.hasS = true;
+}
+
+function parseShellInvocation(args: string[]): ShellInvocation {
+  const flags = { hasC: false, hasS: false };
   let index = 0;
-  let sawCommandFlag = false;
   while (index < args.length) {
     const value = args[index] ?? "";
     if (value === "--" || value === "-") {
@@ -359,11 +395,50 @@ function shellInlineScript(args: string[]): string | null {
       continue;
     }
     if (!/^[+-][A-Za-z0-9-]+$/.test(value)) break;
-    if (value.startsWith("-") && !value.startsWith("--") && value.includes("c"))
-      sawCommandFlag = true;
+    recordShellShortFlags(value, flags);
     index++;
   }
-  return sawCommandFlag ? (args[index] ?? null) : null;
+  return { ...flags, operand: args[index] ?? null };
+}
+
+function inspectShellStdin(
+  depth: number,
+  input: CommandInput,
+  hasS: boolean,
+): string | null {
+  for (const text of input.hereStrings) {
+    const refusal = walkShellCommands(text, refusalForCommand, depth + 1);
+    if (refusal !== null) return refusal;
+  }
+  for (const doc of input.heredocs) {
+    if (doc.body === undefined) {
+      doc.asShellScript = true;
+      continue;
+    }
+    const refusal = walkShellCommands(doc.body, refusalForCommand, depth + 1);
+    if (refusal !== null) return refusal;
+  }
+  const hasInlineStdin =
+    input.heredocs.length > 0 || input.hereStrings.length > 0;
+  if (input.externalStdin || (hasS && !hasInlineStdin)) {
+    return UNINSPECTABLE_SHELL_STDIN_REFUSAL;
+  }
+  return null;
+}
+
+function inspectShellCommand(
+  args: string[],
+  depth: number,
+  input: CommandInput,
+): string | null {
+  const parsed = parseShellInvocation(args);
+  if (parsed.hasC) {
+    return parsed.operand === null
+      ? null
+      : walkShellCommands(parsed.operand, refusalForCommand, depth + 1);
+  }
+  if (parsed.operand !== null && !parsed.hasS) return null;
+  return inspectShellStdin(depth, input, parsed.hasS);
 }
 
 function gitSubcommand(args: string[]): string[] {
@@ -374,8 +449,33 @@ function gitSubcommand(args: string[]): string[] {
   return args.slice(index);
 }
 
+function isGraphqlFilePayload(arg: string, next: string | undefined): boolean {
+  if (arg === "--input" || arg.startsWith("--input=")) return true;
+  if (/^(?:-[fF]|--(?:raw-)?field=)query=@/i.test(arg)) return true;
+  return (
+    ["-f", "-F", "--field", "--raw-field"].includes(arg) &&
+    /^query=@/i.test(next ?? "")
+  );
+}
+
+function graphqlApiMerge(args: string[]): boolean {
+  const isGraphql = args.some((arg) =>
+    /^(?:https?:\/\/[^/]+)?\/?graphql(?:[?#].*)?$/i.test(arg),
+  );
+  if (!isGraphql) return false;
+  if (
+    args.some((arg) =>
+      /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/i.test(arg),
+    )
+  ) {
+    return true;
+  }
+  return args.some((arg, index) => isGraphqlFilePayload(arg, args[index + 1]));
+}
+
 function githubApiMerge(args: string[]): boolean {
   if (args[0] !== "api") return false;
+  if (graphqlApiMerge(args)) return true;
   const mergeEndpoint = args.some((arg) =>
     /^(?:https?:\/\/[^/]+)?\/?repos\/[^/]+\/[^/]+\/(?:pulls\/[^/]+\/merge|merges)(?:[?#].*)?$/.test(
       arg,
@@ -440,29 +540,34 @@ function unwrapCommandStep(
   name: string,
   args: string[],
   argv: string[],
-): string[] | null {
-  return unwrapPrefix(name, args) ?? unwrapGovernedCommand(argv);
+): EnvUnwrap | null {
+  const prefix = unwrapPrefix(name, args);
+  if (prefix !== null) return prefix;
+  const governed = unwrapGovernedCommand(argv);
+  return governed === null ? null : { kind: "argv", argv: governed };
 }
 
-function refusalForCommand(argv: string[], depth: number): string | null {
+function refusalForCommand(
+  argv: string[],
+  depth: number,
+  input: CommandInput,
+): string | null {
   let current = argv;
-  for (let hops = 0; hops < MAX_SHELL_DEPTH && current.length > 0; hops++) {
+  for (let hops = 0; hops < MAX_SHELL_DEPTH; hops++) {
+    if (current.length === 0) return null;
     const [program = "", ...args] = current;
     const name = programName(program);
     if (name === "git") return refuseGit(args);
     if (isForgeMerge(name, args))
       return "drive pass guard: refusing direct forge merge; a person merges the pull request";
-    if (SHELL_EXECUTABLES.has(name)) {
-      const script = shellInlineScript(args);
-      return script === null
-        ? null
-        : walkShellCommands(script, refusalForCommand, depth + 1);
-    }
+    if (SHELL_EXECUTABLES.has(name))
+      return inspectShellCommand(args, depth, input);
     const next = unwrapCommandStep(name, args, current);
     if (next === null) return null;
-    current = next;
+    if (next.kind === "depth-limit") return DEPTH_LIMIT_REFUSAL;
+    current = next.argv;
   }
-  return null;
+  return current.length > 0 ? DEPTH_LIMIT_REFUSAL : null;
 }
 
 /** Why a pass command is refused, or null when no guarded action was found. */

@@ -296,9 +296,58 @@ test.each([
   "echo ok # ; git push origin HEAD",
   "args=(git push origin HEAD)",
   "command -v git",
+  "sh <<'EOF'\necho ok\nEOF",
+  "sh <<< 'echo ok'",
+  "bash --version",
+  "gh api graphql -f query='query { viewer { login } }'",
+  "gh api graphql -f query='mutation { resolveReviewThread(input:{threadId:\"t\"}){ thread{ isResolved } } }'",
 ])(
   "literal data, comments, non-command keywords, and read-only queries are allowed (%s)",
   (command) => {
     expect(refusalFor(command, pass)).toBeNull();
   },
 );
+
+test.each([
+  "sh <<'EOF'\ngit push origin HEAD\nEOF",
+  "sh <<EOF\ngit push origin HEAD\nEOF",
+  "sh -s arg1 <<'EOF'\ngit push origin HEAD\nEOF",
+  "sh <<'EOF'; echo done\ngit push origin HEAD\nEOF",
+  "env sh <<'EOF'\ngit push origin HEAD\nEOF",
+  "sh <<< 'git push origin HEAD'",
+])("shell stdin heredocs and here-strings are inspected (%s)", (command) => {
+  expect(refusalFor(command, pass)).toContain("refusing direct git push");
+});
+
+test.each([
+  "echo 'git push origin HEAD' | sh",
+  "echo 'gh pr merge 42' | bash -s",
+  "sh < /tmp/commands.sh",
+  "env bash < /tmp/commands.sh",
+])("uninspectable shell stdin scripts fail closed (%s)", (command) => {
+  expect(refusalFor(command, pass)).toContain(
+    "uninspectable script from stdin",
+  );
+});
+
+test.each([
+  "gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { pullRequest { merged } } }'",
+  "gh api /graphql -F query='mutation { enablePullRequestAutoMerge(input:{pullRequestId:\"x\"}) { clientMutationId } }'",
+  "gh api graphql --input /tmp/query.json",
+  "gh api graphql -F query=@/tmp/query.graphql",
+  "gh api graphql --raw-field=query=@/tmp/query.graphql",
+])(
+  "GraphQL merge mutations and uninspectable GraphQL payloads are refused (%s)",
+  (command) => {
+    expect(refusalFor(command, pass)).toContain("refusing direct forge merge");
+  },
+);
+
+test("excessive nesting fails closed instead of treating the command as clear", () => {
+  const deepSub = `${"$(".repeat(36)}git push origin HEAD${")".repeat(36)}`;
+  expect(refusalFor(`echo "${deepSub}"`, pass)).toContain(
+    "inspection depth limit",
+  );
+  const deepEnv = `${"env ".repeat(36)}git push origin HEAD`;
+  expect(refusalFor(deepEnv, pass)).toContain("inspection depth limit");
+});
