@@ -80,7 +80,14 @@ function readBack(
   );
   return parseAnswerComment(
     item,
-    { author: login, association: "OWNER", at, url: "", body },
+    {
+      author: login,
+      association: "OWNER",
+      authorRepositoryWriter: true,
+      at,
+      url: "",
+      body,
+    },
     "conversation",
     dispatcherFramed,
   )?.choice;

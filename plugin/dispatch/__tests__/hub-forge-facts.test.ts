@@ -562,12 +562,12 @@ describe("a pull request's comments from the hub's copy", () => {
     expect(heldComments(held())).toEqual([listed as Record<string, unknown>]);
   });
 
-  it("are not served when a person's association in the copy is not trusted, which the host may read otherwise", () => {
-    const by = (author: string | null, association: string | null) =>
-      heldComments(
+  it("serves associations as metadata without certifying comment authors", () => {
+    for (const association of ["CONTRIBUTOR", "MEMBER", null]) {
+      const comments = heldComments(
         held({
           "comment:702": {
-            author,
+            author: "maintainer",
             association,
             body: "a ledger",
             createdAt: AT,
@@ -576,13 +576,9 @@ describe("a pull request's comments from the hub's copy", () => {
           },
         }),
       );
-    // A private member reads as a contributor outside the organization.
-    expect(by("maintainer", "CONTRIBUTOR")).toBeNull();
-    expect(by("maintainer", null)).toBeNull();
-    expect(by("maintainer", "MEMBER")).not.toBeNull();
-    // A bot is NONE for every reader; a deleted account has no author to trust.
-    expect(by("drive-bot[bot]", "NONE")).not.toBeNull();
-    expect(by(null, "NONE")).not.toBeNull();
+      expect(comments).toHaveLength(2);
+      expect(comments?.at(-1)?.authorRepositoryWriter).toBeUndefined();
+    }
   });
 
   it("are not served when the copy holds none of them, or one without its link", () => {

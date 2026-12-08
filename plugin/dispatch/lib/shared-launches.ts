@@ -76,7 +76,7 @@ import type { FollowupOutcome } from "./followup-outcomes.ts";
 import { retriedDeath, retryableFollowup } from "./session-startup.ts";
 import { routineEnd, routineRerun } from "./routine-reruns.ts";
 import { waitEnd } from "./followup-waits.ts";
-import { resolveLogin } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
+import { readGitHubRepositoryLogin } from "../../shared/trusted-authors.ts";
 import { DRIVER_REFUSAL_EXITS } from "../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import {
   isDrive,
@@ -860,7 +860,9 @@ export async function settleAtExit(
   if (retryableFollowup(r) || routineEnd(r) || waitEnd(r, root)) return [];
   const nowIso = currentIso();
   if (owedAtExit(r, nowIso) === null) return [];
-  const login = await resolveLogin(AT_EXIT_CALL_SEC);
+  const login = await readGitHubRepositoryLogin(r.record.repo, {
+    timeoutSec: AT_EXIT_CALL_SEC,
+  });
   const records = forgeShared({ login, timeoutSec: AT_EXIT_CALL_SEC });
   return settleRecordClaims({ records, host: hostOf(root) }, r, nowIso, root);
 }

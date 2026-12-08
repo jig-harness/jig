@@ -41,6 +41,7 @@ const comment = (
 ) => ({
   author,
   association: "OWNER",
+  authorRepositoryWriter: true,
   at,
   url: `https://example.test/${author}`,
   body,
@@ -53,6 +54,7 @@ const conversation = (
 ) => ({
   user: { login: author },
   author_association: "OWNER",
+  authorRepositoryWriter: true,
   created_at: at,
   ...(updated_at === undefined ? {} : { updated_at }),
   html_url: `https://example.test/${author}`,
@@ -204,6 +206,21 @@ describe("one park interpretation for local state and the published ledger", () 
     expect(result.notes).toMatchObject([
       { author: "alice", note: "only after the migration" },
     ]);
+  });
+
+  it("leaves an item unread while a would-be answer's author is unverified", async () => {
+    const result = await parkAnswers(12, [item], "example/repo", [], {
+      threadComments: async () => ({
+        comments: [
+          comment("approve"),
+          { ...comment("choose Remove", "bob"), authorRepositoryWriter: null },
+        ],
+        isResolved: false,
+      }),
+    });
+    if ("unreadable" in result) throw new Error("fixture unreadable");
+    expect(result.answered).toEqual([]);
+    expect(result.unread).toEqual([item]);
   });
 
   it("refuses a thread history containing a malformed comment node", () => {

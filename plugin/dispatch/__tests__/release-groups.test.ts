@@ -395,6 +395,7 @@ describe("the answer to a group of releases", () => {
           ...earlier.map((body, index) => ({
             author: "another-maintainer",
             association: "OWNER",
+            authorRepositoryWriter: true,
             at: "2026-11-18T10:00:00Z",
             editedAt: null,
             url: `https://github.com/${SLUG}/issues/3#issuecomment-${index + 10}`,
@@ -403,6 +404,7 @@ describe("the answer to a group of releases", () => {
           {
             author: "maintainer",
             association: "OWNER",
+            authorRepositoryWriter: true,
             at: "2026-11-18T11:00:00Z",
             editedAt: null,
             url: `https://github.com/${SLUG}/issues/3#issuecomment-1`,

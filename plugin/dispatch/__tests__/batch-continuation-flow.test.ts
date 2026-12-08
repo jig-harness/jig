@@ -206,6 +206,7 @@ const digest = decisionDigest(decision);
 const answer: CommentLike = {
   author: "Dana Lee",
   association: "MEMBER",
+  authorRepositoryWriter: true,
   at: "2026-11-14T17:30:00Z",
   editedAt: null,
   url: "https://linear.app/acme/issue/12/x#comment-1",

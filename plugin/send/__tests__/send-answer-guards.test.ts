@@ -253,6 +253,7 @@ describe("answering again, as the readers read it", () => {
       body,
       user: { login: "maintainer" },
       author_association: "MEMBER",
+      authorRepositoryWriter: true,
       created_at: at,
       updated_at: at,
       html_url: `https://github.com/${REPO}/pull/12#issuecomment-${id}`,

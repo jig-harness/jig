@@ -126,10 +126,8 @@ describe("announce-merge-ready.ts", () => {
       dryRun?: boolean;
       /** The pull request's timeline events, replacing the empty default. */
       timeline?: unknown[];
-      /** Spawn a wrapper that deletes this association from the LIVE
-       * `TRUSTED_ASSOCIATIONS` object before dynamically importing
-       * announce-merge-ready.ts itself — the live-dependency test, below. */
-      deleteAssociationBeforeLoad?: string;
+      /** The stale announcement's writer can only read the repository. */
+      readOnlyAnnouncer?: boolean;
     } = {},
   ) {
     const cwd = opts.cwd ?? scratchClean.dir;
@@ -169,21 +167,9 @@ describe("announce-merge-ready.ts", () => {
         writeFileSync(join(dir, name), String(value));
       }
     }
-    let entryScript = join(SCRIPTS, "announce-merge-ready.ts");
-    if (opts.deleteAssociationBeforeLoad !== undefined) {
-      entryScript = join(dir, "announce-mutation-wrapper.ts");
-      writeFileSync(
-        entryScript,
-        [
-          "#!/usr/bin/env bun",
-          `import { TRUSTED_ASSOCIATIONS } from ${JSON.stringify(join(SCRIPTS, "summary-findings.ts"))};`,
-          `TRUSTED_ASSOCIATIONS.delete(${JSON.stringify(opts.deleteAssociationBeforeLoad)});`,
-          `await import(${JSON.stringify(join(SCRIPTS, "announce-merge-ready.ts"))});`,
-          "",
-        ].join("\n"),
-        { mode: 0o755 },
-      );
-    }
+    if (opts.readOnlyAnnouncer)
+      writeFileSync(join(dir, "read-only-announcer"), "");
+    const entryScript = join(SCRIPTS, "announce-merge-ready.ts");
     const proc = Bun.spawn(
       scriptArgv(entryScript, "999", ...(opts.dryRun ? ["--dry-run"] : [])),
       {
@@ -437,26 +423,10 @@ describe("announce-merge-ready.ts", () => {
     expect(r.stderr).toContain("is a draft again as of this re-read");
   });
 
-  it("genuinely depends on the LIVE TRUSTED_ASSOCIATIONS object, not a same-valued copy", async () => {
-    // Same regression class the reconcile-replied-threads.ts sibling test
-    // closes: a consumer that builds its OWN Set with today's members — `new
-    // Set(['OWNER', 'MEMBER', 'COLLABORATOR'])` — would pass every import
-    // check, every no-local-const check, and every call-site regex, because
-    // the decoy happens to agree with the export right now. It only reveals
-    // itself once the two diverge.
-    //
-    // The stale-announcement comment above is authored by an OWNER
-    // (`author_association: "OWNER"`, the stub's fixed value — see the stub's
-    // own comment near `$F/stale-announcement`), and the baseline test just
-    // above proves the script recognises it and withdraws it (`deleted`:
-    // `['7']`). Deleting 'OWNER' from the object announce-merge-ready.ts
-    // actually imports, before it loads, should make that SAME comment
-    // unrecognised — nothing left standing to withdraw. A consumer holding a
-    // structurally separate copy would not see the deletion and would still
-    // withdraw it, exactly like the baseline.
+  it("does not withdraw a stale announcement written by a read-only author", async () => {
     const r = await announce({ ...CONVERGED, isDraft: true }, false, {
       staleAnnouncementFor: CONVERGED.head,
-      deleteAssociationBeforeLoad: "OWNER",
+      readOnlyAnnouncer: true,
     });
     expect(r.deleted).toEqual([]);
     expect(r.stderr).not.toContain("withdrawing now-stale announcement");

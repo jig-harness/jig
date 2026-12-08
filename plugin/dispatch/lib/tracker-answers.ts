@@ -119,6 +119,7 @@ function trackerConversation(
   const read = (c: CommentFact, trusted = c.trusted): CommentLike => ({
     author: c.author == null ? "" : (names.get(c.author.id) ?? ""),
     association: trusted ? MEMBER : NONE,
+    authorRepositoryWriter: trusted,
     at: c.createdAt,
     editedAt: c.editedAt ?? null,
     url: c.url ?? `${item}#comment-${c.id ?? c.createdAt}`,

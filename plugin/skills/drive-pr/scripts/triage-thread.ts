@@ -310,7 +310,11 @@ import {
   mootHeld,
   resolveDeclinedThread,
 } from "./lib/scanner-sweep-guard.ts";
-import { TRUSTED_ASSOCIATIONS } from "./summary-findings.ts";
+import {
+  repositoryAuthorTrust,
+  verifyGitHubComments,
+} from "../../../shared/trusted-authors.ts";
+import { valueAt } from "../../../shared/guards.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const driveState = join(here, "drive-state.ts");
@@ -363,6 +367,7 @@ directly instead.`;
 interface ThreadComment {
   author: string | null;
   authorAssociation: string | null;
+  authorRepositoryWriter: boolean;
   body: string | null;
   url: string | null;
 }
@@ -398,7 +403,8 @@ query($id:ID!){
   node(id:$id){
     ... on PullRequestReviewThread{
       isResolved
-      comments(first:100){ pageInfo{ hasNextPage } nodes{ url author{ login __typename } authorAssociation body } }
+      repository{ nameWithOwner }
+      comments(first:100){ pageInfo{ hasNextPage } nodes{ url author{ login __typename } authorAssociation viewerDidAuthor body } }
     }
   }
 }`,
@@ -423,6 +429,15 @@ query($id:ID!){
     | undefined;
   if (typeof c !== "object" || c === null || !Array.isArray(c.nodes))
     return null;
+  const repo = valueAt(n, "repository", "nameWithOwner");
+  const trusted = repositoryAuthorTrust(typeof repo === "string" ? repo : "", {
+    timeoutSec: typeof repo === "string" ? timeoutSec : 0,
+  });
+  const comments = await verifyGitHubComments(
+    c.nodes as unknown[],
+    trusted,
+    (comment) => typeof valueAt(comment, "body") === "string",
+  );
   return {
     isResolved: n.isResolved,
     startedByBot: c.nodes[0]?.author?.__typename === "Bot",
@@ -430,7 +445,7 @@ query($id:ID!){
     // Fail CLOSED, not open, same as list-unresolved-threads.ts's own
     // `commentsTruncated` field: only an explicit `false` clears it.
     commentsTruncated: c.pageInfo?.hasNextPage !== false,
-    comments: c.nodes.map((raw) => {
+    comments: comments.map((raw) => {
       const e = (typeof raw === "object" && raw !== null ? raw : {}) as Record<
         string,
         unknown
@@ -440,6 +455,7 @@ query($id:ID!){
         author: typeof author?.login === "string" ? author.login : null,
         authorAssociation:
           typeof e.authorAssociation === "string" ? e.authorAssociation : null,
+        authorRepositoryWriter: e.authorRepositoryWriter === true,
         body: typeof e.body === "string" ? e.body : null,
         // An empty url reads as missing: `hold --kind thread` refuses either,
         // as reconcile-replied-threads.ts's check on the same field does.
@@ -682,12 +698,7 @@ async function main(): Promise<number> {
   let existingBody: string | null = null;
   for (let i = thread.comments.length - 1; i >= 0; i--) {
     const c = thread.comments[i];
-    if (
-      c === undefined ||
-      c.authorAssociation === null ||
-      !TRUSTED_ASSOCIATIONS.has(c.authorAssociation)
-    )
-      continue;
+    if (c === undefined || !c.authorRepositoryWriter) continue;
     const q = qualifyingOutcome(c.body ?? "");
     if (q === null) continue;
     existingOutcome = q.outcome;

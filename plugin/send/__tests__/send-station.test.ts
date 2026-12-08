@@ -362,6 +362,7 @@ describe("a hidden follow-up decision", () => {
       at: `2026-11-12T11:00:0${number}.000Z`,
       author,
       association: "OWNER",
+      authorRepositoryWriter: true,
       url: `https://github.com/${REPO}/pull/12#issuecomment-${number}`,
     };
   }

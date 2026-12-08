@@ -248,7 +248,75 @@ describe("list-unresolved-threads.ts", () => {
       "utf8",
     );
     expect(submittedQuery).toMatch(
-      /nodes\{\s*url\s+author\{[^}]*\}\s*authorAssociation\s+body\s*\}/,
+      /nodes\{\s*url\s+author\{[^}]*\}\s*authorAssociation\s+viewerDidAuthor\s+body\s*\}/,
     );
+  });
+
+  it("reports a permission that did not read as null, not as false", async () => {
+    const { dir } = writeFixture({ threads: [] });
+    const comment = {
+      author: { login: "unreadable", __typename: "User" },
+      authorAssociation: "MEMBER",
+      body: "a finding",
+    };
+    writeFileSync(
+      join(dir, "threads.json"),
+      JSON.stringify({
+        data: {
+          repository: {
+            pullRequest: {
+              reviewThreads: {
+                pageInfo: { hasNextPage: false, endCursor: null },
+                nodes: [
+                  {
+                    id: "PRRT_unreadable",
+                    isResolved: false,
+                    isOutdated: false,
+                    path: "a.ts",
+                    line: 1,
+                    comments: {
+                      pageInfo: { hasNextPage: false },
+                      nodes: [comment],
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      }),
+    );
+    const proc = Bun.spawn(
+      scriptArgv(
+        join(
+          SCRIPTS,
+          "..",
+          "..",
+          "resolve-review-comments",
+          "scripts",
+          "list-unresolved-threads.ts",
+        ),
+        "999",
+        "--verify-authors",
+      ),
+      {
+        env: {
+          ...process.env,
+          PATH: `${binDir}${delimiter}${process.env.PATH}`,
+          DRIVE_PR_FIXTURES: dir,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [stdout, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      proc.exited,
+    ]);
+    expect(exitCode).toBe(0);
+    const record = JSON.parse(stdout.trim()) as {
+      comments: Array<{ authorRepositoryWriter: unknown }>;
+    };
+    expect(record.comments[0]?.authorRepositoryWriter).toBeNull();
   });
 });

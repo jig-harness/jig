@@ -4,6 +4,12 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { stoppedLedger } from "../../dispatch/__tests__/fixtures.ts";
+import { claimBody } from "../../shared/records/forge-claims.ts";
+import {
+  LAUNCH_CLAIM,
+  launchClaim,
+} from "../../shared/records/launch-claims.ts";
+import { localWriter } from "../../shared/records/writer.ts";
 import { ledgerBody } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
 import type { AskAnswer } from "../lib/answer.ts";
 import {
@@ -61,6 +67,36 @@ it("names unknown liveness without inferring a foreign clone from a running ledg
   });
   expect(a.stateDetail).toContain("liveness");
   expect(w.writes()).toEqual([]);
+});
+
+it("fails closed when an open launch claim author's permission cannot be read", async () => {
+  const w = world();
+  const claim = launchClaim(
+    {
+      stage: "drive",
+      pr: 7,
+      run: "tick",
+      action: "rearm",
+      record: "20261205T205739Z-aaaaaaaa",
+      host: "hostdigest01",
+      owner: true,
+      facts: "head a",
+      writer: localWriter("forge", "maintainer"),
+    },
+    1,
+  );
+  w.api(`repos/${REPO}/collaborators/maintainer/permission`, {});
+  w.api(`repos/${REPO}/issues/7/comments`, [
+    comment(702, claimBody(LAUNCH_CLAIM, claim)),
+  ]);
+  const r = await w.ask([`drive@${REPO}#7`, "--json"]);
+  expectSpawnExit(r, 0);
+  const a = JSON.parse(r.stdout) as AskAnswer;
+  expect(a.state).toBe("unknown");
+  expect(a.stateDetail).toContain(
+    "launch claim author's repository permission could not be verified",
+  );
+  expect(a.holder).not.toBe("none");
 });
 
 function heldRow(extra: Record<string, unknown> = {}) {

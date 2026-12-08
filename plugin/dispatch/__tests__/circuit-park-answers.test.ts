@@ -69,6 +69,7 @@ const answer = (body: string, createdAt = "2026-10-30T22:00:00Z") => {
     id,
     user: { login: "a-maintainer" },
     author_association: "MEMBER",
+    authorRepositoryWriter: true,
     created_at: createdAt,
     updated_at: createdAt,
     html_url: `https://github.com/${SLUG}/pull/7#issuecomment-${id}`,

@@ -14,8 +14,7 @@
  * decided (`decide-provisional`). It carries the key a person reverses it
  * on (the thread, or the decision record's key), and is refused at any
  * other level. A person reverses it by commenting on that thread, or on the
- * pull request with a line `answer <key>: …`, as an owner, member or
- * collaborator; the next round records the reversal here (`reverse-decision`)
+ * pull request with a line `answer <key>: …`, as a verified repository writer; the next round records the reversal here (`reverse-decision`)
  * and parks the item under `human-thread`. An unresolve alone is not a
  * reversal: the forge records it without an author.
  *
@@ -38,7 +37,6 @@ import { fail } from "../cli.ts";
 import { isProvisionalReply, PROVISIONAL_OUTCOMES } from "../outcome.ts";
 import { threadComments } from "../thread-comments.ts";
 import { ghCall, ghRepoEnv } from "../proc.ts";
-import { TRUSTED_ASSOCIATIONS } from "../../summary-findings.ts";
 import type { StateStore } from "./store.ts";
 import { currentIso, parseMs } from "../../../../../shared/time.ts";
 
@@ -63,7 +61,7 @@ export const PROVISIONAL_CLASSES: ReadonlySet<DecisionClass> = new Set([
 /** A person's reversal of a provisional decision. */
 export interface Reversal {
   at: string;
-  /** The login of the owner, member or collaborator who commented. */
+  /** The login of the trusted author who commented. */
   by: string;
   url: string;
 }
@@ -296,7 +294,7 @@ async function recoveredReplyAt(
   const reply = thread?.comments.find(
     (comment) =>
       comment.url === input.record &&
-      TRUSTED_ASSOCIATIONS.has(comment.association) &&
+      comment.authorRepositoryWriter === true &&
       isProvisionalReply(comment.body),
   );
   if (reply === undefined)

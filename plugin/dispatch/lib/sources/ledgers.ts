@@ -120,6 +120,7 @@
  * (`dispatch.adopt`, `adopt.ts`), whatever the labels. No state label is
  * read here.
  */
+import { verifyGitHubListing } from "../../../shared/trusted-authors.ts";
 import { observeHubPull } from "../../../hub/host/report.ts";
 import { stallThresholdMs } from "../../../skills/drive-pr/scripts/lib/doctor.ts";
 import type {
@@ -155,7 +156,7 @@ export type { Admit } from "./base-heads.ts";
 import { ended, passedBefore, secondsLeft, type TickBound } from "./bounded.ts";
 import type { LabelConfig } from "../labels.ts";
 import { classifyRearm } from "../rearm-binding.ts";
-import type { Listing } from "../tick-comments.ts";
+import { checkedCoordinationListing, type Listing } from "../tick-comments.ts";
 import { minutesBetween } from "../text.ts";
 import { readPark, type ParkReading } from "./park-reading.ts";
 import { failedRead } from "./ledger-read-failure.ts";
@@ -929,7 +930,17 @@ export async function readDrives(
             why: passedBefore("this host looked for its driver's run"),
           })
         : driverPresence(pr, ledger, undefined, secondsLeft(bound)),
-    comments: comments ?? ((pr) => listComments({ repo: slug, number: pr })),
+    comments:
+      comments ??
+      (async (pr) => {
+        const listing = await listComments({ repo: slug, number: pr });
+        if (!listing.ok) return listing;
+        return checkedCoordinationListing(
+          slug,
+          pr,
+          await verifyGitHubListing(slug, listing.value, login),
+        );
+      }),
     reviewerFailures: reviewer?.policy ?? reviewerFailurePolicy({}),
     ...(reviewer === undefined ? {} : { cwd: reviewer.cwd }),
     admit,

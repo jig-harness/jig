@@ -4,6 +4,7 @@ import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-st
 import { rearmStopOf } from "../lib/sources/ledger-helpers.ts";
 import { readsBaseHead } from "../lib/sources/ledger-stop-evidence.ts";
 import { type Classified, classifyLedger } from "../lib/sources/ledgers.ts";
+import { checkedCoordinationListing } from "../lib/tick-comments.ts";
 import { stoppedLedger } from "./fixtures.ts";
 
 const NOW = Date.parse("2026-10-31T00:00:00.000Z");
@@ -27,6 +28,35 @@ const classOf = (
 ) => classifyLedger(stoppedLedger(7, exit), NOW, WINDOW, park).class;
 
 describe("classifyLedger", () => {
+  it("fails closed when a fresh coordination read cannot verify its author", () => {
+    expect(
+      checkedCoordinationListing("example/widget", 7, [
+        {
+          body: "<!-- drive-pr-ledger -->\n{}",
+          authorRepositoryWriter: null,
+        },
+      ]),
+    ).toEqual({
+      ok: false,
+      failure: {
+        code: "unreadable",
+        reason:
+          "a coordination record author's repository permission could not be verified",
+      },
+    });
+  });
+
+  it("fails closed when a takeover claim's author cannot be verified", () => {
+    expect(
+      checkedCoordinationListing("example/widget", 7, [
+        {
+          body: "<!-- drive-pr-takeover-claim -->\n{}",
+          authorRepositoryWriter: null,
+        },
+      ]).ok,
+    ).toBe(false);
+  });
+
   it("reads a running driver by its heartbeat against the lease window", () => {
     expect(classifyLedger(running(10), NOW, WINDOW).class).toBe("driven");
     expect(classifyLedger(running(241), NOW, WINDOW).class).toBe("silent");

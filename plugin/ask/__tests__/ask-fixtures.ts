@@ -38,6 +38,25 @@ if (args[0] === "api" && args[1] === "user" && args[2] === "--jq" && args.includ
   process.stdout.write("HTTP/2.0 200 OK\\r\\n\\r\\n" + JSON.parse(fs.readFileSync(file, "utf8")).login + "\\n");
   process.exit(0);
 }
+// Repository permission lookups authenticate the member-authored fixture
+// comments: an author whose every fixture comment carries an association
+// GitHub gives an outsider (NONE, CONTRIBUTOR) reads, everyone else writes.
+// A test can still supply an exact response through api().
+const permissionPath = args[0] === "api" ? args.find((arg) => arg.startsWith("repos/")) : undefined;
+if (/^repos\\/[^/]+\\/[^/]+\\/collaborators\\/[^/]+\\/permission$/.test(permissionPath ?? "")) {
+  const file = F + "/api/" + permissionPath.replace(/\\//g, "_") + ".json";
+  const author = decodeURIComponent(permissionPath.split("/")[4]);
+  const outsider = ["NONE", "CONTRIBUTOR", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR"];
+  const associations = fs.existsSync(F + "/api") ? fs.readdirSync(F + "/api")
+    .filter((name) => name.endsWith(".json"))
+    .flatMap((name) => { try { const v = JSON.parse(fs.readFileSync(F + "/api/" + name, "utf8")); return Array.isArray(v) ? v : []; } catch { return []; } })
+    .filter((c) => c && c.user && c.user.login === author && typeof c.author_association === "string")
+    .map((c) => c.author_association) : [];
+  const reads = associations.length > 0 && associations.every((a) => outsider.includes(a));
+  const body = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : JSON.stringify({ permission: reads ? "read" : "write" });
+  process.stdout.write(args.includes("-i") || args.includes("--include") ? "HTTP/2.0 200 OK\\r\\n\\r\\n" + body : body);
+  process.exit(0);
+}
 // A paged read is sent a page at a time with --include after its path, as the shared records' listing is.
 const paged = args[0] === "api" && args.length === 3 && args[2] === "--include";
 if (args[0] === "api" && (args[1] === "-i" || paged)) {
@@ -86,7 +105,7 @@ if (args[0] === "api" && args[1] === "graphql" && args.some((a) => a.startsWith(
     process.exit(1);
   }
   const file = F + "/thread-" + key + ".json";
-  const body = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { data: { node: { comments: { pageInfo: { hasNextPage: false }, nodes: [] } } } };
+  const body = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { data: { node: { repository: { nameWithOwner: ${JSON.stringify(REPO)} }, comments: { pageInfo: { hasNextPage: false }, nodes: [] } } } };
   process.stdout.write(JSON.stringify(body));
   process.exit(0);
 }

@@ -2,6 +2,7 @@ import { realpathSync } from "node:fs";
 import { isMapping } from "../../shared/config-layers.ts";
 import { swallow } from "../../shared/errors.ts";
 import { isGithubLogin } from "../../shared/forge-logins.ts";
+import { ghRepoEnvFor } from "../../shared/gh-repo-env.ts";
 import { credentialKey } from "../../shared/outbound/budget.ts";
 import {
   githubHost,
@@ -10,6 +11,7 @@ import {
 import { ghRunScope } from "../../shared/outbound/github-scope.ts";
 import { run } from "../../shared/proc.ts";
 import { currentMs } from "../../shared/time.ts";
+import { readGitHubRepositoryLogin } from "../../shared/trusted-authors.ts";
 import { resolveLogin } from "../../skills/drive-pr/scripts/lib/state/ledger-forge.ts";
 import { pickupReads, TICK_FORGE_LOGIN_KEY } from "./pickup-reads.ts";
 
@@ -27,6 +29,7 @@ const LOGIN_LIFETIME_MS = 3_600_000;
 async function loginSlot(
   timeoutSec: number | undefined,
   signal: AbortSignal | undefined,
+  env: Record<string, string | undefined>,
 ): Promise<string | null> {
   if (signal?.aborted) return null;
   try {
@@ -34,10 +37,11 @@ async function loginSlot(
     if (program === null) return null;
     const executable = realpathSync(program);
     const explicit = githubToken();
-    const scope = ghRunScope(["api", "user"], process.env);
+    const scope = ghRunScope(["api", "user"], env);
     let token = explicit;
     if (token === null) {
       const read = await run([program, "auth", "token", "--no-refresh"], {
+        env,
         timeoutSec: Math.min(timeoutSec ?? 1, 1),
         maxBufferBytes: 4096,
         ...(signal === undefined ? {} : { signal }),
@@ -63,13 +67,26 @@ function isFresh(readAtMs: unknown): boolean {
   return age >= 0 && age < LOGIN_LIFETIME_MS;
 }
 
-/** Keep the tick's successful login locally, for a bounded time, for the active credential and route. */
+/**
+ * Keep the tick's successful login locally, for a bounded time, for the active
+ * credential and route. Naming `repo` routes the read the way a call about
+ * that repository is routed.
+ */
 export async function tickForgeLogin(
   timeoutSec?: number,
   signal?: AbortSignal,
+  repo?: string,
 ): Promise<string | null> {
-  const slot = await loginSlot(timeoutSec, signal);
-  if (slot === null) return resolveLogin(timeoutSec, signal);
+  const env = repo === undefined ? process.env : ghRepoEnvFor(repo);
+  const readLogin = () =>
+    repo === undefined
+      ? resolveLogin(timeoutSec, signal)
+      : readGitHubRepositoryLogin(repo, {
+          ...(timeoutSec === undefined ? {} : { timeoutSec }),
+          ...(signal === undefined ? {} : { signal }),
+        });
+  const slot = await loginSlot(timeoutSec, signal, env);
+  if (slot === null) return readLogin();
   const held = pickupReads.get<unknown>(TICK_FORGE_LOGIN_KEY);
   if (
     isMapping(held) &&
@@ -80,12 +97,12 @@ export async function tickForgeLogin(
     return held.login;
 
   const readAtMs = currentMs();
-  const login = await resolveLogin(timeoutSec, signal);
+  const login = await readLogin();
   if (login === null || signal?.aborted) return login;
   // The login is kept only while the same credential still answers; one
   // read while the credential changed, or could not be identified again,
   // serves this tick alone, as a read without the cache would.
-  if ((await loginSlot(timeoutSec, signal)) === slot)
+  if ((await loginSlot(timeoutSec, signal, env)) === slot)
     pickupReads.set(TICK_FORGE_LOGIN_KEY, { slot, login, readAtMs });
   return login;
 }
