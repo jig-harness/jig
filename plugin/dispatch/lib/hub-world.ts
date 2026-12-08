@@ -16,10 +16,10 @@
  *   repository's own `HEAD` still names that branch, and fetching it. The
  *   hub's GitHub App has no Contents permission, so the hub keeps no file;
  *   the clone's fetch is a Git read, not a call against the forge's API
- *   limits. It takes at most `CLONE_READ_SEC`, and leaves
- *   `FALLBACK_RESERVE_SEC` of the tick's bound for the forge's read: a clone
- *   that cannot be trusted, a fetch that fails or no time left reads the
- *   file on the forge, as without a hub, and the log says why.
+ *   limits. It takes at most `cloneReadSeconds` of the tick's bound, leaving
+ *   the rest for the forge's read: a clone that cannot be trusted, a fetch
+ *   that fails or no time left reads the file on the forge, as without a
+ *   hub, and the log says why.
  * - **The forge's part**: the open pull requests with their drive ledgers,
  *   and what the pickup arms, adoption and work links read of them, from
  *   the copy (`hub-forge.ts`), taken apart by the same readers as the
@@ -27,6 +27,10 @@
  *   from the copy where the follow-up window starts inside what its merge
  *   listing covers, asked in the open pulls' round, and from the forge
  *   otherwise (`hub-forge.ts` says when).
+ *   The thread samples and serialization's file listings of the open pull
+ *   requests the copy served come from the copy too (`ForgeRead.threadsHeld`,
+ *   `filesHeld`); the base branch heads, release tags and change-area
+ *   catalog are read through the checkout's clone (`clone-reads.ts`).
  *   The forge's login stays a host read: it names the host's own credential,
  *   which the hub never sees.
  * - **The tracker's queues** are read by the direct view: the copy does not
@@ -49,6 +53,7 @@
  */
 import type { Held } from "./hub-forge-facts.ts";
 import { forgeBranchFile } from "../../shared/clone-file.ts";
+import { cloneReadSeconds } from "./clone-reads.ts";
 import { OVERLAY_RELPATH } from "../../shared/config-layers.ts";
 import { swallow } from "../../shared/errors.ts";
 import { log } from "../../shared/log.ts";
@@ -66,9 +71,9 @@ import {
 } from "./hub-forge.ts";
 import type { HubHeld, HubTick } from "./hub-tick.ts";
 import { pool } from "./pool.ts";
-import { secondsLeft, type TickBound } from "./sources/bounded.ts";
+import type { TickBound } from "./sources/bounded.ts";
 import { releaseStationOn } from "./release-handoff.ts";
-import { readForge } from "./tick-forge.ts";
+import { type ForgeRead, type ForgeReads, readForge } from "./tick-forge.ts";
 import type { OpenedRepo } from "./tick-observe.ts";
 import type { TickReads } from "./tick-reads.ts";
 import {
@@ -78,6 +83,8 @@ import {
   forgeFacts,
   type WorldView,
 } from "./world-view.ts";
+
+export { cloneReadSeconds } from "./clone-reads.ts";
 
 /** A repository's held copy, with its own facts as the tick names them. */
 interface HeldRepository {
@@ -118,28 +125,6 @@ async function readRepository(
   );
   const slot = answer?.[0];
   return repositoryFacts(typeof slot === "object" ? slot : null);
-}
-
-/** The longest the clone's read of the configuration may take. */
-const CLONE_READ_SEC = 10;
-
-/** What the clone's read leaves of the tick's bound for the forge's read, should it fail. */
-const FALLBACK_RESERVE_SEC = 10;
-
-/**
- * The seconds the clone's read of the configuration may take within
- * `bound`: at most `CLONE_READ_SEC`, leaving `FALLBACK_RESERVE_SEC` for the
- * forge's read should it fail; null when less than a second is left for it.
- */
-export function cloneReadSeconds(bound: TickBound | undefined): number | null {
-  const left = secondsLeft(bound);
-  const seconds = Math.min(
-    CLONE_READ_SEC,
-    left === undefined
-      ? CLONE_READ_SEC
-      : Math.floor(left - FALLBACK_RESERVE_SEC),
-  );
-  return seconds >= 1 ? seconds : null;
 }
 
 /** The forge's login, or undefined when it does not read: the direct read reads it again and reports its failure on its record. */
@@ -200,6 +185,16 @@ function followupStart(opened: OpenedRepo): string | null {
   return opened.section.followupCommand !== null || releaseStationOn(opened)
     ? opened.report.followupSince
     : null;
+}
+
+/** `read`, with the thread counts and changed files the copy served (`ForgeReads.threadsHeld`, `filesHeld`), where it served them. */
+function withHeld(read: ForgeRead, served: ForgeReads): ForgeRead {
+  const { threadsHeld, filesHeld } = served;
+  return {
+    ...read,
+    ...(threadsHeld === undefined ? {} : { threadsHeld }),
+    ...(filesHeld === undefined ? {} : { filesHeld }),
+  };
 }
 
 /** What the hub's view reads beside the hub: the tick's own reads and bound, for the forge part. */
@@ -385,15 +380,18 @@ export function hubWorldView(
         return direct.forge(request);
       }
       return forgeFacts(
-        await readForge(
-          request.repo,
-          request.report,
-          request.section,
-          request.labels,
-          request.nowMs,
-          request.shared,
+        withHeld(
+          await readForge(
+            request.repo,
+            request.report,
+            request.section,
+            request.labels,
+            request.nowMs,
+            request.shared,
+            served.value,
+            request.pickupArms,
+          ),
           served.value,
-          request.pickupArms,
         ),
       );
     },

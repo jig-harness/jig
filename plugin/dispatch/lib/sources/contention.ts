@@ -18,7 +18,12 @@ import {
   UNREAD_CONTENTION,
 } from "../contention.ts";
 import { catalogRefusal } from "../configuration-refusals.ts";
-import { defaultBranchFile, type ListedPr } from "../forge.ts";
+import type { ListedPr } from "../forge.ts";
+import {
+  type CloneReads,
+  clonedBranchHead,
+  clonedFile,
+} from "../clone-reads.ts";
 import {
   type FilesObservation,
   observePrFiles,
@@ -39,6 +44,8 @@ export interface ForgeView {
   open: readonly ListedPr[];
   merged: ReadonlyArray<{ number: number }>;
   created: ReadonlyMap<number, string>;
+  /** The changed files the hub's copy served, by pull request (`ForgeRead.filesHeld`). */
+  filesHeld?: ReadonlyMap<number, string[]> | undefined;
 }
 
 /** `drive.change_areas_catalog` as configured; `null` when none is, `""` when it is not text. */
@@ -127,6 +134,7 @@ export async function observeContention(
   threads: (pr: number) => Promise<Outcome<number>>,
   skipped: string | null = null,
   bound?: TickBound,
+  clone?: CloneReads,
 ): Promise<{
   serialized: Contention;
   prFiles?: FilesObservation;
@@ -145,6 +153,10 @@ export async function observeContention(
     nowMs,
     skipped,
     bound,
+    undefined,
+    undefined,
+    clonedBranchHead(clone, repo.path),
+    forge.filesHeld,
   );
   report.prFiles = summarizePrFiles(prFiles.evidence);
   // A file read can fail even when no serialized group consumes that PR.
@@ -205,7 +217,7 @@ export async function observeContention(
         const text = await heldRead(
           bound,
           "the change-area catalog was read",
-          () => defaultBranchFile(repo, relative.value),
+          () => clonedFile(clone, repo, relative.value),
         );
         if (text.ok) catalogText = text.value;
         return text;

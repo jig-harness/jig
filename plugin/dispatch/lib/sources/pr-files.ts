@@ -107,6 +107,8 @@ interface WorkItem {
   key: string;
   entry: Entry | null;
   comparison: string | null;
+  /** The base branch's live tip is the base commit the pull request names, so the hub's listing is current. */
+  baseCurrent: boolean;
 }
 
 /**
@@ -176,6 +178,7 @@ async function prepareWork(
   bound: TickBound | undefined,
   store: typeof pickupReads,
   head: typeof branchHead,
+  held: ReadonlyMap<number, string[]> | undefined,
 ): Promise<WorkItem[]> {
   const prefix = `forge:pr-files:${slug}:`;
   const tips = new Map<string, BranchReading>();
@@ -200,15 +203,21 @@ async function prepareWork(
     key: `${prefix}${pr.number}`,
     entry: entryOf(store.get<unknown>(`${prefix}${pr.number}`)),
     comparison: null,
+    baseCurrent: false,
   }));
   // Allocate the bounded fallback witnesses in the same age order as fresh
   // file reads, so a large population of distinct base branches progresses.
   work.sort(oldestFirst);
-  for (const item of work)
-    item.comparison = comparison(
-      item.pr,
-      skipped === null ? await liveTip(item.pr) : undefined,
-    );
+  for (const item of work) {
+    // A listing the hub holds needs the tip as its witness even when the
+    // budget is low: an enrolled tick reads it in the clone.
+    const tip =
+      skipped === null || held?.has(item.pr.number) === true
+        ? await liveTip(item.pr)
+        : undefined;
+    item.comparison = comparison(item.pr, tip);
+    item.baseCurrent = tip !== undefined && tip === item.pr.baseRefOid;
+  }
   store.prune(
     prefix,
     work.map(({ key }) => key),
@@ -231,6 +240,63 @@ function deferredRead(
   return null;
 }
 
+/**
+ * The snapshot a successful read leaves. The hub's listing (not `forged`) may
+ * be older than the base tip this tick read, so it is never cached as that
+ * comparison's: a later tick takes what the copy holds then, or reads the
+ * forge.
+ */
+function snapshotRead(
+  files: string[],
+  comparison: string | null,
+  forged: boolean,
+  readAtMs: number,
+): Snapshot {
+  return { comparison: forged ? comparison : null, files, readAtMs };
+}
+
+/** What one tick's file reads go through, beside the pull requests themselves. */
+interface FileReads {
+  slug: string;
+  skipped: string | null;
+  bound: TickBound | undefined;
+  read: typeof pullRequestFiles;
+  held: ReadonlyMap<number, string[]> | undefined;
+}
+
+/**
+ * Pull request `pr`'s files this tick, `fresh` forge reads made before it:
+ * the listing the hub's copy holds (`held`, given only while the base tip
+ * witnesses it), which costs the forge nothing, so no fresh-read cap or low
+ * budget defers it and only an ended bound stops it;
+ * else a forge read (`forged`) where the cap and the budget allow one; else
+ * why it was deferred.
+ */
+async function readOne(
+  pr: number,
+  fresh: number,
+  reads: FileReads,
+): Promise<{ result: Reading; forged: boolean; deferred: boolean }> {
+  const { slug, skipped, bound, read, held } = reads;
+  const kept = ended(bound) ? undefined : held?.get(pr);
+  if (kept !== undefined)
+    return { result: ok([...kept]), forged: false, deferred: false };
+  const deferred = deferredRead(bound, skipped, fresh);
+  if (deferred !== null)
+    return { result: deferred, forged: false, deferred: true };
+  const result = await heldRead(bound, "the pull request's file listing", () =>
+    read(slug, pr, bound),
+  );
+  return { result, forged: true, deferred: false };
+}
+
+/**
+ * Each open pull request's changed files: a forge read's snapshot whose
+ * comparison still holds, else the listing `held`, the hub's copy, gives at
+ * its head and base while the base branch's live tip is still that base
+ * commit (no fresh-read cap or low budget defers one; only the tick's bound
+ * ends them), else a forge read, at most `FRESH_LIMIT` a tick.
+ */
 export async function observePrFiles(
   slug: string,
   open: readonly ListedPr[],
@@ -240,14 +306,15 @@ export async function observePrFiles(
   store = pickupReads,
   read = pullRequestFiles,
   head = branchHead,
+  held?: ReadonlyMap<number, string[]>,
 ): Promise<FilesObservation> {
   const readings = new Map<number, Reading>();
   const evidence: PrFileEvidence[] = [];
-  const work = await prepareWork(slug, open, skipped, bound, store, head);
+  const work = await prepareWork(slug, open, skipped, bound, store, head, held);
 
   let fresh = 0;
 
-  for (const { pr, key, entry, comparison } of work) {
+  for (const { pr, key, entry, comparison, baseCurrent } of work) {
     const snapshot = entry?.snapshot ?? null;
     if (comparison !== null && snapshot?.comparison === comparison) {
       readings.set(pr.number, ok(snapshot.files));
@@ -258,24 +325,25 @@ export async function observePrFiles(
       continue;
     }
 
-    const deferred = deferredRead(bound, skipped, fresh);
-    const result =
-      deferred ??
-      (await heldRead(bound, "the pull request's file listing", () =>
-        read(slug, pr.number, bound),
-      ));
-    if (deferred === null) fresh++;
+    const { result, forged, deferred } = await readOne(pr.number, fresh, {
+      slug,
+      skipped,
+      bound,
+      read,
+      held: baseCurrent ? held : undefined,
+    });
+    if (forged) fresh++;
     readings.set(pr.number, result);
 
     if (result.ok) {
-      const next = { comparison, files: result.value, readAtMs: nowMs };
+      const next = snapshotRead(result.value, comparison, forged, nowMs);
       store.set(key, { attemptedAtMs: nowMs, snapshot: next } satisfies Entry);
       evidence.push({
         ...fileEvidence(pr.number, next, nowMs),
         status: "fresh",
       });
     } else {
-      if (deferred === null)
+      if (!deferred)
         store.set(key, { attemptedAtMs: nowMs, snapshot } satisfies Entry);
       evidence.push(
         missingEvidence(pr.number, snapshot, result.failure, nowMs),
