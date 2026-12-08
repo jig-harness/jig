@@ -315,6 +315,16 @@ function assertedText(body: string): string {
   );
 }
 
+/** An asserted description with quoted examples excluded from actionable reference lines. */
+function assertedUnquotedText(body: string): string {
+  return assertedText(
+    body
+      .split(/\r?\n/)
+      .map((line) => (quotePrefix(line).depth > 0 ? "" : line))
+      .join("\n"),
+  );
+}
+
 function sameRepository(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
 }
@@ -326,6 +336,59 @@ function escapeRe(value: string): string {
 /** The keys a description closes, in canonical form, each once, in the order written. */
 export function closingKeys(body: string, keys: IssueKeys): string[] {
   return descriptionKeys(body, keys, CLOSING);
+}
+
+/** Closing keys restricted to one GitHub issue repository when its number space differs from the PR's. */
+export function qualifiedClosingKeys(
+  body: string,
+  keys: IssueKeys,
+  repository: string,
+): string[] {
+  return descriptionKeys(body, keys, CLOSING, repository);
+}
+
+function referenceKeyPattern(
+  keys: IssueKeys,
+  qualifiedRepository: string | undefined,
+  includeBare: boolean,
+): string {
+  const qualified =
+    qualifiedRepository === undefined
+      ? undefined
+      : `(?<![\\w/.-])${escapeRe(qualifiedRepository)}#[1-9]\\d*(?!\\w)`;
+  if (qualified === undefined) return keys.source;
+  return includeBare ? `(?:${keys.source}|${qualified})` : qualified;
+}
+
+/**
+ * The keys a description explicitly references as the pull request's work
+ * items.  Unlike an incidental reference in prose, an issue-link line starts
+ * a line (or a table cell), as the PR-opening and linked-PR readers require.
+ * A GitHub tracker in another repository writes qualified references, so
+ * accept that form as well as the tracker's ordinary key shape.
+ */
+export function referencedKeys(
+  body: string,
+  keys: IssueKeys,
+  qualifiedRepository?: string,
+  includeBare = false,
+): string[] {
+  const key = referenceKeyPattern(keys, qualifiedRepository, includeBare);
+  const line = new RegExp(
+    `(?:^|\\|)[ \\t]*refs?(?::[ \\t]*|[ \\t]+)(${key}(?:${SEP}${key})*)`,
+    "gim",
+  );
+  const found: string[] = [];
+  for (const match of assertedUnquotedText(body).matchAll(line))
+    for (const one of (match[1] ?? "").matchAll(new RegExp(key, "gi"))) {
+      const text = one[0] ?? "";
+      const canonical = keys.normalize(
+        text.includes("#") ? text.slice(text.lastIndexOf("#")) : text,
+      );
+      if (canonical !== null && !found.includes(canonical))
+        found.push(canonical);
+    }
+  return found;
 }
 
 /** The keys a description says it is part of (`Part of <key>`): the epic a step belongs to, not an item it closes. */
@@ -405,9 +468,9 @@ export function mergeItemKeys(
   const ownIssues =
     !keys.sharesPullRequestNumbers ||
     (issueRepository !== null && sameRepository(issueRepository, repository));
-  const refs = ownIssues ? descriptionKeys(pr.body, keys, "refs?") : [];
+  const refs = ownIssues ? referencedKeys(pr.body, keys) : [];
   if (keys.sharesPullRequestNumbers && issueRepository !== null)
-    refs.push(...descriptionKeys(pr.body, keys, "refs?", issueRepository));
+    refs.push(...referencedKeys(pr.body, keys, issueRepository));
   return [...new Set([...items, ...refs])];
 }
 

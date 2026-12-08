@@ -1696,9 +1696,15 @@ implementation. Skip this check for issues about the repository's own code.
       unverified status independently of the arm outcome.
 
    **Post-merge status rule (Step 4a and 4b):** when the PR merges to the
-   integration branch, transition the issue to `done` — unless a manual,
-   operational or legal step remains (an operator checklist, a drill, a
-   verification, a sign-off), in which case transition it to `ops_pending`.
+   integration branch, transition the issue to `done` — unless the issue
+   itself holds a manual, operational or legal step that remains (its
+   operator checklist, a drill, a verification, a sign-off: the `manual-ops`
+   case below), in which case transition it to `ops_pending`. Each step a
+   person owes is tracked in exactly one open item: a step filed as an item
+   of its own (an out-of-tree follow-up the post-merge follow-up files) does
+   not keep this issue open, and the issue is never reopened after its merge
+   closed it only to park it beside that item
+   ([`/jig:followup`](../followup/SKILL.md) plans which).
    Nothing else moves statuses; deployment state comes from git, not from the
    tracker. For an issue that is itself an epic (`isEpic`), apply the epic
    closure rule in Step 5a, including when it was worked whole without

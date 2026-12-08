@@ -31,7 +31,10 @@ import { branchPattern } from "../../../../dispatch/lib/section.ts";
 import {
   closingKeys,
   partOfKeys,
+  qualifiedClosingKeys,
+  referencedKeys,
 } from "../../../../dispatch/lib/work-links.ts";
+import { markdownVisibleTextLines } from "../../../../dispatch/lib/owed-steps.ts";
 import { trackerConfigFrom } from "../../../do-item/scripts/lib/tracker/config.ts";
 import {
   type IssueKeys,
@@ -327,11 +330,59 @@ function keysOf(values: Record<string, unknown>): IssueKeys | null {
   }
 }
 
+/** The GitHub repository a pull-request URL names, when it is a standard GitHub URL. */
+function repositoryFromPullRequestUrl(url: string): string | undefined {
+  const match = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+\/?$/i.exec(
+    url,
+  );
+  return match?.[1];
+}
+
+const BATCH_INVENTORY_HEADER =
+  /^\s*\|\s*issue\s*\|\s*commits\s*\|\s*what changed\s*\|\s*$/i;
+const BATCH_INVENTORY_SEPARATOR = /^\s*\|[\s:|-]+\|\s*$/;
+
+/** The Issue cells in the consecutive table rows after an inventory header. */
+function inventoryIssueCellsAfter(lines: readonly string[]): string[] {
+  const issueCells: string[] = [];
+  for (const line of lines) {
+    if (!/^\s*\|/.test(line)) return issueCells;
+    const issue = /^\s*\|\s*([^|]*)\|/.exec(line)?.[1];
+    if (issue !== undefined) issueCells.push(issue);
+  }
+  return issueCells;
+}
+
+/** The visible Issue cells from each work-batch inventory table. */
+function batchInventoryIssueCells(lines: readonly string[]): string[] {
+  return lines.flatMap((line, index) =>
+    BATCH_INVENTORY_HEADER.test(line) &&
+    BATCH_INVENTORY_SEPARATOR.test(lines[index + 1] ?? "")
+      ? inventoryIssueCellsAfter(lines.slice(index + 2))
+      : [],
+  );
+}
+
 /** The item the merge closes and the epics it is part of. */
+function batchInventoryReferenceKeys(
+  body: string,
+  keys: IssueKeys,
+  qualifiedRepository: string | undefined,
+  includeBare: boolean,
+): string[] {
+  return referencedKeys(
+    batchInventoryIssueCells(markdownVisibleTextLines(body)).join("\n"),
+    keys,
+    qualifiedRepository,
+    includeBare,
+  );
+}
+
 export function itemOf(
   values: Record<string, unknown>,
   body: string,
   branch: string,
+  pullRequestRepository?: string,
 ): {
   item: Facts["item"];
   items: Facts["items"];
@@ -348,7 +399,38 @@ export function itemOf(
       epics: [],
       note: "the tracker's key shape cannot be told from the configuration, so no item is read",
     };
-  const closing = [...new Set(closingKeys(body, keys))];
+  const tracker = trackerConfigFrom(values);
+  const externalGitHubIssues =
+    tracker.adapter === "github" &&
+    tracker.github.repository !== null &&
+    pullRequestRepository !== undefined &&
+    tracker.github.repository.toLowerCase() !==
+      pullRequestRepository.toLowerCase();
+  const qualifiedRepository =
+    tracker.adapter === "github"
+      ? (tracker.github.repository ?? undefined)
+      : undefined;
+  const readBareLinks = !externalGitHubIssues;
+  const issueLink = isMapping(values.pull_requests)
+    ? values.pull_requests.issue_link
+    : undefined;
+  const closing = [
+    ...new Set([
+      ...(readBareLinks ? closingKeys(body, keys) : []),
+      ...(qualifiedRepository === undefined
+        ? []
+        : qualifiedClosingKeys(body, keys, qualifiedRepository)),
+      ...(issueLink === "refs"
+        ? referencedKeys(body, keys, qualifiedRepository, readBareLinks)
+        : []),
+      ...batchInventoryReferenceKeys(
+        body,
+        keys,
+        qualifiedRepository,
+        readBareLinks,
+      ),
+    ]),
+  ];
   const fromBranch = keyFromBranch(branch, keys, branchPattern(values));
   const items: Facts["items"] =
     closing.length > 0
@@ -597,6 +679,7 @@ function describedFacts(
     values,
     view.body,
     view.headRefName,
+    repositoryFromPullRequestUrl(view.url),
   );
   if (note !== null) notes.push(note);
   return {
