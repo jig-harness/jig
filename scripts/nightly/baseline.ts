@@ -7,7 +7,9 @@
 // A test is named as bun names it: the file's path from the repository root,
 // with forward slashes, and the test's full name, its `describe` blocks and
 // its own title joined by ` > `. A hook that fails outside any test is
-// `(unnamed)`, under the blocks it sits in.
+// `(unnamed)`, under the blocks it sits in. Every hook in a scope fails under
+// that one name, so a recorded hook failure also names the text its failure
+// message holds, and excuses only a hook failure whose message holds it.
 import { load as loadYaml } from "../../lib/vendor/js-yaml.mjs";
 import { isRecord } from "../../lib/record.ts";
 
@@ -36,6 +38,8 @@ export interface BaselineEntry extends TestId {
   platform: Platform;
   reason: string;
   issue: string;
+  /** For a hook's failure, `(unnamed)`: the text its failure message holds. */
+  failure?: string;
 }
 
 /** A test's key: file and full name, which no title can split ambiguously. */
@@ -48,6 +52,21 @@ export const UNNAMED = "(unnamed)";
 export const isUnnamed = (name: string): boolean =>
   name === UNNAMED || name.endsWith(` > ${UNNAMED}`);
 
+/** The fewest characters a hook failure's recorded text may hold: a shorter one would match most messages. */
+export const MIN_FAILURE_TEXT = 8;
+
+/**
+ * Whether a recorded failure accounts for a failing case with this message:
+ * a test's entry by its name alone, a hook's only when the message holds the
+ * entry's failure text, so one recorded hook failure never excuses another
+ * that fails in the same scope.
+ */
+export const accountsFor = (entry: BaselineEntry, message: string): boolean =>
+  !isUnnamed(entry.name) ||
+  (entry.failure !== undefined &&
+    entry.failure.trim().length >= MIN_FAILURE_TEXT &&
+    message.includes(entry.failure));
+
 const GROUP_KEYS = new Set(["platform", "issue", "reason", "tests"]);
 
 /** A problem with the baseline's content, located by its group. */
@@ -56,22 +75,39 @@ export interface BaselineProblem {
   problem: string;
 }
 
+/** Each group field's rule, and what is said when a group breaks it. */
+const GROUP_RULES: Array<
+  [(group: Record<string, unknown>) => boolean, string]
+> = [
+  [
+    (group) => PLATFORMS.some((p) => p === group.platform),
+    `platform must be one of ${PLATFORMS.join(", ")}`,
+  ],
+  [
+    (group) =>
+      typeof group.issue === "string" && /^#[1-9][0-9]*$/.test(group.issue),
+    'issue must be the owning issue as "#<number>"',
+  ],
+  [
+    (group) => typeof group.reason === "string" && !!group.reason.trim(),
+    "reason must say why the tests fail",
+  ],
+  [
+    (group) => isRecord(group.tests) && !!Object.keys(group.tests).length,
+    "tests must map each test file to the names that fail in it",
+  ],
+];
+
 function groupProblems(group: unknown, where: string): BaselineProblem[] {
   if (!isRecord(group))
     return [{ where, problem: "a group must be a mapping" }];
-  const problems: BaselineProblem[] = [];
-  const say = (problem: string) => problems.push({ where, problem });
-  for (const key of Object.keys(group))
-    if (!GROUP_KEYS.has(key)) say(`unknown field ${JSON.stringify(key)}`);
-  if (!PLATFORMS.some((p) => p === group.platform))
-    say(`platform must be one of ${PLATFORMS.join(", ")}`);
-  if (typeof group.issue !== "string" || !/^#[1-9][0-9]*$/.test(group.issue))
-    say('issue must be the owning issue as "#<number>"');
-  if (typeof group.reason !== "string" || !group.reason.trim())
-    say("reason must say why the tests fail");
-  if (!isRecord(group.tests) || !Object.keys(group.tests).length)
-    say("tests must map each test file to the names that fail in it");
-  return problems;
+  const unknown = Object.keys(group)
+    .filter((key) => !GROUP_KEYS.has(key))
+    .map((key) => `unknown field ${JSON.stringify(key)}`);
+  const broken = GROUP_RULES.filter(([holds]) => !holds(group)).map(
+    ([, problem]) => problem,
+  );
+  return [...unknown, ...broken].map((problem) => ({ where, problem }));
 }
 
 function fileProblems(
@@ -92,16 +128,54 @@ function fileProblems(
       problem:
         "the file must be a path from the repository root, with forward slashes",
     });
-  if (
-    !Array.isArray(names) ||
-    !names.length ||
-    names.some((name) => typeof name !== "string" || !name.trim())
-  )
+  if (!Array.isArray(names) || !names.length)
     problems.push({
       where: at,
       problem: "a file must list the full names of its failing tests",
     });
+  else
+    for (const item of names as unknown[]) {
+      const problem = nameProblem(item);
+      if (problem) problems.push({ where: at, problem });
+    }
   return problems;
+}
+
+/** A listed failure, as written: a test's name, or a hook's name with its failure text. */
+interface Listed {
+  name: string;
+  failure?: string;
+}
+
+/** The listed failure an item spells, or undefined when it spells none. */
+function listed(item: unknown): Listed | undefined {
+  if (typeof item === "string") return { name: item };
+  if (
+    !isRecord(item) ||
+    typeof item.name !== "string" ||
+    typeof item.failure !== "string" ||
+    Object.keys(item).some((key) => key !== "name" && key !== "failure")
+  )
+    return undefined;
+  return { name: item.name, failure: item.failure };
+}
+
+/** What is wrong with one listed failure, if anything. */
+function nameProblem(item: unknown): string | undefined {
+  const entry = listed(item);
+  if (!entry?.name.trim())
+    return 'each failure is a test\'s full name, or a hook\'s as { name: "(unnamed)", failure: "<text its message holds>" }';
+  if (!isUnnamed(entry.name))
+    return entry.failure === undefined
+      ? undefined
+      : `${JSON.stringify(entry.name)} is a test, named by its name alone: only a hook's failure, ${UNNAMED}, records a failure text`;
+  if (entry.failure === undefined)
+    return `${JSON.stringify(entry.name)} is a hook's failure: record it as { name: ${JSON.stringify(entry.name)}, failure: "<text its message holds>" }, so it excuses no other hook that fails in the same scope`;
+  if (entry.failure !== entry.failure.trim())
+    return `the failure text of ${JSON.stringify(entry.name)} must not start or end with a space, which a message's text would have to repeat exactly`;
+  if (entry.failure.length < MIN_FAILURE_TEXT)
+    return `the failure text of ${JSON.stringify(entry.name)} must hold at least ${MIN_FAILURE_TEXT} characters, or it would match most messages`;
+  return undefined;
 }
 
 /**
@@ -137,35 +211,54 @@ export function readBaseline(raw: string): {
         },
       ],
     };
-  const entries: BaselineEntry[] = [];
-  const problems: BaselineProblem[] = [];
-  const seen = new Set<string>();
+  const read: Read = { entries: [], problems: [], seen: new Set() };
   document.groups.forEach((group: unknown, index: number) => {
     const where = `group ${index + 1}`;
     const found = groupProblems(group, where);
-    problems.push(...found);
+    read.problems.push(...found);
     if (found.length || !isRecord(group) || !isRecord(group.tests)) return;
     const { platform, issue, reason } = group as Omit<
       BaselineEntry,
       keyof TestId
     >;
-    for (const [file, names] of Object.entries(group.tests)) {
-      const wrong = fileProblems(file, names, where);
-      problems.push(...wrong);
-      if (wrong.length || !Array.isArray(names)) continue;
-      for (const name of names as string[]) {
-        const key = `${platform}\n${testKey({ file, name })}`;
-        if (seen.has(key)) {
-          problems.push({
-            where: `${where}, ${file}`,
-            problem: `${JSON.stringify(name)} is recorded twice for ${platform}`,
-          });
-          continue;
-        }
-        seen.add(key);
-        entries.push({ platform, issue, reason, file, name });
-      }
-    }
+    for (const [file, names] of Object.entries(group.tests))
+      readFile(read, { platform, issue, reason, where, file }, names);
   });
-  return { entries, problems };
+  return { entries: read.entries, problems: read.problems };
+}
+
+/** What the baseline read so far: its entries, its problems, and each entry's key. */
+interface Read {
+  entries: BaselineEntry[];
+  problems: BaselineProblem[];
+  seen: Set<string>;
+}
+
+/** Read one file's listed failures into `read`, under its group's fields. */
+function readFile(
+  read: Read,
+  at: Omit<BaselineEntry, "name"> & { where: string },
+  names: unknown,
+): void {
+  const { where, ...fields } = at;
+  const wrong = fileProblems(fields.file, names, where);
+  read.problems.push(...wrong);
+  if (wrong.length || !Array.isArray(names)) return;
+  for (const item of names as unknown[]) {
+    const { name, failure } = listed(item) as Listed;
+    const key = JSON.stringify([fields.platform, fields.file, name, failure]);
+    if (read.seen.has(key)) {
+      read.problems.push({
+        where: `${where}, ${fields.file}`,
+        problem: `${JSON.stringify(name)} is recorded twice for ${fields.platform}`,
+      });
+      continue;
+    }
+    read.seen.add(key);
+    read.entries.push({
+      ...fields,
+      name,
+      ...(failure === undefined ? {} : { failure }),
+    });
+  }
 }
