@@ -376,107 +376,107 @@ groups:
     reason: "A file's hook cannot remove a test's temporary directory on Windows while a child process still holds it open (EBUSY)."
     tests:
       plugin/skills/drive-pr/__tests__/announce-ready.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/attach-pr-drive.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/attach-pr-pass.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/attach-pr-place.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/attach-pr.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/ci-hold-adopt.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/ci-hold-diagnosis.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/ci-policy.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-converged.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-entry.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-ledger.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-lock-pass.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-lock.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-pickup-guards.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-pickup.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-ready.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-rounds.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-drive-signals.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-findings-finish-round-batch.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-findings-finish-round-push.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-findings-finish-round-refusals.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-findings-finish-round-triage.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-findings.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-missing-tree.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-quota-wall-account.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-rearm-answers.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-round.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-state-remote-mutation-lock.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-state-sessionless-trees.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-status-convergence-evidence.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-status-convergence-head.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-status-round-paths.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-status-undispatched.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-status.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-pr-takeover-binding.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-state-database.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drive-stop-request.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/drives.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/inherited-merge-round.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/lock.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/override-isolation.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/override-live-drivers.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/reap-state.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/reconcile-replied-threads.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/repository-isolation.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/round-plan-cli.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/scanner-sweep-guard.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/seed-handoff.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/triage-thread.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/unpushed-advice.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       plugin/skills/drive-pr/__tests__/worktree-identity.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
   - platform: windows
     issue: "#319"
     reason: "Gate-set tests added since the last Windows fix fail on Windows: exit codes, path spellings (backslashes, short temporary names) and files still open when a test removes them."
@@ -509,7 +509,7 @@ groups:
         - "orcaCommand > comes from its terminal's environment"
         - "orcaCommandOrInstalled > is the terminal's command when Orca named one"
       plugin/shared/__tests__/records-db.test.ts:
-        - "(unnamed)"
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
         - "openDatabase > reopens a database whose file was replaced, under another instance"
       plugin/shared/__tests__/session-overrides.test.ts:
         - "the configuration the tab reads > removes the Electron controls a terminal's own environment carries"

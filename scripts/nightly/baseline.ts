@@ -7,7 +7,9 @@
 // A test is named as bun names it: the file's path from the repository root,
 // with forward slashes, and the test's full name, its `describe` blocks and
 // its own title joined by ` > `. A hook that fails outside any test is
-// `(unnamed)`, under the blocks it sits in.
+// `(unnamed)`, under the blocks it sits in. Every hook in a scope fails under
+// that one name, so a recorded hook failure also names the text its failure
+// message holds, and excuses only a hook failure whose message holds it.
 import { load as loadYaml } from "../../lib/vendor/js-yaml.mjs";
 import { isRecord } from "../../lib/record.ts";
 
@@ -36,6 +38,8 @@ export interface BaselineEntry extends TestId {
   platform: Platform;
   reason: string;
   issue: string;
+  /** For a hook's failure, `(unnamed)`: the text its failure message holds. */
+  failure?: string;
 }
 
 /** A test's key: file and full name, which no title can split ambiguously. */
@@ -47,6 +51,19 @@ export const UNNAMED = "(unnamed)";
 /** Whether the name is a hook's failure rather than a test's. */
 export const isUnnamed = (name: string): boolean =>
   name === UNNAMED || name.endsWith(` > ${UNNAMED}`);
+
+/** The fewest characters a hook failure's recorded text may hold: a shorter one would match most messages. */
+export const MIN_FAILURE_TEXT = 8;
+
+/**
+ * Whether a recorded failure accounts for a failing case with this message:
+ * a test's entry by its name alone, a hook's only when the message holds the
+ * entry's failure text, so one recorded hook failure never excuses another
+ * that fails in the same scope.
+ */
+export const accountsFor = (entry: BaselineEntry, message: string): boolean =>
+  !isUnnamed(entry.name) ||
+  (entry.failure !== undefined && message.includes(entry.failure));
 
 const GROUP_KEYS = new Set(["platform", "issue", "reason", "tests"]);
 
@@ -92,16 +109,52 @@ function fileProblems(
       problem:
         "the file must be a path from the repository root, with forward slashes",
     });
-  if (
-    !Array.isArray(names) ||
-    !names.length ||
-    names.some((name) => typeof name !== "string" || !name.trim())
-  )
+  if (!Array.isArray(names) || !names.length)
     problems.push({
       where: at,
       problem: "a file must list the full names of its failing tests",
     });
+  else
+    for (const item of names as unknown[]) {
+      const problem = nameProblem(item);
+      if (problem) problems.push({ where: at, problem });
+    }
   return problems;
+}
+
+/** A listed failure, as written: a test's name, or a hook's name with its failure text. */
+interface Listed {
+  name: string;
+  failure?: string;
+}
+
+/** The listed failure an item spells, or undefined when it spells none. */
+function listed(item: unknown): Listed | undefined {
+  if (typeof item === "string") return { name: item };
+  if (
+    !isRecord(item) ||
+    typeof item.name !== "string" ||
+    typeof item.failure !== "string" ||
+    Object.keys(item).some((key) => key !== "name" && key !== "failure")
+  )
+    return undefined;
+  return { name: item.name, failure: item.failure };
+}
+
+/** What is wrong with one listed failure, if anything. */
+function nameProblem(item: unknown): string | undefined {
+  const entry = listed(item);
+  if (!entry?.name.trim())
+    return 'each failure is a test\'s full name, or a hook\'s as { name: "(unnamed)", failure: "<text its message holds>" }';
+  if (!isUnnamed(entry.name))
+    return entry.failure === undefined
+      ? undefined
+      : `${JSON.stringify(entry.name)} is a test, named by its name alone: only a hook's failure, ${UNNAMED}, records a failure text`;
+  if (entry.failure === undefined)
+    return `${JSON.stringify(entry.name)} is a hook's failure: record it as { name: ${JSON.stringify(entry.name)}, failure: "<text its message holds>" }, so it excuses no other hook that fails in the same scope`;
+  if (entry.failure.trim().length < MIN_FAILURE_TEXT)
+    return `the failure text of ${JSON.stringify(entry.name)} must hold at least ${MIN_FAILURE_TEXT} characters, or it would match most messages`;
+  return undefined;
 }
 
 /**
@@ -153,8 +206,9 @@ export function readBaseline(raw: string): {
       const wrong = fileProblems(file, names, where);
       problems.push(...wrong);
       if (wrong.length || !Array.isArray(names)) continue;
-      for (const name of names as string[]) {
-        const key = `${platform}\n${testKey({ file, name })}`;
+      for (const item of names as unknown[]) {
+        const { name, failure } = listed(item) as Listed;
+        const key = `${platform}\n${testKey({ file, name })}\n${failure ?? ""}`;
         if (seen.has(key)) {
           problems.push({
             where: `${where}, ${file}`,
@@ -163,7 +217,14 @@ export function readBaseline(raw: string): {
           continue;
         }
         seen.add(key);
-        entries.push({ platform, issue, reason, file, name });
+        entries.push({
+          platform,
+          issue,
+          reason,
+          file,
+          name,
+          ...(failure === undefined ? {} : { failure }),
+        });
       }
     }
   });

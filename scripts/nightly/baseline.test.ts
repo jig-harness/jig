@@ -9,7 +9,7 @@ groups:
     tests:
       lib/a.test.ts:
         - "outer > spells the path"
-        - (unnamed)
+        - { name: (unnamed), failure: "EBUSY: resource busy" }
   - platform: macos
     issue: "#13"
     reason: The fixture's clock differs.
@@ -48,6 +48,7 @@ describe("the known-failure baseline", () => {
         reason: "Paths are spelled with backslashes.",
         file: "lib/a.test.ts",
         name: "(unnamed)",
+        failure: "EBUSY: resource busy",
       },
       {
         platform: "macos",
@@ -74,6 +75,18 @@ describe("the known-failure baseline", () => {
         problem: '"outer > spells the path" is recorded twice for windows',
       },
     ]);
+  });
+
+  test("two hook failures in one scope are kept apart by their failure text", () => {
+    const both = VALID.replace(
+      '        - { name: (unnamed), failure: "EBUSY: resource busy" }\n',
+      '        - { name: (unnamed), failure: "EBUSY: resource busy" }\n        - { name: (unnamed), failure: "ENOENT: no such file" }\n',
+    );
+    const { entries, problems } = readBaseline(both);
+    expect(problems).toEqual([]);
+    expect(
+      entries.filter((e) => e.name === "(unnamed)").map((e) => e.failure),
+    ).toEqual(["EBUSY: resource busy", "ENOENT: no such file"]);
   });
 
   test.each([
@@ -120,10 +133,36 @@ describe("the known-failure baseline", () => {
     [
       "a file without names",
       VALID.replace(
-        '        - "outer > spells the path"\n        - (unnamed)\n',
+        '        - "outer > spells the path"\n        - { name: (unnamed), failure: "EBUSY: resource busy" }\n',
         "        []\n",
       ),
       /full names/,
+    ],
+    [
+      "a hook's failure without its text",
+      VALID.replace(
+        '{ name: (unnamed), failure: "EBUSY: resource busy" }',
+        "(unnamed)",
+      ),
+      /is a hook's failure: record it as/,
+    ],
+    [
+      "a hook's failure text too short to tell one message from another",
+      VALID.replace('"EBUSY: resource busy"', '"EBUSY"'),
+      /at least 8 characters/,
+    ],
+    [
+      "a failure text on a test's name",
+      VALID.replace(
+        '        - "outer > spells the path"\n        - {',
+        '        - { name: "outer > spells the path", failure: "EBUSY: resource busy" }\n        - {',
+      ),
+      /only a hook's failure/,
+    ],
+    [
+      "a listed failure with an unknown field",
+      VALID.replace("failure: ", "owner: x, failure: "),
+      /each failure is a test's full name/,
     ],
   ])("refuses %s", (_what, raw, problem) => {
     const { problems } = readBaseline(raw);

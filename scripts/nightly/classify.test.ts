@@ -20,7 +20,7 @@ const REPORT = `<?xml version="1.0" encoding="UTF-8"?>
         <testcase name="recorded, now passing" classname="inner &gt; outer" file="lib\\a.test.ts" />
       </testsuite>
       <testcase name="(unnamed)" classname="outer" file="lib\\a.test.ts">
-        <failure type="Error" message="EBUSY">EBUSY</failure>
+        <failure type="Error" message="EBUSY: resource busy or locked, rm &apos;C:\\tmp\\x&apos;">EBUSY</failure>
       </testcase>
     </testsuite>
     <testcase name="unrecorded" classname="" file="lib\\a.test.ts">
@@ -46,10 +46,17 @@ const entry = (
   issue: "#9",
 });
 
+/** A recorded hook failure, with the text its message holds. */
+const hook = (
+  file: string,
+  name: string,
+  failure = "EBUSY: resource busy",
+): BaselineEntry => ({ ...entry(file, name), failure });
+
 const RECORDED = [
   entry("lib/a.test.ts", "outer > inner > recorded & failing"),
   entry("lib/a.test.ts", "outer > inner > recorded, now passing"),
-  entry("lib/a.test.ts", "outer > (unnamed)"),
+  hook("lib/a.test.ts", "outer > (unnamed)"),
 ];
 
 function input(overrides: Partial<ClassifyInput>): ClassifyInput {
@@ -71,16 +78,33 @@ describe("a nightly invocation's failures against the baseline", () => {
         file: "lib/a.test.ts",
         name: "outer > inner > recorded & failing",
         result: "failed",
+        message: "no",
       },
       {
         file: "lib/a.test.ts",
         name: "outer > inner > recorded, now passing",
         result: "passed",
+        message: "",
       },
-      { file: "lib/a.test.ts", name: "outer > (unnamed)", result: "failed" },
-      { file: "lib/a.test.ts", name: "unrecorded", result: "failed" },
-      { file: "lib/a.test.ts", name: "skipped", result: "skipped" },
-      { file: "lib/b.test.ts", name: "passes", result: "passed" },
+      {
+        file: "lib/a.test.ts",
+        name: "outer > (unnamed)",
+        result: "failed",
+        message: "EBUSY: resource busy or locked, rm 'C:\\tmp\\x'",
+      },
+      {
+        file: "lib/a.test.ts",
+        name: "unrecorded",
+        result: "failed",
+        message: "new",
+      },
+      {
+        file: "lib/a.test.ts",
+        name: "skipped",
+        result: "skipped",
+        message: "",
+      },
+      { file: "lib/b.test.ts", name: "passes", result: "passed", message: "" },
     ]);
   });
 
@@ -119,6 +143,27 @@ describe("a nightly invocation's failures against the baseline", () => {
     });
   });
 
+  test("a recorded hook failure excuses only a hook failure whose message holds its text", () => {
+    const other = [
+      ...RECORDED.slice(0, 2),
+      hook("lib/a.test.ts", "outer > (unnamed)", "ENOENT: no such file"),
+      entry("lib/a.test.ts", "unrecorded"),
+    ];
+    const result = classify(input({ entries: other }));
+    expect(result).toMatchObject({
+      status: 1,
+      verdict: "new",
+      newFailures: [{ file: "lib/a.test.ts", name: "outer > (unnamed)" }],
+    });
+    // A hook entry recorded without its text, as an unchecked caller might pass it, excuses nothing.
+    const bare = [
+      ...RECORDED.slice(0, 2),
+      entry("lib/a.test.ts", "outer > (unnamed)"),
+      entry("lib/a.test.ts", "unrecorded"),
+    ];
+    expect(classify(input({ entries: bare })).verdict).toBe("new");
+  });
+
   test("an entry for another platform excuses nothing", () => {
     const macos = [...RECORDED, entry("lib/a.test.ts", "unrecorded", "macos")];
     expect(classify(input({ entries: macos })).verdict).toBe("new");
@@ -133,8 +178,8 @@ describe("a nightly invocation's failures against the baseline", () => {
       },
     ]);
     const hooks = [
-      entry("lib/b.test.ts", "(unnamed)"),
-      entry("lib/c.test.ts", "(unnamed)"),
+      hook("lib/b.test.ts", "(unnamed)"),
+      hook("lib/c.test.ts", "(unnamed)"),
     ];
     expect(classify(input({ status: 0, entries: hooks })).stale).toEqual([
       { file: "lib/b.test.ts", name: "(unnamed)", issue: "#9" },
@@ -191,15 +236,15 @@ describe("a nightly invocation's failures against the baseline", () => {
   });
 
   test("a hook entry goes stale only when a test ran in its scope and no hook in the file failed", () => {
-    const nested = entry("lib/a.test.ts", "never ran > (unnamed)");
-    const sibling = entry("lib/a.test.ts", "outer > inner > (unnamed)");
+    const nested = hook("lib/a.test.ts", "never ran > (unnamed)");
+    const sibling = hook("lib/a.test.ts", "outer > inner > (unnamed)");
     const stale = (entries: BaselineEntry[]) =>
       classify(input({ status: 0, entries })).stale.map((s) => s.name);
     // The file ran, but nothing ran under "never ran".
     expect(stale([nested])).toEqual([]);
     // A hook elsewhere in the file failed: the report cannot say it was not this one.
     expect(stale([sibling])).toEqual([]);
-    expect(stale([entry("lib/b.test.ts", "(unnamed)")])).toEqual(["(unnamed)"]);
+    expect(stale([hook("lib/b.test.ts", "(unnamed)")])).toEqual(["(unnamed)"]);
   });
 
   test("a run that passed stays passed, whatever its report", () => {

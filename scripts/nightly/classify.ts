@@ -1,6 +1,7 @@
 // What one nightly test invocation's failures mean against the known-failure
 // baseline (baseline.ts): a failing test the baseline records for this
-// platform is known; any other is new. The invocation passes when it failed
+// platform is known, and a failing hook, `(unnamed)`, when the baseline
+// records it there with a failure text its message holds; any other is new. The invocation passes when it failed
 // only on known tests, and bun's report and its closing summary agree that
 // those were all its failures, and the invocation exited with bun's status for
 // failing tests; any other status (a signal, a crash) is never excused. A failure the report cannot explain (a crash,
@@ -20,6 +21,7 @@ import {
   type JunitReport,
 } from "../../plugin/shared/junit-report.ts";
 import {
+  accountsFor,
   type BaselineEntry,
   isUnnamed,
   type Platform,
@@ -27,9 +29,10 @@ import {
   testKey,
 } from "./baseline.ts";
 
-/** One test case's result, under bun's name for it. */
+/** One test case's result, under bun's name for it, with its failure message when it failed. */
 export interface Outcome extends TestId {
   result: CaseResult;
+  message: string;
 }
 
 /**
@@ -45,6 +48,7 @@ export function outcomes(report: JunitReport): Outcome[] {
       file: (file ?? "").replaceAll("\\", "/"),
       name: [...blocks, c.name].join(" > "),
       result: caseResult(c),
+      message: c.message ?? "",
     };
   });
 }
@@ -122,13 +126,26 @@ function unique(tests: TestId[]): TestId[] {
   return [...seen.values()];
 }
 
+/** The recorded entries, by test key. */
+function byKey(recorded: readonly BaselineEntry[]) {
+  const entries = new Map<string, BaselineEntry[]>();
+  for (const entry of recorded)
+    entries.set(testKey(entry), [
+      ...(entries.get(testKey(entry)) ?? []),
+      entry,
+    ]);
+  return entries;
+}
+
 function staleEntries(
   recorded: readonly BaselineEntry[],
   ran: readonly Outcome[],
 ): StaleEntry[] {
-  const failed = new Set(
-    ran.filter((o) => o.result === "failed").map((o) => testKey(o)),
-  );
+  const failing = ran.filter((o) => o.result === "failed");
+  const failedHere = (entry: BaselineEntry) =>
+    failing.some(
+      (o) => testKey(o) === testKey(entry) && accountsFor(entry, o.message),
+    );
   const passed = new Set(
     ran.filter((o) => o.result === "passed").map((o) => testKey(o)),
   );
@@ -148,7 +165,7 @@ function staleEntries(
     );
   };
   return recorded
-    .filter((entry) => !failed.has(testKey(entry)))
+    .filter((entry) => !failedHere(entry))
     .filter((entry) =>
       isUnnamed(entry.name)
         ? scopeRan(entry) && !failedHookFiles.has(entry.file)
@@ -191,14 +208,12 @@ export function classify(input: ClassifyInput): NightlyResult {
         }
       : { ...base, status, verdict: "passed" };
   const ran = outcomes(input.report);
-  const isRecorded = new Set(recorded.map((e) => testKey(e)));
+  const entries = byKey(recorded);
+  const isRecorded = (o: Outcome) =>
+    (entries.get(testKey(o)) ?? []).some((e) => accountsFor(e, o.message));
   const failing = ran.filter((o) => o.result === "failed");
-  const newFailures = unique(
-    failing.filter((o) => !isRecorded.has(testKey(o))),
-  );
-  const knownFailures = unique(
-    failing.filter((o) => isRecorded.has(testKey(o))),
-  );
+  const newFailures = unique(failing.filter((o) => !isRecorded(o)));
+  const knownFailures = unique(failing.filter((o) => isRecorded(o)));
   const stale = staleEntries(recorded, ran);
   const found = { ...base, newFailures, knownFailures, stale };
   if (!status) return { ...found, status, verdict: "passed" };

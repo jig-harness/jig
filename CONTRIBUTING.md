@@ -497,7 +497,10 @@ nightly reports it stale; add one only for a test that already fails on
 platform because the platform lacks what it needs is skipped through the
 shared skip helpers (`lib/test-helpers/windows-skip.ts`) instead. A test's
 name is bun's: its file from the repository root and its `describe` titles
-and its own joined by ` > `; a hook failing outside a test is `(unnamed)`.
+and its own joined by ` > `; a hook failing outside a test is `(unnamed)`,
+recorded with the text its failure message holds
+(`{ name: "(unnamed)", failure: "EBUSY: resource busy or locked" }`), so it
+excuses only that failure and never another hook failing in the same scope.
 `bun run gates` fails on an entry whose test can no longer be found
 (`scripts/check-nightly-baseline.ts`).
 
