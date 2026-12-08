@@ -64,7 +64,7 @@
  * row, read whole, and the `exit` it writes; the earlier follow-up launches
  * of its pull request; the thread samples, waiting episodes and claimed
  * items read with its record; the claim ends it settles; a steward run's
- * submitted flag). So an upgrade during a stage, past a step that was not additive,
+ * submitted flag; the pass's usage row it writes). So an upgrade during a stage, past a step that was not additive,
  * still gets the stage's exit recorded, and the newer tick classes the
  * launch by it. Nothing else the dispatcher runs opens the database that way:
  * the tick, a claim and every reader that decides slots stay refused. A
@@ -74,6 +74,7 @@
  * code, and the tick finds the launch's wrapper gone without an exit.
  */
 import { CREDENTIAL_STATE_SQL } from "./credential-schema.ts";
+import { PASS_USAGE_COLUMNS, PASS_USAGE_SQL } from "./pass-usage-schema.ts";
 import { PICKUP_SUCCESSOR_SCHEMA } from "./pickup-successor-schema.ts";
 import { type Database, SQLiteError } from "bun:sqlite";
 import { existsSync } from "node:fs";
@@ -752,6 +753,11 @@ export const MIGRATIONS: readonly Migration[] = [
   ACCOUNT_ROTATION_CURSORS_MIGRATION,
   STATE_RETENTION_COLUMNS_MIGRATION,
   STATE_RETENTION_INDEX_MIGRATION,
+  {
+    // What each dispatched pass used, one row per launch, written by its wrapper at the launch's end (`pass-usage.ts`).
+    additive: true,
+    sql: PASS_USAGE_SQL,
+  },
 ];
 
 /**
@@ -831,8 +837,9 @@ export function stateDbFailure(error: unknown): string | null {
  * its own launch row, which it reads whole, with the `exit` it writes; the
  * earlier follow-up launches of its pull request it reads a wait from; the
  * thread samples, waiting episodes and claimed items read with its record;
- * the claim ends it settles; a steward run's submitted flag; and the log
- * rows a report it records rewrites (`refreshEnded`).
+ * the claim ends it settles; a steward run's submitted flag; the pass's
+ * usage row (`pass-usage.ts`); and the log rows a report it records
+ * rewrites (`refreshEnded`).
  */
 const AFTER_STAGE_COLUMNS: KnownColumns = {
   account_startup: [
@@ -873,6 +880,7 @@ const AFTER_STAGE_COLUMNS: KnownColumns = {
     "read_at",
   ],
   pickup_claims: ["launch", "item"],
+  pass_usage: [...PASS_USAGE_COLUMNS],
   settled_ends: ["record", "at"],
   steward_runs: ["id", "submitted"],
   log: ["key", "seq", "cause", "report_by", "row"],
