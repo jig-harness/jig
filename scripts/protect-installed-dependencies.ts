@@ -12,17 +12,31 @@
 // cannot be deleted and the next install would fail.
 //
 // The install never fails here: an entry that cannot be read or changed is
-// reported and skipped. Exit 0 always, also when there is no node_modules.
+// reported with its error code and skipped. Exit 0 always, also when there is
+// no node_modules.
 import { chmodSync, existsSync, lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 const WRITE_BITS = 0o222;
 
+export interface Skipped {
+  path: string;
+  /** The error code (`EACCES`, `ENOENT`, ...), or `unknown`. */
+  code: string;
+  /** A directory that could not be listed, or a file whose mode was refused. */
+  action: "read-directory" | "chmod-file";
+}
+
 export interface ProtectResult {
   /** Shared files made read-only. */
   protectedFiles: number;
   /** Entries that could not be read or changed. */
-  skipped: string[];
+  skipped: Skipped[];
+}
+
+function errorCode(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : "unknown";
 }
 
 /** Make every shared regular file under `dir` read-only, without following symlinks. */
@@ -37,8 +51,12 @@ export function protectInstalledDependencies(dir: string): ProtectResult {
         if (entry.isDirectory()) pending.push(full);
         else if (entry.isFile()) protectFile(full, result);
       }
-    } catch {
-      result.skipped.push(path);
+    } catch (error) {
+      result.skipped.push({
+        path,
+        code: errorCode(error),
+        action: "read-directory",
+      });
     }
   }
   return result;
@@ -51,21 +69,43 @@ function protectFile(file: string, result: ProtectResult): void {
       return;
     chmodSync(file, stat.mode & 0o7777 & ~WRITE_BITS);
     result.protectedFiles += 1;
-  } catch {
-    result.skipped.push(file);
+  } catch (error) {
+    result.skipped.push({
+      path: file,
+      code: errorCode(error),
+      action: "chmod-file",
+    });
   }
+}
+
+const REPORTED_SKIPS = 3;
+
+function describeSkipped(skipped: Skipped[]): string[] {
+  const lines = skipped
+    .slice(0, REPORTED_SKIPS)
+    .map(({ path, code, action }) =>
+      action === "read-directory"
+        ? `  could not read directory ${path} (${code})`
+        : `  could not make ${path} read-only (${code})`,
+    );
+  if (skipped.length > REPORTED_SKIPS)
+    lines.push(`  and ${skipped.length - REPORTED_SKIPS} more`);
+  return lines;
 }
 
 if (import.meta.main && process.platform !== "win32") {
   const result = protectInstalledDependencies(
     join(process.argv[2] ?? process.cwd(), "node_modules"),
   );
-  const skipped =
-    result.skipped.length > 0
-      ? `, skipped ${result.skipped.length} unreadable (first: ${result.skipped[0]})`
-      : "";
-  if (result.protectedFiles > 0 || skipped)
+  if (result.protectedFiles > 0)
     console.log(
-      `protect-installed-dependencies: ${result.protectedFiles} files shared with the install cache made read-only${skipped}`,
+      `protect-installed-dependencies: ${result.protectedFiles} files shared with the install cache made read-only`,
+    );
+  if (result.skipped.length > 0)
+    console.error(
+      [
+        `protect-installed-dependencies: skipped ${result.skipped.length} entries:`,
+        ...describeSkipped(result.skipped),
+      ].join("\n"),
     );
 }

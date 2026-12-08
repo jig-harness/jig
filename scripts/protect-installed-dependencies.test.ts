@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
@@ -19,12 +20,17 @@ const script = resolve(import.meta.dir, "protect-installed-dependencies.ts");
 const temp = mkdtempSync(join(tmpdir(), "jig-protect-"));
 afterAll(() => rmSync(temp, { recursive: true, force: true }));
 
+const canWriteAnything =
+  process.platform === "win32" || process.getuid?.() === 0;
 const refusal =
-  process.platform === "win32" || process.getuid?.() === 0
-    ? "skipped: this account can write read-only files (root) or the platform has no mode bits (Windows)"
-    : null;
+  process.platform !== "linux"
+    ? "skipped: only Linux installs hardlink files from the cache (macOS clones them, so no file is shared and nothing is made read-only)"
+    : canWriteAnything
+      ? "skipped: this account can write read-only files (root)"
+      : null;
 const refusalTest = refusal ? test.skip : test;
 if (refusal) console.log(refusal);
+const unreadableTest = canWriteAnything ? test.skip : test;
 
 function sha(file: string): string {
   return createHash("sha256").update(readFileSync(file)).digest("hex");
@@ -53,6 +59,54 @@ test("a file shared with another path is made read-only and a private one is lef
     skipped: [],
   });
 });
+
+unreadableTest(
+  "an unreadable directory is reported with its error code and the run still exits 0",
+  () => {
+    const root = join(temp, "node_modules");
+    const locked = join(root, "locked");
+    mkdirSync(locked, { recursive: true });
+    writeFileSync(join(locked, "f.js"), "x");
+    chmodSync(locked, 0);
+    try {
+      const result = protectInstalledDependencies(root);
+      expect(result.skipped).toEqual([
+        { path: locked, code: "EACCES", action: "read-directory" },
+      ]);
+      const ran = Bun.spawnSync(["bun", script, temp], {
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(ran, 0);
+      const stderr = `${ran.stderr}`;
+      expect(stderr).toContain("skipped 1 entries");
+      expect(stderr).toContain(`could not read directory ${locked} (EACCES)`);
+    } finally {
+      chmodSync(locked, 0o755);
+    }
+  },
+);
+
+unreadableTest(
+  "a long list of skipped entries is cut to the first few and a total",
+  () => {
+    const root = join(temp, "many", "node_modules");
+    const dirs = [1, 2, 3, 4, 5].map((n) => join(root, `d${n}`));
+    for (const dir of dirs) mkdirSync(dir, { recursive: true });
+    for (const dir of dirs) chmodSync(dir, 0);
+    try {
+      const ran = Bun.spawnSync(["bun", script, join(temp, "many")], {
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(ran, 0);
+      expect(`${ran.stderr}`).toContain("skipped 5 entries");
+      expect(`${ran.stderr}`).toContain("and 2 more");
+    } finally {
+      for (const dir of dirs) chmodSync(dir, 0o755);
+    }
+  },
+);
 
 /** The cache's copy of the package file `name` (the install tree's hardlink source). */
 function cacheCopy(cache: string, name: string): string {

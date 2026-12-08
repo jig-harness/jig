@@ -15,6 +15,9 @@
 //   bun scripts/vendored-sources.ts record <package> [--tarball <file>]
 //       [--file <path-in-package>]... [--root <dir>]
 //
+// The record is read and written without any vendored copy: a broken copy
+// must not make this guard fail as if the outputs were stale.
+//
 // Exit 0 when it verified or recorded, 2 otherwise. Never 1: the generated
 // file runner reads 1 as "stale" and would then offer the regenerate
 // command, the remedy a modified dependency must not get; 2 shows this
@@ -24,7 +27,6 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { cli, strictOptions } from "../lib/cli.ts";
 import { isRecord } from "../lib/record.ts";
-import { load as loadYaml } from "../lib/vendor/js-yaml.mjs";
 
 const RECORD = ".config/vendored-sources.yaml";
 const USAGE =
@@ -87,20 +89,65 @@ function lockedPackage(
   return { version: ident.slice(name.length + 1), integrity };
 }
 
-function readRecord(root: string): {
+interface RecordFile {
   header: string;
   packages: Record<string, Entry>;
-} {
+}
+
+function isStringMap(value: unknown): value is Record<string, string> {
+  return (
+    isRecord(value) &&
+    Object.values(value).every((item) => typeof item === "string")
+  );
+}
+
+/** What is wrong with one package entry of the record, or null. */
+function entryProblem(name: string, entry: unknown): string | null {
+  if (!isRecord(entry)) return `the entry for ${name} is not a map`;
+  if (typeof entry.integrity !== "string")
+    return `the entry for ${name} has no string integrity`;
+  if (!isStringMap(entry.files))
+    return `the entry for ${name} has no files map of strings`;
+  return null;
+}
+
+/** The record's package entries, or what is malformed about them. */
+function checkedPackages(data: unknown): Record<string, Entry> | Failure {
+  const malformed = (problem: string): Failure => ({
+    error: `${RECORD} is malformed: ${problem}. Nothing was changed; fix the file or restore it from git.`,
+  });
+  if (!isRecord(data)) return malformed("the top level is not a map");
+  if (!isRecord(data.packages)) return malformed("`packages` is not a map");
+  for (const [name, entry] of Object.entries(data.packages)) {
+    const problem = entryProblem(name, entry);
+    if (problem) return malformed(problem);
+  }
+  return data.packages as Record<string, Entry>;
+}
+
+/** The record; empty when the file does not exist yet. */
+function readRecord(root: string): RecordFile | Failure {
   const path = join(root, RECORD);
   if (!existsSync(path)) return { header: DEFAULT_HEADER, packages: {} };
   const text = readFileSync(path, "utf8");
   const header = text.match(/^(?:#.*\n)+/)?.[0] ?? DEFAULT_HEADER;
-  const data: unknown = loadYaml(text);
-  const packages = isRecord(data) ? data.packages : undefined;
-  return {
-    header,
-    packages: isRecord(packages) ? (packages as Record<string, Entry>) : {},
-  };
+  let data: unknown;
+  try {
+    data = Bun.YAML.parse(text);
+  } catch (error) {
+    return {
+      error: `${RECORD} is malformed: it is not valid YAML (${error instanceof Error ? error.message : String(error)}). Nothing was changed.`,
+    };
+  }
+  const packages = checkedPackages(data);
+  return failed(packages) ? packages : { header, packages };
+}
+
+/** A YAML scalar for `text`: plain when it reads back as the same string, else double-quoted. */
+function yamlScalar(text: string): string {
+  const plain = /^[A-Za-z0-9_][A-Za-z0-9_./+=-]*$/.test(text);
+  const parsed: unknown = plain ? Bun.YAML.parse(`k: ${text}`) : undefined;
+  return isRecord(parsed) && parsed.k === text ? text : JSON.stringify(text);
 }
 
 function writeRecord(
@@ -111,9 +158,15 @@ function writeRecord(
   const lines = [header.trimEnd(), "", "packages:"];
   for (const name of Object.keys(packages).sort()) {
     const entry = packages[name] as Entry;
-    lines.push(`  ${name}:`, `    integrity: ${entry.integrity}`, "    files:");
+    lines.push(
+      `  ${yamlScalar(name)}:`,
+      `    integrity: ${yamlScalar(entry.integrity)}`,
+      "    files:",
+    );
     for (const file of Object.keys(entry.files).sort())
-      lines.push(`      ${file}: ${entry.files[file]}`);
+      lines.push(
+        `      ${yamlScalar(file)}: ${yamlScalar(entry.files[file] as string)}`,
+      );
   }
   writeFileSync(join(root, RECORD), `${lines.join("\n")}\n`);
 }
@@ -248,7 +301,9 @@ async function recordOne(
   if (failed(locked)) return locked;
   const bytes = await pinnedTarball(name, locked, tarball);
   if (failed(bytes)) return bytes;
-  const { header, packages } = readRecord(root);
+  const current = readRecord(root);
+  if (failed(current)) return current;
+  const { header, packages } = current;
   const listed = requested.length
     ? requested
     : Object.keys(packages[name]?.files ?? {});
@@ -267,7 +322,9 @@ async function dispatch(
   values: { tarball?: string; file?: string[] },
 ): Promise<Failure | null> {
   if (command === "verify" && names.length > 0) {
-    const { packages } = readRecord(root);
+    const current = readRecord(root);
+    if (failed(current)) return current;
+    const { packages } = current;
     for (const name of names) {
       const failure = verifyOne(root, name, packages);
       if (failure) return failure;
