@@ -3,7 +3,7 @@
  * open pull request's read lists them at its head, a renamed file under
  * both its names; a closed one's read lists none; a listing as long as the
  * forge's limit is kept as not complete; a row that does not read refuses
- * the read.
+ * the read; the thread inventory's fingerprint does not rest on the files.
  */
 import { expect, test } from "bun:test";
 import { ok } from "../../../shared/outcome.ts";
@@ -111,4 +111,21 @@ test("a listing as long as the forge lists at most is kept as not complete", () 
   expect(filesFact(rows.slice(1), head, now)?.value).toMatchObject({
     complete: true,
   });
+});
+
+test("the thread inventory's fingerprint does not move with the changed files", async () => {
+  const inventory = async (files: unknown[]) => {
+    const answer = await reader("open", files).read();
+    return answer.ok
+      ? answer.value.writes[0]?.facts.find((f) => f.fact === "threadInventory")
+          ?.value
+      : null;
+  };
+  const before = await inventory([
+    { filename: "src/a.ts", patch: "@@ -1 +1 @@" },
+  ]);
+  expect(before).toBeString();
+  expect(
+    await inventory([{ filename: "src/b.ts", patch: "@@ -2 +2 @@" }]),
+  ).toBe(before);
 });

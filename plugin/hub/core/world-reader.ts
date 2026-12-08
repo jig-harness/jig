@@ -197,6 +197,19 @@ function threadPage(
   return ok({ facts, next: result.value.next });
 }
 
+/**
+ * The REST observations a thread inventory rests on: every resource read but
+ * the changed files, which no thread reads and whose patches would only
+ * lengthen the fingerprint's input.
+ */
+function threadObservations(
+  items: Record<PullResource, unknown[]>,
+): Record<string, unknown[]> {
+  return Object.fromEntries(
+    Object.entries(items).filter(([key]) => key !== "files"),
+  );
+}
+
 /** Fingerprint the REST observations on which the last thread inventory was based. */
 function restFingerprint(resources: readonly unknown[]): string {
   const serialized = JSON.stringify(resources);
@@ -367,7 +380,7 @@ function inventoryFacts(
       : []),
     {
       fact: "threadInventory",
-      value: restFingerprint([answer.body, family.items]),
+      value: restFingerprint([answer.body, threadObservations(family.items)]),
       version,
     },
   ];
