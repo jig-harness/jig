@@ -404,6 +404,21 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.392.1] - 2026-12-08
+
+### Fixed
+
+- Checking whether a comment's author may write to the repository no longer
+  asks GitHub again for every read. A permission GitHub answered is kept for
+  15 minutes under the credential, the repository and the login, beside the
+  forge cache (`~/.cache/jig/gh-cache/permissions`, off with
+  `JIG_GH_CACHE=off`), and reused by every read and dispatcher tick in that
+  window; an unreadable answer is never kept, and neither is one read over
+  `JIG_GITHUB_GRAPHQL_URL`. A GitHub App's `[bot]` login is
+  read as no writer without a request, unless it is the signed-in account.
+  A busy repository's tick no longer spends its forge allowance re-reading
+  the same authors' permissions.
+
 ## [0.392.0] - 2026-12-08
 
 Dispatcher shared-account quota reserves, Codex usage reporting, and urgent alerting for accounts shared with outside consumers.
@@ -14087,7 +14102,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.392.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.392.1...HEAD
+[0.392.1]: https://github.com/jig-harness/jig/compare/v0.392.0...v0.392.1
 [0.392.0]: https://github.com/jig-harness/jig/compare/v0.391.2...v0.392.0
 [0.391.2]: https://github.com/jig-harness/jig/compare/v0.391.1...v0.391.2
 [0.391.1]: https://github.com/jig-harness/jig/compare/v0.391.0...v0.391.1
