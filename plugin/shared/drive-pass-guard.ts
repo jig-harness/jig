@@ -1,5 +1,7 @@
 /** Refuse direct pushes and merges from an unattended drive pass. */
 
+import { MAX_SHELL_DEPTH, walkShellCommands } from "./drive-pass-shell.ts";
+
 export const PASS_GUARD_ENV = "JIG_DRIVE_PASS_GUARD";
 
 /** Return the shell command carried by Claude Code or Codex's hook payload. */
@@ -14,78 +16,16 @@ export function commandFromPayload(payload: unknown): string | null {
   return null;
 }
 
-/**
- * Split the normal shell forms the runtimes hand to a command tool. This is
- * deliberately not a shell interpreter: eval, aliases and generated command
- * text remain outside this hook's syntax.
- */
-function segments(command: string): string[] {
-  const result: string[] = [];
-  let start = 0;
-  let hereDocEnd = 0;
-  const tokens =
-    /'[^']*'|"(?:\\[\s\S]|[^"\\])*"|`(?:\\[\s\S]|[^`\\])*`|\\[\s\S]|[$<>]\(|<<<|<<|[;&|\n]/g;
-  for (
-    let match = tokens.exec(command);
-    match !== null;
-    match = tokens.exec(command)
-  ) {
-    const { 0: token, index } = match;
-    if (token === "<<") hereDocEnd = endOfHereDoc(command, index, hereDocEnd);
-    // A substitution's separators belong to its own command line.
-    if (token.endsWith("(")) {
-      const end = matchingParenthesis(command, index + token.length);
-      if (end !== null) tokens.lastIndex = end + 1;
-      continue;
-    }
-    if (!/^[;&|\n]$/.test(token)) continue;
-    result.push(command.slice(start, index));
-    start = (token === "\n" ? Math.max(index, hereDocEnd) : index) + 1;
-    tokens.lastIndex = start;
-  }
-  result.push(command.slice(start));
-  return result;
-}
+const SHELL_EXECUTABLES = new Set([
+  "sh",
+  "bash",
+  "zsh",
+  "dash",
+  "ksh",
+  "ash",
+  "mksh",
+]);
 
-function endOfHereDoc(
-  command: string,
-  start: number,
-  previousEnd: number,
-): number {
-  const opener = /^<<(-?)[ \t]*(['"]?)([\w.-]+)\2/.exec(command.slice(start));
-  if (opener === null) return previousEnd;
-  const [, stripTabs, , delimiter] = opener;
-  let end = Math.max(command.indexOf("\n", start), previousEnd);
-  while (end < command.length) {
-    const next = command.indexOf("\n", end + 1);
-    const line = command.slice(end + 1, next < 0 ? undefined : next);
-    if ((stripTabs ? line.replace(/^\t+/, "") : line) === delimiter)
-      return next < 0 ? command.length : next;
-    if (next < 0) break;
-    end = next;
-  }
-  return previousEnd;
-}
-
-function words(segment: string): string[] {
-  const pattern = /(?:[^\s"'\\]+|'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S])+/g;
-  return Array.from(segment.matchAll(pattern), ([word]) =>
-    word.replace(
-      /'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|\\([\s\S])/g,
-      (
-        _,
-        single: string | undefined,
-        double: string | undefined,
-        escaped: string | undefined,
-      ) =>
-        single ??
-        double?.replace(/\\(["\\$`])/g, "$1") ??
-        (escaped === "\n" ? "" : (escaped ?? "")),
-    ),
-  ).filter(Boolean);
-}
-
-const PREFIXES = new Set(["env", "sudo", "command", "exec", "nohup", "time"]);
 const GIT_OPTIONS_WITH_VALUE = new Set([
   "-C",
   "-c",
@@ -95,59 +35,7 @@ const GIT_OPTIONS_WITH_VALUE = new Set([
   "--config-env",
 ]);
 
-function programName(path: string): string {
-  return (path.split(/[\\/]/).at(-1) ?? "")
-    .toLowerCase()
-    .replace(/\.(?:exe|cmd)$/, "");
-}
-
-function commandWordsFromValues(values: string[]): string[] {
-  let index = 0;
-  while (index < values.length) {
-    const value = values[index] ?? "";
-    if (/^[a-zA-Z_][a-zA-Z_0-9]*=/.test(value)) {
-      index++;
-      continue;
-    }
-    if (value === "!" || value === "{" || value === "(") {
-      index++;
-      continue;
-    }
-    if (!PREFIXES.has(programName(value))) break;
-    index = prefixCommandEnd(values, index);
-  }
-  // A governed wrapper can expose another prefix (for example
-  // `bun shared/command.ts -- env git push`). Normalize that argv too.
-  const sliced = values.slice(index);
-  const unwrapped = unwrapGovernedCommand(sliced);
-  return unwrapped === sliced ? unwrapped : commandWordsFromValues(unwrapped);
-}
-
-/** Skip options understood by command prefixes before their wrapped program. */
-function prefixCommandEnd(values: string[], prefix: number): number {
-  const name = programName(values[prefix] ?? "");
-  const options =
-    name === "env"
-      ? ENV_OPTIONS_WITH_VALUE
-      : name === "sudo"
-        ? SUDO_OPTIONS_WITH_VALUE
-        : name === "exec"
-          ? EXEC_OPTIONS_WITH_VALUE
-          : name === "time"
-            ? TIME_OPTIONS_WITH_VALUE
-            : EMPTY_OPTIONS;
-  return prefixOptionsEnd(values, prefix + 1, options, name === "env");
-}
-
-const EMPTY_OPTIONS = new Set<string>();
-const ENV_OPTIONS_WITH_VALUE = new Set([
-  "-u",
-  "--unset",
-  "-C",
-  "--chdir",
-  "-S",
-  "--split-string",
-]);
+const ENV_OPTIONS_WITH_VALUE = new Set(["-u", "--unset", "-C", "--chdir"]);
 const SUDO_OPTIONS_WITH_VALUE = new Set([
   "-u",
   "-g",
@@ -156,6 +44,10 @@ const SUDO_OPTIONS_WITH_VALUE = new Set([
   "-r",
   "-t",
   "-C",
+  "-D",
+  "-R",
+  "-T",
+  "-U",
   "--user",
   "--group",
   "--host",
@@ -163,47 +55,315 @@ const SUDO_OPTIONS_WITH_VALUE = new Set([
   "--role",
   "--type",
   "--close-from",
+  "--chdir",
+  "--chroot",
+  "--command-timeout",
+  "--other-user",
 ]);
-const EXEC_OPTIONS_WITH_VALUE = new Set(["-a"]);
-const TIME_OPTIONS_WITH_VALUE = new Set(["-f", "--format", "-o", "--output"]);
+const BUN_OPTIONS_WITH_VALUE = new Set([
+  "--cwd",
+  "-c",
+  "--config",
+  "--env-file",
+  "-r",
+  "--preload",
+]);
+const SHELL_LONG_OPTIONS_WITH_VALUE = new Set(["--rcfile", "--init-file"]);
+const FORGE_OPTIONS_WITH_VALUE = new Set(["-R", "--repo", "--hostname"]);
 
-function prefixOptionsEnd(
-  values: string[],
+interface PrefixRule {
+  optionsWithValue: Set<string>;
+  allowAssignments: boolean;
+  skipPositionals: number;
+}
+
+const PREFIX_RULES: Record<string, PrefixRule> = {
+  sudo: {
+    optionsWithValue: SUDO_OPTIONS_WITH_VALUE,
+    allowAssignments: true,
+    skipPositionals: 0,
+  },
+  exec: {
+    optionsWithValue: new Set(["-a"]),
+    allowAssignments: false,
+    skipPositionals: 0,
+  },
+  nohup: {
+    optionsWithValue: new Set(),
+    allowAssignments: false,
+    skipPositionals: 0,
+  },
+  time: {
+    optionsWithValue: new Set(["-f", "--format", "-o", "--output"]),
+    allowAssignments: false,
+    skipPositionals: 0,
+  },
+  nice: {
+    optionsWithValue: new Set(["-n", "--adjustment"]),
+    allowAssignments: false,
+    skipPositionals: 0,
+  },
+  timeout: {
+    optionsWithValue: new Set(["-k", "--kill-after", "-s", "--signal"]),
+    allowAssignments: false,
+    skipPositionals: 1,
+  },
+};
+
+function programName(path: string): string {
+  return (path.split(/[\\/]/).at(-1) ?? "")
+    .toLowerCase()
+    .replace(/\.(?:exe|cmd)$/, "");
+}
+
+function readEnvQuoted(
+  payload: string,
+  start: number,
+  quote: string,
+): { text: string; next: number } {
+  let text = "";
+  let index = start + 1;
+  while (index < payload.length && payload[index] !== quote) {
+    if (quote === '"' && payload[index] === "\\" && index + 1 < payload.length)
+      index++;
+    text += payload[index++] ?? "";
+  }
+  return { text, next: payload[index] === quote ? index + 1 : index };
+}
+
+function readEnvWord(
+  payload: string,
+  start: number,
+): { word: string; next: number } {
+  let word = "";
+  let index = start;
+  while (index < payload.length && !/\s/.test(payload[index] ?? "")) {
+    const ch = payload[index] ?? "";
+    if (ch === "'" || ch === '"') {
+      const quoted = readEnvQuoted(payload, index, ch);
+      word += quoted.text;
+      index = quoted.next;
+    } else if (ch === "\\" && index + 1 < payload.length) {
+      word += payload[index + 1] ?? "";
+      index += 2;
+    } else {
+      word += ch;
+      index++;
+    }
+  }
+  return { word, next: index };
+}
+
+function splitEnvString(payload: string): string[] {
+  const result: string[] = [];
+  let index = 0;
+  while (index < payload.length) {
+    while (index < payload.length && /\s/.test(payload[index] ?? "")) index++;
+    if (index >= payload.length) break;
+    const parsed = readEnvWord(payload, index);
+    result.push(parsed.word);
+    index = parsed.next;
+  }
+  return result;
+}
+
+function splitEnvPayload(
+  payload: string,
+  rest: string[],
+  depth: number,
+): string[] {
+  return unwrapEnv([...splitEnvString(payload), ...rest], depth + 1);
+}
+
+function unwrapEnvShortBundle(
+  bundle: string,
+  args: string[],
   index: number,
+  depth: number,
+): { nextIndex: number; unwrapped?: string[] } {
+  const splitAt = bundle.indexOf("S");
+  const valueAt = bundle.search(/[uC]/);
+  if (splitAt >= 0 && (valueAt < 0 || splitAt < valueAt)) {
+    const rest = bundle.slice(splitAt + 1);
+    const payload = rest.length > 0 ? rest : (args[index + 1] ?? "");
+    const after = rest.length > 0 ? index + 1 : index + 2;
+    return {
+      nextIndex: after,
+      unwrapped: splitEnvPayload(payload, args.slice(after), depth),
+    };
+  }
+  if (valueAt >= 0) {
+    return {
+      nextIndex: valueAt + 1 < bundle.length ? index + 1 : index + 2,
+    };
+  }
+  return { nextIndex: index + 1 };
+}
+
+function unwrapEnvSplitOption(
+  value: string,
+  args: string[],
+  index: number,
+  depth: number,
+): string[] | null {
+  if (value === "--split-string") {
+    return splitEnvPayload(args[index + 1] ?? "", args.slice(index + 2), depth);
+  }
+  if (value.startsWith("--split-string=")) {
+    return splitEnvPayload(
+      value.slice("--split-string=".length),
+      args.slice(index + 1),
+      depth,
+    );
+  }
+  return null;
+}
+
+function stepEnvOption(
+  args: string[],
+  index: number,
+  depth: number,
+): { nextIndex: number; done?: string[] } {
+  const value = args[index] ?? "";
+  if (value === "--")
+    return { nextIndex: index + 1, done: args.slice(index + 1) };
+  if (/^[A-Za-z_][A-Za-z_0-9]*=/.test(value)) return { nextIndex: index + 1 };
+  const split = unwrapEnvSplitOption(value, args, index, depth);
+  if (split !== null) return { nextIndex: args.length, done: split };
+  if (!value.startsWith("-"))
+    return { nextIndex: index, done: args.slice(index) };
+  if (!value.startsWith("--") && value.length > 1) {
+    const bundle = unwrapEnvShortBundle(value.slice(1), args, index, depth);
+    return bundle.unwrapped === undefined
+      ? { nextIndex: bundle.nextIndex }
+      : { nextIndex: args.length, done: bundle.unwrapped };
+  }
+  return { nextIndex: index + (ENV_OPTIONS_WITH_VALUE.has(value) ? 2 : 1) };
+}
+
+function unwrapEnv(args: string[], depth = 0): string[] {
+  if (depth >= MAX_SHELL_DEPTH) return [];
+  let index = 0;
+  while (index < args.length) {
+    const step = stepEnvOption(args, index, depth);
+    if (step.done !== undefined) return step.done;
+    index = step.nextIndex;
+  }
+  return [];
+}
+
+function shortOptionConsumesNext(
+  value: string,
   optionsWithValue: Set<string>,
-  assignments: boolean,
-): number {
-  while (index < values.length) {
-    const value = values[index] ?? "";
-    if (value === "--") return index + 1;
-    if (assignments && /^[a-zA-Z_][a-zA-Z_0-9]*=/.test(value)) {
+): boolean {
+  if (value.startsWith("--") || value.length <= 2) return false;
+  for (let i = 1; i < value.length; i++) {
+    if (optionsWithValue.has(`-${value[i]}`)) return i === value.length - 1;
+  }
+  return false;
+}
+
+function unwrapPrefixOptions(args: string[], rule: PrefixRule): string[] {
+  let index = 0;
+  while (index < args.length) {
+    const value = args[index] ?? "";
+    if (value === "--") {
+      index++;
+      break;
+    }
+    if (rule.allowAssignments && /^[A-Za-z_][A-Za-z_0-9]*=/.test(value)) {
+      index++;
+      continue;
+    }
+    if (!value.startsWith("-")) break;
+    const takesNext =
+      rule.optionsWithValue.has(value) ||
+      shortOptionConsumesNext(value, rule.optionsWithValue);
+    index += takesNext ? 2 : 1;
+  }
+  return args.slice(index + rule.skipPositionals);
+}
+
+function isCommandLookup(args: string[]): boolean {
+  for (const arg of args) {
+    if (arg === "--" || !arg.startsWith("-")) return false;
+    if (arg.includes("v") || arg.includes("V")) return true;
+  }
+  return false;
+}
+
+function unwrapPrefix(name: string, args: string[]): string[] | null {
+  if (name === "env") return unwrapEnv(args);
+  if (name === "command") {
+    if (isCommandLookup(args)) return [];
+    return unwrapPrefixOptions(args, {
+      optionsWithValue: new Set(),
+      allowAssignments: false,
+      skipPositionals: 0,
+    });
+  }
+  const rule = PREFIX_RULES[name];
+  return rule === undefined ? null : unwrapPrefixOptions(args, rule);
+}
+
+function findBunScriptIndex(argv: string[]): number {
+  let index = 1;
+  while (index < argv.length) {
+    const value = argv[index] ?? "";
+    if (value === "run" || value === "--") {
       index++;
       continue;
     }
     if (!value.startsWith("-")) return index;
-    index += optionsWithValue.has(value) ? 2 : 1;
+    index += BUN_OPTIONS_WITH_VALUE.has(value) ? 2 : 1;
   }
   return index;
 }
 
-function unwrapGovernedCommand(argv: string[]): string[] {
-  if (programName(argv[0] ?? "") !== "bun") return argv;
-  const script = argv.findIndex(
-    (value, i) => i > 0 && !value.startsWith("-") && value !== "run",
-  );
-  if (script < 0 || !/(?:^|\/)shared\/command\.ts$/.test(argv[script] ?? ""))
-    return argv;
-  return argv.slice(commandArgumentStart(argv, script + 1));
-}
-
-function commandArgumentStart(argv: string[], index: number): number {
+function skipCommandWrapperOptions(argv: string[], start: number): string[] {
+  let index = start;
   while (index < argv.length) {
     const value = argv[index] ?? "";
-    if (value === "--") return index + 1;
-    if (!value.startsWith("--")) return index;
+    if (value === "--") return argv.slice(index + 1);
+    if (!value.startsWith("--")) return argv.slice(index);
     index += value === "--env" ? 3 : 2;
   }
-  return index;
+  return [];
+}
+
+function unwrapGovernedCommand(argv: string[]): string[] | null {
+  if (programName(argv[0] ?? "") !== "bun") return null;
+  const scriptIndex = findBunScriptIndex(argv);
+  if (!/(?:^|[\\/])shared[\\/]command\.ts$/.test(argv[scriptIndex] ?? ""))
+    return null;
+  return skipCommandWrapperOptions(argv, scriptIndex + 1);
+}
+
+function isShellFlagWithValue(value: string): boolean {
+  return (
+    value === "-o" || value === "+o" || SHELL_LONG_OPTIONS_WITH_VALUE.has(value)
+  );
+}
+
+function shellInlineScript(args: string[]): string | null {
+  let index = 0;
+  let sawCommandFlag = false;
+  while (index < args.length) {
+    const value = args[index] ?? "";
+    if (value === "--" || value === "-") {
+      index++;
+      break;
+    }
+    if (isShellFlagWithValue(value)) {
+      index += 2;
+      continue;
+    }
+    if (!/^[+-][A-Za-z0-9-]+$/.test(value)) break;
+    if (value.startsWith("-") && !value.startsWith("--") && value.includes("c"))
+      sawCommandFlag = true;
+    index++;
+  }
+  return sawCommandFlag ? (args[index] ?? null) : null;
 }
 
 function gitSubcommand(args: string[]): string[] {
@@ -217,21 +377,21 @@ function gitSubcommand(args: string[]): string[] {
 function githubApiMerge(args: string[]): boolean {
   if (args[0] !== "api") return false;
   const mergeEndpoint = args.some((arg) =>
-    /^(?:\/?repos\/[^/]+\/[^/]+\/pulls\/[^/]+\/merge|\/?repos\/[^/]+\/[^/]+\/merges)$/.test(
+    /^(?:https?:\/\/[^/]+)?\/?repos\/[^/]+\/[^/]+\/(?:pulls\/[^/]+\/merge|merges)(?:[?#].*)?$/.test(
       arg,
     ),
   );
   const explicitWrite = args.some(
     (arg, index) =>
-      /^(?:--method=|-X)(?:PUT|POST)$/i.test(arg) ||
+      /^(?:--method=|-X)(?:PUT|POST|PATCH)$/i.test(arg) ||
       (["--method", "-X"].includes(arg) &&
-        /^(?:PUT|POST)$/i.test(args[index + 1] ?? "")),
+        /^(?:PUT|POST|PATCH)$/i.test(args[index + 1] ?? "")),
   );
   const explicitGet = args.some(
     (arg, index) =>
-      /^--method=GET$/i.test(arg) ||
+      /^(?:--method=|-X)(?:GET|HEAD)$/i.test(arg) ||
       (["--method", "-X"].includes(arg) &&
-        /^GET$/i.test(args[index + 1] ?? "")),
+        /^(?:GET|HEAD)$/i.test(args[index + 1] ?? "")),
   );
   const fields = args.some(
     (arg) =>
@@ -253,216 +413,54 @@ function refuseGit(args: string[]): string | null {
   return null;
 }
 
-function isForgeMerge(name: string, args: string[]): boolean {
-  if (name === "gh" && githubApiMerge(args)) return true;
-  return (
-    new Set("gh glab hub".split(" ")).has(name) &&
-    ["pr", "mr"].includes(args[0] ?? "") &&
-    args[1] === "merge"
-  );
-}
-
-function refusalForArgv([program, ...args]: string[]): string | null {
-  const name = programName(program ?? "");
-  if (name === "git") return refuseGit(args);
-  if (isForgeMerge(name, args))
-    return "drive pass guard: refusing direct forge merge; a person merges the pull request";
-  return null;
-}
-
-const COMPOUND_COMMAND_PREFIXES = new Set([
-  "if",
-  "then",
-  "elif",
-  "else",
-  "while",
-  "until",
-  "do",
-]);
-
-function commandCandidates(values: string[]): string[][] {
-  return [
-    values,
-    ...compoundCommandWords(values),
-    ...envSplitStringWords(values),
-  ];
-}
-
-/**
- * Every place inside one command line where another command can start: after
- * a reserved word or a case pattern, or inside a grouping parenthesis. A
- * candidate that opens with a parenthesis is searched again, so
- * `(if git push; then :; fi)` reaches the push.
- */
-function compoundCommandWords(values: string[]): string[][] {
-  const candidates: string[][] = [];
-  for (let index = 0; index < values.length; index++) {
-    const previous = values[index - 1] ?? "";
-    const current = values[index] ?? "";
-    if (/^[$<>]?\(+/.test(current)) {
-      const inner = [
-        ...words(current.replace(/^[$<>]?\(+/, "").replace(/\)+$/, "")),
-        ...values.slice(index + 1),
-      ];
-      candidates.push(inner, ...compoundCommandWords(inner));
-    } else if (
-      COMPOUND_COMMAND_PREFIXES.has(previous) ||
-      (index > 0 && previous.endsWith(")"))
-    )
-      candidates.push(values.slice(index));
-  }
-  return candidates;
-}
-
-function matchingParenthesis(text: string, start: number): number | null {
-  let depth = 1;
-  let quote: "'" | '"' | null = null;
-  for (let index = start; index < text.length; index++) {
-    const quoted = quotedTextEnd(text, index, quote);
-    if (quoted !== null) {
-      ({ index, quote } = quoted);
+function forgeSubcommands(args: string[]): string[] {
+  const words: string[] = [];
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index] ?? "";
+    if (arg === "--") break;
+    if (FORGE_OPTIONS_WITH_VALUE.has(arg)) {
+      index++;
       continue;
     }
-    const current = text[index] ?? "";
-    if (current === "(") depth++;
-    if (current === ")" && --depth === 0) return index;
+    if (arg.startsWith("-")) continue;
+    words.push(arg);
+    if (words.length >= 2) break;
   }
-  return null;
+  return words;
 }
 
-function envSplitStringWords(values: string[]): string[][] {
-  const env = values.findIndex((value) => programName(value) === "env");
-  if (env < 0) return [];
-  const option = values.findIndex(
-    (value, index) =>
-      index > env &&
-      (value === "-S" ||
-        value === "--split-string" ||
-        value.startsWith("--split-string=")),
-  );
-  const payload = splitStringPayload(values, option);
-  if (payload === null) return [];
-  const payloadEnd =
-    values[option] === "-S" || values[option] === "--split-string"
-      ? option + 2
-      : option + 1;
-  return [[...words(payload), ...values.slice(payloadEnd)]];
+function isForgeMerge(name: string, args: string[]): boolean {
+  if (name === "gh" && githubApiMerge(args)) return true;
+  if (name !== "gh" && name !== "glab" && name !== "hub") return false;
+  const [group, action] = forgeSubcommands(args);
+  return (group === "pr" || group === "mr") && action === "merge";
 }
 
-function splitStringPayload(values: string[], option: number): string | null {
-  const value = values[option] ?? "";
-  if (value === "-S" || value === "--split-string")
-    return values[option + 1] ?? "";
-  return value.startsWith("--split-string=")
-    ? value.slice("--split-string=".length)
-    : null;
+function unwrapCommandStep(
+  name: string,
+  args: string[],
+  argv: string[],
+): string[] | null {
+  return unwrapPrefix(name, args) ?? unwrapGovernedCommand(argv);
 }
 
-function unquotedHereDocBodies(command: string): string[] {
-  const result: string[] = [];
-  const opener = /<<(-?)[ \t]*(['"]?)([\w.-]+)\2/g;
-  for (
-    let match = opener.exec(command);
-    match !== null;
-    match = opener.exec(command)
-  ) {
-    const [, stripTabs, quote, delimiter] = match;
-    if (quote) continue;
-    const bodyStart = command.indexOf("\n", match.index) + 1;
-    if (bodyStart === 0) continue;
-    const lines = command.slice(bodyStart).split("\n");
-    const body: string[] = [];
-    for (const line of lines) {
-      if ((stripTabs ? line.replace(/^\t+/, "") : line) === delimiter) break;
-      body.push(line);
+function refusalForCommand(argv: string[], depth: number): string | null {
+  let current = argv;
+  for (let hops = 0; hops < MAX_SHELL_DEPTH && current.length > 0; hops++) {
+    const [program = "", ...args] = current;
+    const name = programName(program);
+    if (name === "git") return refuseGit(args);
+    if (isForgeMerge(name, args))
+      return "drive pass guard: refusing direct forge merge; a person merges the pull request";
+    if (SHELL_EXECUTABLES.has(name)) {
+      const script = shellInlineScript(args);
+      return script === null
+        ? null
+        : walkShellCommands(script, refusalForCommand, depth + 1);
     }
-    result.push(body.join("\n"));
-  }
-  return result;
-}
-
-function refusalInText(
-  command: string,
-  allowQuotedExpansions = false,
-): string | null {
-  for (const segment of segments(command)) {
-    for (const argv of commandCandidates(words(segment))) {
-      const refusal = refusalForArgv(commandWordsFromValues(argv));
-      if (refusal !== null) return refusal;
-    }
-    // A substitution's body is a full command line: check it through the
-    // same compound, wrapper and substitution paths as the outer command.
-    for (const body of expansionBodies(segment, allowQuotedExpansions)) {
-      const refusal = refusalInText(body, allowQuotedExpansions);
-      if (refusal !== null) return refusal;
-    }
-  }
-  return null;
-}
-
-/**
- * The bodies of the command and process substitutions in one command line.
- * A `$(` counts wherever it appears; a backtick counts outside single quotes,
- * or anywhere when `allowQuotedBackticks` is set (an unquoted heredoc body).
- */
-function expansionBodies(text: string, allowQuotedBackticks = false): string[] {
-  const bodies: string[] = [];
-  let quote: "'" | '"' | null = null;
-  for (let index = 0; index < text.length; index++) {
-    const quoted = quotedTextEnd(text, index, quote);
-    if (quoted !== null) {
-      ({ index, quote } = quoted);
-      if (!allowQuotedBackticks) continue;
-    }
-    const body = expansionAt(text, index, allowQuotedBackticks ? null : quote);
-    if (body === null) continue;
-    bodies.push(text.slice(body.start, body.end));
-    index = body.end;
-  }
-  return bodies;
-}
-
-function expansionAt(
-  text: string,
-  index: number,
-  quote: "'" | '"' | null,
-): { start: number; end: number } | null {
-  if (["$(", "<(", ">("].some((opener) => text.startsWith(opener, index))) {
-    const end = matchingParenthesis(text, index + 2);
-    return end === null ? null : { start: index + 2, end };
-  }
-  const end = backtickEnd(text, index, quote);
-  return end === null ? null : { start: index + 1, end };
-}
-
-function quotedTextEnd(
-  text: string,
-  index: number,
-  quote: "'" | '"' | null,
-): { index: number; quote: "'" | '"' | null } | null {
-  const current = text[index] ?? "";
-  if (current === "\\" && quote !== "'") return { index: index + 1, quote };
-  if (current === "'" && quote !== '"')
-    return { index, quote: quote === "'" ? null : "'" };
-  if (current === '"' && quote !== "'")
-    return { index, quote: quote === '"' ? null : '"' };
-  return null;
-}
-
-function backtickEnd(
-  text: string,
-  index: number,
-  quote: "'" | '"' | null,
-): number | null {
-  if (text[index] !== "`" || quote === "'") return null;
-  const end = text.indexOf("`", index + 1);
-  return end < 0 ? null : end;
-}
-
-function refusalInUnquotedHereDocs(command: string): string | null {
-  for (const body of unquotedHereDocBodies(command)) {
-    const refusal = refusalInText(body, true);
-    if (refusal !== null) return refusal;
+    const next = unwrapCommandStep(name, args, current);
+    if (next === null) return null;
+    current = next;
   }
   return null;
 }
@@ -473,7 +471,7 @@ export function refusalFor(
   env: Record<string, string | undefined> = process.env,
 ): string | null {
   if (env[PASS_GUARD_ENV] !== "1") return null;
-  return refusalInText(command) ?? refusalInUnquotedHereDocs(command);
+  return walkShellCommands(command, refusalForCommand);
 }
 
 const SHELL_TOOLS = new Set(["Bash", "exec_command", "functions.exec_command"]);

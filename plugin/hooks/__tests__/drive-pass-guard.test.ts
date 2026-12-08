@@ -200,3 +200,105 @@ test("an apostrophe inside double quotes does not hide a substitution", () => {
     "refusing direct git push",
   );
 });
+
+test.each([
+  `echo "$(printf '%s' ')'; git push origin HEAD)"`,
+  `echo "$(printf '%s' ")"; git push origin HEAD)"`,
+  `echo "$(case x in x) git push origin HEAD;; esac)"`,
+  'echo "$(# comment )\ngit push origin HEAD)"',
+  "echo \"$(cat <<'EOF'\n)\nEOF\ngit push origin HEAD)\"",
+  `echo "\${x:-$(git push origin HEAD)}"`,
+  `echo "$(echo "\${x:-")"}"; git push origin HEAD)"`,
+])(
+  "quoted or nested syntax cannot terminate a substitution early (%s)",
+  (command) => {
+    expect(refusalFor(command, pass)).toContain("refusing direct git push");
+  },
+);
+
+test(`quoted parenthesis inside a substitution still blocks forge merges`, () => {
+  expect(
+    refusalFor(`echo "$(printf '%s' ')'; gh pr merge 42)"`, pass),
+  ).toContain("refusing direct forge merge");
+});
+
+test.each([
+  ">/tmp/push.log git push origin HEAD",
+  "> /tmp/push.log git push origin HEAD",
+  "2>&1 >/tmp/push.log git push origin HEAD",
+  "&>/tmp/push.log git push origin HEAD",
+  "git >/tmp/push.log push origin HEAD",
+  "git -C /tmp 2>/dev/null push origin HEAD",
+  "FOO=1 >/tmp/push.log git push origin HEAD",
+  'echo ok >"$(git push origin HEAD)"',
+  'cat <<< "$(git push origin HEAD)"',
+])(
+  "redirections before or inside a command do not bypass the guard (%s)",
+  (command) => {
+    expect(refusalFor(command, pass)).toContain("refusing direct git push");
+  },
+);
+
+test("leading redirections also block forge merges", () => {
+  expect(refusalFor(">/tmp/merge.log gh pr merge 42", pass)).toContain(
+    "refusing direct forge merge",
+  );
+});
+
+test.each([
+  "sh -c 'git push origin HEAD'",
+  "sh -c - 'git push origin HEAD'",
+  "bash --rcfile /tmp/rc -c 'git push origin HEAD'",
+  "(( 1 << 2 ))\ngit push origin HEAD",
+  "(( $(git push origin HEAD) ))",
+  "f() { git push origin HEAD; }; f",
+  "sudo env -S 'git push origin HEAD'",
+  "sudo -Eu user git push origin HEAD",
+  "env -S'git push origin HEAD'",
+  "env -iS 'git push origin HEAD'",
+  "env -S '-i git push origin HEAD'",
+  "args=($(git push origin HEAD))",
+  "'git' push origin HEAD",
+  "bun --cwd /tmp shared/command.ts -- git push origin HEAD",
+  "cat <<EOF\n'$(git push origin HEAD)'\nEOF",
+])(
+  "shell sub-invocations, arithmetic, functions, and quoted executables are guarded (%s)",
+  (command) => {
+    expect(refusalFor(command, pass)).toContain("refusing direct git push");
+  },
+);
+
+test("shell -c and forge flags refuse forge merges and allow benign commands", () => {
+  expect(refusalFor("bash -lc 'gh pr merge 42'", pass)).toContain(
+    "refusing direct forge merge",
+  );
+  expect(refusalFor("gh -R example/project pr merge 42", pass)).toContain(
+    "refusing direct forge merge",
+  );
+  expect(refusalFor("sh -eu -c 'echo ok'", pass)).toBeNull();
+});
+
+test.each([
+  "echo '$(git push origin HEAD)'",
+  "printf '%s\\n' '$(git push origin HEAD)'",
+  "echo '<(git push origin HEAD)'",
+  "echo '>(git push origin HEAD)'",
+  "echo $'$(git push origin HEAD)'",
+  `echo "$(printf '%s' ')')"`,
+  "cat <<EOF\ngit push origin HEAD\nEOF",
+  "cat <<EOF > notes.md\ngit push origin HEAD\nEOF",
+  "cat <<EOF\n\\$(git push origin HEAD)\nEOF",
+  "cat <<EOF\n\\`git push origin HEAD\\`\nEOF",
+  "cat <<\\EOF\n$(git push origin HEAD)\nEOF",
+  'cat <<< "git push origin HEAD"',
+  "echo if git push origin HEAD",
+  "gh api repos/example/project/merges -XGET -f base=main",
+  "echo ok # ; git push origin HEAD",
+  "args=(git push origin HEAD)",
+  "command -v git",
+])(
+  "literal data, comments, non-command keywords, and read-only queries are allowed (%s)",
+  (command) => {
+    expect(refusalFor(command, pass)).toBeNull();
+  },
+);
