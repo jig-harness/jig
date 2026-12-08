@@ -439,6 +439,9 @@ describe("the driver's closing report", () => {
           act: "Do",
         });
         expect(report.suggested_next.step).toContain(personStop.choice);
+        expect(report.suggested_next.step).toContain(
+          `\`answer ${personStop.park}:\` comment on the pull request`,
+        );
         expect(report.suggested_next.step).toContain("42 --past-ceiling");
         expect(report.suggested_next.step).not.toBe(
           toolFailure.suggested_next.step,
@@ -446,6 +449,27 @@ describe("the driver's closing report", () => {
       } finally {
         driverRuntime.personStop = null;
       }
+    }
+  });
+
+  test("keeps a person's stop within the check when the recorded answer is long", () => {
+    driverRuntime.personStop = {
+      park: "divergence-stop",
+      choice: "c".repeat(400),
+    };
+    try {
+      const report = composeDriverReport({
+        pr: "123456",
+        code: DRIVE_EXIT.INDETERMINATE,
+        state: null,
+        round: null,
+      });
+      expect(checkClosingReport(report)).toEqual([]);
+      expect(report.person_stop?.park).toBe("divergence-stop");
+      expect(report.suggested_next.step).toContain("ccc…");
+      expect(report.suggested_next.step).toContain("123456 --past-ceiling");
+    } finally {
+      driverRuntime.personStop = null;
     }
   });
 

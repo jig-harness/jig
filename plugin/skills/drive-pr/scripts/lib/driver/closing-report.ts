@@ -54,7 +54,9 @@ import {
   CLOSING_REPORT_SCHEMA,
   CONCLUDED_MAX,
   closingReportOf,
+  type PersonStop,
   redactReportText,
+  STEP_MAX,
 } from "../../../../../shared/closing-report.ts";
 import type { ParkedDecision } from "../../../../../shared/decisions/park.ts";
 import {
@@ -173,9 +175,6 @@ function applyRetrySafeStep(
   report.retry_safe = true;
 }
 
-/** The longest answer a person-stop's next step names, so the step stays within the check's bound. */
-const STOP_CHOICE_MAX = 80;
-
 /**
  * What a stop on a person's recorded answer to a circuit park reports: the
  * park and the answer (`person_stop`, which only the driver's own report
@@ -197,14 +196,25 @@ function applyPersonStop(
     driverRuntime.stopProbe?.code === code
   )
     return;
-  const choice = cutTo(oneLine(redactReportText(stop.choice)), STOP_CHOICE_MAX);
-  report.person_stop = stop;
+  report.person_stop = { ...stop, choice: cutTo(stop.choice, STEP_MAX) };
   report.cause = "needs-person";
   report.suggested_next = {
-    step: `A person answered the ${stop.park} park with ${choice}, which keeps the drive stopped: carry out that answer on the pull request by hand. To drive it on instead, arm it past the ceiling with drive-pr's arm-drive.ts ${pr} --past-ceiling.`,
+    step: personStopStep(pr, stop),
     owner: "person",
     act: "Do",
   };
+}
+
+/**
+ * The next step of a person's stop. It points at the person's comment, which
+ * alone holds what a free answer or a note asks. The answer it names is cut
+ * to the room the rest of the step leaves within the check's bound.
+ */
+function personStopStep(pr: string, stop: PersonStop): string {
+  const step = (choice: string) =>
+    `A person answered the ${stop.park} park with ${choice}, which keeps the drive stopped: carry out their \`answer ${stop.park}:\` comment on the pull request by hand. To drive it on instead, arm it past the ceiling with drive-pr's arm-drive.ts ${pr} --past-ceiling.`;
+  const room = STEP_MAX - chars(step(""));
+  return step(cutTo(oneLine(redactReportText(stop.choice)), room));
 }
 
 /**
