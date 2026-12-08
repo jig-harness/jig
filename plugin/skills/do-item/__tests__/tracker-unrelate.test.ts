@@ -4,6 +4,11 @@
  * cost ledger by the adapter's own transport.
  */
 import { describe, expect, it } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
 import { jiraAuthorization } from "../scripts/lib/tracker/jira/credential.ts";
 import { httpTransport as jiraHttp } from "../scripts/lib/tracker/jira/transport.ts";
@@ -342,5 +347,31 @@ describe("unrelate through each adapter's transport", () => {
     );
     expect(removal(records)).toHaveLength(1);
     expect(removal(records)[0]).toContain("DELETE");
+  });
+});
+
+describe("tracker.ts relation operations", () => {
+  it("refuse a relation type before opening the tracker", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tracker-relation-type-"));
+    try {
+      // A tracker that cannot be opened: reaching it would exit 1, not 2.
+      const overlay = join(dir, "overlay.yaml");
+      writeFileSync(overlay, "issue_tracker:\n  adapter: nonesuch\n");
+      const script = join(import.meta.dir, "../scripts/tracker.ts");
+      for (const op of ["relate", "unrelate"]) {
+        const r = spawnSync(
+          process.execPath,
+          [script, op, "ENG-1", "parent", "ENG-2"],
+          { env: { ...process.env, JIG_OVERLAY: overlay } },
+        );
+        expectSpawnExit(
+          { exitCode: r.status, stdout: r.stdout, stderr: r.stderr },
+          2,
+          op,
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

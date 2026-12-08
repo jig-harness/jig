@@ -944,7 +944,8 @@ export interface Tracker
   /**
    * Remove the record that `key` blocks `target`, in every form the tracker
    * holds it. True when one was removed; false, with nothing written, when
-   * the tracker holds none.
+   * the tracker holds none. A failure may leave some of the records removed:
+   * calling again removes what is left.
    */
   unrelate(
     key: string,

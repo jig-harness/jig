@@ -40,15 +40,13 @@ export const RELATION_OPERATIONS: Record<string, RelationOperation> = {
     arity: 3,
     takes: "an issue key, a relation type and a target key",
     run: async ([key, type, target]) => {
-      await openTracker().relate(
-        key as string,
-        relationType<RelationType>(
-          type as string,
-          RELATION_TYPES,
-          "a relation type",
-        ),
-        target as string,
+      // Checked first: a mistyped command needs no tracker to be refused.
+      const checked = relationType<RelationType>(
+        type as string,
+        RELATION_TYPES,
+        "a relation type",
       );
+      await openTracker().relate(key as string, checked, target as string);
       return { issue: key, type, target };
     },
   },
@@ -56,13 +54,14 @@ export const RELATION_OPERATIONS: Record<string, RelationOperation> = {
     arity: 3,
     takes: "an issue key, a relation type and a target key",
     run: async ([key, type, target]) => {
+      const checked = relationType<UnrelateType>(
+        type as string,
+        UNRELATE_TYPES,
+        "a relation unrelate removes",
+      );
       const removed = await openTracker().unrelate(
         key as string,
-        relationType<UnrelateType>(
-          type as string,
-          UNRELATE_TYPES,
-          "a relation unrelate removes",
-        ),
+        checked,
         target as string,
       );
       return { issue: key, type, target, removed };

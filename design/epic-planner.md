@@ -16,8 +16,10 @@ relation, and writes the plan section with its block. Running it again keeps
 the plan current: the mechanical changes apply on their own, and the
 changes that need judgment wait for one approval from a person.
 
-This is the design of [plan.md](plan.md) item 56. Nothing of the planner is
-built in Jig yet. The reader side is:
+This is the design of [plan.md](plan.md) item 56. Of the
+[build order](#build-order), only step 1 is built: the tracker interface
+removes a blocker (`unrelate`). Nothing of the planner itself is in Jig yet.
+The reader side is:
 `plugin/skills/do-item/scripts/lib/execution-plan.ts` (the format
 contract, which refuses any field it does not know),
 `select_execution_issue.ts` (the pickup's choice of the next child),
@@ -363,10 +365,10 @@ request that moves the planner repeats the grant in its description.
 One pull request per step. Steps 1 to 5 are sub-issues of #303, steps 6
 and 7 of #309; both issues are children of item 56's epic.
 
-1. **The tracker interface removes a relation.** `unrelate(key, "blocks",
-   target)` on the port, with a native removal on GitHub Issues, Linear and
-   Jira, and a `tracker.ts unrelate` operation; tests per adapter. Nothing
-   uses it yet.
+1. **The tracker interface removes a relation** (built). `unrelate(key,
+   "blocks", target)` on the port, with a native removal on GitHub Issues,
+   Linear and Jira, and a `tracker.ts unrelate` operation; tests per adapter.
+   Nothing uses it yet.
 2. **The planner moves in.** `plugin/skills/plan-epic/` with its
    instructions, scripts, schema document and tests, reshaped as the table
    above says: every read and write through the port, the format writer
