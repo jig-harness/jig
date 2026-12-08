@@ -46,6 +46,30 @@ describe("the items a merge closes", () => {
     expect(read.items.map((item) => item.key)).toEqual(["ENG-12", "ENG-13"]);
   });
 
+  test("does not read refs lines when the configured issue-link policy differs", () => {
+    const read = itemOf(
+      {
+        issue_tracker: { adapter: "linear", team: "ENG" },
+        pull_requests: { issue_link: "closes" },
+      },
+      "Refs ENG-99",
+      "eng-12-batch",
+    );
+    expect(read.items.map((item) => item.key)).toEqual(["ENG-12"]);
+  });
+
+  test("does not read refs lines when issue links are disabled", () => {
+    const read = itemOf(
+      {
+        issue_tracker: { adapter: "linear", team: "ENG" },
+        pull_requests: { issue_link: "none" },
+      },
+      "Refs ENG-99",
+      "eng-12-batch",
+    );
+    expect(read.items.map((item) => item.key)).toEqual(["ENG-12"]);
+  });
+
   test("a refs-policy batch reads qualified GitHub issue-link lines", () => {
     const read = itemOf(
       {

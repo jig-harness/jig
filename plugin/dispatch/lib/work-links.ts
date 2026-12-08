@@ -315,6 +315,16 @@ function assertedText(body: string): string {
   );
 }
 
+/** An asserted description with quoted examples excluded from actionable reference lines. */
+function assertedUnquotedText(body: string): string {
+  return assertedText(
+    body
+      .split(/\r?\n/)
+      .map((line) => (quotePrefix(line).depth > 0 ? "" : line))
+      .join("\n"),
+  );
+}
+
 function sameRepository(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
 }
@@ -358,7 +368,7 @@ export function referencedKeys(
     "gim",
   );
   const found: string[] = [];
-  for (const match of assertedText(body).matchAll(line))
+  for (const match of assertedUnquotedText(body).matchAll(line))
     for (const one of (match[1] ?? "").matchAll(new RegExp(key, "gi"))) {
       const text = one[0] ?? "";
       const canonical = keys.normalize(
@@ -447,9 +457,9 @@ export function mergeItemKeys(
   const ownIssues =
     !keys.sharesPullRequestNumbers ||
     (issueRepository !== null && sameRepository(issueRepository, repository));
-  const refs = ownIssues ? descriptionKeys(pr.body, keys, "refs?") : [];
+  const refs = ownIssues ? referencedKeys(pr.body, keys) : [];
   if (keys.sharesPullRequestNumbers && issueRepository !== null)
-    refs.push(...descriptionKeys(pr.body, keys, "refs?", issueRepository));
+    refs.push(...referencedKeys(pr.body, keys, issueRepository));
   return [...new Set([...items, ...refs])];
 }
 

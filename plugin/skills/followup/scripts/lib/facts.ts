@@ -369,12 +369,17 @@ export function itemOf(
   const qualifiedRepository = externalGitHubIssues
     ? (tracker.github.repository ?? undefined)
     : undefined;
+  const issueLink = isMapping(values.pull_requests)
+    ? values.pull_requests.issue_link
+    : undefined;
   const closing = [
     ...new Set([
       ...(qualifiedRepository === undefined
         ? closingKeys(body, keys)
         : qualifiedClosingKeys(body, keys, qualifiedRepository)),
-      ...referencedKeys(body, keys, qualifiedRepository),
+      ...(issueLink === "refs"
+        ? referencedKeys(body, keys, qualifiedRepository)
+        : []),
     ]),
   ];
   const fromBranch = keyFromBranch(branch, keys, branchPattern(values));
