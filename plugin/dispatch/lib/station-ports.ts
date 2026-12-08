@@ -462,11 +462,33 @@ function carriedRefusal(
   return failed("carried", reason);
 }
 
+/** Why a Release offer for an unrecorded claim is no longer safe to apply. */
+function changedUnrecordedClaim(
+  item: string,
+  current: Issue,
+  verifiedAt: string | null,
+): string | null {
+  if (verifiedAt === null || current.updatedAt === verifiedAt) return null;
+  return `${item} changed since the line verified the unrecorded claim`;
+}
+
+/** What a successful release did, whether the item was already unclaimed. */
+function releasedPickupMessage(
+  item: string,
+  state: string,
+  unclaimed: boolean,
+): string {
+  if (unclaimed)
+    return `${item} was not claimed; released its ended launch record, so a later tick picks it up afresh`;
+  return `moved ${item} to ${state}; a later tick picks it up afresh`;
+}
+
 async function releasePickup(
   inputs: StationInputs,
   item: string,
   recordId: string | null,
   keep: (anchor: CarriedAnchor) => void,
+  unrecordedClaimAt: string | null,
 ): Promise<Outcome<string, "refused" | "carried">> {
   const ready = pickupTracker(inputs);
   if (!ready.ok) return ready;
@@ -479,6 +501,8 @@ async function releasePickup(
   const read = await readItem(inputs, tracker, item);
   if (!read.ok) return read;
   const current = read.value;
+  const changed = changedUnrecordedClaim(item, current, unrecordedClaimAt);
+  if (changed !== null) return refused(changed);
   const carried = carriedRefusal(
     inputs,
     { tracker, issue: current },
@@ -494,11 +518,7 @@ async function releasePickup(
   const unreleased =
     recordId === null ? null : releaseRecord(inputs, item, recordId);
   if (unreleased !== null) return refused(`${item} is free, but ${unreleased}`);
-  return ok(
-    unclaimed
-      ? `${item} was not claimed; released its ended launch record, so a later tick picks it up afresh`
-      : `moved ${item} to ${state}; a later tick picks it up afresh`,
-  );
+  return ok(releasedPickupMessage(item, state, unclaimed));
 }
 
 /** The anchor `item` of launch record `id`'s whole-batch question read afresh, carried; why not. */
@@ -831,9 +851,13 @@ export function stationPorts(inputs: StationInputs): StationPorts {
       recordReleasesTaken(inputs.repo.slug, tags, decision, inputs.root),
     rerunFollowup: (pr, marker) => rerunFollowup(inputs, pr, marker),
     doneFollowup: (pr, marker) => doneFollowup(inputs, pr, marker),
-    releasePickup: (item, record = null) =>
-      releasePickup(inputs, item, record, (anchor) =>
-        anchors.set(`${item} ${record}`, anchor),
+    releasePickup: (item, record = null, unrecordedClaimAt = null) =>
+      releasePickup(
+        inputs,
+        item,
+        record,
+        (anchor) => anchors.set(`${item} ${record}`, anchor),
+        unrecordedClaimAt,
       ),
     continueBatch: (item, record) => {
       const kept = anchors.get(`${item} ${record}`);

@@ -174,6 +174,17 @@ describe("the steps on a person's answer", () => {
     expect(i.moved).toEqual(["#513 todo"]);
   });
 
+  it("does not release an unrecorded claim that changed after the card was formed", async () => {
+    const i = inputs();
+    const result = await stationPorts(i).releasePickup(
+      "#513",
+      null,
+      "2026-11-12T16:42:00.000Z",
+    );
+    expect(reasonOf(result)).toContain("changed since the line verified");
+    expect(i.moved).toEqual([]);
+  });
+
   it("moves nothing for an item no longer in progress, and refuses one the tracker has completed", async () => {
     const i = inputs();
     for (const [type, moves] of [

@@ -310,6 +310,8 @@ export interface PoolIssue {
   updatedAt?: string;
   state: IssueState & { id: string };
   assignee: { id: string; name: string } | null;
+  /** Number of assignees where the tracker supports more than one and the read counted them. */
+  assigneeCount?: number;
   labels: string[];
   /** The issue is an epic, as `Issue.isEpic`. */
   isEpic: boolean;
