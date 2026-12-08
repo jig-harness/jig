@@ -176,7 +176,7 @@ describe("a refusal recorded without a key", () => {
     for (const key of BATCH)
       expect(pickupHold(key, [read], SEEN).kind).toBe("refused");
     expect(pickupHold("#2", [read], LATER).kind).toBe("none");
-    expect(pickupHold("#1", [read]).kind).toBe("ended");
+    expect(pickupHold("#1", [read]).kind).toBe("refused");
   });
 });
 

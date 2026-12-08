@@ -53,6 +53,7 @@ import {
   roundCeilingDecision,
 } from "./circuit-park.ts";
 import { driveTs } from "./paths.ts";
+import { driverRuntime } from "./runtime.ts";
 import { MAX_ROUNDS_EXIT } from "./settings.ts";
 
 /** The limits a drive enforces beside its round budget. */
@@ -116,7 +117,7 @@ function overrideAnswerIdentity(verdicts: readonly PendingVerdict[]): string {
  * does (the raise happens only at the ceiling, so an answer read again by a
  * later arm raises nothing more); a "Continue driving" answer to
  * `divergence-stop` starts the count of diverging rounds again. Any other
- * answer to either park (finish by hand, re-scope, a note or a free answer)
+ * answer to either park (finish by hand, re-scope or a free answer)
  * is recorded as `circuitStop`, and the drive stays stopped for that person
  * without asking the same question again, until a person arms it with
  * `--past-ceiling`.
@@ -178,6 +179,10 @@ export async function applyCircuitAnswers(
 export async function personsCircuitStop(pr: string): Promise<number | null> {
   const stop = (await openStore(pr)).read().state.circuitStop;
   if (stop === undefined) return null;
+  driverRuntime.personStop = {
+    park: stop.key === DIVERGENCE_PARK ? DIVERGENCE_PARK : ROUND_CEILING_PARK,
+    choice: stop.choice,
+  };
   console.error(
     `circuit breaker: a person answered the ${stop.key} park of PR #${pr} with ${stop.choice} at ${stop.at}, so the drive stays stopped and asks nothing again. To drive it on, a person arms it with --past-ceiling: ${overrideCommand(pr)}`,
   );
