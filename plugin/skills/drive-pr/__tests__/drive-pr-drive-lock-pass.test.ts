@@ -793,8 +793,11 @@ describe("drive.ts loop control", () => {
     function portablePassTree(dir: string): string[] {
       // Keep the process tree alive past the test's deadline. A residual
       // child exits on its own if the test fails before it can clean up.
-      const childCode = `setTimeout(() => {}, 90_000);`;
-      const code = `import {writeFileSync} from 'node:fs'; const child = Bun.spawn([process.execPath, '-e', ${JSON.stringify(childCode)}], {stdout:'inherit',stderr:'inherit'}); writeFileSync(${JSON.stringify(join(dir, "pass-started"))}, String(process.pid)); await child.exited;`;
+      // Keep a broken fixture bounded below this test's deadline. Its output
+      // must not inherit the driver's pipes: a surviving child would otherwise
+      // keep stderr open and hide the failed process-identity assertion.
+      const childCode = `setTimeout(() => {}, 30_000);`;
+      const code = `import {writeFileSync} from 'node:fs'; const child = Bun.spawn([process.execPath, '-e', ${JSON.stringify(childCode)}], {stdout:'ignore',stderr:'ignore'}); writeFileSync(${JSON.stringify(join(dir, "pass-started"))}, String(process.pid)); await child.exited;`;
       return [process.execPath, "-e", code, "999"];
     }
 
@@ -895,7 +898,7 @@ describe("drive.ts loop control", () => {
           : [
               "sh",
               "-c",
-              `: pass for 999; sh -c 'trap "" TERM; printf "%s" "$1" > "$2"; n=0; while [ "$n" -lt 90 ]; do sleep 1; n=$((n+1)); done' child "$$" ${JSON.stringify(join(dir, "pass-started"))} & wait`,
+              `: pass for 999; sh -c 'trap "" TERM; printf "%s" "$1" > "$2"; n=0; while [ "$n" -lt 30 ]; do sleep 1; n=$((n+1)); done' child "$$" ${JSON.stringify(join(dir, "pass-started"))} >/dev/null 2>&1 & wait`,
             ];
       const proc = tree.spawn(
         dir,
