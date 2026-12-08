@@ -87,6 +87,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isMapping as isRecord } from "../shared/config-layers.ts";
+import {
+  PASS_GUARD_ENV,
+  refusalFromPayload,
+} from "../shared/drive-pass-guard.ts";
 
 export interface State {
   /** Parser semantics that produced this checkpoint; older caches are rescanned. */
@@ -436,7 +440,7 @@ export function parseCall(payload: unknown): Call | undefined {
   return { transcript: transcript_path, session: session_id, event };
 }
 
-function readCall(): Call | undefined {
+function readPayload(): unknown {
   let payload: unknown;
   try {
     payload = JSON.parse(readFileSync(0, "utf8"));
@@ -445,7 +449,7 @@ function readCall(): Call | undefined {
       `the payload on standard input is not JSON (${message(error)})`,
     );
   }
-  return parseCall(payload);
+  return payload;
 }
 
 function stateFileFor(session: string): string {
@@ -608,9 +612,32 @@ function unreadableLines(state: State, transcript: string): string {
 }
 
 function main(): void {
+  let payload: unknown;
+  if (process.env[PASS_GUARD_ENV] === "1") {
+    try {
+      payload = readPayload();
+    } catch (error) {
+      if (!(error instanceof CouldNotCheck)) throw error;
+      process.stderr.write(
+        `drive pass guard: refusing an unreadable hook payload — ${error.message}\n`,
+      );
+      process.exitCode = 2;
+      return;
+    }
+    const refusal = refusalFromPayload(payload);
+    if (refusal !== null) {
+      console.error(refusal);
+      process.exitCode = 2;
+      return;
+    }
+  }
   const t = thresholds();
   if (t === undefined) return;
-  const call = readCall();
+  checkBudget(payload === undefined ? readPayload() : payload, t);
+}
+
+function checkBudget(payload: unknown, t: Thresholds): void {
+  const call = parseCall(payload);
   if (call === undefined) return;
   const stateFile = stateFileFor(call.session);
   const scanned = advance(call.transcript, loadState(stateFile));
