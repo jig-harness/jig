@@ -83,7 +83,6 @@ function run(args: string[]) {
 
 test("verify passes on a pristine install", () => {
   const result = run(["verify", "tiny", "--root", project()]);
-  expect(result.exitCode).toBe(0);
   expectSpawnExit(result, 0);
 });
 
@@ -194,8 +193,6 @@ test("record refuses a tarball that is not the one the lockfile pins", () => {
 test("a usage mistake exits 2", () => {
   const missingCommand = run(["verify"]);
   const unknownCommand = run(["bogus"]);
-  expect(missingCommand.exitCode).toBe(2);
-  expect(unknownCommand.exitCode).toBe(2);
   expectSpawnExit(missingCommand, 2);
   expectSpawnExit(unknownCommand, 2);
 });

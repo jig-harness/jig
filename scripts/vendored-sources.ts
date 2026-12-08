@@ -62,6 +62,11 @@ interface Failure {
   error: string;
 }
 
+/** A malformed archive boundary, converted to an actionable command failure. */
+class TarParseError extends Error {
+  readonly code = "VENDORED_SOURCES_TAR_PARSE";
+}
+
 function failed(value: unknown): value is Failure {
   return (
     isRecord(value) &&
@@ -77,7 +82,6 @@ function readText(path: string, what: string): string | Failure {
 }
 
 /** The locked version and integrity of a top-level package, from bun.lock. */
-// fallow-ignore-next-line complexity -- validates the independent lockfile fields together.
 function lockedPackage(
   root: string,
   name: string,
@@ -107,7 +111,6 @@ function isStringMap(value: unknown): value is Record<string, string> {
 }
 
 /** What is wrong with one package entry of the record, or null. */
-// fallow-ignore-next-line complexity -- each field has a distinct actionable diagnostic.
 function entryProblem(name: string, entry: unknown): string | null {
   if (!isRecord(entry)) return `the entry for ${name} is not a map`;
   if (typeof entry.integrity !== "string")
@@ -126,7 +129,6 @@ function entryProblem(name: string, entry: unknown): string | null {
 }
 
 /** The record's package entries, or what is malformed about them. */
-// fallow-ignore-next-line complexity -- preserves the first malformed entry's specific diagnostic.
 function checkedPackages(data: unknown): Record<string, Entry> | Failure {
   const malformed = (problem: string): Failure => ({
     error: `${RECORD} is malformed: ${problem}. Nothing was changed; fix the file or restore it from git.`,
@@ -141,7 +143,6 @@ function checkedPackages(data: unknown): Record<string, Entry> | Failure {
 }
 
 /** The record; empty when the file does not exist yet. */
-// fallow-ignore-next-line complexity -- reads the optional header and reports YAML errors without rewriting.
 function readRecord(root: string): RecordFile | Failure {
   const path = join(root, RECORD);
   if (!existsSync(path)) return { header: DEFAULT_HEADER, packages: {} };
@@ -206,7 +207,6 @@ function installedVersion(root: string, name: string): string | Failure {
   return typeof version === "string" ? version : "(no version)";
 }
 
-// fallow-ignore-next-line complexity -- each guard provides the repair for one verification failure.
 function verifyOne(
   root: string,
   name: string,
@@ -248,34 +248,46 @@ function verifyOne(
 }
 
 /** The regular files of a ustar archive under `package/`, by path inside it. */
-// fallow-ignore-next-line complexity -- validates each tar boundary before advancing the parser.
 export function readTar(tar: Uint8Array): Map<string, Uint8Array> {
   const files = new Map<string, Uint8Array>();
-  const text = (from: number, length: number) =>
-    new TextDecoder()
-      .decode(tar.subarray(from, from + length))
-      .split("\0")[0] ?? "";
   for (let at = 0; at + 512 <= tar.length; ) {
     if (tar.subarray(at, at + 512).every((byte) => byte === 0)) break;
-    const rawSize = text(at + 124, 12).trim();
-    if (rawSize !== "" && !/^[0-7]+$/.test(rawSize))
-      throw new Error(`invalid tar size at byte ${at}`);
-    const size = Number.parseInt(rawSize || "0", 8);
-    if (!Number.isSafeInteger(size) || size < 0)
-      throw new Error(`invalid tar size at byte ${at}`);
-    const type = text(at + 156, 1);
-    const prefix = text(at + 345, 155);
-    const name = prefix ? `${prefix}/${text(at, 100)}` : text(at, 100);
-    const start = at + 512;
-    const end = start + size;
-    const next = start + Math.ceil(size / 512) * 512;
-    if (end > tar.length || next > tar.length || next <= at)
-      throw new Error(`truncated tar member at byte ${at}`);
-    if ((type === "0" || type === "") && name.startsWith("package/"))
-      files.set(name.slice("package/".length), tar.subarray(start, end));
-    at = next;
+    const member = tarMember(tar, at);
+    if (member.regular && member.name.startsWith("package/"))
+      files.set(member.name.slice("package/".length), member.content);
+    at = member.next;
   }
   return files;
+}
+
+function tarText(tar: Uint8Array, from: number, length: number): string {
+  return (
+    new TextDecoder()
+      .decode(tar.subarray(from, from + length))
+      .split("\0")[0] ?? ""
+  );
+}
+
+function tarMember(tar: Uint8Array, at: number) {
+  const rawSize = tarText(tar, at + 124, 12).trim();
+  if (rawSize !== "" && !/^[0-7]+$/.test(rawSize))
+    throw new TarParseError(`invalid tar size at byte ${at}`);
+  const size = Number.parseInt(rawSize || "0", 8);
+  if (!Number.isSafeInteger(size) || size < 0)
+    throw new TarParseError(`invalid tar size at byte ${at}`);
+  const prefix = tarText(tar, at + 345, 155);
+  const base = tarText(tar, at, 100);
+  const start = at + 512;
+  const end = start + size;
+  const next = start + Math.ceil(size / 512) * 512;
+  if (end > tar.length || next > tar.length || next <= at)
+    throw new TarParseError(`truncated tar member at byte ${at}`);
+  return {
+    name: prefix ? `${prefix}/${base}` : base,
+    regular: ["0", ""].includes(tarText(tar, at + 156, 1)),
+    content: tar.subarray(start, end),
+    next,
+  };
 }
 
 async function tarballBytes(
@@ -331,7 +343,6 @@ async function pinnedTarball(
       };
 }
 
-// fallow-ignore-next-line complexity -- serializes integrity, archive and record checks before writing.
 async function recordOne(
   root: string,
   name: string,
@@ -364,7 +375,6 @@ async function recordOne(
   return null;
 }
 
-// fallow-ignore-next-line complexity -- keeps the command grammar and refusal cases in one place.
 async function dispatch(
   command: string | undefined,
   names: string[],
