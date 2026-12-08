@@ -34,142 +34,110 @@ describe("the items a merge closes", () => {
     expect(read.item).toEqual(read.items[0] ?? null);
   });
 
-  test("a refs-policy batch reads only issue-link lines", () => {
-    const read = itemOf(
-      {
-        issue_tracker: { adapter: "linear", team: "ENG" },
-        pull_requests: { issue_link: "refs" },
-      },
-      "Related context: Refs ENG-99\nRefs: ENG-12, ENG-13",
-      "eng-12-batch",
-    );
-    expect(read.items.map((item) => item.key)).toEqual(["ENG-12", "ENG-13"]);
+  const linear = (issueLink: string) => ({
+    issue_tracker: { adapter: "linear", team: "ENG" },
+    pull_requests: { issue_link: issueLink },
   });
-
-  test("does not treat reference prose as a transition target when the configured issue-link policy differs", () => {
-    const read = itemOf(
-      {
-        issue_tracker: { adapter: "linear", team: "ENG" },
-        pull_requests: { issue_link: "closes" },
-      },
-      "Refs ENG-99",
-      "eng-12-batch",
-    );
-    expect(read.items.map((item) => item.key)).toEqual(["ENG-12"]);
+  const github = (repository: string, issueLink: string) => ({
+    issue_tracker: { adapter: "github", github: { repository } },
+    pull_requests: { issue_link: issueLink },
   });
+  const keysOf = (
+    config: Record<string, unknown>,
+    body: string,
+    branch: string,
+    repository?: string,
+  ) => itemOf(config, body, branch, repository).items.map((item) => item.key);
+  const inventory = (...rows: string[]) => [
+    "| Issue | Commits | What changed |",
+    "| --- | --- | --- |",
+    ...rows,
+  ];
 
-  test("does not treat reference prose as a transition target when issue links are disabled", () => {
-    const read = itemOf(
-      {
-        issue_tracker: { adapter: "linear", team: "ENG" },
-        pull_requests: { issue_link: "none" },
-      },
-      "Refs ENG-99",
-      "eng-12-batch",
-    );
-    expect(read.items.map((item) => item.key)).toEqual(["ENG-12"]);
+  test.each([
+    {
+      name: "a refs-policy batch reads only issue-link lines",
+      link: "refs",
+      body: "Related context: Refs ENG-99\nRefs: ENG-12, ENG-13",
+      keys: ["ENG-12", "ENG-13"],
+    },
+    {
+      name: "does not treat reference prose as a transition target when the configured issue-link policy differs",
+      link: "closes",
+      body: "Refs ENG-99",
+      keys: ["ENG-12"],
+    },
+    {
+      name: "does not treat reference prose as a transition target when issue links are disabled",
+      link: "none",
+      body: "Refs ENG-99",
+      keys: ["ENG-12"],
+    },
+  ])("$name", ({ link, body, keys }) => {
+    expect(keysOf(linear(link), body, "eng-12-batch")).toEqual([...keys]);
   });
 
   test("keeps refs rows from a work-batch inventory after its link policy changes", () => {
-    const body = [
-      "| Issue | Commits | What changed |",
-      "| --- | --- | --- |",
+    const body = inventory(
       "| Refs ENG-12 | `abc1234` | Keeps the table's inventory |",
       "| Refs ENG-13 | `def5678` | Preserves every batch member |",
-    ].join("\n");
+    ).join("\n");
     for (const issueLink of ["closes", "none"]) {
-      const read = itemOf(
-        {
-          issue_tracker: { adapter: "linear", team: "ENG" },
-          pull_requests: { issue_link: issueLink },
-        },
-        body,
-        "eng-12-batch",
-      );
-      expect(read.items.map((item) => item.key)).toEqual(["ENG-12", "ENG-13"]);
+      expect(keysOf(linear(issueLink), body, "eng-12-batch")).toEqual([
+        "ENG-12",
+        "ENG-13",
+      ]);
     }
   });
 
   test("reads only visible issue cells from a work-batch inventory", () => {
     const body = [
       "```markdown",
-      "| Issue | Commits | What changed |",
-      "| --- | --- | --- |",
-      "| Refs ENG-99 | `abc1234` | An example |",
+      ...inventory("| Refs ENG-99 | `abc1234` | An example |"),
       "```",
       "<!--",
-      "| Issue | Commits | What changed |",
-      "| --- | --- | --- |",
-      "| Refs ENG-98 | `abc1234` | Another example |",
+      ...inventory("| Refs ENG-98 | `abc1234` | Another example |"),
       "-->",
-      "| Issue | Commits | What changed |",
-      "| --- | --- | --- |",
-      "| Refs ENG-12 | `abc1234` | Refs ENG-97 for context |",
+      ...inventory("| Refs ENG-12 | `abc1234` | Refs ENG-97 for context |"),
     ].join("\n");
-    const read = itemOf(
-      {
-        issue_tracker: { adapter: "linear", team: "ENG" },
-        pull_requests: { issue_link: "closes" },
-      },
-      body,
-      "eng-12-batch",
-    );
-    expect(read.items.map((item) => item.key)).toEqual(["ENG-12"]);
+    expect(keysOf(linear("closes"), body, "eng-12-batch")).toEqual(["ENG-12"]);
   });
 
-  test("a refs-policy batch reads qualified GitHub issue-link lines", () => {
-    const read = itemOf(
-      {
-        issue_tracker: {
-          adapter: "github",
-          github: { repository: "tracker-org/issues" },
-        },
-        pull_requests: { issue_link: "refs" },
-      },
-      "Refs tracker-org/issues#12, tracker-org/issues#13",
-      "12-batch",
-      "code-org/application",
-    );
-    expect(read.items.map((item) => item.key)).toEqual(["#12", "#13"]);
-  });
-
-  test("reads closing and reference links independently in another GitHub issue repository", () => {
-    const read = itemOf(
-      {
-        issue_tracker: {
-          adapter: "github",
-          github: { repository: "tracker-org/issues" },
-        },
-        pull_requests: { issue_link: "refs" },
-      },
-      [
+  test.each([
+    {
+      name: "a refs-policy batch reads qualified GitHub issue-link lines",
+      tracker: "tracker-org/issues",
+      link: "refs",
+      body: ["Refs tracker-org/issues#12, tracker-org/issues#13"],
+    },
+    {
+      name: "reads closing and reference links independently in another GitHub issue repository",
+      tracker: "tracker-org/issues",
+      link: "refs",
+      body: [
         "Closes tracker-org/issues#12",
         "Refs tracker-org/issues#13",
         "Refs #14",
-      ].join("\n"),
-      "12-batch",
-      "code-org/application",
-    );
-    expect(read.items.map((item) => item.key)).toEqual(["#12", "#13"]);
-  });
-
-  test("does not treat reference links as transition targets for a GitHub tracker using closes", () => {
-    const read = itemOf(
-      {
-        issue_tracker: {
-          adapter: "github",
-          github: { repository: "code-org/application" },
-        },
-        pull_requests: { issue_link: "closes" },
-      },
-      [
+      ],
+    },
+    {
+      name: "does not treat reference links as transition targets for a GitHub tracker using closes",
+      tracker: "code-org/application",
+      link: "closes",
+      body: [
         "Closes #12",
         "Closes code-org/application#13",
         "Refs #14, code-org/application#15",
-      ].join("\n"),
-      "12-batch",
-      "code-org/application",
-    );
-    expect(read.items.map((item) => item.key)).toEqual(["#12", "#13"]);
+      ],
+    },
+  ])("$name", ({ tracker, link, body }) => {
+    expect(
+      keysOf(
+        github(tracker, link),
+        body.join("\n"),
+        "12-batch",
+        "code-org/application",
+      ),
+    ).toEqual(["#12", "#13"]);
   });
 });
