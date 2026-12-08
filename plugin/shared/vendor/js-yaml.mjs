@@ -1111,6 +1111,7 @@ function requireLoader() {
     this.onWarning = options["onWarning"] || null;
     this.legacy = options["legacy"] || false;
     this.json = options["json"] || false;
+    this.rejectNonScalarKeys = options["rejectNonScalarKeys"] || false;
     this.listener = options["listener"] || null;
     this.maxDepth = typeof options["maxDepth"] === "number" ? options["maxDepth"] : 100;
     this.maxTotalMergeKeys = typeof options["maxTotalMergeKeys"] === "number" ? options["maxTotalMergeKeys"] : 1e4;
@@ -1297,6 +1298,9 @@ function requireLoader() {
     }
   }
   function storeMappingPair(state, _result, overridableKeys, keyTag, keyNode, valueNode, startLine, startLineStart, startPos) {
+    if (state.rejectNonScalarKeys && (Array.isArray(keyNode) || typeof keyNode === "object" && keyNode !== null)) {
+      throwError(state, "non-scalar mapping keys are not allowed");
+    }
     if (Array.isArray(keyNode)) {
       keyNode = Array.prototype.slice.call(keyNode);
       for (let index = 0, quantity = keyNode.length; index < quantity; index += 1) {
