@@ -99,6 +99,12 @@ export function RepoRows({
                   <span className="sm">{row.kept}</span>
                 </div>
               )}
+              {row.shadow.map((verdict) => (
+                <div key={verdict} className="shadowMerge">
+                  <span className="chip">shadow merge</span>{" "}
+                  <span className="sm">{verdict}</span>
+                </div>
+              ))}
             </dd>
           </div>
         );

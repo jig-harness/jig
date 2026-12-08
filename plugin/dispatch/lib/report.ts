@@ -127,6 +127,12 @@ function stageLine(
     : `\n        accounts: ${names.join(", ")}`;
 }
 
+/** How a record read, and whether a delegated merge policy in shadow mode recorded it. */
+function readMark(x: RepoReport["records"][number]): string {
+  const mark = x.ok ? "ok    " : "FAILED";
+  return x.shadow === true ? `${mark.trim()} shadow` : mark;
+}
+
 function repoLines(
   r: RepoReport,
   apply: boolean,
@@ -142,7 +148,7 @@ function repoLines(
   lines.push(...defectLines(r));
   for (const x of r.records)
     lines.push(
-      `  read ${x.ok ? "ok    " : "FAILED"} ${x.record.padEnd(7)} ${x.source}: ${x.detail}`,
+      `  read ${readMark(x)} ${x.record.padEnd(7)} ${x.source}: ${x.detail}`,
     );
   if (r.actions.length === 0) lines.push(`  ${verb} start nothing`);
   for (const a of r.actions)
