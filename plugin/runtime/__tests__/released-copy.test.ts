@@ -479,14 +479,15 @@ test.skipIf(POSIX)(
   },
 );
 
-test.skipIf(POSIX)(
+// macOS file systems refuse a file name that is not UTF-8.
+test.skipIf(POSIX || process.platform === "darwin")(
   "a copy's tree id is exact for a file name that is not UTF-8",
   () => {
     const root = scratch();
     const copy = join(root, "copy");
     mkdirSync(copy);
     const odd = Buffer.concat([
-      Buffer.from(copy + "/b"),
+      Buffer.from(`${copy}/b`),
       Buffer.from([0xff, 0xfe]),
       Buffer.from(".txt"),
     ]);

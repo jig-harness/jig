@@ -187,6 +187,8 @@ function gitOn(root: string, run: Run, signal?: AbortSignal): Git {
     run(
       [
         "git",
+        "-c",
+        "log.showSignature=false",
         "--no-optional-locks",
         "--no-replace-objects",
         `--git-dir=${join(root, ".git")}`,
@@ -251,7 +253,13 @@ async function currentVersion(git: Git): Promise<string | null> {
     "blob",
     "HEAD:plugin/.claude-plugin/plugin.json",
   );
-  if (out.code !== 0) return null;
+  if (out.code !== 0) {
+    // Only a manifest the commit does not hold is an answer; any other failure is git's.
+    if (/does not exist in/.test(out.stderr)) return null;
+    throw new ReleaseCheckError(
+      `git cat-file HEAD:plugin/.claude-plugin/plugin.json exited ${out.code}: ${out.stderr.trim()}`,
+    );
+  }
   const version = JSON.parse(out.stdout)?.version;
   return typeof version === "string" ? version : null;
 }

@@ -288,7 +288,13 @@ development and shipped as a version.
   refused runs nothing and leaves `refusal.json`; `jig doctor` fails the
   job's launcher check naming the reason until a verified run clears the
   record, and the fix is `jig upgrade` or a reinstall of the plugin through
-  the agent tool. A person reads it.
+  the agent tool. A scheduled upgrade that updates the marketplace and then
+  fails to update the plugin leaves the copy behind its marketplace, and the
+  jobs stay refused until a person runs that fix: the check runs before the
+  next scheduled upgrade, so the jobs cannot repair it themselves. On a
+  machine that follows `main`, whose commits between releases share one
+  version, a marketplace that moved on without the plugin is refused as
+  `modified-copy`, with the same fix. A person reads it.
   A defect is a Jig change.
 
 ### Resource collection (`jig gc`)
@@ -1077,8 +1083,11 @@ stops a model. A team that runs passes unattended should know which:
   whose marketplace moved past it without the plugin following (Claude Code's
   clone is shallow) is refused as `no-release-record` until `jig upgrade` or
   the agent tool's own update brings the two together again; the job's own
-  scheduled upgrade cannot repair it, because the check runs first. The `jig`
-  command a person runs is not checked.
+  scheduled upgrade cannot repair it, because the check runs first. The check
+  runs once per launch: a job reads files from the copy after it starts
+  (modules it loads later, the skill scripts a tick starts), so an edit made
+  while a job runs reaches that run, and only the next launch refuses the
+  copy. The `jig` command a person runs is not checked.
 - **The site's sync record.** In Jig, `website/content-sync.yaml` is written
   by `scripts/website-sync.ts --advance` by instruction; no check stops a
   hand edit.
