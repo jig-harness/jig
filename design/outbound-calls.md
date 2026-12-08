@@ -122,6 +122,14 @@ the callers of an adapter do not change.
   Where the system offers
   a validator (GitHub's `ETag` on REST reads), the transport sends it, and
   an unchanged answer does not count against the hourly limit.
+  An answer with no update time or validator is kept for a bounded time
+  instead: a comment author's repository permission is reused for 15
+  minutes under the credential key, the repository and the login
+  (`shared/permission-cache.ts`), so a changed permission takes effect
+  within that bound; the answer is the same whichever account reads it, so
+  a client that picks its account per repository does not need a key of its
+  own for each, and a login no request could make a writer (an app's
+  `[bot]` account) is not asked at all.
 - **Ask what changed first.** A reader that keeps a reading asks the system
   for what changed since, and reads everything only on a schedule or when
   the probe cannot tell. The dispatcher's change probes ask each service on
