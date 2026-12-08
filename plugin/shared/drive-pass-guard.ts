@@ -418,6 +418,12 @@ function parseShellInvocation(args: string[]): ShellInvocation {
   return { ...flags, operand: args[index] ?? null };
 }
 
+const FORGE_MERGE_REFUSAL =
+  "drive pass guard: refusing direct forge merge; a person merges the pull request";
+
+const UNREADABLE_QUERY_REFUSAL =
+  "drive pass guard: refusing a GraphQL query built by an expansion; pass it as literal, single-quoted text";
+
 const UNREADABLE_SCRIPT_REFUSAL =
   "drive pass guard: refusing a shell script built by an expansion; pass it as literal, single-quoted text";
 
@@ -483,33 +489,57 @@ function gitSubcommand(args: string[]): string[] {
   return args.slice(index);
 }
 
-function isGraphqlFilePayload(arg: string, next: string | undefined): boolean {
-  if (arg === "--input" || arg.startsWith("--input=")) return true;
-  if (/^(?:-[fF]|--(?:raw-)?field=)query=@/i.test(arg)) return true;
+const API_OPTIONS_WITH_VALUE = new Set([
+  ...["-f", "-F", "--field", "--raw-field", "--input", "--hostname"],
+  ...["-H", "--header", "-q", "--jq", "-t", "--template"],
+  ...["-X", "--method", "-p", "--preview", "--cache"],
+]);
+
+/** The `key=value` texts that `gh api` reads as request fields. */
+function apiFields(args: string[]): string[] {
+  return args.flatMap((arg, index) => {
+    if (/^(?:-i*[fF]|--(?:raw-)?field)$/.test(arg))
+      return [args[index + 1] ?? ""];
+    const attached = /^(?:-i*[fF]=?|--(?:raw-)?field=)(.+)$/s.exec(arg);
+    return attached === null ? [] : [attached[1] ?? ""];
+  });
+}
+
+/** An expansion that can supply the query: its field, or a whole argument. */
+function expandedQuery(args: string[]): boolean {
+  const field = apiFields(args).some((text) => {
+    const [key = ""] = text.split("=", 1);
+    return (
+      key.includes(EXPANDED) || (key === "query" && text.includes(EXPANDED))
+    );
+  });
   return (
-    ["-f", "-F", "--field", "--raw-field"].includes(arg) &&
-    /^query=@/i.test(next ?? "")
+    field ||
+    args.some(
+      (arg, index) =>
+        arg.startsWith(EXPANDED) &&
+        !API_OPTIONS_WITH_VALUE.has(args[index - 1] ?? ""),
+    )
   );
 }
 
-function graphqlApiMerge(args: string[]): boolean {
+function graphqlRefusal(args: string[]): string | null {
   const isGraphql = args.some((arg) =>
     /^(?:https?:\/\/[^/]+)?\/?graphql(?:[?#].*)?$/i.test(arg),
   );
-  if (!isGraphql) return false;
-  if (
-    args.some((arg) =>
-      /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/i.test(arg),
-    )
-  ) {
-    return true;
-  }
-  return args.some((arg, index) => isGraphqlFilePayload(arg, args[index + 1]));
+  if (!isGraphql) return null;
+  const merges = args.some((arg) =>
+    /\b(?:mergePullRequest|enablePullRequestAutoMerge)\b/i.test(arg),
+  );
+  const fromFile =
+    args.some((arg) => arg === "--input" || arg.startsWith("--input=")) ||
+    apiFields(args).some((text) => /^query=@/i.test(text));
+  if (merges || fromFile) return FORGE_MERGE_REFUSAL;
+  return expandedQuery(args) ? UNREADABLE_QUERY_REFUSAL : null;
 }
 
 function githubApiMerge(args: string[]): boolean {
   if (args[0] !== "api") return false;
-  if (graphqlApiMerge(args)) return true;
   const mergeEndpoint = args.some((arg) =>
     /^(?:https?:\/\/[^/]+)?\/?repos\/[^/]+\/[^/]+\/(?:pulls\/[^/]+\/merge|merges)(?:[?#].*)?$/.test(
       arg,
@@ -563,11 +593,17 @@ function forgeSubcommands(args: string[]): string[] {
   return words;
 }
 
-function isForgeMerge(name: string, args: string[]): boolean {
-  if (name === "gh" && githubApiMerge(args)) return true;
-  if (name !== "gh" && name !== "glab" && name !== "hub") return false;
+function forgeRefusal(name: string, args: string[]): string | null {
+  if (name !== "gh" && name !== "glab" && name !== "hub") return null;
+  if (name === "gh" && args[0] === "api") {
+    const refusal = graphqlRefusal(args);
+    if (refusal !== null) return refusal;
+    return githubApiMerge(args) ? FORGE_MERGE_REFUSAL : null;
+  }
   const [group, action] = forgeSubcommands(args);
-  return (group === "pr" || group === "mr") && action === "merge";
+  return (group === "pr" || group === "mr") && action === "merge"
+    ? FORGE_MERGE_REFUSAL
+    : null;
 }
 
 const FILE_INPUT: CommandInput = {
@@ -607,8 +643,8 @@ function refusalForCommand(
     const [program = "", ...args] = current;
     const name = programName(program);
     if (name === "git") return refuseGit(args);
-    if (isForgeMerge(name, args))
-      return "drive pass guard: refusing direct forge merge; a person merges the pull request";
+    const forge = forgeRefusal(name, args);
+    if (forge !== null) return forge;
     if (SHELL_EXECUTABLES.has(name))
       return inspectShellCommand(args, depth, stdin);
     const next = unwrapCommandStep(name, args, current, stdin);

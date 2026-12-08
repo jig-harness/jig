@@ -343,6 +343,30 @@ test.each([
   },
 );
 
+test.each([
+  'gh api graphql -f query="$QUERY"',
+  "gh api graphql -f query=$QUERY",
+  'gh api graphql -F query="$(cat /tmp/query.graphql)"',
+  'gh api graphql --field="query=$QUERY"',
+  'gh api graphql -fquery="$QUERY"',
+  'gh api graphql -if query="$QUERY"',
+  'gh api graphql -f "$FIELD"',
+  'gh api graphql "${args[@]}"',
+])("a GraphQL query built by an expansion fails closed (%s)", (command) => {
+  expect(refusalFor(command, pass)).toContain(
+    "GraphQL query built by an expansion",
+  );
+});
+
+test.each([
+  "gh api graphql -f query='query($o:String!){ repositoryOwner(login:$o){ id } }' -f o=\"$OWNER\"",
+  'gh api graphql -f query="query(\\$o:String!){ viewer { login } }" -F o="$OWNER"',
+  "gh api graphql -f query='query { viewer { login } }' --jq \"$FILTER\"",
+  'gh api repos/example/project/issues -f title="$TITLE"',
+])("expanded GraphQL variables and options are allowed (%s)", (command) => {
+  expect(refusalFor(command, pass)).toBeNull();
+});
+
 test("excessive nesting fails closed instead of treating the command as clear", () => {
   const deepSub = `${"$(".repeat(36)}git push origin HEAD${")".repeat(36)}`;
   expect(refusalFor(`echo "${deepSub}"`, pass)).toContain(
