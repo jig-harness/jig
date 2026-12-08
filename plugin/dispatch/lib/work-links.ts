@@ -347,6 +347,19 @@ export function qualifiedClosingKeys(
   return descriptionKeys(body, keys, CLOSING, repository);
 }
 
+function referenceKeyPattern(
+  keys: IssueKeys,
+  qualifiedRepository: string | undefined,
+  includeBare: boolean,
+): string {
+  const qualified =
+    qualifiedRepository === undefined
+      ? undefined
+      : `(?<![\\w/.-])${escapeRe(qualifiedRepository)}#[1-9]\\d*(?!\\w)`;
+  if (qualified === undefined) return keys.source;
+  return includeBare ? `(?:${keys.source}|${qualified})` : qualified;
+}
+
 /**
  * The keys a description explicitly references as the pull request's work
  * items.  Unlike an incidental reference in prose, an issue-link line starts
@@ -358,11 +371,9 @@ export function referencedKeys(
   body: string,
   keys: IssueKeys,
   qualifiedRepository?: string,
+  includeBare = false,
 ): string[] {
-  const key =
-    qualifiedRepository === undefined
-      ? keys.source
-      : `(?<![\\w/.-])${escapeRe(qualifiedRepository)}#[1-9]\\d*(?!\\w)`;
+  const key = referenceKeyPattern(keys, qualifiedRepository, includeBare);
   const line = new RegExp(
     `(?:^|\\|)[ \\t]*refs?(?::[ \\t]*|[ \\t]+)(${key}(?:${SEP}${key})*)`,
     "gim",

@@ -46,7 +46,7 @@ describe("the items a merge closes", () => {
     expect(read.items.map((item) => item.key)).toEqual(["ENG-12", "ENG-13"]);
   });
 
-  test("does not read refs lines when the configured issue-link policy differs", () => {
+  test("reads explicit reference lines when the configured issue-link policy differs", () => {
     const read = itemOf(
       {
         issue_tracker: { adapter: "linear", team: "ENG" },
@@ -55,10 +55,10 @@ describe("the items a merge closes", () => {
       "Refs ENG-99",
       "eng-12-batch",
     );
-    expect(read.items.map((item) => item.key)).toEqual(["ENG-12"]);
+    expect(read.items.map((item) => item.key)).toEqual(["ENG-99"]);
   });
 
-  test("does not read refs lines when issue links are disabled", () => {
+  test("reads explicit reference lines when issue links are disabled", () => {
     const read = itemOf(
       {
         issue_tracker: { adapter: "linear", team: "ENG" },
@@ -67,7 +67,7 @@ describe("the items a merge closes", () => {
       "Refs ENG-99",
       "eng-12-batch",
     );
-    expect(read.items.map((item) => item.key)).toEqual(["ENG-12"]);
+    expect(read.items.map((item) => item.key)).toEqual(["ENG-99"]);
   });
 
   test("a refs-policy batch reads qualified GitHub issue-link lines", () => {
@@ -104,5 +104,30 @@ describe("the items a merge closes", () => {
       "code-org/application",
     );
     expect(read.items.map((item) => item.key)).toEqual(["#12", "#13"]);
+  });
+
+  test("reads bare and qualified links for a GitHub tracker in the PR repository", () => {
+    const read = itemOf(
+      {
+        issue_tracker: {
+          adapter: "github",
+          github: { repository: "code-org/application" },
+        },
+        pull_requests: { issue_link: "closes" },
+      },
+      [
+        "Closes #12",
+        "Closes code-org/application#13",
+        "Refs #14, code-org/application#15",
+      ].join("\n"),
+      "12-batch",
+      "code-org/application",
+    );
+    expect(read.items.map((item) => item.key)).toEqual([
+      "#12",
+      "#13",
+      "#14",
+      "#15",
+    ]);
   });
 });
