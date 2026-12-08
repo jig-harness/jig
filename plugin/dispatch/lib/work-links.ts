@@ -328,6 +328,11 @@ export function closingKeys(body: string, keys: IssueKeys): string[] {
   return descriptionKeys(body, keys, CLOSING);
 }
 
+/** The keys a description explicitly references as the pull request's work items. */
+export function referencedKeys(body: string, keys: IssueKeys): string[] {
+  return descriptionKeys(body, keys, "refs?");
+}
+
 /** The keys a description says it is part of (`Part of <key>`): the epic a step belongs to, not an item it closes. */
 export function partOfKeys(body: string, keys: IssueKeys): string[] {
   return descriptionKeys(body, keys, "part[ \\t]+of");

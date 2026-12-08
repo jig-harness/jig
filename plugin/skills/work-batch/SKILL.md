@@ -456,7 +456,10 @@ bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/arm-drive.ts" <PR>
 
 ## After the merge
 
-When the batch pull request merges, run `/jig:work-batch after-merge <PR>`.
+When the batch pull request merges, run `/jig:work-batch after-merge <PR>`,
+then run `/jig:followup <PR>` before treating any unchecked out-of-tree step
+as covered. The follow-up is the arm that records whether each step was done,
+filed in its own item, or remains on a manual-operations item.
 The batch's own table is the issue inventory: every issue-link row gets the
 steps a single issue gets after its pull request merges, not only the first.
 
@@ -464,7 +467,8 @@ steps a single issue gets after its pull request merges, not only the first.
    and take every issue key in the table's issue-link cells. A row closes its
    issue automatically only when the configured issue-link policy uses
    `Closes`; with `refs`, post-merge policy transitions the issue instead.
-2. **For each row**:
+2. **For each row** (record the transition's observed result, including a
+   skipped or refused move, rather than reporting the planned state):
    - **Status**: `/jig:do-item`'s post-merge status rule decides: `done`,
      or `ops_pending` when the issue itself holds the step that remains
      (it carries the manual-operations label), capped at

@@ -23,6 +23,7 @@ import {
 } from "../scripts/lib/run.ts";
 import { renderSettled, settle } from "../scripts/lib/settle.ts";
 import { factsOf, repository, runScript } from "./helpers.ts";
+import { itemOf } from "../scripts/lib/facts.ts";
 
 const LIVE_CHECK = "Run the live check on a dispatch host after the release";
 
@@ -149,6 +150,21 @@ describe("a merged item's plan", () => {
     ]);
     expect(plans.some((p) => p.fileSteps)).toBe(false);
   });
+});
+
+test("a refs-policy batch plans every referenced item", () => {
+  const read = itemOf(
+    {
+      issue_tracker: { adapter: "linear", team: "ENG" },
+      pull_requests: { issue_link: "refs" },
+    },
+    "Refs: ENG-12, ENG-13",
+    "eng-12-batch",
+  );
+  expect(read.items).toEqual([
+    { key: "ENG-12", source: "description" },
+    { key: "ENG-13", source: "description" },
+  ]);
 });
 
 function runOf(facts: Facts = factsOf({ outOfTree: ONE_STEP })): RunFile {

@@ -31,6 +31,7 @@ import { branchPattern } from "../../../../dispatch/lib/section.ts";
 import {
   closingKeys,
   partOfKeys,
+  referencedKeys,
 } from "../../../../dispatch/lib/work-links.ts";
 import { trackerConfigFrom } from "../../../do-item/scripts/lib/tracker/config.ts";
 import {
@@ -348,7 +349,18 @@ export function itemOf(
       epics: [],
       note: "the tracker's key shape cannot be told from the configuration, so no item is read",
     };
-  const closing = [...new Set(closingKeys(body, keys))];
+  const pullRequests = values.pull_requests;
+  const issueLink =
+    isMapping(pullRequests) && pullRequests.issue_link === "refs"
+      ? "refs"
+      : "closes";
+  const closing = [
+    ...new Set(
+      issueLink === "refs"
+        ? referencedKeys(body, keys)
+        : closingKeys(body, keys),
+    ),
+  ];
   const fromBranch = keyFromBranch(branch, keys, branchPattern(values));
   const items: Facts["items"] =
     closing.length > 0
