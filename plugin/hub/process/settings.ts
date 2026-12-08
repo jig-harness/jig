@@ -24,6 +24,9 @@
  * feed:
  *   socket: ~/.jig/hub-feed/feed.sock # or listen: 127.0.0.1:7463 with secret
  *   group: jig-front
+ * observability:                      # optional (`settings-observability.ts`)
+ *   collector: { endpoint: https://otel.example.com }
+ *   monitor: { url: https://heartbeat.example.com/ping/abc }
  * ```
  *
  * `/v1/` and the webhook listener take loopback or private-network
@@ -50,6 +53,16 @@ import { isMapping, jigHome } from "../../shared/config-layers.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { load } from "../../shared/yaml.ts";
 import { isLoopback, isPrivateAddress } from "../../dispatch/lib/listen.ts";
+import {
+  type ObservabilitySettings,
+  parseObservability,
+} from "./settings-observability.ts";
+import {
+  type Checked,
+  invalid,
+  section,
+  unknownKeys,
+} from "./settings-sections.ts";
 
 /** An address a listener binds: an IP literal and a port (0 for any free one). */
 export interface ListenAddress {
@@ -78,6 +91,8 @@ export interface HubSettings {
   /** The directory of the webhook secrets: `~/.jig/hub/secrets`. */
   readonly secrets: string;
   readonly feed: FeedListen;
+  /** The optional collector, monitor and spend baseline (`settings-observability.ts`); all off when absent. */
+  readonly observability?: ObservabilitySettings;
 }
 
 /** The hub's GitHub App: its id and its private key's PEM file. */
@@ -147,11 +162,6 @@ export interface Identity {
   readonly user: string;
 }
 
-type Checked<T> = Outcome<T, "invalid">;
-
-const invalid = (path: string, reason: string) =>
-  failed("invalid", `${path}: ${reason}`);
-
 /** A path: `~/` expanded, a relative one read against the settings file's directory. */
 function pathValue(
   value: unknown,
@@ -212,33 +222,6 @@ function boundedAddress(
       `${field}: ${address.host} is neither loopback nor a private network's address; the hub never listens on every interface or a public address`,
     );
   return ok(address);
-}
-
-/** A mapping's keys outside `known`, refused so a misspelled setting is not ignored. */
-function unknownKeys(
-  value: Record<string, unknown>,
-  known: readonly string[],
-  where: string,
-  file: string,
-): Checked<null> {
-  const extra = Object.keys(value).filter((key) => !known.includes(key));
-  return extra.length === 0
-    ? ok(null)
-    : invalid(file, `${where} has no setting ${extra.join(", ")}`);
-}
-
-/** A section that may be absent: its mapping, empty when absent. */
-function section(
-  values: Record<string, unknown>,
-  key: string,
-  known: readonly string[],
-  file: string,
-): Checked<Record<string, unknown>> {
-  const value = values[key];
-  if (value === undefined || value === null) return ok({});
-  if (!isMapping(value)) return invalid(file, `${key} must be a mapping`);
-  const extra = unknownKeys(value, known, key, file);
-  return extra.ok ? ok(value) : extra;
 }
 
 function hostAddresses(
@@ -454,7 +437,7 @@ export function parseHubSettings(
     return invalid(file, "the settings must be a mapping");
   const extra = unknownKeys(
     values,
-    ["user", "database", "host", "webhooks", "feed"],
+    ["user", "database", "host", "webhooks", "feed", "observability"],
     "the settings file",
     file,
   );
@@ -473,6 +456,8 @@ export function parseHubSettings(
   if (!webhooks.ok) return webhooks;
   const feed = feedListen(values, file, env);
   if (!feed.ok) return feed;
+  const observability = parseObservability(values, file);
+  if (!observability.ok) return observability;
   return ok({
     path: file,
     user,
@@ -482,6 +467,7 @@ export function parseHubSettings(
     webhookSources: webhooks.value.sources,
     secrets: join(hubHome(env), "secrets"),
     feed: feed.value,
+    observability: observability.value,
   });
 }
 

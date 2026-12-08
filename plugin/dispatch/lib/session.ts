@@ -289,8 +289,8 @@ function pickupResultLines(
 ): string[] {
   const refused =
     record.batchItems === undefined
-      ? `- the claim was refused by the repository's start rules (exit 3 with "why": "preflight" and an "updatedAt" in its JSON): ${resultCommand(record, "failed")} --refused <its updatedAt> --reason "<its reason>"`
-      : `- a member's claim was refused by the repository's start rules (exit 3 with "why": "preflight" and an "updatedAt" in its JSON): ${resultCommand(record, "failed")} --refused <its updatedAt> --key <its issue> --reason "<its reason>", repeating the three for each member refused; only those members are held`;
+      ? `- the claim was refused by the repository's start rules (exit 3 with an "updatedAt" in its JSON): ${resultCommand(record, "failed")} --refused <its updatedAt> --reason "<its reason>"`
+      : `- a member's claim was refused by the repository's start rules (exit 3 with an "updatedAt" in its JSON): ${resultCommand(record, "failed")} --refused <its updatedAt> --key <its issue> --reason "<its reason>", repeating the three for each member refused; only those members are held`;
   return [
     "Record how the pickup ended, once, as soon as you know it:",
     `- its pull request is open and its drive armed: ${resultCommand(record, "done")} --pr <the pull request number>; record this as soon as the drive is armed, then go on`,

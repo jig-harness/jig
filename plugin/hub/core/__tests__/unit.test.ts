@@ -47,7 +47,11 @@ describe("a unit's context", () => {
           method: "GET",
           path: "/repos/o/r/pulls/1",
         });
-        ports.observability.event(context, { name: "e", at: 0, fields: {} });
+        ports.observability.event(context, {
+          name: "hub.sink.test",
+          at: 0,
+          fields: {},
+        });
         ports.observability.metric(context, {
           name: "m",
           value: 1,

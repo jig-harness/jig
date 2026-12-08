@@ -92,6 +92,34 @@ function park(stateDir: string, key: string): Parked | undefined {
   return parked(stateDir).find((p) => p.key === key);
 }
 
+const GUIDANCE = "Watch the next CI run";
+const PASS_WITH_GUIDANCE = [
+  "sh",
+  "-c",
+  `case "$DRIVE_PR_PASS_NOTICE" in *"${GUIDANCE}"*) echo "pass for 999: GUIDANCE""_SEEN" >&2;; esac; exit 0`,
+];
+
+function answerPark(
+  dir: string,
+  key: string,
+  option: string,
+  parkedAt: string,
+) {
+  const file = join(dir, "issue-comments.json");
+  const comments: unknown[] = JSON.parse(readFileSync(file, "utf8"));
+  const at = isoFromMs(Date.parse(parkedAt) + 1_000);
+  comments.push({
+    id: 12345,
+    body: `answer ${key}: choose ${option}\nnote ${key}: ${GUIDANCE}`,
+    user: { login: "drive-user" },
+    author_association: "OWNER",
+    created_at: at,
+    updated_at: at,
+    html_url: "https://example.invalid/comments/12345",
+  });
+  writeFileSync(file, JSON.stringify(comments));
+}
+
 describe("the round ceiling", () => {
   it(
     "parks round-ceiling once the counted heads pass it, stating the rounds and the refusal",
@@ -136,6 +164,34 @@ describe("the round ceiling", () => {
         "drive.max_total_rounds must be a whole number",
       );
       expect(r.passes).toBe(0);
+    },
+    MULTI_ROUND_TIMEOUT_MS,
+  );
+
+  it(
+    "raises the ceiling by one budget and hands the override note to the next pass",
+    async () => {
+      const f = writeFixture({ threads: [bot("PRRT_a")] });
+      seedRounds(f.stateDir, 2, PREV);
+      const ceiling = { max_total_rounds: 2 };
+      const args = ["--max-rounds", "1"];
+      const stopped = await drive(f, ceiling, args);
+      expectSpawnExit({ ...stopped, stdout: null }, 8);
+      const at = park(f.stateDir, "round-ceiling")?.at;
+      if (at === undefined) throw new Error("expected the round-ceiling park");
+      answerPark(f.dir, "round-ceiling", "Allow one more budget", at);
+
+      const resumed = await drive(
+        f,
+        ceiling,
+        [...args, "--rearm-budget"],
+        PASS_WITH_GUIDANCE,
+      );
+      expectSpawnExit({ ...resumed, stdout: null }, 6);
+      expect(resumed.stderr).toContain("GUIDANCE_SEEN");
+      const state = readState(f.stateDir, "999");
+      expect(state?.ceilingRaised).toBe(1);
+      expect(state?.circuitStop).toBeUndefined();
     },
     MULTI_ROUND_TIMEOUT_MS,
   );
@@ -452,6 +508,30 @@ describe("the divergence stop", () => {
       const steps = park(f.stateDir, "divergence-stop")?.decision?.steps ?? [];
       expect(steps.join("\n")).toContain("2 new finding(s), 1 fixed, 2 open");
       expect(steps.join("\n")).toContain("3 new finding(s), 2 fixed, 3 open");
+
+      const at = park(f.stateDir, "divergence-stop")?.at;
+      if (at === undefined)
+        throw new Error("expected the divergence-stop park");
+      answerPark(f.dir, "divergence-stop", "Continue driving", at);
+      const resumed = await drive(
+        f,
+        {},
+        ["--max-rounds", "1", "--rearm-budget"],
+        PASS_WITH_GUIDANCE,
+      );
+      expectSpawnExit({ ...resumed, stdout: null }, 6);
+      expect(resumed.stderr).toContain("GUIDANCE_SEEN");
+      const state = readState(f.stateDir, "999");
+      expect(state?.circuitStop).toBeUndefined();
+      expect(state?.roundFindings).toEqual(
+        expect.arrayContaining([expect.objectContaining({ newFindings: 0 })]),
+      );
+      expect(state?.roundFindings).not.toContainEqual(
+        expect.objectContaining({ newFindings: 2, fixedFindings: 1 }),
+      );
+      expect(state?.roundFindings).not.toContainEqual(
+        expect.objectContaining({ newFindings: 3, fixedFindings: 2 }),
+      );
     },
     MULTI_ROUND_TIMEOUT_MS,
   );
