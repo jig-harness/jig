@@ -624,6 +624,8 @@ async function drive(ctx: DriveContext): Promise<number> {
           keepDraft,
           dryRun,
           agent,
+          routingStage: pass.stage,
+          passModelOverride: options.passModel !== undefined,
           held,
           maxRoundsN: budget.rounds,
           maxAttemptsN: budget.attempts,
@@ -649,14 +651,17 @@ function decidePass(
   agent: string[],
   model: string | undefined,
   args: string | undefined,
-): EffectivePass & { args: EffectivePassArgs } {
+): EffectivePass & {
+  args: EffectivePassArgs;
+  stage: ReturnType<typeof passStage>;
+} {
   try {
-    // The stage the dispatcher started this drive as; its passes do not carry it.
+    // Keep the stage in the driver: its child passes do not inherit the variable.
     const stage = passStage(process.env);
     delete process.env[ROUTING_STAGE_ENV];
     const pass = effectivePassAt(agent, model, stage);
     const extra = effectivePassArgs(pass.argv, args);
-    return { ...pass, argv: extra.argv, args: extra };
+    return { ...pass, argv: extra.argv, args: extra, stage };
   } catch (e) {
     return fail(
       e instanceof PassModelUsageError || e instanceof PassArgsUsageError

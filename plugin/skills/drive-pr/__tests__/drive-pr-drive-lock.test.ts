@@ -52,7 +52,7 @@ import {
   useTrackedTree,
 } from "./drive-pr-pickup-fixtures.ts";
 import { lockNames, lockRow } from "./state-rows.ts";
-import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
+import { scratchPolicyArgv } from "./scratch-policy.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 
 /** The account a driver lock's diagnostics name; `undefined` while it is not held or carries none. */
@@ -754,7 +754,7 @@ describe("drive.ts loop control", () => {
       );
 
       const proc = Bun.spawn(
-        scriptArgv(
+        scratchPolicyArgv(
           join(SCRIPTS, "drive.ts"),
           "999",
           "--keep-draft",

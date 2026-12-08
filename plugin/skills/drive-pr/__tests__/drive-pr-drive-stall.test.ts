@@ -37,6 +37,7 @@ import {
   state,
   skipLongDriveFixture,
 } from "./drive-loop-harness.ts";
+import { runDriveIn as runDriveWithBase } from "./scratch-policy.ts";
 
 const writeFixture = (f: Parameters<typeof rawFixture>[0]) =>
   rawFixture(f, scratchClean.dir);
@@ -126,7 +127,8 @@ describe("drive.ts loop control", () => {
       recursive: true,
       force: true,
     });
-    const r = await runDriveIn(
+    // A CI repair fails closed without a readable base branch.
+    const r = await runDriveWithBase(
       dir,
       stateDir,
       [
