@@ -5,6 +5,15 @@ import { ghRepoEnvFor } from "./gh-repo-env.ts";
 import { isRecord, valueAt } from "./guards.ts";
 import { swallow } from "./errors.ts";
 import { ghRunFailure } from "./outbound/github.ts";
+import {
+  diskPermissionStore,
+  keepPermission,
+  keptPermission,
+  keepsPermissionsOf,
+  permissionCredential,
+  permissionKey,
+  type PermissionStore,
+} from "./permission-cache.ts";
 import { ghCall } from "./proc.ts";
 
 /** Whether a non-GitHub issue tracker's association is its membership signal. */
@@ -43,6 +52,28 @@ interface TrustOptions extends PermissionRead {
     login: string,
     options: PermissionRead,
   ) => Promise<string | null>;
+  /**
+   * Where permissions are kept between reads (`permission-cache.ts`); the
+   * forge cache directory by default, `null` to keep none.
+   */
+  permissionStore?: PermissionStore | null;
+}
+
+/**
+ * Whether `login` is a GitHub App's bot account. The collaborators endpoint
+ * refuses every such login as no user, so it can never write.
+ */
+export function isAppBotLogin(login: string): boolean {
+  return login.toLowerCase().endsWith("[bot]");
+}
+
+function permissionEnv(
+  repo: string,
+  env: Record<string, string | undefined> | undefined,
+): Record<string, string | undefined> | undefined {
+  return env === undefined && repo !== "{owner}/{repo}"
+    ? ghRepoEnvFor(repo)
+    : env;
 }
 
 export async function readGitHubRepositoryPermission(
@@ -50,17 +81,14 @@ export async function readGitHubRepositoryPermission(
   login: string,
   options: PermissionRead,
 ): Promise<string | null> {
+  if (isAppBotLogin(login)) return "none";
+  const env = permissionEnv(repo, options.env);
   const result = await ghCall(
     [
       "api",
       `repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`,
     ],
-    {
-      ...options,
-      ...(options.env === undefined && repo !== "{owner}/{repo}"
-        ? { env: ghRepoEnvFor(repo) }
-        : {}),
-    },
+    { ...options, ...(env === undefined ? {} : { env }) },
   );
   if (result.code !== 0) {
     if (namesNoUser(result.stdout)) return "none";
@@ -124,8 +152,11 @@ export type RepositoryAuthorTrust = (
 
 /**
  * Resolve comment author permissions for one read. Share pending and finished
- * answers per login, including unreadable answers. Each lookup reads a single
- * permission through the governed forge transport under a short deadline.
+ * answers per login, including unreadable answers. A permission kept from an
+ * earlier read of the repository with the same credential is reused while it
+ * is fresh (`permission-cache.ts`); an app's bot is no writer without asking.
+ * Each other lookup reads a single permission through the governed forge
+ * transport under a short deadline, and keeps what GitHub answered.
  */
 export function repositoryAuthorTrust(
   repo: string,
@@ -134,8 +165,18 @@ export function repositoryAuthorTrust(
   const {
     readPermission = readGitHubRepositoryPermission,
     timeoutSec = 20,
+    permissionStore = diskPermissionStore(),
     ...credential
   } = options;
+  const store = keepsPermissionsOf(repo) ? permissionStore : null;
+  let credentialKey: string | null = null;
+  const keyOf = (login: string) => {
+    if (store === null) return null;
+    credentialKey ??= permissionCredential(
+      permissionEnv(repo, credential.env) ?? process.env,
+    );
+    return permissionKey(repo, login, credentialKey);
+  };
   const budgetSec = Number.isFinite(timeoutSec) ? Math.min(timeoutSec, 20) : 20;
   const writerByLogin = new Map<string, Promise<boolean | null>>();
   // Every lookup receives its own bounded deadline. A tick can encounter a
@@ -145,14 +186,20 @@ export function repositoryAuthorTrust(
     Promise.resolve(false),
   );
   let nextSlot = 0;
-  async function check(login: string): Promise<boolean | null> {
+  async function check(
+    login: string,
+    key: string | null,
+  ): Promise<boolean | null> {
     if (credential.signal?.aborted === true) return null;
     try {
       const permission = await readPermission(repo, login, {
         ...credential,
         timeoutSec: Math.min(10, budgetSec),
       });
-      return permission === null ? null : WRITE_PERMISSIONS.has(permission);
+      if (permission === null) return null;
+      if (key !== null && store !== null)
+        keepPermission(store, key, permission);
+      return WRITE_PERMISSIONS.has(permission);
     } catch (error) {
       swallow(error, "GitHub repository permission could not be read");
       return null;
@@ -160,17 +207,25 @@ export function repositoryAuthorTrust(
   }
   return async (login, association, self = null) => {
     if (isTrustedAuthor(login, association, self)) return true;
-    if (login === "") return false;
-    if (budgetSec <= 0) return null;
-    const key = login.toLowerCase();
-    let writer = writerByLogin.get(key);
-    if (writer === undefined) {
+    if (login === "" || isAppBotLogin(login)) return false;
+    const normalized = login.toLowerCase();
+    let writer = writerByLogin.get(normalized);
+    if (writer !== undefined) return writer;
+    const kept = keyOf(login);
+    const permission =
+      kept === null || store === null ? undefined : keptPermission(store, kept);
+    if (permission !== undefined) {
+      writer = Promise.resolve(WRITE_PERMISSIONS.has(permission));
+    } else {
+      if (budgetSec <= 0) return null;
       const slot = nextSlot;
       nextSlot = (slot + 1) % slots.length;
-      writer = (slots[slot] ?? Promise.resolve(false)).then(() => check(login));
+      writer = (slots[slot] ?? Promise.resolve(false)).then(() =>
+        check(login, kept),
+      );
       slots[slot] = writer;
-      writerByLogin.set(key, writer);
     }
+    writerByLogin.set(normalized, writer);
     return writer;
   };
 }
