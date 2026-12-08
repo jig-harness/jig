@@ -26,7 +26,6 @@ import {
 } from "../clone-reads.ts";
 import {
   type FilesObservation,
-  heldFilesFirst,
   observePrFiles,
   summarizePrFiles,
 } from "./pr-files.ts";
@@ -154,8 +153,9 @@ export async function observeContention(
     skipped,
     bound,
     undefined,
-    heldFilesFirst(forge.filesHeld),
+    undefined,
     clonedBranchHead(clone, repo.path),
+    forge.filesHeld,
   );
   report.prFiles = summarizePrFiles(prFiles.evidence);
   // A file read can fail even when no serialized group consumes that PR.

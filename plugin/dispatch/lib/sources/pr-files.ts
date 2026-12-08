@@ -232,21 +232,11 @@ function deferredRead(
 }
 
 /**
- * A pull request's changed files from `held`, the hub's copy, where it
- * lists them at the pull request's head; otherwise read on the forge by
- * `read`.
+ * Each open pull request's changed files: a snapshot whose comparison still
+ * holds, else the listing `held`, the hub's copy, gives at its head (no
+ * fresh-read cap or low budget defers one; only the tick's bound ends
+ * them), else a forge read, at most `FRESH_LIMIT` a tick.
  */
-export function heldFilesFirst(
-  held: ReadonlyMap<number, string[]> | undefined,
-  read: typeof pullRequestFiles = pullRequestFiles,
-): typeof pullRequestFiles {
-  if (held === undefined) return read;
-  return async (slug, pr, bound) => {
-    const files = held.get(pr);
-    return files === undefined ? read(slug, pr, bound) : ok([...files]);
-  };
-}
-
 export async function observePrFiles(
   slug: string,
   open: readonly ListedPr[],
@@ -256,6 +246,7 @@ export async function observePrFiles(
   store = pickupReads,
   read = pullRequestFiles,
   head = branchHead,
+  held?: ReadonlyMap<number, string[]>,
 ): Promise<FilesObservation> {
   const readings = new Map<number, Reading>();
   const evidence: PrFileEvidence[] = [];
@@ -270,6 +261,19 @@ export async function observePrFiles(
       evidence.push({
         ...fileEvidence(pr.number, snapshot, nowMs),
         status: "cached",
+      });
+      continue;
+    }
+
+    // The hub's copy costs the forge nothing: no cap or budget defers it.
+    const kept = ended(bound) ? undefined : held?.get(pr.number);
+    if (kept !== undefined) {
+      const next = { comparison, files: [...kept], readAtMs: nowMs };
+      readings.set(pr.number, ok(next.files));
+      store.set(key, { attemptedAtMs: nowMs, snapshot: next } satisfies Entry);
+      evidence.push({
+        ...fileEvidence(pr.number, next, nowMs),
+        status: "fresh",
       });
       continue;
     }

@@ -387,3 +387,35 @@ it("treats out-of-range persisted timestamps as a fresh read", async () => {
     files: ["fresh"],
   });
 });
+
+it("serves every pull request the hub's copy lists whole, past the fresh-read cap and the budget's skip, sending the forge nothing", async () => {
+  const open = Array.from({ length: 20 }, (_, index) => pr(index + 1));
+  const held = new Map(open.map((p) => [p.number, [`src/${p.number}.ts`]]));
+  const forge: string[] = [];
+  const read = async (_slug: string, number: number) => {
+    forge.push(`files ${number}`);
+    return failed("unreadable", "the forge was asked");
+  };
+  const head = async (_slug: string, branch: string) => {
+    forge.push(`tip ${branch}`);
+    return failed("unreadable", "the forge was asked");
+  };
+  for (const skipped of [null, "the forge's budget is low"]) {
+    const observed = await observePrFiles(
+      "owner/repo",
+      open,
+      100,
+      skipped,
+      undefined,
+      cache(),
+      read,
+      head,
+      held,
+    );
+    expect(observed.evidence.map((e) => [e.pr, e.status])).toEqual(
+      open.map((p) => [p.number, "fresh"]),
+    );
+    expect(await observed.files(20)).toEqual(ok(["src/20.ts"]));
+  }
+  expect(forge).toEqual([]);
+});
