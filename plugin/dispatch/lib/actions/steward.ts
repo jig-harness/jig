@@ -142,6 +142,7 @@ export async function applySteward(
   observation: RepoObservation,
   station: StationContext,
   readDigest: typeof digestOf = digestOf,
+  admit: typeof admitAccount = admitAccount,
 ): Promise<void> {
   const { opened } = observation;
   const { repo, report } = opened;
@@ -161,9 +162,6 @@ export async function applySteward(
   if (!prepared.ready) return;
   const { request, trigger, backlog, queue, releases } = prepared;
   const counts = countsOf(trigger);
-  const read = await readDigest(state, observation, backlog, queue, releases);
-  if (!read.ok) return skip(read.failure.reason);
-  const digest = read.value;
   const hash = backlogHash(backlog.members);
   const action: Action = {
     stage: "steward",
@@ -179,16 +177,20 @@ export async function applySteward(
     opened.section.allowedProviders,
     ["steward"],
   );
-  const admitted = await admitAccount(
-    state,
-    repo.slug,
-    action,
-    STEWARD_DEADLINE_SEC,
-  );
+  // Admission first: the digest is a long run of forge reads under the tick's
+  // lock, wasted on a pass the accounts or the host's load would refuse.
+  const admitted = await admit(state, repo.slug, action, STEWARD_DEADLINE_SEC);
   if ("outcome" in admitted) {
     report.launches.push(admitted.outcome);
     return skip(admitted.outcome.detail);
   }
+  const read = await readDigest(state, observation, backlog, queue, releases);
+  if (!read.ok) {
+    // Give the admitted reservation back, so no later launch of the tick counts it.
+    delete state.admitting;
+    return skip(read.failure.reason);
+  }
+  const digest = read.value;
   const { slots } = admitted;
   const id = newRecordId();
   const named = dispatched("steward", "line", id);
