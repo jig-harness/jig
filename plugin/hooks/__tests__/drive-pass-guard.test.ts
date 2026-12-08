@@ -431,3 +431,25 @@ test.each([
   const command = `${open.repeat(5000)}git push${close.repeat(5000)}`;
   expect(refusalFor(command, pass)).toContain("inspection depth limit");
 });
+
+test.each([
+  'gh api "$ENDPOINT" -f query="$QUERY"',
+  'gh api -H "Accept: x" "$ENDPOINT" -f query="$QUERY"',
+  'gh api "$ENDPOINT" -X PUT',
+  'gh api "https://$HOST/graphql" -f query="$QUERY"',
+  'gh api "repos/$REPO/pulls/42/merge" -X PUT',
+  ['gh api "$', '{ENDPOINT}" -X PUT'].join(""),
+  'gh api "$(cat endpoint)" -X PUT',
+  "gh api `cat endpoint` -X PUT",
+])("an API write to an unreadable endpoint fails closed (%s)", (command) => {
+  expect(refusalFor(command, pass)).toContain("built by an expansion");
+});
+
+test.each([
+  'gh api "$ENDPOINT"',
+  'gh api "repos/$REPO/pulls/42"',
+  'gh api "repos/$REPO/issues/42/comments" -f body=done',
+  'gh api "repos/o/r/pulls?head=$HEAD" -X GET -f state=open',
+])("reads and readable write targets stay allowed (%s)", (command) => {
+  expect(refusalFor(command, pass)).toBeNull();
+});

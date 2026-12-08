@@ -398,7 +398,7 @@ The pass's pre-tool hook refuses direct Git pushes and merge commands. It
 also refuses a shell script it cannot read before the script runs: one built
 by an expansion of the outer shell, or read from a pipe or a file on standard
 input. A `gh api graphql` call is refused in the same way when its query is
-built by an expansion or read from a file; its variables may be expanded.
+built by an expansion or read from a file; its variables may be expanded. A `gh api` write is refused when an expansion leaves its endpoint able to name a merge or GraphQL.
 The guarded push updates the pull request's head branch after checking its
 target and the push hold. The drive can still synchronize the local branch
 with its base and clean up an interrupted merge. Commands from a person's

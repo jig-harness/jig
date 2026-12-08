@@ -427,6 +427,9 @@ const UNREADABLE_QUERY_REFUSAL =
 const UNREADABLE_SCRIPT_REFUSAL =
   "drive pass guard: refusing a shell script built by an expansion; pass it as literal, single-quoted text";
 
+const UNREADABLE_ENDPOINT_REFUSAL =
+  "drive pass guard: refusing an API write to an endpoint built by an expansion; pass the endpoint as literal text";
+
 /** Inspect a script a child shell runs; null text means it cannot be read. */
 function inspectScript(text: string | null, depth: number): string | null {
   if (text === null || text.includes(EXPANDED))
@@ -538,8 +541,35 @@ function graphqlRefusal(args: string[]): string | null {
   return expandedQuery(args) ? UNREADABLE_QUERY_REFUSAL : null;
 }
 
-function githubApiMerge(args: string[]): boolean {
-  if (args[0] !== "api") return false;
+/** The first argument of `gh api` that no option takes. */
+function apiEndpoint(args: string[]): string {
+  for (let index = 1; index < args.length; index++) {
+    const arg = args[index] ?? "";
+    if (!arg.startsWith("-")) return arg;
+    if (
+      API_OPTIONS_WITH_VALUE.has(arg) ||
+      shortOptionConsumesNext(arg, API_OPTIONS_WITH_VALUE)
+    )
+      index++;
+  }
+  return "";
+}
+
+/** Whether an expanded endpoint's literal ending can still name a merge. */
+function mayNameMerge(endpoint: string): boolean {
+  const path = endpoint.replace(/[?#].*$/s, "");
+  if (!path.includes(EXPANDED)) return false;
+  // The reference that follows the marker (`$NAME`) is not literal text.
+  const tail = path
+    .slice(path.lastIndexOf(EXPANDED) + 1)
+    .replace(/^(?:\$\{[^}]*\}|\$(?:[A-Za-z_]\w*|[^/])?|\(\))/, "");
+  return ["/merge", "/merges", "/graphql"].some(
+    (target) => target.endsWith(tail) || tail.endsWith(target),
+  );
+}
+
+function githubApiMerge(args: string[]): string | null {
+  const unreadable = mayNameMerge(apiEndpoint(args));
   const mergeEndpoint = args.some((arg) =>
     /^(?:https?:\/\/[^/]+)?\/?repos\/[^/]+\/[^/]+\/(?:pulls\/[^/]+\/merge|merges)(?:[?#].*)?$/.test(
       arg,
@@ -562,7 +592,9 @@ function githubApiMerge(args: string[]): boolean {
       ["--field", "-f", "--raw-field", "-F", "--input"].includes(arg) ||
       /^(?:--(?:field|raw-field|input)=|-[fF].+)/.test(arg),
   );
-  return mergeEndpoint && (explicitWrite || (!explicitGet && fields));
+  if (!explicitWrite && (explicitGet || !fields)) return null;
+  if (mergeEndpoint) return FORGE_MERGE_REFUSAL;
+  return unreadable ? UNREADABLE_ENDPOINT_REFUSAL : null;
 }
 
 function refuseGit(args: string[]): string | null {
@@ -596,9 +628,7 @@ function forgeSubcommands(args: string[]): string[] {
 function forgeRefusal(name: string, args: string[]): string | null {
   if (name !== "gh" && name !== "glab" && name !== "hub") return null;
   if (name === "gh" && args[0] === "api") {
-    const refusal = graphqlRefusal(args);
-    if (refusal !== null) return refusal;
-    return githubApiMerge(args) ? FORGE_MERGE_REFUSAL : null;
+    return graphqlRefusal(args) ?? githubApiMerge(args);
   }
   const [group, action] = forgeSubcommands(args);
   return (group === "pr" || group === "mr") && action === "merge"
