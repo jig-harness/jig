@@ -378,10 +378,10 @@ function threadInventory({ answer, family }: PullReading): string {
  * Whether a pull request read also reads its details (its review threads
  * and the issues it closes). An active one always does: resolving a thread
  * does not necessarily alter a REST resource. Every other one does when the
- * copy holds no thread inventory yet or one for other observations (`inventory`),
- * as a review or a comment landing makes. An answer that is not a
- * `304 Not Modified` with the same observations, as after a push elsewhere
- * in the repository or with no validator cached, reads none.
+ * copy holds no thread inventory yet, or holds one for other observations
+ * than `inventory`, as after a review or a comment lands; an answer whose
+ * observations are the same, as after a push elsewhere in the repository,
+ * reads none.
  */
 function wantsDetails(input: WorldReadTarget, inventory: string): boolean {
   return (

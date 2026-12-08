@@ -253,3 +253,22 @@ test("a repository sweep after the retention moves its coverage's start", async 
     mergesSince: start + HOUR,
   });
 });
+
+test("a repository sweep moves its coverage's start when a merge ages out of the retention", async () => {
+  harness = intakeHarness();
+  const start = harness.ports.clock.now();
+  const reader = repositoryFixture([{ number: 5, mergedAt: start - HOUR }]);
+  expect(await sweep(reader, "repo", "repo")).toEqual(ok(true));
+  harness.ports.advance(RETENTION - 2 * HOUR);
+  expect(await sweep(reader, "repo", "repo")).toEqual(ok(true));
+  expect(await heldRepository()).toMatchObject({
+    recentMerges: [5],
+    mergesSince: start - RETENTION,
+  });
+  harness.ports.advance(2 * HOUR);
+  expect(await sweep(reader, "repo", "repo")).toEqual(ok(true));
+  expect(await heldRepository()).toMatchObject({
+    recentMerges: [],
+    mergesSince: start,
+  });
+});

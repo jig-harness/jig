@@ -15,8 +15,8 @@
  * look-back, the hub's closed-work retention) and their follow-up markers
  * come from the copy too, where the window starts no earlier than what the
  * copy's merge listing covers (`mergesSince`, the retention's start when the
- * listing was read): a copy read after the tick's window began sends the
- * merges to the forge. The listing is as current as the repository's last
+ * listing was read, or an earlier start a listing of the same merges kept):
+ * a window starting before it sends the merges to the forge. The listing is as current as the repository's last
  * read, so a merge it does not name yet is planned once a later read names
  * it, inside the look-back. A listed merge
  * from before the window's start, by the time the listing keeps with it
