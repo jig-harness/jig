@@ -68,7 +68,9 @@ describe("provider loopback forwarder", () => {
   it("answers 504 when upstream sends no headers in time, and lets a started body outlast the deadline", async () => {
     const upstream = listen((req) => {
       if (new URL(req.url).pathname.endsWith("/silent"))
-        return new Promise<Response>(() => {});
+        return new Promise<Response>(() => {
+          // Never settles: the provider accepts the request and stays silent.
+        });
       return new Response(
         new ReadableStream({
           async start(controller) {
