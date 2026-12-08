@@ -32,7 +32,11 @@
  * and the runtime (`tick-apply.ts`).
  */
 import { baseHeads, type ReadBaseHead } from "./sources/base-heads.ts";
-import { type CloneReads, clonedBranchHead } from "./clone-reads.ts";
+import {
+  type CloneReads,
+  cloneReads,
+  clonedBranchHead,
+} from "./clone-reads.ts";
 import { coalesce } from "../../shared/outbound/coalesce.ts";
 import { ghCacheDir } from "../../shared/gh-conditional.ts";
 import { OutboundError } from "../../shared/outbound/failure.ts";
@@ -282,16 +286,17 @@ function readLogin(bound: TickBound | undefined): Promise<string | null> {
 /**
  * One tick's shared reads, its pool `poolSize` reads wide, its forge reads
  * kept to `bound` where the tick has one; a write the tick makes on a
- * merged pull request drops its kept marker read too. With `clone`, an
- * enrolled tick's reads through its checkouts' clones, the base branch
- * heads are read there first.
+ * merged pull request drops its kept marker read too. An `enrolled` tick,
+ * one with a hub, reads refs and files through its checkouts' clones
+ * (`clone-reads.ts`), the base branch heads among them.
  */
 export function tickReads(
   runtime: SessionRuntime,
   poolSize?: number,
   bound?: TickBound,
-  clone?: CloneReads,
+  enrolled = false,
 ): TickReads {
+  const clone = enrolled ? cloneReads(bound) : undefined;
   const singletonReads = new Map<string, Promise<unknown>>();
   const reads = pool(poolSize);
   const comments = tickComments({

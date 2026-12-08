@@ -69,7 +69,7 @@ import type { HubHeld, HubTick } from "./hub-tick.ts";
 import { pool } from "./pool.ts";
 import type { TickBound } from "./sources/bounded.ts";
 import { releaseStationOn } from "./release-handoff.ts";
-import { readForge } from "./tick-forge.ts";
+import { type ForgeRead, type ForgeReads, readForge } from "./tick-forge.ts";
 import type { OpenedRepo } from "./tick-observe.ts";
 import type { TickReads } from "./tick-reads.ts";
 import {
@@ -181,6 +181,13 @@ function followupStart(opened: OpenedRepo): string | null {
   return opened.section.followupCommand !== null || releaseStationOn(opened)
     ? opened.report.followupSince
     : null;
+}
+
+/** `read`, with the unresolved thread counts the copy served (`ForgeReads.threadsHeld`), where it served any. */
+function withHeldThreads(read: ForgeRead, served: ForgeReads): ForgeRead {
+  return served.threadsHeld === undefined
+    ? read
+    : { ...read, threadsHeld: served.threadsHeld };
 }
 
 /** What the hub's view reads beside the hub: the tick's own reads and bound, for the forge part. */
@@ -365,19 +372,20 @@ export function hubWorldView(
           notServed(request.repo.slug, failure.failure, request.report);
         return direct.forge(request);
       }
-      const read = await readForge(
-        request.repo,
-        request.report,
-        request.section,
-        request.labels,
-        request.nowMs,
-        request.shared,
-        served.value,
-        request.pickupArms,
-      );
-      const { threadsHeld } = served.value;
       return forgeFacts(
-        threadsHeld === undefined ? read : { ...read, threadsHeld },
+        withHeldThreads(
+          await readForge(
+            request.repo,
+            request.report,
+            request.section,
+            request.labels,
+            request.nowMs,
+            request.shared,
+            served.value,
+            request.pickupArms,
+          ),
+          served.value,
+        ),
       );
     },
   };

@@ -14,7 +14,7 @@ import { GIT_READ_FLAGS, oneLine } from "./repo-command.ts";
 import { currentMs } from "./time.ts";
 
 /** The forge host whose repositories a clone may be read for. */
-export const FORGE_HOST = "github.com";
+const FORGE_HOST = "github.com";
 
 /** A read through the clone, or why the clone could not be trusted to make it. */
 export type CloneRead<T> = Outcome<T, "unreadable">;
