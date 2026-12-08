@@ -6,6 +6,7 @@ import type { OutboundRequest } from "../outbound.ts";
 import { repositoryPartition } from "../partitions.ts";
 import { METRIC } from "../signals.ts";
 import { runUnit } from "../unit.ts";
+import { DETAILS_MAX_AGE_MS } from "../world-details.ts";
 import { readWorldTargets } from "../world-operations.ts";
 import { worldReader } from "../world-reader.ts";
 import { refreshWorld } from "../world-refresh.ts";
@@ -149,6 +150,29 @@ test("a sweep still reads the details of a pull request whose own facts or revie
   expect(await sweep(reader, "pull:7", "pull")).toEqual(ok(true));
   expect(graphql()).toBe(3);
   expect(checks).toEqual(["sweep:changed", "sweep:changed", "sweep:changed"]);
+});
+
+test("a sweep reads an unmoved pull request's details again once they pass their age bound", async () => {
+  harness = intakeHarness();
+  const checks = recordChecks();
+  const { reader, graphql } = pullFixture();
+  expect(await sweep(reader, "pull:7", "pull")).toEqual(ok(true));
+  harness.ports.advance(DETAILS_MAX_AGE_MS - 1);
+  expect(await sweep(reader, "pull:7", "pull")).toEqual(ok(true));
+  expect(graphql()).toBe(1);
+  harness.ports.advance(1);
+  expect(await sweep(reader, "pull:7", "pull")).toEqual(ok(true));
+  expect(graphql()).toBe(2);
+  // The age runs from that read, and an unchanged answer is no drift.
+  harness.ports.advance(HOUR);
+  expect(await sweep(reader, "pull:7", "pull")).toEqual(ok(true));
+  expect(graphql()).toBe(2);
+  expect(checks).toEqual([
+    "sweep:changed",
+    "sweep:unchanged",
+    "sweep:unchanged",
+    "sweep:unchanged",
+  ]);
 });
 
 function repositoryFixture(merges: { number: number; mergedAt: number }[]) {

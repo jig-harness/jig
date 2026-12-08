@@ -20,6 +20,11 @@ import {
   type TargetKind,
   type TargetWrite,
 } from "./world-operations.ts";
+import {
+  inventoryFacts,
+  threadInventory,
+  wantsDetails,
+} from "./world-details.ts";
 import { filesFact, sameComparison } from "./world-files.ts";
 import { readGitHubIssue, repositoryExtras } from "./world-repository.ts";
 import {
@@ -27,7 +32,6 @@ import {
   commentFact,
   labelFact,
   pendingReview,
-  pullOwnFields,
   linearIssueId,
   linearWrite,
   pullWrite,
@@ -198,28 +202,6 @@ function threadPage(
   return ok({ facts, next: result.value.next });
 }
 
-/**
- * The REST observations a thread inventory rests on: every resource read but
- * the changed files, which no thread reads and whose patches would only
- * lengthen the fingerprint's input.
- */
-function threadObservations(
-  items: Record<PullResource, unknown[]>,
-): Record<string, unknown[]> {
-  return Object.fromEntries(
-    Object.entries(items).filter(([key]) => key !== "files"),
-  );
-}
-
-/** Fingerprint the REST observations on which the last thread inventory was based. */
-function restFingerprint(resources: readonly unknown[]): string {
-  const serialized = JSON.stringify(resources);
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < serialized.length; index++)
-    hash = Math.imul(hash ^ serialized.charCodeAt(index), 0x01000193);
-  return (hash >>> 0).toString(16);
-}
-
 type PullResource =
   | "checks"
   | "labels"
@@ -361,66 +343,6 @@ function pullResourceFacts(
   }
   addFilesFact(facts, reading);
   return ok(facts);
-}
-
-/**
- * The fingerprint of the REST observations a thread inventory rests on: the
- * pull request's own fields and every resource read but its changed files.
- */
-function threadInventory({ answer, family }: PullReading): string {
-  return restFingerprint([
-    pullOwnFields(answer.body),
-    threadObservations(family.items),
-  ]);
-}
-
-/**
- * Whether a pull request read also reads its details (its review threads
- * and the issues it closes). An active one always does: resolving a thread
- * does not necessarily alter a REST resource. Every other one does when the
- * copy holds no thread inventory yet, or holds one for other observations
- * than `inventory`, as after a review or a comment lands; an answer whose
- * observations are the same, as after a push elsewhere in the repository,
- * reads none.
- */
-function wantsDetails(input: WorldReadTarget, inventory: string): boolean {
-  return (
-    input.active ||
-    pullReadHold(input.held ?? undefined) !== null ||
-    input.held?.facts.threadInventory?.value !== inventory
-  );
-}
-
-/**
- * What a details read adds beside the threads: the fingerprint of the REST
- * observations its thread inventory was based on, and for an active one the
- * review comments' fingerprint, which moves with them, whatever else moved
- * in the same read (they have no facts of their own; only an active read
- * lists them).
- */
-function inventoryFacts(
-  input: WorldReadTarget,
-  reading: PullReading,
-  inventory: string,
-  version: number,
-): FactWrite[] {
-  const { family } = reading;
-  return [
-    ...(input.active
-      ? [
-          {
-            fact: "reviewComments",
-            value: restFingerprint(family.items.comments),
-            version,
-          },
-        ]
-      : []),
-    {
-      fact: "threadInventory",
-      value: inventory,
-      version,
-    },
-  ];
 }
 
 /** Construct a reader over the caller's ports and the configured Linear queues. */
@@ -740,6 +662,35 @@ export function worldReader(
     return ok({ items, notModified, filesUnread });
   }
 
+  /**
+   * Adds a pull request's details to `facts` when this read wants them:
+   * whether it did, and so lists the threads in full.
+   */
+  async function addDetails(
+    context: UnitContext,
+    repository: string,
+    number: number,
+    input: WorldReadTarget,
+    { answer, family, startedAt }: PullReading,
+    facts: Map<string, FactWrite>,
+  ): Promise<OutboundOutcome<boolean>> {
+    const inventory = threadInventory(answer.body, family.items);
+    const wanted = wantsDetails(input.held, {
+      active: input.active,
+      incomplete: pullReadHold(input.held ?? undefined) !== null,
+      inventory,
+      at: startedAt,
+    });
+    if (!wanted) return ok(false);
+    const threads = await readThreads(context, repository, number);
+    if (!threads.ok) return threads;
+    for (const thread of threads.value) keepNewest(facts, thread);
+    const comments = input.active ? family.items.comments : null;
+    for (const fact of inventoryFacts(inventory, comments, ports.clock.now()))
+      facts.set(fact.fact, fact);
+    return ok(true);
+  }
+
   async function pullFacts(
     context: UnitContext,
     repository: string,
@@ -789,16 +740,16 @@ export function worldReader(
     if (facts.size >= MAX_TARGET_FACTS)
       return tooMany("the hub's pull request read exceeded its fact cap");
     const replaces = ["check:", "status:", "review:"];
-    const inventory = threadInventory(reading);
-    if (wantsDetails(input, inventory)) {
-      const threads = await readThreads(context, repository, number);
-      if (!threads.ok) return threads;
-      for (const thread of threads.value) keepNewest(facts, thread);
-      const version = ports.clock.now();
-      for (const fact of inventoryFacts(input, reading, inventory, version))
-        facts.set(fact.fact, fact);
-      replaces.push("thread:");
-    }
+    const detailed = await addDetails(
+      context,
+      repository,
+      number,
+      input,
+      reading,
+      facts,
+    );
+    if (!detailed.ok) return detailed;
+    if (detailed.value) replaces.push("thread:");
     const commented = withComments(facts, reading, replaces, ports.clock.now());
     if (!commented.ok) return commented;
     return ok({
