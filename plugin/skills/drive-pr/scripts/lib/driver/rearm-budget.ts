@@ -180,7 +180,8 @@ async function publishGrant(pr: string, required = true): Promise<void> {
  * one asking a person to finish the edits) is not evidence of a kill, so a
  * circuit stop after it records no measurement of its own.
  */
-async function carryStopMeasure(pr: string): Promise<void> {
+async function carryStopMeasure(pr: string, dryRun: boolean): Promise<void> {
+  if (dryRun) return;
   const events = (await openStore(pr)).read().state.events ?? [];
   const measured = events.findLast((e) => e.kind === "stop");
   if (
@@ -241,7 +242,7 @@ async function atTheCeiling(
     console.error(
       `re-arm: PR #${pr} has spent its ${atCeiling ? `round ceiling of ${stoppedAt.ceiling}` : "wall-clock cap"}; a re-arm grants nothing past it without a person's override (--past-ceiling, or the round-ceiling park's override answer).`,
     );
-    await carryStopMeasure(pr);
+    await carryStopMeasure(pr, dryRun);
     return await stopAtCeiling(stoppedAt, cause, before, dryRun);
   }
   if (spent.headKnown === false)
@@ -352,11 +353,11 @@ export async function roundBudget(
   // A person's answer that kept the drive stopped holds until their own
   // override; no launch asks the same question again.
   if (launch.pastCeiling && !dryRun) await clearCircuitStop(pr);
-  const personStop = await personsCircuitStop(pr);
+  const personStop = await personsCircuitStop(pr, dryRun);
   if (personStop !== null && !(launch.pastCeiling && dryRun)) {
     // This no-pass exit measures nothing of its own: carry the work the
     // stop before it left, so a later override still inherits it.
-    await carryStopMeasure(pr);
+    await carryStopMeasure(pr, dryRun);
     return personStop;
   }
   // This launch drives on, so no stop it reaches is the person's.
