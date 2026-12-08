@@ -82,7 +82,9 @@ function run(args: string[]) {
 }
 
 test("verify passes on a pristine install", () => {
-  expectSpawnExit(run(["verify", "tiny", "--root", project()]), 0);
+  const result = run(["verify", "tiny", "--root", project()]);
+  expect(result.exitCode).toBe(0);
+  expectSpawnExit(result, 0);
 });
 
 test("verify names the package and the reinstall step for a modified file, and never offers the copy", () => {
@@ -190,8 +192,12 @@ test("record refuses a tarball that is not the one the lockfile pins", () => {
 });
 
 test("a usage mistake exits 2", () => {
-  expectSpawnExit(run(["verify"]), 2);
-  expectSpawnExit(run(["bogus"]), 2);
+  const missingCommand = run(["verify"]);
+  const unknownCommand = run(["bogus"]);
+  expect(missingCommand.exitCode).toBe(2);
+  expect(unknownCommand.exitCode).toBe(2);
+  expectSpawnExit(missingCommand, 2);
+  expectSpawnExit(unknownCommand, 2);
 });
 
 const MALFORMED_RECORDS: Record<string, string> = {

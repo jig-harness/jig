@@ -77,6 +77,7 @@ function readText(path: string, what: string): string | Failure {
 }
 
 /** The locked version and integrity of a top-level package, from bun.lock. */
+// fallow-ignore-next-line complexity -- validates the independent lockfile fields together.
 function lockedPackage(
   root: string,
   name: string,
@@ -106,6 +107,7 @@ function isStringMap(value: unknown): value is Record<string, string> {
 }
 
 /** What is wrong with one package entry of the record, or null. */
+// fallow-ignore-next-line complexity -- each field has a distinct actionable diagnostic.
 function entryProblem(name: string, entry: unknown): string | null {
   if (!isRecord(entry)) return `the entry for ${name} is not a map`;
   if (typeof entry.integrity !== "string")
@@ -124,6 +126,7 @@ function entryProblem(name: string, entry: unknown): string | null {
 }
 
 /** The record's package entries, or what is malformed about them. */
+// fallow-ignore-next-line complexity -- preserves the first malformed entry's specific diagnostic.
 function checkedPackages(data: unknown): Record<string, Entry> | Failure {
   const malformed = (problem: string): Failure => ({
     error: `${RECORD} is malformed: ${problem}. Nothing was changed; fix the file or restore it from git.`,
@@ -138,6 +141,7 @@ function checkedPackages(data: unknown): Record<string, Entry> | Failure {
 }
 
 /** The record; empty when the file does not exist yet. */
+// fallow-ignore-next-line complexity -- reads the optional header and reports YAML errors without rewriting.
 function readRecord(root: string): RecordFile | Failure {
   const path = join(root, RECORD);
   if (!existsSync(path)) return { header: DEFAULT_HEADER, packages: {} };
@@ -172,14 +176,18 @@ function writeRecord(
   packages: Record<string, Entry>,
 ): void {
   const lines = [header.trimEnd(), "", "packages:"];
-  for (const name of Object.keys(packages).sort()) {
+  for (const name of Object.keys(packages).sort((left, right) =>
+    left.localeCompare(right),
+  )) {
     const entry = packages[name] as Entry;
     lines.push(
       `  ${yamlScalar(name)}:`,
       `    integrity: ${yamlScalar(entry.integrity)}`,
       "    files:",
     );
-    for (const file of Object.keys(entry.files).sort())
+    for (const file of Object.keys(entry.files).sort((left, right) =>
+      left.localeCompare(right),
+    ))
       lines.push(
         `      ${yamlScalar(file)}: ${yamlScalar(entry.files[file] as string)}`,
       );
@@ -198,6 +206,7 @@ function installedVersion(root: string, name: string): string | Failure {
   return typeof version === "string" ? version : "(no version)";
 }
 
+// fallow-ignore-next-line complexity -- each guard provides the repair for one verification failure.
 function verifyOne(
   root: string,
   name: string,
@@ -239,6 +248,7 @@ function verifyOne(
 }
 
 /** The regular files of a ustar archive under `package/`, by path inside it. */
+// fallow-ignore-next-line complexity -- validates each tar boundary before advancing the parser.
 export function readTar(tar: Uint8Array): Map<string, Uint8Array> {
   const files = new Map<string, Uint8Array>();
   const text = (from: number, length: number) =>
@@ -321,6 +331,7 @@ async function pinnedTarball(
       };
 }
 
+// fallow-ignore-next-line complexity -- serializes integrity, archive and record checks before writing.
 async function recordOne(
   root: string,
   name: string,
@@ -353,6 +364,7 @@ async function recordOne(
   return null;
 }
 
+// fallow-ignore-next-line complexity -- keeps the command grammar and refusal cases in one place.
 async function dispatch(
   command: string | undefined,
   names: string[],
