@@ -140,6 +140,23 @@ routing:
       models:
         claude-code: { standard: sonnet }
         codex: { standard: terra }
+    work_batch:
+      models:
+        claude-code: { standard: sonnet }
+        codex: { standard: terra }
+  subagents:
+    scout:
+      claude-code: haiku
+      codex: luna
+    review_standard:
+      claude-code: standard
+      codex: standard
+    review_high_risk:
+      claude-code: complex
+      codex: complex
+    ci_repair:
+      claude-code: standard
+      codex: standard
 
 do_item:
   agents:
