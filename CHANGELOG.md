@@ -404,6 +404,37 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.383.0] - 2026-12-08
+
+### Added
+
+- The hub's `hello` answer counts the enrolled hosts that share each forge owner's and tracker queue's budget, and each service's, from the scopes it approved (`budget-counts-v1`); the host sends nothing about its credentials. While the hub does not answer, a host's ticks and change probes divide their share of each GitHub, Linear or Jira budget by the service's count, so the hosts that share one quota do not each spend a whole share of it.
+- Every dispatched pass now records what it used, on a subscription account
+  as on a provider account: one row per launch in the dispatcher's state
+  database (`pass_usage`), with its uncached, cache-written and cache-read
+  input and its output, the share of them its subagents used, by role, where
+  Claude Code files their transcripts apart, and its stage, account, harness,
+  model, duration and how it ended. A subscription pass's row carries no
+  cost and takes no spend reservation; usage that could not be read is kept
+  as unavailable or partial, never as zero; a launch settled twice keeps one
+  row and adds one request to the cost ledger. A provider pass's cost now
+  also counts the requests of Claude Code subagents whose transcripts sit
+  beside their session's, each request once; a pass more than one model ran
+  is priced model by model, and its cost is unknown when one of them has no
+  configured price or some of its
+  tokens name no model in the transcript. **Consumer action:** none.
+
+### Changed
+
+- Stop a host's dispatcher (`jig uninstall dispatch --machine --yes` on that host) before `jig hub revoke`: revoking does not stop it, and a revoked host is not counted among those sharing a budget. The command now says so.
+
+### Fixed
+
+- Dispatcher ticks reuse the authenticated GitHub login on the host for up to an hour while the credential stays the same, saving a repeated forge request.
+- The mechanism map explains the accepted risks when a review pass shares
+  a person's login, without treating delegated-merge admission as a
+  safeguard for those risks.
+
 ## [0.382.0] - 2026-12-08
 
 ### Added
@@ -13712,7 +13743,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.382.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.383.0...HEAD
+[0.383.0]: https://github.com/jig-harness/jig/compare/v0.382.0...v0.383.0
 [0.382.0]: https://github.com/jig-harness/jig/compare/v0.381.1...v0.382.0
 [0.381.1]: https://github.com/jig-harness/jig/compare/v0.381.0...v0.381.1
 [0.381.0]: https://github.com/jig-harness/jig/compare/v0.380.2...v0.381.0
