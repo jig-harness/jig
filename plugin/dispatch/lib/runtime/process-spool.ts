@@ -12,7 +12,10 @@ import {
   type CredentialScan,
   scanCredentials,
 } from "../../../shared/credential-grammar.ts";
-import { maskCredentials } from "../../../shared/credentials.ts";
+import {
+  exactSecretReserve,
+  maskCredentials,
+} from "../../../shared/credentials.ts";
 import { attempt } from "../../../shared/outcome.ts";
 import { stateRoot } from "../../receipts.ts";
 import {
@@ -211,6 +214,7 @@ export function createDiagnosticRedactor(
   const values = [...new Set(omit.filter((value) => value.length > 0))];
   const reserve = Math.max(
     REDACTION_TAIL_BYTES,
+    exactSecretReserve(),
     ...values.map((value) => value.length),
   );
   // A cut is tried once a reserve's worth can follow it, so each scan

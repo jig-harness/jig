@@ -91,6 +91,11 @@ function exactSecrets(): string[] {
   );
 }
 
+/** The longest exact secret whose unfinished prefix a streaming mask must retain. */
+export function exactSecretReserve(): number {
+  return Math.max(0, ...exactSecrets().map((value) => value.length));
+}
+
 /** A half-open source range which contains a credential. */
 export interface CredentialRange {
   start: number;

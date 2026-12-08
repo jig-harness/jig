@@ -198,6 +198,23 @@ describe("diagnostic redaction ranges", () => {
     }
   });
 
+  test("retains a remembered secret across a streaming newline beyond the default reserve", () => {
+    const release = openSecretScope("long-diagnostic-secret");
+    try {
+      const secret = `${"a".repeat(40 * 1024)}\n${"b".repeat(40 * 1024)}`;
+      rememberSecret(secret);
+      const redact = createDiagnosticRedactor([]);
+      const first = secret.slice(0, 72 * 1024);
+      expect(redact(first)).toBe("");
+      const output = redact(secret.slice(first.length), true);
+      expect(output).not.toContain("a".repeat(64));
+      expect(output).not.toContain("b".repeat(64));
+      expect(output).toBe("[redacted]");
+    } finally {
+      release();
+    }
+  });
+
   test("emits redacted output before the stream ends", () => {
     const redact = createDiagnosticRedactor(["omitted-value"]);
     const line = "fatal: omitted-value token=abc123 trailing words\n";
