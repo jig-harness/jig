@@ -361,7 +361,7 @@ export async function roundBudget(
     return personStop;
   }
   // This launch drives on, so no stop it reaches is the person's.
-  driverRuntime.personStop = null;
+  if (!dryRun) driverRuntime.personStop = null;
   const override = launch.pastCeiling || pastCeilingAnswered();
   const rearm = launch.rearm || override;
   const spent = await spentRounds(pr, rearm);
