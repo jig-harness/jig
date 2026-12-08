@@ -1,14 +1,15 @@
 // What one nightly test invocation's failures mean against the known-failure
 // baseline (baseline.ts): a failing test the baseline records for this
 // platform is known, and a failing hook, `(unnamed)`, when the baseline
-// records it there with a failure text its message holds; any other is new. The invocation passes when it failed
-// only on known tests, and bun's report and its closing summary agree that
-// those were all its failures, and the invocation exited with bun's status for
-// failing tests; any other status (a signal, a crash) is never excused. A failure the report cannot explain (a crash,
-// a lock that refused to admit the run, a test file that failed to load,
-// which bun counts but leaves out of its JUnit report, an error between
-// tests) keeps the invocation's own status: the baseline excuses named tests,
-// never an unnamed failure.
+// records it there with a failure text its message holds; any other is new.
+// The invocation passes when it failed only on known tests, and bun's report
+// and its closing summary agree that those were all its failures, and the
+// invocation exited with bun's status for failing tests; any other status (a
+// signal, a crash) is never excused. A failure the report cannot explain (a
+// crash, a lock that refused to admit the run, a test file that failed to
+// load, which bun counts but leaves out of its JUnit report, an error
+// between tests) keeps the invocation's own status: the baseline excuses
+// failures the report lists, never one outside it.
 //
 // A recorded test that passed here is stale: its entry should go. Only what
 // ran in this invocation counts, so a shard never calls another shard's

@@ -152,6 +152,11 @@ describe("the known-failure baseline", () => {
       /at least 8 characters/,
     ],
     [
+      "a hook's failure text with a space around it",
+      VALID.replace('"EBUSY: resource busy"', '" EBUSY: resource busy"'),
+      /must not start or end with a space/,
+    ],
+    [
       "a failure text on a test's name",
       VALID.replace(
         '        - "outer > spells the path"\n        - {',

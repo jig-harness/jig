@@ -169,7 +169,9 @@ function nameProblem(item: unknown): string | undefined {
       : `${JSON.stringify(entry.name)} is a test, named by its name alone: only a hook's failure, ${UNNAMED}, records a failure text`;
   if (entry.failure === undefined)
     return `${JSON.stringify(entry.name)} is a hook's failure: record it as { name: ${JSON.stringify(entry.name)}, failure: "<text its message holds>" }, so it excuses no other hook that fails in the same scope`;
-  if (entry.failure.trim().length < MIN_FAILURE_TEXT)
+  if (entry.failure !== entry.failure.trim())
+    return `the failure text of ${JSON.stringify(entry.name)} must not start or end with a space, which a message's text would have to repeat exactly`;
+  if (entry.failure.length < MIN_FAILURE_TEXT)
     return `the failure text of ${JSON.stringify(entry.name)} must hold at least ${MIN_FAILURE_TEXT} characters, or it would match most messages`;
   return undefined;
 }
