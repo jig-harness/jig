@@ -210,6 +210,27 @@ function threadObservations(
   );
 }
 
+/**
+ * A pull request's answer without what its base and head embed of their
+ * repositories beyond who they are: the rest (`pushed_at`,
+ * `open_issues_count`, `size`) moves with any push or issue anywhere in the
+ * repository, which changes nothing of the pull request's own.
+ */
+function pullOwnFields(body: unknown): unknown {
+  const pull = record(body);
+  if (pull === null) return body;
+  const side = (value: unknown) => {
+    const end = record(value);
+    if (end === null || !("repo" in end)) return value;
+    const repo = record(end.repo);
+    return {
+      ...end,
+      repo: repo && { id: repo.id ?? null, full_name: repo.full_name ?? null },
+    };
+  };
+  return { ...pull, base: side(pull.base), head: side(pull.head) };
+}
+
 /** Fingerprint the REST observations on which the last thread inventory was based. */
 function restFingerprint(resources: readonly unknown[]): string {
   const serialized = JSON.stringify(resources);
@@ -363,19 +384,30 @@ function pullResourceFacts(
 }
 
 /**
+ * The fingerprint of the REST observations a thread inventory rests on: the
+ * pull request's own fields and every resource read but its changed files.
+ */
+function threadInventory({ answer, family }: PullReading): string {
+  return restFingerprint([
+    pullOwnFields(answer.body),
+    threadObservations(family.items),
+  ]);
+}
+
+/**
  * Whether a pull request read also reads its details (its review threads
  * and the issues it closes). An active one always does: resolving a thread
  * does not necessarily alter a REST resource. Every other one does when the
- * copy holds no thread inventory yet or a REST resource moved, as a review
- * or a comment landing does.
+ * copy holds no thread inventory yet or one for other observations (`inventory`),
+ * as a review or a comment landing makes. An answer that is not a
+ * `304 Not Modified` with the same observations, as after a push elsewhere
+ * in the repository or with no validator cached, reads none.
  */
-function wantsDetails(input: WorldReadTarget, reading: PullReading): boolean {
+function wantsDetails(input: WorldReadTarget, inventory: string): boolean {
   return (
     input.active ||
     pullReadHold(input.held ?? undefined) !== null ||
-    input.held?.facts.threadInventory === undefined ||
-    !reading.answer.notModified ||
-    !reading.family.notModified
+    input.held?.facts.threadInventory?.value !== inventory
   );
 }
 
@@ -389,9 +421,10 @@ function wantsDetails(input: WorldReadTarget, reading: PullReading): boolean {
 function inventoryFacts(
   input: WorldReadTarget,
   reading: PullReading,
+  inventory: string,
   version: number,
 ): FactWrite[] {
-  const { answer, family } = reading;
+  const { family } = reading;
   return [
     ...(input.active
       ? [
@@ -404,7 +437,7 @@ function inventoryFacts(
       : []),
     {
       fact: "threadInventory",
-      value: restFingerprint([answer.body, threadObservations(family.items)]),
+      value: inventory,
       version,
     },
   ];
@@ -776,11 +809,13 @@ export function worldReader(
     if (facts.size >= MAX_TARGET_FACTS)
       return tooMany("the hub's pull request read exceeded its fact cap");
     const replaces = ["check:", "status:", "review:"];
-    if (wantsDetails(input, reading)) {
+    const inventory = threadInventory(reading);
+    if (wantsDetails(input, inventory)) {
       const threads = await readThreads(context, repository, number);
       if (!threads.ok) return threads;
       for (const thread of threads.value) keepNewest(facts, thread);
-      for (const fact of inventoryFacts(input, reading, ports.clock.now()))
+      const version = ports.clock.now();
+      for (const fact of inventoryFacts(input, reading, inventory, version))
         facts.set(fact.fact, fact);
       replaces.push("thread:");
     }
@@ -795,7 +830,7 @@ export function worldReader(
   async function repo(
     context: UnitContext,
     repository: string,
-    target: string,
+    { target, held }: WorldReadTarget,
   ): Promise<OutboundOutcome<WorldReadAnswer>> {
     const answer = await pages(
       context,
@@ -809,6 +844,7 @@ export function worldReader(
       context,
       repository,
       version,
+      held?.facts,
     );
     if (!extras.ok) return extras;
     const writes: TargetWrite[] = [];
@@ -915,7 +951,7 @@ export function worldReader(
         if (input.kind === "pull")
           return pull(context, partition.value.repository, input);
         if (input.kind === "repo")
-          return repo(context, partition.value.repository, input.target);
+          return repo(context, partition.value.repository, input);
         if (input.kind === "issue")
           return readGitHubIssue(
             { rest, pages },
