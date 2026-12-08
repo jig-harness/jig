@@ -291,6 +291,26 @@ test("advance records a descendant and refuses anything else", () => {
   expect(plan(root, "main").base).toBe(next);
 });
 
+test("the record rejects collection keys before coercing them", () => {
+  const { root, base } = scratch("collection-key");
+  assertCliRefuses(
+    root,
+    base,
+    `? [commit]\n: ${base}\ndate: "2026-01-01"\n`,
+    2,
+    /non-scalar mapping keys/,
+  );
+});
+
+test("planning uses a controlled UTC date and rejects a future target", () => {
+  const { root, commit } = scratch("utc-and-future");
+  const next = commit("docs: later", { "README.md": "two\n" });
+  expect(plan(root, "main", 5000, "2026-01-02").toCommit).toBe(next);
+  expect(() => plan(root, "main", 5000, "2025-12-31")).toThrow(
+    /later than today/,
+  );
+});
+
 test("a record naming a commit off main is refused", () => {
   const { root, git, commit, base } = scratch("off-main");
   git("checkout", "-q", "-b", "side", base);

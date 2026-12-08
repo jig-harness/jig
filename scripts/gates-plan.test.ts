@@ -81,7 +81,7 @@ test("the website sync stage rejects malformed records without Git history", asy
     const path = join(root, "website/content-sync.yaml");
     const commit = "1".repeat(40);
     writeFileSync(path, `commit: ${commit}\n`);
-    expect(await stage.check(root)).toBe(2);
+    expect(await stage.check(root)).toBe(1);
     writeFileSync(path, `commit: ${commit}\ndate: "2026-01-01"\n`);
     expect(await stage.check(root)).toBe(0);
   } finally {

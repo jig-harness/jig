@@ -35,7 +35,7 @@
 // a commit is not on origin/main's first-parent history or a record date
 // falls outside its commit date through today; 2 usage error,
 // unreadable record or catalog, malformed git output, or a git failure.
-import { writeFileSync } from "node:fs";
+import { lstatSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { cli } from "../lib/cli.ts";
@@ -50,10 +50,14 @@ import {
   resolveAreas,
   validCatalog,
 } from "./change-areas.ts";
-import { currentIso } from "../plugin/shared/time.ts";
+import {
+  currentIso,
+  isCalendarDate,
+  parseInstant,
+} from "../plugin/shared/time.ts";
 
 export { RECORD };
-const MAIN = "origin/main";
+const MAIN = "refs/remotes/origin/main";
 const SITE_AREA = "website";
 const CONTENT_CATEGORIES = ["docs", "skill"];
 const DEFAULT_MAX_LINES = 5000;
@@ -212,8 +216,9 @@ export function plan(
   root: string,
   to = MAIN,
   maxLines = DEFAULT_MAX_LINES,
+  today = currentIso().slice(0, 10),
 ): Plan {
-  const { record, toCommit } = readRecord(root, to, currentIso().slice(0, 10));
+  const { record, toCommit } = readRecord(root, to, today);
   const catalog = validCatalog(root);
   // Without the site area nothing would read as feeding the site, and every
   // commit would quietly drop out of review.
@@ -277,6 +282,8 @@ function checkCommitDate(
   date: string,
   today: string,
 ): void {
+  if (!isCalendarDate(today))
+    throw new RecordDateError(`today must be a valid YYYY-MM-DD calendar date`);
   if (date > today)
     throw new RecordDateError(
       `${RECORD}: date ${date} must not be later than today (${today})`,
@@ -284,12 +291,24 @@ function checkCommitDate(
   const commitDate = gitOut(root, [
     "show",
     "-s",
-    "--format=%cs",
+    "--no-show-signature",
+    "--format=%cI",
     commit,
   ]).trim();
-  if (date < commitDate)
+  let commitDateUtc: string;
+  try {
+    commitDateUtc = parseInstant(commitDate)
+      .toZonedDateTimeISO("UTC")
+      .toPlainDate()
+      .toString();
+  } catch {
+    throw new Error(
+      `git returned an invalid commit date for ${commit}: ${JSON.stringify(commitDate)}`,
+    );
+  }
+  if (date < commitDateUtc)
     throw new RecordDateError(
-      `${RECORD}: date ${date} must not be earlier than the commit date (${commitDate})`,
+      `${RECORD}: date ${date} must not be earlier than the commit date (${commitDateUtc})`,
     );
 }
 
@@ -309,6 +328,7 @@ function readRecord(root: string, target: string, today: string) {
   if (!isAncestor(root, record.commit, toCommit))
     throw new NotAncestor(record.commit, target);
   checkCommitDate(root, record.commit, record.date, today);
+  checkCommitDate(root, toCommit, today, today);
   return { record, toCommit };
 }
 
@@ -316,8 +336,11 @@ function readRecord(root: string, target: string, today: string) {
 export function advance(root: string, commit: string, today: string): string {
   const { toCommit: sha } = readRecord(root, commit, today);
   checkCommitDate(root, sha, today, today);
+  const path = join(root, RECORD);
+  if (!lstatSync(path).isFile())
+    throw new Error(`${RECORD}: the record must be a regular file`);
   writeFileSync(
-    join(root, RECORD),
+    path,
     `# The last commit of main the site was checked against. Written by the
 # website-update skill (.claude/skills/website-update/SKILL.md) with
 # \`bun scripts/website-sync.ts --advance <commit>\`; its next run reviews the

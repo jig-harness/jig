@@ -36,5 +36,10 @@ export type LoadListener = (
 ) => void;
 export function load(
   text: string,
-  options?: { schema?: Schema; listener?: LoadListener },
+  options?: {
+    schema?: Schema;
+    listener?: LoadListener;
+    /** Refuse collection keys before the loader coerces them to strings. */
+    rejectNonScalarKeys?: boolean;
+  },
 ): unknown;

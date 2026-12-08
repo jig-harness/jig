@@ -1,8 +1,9 @@
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cli } from "../lib/cli.ts";
 import { isRecord } from "../lib/record.ts";
 import { FAILSAFE_SCHEMA, load } from "../lib/vendor/js-yaml.mjs";
+import { isCalendarDate } from "../plugin/shared/time.ts";
 
 export const RECORD = "website/content-sync.yaml";
 
@@ -12,15 +13,20 @@ class RecordShapeError extends Error {
   }
 }
 
+class RecordReadError extends RecordShapeError {}
+
 export function readRecordShape(root: string): {
   commit: string;
   date: string;
 } {
+  const path = join(root, RECORD);
   let text: string;
   try {
-    text = readFileSync(join(root, RECORD), "utf8");
+    if (!lstatSync(path).isFile())
+      throw new Error("the record must be a regular file");
+    text = readFileSync(path, "utf8");
   } catch (error) {
-    throw new RecordShapeError(
+    throw new RecordReadError(
       `cannot read the record (${errorReason(error)})`,
       error,
     );
@@ -28,7 +34,7 @@ export function readRecordShape(root: string): {
   let doc: unknown;
   try {
     // The writer emits the hash as a plain scalar, which can look numeric.
-    doc = load(text, { schema: FAILSAFE_SCHEMA });
+    doc = load(text, { schema: FAILSAFE_SCHEMA, rejectNonScalarKeys: true });
   } catch (error) {
     throw new RecordShapeError(`invalid YAML (${errorReason(error)})`, error);
   }
@@ -55,14 +61,6 @@ function errorReason(error: unknown): string {
   return message.split("\n", 1)[0] ?? "";
 }
 
-function isCalendarDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const time = Date.parse(`${value}T00:00:00Z`);
-  return (
-    Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value
-  );
-}
-
 export function checkWebsiteSyncRecord(root: string): number {
   try {
     readRecordShape(root);
@@ -70,9 +68,11 @@ export function checkWebsiteSyncRecord(root: string): number {
   } catch (error) {
     if (!(error instanceof RecordShapeError)) throw error;
     console.error(error.message);
-    return 2;
+    return error instanceof RecordReadError ? 2 : 1;
   }
 }
 
 if (import.meta.main)
-  cli(() => checkWebsiteSyncRecord(join(import.meta.dir, "..")));
+  cli(() =>
+    checkWebsiteSyncRecord(join(import.meta.dir, "..")) === 0 ? 0 : 2,
+  );
