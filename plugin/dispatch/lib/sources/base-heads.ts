@@ -22,11 +22,15 @@ export const classed = (failure: ReadFailure | undefined) =>
 /** Runs a forge read when the tick's pool has a place for it (`pool.ts`). */
 export type Admit = <T>(read: () => Promise<T>) => Promise<T>;
 
-/** A reading's reader of base branch heads: pull requests on one base share one read, none started once `bound` has ended. */
+/**
+ * A reading's reader of base branch heads, each read by `head`: pull
+ * requests on one base share one read, none started once `bound` has ended.
+ */
 export function baseHeads(
   slug: string,
   admit: Admit,
   bound: TickBound | undefined,
+  head: typeof branchHead = branchHead,
 ): ReadBaseHead {
   const read = new Map<string, Promise<BaseHead>>();
   return (branch) => {
@@ -36,9 +40,9 @@ export function baseHeads(
       });
     const known = read.get(branch);
     if (known !== undefined) return known;
-    const head = admit(() =>
+    const reading = admit(() =>
       heldRead(bound, `the head of base branch ${branch} was read`, () =>
-        branchHead(slug, branch, secondsLeft(bound)),
+        head(slug, branch, secondsLeft(bound)),
       ),
     ).then(
       (oid): BaseHead =>
@@ -53,7 +57,7 @@ export function baseHeads(
         ...classed(readFailureOfError(error)),
       }),
     );
-    read.set(branch, head);
-    return head;
+    read.set(branch, reading);
+    return reading;
   };
 }
