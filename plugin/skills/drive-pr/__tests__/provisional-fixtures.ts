@@ -69,6 +69,14 @@ if (args[0] === "api" && args[1] === "user") {
   if (!has("login")) process.exit(1);
   out(read("login").trim() + "\\n");
 }
+if (joined.includes("pullRequest{number repository")) {
+  const id = value("id=") || value("threadId=");
+  const target = has("thread-" + id + "-pr.json")
+    ? JSON.parse(read("thread-" + id + "-pr.json"))
+    : { number: 12, repository: { nameWithOwner: "example-org/example-repo" } };
+  const comments = JSON.parse(read("thread-" + id + ".json"));
+  out(JSON.stringify({ data: { node: { __typename: "PullRequestReviewThread", id, isResolved: has("resolved.txt") && read("resolved.txt").split("\\n").includes(id), pullRequest: target, comments: { pageInfo: { hasNextPage: has("more-" + id) }, nodes: comments } } } }));
+}
 if (joined.includes("pullRequest { number state }"))
   out(JSON.stringify({ data: { node: { __typename: "PullRequestReviewThread", id: value("threadId="), pullRequest: { number: 12, state: "OPEN" } } } }));
 if (joined.includes("viewer { login }")) {
