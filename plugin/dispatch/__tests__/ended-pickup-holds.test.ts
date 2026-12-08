@@ -782,11 +782,15 @@ it("offers Release when a served claim landed without its launch note", () => {
     },
   };
   const need = planPickups(input).actions[0];
-  expect(need?.reason).toContain("tracker claim landed");
-  if (need?.cause !== "pickup-ended")
+  expect(need).toBeUndefined();
+  const noteFailure = `${unnotedClaimReason(launch.record.id, "#7")} SQLite is unavailable`;
+  launch.refusal = { reason: noteFailure, updatedAt };
+  const notedNeed = planPickups(input).actions[0];
+  expect(notedNeed?.reason).toContain("tracker claim landed");
+  if (notedNeed?.cause !== "pickup-ended")
     throw new Error("expected a pickup-ended need");
   const card = stationDecision(
-    { ...need, cause: need.cause },
+    { ...notedNeed, cause: notedNeed.cause },
     {
       slug: SLUG,
       itemsOnForge: true,
@@ -795,11 +799,17 @@ it("offers Release when a served claim landed without its launch note", () => {
   );
   expect(card?.decision?.call.recommended).toBe("release");
   expect(card?.decision?.alreadyDone).toContain("claim landed");
-  const noteFailure = `${unnotedClaimReason(launch.record.id, "#7")} SQLite is unavailable`;
-  launch.refusal = { reason: noteFailure, updatedAt };
   expect(planPickups(input).actions[0]?.evidence.unrecordedClaimAt).toBe(
     updatedAt,
   );
+
+  for (const claimMarker of ["found", "unread"] as const) {
+    const [item] = input.claimed;
+    if (item === undefined) throw new Error("missing claimed fixture");
+    expect(
+      planPickups({ ...input, claimed: [{ ...item, claimMarker }] }).actions,
+    ).toEqual([]);
+  }
 
   delete launch.refusal;
   launch.report = {
@@ -814,9 +824,7 @@ it("offers Release when a served claim landed without its launch note", () => {
       evidence: ["item:#7"],
     },
   };
-  expect(planPickups(input).actions[0]?.reason).toContain(
-    "tracker claim landed",
-  );
+  expect(planPickups(input).actions).toEqual([]);
 
   for (const change of [
     { soleServedIdentity: "" },

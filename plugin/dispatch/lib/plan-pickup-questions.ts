@@ -109,15 +109,13 @@ export function unrecordedClaimNeed(
 
 /** Match the refusal for this launch, including older refusals logged only in the report. */
 function claimRefusedAsStarted(latest: ReadRecord, item: ClaimedItem): boolean {
-  const legacyReason = `${item.key} is no longer open and not started`;
   const noteFailure = unnotedClaimReason(latest.record.id, item.key);
   if (latest.refusal != null) {
     const refusal = refusalOf(latest.refusal, item.key);
     return (
       refusal !== null &&
       item.updatedAt === refusal.updatedAt &&
-      (refusal.reason === legacyReason ||
-        refusal.reason.startsWith(noteFailure))
+      refusal.reason.startsWith(noteFailure)
     );
   }
   const report = latest.report;
@@ -130,9 +128,7 @@ function claimRefusedAsStarted(latest: ReadRecord, item: ClaimedItem): boolean {
   const concluded = report.report.concluded.toLowerCase();
   const namesItem = report.report.evidence?.includes(`item:${item.key}`);
   const describesRefusal =
-    concluded.includes(noteFailure.toLowerCase()) ||
-    concluded.includes(legacyReason.toLowerCase()) ||
-    (namesItem === true && concluded.includes("refused it as already started"));
+    concluded.includes(noteFailure.toLowerCase()) && namesItem === true;
   const updated = parseMs(item.updatedAt);
   return (
     describesRefusal &&

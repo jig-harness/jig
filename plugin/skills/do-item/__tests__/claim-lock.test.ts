@@ -73,7 +73,7 @@ test("the tracker CLI distinguishes a held claim lock from a refusal", async () 
 
 async function checkReplay(
   mode:
-    | "missing note"
+    | "fresh existing"
     | "post-write read failed"
     | "note write failed"
     | "stood down",
@@ -136,7 +136,7 @@ async function checkReplay(
         state,
       ).run(`CREATE TRIGGER blocked_claim_note BEFORE INSERT ON pickup_claims
       BEGIN SELECT RAISE(ABORT, 'fixture note write failed'); END`);
-    if (mode !== "missing note") {
+    if (mode !== "fresh existing") {
       const first = await cli(
         [],
         ["person"],
@@ -200,8 +200,16 @@ async function checkReplay(
     const replay = await cli(["In Progress"], ["person"], undefined, {
       ...options,
       comments,
-      ...(mode === "missing note" ? { committed } : {}),
+      ...(mode === "fresh existing" ? { committed } : {}),
     });
+    if (mode === "fresh existing") {
+      expectSpawnExit(replay, 3);
+      expect(JSON.parse(replay.stdout)).toMatchObject({
+        outcome: "refused",
+        why: "state",
+      });
+      return;
+    }
     expectSpawnExit(replay, 0);
     expect(JSON.parse(replay.stdout)).toMatchObject({
       outcome: "claimed",
@@ -212,7 +220,7 @@ async function checkReplay(
     expect(replay.writes).toEqual([]);
     expect(notedPickupClaim("#5", env, state)?.id).toBe(id);
     expect(outcome()).toEqual({ outcome: "claimed" });
-    if (mode !== "missing note") return;
+    if (mode !== "post-write read failed") return;
 
     const changed = await cli(["In Progress"], ["other"], undefined, {
       ...options,
@@ -333,7 +341,7 @@ async function checkReplay(
 }
 
 test.each([
-  "missing note",
+  "fresh existing",
   "post-write read failed",
   "note write failed",
   "stood down",

@@ -696,7 +696,9 @@ function planClaimed(
     input.nowMs,
     true,
   );
-  if (held.kind === "free") {
+  // A trusted marker proves another claim is present; an unread marker means
+  // we cannot safely establish ownership. Neither state may offer Release.
+  if (held.kind === "free" && item.claimMarker === undefined) {
     const need = unrecordedClaimNeed(item, input, pickup);
     if (need !== null) {
       plan.actions.push(need);

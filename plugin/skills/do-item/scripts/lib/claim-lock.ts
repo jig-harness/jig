@@ -126,9 +126,16 @@ export async function claimUnderLock(
   if (pending === null) return body();
   // If a tracker call throws, the original failure propagates and the
   // committed indeterminate intent is available for the retry.
+  // A new intent is only a promise to try the tracker write. It is not
+  // evidence that an already-started item belongs to this launch: someone
+  // else can start it between the dispatch read and our first write. Replay
+  // only an attempt that has already reached an indeterminate or claimed
+  // outcome.
   const claimed =
-    (await replayPickupClaim(tracker, pending, person, usesMarker)) ??
-    (await body());
+    pending.previous === null
+      ? await body()
+      : ((await replayPickupClaim(tracker, pending, person, usesMarker)) ??
+        (await body()));
   if (claimed.outcome !== "claimed") {
     const recorded = refusePickupClaim(pending);
     if (!recorded.ok) console.error(recorded.failure.reason);
