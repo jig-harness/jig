@@ -11,6 +11,7 @@ import {
 import { readLaunch } from "../lib/read-launch.ts";
 import { markedSince } from "../lib/launch-report.ts";
 import { closeStateDb, stateDb } from "../lib/state.ts";
+import { parseMs } from "../../shared/time.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -108,5 +109,48 @@ describe("launch identity", () => {
     const read = await readLaunches(dir);
     expect(read.records).toEqual([]);
     expect(read.unreadable).toHaveLength(1);
+  });
+
+  it("names an identity edit that also leaves the record invalid as a mismatch", async () => {
+    const dir = root();
+    const original = record("20260101T000000Z-cccccccc");
+    writeRecord(original, dir);
+    for (const change of [
+      { action: "no-such-action" },
+      { createdAt: "not-a-time" },
+    ]) {
+      stateDb(dir)
+        .query("UPDATE launches SET record = ? WHERE id = ?")
+        .run(JSON.stringify({ ...original, ...change }), original.id);
+      expect(readRecord(original.id, dir)).toBeNull();
+      const read = await readLaunches(dir);
+      expect(read.records).toEqual([]);
+      expect(read.unreadable[0]).toContain("indexed identity does not match");
+      expect(markedSince(0, dir).unreadable[0]).toContain(
+        "indexed identity does not match",
+      );
+      const readOnly = readLaunch(original.id, dir);
+      expect(readOnly.ok).toBe(false);
+      if (!readOnly.ok)
+        expect(readOnly.failure.reason).toContain(
+          "indexed identity does not match",
+        );
+    }
+  });
+
+  it("reports a record its edited indexed creation time would hide from the window", () => {
+    const dir = root();
+    const original = record("20260102T000000Z-dddddddd", {
+      mark: "pickup:#1",
+    });
+    writeRecord(original, dir);
+    // The record still says the launch was created in the window; its index does not.
+    stateDb(dir)
+      .query("UPDATE launches SET created_at = ? WHERE id = ?")
+      .run("2025-01-01T00:00:00.000Z", original.id);
+    const report = markedSince(parseMs("2026-01-01T00:00:00.000Z"), dir);
+    expect(report.records).toEqual([]);
+    expect(report.unreadable).toHaveLength(1);
+    expect(report.unreadable[0]).toContain("indexed identity does not match");
   });
 });

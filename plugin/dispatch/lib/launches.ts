@@ -526,12 +526,15 @@ export function recordOf(
 ): LaunchRecord | null {
   const value = parseJson(row.record, `launch record ${row.id}`);
   // The indexed identity is written with the record and remains fixed on rewrites.
-  // Disagreement means a reader cannot trust either representation of its target.
-  if (!isLaunchRecord(value)) return null;
-  if (!matchesLaunchIdentity(row, value)) {
+  // Disagreement means a reader cannot trust either representation of its target,
+  // and it is answered before the record's own validity: an edit to the action or
+  // the creation time leaves a record that no longer validates, and naming that
+  // as plain invalidity would hide the identity edit it actually is.
+  if (isMapping(value) && !matchesLaunchIdentity(row, value)) {
     onIdentityMismatch?.();
     return null;
   }
+  if (!isLaunchRecord(value)) return null;
   // A supplied map is authoritative: a launch it lacks has no samples or episodes.
   const rows =
     control === undefined

@@ -6,7 +6,9 @@
  * A pickup whose record is not known to read as a launch record. `record_reads`
  * is written by `writeRecord` from the reader's own validator, so a row nothing
  * has verified counts as unreadable (a trigger clears the marker whenever the
- * stored record changes, whoever writes it) and the successor lookup checks it with the reader.
+ * stored record changes, whoever writes it, and another clears it when an
+ * indexed identity column changes) and the successor lookup checks it with the
+ * reader.
  */
 export const UNREADABLE_PICKUP = `action = 'pickup' AND record_reads = 0`;
 

@@ -1007,7 +1007,10 @@ stops a model. A team that runs passes unattended should know which:
   record's identifier, repository, action, pull request, item and creation
   time with the corresponding SQLite columns. It refuses a record when
   these copies disagree and reports the mismatch. This catches accidental
-  edits to either copy of those fields. The ability of an unrestricted
+  edits to either copy of those fields, whoever makes them: a pickup whose
+  indexed identity changes is counted as unverified when the dispatcher
+  looks for a later pickup that supersedes another, and the launch report
+  reads a record its edited index would otherwise put outside the window. The ability of an unrestricted
   session to change both the state and the data used to check it is an
   accepted risk. Revisit it if the state writer or verification data can
   be protected from the pass.

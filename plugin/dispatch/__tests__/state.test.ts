@@ -189,6 +189,45 @@ describe("the state database", () => {
     });
   });
 
+  it("clears a pickup's marker on an indexed identity edit, so the successor lookup keeps it", () => {
+    const db = new Database(":memory:");
+    cleanups.push(() => db.close());
+    for (const migration of MIGRATIONS) db.exec(migration.sql);
+    const insert = db.query(
+      "INSERT INTO launches (id, repo, action, item, created_at, record, record_reads) VALUES (?, ?, 'pickup', ?, ?, '{}', 1)",
+    );
+    insert.run("later", SLUG, "#1", "2026-11-01");
+    // A newer pickup's indexed item is edited to one its record never named.
+    db.query("UPDATE launches SET item = '#2' WHERE id = 'later'").run();
+    expect(
+      db.query("SELECT record_reads FROM launches WHERE id = 'later'").get(),
+    ).toEqual({ record_reads: 0 });
+    const candidates = db
+      .query(PICKUP_SUCCESSORS)
+      .all({ $repo: SLUG, $item: "#1", $at: "2026-10-31", $ordinal: 0 })
+      .map((row) => (row as { id: string }).id);
+    expect(candidates).toEqual(["later"]);
+    // An indexed creation time moved earlier still leaves the row a candidate,
+    // while an old pickup whose index and record agree stays out of the lookup.
+    insert.run("earlier", SLUG, "#1", "2025-11-01");
+    insert.run("consistent", SLUG, "#1", "2025-11-01");
+    db.query(
+      "UPDATE launches SET created_at = '2025-01-01' WHERE id = 'earlier'",
+    ).run();
+    db.query(
+      "UPDATE launches SET record = json_set(record, '$.createdAt', '2026-11-01') WHERE id = 'earlier'",
+    ).run();
+    db.query(
+      "UPDATE launches SET created_at = '2025-01-01' WHERE id = 'consistent'",
+    ).run();
+    const byTime = db
+      .query(PICKUP_SUCCESSORS)
+      .all({ $repo: SLUG, $item: "#9", $at: "2026-10-31", $ordinal: 0 })
+      .map((row) => (row as { id: string }).id)
+      .sort();
+    expect(byTime).toEqual(["earlier", "later"]);
+  });
+
   it("is refused, with its version named, when a newer plugin wrote it", async () => {
     const w = fixture();
     expectSpawnExit(await w.dispatch(["--repo", w.repo, "--json"]), 0);
@@ -360,6 +399,13 @@ describe("the state database", () => {
         v379Migrations[version - 1] as (typeof MIGRATIONS)[number],
       ),
     }));
+    // The steps this build adds past the v0.379.0 history, which an owner open appends.
+    const addedTail = MIGRATIONS.slice(v379Migrations.length).map(
+      (step, index) => ({
+        version: v379Migrations.length + index + 1,
+        digest: digestOf(step),
+      }),
+    );
 
     const w = fixture();
     const state = dispatchState(w);
@@ -399,8 +445,9 @@ describe("the state database", () => {
     const ro = readOnlyStateDb(state);
     expect(ro).toMatchObject({ ok: true });
     if (!ro.ok || ro.value === null) return;
-    expect(ro.value.version).toBe(SCHEMA_VERSION);
-    expect(ro.value.behind).toBe(false);
+    // The file is at its own version, one additive step behind this build.
+    expect(ro.value.version).toBe(v379Migrations.length);
+    expect(ro.value.behind).toBe(SCHEMA_VERSION > v379Migrations.length);
     expect(
       ro.value.db
         .query(
@@ -426,7 +473,7 @@ describe("the state database", () => {
           "SELECT version, digest FROM db_migrations WHERE version >= 62 ORDER BY version",
         )
         .all(),
-    ).toEqual(v379Tail);
+    ).toEqual([...v379Tail, ...addedTail]);
     closeDatabase(path);
 
     const known = openKnownColumns(spec, {
@@ -451,7 +498,7 @@ describe("the state database", () => {
           "SELECT version, digest FROM db_migrations WHERE version >= 62 ORDER BY version",
         )
         .all(),
-    ).toEqual(v379Tail);
+    ).toEqual([...v379Tail, ...addedTail]);
     expect(
       db
         .query(
@@ -481,43 +528,47 @@ describe("the state database", () => {
       .run('{"code":0}', "launch-1");
     closeDatabase(path);
 
-    // Forward migration to a future non-additive step 65 preserves 62..64 and keeps both
+    // Forward migration to a future non-additive step preserves 62..64 and keeps both
     // in-flight v0.379.0 and current-release wrappers compatible via openKnownColumns.
-    const step65 = {
+    const nextStep = {
       additive: false,
-      sql: "CREATE TABLE future_step_65 (id INTEGER PRIMARY KEY);",
+      sql: "CREATE TABLE future_step (id INTEGER PRIMARY KEY);",
     } as const;
     const futureSpec = {
       path,
-      migrations: [...MIGRATIONS, step65],
+      migrations: [...MIGRATIONS, nextStep],
       equivalentHistories: EQUIVALENT_HISTORIES,
     };
-    const migrated65 = openDatabase(futureSpec);
-    expect(migrated65).toMatchObject({ ok: true });
-    if (!migrated65.ok) return;
-    expect(migrated65.value.query("PRAGMA user_version").get()).toEqual({
+    const migratedNext = openDatabase(futureSpec);
+    expect(migratedNext).toMatchObject({ ok: true });
+    if (!migratedNext.ok) return;
+    expect(migratedNext.value.query("PRAGMA user_version").get()).toEqual({
       user_version: SCHEMA_VERSION + 1,
     });
     expect(
-      migrated65.value
+      migratedNext.value
         .query(
           "SELECT version, digest FROM db_migrations WHERE version >= 62 ORDER BY version",
         )
         .all(),
-    ).toEqual([...v379Tail, { version: 65, digest: digestOf(step65) }]);
+    ).toEqual([
+      ...v379Tail,
+      ...addedTail,
+      { version: SCHEMA_VERSION + 1, digest: digestOf(nextStep) },
+    ]);
     closeDatabase(path);
 
-    const v379After65 = openKnownColumns(
+    const v379AfterNext = openKnownColumns(
       { path, migrations: v379Migrations },
       { launches: ["id", "exit"] },
     );
-    expect(v379After65).toMatchObject({ ok: true });
+    expect(v379AfterNext).toMatchObject({ ok: true });
     closeDatabase(path);
 
-    const currentAfter65 = openKnownColumns(spec, {
+    const currentAfterNext = openKnownColumns(spec, {
       launches: ["id", "exit"],
     });
-    expect(currentAfter65).toMatchObject({ ok: true });
+    expect(currentAfterNext).toMatchObject({ ok: true });
     closeDatabase(path);
   });
 

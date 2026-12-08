@@ -1,4 +1,5 @@
 /** Read one launch without creating or migrating dispatcher state. */
+import { isMapping } from "../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import {
   isLaunchRecord,
@@ -22,17 +23,16 @@ export function readLaunch(
       .get(id);
     if (row === null) return ok(null);
     const record: unknown = JSON.parse(row.record);
-    if (!isLaunchRecord(record))
+    // Identity before validity: an identity edit can leave a record that no longer
+    // validates, and the mismatch is the answer a reader needs.
+    if (isMapping(record) && !matchesLaunchIdentity(row, record))
       return failed(
         "launch-unreadable",
-        "the dispatch launch record is invalid",
+        "the dispatch launch record's indexed identity does not match",
       );
-    return matchesLaunchIdentity(row, record)
+    return isLaunchRecord(record)
       ? ok(record)
-      : failed(
-          "launch-unreadable",
-          "the dispatch launch record's indexed identity does not match",
-        );
+      : failed("launch-unreadable", "the dispatch launch record is invalid");
   } catch (error) {
     return failed(
       "launch-unreadable",
