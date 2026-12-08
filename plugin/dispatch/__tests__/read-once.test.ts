@@ -837,7 +837,7 @@ describe("the tick's comment listings", () => {
     const comments = tickComments({
       list: async (): Promise<Listing> => ({
         ok: true,
-        value: [ledgerComment(1, stoppedLedger(7))],
+        value: [ledgerComment(1, stoppedLedger(7, 0))],
       }),
       trust: (repo) =>
         repositoryAuthorTrust(repo, {
