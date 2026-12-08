@@ -51,7 +51,7 @@ import {
   orcaFailure,
   orcaResult,
 } from "../../../shared/orca.ts";
-import { branchTargets } from "./branch-targets.ts";
+import { branchTargets, verifiedLinks } from "./branch-targets.ts";
 import { isRecord } from "../../../shared/guards.ts";
 import { run } from "../../../shared/proc.ts";
 import type { RepoTarget } from "../types.ts";
@@ -196,15 +196,18 @@ async function joins(
   signal?: AbortSignal,
 ) {
   const links = linked(row, join);
-  const named = await branchTargets(branch, join, text(row.path), signal);
+  const path = text(row.path);
+  const named = await branchTargets(branch, join, path, signal);
+  const kept = await verifiedLinks(links.prs, join, path, signal);
+  const reasons = [named.unverifiableReason, kept.unverifiableReason].filter(
+    (r): r is string => r !== undefined,
+  );
   return {
-    prs: [...new Set([...links.prs, ...named.prs])].sort((a, b) => a - b),
+    prs: [...new Set([...kept.prs, ...named.prs])].sort((a, b) => a - b),
     items: [...new Set([...links.items, ...named.items])].sort((a, b) =>
       a.localeCompare(b),
     ),
-    ...(named.unverifiableReason === undefined
-      ? {}
-      : { unverifiableReason: named.unverifiableReason }),
+    ...(reasons.length === 0 ? {} : { unverifiableReason: reasons.join("; ") }),
   };
 }
 

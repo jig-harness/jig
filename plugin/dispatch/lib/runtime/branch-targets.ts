@@ -79,3 +79,43 @@ export async function branchTargets(
       : { unverifiableReason: diagnostics.join("; ") }),
   };
 }
+
+/**
+ * The explicit pull request links of a workspace that still hold: a link to
+ * a merged pull request counts only while the checkout's history holds the
+ * pull request's merge or head commit, so a workspace reset to an older
+ * commit no longer joins it. A link to any other pull request stands.
+ */
+export async function verifiedLinks(
+  linked: readonly number[],
+  join: JoinTargets,
+  path: string,
+  signal?: AbortSignal,
+) {
+  const prs: number[] = [];
+  const diagnostics: string[] = [];
+  for (const number of linked) {
+    const merged = join.pullRequests.find((p) => p.number === number)?.merged;
+    if (merged === undefined) {
+      prs.push(number);
+      continue;
+    }
+    let present = false;
+    let failed: string | undefined;
+    for (const commit of [merged.mergeOid, merged.headOid]) {
+      if (!isCommitOid(commit)) continue;
+      const seen = await containsCommit(path, commit, signal);
+      present ||= seen.present;
+      failed ??= seen.diagnostic;
+    }
+    if (present || failed !== undefined) prs.push(number);
+    if (!present && failed !== undefined)
+      diagnostics.push(`PR #${number}: ${failed}`);
+  }
+  return {
+    prs,
+    ...(diagnostics.length === 0
+      ? {}
+      : { unverifiableReason: diagnostics.join("; ") }),
+  };
+}
