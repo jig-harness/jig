@@ -27,6 +27,10 @@
  *   from the copy where the follow-up window starts inside what its merge
  *   listing covers, asked in the open pulls' round, and from the forge
  *   otherwise (`hub-forge.ts` says when).
+ *   The thread samples and serialization's file listings of the open pull
+ *   requests the copy served come from the copy too (`ForgeRead.threadsHeld`,
+ *   `filesHeld`); the base branch heads, release tags and change-area
+ *   catalog are read through the checkout's clone (`clone-reads.ts`).
  *   The forge's login stays a host read: it names the host's own credential,
  *   which the hub never sees.
  * - **The tracker's queues** are read by the direct view: the copy does not

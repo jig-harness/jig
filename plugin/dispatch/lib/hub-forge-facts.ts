@@ -35,7 +35,13 @@
  * author's association are comments, and the hub may be told another
  * association than the host. The base branch's live tip
  * (`baseTipOid`) is not served either: the hub cannot read a branch, so a
- * reader that needs it reads it (`sources/pr-files.ts`).
+ * reader that needs it reads it (`sources/pr-files.ts`), through the
+ * checkout's clone on an enrolled tick (`clone-reads.ts`).
+ *
+ * Beside the query, each open pull request the copy served gives the tick
+ * its unresolved thread count, for the thread samples (`servedThreads`),
+ * and, where the copy listed them whole at the head it holds, its changed
+ * files, for serialization (`servedFiles`).
  */
 import { parseMs } from "../../shared/time.ts";
 import { PULL_READ_INCOMPLETE } from "../../hub/core/world-operations.ts";
