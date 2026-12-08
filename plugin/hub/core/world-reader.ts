@@ -27,6 +27,7 @@ import {
   commentFact,
   labelFact,
   pendingReview,
+  pullOwnFields,
   linearIssueId,
   linearWrite,
   pullWrite,
@@ -208,27 +209,6 @@ function threadObservations(
   return Object.fromEntries(
     Object.entries(items).filter(([key]) => key !== "files"),
   );
-}
-
-/**
- * A pull request's answer without what its base and head embed of their
- * repositories beyond who they are: the rest (`pushed_at`,
- * `open_issues_count`, `size`) moves with any push or issue anywhere in the
- * repository, which changes nothing of the pull request's own.
- */
-function pullOwnFields(body: unknown): unknown {
-  const pull = record(body);
-  if (pull === null) return body;
-  const side = (value: unknown) => {
-    const end = record(value);
-    if (end === null || !("repo" in end)) return value;
-    const repo = record(end.repo);
-    return {
-      ...end,
-      repo: repo && { id: repo.id ?? null, full_name: repo.full_name ?? null },
-    };
-  };
-  return { ...pull, base: side(pull.base), head: side(pull.head) };
 }
 
 /** Fingerprint the REST observations on which the last thread inventory was based. */
@@ -830,7 +810,8 @@ export function worldReader(
   async function repo(
     context: UnitContext,
     repository: string,
-    { target, held }: WorldReadTarget,
+    target: string,
+    held: HeldTarget["facts"] | undefined,
   ): Promise<OutboundOutcome<WorldReadAnswer>> {
     const answer = await pages(
       context,
@@ -844,7 +825,7 @@ export function worldReader(
       context,
       repository,
       version,
-      held?.facts,
+      held,
     );
     if (!extras.ok) return extras;
     const writes: TargetWrite[] = [];
@@ -951,7 +932,12 @@ export function worldReader(
         if (input.kind === "pull")
           return pull(context, partition.value.repository, input);
         if (input.kind === "repo")
-          return repo(context, partition.value.repository, input);
+          return repo(
+            context,
+            partition.value.repository,
+            input.target,
+            input.held?.facts,
+          );
         if (input.kind === "issue")
           return readGitHubIssue(
             { rest, pages },
