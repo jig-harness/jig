@@ -17,7 +17,7 @@ import {
 } from "../../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { freshState } from "../../../skills/drive-pr/scripts/lib/state/schema.ts";
 import { MERGE_PAGES } from "../world-repository.ts";
-import { repositoryAnswer } from "./fake-ports.ts";
+import { pullDetailsAnswer, repositoryAnswer } from "./fake-ports.ts";
 
 const linearId = "01234567-89ab-cdef-0123-456789abcdef";
 const now = 1_800_000_000_000;
@@ -39,28 +39,6 @@ const pull = {
   head: { sha: head },
   labels: [{ name: "drive" }],
 };
-
-/** The details query's answer: `threads` (each id and whether it is resolved) and the issues `closing` names. */
-function detailsAnswer(
-  threads: { id: string; isResolved: boolean }[] = [],
-  closing: { number: number; repository: { nameWithOwner: string } }[] = [],
-): OutboundOutcome<OutboundAnswer> {
-  return ok({
-    body: {
-      repository: {
-        pullRequest: {
-          reviewThreads: { pageInfo: { hasNextPage: false }, nodes: threads },
-          closingIssuesReferences: {
-            pageInfo: { hasNextPage: false },
-            nodes: closing,
-          },
-        },
-      },
-    },
-    status: 200,
-    notModified: false,
-  });
-}
 
 test("a repository read publishes its open inventory and seeds each pull target", async () => {
   const calls: OutboundRequest[] = [];
@@ -116,7 +94,7 @@ test("revalidates every REST resource and reads threads on every active pull ref
         call: async (_context, request) => {
           calls.push(request);
           if (request.path === "/graphql")
-            return detailsAnswer(
+            return pullDetailsAnswer(
               [{ id: "thread", isResolved: true }],
               [{ number: 3, repository: { nameWithOwner: repository } }],
             );
@@ -222,7 +200,7 @@ test("a trusted running ledger triggers active details even when its conversatio
       outbound: {
         call: async (_context, request) => {
           calls.push(request);
-          if (request.path === "/graphql") return detailsAnswer();
+          if (request.path === "/graphql") return pullDetailsAnswer();
           let body: unknown = [];
           if (request.path.endsWith("/pulls/7")) body = { ...pull, labels: [] };
           if (request.path.includes("/check-runs?")) body = { check_runs: [] };
@@ -303,7 +281,7 @@ test("the process reader classifies running, idle and malformed ledgers", async 
       clock: { now: () => now },
       outbound: {
         call: async (_context, request) => {
-          if (request.path === "/graphql") return detailsAnswer();
+          if (request.path === "/graphql") return pullDetailsAnswer();
           let body: unknown = [];
           if (request.path.endsWith("/pulls/7")) body = { ...pull, labels: [] };
           if (request.path.includes("/check-runs?")) body = { check_runs: [] };
@@ -327,32 +305,33 @@ test("the process reader classifies running, idle and malformed ledgers", async 
       (fact) => fact.fact === "driveLedgerMayBeActive",
     )?.value;
   };
-  // A bot's association is `NONE` for every reader, and a host may drive under
-  // a bot login; the host still identifies its canonical ledger as its own.
-  expect(await activity()).toBe(true);
-  comments = [
-    {
-      ...by("drive-bot[bot]", "NONE"),
-      body: ledger("stopped"),
-    },
+  const scenarios: [unknown[], boolean][] = [
+    [comments, true],
+    [[{ ...by("drive-bot[bot]", "NONE"), body: ledger("stopped") }], false],
+    [[by("private-member", "CONTRIBUTOR")], true],
+    [
+      [
+        {
+          ...by("private-member", "CONTRIBUTOR"),
+          body: runningLedger.replace('"ledgerVersion":2', '"ledgerVersion":9'),
+        },
+      ],
+      true,
+    ],
+    [
+      [
+        {
+          ...by("private-member", "CONTRIBUTOR"),
+          body: "<!-- drive-pr-ledger -->",
+        },
+      ],
+      true,
+    ],
   ];
-  expect(await activity()).toBe(false);
-  comments = [by("private-member", "CONTRIBUTOR")];
-  expect(await activity()).toBe(true);
-  comments = [
-    {
-      ...by("private-member", "CONTRIBUTOR"),
-      body: runningLedger.replace('"ledgerVersion":2', '"ledgerVersion":9'),
-    },
-  ];
-  expect(await activity()).toBe(true);
-  comments = [
-    {
-      ...by("private-member", "CONTRIBUTOR"),
-      body: "<!-- drive-pr-ledger -->",
-    },
-  ];
-  expect(await activity()).toBe(true);
+  for (const [nextComments, expectedActive] of scenarios) {
+    comments = nextComments;
+    expect(await activity()).toBe(expectedActive);
+  }
 });
 
 test("Linear inventory pages use the full served queue and preserve source versions", async () => {
@@ -425,7 +404,7 @@ test("a malformed pull resource row refuses the read without replacing its held 
       clock: { now: () => now },
       outbound: {
         call: async (_context, request) => {
-          if (request.path === "/graphql") return detailsAnswer();
+          if (request.path === "/graphql") return pullDetailsAnswer();
           let body: unknown = [];
           if (request.path.endsWith("/pulls/7")) body = pull;
           if (request.path.includes("/labels?")) body = pull.labels;
@@ -725,7 +704,7 @@ test("a pull request read keeps its conversation's comments", async () => {
       clock: { now: () => now },
       outbound: {
         call: async (_context, request) => {
-          if (request.path === "/graphql") return detailsAnswer();
+          if (request.path === "/graphql") return pullDetailsAnswer();
           let body: unknown = [];
           if (request.path.endsWith("/pulls/7")) body = pull;
           if (request.path.includes("/labels?")) body = pull.labels;
@@ -774,7 +753,7 @@ test("a pull request with more comments than the copy holds keeps none of them, 
       clock: { now: () => now },
       outbound: {
         call: async (_context, request) => {
-          if (request.path === "/graphql") return detailsAnswer();
+          if (request.path === "/graphql") return pullDetailsAnswer();
           let body: unknown = [];
           if (request.path.endsWith("/pulls/7")) body = pull;
           if (request.path.includes("/labels?")) body = pull.labels;
