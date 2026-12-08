@@ -226,7 +226,7 @@ export async function readForge(
     prefetch(reads.comments, repo.slug, toRead);
     const unlabeled = out.open.length - toRead.length;
     const adoption = adoptionOf(section, out.login);
-    const readHead = reads.baseHead?.(repo.slug);
+    const readHead = reads.baseHead?.(repo.slug, repo.path);
     out.drives = await readDrives(
       repo.slug,
       out.login,

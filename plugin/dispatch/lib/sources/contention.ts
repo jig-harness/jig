@@ -18,7 +18,12 @@ import {
   UNREAD_CONTENTION,
 } from "../contention.ts";
 import { catalogRefusal } from "../configuration-refusals.ts";
-import { defaultBranchFile, type ListedPr } from "../forge.ts";
+import type { ListedPr } from "../forge.ts";
+import {
+  type CloneReads,
+  clonedBranchHead,
+  clonedFile,
+} from "../clone-reads.ts";
 import {
   type FilesObservation,
   observePrFiles,
@@ -126,6 +131,7 @@ export async function observeContention(
   threads: (pr: number) => Promise<Outcome<number>>,
   skipped: string | null = null,
   bound?: TickBound,
+  clone?: CloneReads,
 ): Promise<{
   serialized: Contention;
   prFiles?: FilesObservation;
@@ -144,6 +150,9 @@ export async function observeContention(
     nowMs,
     skipped,
     bound,
+    undefined,
+    undefined,
+    clonedBranchHead(clone, repo.path),
   );
   report.prFiles = summarizePrFiles(prFiles.evidence);
   // A file read can fail even when no serialized group consumes that PR.
@@ -188,7 +197,7 @@ export async function observeContention(
         const text = await heldRead(
           bound,
           "the change-area catalog was read",
-          () => defaultBranchFile(repo, relative.value),
+          () => clonedFile(clone, repo, relative.value),
         );
         if (text.ok) catalogText = text.value;
         return text;

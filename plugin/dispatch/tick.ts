@@ -136,6 +136,7 @@ import {
 import { copyLog, recordTickHealth, writeTickLine } from "./lib/tick-line.ts";
 import { actLocks, waitForActLock } from "./lib/tick-act-lock.ts";
 import { rerunsHeld } from "./lib/rerun-gate.ts";
+import { cloneReads } from "./lib/clone-reads.ts";
 import { fillBudgets, tickReads } from "./lib/tick-reads.ts";
 import {
   actTurn,
@@ -249,7 +250,6 @@ async function startTick(
   // One bound for every read the tick makes, from the launcher's deadline; none when no launcher bounds it.
   const bound = boundAt(deadlineOf(machine, startedMs));
   const read = await readLaunches();
-  const reads = tickReads(runtime, options.poolSize, bound);
   const receipt: TickReceipt = {
     version: 1,
     runId,
@@ -263,6 +263,13 @@ async function startTick(
     repos: [],
   };
   const hub = await beginHubTick(machine);
+  // An enrolled tick reads refs and files through its checkouts' clones.
+  const reads = tickReads(
+    runtime,
+    options.poolSize,
+    bound,
+    hub === undefined ? undefined : cloneReads(bound),
+  );
   const hubStatus = hub?.status();
   if (hubStatus !== undefined) receipt.hub = hubStatus;
   const context: TickContext = {

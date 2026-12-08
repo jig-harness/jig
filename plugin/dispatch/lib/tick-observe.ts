@@ -561,6 +561,7 @@ export async function observeRepo(
         threads,
         stillSkipped,
         context.bound,
+        reads.clone,
       );
     }),
   );

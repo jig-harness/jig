@@ -16,8 +16,8 @@
  *   repository's own `HEAD` still names that branch, and fetching it. The
  *   hub's GitHub App has no Contents permission, so the hub keeps no file;
  *   the clone's fetch is a Git read, not a call against the forge's API
- *   limits. It takes at most `CLONE_READ_SEC`, and leaves
- *   `FALLBACK_RESERVE_SEC` of the tick's bound for the forge's read: a clone
+ *   limits. It takes at most `cloneReadSeconds` of the tick's bound, leaving
+ *   the rest for the forge's read: a clone
  *   that cannot be trusted, a fetch that fails or no time left reads the
  *   file on the forge, as without a hub, and the log says why.
  * - **The forge's part**: the open pull requests with their drive ledgers,
@@ -49,6 +49,7 @@
  */
 import type { Held } from "./hub-forge-facts.ts";
 import { forgeBranchFile } from "../../shared/clone-file.ts";
+import { cloneReadSeconds } from "./clone-reads.ts";
 import { OVERLAY_RELPATH } from "../../shared/config-layers.ts";
 import { swallow } from "../../shared/errors.ts";
 import { log } from "../../shared/log.ts";
@@ -66,7 +67,7 @@ import {
 } from "./hub-forge.ts";
 import type { HubHeld, HubTick } from "./hub-tick.ts";
 import { pool } from "./pool.ts";
-import { secondsLeft, type TickBound } from "./sources/bounded.ts";
+import type { TickBound } from "./sources/bounded.ts";
 import { releaseStationOn } from "./release-handoff.ts";
 import { readForge } from "./tick-forge.ts";
 import type { OpenedRepo } from "./tick-observe.ts";
@@ -78,6 +79,8 @@ import {
   forgeFacts,
   type WorldView,
 } from "./world-view.ts";
+
+export { cloneReadSeconds } from "./clone-reads.ts";
 
 /** A repository's held copy, with its own facts as the tick names them. */
 interface HeldRepository {
@@ -118,28 +121,6 @@ async function readRepository(
   );
   const slot = answer?.[0];
   return repositoryFacts(typeof slot === "object" ? slot : null);
-}
-
-/** The longest the clone's read of the configuration may take. */
-const CLONE_READ_SEC = 10;
-
-/** What the clone's read leaves of the tick's bound for the forge's read, should it fail. */
-const FALLBACK_RESERVE_SEC = 10;
-
-/**
- * The seconds the clone's read of the configuration may take within
- * `bound`: at most `CLONE_READ_SEC`, leaving `FALLBACK_RESERVE_SEC` for the
- * forge's read should it fail; null when less than a second is left for it.
- */
-export function cloneReadSeconds(bound: TickBound | undefined): number | null {
-  const left = secondsLeft(bound);
-  const seconds = Math.min(
-    CLONE_READ_SEC,
-    left === undefined
-      ? CLONE_READ_SEC
-      : Math.floor(left - FALLBACK_RESERVE_SEC),
-  );
-  return seconds >= 1 ? seconds : null;
 }
 
 /** The forge's login, or undefined when it does not read: the direct read reads it again and reports its failure on its record. */

@@ -32,6 +32,7 @@
  * and the runtime (`tick-apply.ts`).
  */
 import { baseHeads, type ReadBaseHead } from "./sources/base-heads.ts";
+import { type CloneReads, clonedBranchHead } from "./clone-reads.ts";
 import { coalesce } from "../../shared/outbound/coalesce.ts";
 import { ghCacheDir } from "../../shared/gh-conditional.ts";
 import { OutboundError } from "../../shared/outbound/failure.ts";
@@ -105,7 +106,10 @@ export type RepositoryOutcome = Outcome<RepositoryRead, "unreadable">;
 export type CommentsOutcome = Outcome<CommentsRead, "unreadable">;
 
 export interface TickReads {
-  baseHead?: (slug: string) => ReadBaseHead;
+  /** The heads of `slug`'s base branches, read once a tick each; through the clone at `path` where the tick reads clones. */
+  baseHead?: (slug: string, path?: string) => ReadBaseHead;
+  /** The refs and files an enrolled tick reads through its checkouts' clones; absent on a tick without a hub. */
+  clone?: CloneReads;
   /** The query of the checkout at `path`, read once per tick; the open pull requests' comments it read in full fill `comments`. */
   repository(path: string): Promise<RepositoryOutcome>;
   /** Drop the query of the checkout at `path` and the comments it seeded, so the next read of it queries the forge again. */
@@ -278,12 +282,15 @@ function readLogin(bound: TickBound | undefined): Promise<string | null> {
 /**
  * One tick's shared reads, its pool `poolSize` reads wide, its forge reads
  * kept to `bound` where the tick has one; a write the tick makes on a
- * merged pull request drops its kept marker read too.
+ * merged pull request drops its kept marker read too. With `clone`, an
+ * enrolled tick's reads through its checkouts' clones, the base branch
+ * heads are read there first.
  */
 export function tickReads(
   runtime: SessionRuntime,
   poolSize?: number,
   bound?: TickBound,
+  clone?: CloneReads,
 ): TickReads {
   const singletonReads = new Map<string, Promise<unknown>>();
   const reads = pool(poolSize);
@@ -301,10 +308,15 @@ export function tickReads(
   const repositories = new Map<string, Promise<RepositoryOutcome>>();
   const heads = new Map<string, ReadBaseHead>();
   return {
-    baseHead(slug) {
+    baseHead(slug, path) {
       const known = heads.get(slug);
       if (known !== undefined) return known;
-      const readHead = baseHeads(slug, (read) => reads.run(read), bound);
+      const readHead = baseHeads(
+        slug,
+        (read) => reads.run(read),
+        bound,
+        path === undefined ? undefined : clonedBranchHead(clone, path),
+      );
       heads.set(slug, readHead);
       return readHead;
     },
@@ -343,6 +355,7 @@ export function tickReads(
         reads.run(readBudget),
       ) as Promise<TickBudget>,
     pool: reads,
+    ...(clone === undefined ? {} : { clone }),
     servedViews: Object.assign(new Map(), bound === undefined ? {} : { bound }),
     ...(bound === undefined ? {} : { bound }),
   };
