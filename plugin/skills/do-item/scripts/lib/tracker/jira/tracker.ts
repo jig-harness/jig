@@ -42,6 +42,7 @@ import type {
   IssueSummary,
   RelationType,
   Tracker,
+  UnrelateType,
 } from "../port.ts";
 import { CLOSED_STATE_TYPES, TrackerRequestError } from "../port.ts";
 import { TrackerConfigError } from "../config-error.ts";
@@ -51,6 +52,7 @@ import {
   checkPriority,
   checkRelation,
   checkSearchText,
+  checkUnrelation,
   refuseSameIssue,
   requireTitle,
 } from "../requests.ts";
@@ -72,7 +74,7 @@ import { type JiraIssue, record, stateInputOf, str } from "./read.ts";
 import { fieldOfLabel, inProject, openClause, quote } from "./jql.ts";
 import { isResolvedState } from "./model.ts";
 import { reportOperations } from "./reports.ts";
-import { relationsOf } from "./relations.ts";
+import { relationOfLink, relationsOf } from "./relations.ts";
 import { JiraApiError, offsetPages } from "./transport.ts";
 
 /** A label Jira accepts: no whitespace, at most 255 characters. */
@@ -392,6 +394,37 @@ export function jiraTracker(client: Client): Tracker {
       },
       signal,
     );
+  }
+
+  /** Remove every link, of any type `link_types` lists, that records `key` blocks `target`. */
+  async function unlink(
+    key: string,
+    type: UnrelateType,
+    target: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    checkUnrelation(key, type, target);
+    const types = await client.linkTypes(signal);
+    const [from, to] = [
+      await client.mustIssue(key, signal),
+      await client.mustIssue(target, signal),
+    ];
+    refuseSameIssue([from.id, to.id], key, target, from.key);
+    const held = from.links.filter((l) => {
+      const relation = relationOfLink(l, types);
+      return relation?.type === type && relation.issue === to.key;
+    });
+    const ids = held.flatMap((l) => (l.id === null ? [] : [l.id]));
+    if (ids.length < held.length)
+      throw new JiraApiError(
+        `issue ${from.key}: a link recording that it ${type} ${to.key} carries no id, so it cannot be removed`,
+      );
+    for (const id of ids)
+      await transport(
+        { method: "DELETE", path: `issueLink/${encodeURIComponent(id)}` },
+        signal,
+      );
+    return ids.length > 0;
   }
 
   const tracker: CoreTracker = {
@@ -791,6 +824,7 @@ export function jiraTracker(client: Client): Tracker {
     },
 
     relate: link,
+    unrelate: unlink,
   };
   tracker.facetReport = (options) => stores.report(options);
   return withFacets(tracker, client.facets, stores.own);

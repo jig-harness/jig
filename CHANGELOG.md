@@ -404,6 +404,18 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.385.0] - 2026-12-08
+
+### Added
+
+- The tracker interface removes a `blocks` relation: `unrelate(key, "blocks", target)`
+  on GitHub Issues (its issue dependency), Linear (its relation) and Jira (each
+  link of a type `issue_tracker.jira.link_types.blocks` lists), and
+  `tracker.ts unrelate <issue-key> blocks <target-key>`, which prints
+  `removed: false` and writes nothing when the tracker holds no such relation.
+  Each removal goes through the adapter's transport and is counted in the cost
+  ledger. Nothing calls it yet; the epic planner will.
+
 ## [0.384.0] - 2026-12-08
 
 The scheduled jobs now run only a plugin copy that is a release.
@@ -13780,7 +13792,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.384.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.385.0...HEAD
+[0.385.0]: https://github.com/jig-harness/jig/compare/v0.384.0...v0.385.0
 [0.384.0]: https://github.com/jig-harness/jig/compare/v0.383.0...v0.384.0
 [0.383.0]: https://github.com/jig-harness/jig/compare/v0.382.0...v0.383.0
 [0.382.0]: https://github.com/jig-harness/jig/compare/v0.381.1...v0.382.0

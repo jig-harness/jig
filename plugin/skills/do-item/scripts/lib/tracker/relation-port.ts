@@ -6,6 +6,11 @@ export const RELATION_TYPES = ["blocks", "related", "duplicate"] as const;
 
 export type RelationType = (typeof RELATION_TYPES)[number];
 
+/** The relations `unrelate` can remove. */
+export const UNRELATE_TYPES = ["blocks"] as const;
+
+export type UnrelateType = (typeof UNRELATE_TYPES)[number];
+
 /**
  * One relation of an issue, seen from that issue: `blocks` it blocks
  * `issue`, `blocked_by` `issue` blocks it; `duplicate` it is a duplicate of
