@@ -436,6 +436,36 @@ describe("provider loopback forwarder", () => {
   });
 });
 
+/** A machine file with one account on the `openscale` compatible profile. */
+function openscaleConfig(harness: "codex" | "claude-code", configDir?: string) {
+  const codex = harness === "codex";
+  return parseMachineConfigText(
+    dump({
+      credential_command: ["op", "read", "--no-newline"],
+      provider_profiles: {
+        openscale: {
+          protocol: codex ? "openai-responses" : "anthropic-messages",
+          credential_env: codex ? "OPENAI_API_KEY" : "ANTHROPIC_AUTH_TOKEN",
+          allowed_hosts: ["api.openscale.so"],
+        },
+      },
+      accounts: [
+        {
+          name: codex ? "openscale-codex" : "openscale-claude",
+          kind: "provider",
+          harness,
+          provider: "openscale",
+          base_url: `https://api.openscale.so/${codex ? "v1" : "anthropic"}`,
+          credential: REFERENCE,
+          spend_cap: { daily: "20.00" },
+          ...(configDir === undefined ? {} : { config_dir: configDir }),
+        },
+      ],
+    }),
+    "machine",
+  );
+}
+
 describe("hardening guards for Codex pass args and Claude settings", () => {
   it("refuses Codex compatible-profile admission and launch when drive.codex_pass_args overrides provider routing", () => {
     for (const args of [
@@ -452,30 +482,7 @@ describe("hardening guards for Codex pass args and Claude settings", () => {
       codexProfileRoutingArgProblem(["--dangerously-bypass-hook-trust"]),
     ).toBeUndefined();
 
-    const parsed = parseMachineConfigText(
-      dump({
-        credential_command: ["op", "read", "--no-newline"],
-        provider_profiles: {
-          openscale: {
-            protocol: "openai-responses",
-            credential_env: "OPENAI_API_KEY",
-            allowed_hosts: ["api.openscale.so"],
-          },
-        },
-        accounts: [
-          {
-            name: "openscale-codex",
-            kind: "provider",
-            harness: "codex",
-            provider: "openscale",
-            base_url: "https://api.openscale.so/v1",
-            credential: REFERENCE,
-            spend_cap: { daily: "20.00" },
-          },
-        ],
-      }),
-      "machine",
-    );
+    const parsed = openscaleConfig("codex");
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     const held = notAdmitted(parsed.value.accounts, 600, {
@@ -590,30 +597,7 @@ describe("compatible profile admission and end-to-end wrapper passes", () => {
   it("keeps a compatible profile held when its harness has no redirect-guarded request path", () => {
     const restore = setRedirectGuardSupport(() => false);
     try {
-      const parsed = parseMachineConfigText(
-        dump({
-          credential_command: ["op", "read", "--no-newline"],
-          provider_profiles: {
-            openscale: {
-              protocol: "anthropic-messages",
-              credential_env: "ANTHROPIC_AUTH_TOKEN",
-              allowed_hosts: ["api.openscale.so"],
-            },
-          },
-          accounts: [
-            {
-              name: "openscale-claude",
-              kind: "provider",
-              harness: "claude-code",
-              provider: "openscale",
-              base_url: "https://api.openscale.so/anthropic",
-              credential: REFERENCE,
-              spend_cap: { daily: "20.00" },
-            },
-          ],
-        }),
-        "machine",
-      );
+      const parsed = openscaleConfig("claude-code");
       expect(parsed.ok).toBe(true);
       if (!parsed.ok) return;
       const [account] = parsed.value.accounts;
@@ -639,31 +623,7 @@ describe("compatible profile admission and end-to-end wrapper passes", () => {
         env: { ANTHROPIC_BASE_URL: "https://api.openscale.so/anthropic" },
       }),
     );
-    const parsed = parseMachineConfigText(
-      dump({
-        credential_command: ["op", "read", "--no-newline"],
-        provider_profiles: {
-          openscale: {
-            protocol: "anthropic-messages",
-            credential_env: "ANTHROPIC_AUTH_TOKEN",
-            allowed_hosts: ["api.openscale.so"],
-          },
-        },
-        accounts: [
-          {
-            name: "openscale-claude",
-            kind: "provider",
-            harness: "claude-code",
-            provider: "openscale",
-            base_url: "https://api.openscale.so/anthropic",
-            credential: REFERENCE,
-            spend_cap: { daily: "20.00" },
-            config_dir: configDir,
-          },
-        ],
-      }),
-      "machine",
-    );
+    const parsed = openscaleConfig("claude-code", configDir);
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     const [account] = parsed.value.accounts;

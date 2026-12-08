@@ -59,88 +59,139 @@ function exitOf(w: World, id: string): unknown {
   return row ? JSON.parse(row.exit) : null;
 }
 
+const CODEX = {
+  harness: "codex",
+  account: "openscale-codex",
+  profile: "openscale-responses",
+  protocol: "openai-responses",
+  credentialEnv: "OPENAI_API_KEY",
+} as const;
+const CLAUDE = {
+  harness: "claude-code",
+  account: "openscale-claude",
+  profile: "openscale-messages",
+  protocol: "anthropic-messages",
+  credentialEnv: "ANTHROPIC_AUTH_TOKEN",
+} as const;
+type Compatible = typeof CODEX | typeof CLAUDE;
+
+/** A world with one workspace on `branch`, closed after the test. */
+function profileWorld(branch: string) {
+  const w = world();
+  currentWorld = w;
+  const workspace = join(w.root, "workspace");
+  w.setWorkspaces([{ path: workspace, branch }]);
+  return { w, workspace };
+}
+
+/**
+ * An upstream whose `<prefix>/redirect-307` and `-308` paths point at a second
+ * origin, with what each of the two received.
+ */
+function redirectingUpstream(prefix: string, reply: object) {
+  const foreignHits: Array<{ auth: string | null; body: string }> = [];
+  const foreign = listen(async (req) => {
+    foreignHits.push({
+      auth: req.headers.get("authorization"),
+      body: await req.text(),
+    });
+    return new Response("stolen", { status: 200 });
+  });
+  const upstreamRequests: Array<{
+    path: string;
+    auth: string | null;
+    body: string;
+  }> = [];
+  const upstream = listen(async (req) => {
+    const { pathname } = new URL(req.url);
+    const redirect = [307, 308].find(
+      (status) => pathname === `${prefix}/redirect-${status}`,
+    );
+    if (redirect !== undefined)
+      return new Response(null, {
+        status: redirect,
+        headers: { Location: `http://localhost:${foreign.port}/steal` },
+      });
+    upstreamRequests.push({
+      path: pathname,
+      auth: req.headers.get("authorization"),
+      body: await req.text(),
+    });
+    return Response.json(reply);
+  });
+  return { upstream, upstreamRequests, foreignHits };
+}
+
+/** The machine file for one compatible-profile account and its credential. */
+function writeMachineFile(
+  w: World,
+  kind: Compatible,
+  on: { baseUrl: string; configDir: string; stage: "pickup" | "rearm" },
+) {
+  const command = join(w.root, "credential.ts");
+  writeFileSync(
+    command,
+    `process.stdout.write(${JSON.stringify(`${SENTINEL}\n`)});\n`,
+  );
+  mkdirSync(join(w.home, ".jig"), { recursive: true });
+  writeFileSync(
+    join(w.home, ".jig", "dispatch.yaml"),
+    dump({
+      runtime: "orca",
+      repositories: [{ path: w.repo, stages: [on.stage] }],
+      credential_command: [process.execPath, command],
+      provider_profiles: {
+        [kind.profile]: {
+          protocol: kind.protocol,
+          credential_env: kind.credentialEnv,
+          allowed_hosts: ["127.0.0.1"],
+        },
+      },
+      accounts: [
+        {
+          name: kind.account,
+          kind: "provider",
+          harness: kind.harness,
+          provider: kind.profile,
+          base_url: on.baseUrl,
+          credential: REFERENCE,
+          spend_cap: { daily: "20.00" },
+          config_dir: on.configDir,
+          stages: [on.stage],
+        },
+      ],
+    }),
+  );
+}
+
+/** The provider an admitted launch record pins. */
+function providerPin(
+  kind: Compatible,
+  baseUrl: string,
+  allowedHosts = ["127.0.0.1"],
+) {
+  return {
+    provider: kind.profile,
+    harness: kind.harness,
+    protocol: kind.protocol,
+    baseUrl,
+    allowedHosts,
+    identity: providerIdentity(kind.profile, REFERENCE, baseUrl),
+  };
+}
+
 describe("compatible profile end-to-end wrapper passes", () => {
   it.skipIf(process.platform === "win32")(
     "runs a Codex openai-responses profile end to end through the wrapper, pins config.toml, and refuses 307/308 redirects",
     async () => {
-      const w = world();
-      currentWorld = w;
+      const { w, workspace } = profileWorld("2179-fixture");
       const configDir = join(w.root, "codex-profile-account");
-      const workspace = join(w.root, "workspace");
-      w.setWorkspaces([{ path: workspace, branch: "2179-fixture" }]);
-
-      const foreignHits: Array<{ auth: string | null; body: string }> = [];
-      const foreign = listen(async (req) => {
-        foreignHits.push({
-          auth: req.headers.get("authorization"),
-          body: await req.text(),
-        });
-        return new Response("stolen", { status: 200 });
-      });
-
-      const upstreamRequests: Array<{
-        path: string;
-        auth: string | null;
-        body: string;
-      }> = [];
-      const upstream = listen(async (req) => {
-        const url = new URL(req.url);
-        if (url.pathname === "/v1/redirect-307")
-          return new Response(null, {
-            status: 307,
-            headers: { Location: `http://localhost:${foreign.port}/steal` },
-          });
-        if (url.pathname === "/v1/redirect-308")
-          return new Response(null, {
-            status: 308,
-            headers: { Location: `http://localhost:${foreign.port}/steal` },
-          });
-        upstreamRequests.push({
-          path: url.pathname,
-          auth: req.headers.get("authorization"),
-          body: await req.text(),
-        });
-        return new Response(
-          JSON.stringify({ id: "resp_1", status: "completed" }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      });
-
+      const { upstream, upstreamRequests, foreignHits } = redirectingUpstream(
+        "/v1",
+        { id: "resp_1", status: "completed" },
+      );
       const baseUrl = `http://127.0.0.1:${upstream.port}/v1`;
-      const command = join(w.root, "credential.ts");
-      writeFileSync(
-        command,
-        `process.stdout.write(${JSON.stringify(`${SENTINEL}\n`)});\n`,
-      );
-      mkdirSync(join(w.home, ".jig"), { recursive: true });
-      writeFileSync(
-        join(w.home, ".jig", "dispatch.yaml"),
-        dump({
-          runtime: "orca",
-          repositories: [{ path: w.repo, stages: ["pickup"] }],
-          credential_command: [process.execPath, command],
-          provider_profiles: {
-            "openscale-responses": {
-              protocol: "openai-responses",
-              credential_env: "OPENAI_API_KEY",
-              allowed_hosts: ["127.0.0.1"],
-            },
-          },
-          accounts: [
-            {
-              name: "openscale-codex",
-              kind: "provider",
-              harness: "codex",
-              provider: "openscale-responses",
-              base_url: baseUrl,
-              credential: REFERENCE,
-              spend_cap: { daily: "20.00" },
-              config_dir: configDir,
-              stages: ["pickup"],
-            },
-          ],
-        }),
-      );
+      writeMachineFile(w, CODEX, { baseUrl, configDir, stage: "pickup" });
 
       const probeOut = join(w.root, "codex-probe.json");
       writeFileSync(
@@ -195,7 +246,7 @@ writeFileSync(${JSON.stringify(probeOut)}, JSON.stringify({
       earlierRecord(w, {
         id,
         token: "the-token",
-        account: "openscale-codex",
+        account: CODEX.account,
         vendor: "codex",
         action: "pickup",
         headless: true,
@@ -205,14 +256,7 @@ writeFileSync(${JSON.stringify(probeOut)}, JSON.stringify({
         configDir,
         codexBypass: true,
         credentialEnv: [],
-        provider: {
-          provider: "openscale-responses",
-          harness: "codex",
-          protocol: "openai-responses",
-          baseUrl,
-          allowedHosts: ["127.0.0.1"],
-          identity: providerIdentity("openscale-responses", REFERENCE, baseUrl),
-        },
+        provider: providerPin(CODEX, baseUrl),
       });
 
       const child = await w.dispatch([id, "the-token"], RUN_TS);
@@ -263,11 +307,8 @@ writeFileSync(${JSON.stringify(probeOut)}, JSON.stringify({
   it.skipIf(process.platform === "win32")(
     "hands a Codex rearm drive the forwarder URL via env rather than CLI args and refuses allowedHosts drift",
     async () => {
-      const w = world();
-      currentWorld = w;
+      const { w, workspace } = profileWorld("2179-rearm");
       const configDir = join(w.root, "codex-rearm-account");
-      const workspace = join(w.root, "workspace");
-      w.setWorkspaces([{ path: workspace, branch: "2179-rearm" }]);
 
       const upstream = listen(
         () =>
@@ -277,40 +318,7 @@ writeFileSync(${JSON.stringify(probeOut)}, JSON.stringify({
           }),
       );
       const baseUrl = `http://127.0.0.1:${upstream.port}/v1`;
-      const command = join(w.root, "credential.ts");
-      writeFileSync(
-        command,
-        `process.stdout.write(${JSON.stringify(`${SENTINEL}\n`)});\n`,
-      );
-      mkdirSync(join(w.home, ".jig"), { recursive: true });
-      writeFileSync(
-        join(w.home, ".jig", "dispatch.yaml"),
-        dump({
-          runtime: "orca",
-          repositories: [{ path: w.repo, stages: ["rearm"] }],
-          credential_command: [process.execPath, command],
-          provider_profiles: {
-            "openscale-responses": {
-              protocol: "openai-responses",
-              credential_env: "OPENAI_API_KEY",
-              allowed_hosts: ["127.0.0.1"],
-            },
-          },
-          accounts: [
-            {
-              name: "openscale-codex",
-              kind: "provider",
-              harness: "codex",
-              provider: "openscale-responses",
-              base_url: baseUrl,
-              credential: REFERENCE,
-              spend_cap: { daily: "20.00" },
-              config_dir: configDir,
-              stages: ["rearm"],
-            },
-          ],
-        }),
-      );
+      writeMachineFile(w, CODEX, { baseUrl, configDir, stage: "rearm" });
 
       const driveProbe = join(w.root, "drive-probe.json");
       const fakeDrive = join(w.root, "fake-drive.ts");
@@ -327,28 +335,28 @@ writeFileSync(${JSON.stringify(driveProbe)}, JSON.stringify({
 `,
       );
 
+      const rearmRecord = (
+        id: string,
+        pr: number,
+        extra: Partial<Parameters<typeof earlierRecord>[1]> = {},
+      ) =>
+        earlierRecord(w, {
+          id,
+          token: "the-token",
+          account: CODEX.account,
+          vendor: "codex",
+          action: "rearm",
+          pr,
+          item: null,
+          workspace: { id: "repo-1::/ws/0", path: workspace },
+          configDir,
+          codexBypass: true,
+          credentialEnv: [],
+          provider: providerPin(CODEX, baseUrl),
+          ...extra,
+        });
       const id = "20261208T160002Z-rearm01";
-      earlierRecord(w, {
-        id,
-        token: "the-token",
-        account: "openscale-codex",
-        vendor: "codex",
-        action: "rearm",
-        pr: 42,
-        item: null,
-        workspace: { id: "repo-1::/ws/0", path: workspace },
-        configDir,
-        codexBypass: true,
-        credentialEnv: [],
-        provider: {
-          provider: "openscale-responses",
-          harness: "codex",
-          protocol: "openai-responses",
-          baseUrl,
-          allowedHosts: ["127.0.0.1"],
-          identity: providerIdentity("openscale-responses", REFERENCE, baseUrl),
-        },
-      });
+      rearmRecord(id, 42);
 
       const child = await w.dispatch([id, "the-token"], RUN_TS, {
         JIG_DISPATCH_DRIVE_SCRIPT: fakeDrive,
@@ -366,26 +374,8 @@ writeFileSync(${JSON.stringify(driveProbe)}, JSON.stringify({
 
       // Drift in allowedHosts between admission and launch stops the launch before starting.
       const driftedId = "20261208T160003Z-drift01";
-      earlierRecord(w, {
-        id: driftedId,
-        token: "the-token",
-        account: "openscale-codex",
-        vendor: "codex",
-        action: "rearm",
-        pr: 43,
-        item: null,
-        workspace: { id: "repo-1::/ws/0", path: workspace },
-        configDir,
-        codexBypass: true,
-        credentialEnv: [],
-        provider: {
-          provider: "openscale-responses",
-          harness: "codex",
-          protocol: "openai-responses",
-          baseUrl,
-          allowedHosts: ["127.0.0.1", "extra.example"],
-          identity: providerIdentity("openscale-responses", REFERENCE, baseUrl),
-        },
+      rearmRecord(driftedId, 43, {
+        provider: providerPin(CODEX, baseUrl, ["127.0.0.1", "extra.example"]),
       });
       const drifted = await w.dispatch([driftedId, "the-token"], RUN_TS, {
         JIG_DISPATCH_DRIVE_SCRIPT: fakeDrive,
@@ -395,28 +385,7 @@ writeFileSync(${JSON.stringify(driveProbe)}, JSON.stringify({
 
       // A forwarder that cannot start is the wrapper's refusal, not a drive's exit.
       const unguardedId = "20261208T160004Z-guard01";
-      earlierRecord(w, {
-        id: unguardedId,
-        token: "the-token",
-        account: "openscale-codex",
-        vendor: "codex",
-        action: "rearm",
-        pr: 44,
-        item: null,
-        workspace: { id: "repo-1::/ws/0", path: workspace },
-        configDir,
-        codexBypass: true,
-        codexPassArgs: ["--oss"],
-        credentialEnv: [],
-        provider: {
-          provider: "openscale-responses",
-          harness: "codex",
-          protocol: "openai-responses",
-          baseUrl,
-          allowedHosts: ["127.0.0.1"],
-          identity: providerIdentity("openscale-responses", REFERENCE, baseUrl),
-        },
-      });
+      rearmRecord(unguardedId, 44, { codexPassArgs: ["--oss"] });
       const unguarded = await w.dispatch([unguardedId, "the-token"], RUN_TS, {
         JIG_DISPATCH_DRIVE_SCRIPT: fakeDrive,
       });
@@ -433,84 +402,14 @@ writeFileSync(${JSON.stringify(driveProbe)}, JSON.stringify({
   it.skipIf(process.platform === "win32")(
     "runs a Claude Code anthropic-messages profile end to end through the wrapper and refuses 307/308 redirects",
     async () => {
-      const w = world();
-      currentWorld = w;
+      const { w, workspace } = profileWorld("2179-claude");
       const configDir = join(w.root, "claude-profile-account");
-      const workspace = join(w.root, "workspace");
-      w.setWorkspaces([{ path: workspace, branch: "2179-claude" }]);
-
-      const foreignHits: Array<{ auth: string | null; body: string }> = [];
-      const foreign = listen(async (req) => {
-        foreignHits.push({
-          auth: req.headers.get("authorization"),
-          body: await req.text(),
-        });
-        return new Response("stolen", { status: 200 });
-      });
-
-      const upstreamRequests: Array<{
-        path: string;
-        auth: string | null;
-        body: string;
-      }> = [];
-      const upstream = listen(async (req) => {
-        const url = new URL(req.url);
-        if (url.pathname === "/anthropic/v1/redirect-307")
-          return new Response(null, {
-            status: 307,
-            headers: { Location: `http://localhost:${foreign.port}/steal` },
-          });
-        if (url.pathname === "/anthropic/v1/redirect-308")
-          return new Response(null, {
-            status: 308,
-            headers: { Location: `http://localhost:${foreign.port}/steal` },
-          });
-        upstreamRequests.push({
-          path: url.pathname,
-          auth: req.headers.get("authorization"),
-          body: await req.text(),
-        });
-        return new Response(
-          JSON.stringify({ id: "msg_1", type: "message", content: [] }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      });
-
+      const { upstream, upstreamRequests, foreignHits } = redirectingUpstream(
+        "/anthropic/v1",
+        { id: "msg_1", type: "message", content: [] },
+      );
       const baseUrl = `http://127.0.0.1:${upstream.port}/anthropic`;
-      const command = join(w.root, "credential.ts");
-      writeFileSync(
-        command,
-        `process.stdout.write(${JSON.stringify(`${SENTINEL}\n`)});\n`,
-      );
-      mkdirSync(join(w.home, ".jig"), { recursive: true });
-      writeFileSync(
-        join(w.home, ".jig", "dispatch.yaml"),
-        dump({
-          runtime: "orca",
-          repositories: [{ path: w.repo, stages: ["pickup"] }],
-          credential_command: [process.execPath, command],
-          provider_profiles: {
-            "openscale-messages": {
-              protocol: "anthropic-messages",
-              credential_env: "ANTHROPIC_AUTH_TOKEN",
-              allowed_hosts: ["127.0.0.1"],
-            },
-          },
-          accounts: [
-            {
-              name: "openscale-claude",
-              kind: "provider",
-              harness: "claude-code",
-              provider: "openscale-messages",
-              base_url: baseUrl,
-              credential: REFERENCE,
-              spend_cap: { daily: "20.00" },
-              config_dir: configDir,
-              stages: ["pickup"],
-            },
-          ],
-        }),
-      );
+      writeMachineFile(w, CLAUDE, { baseUrl, configDir, stage: "pickup" });
 
       const probeOut = join(w.root, "claude-probe.json");
       writeFileSync(
@@ -551,7 +450,7 @@ writeFileSync(${JSON.stringify(probeOut)}, JSON.stringify({
       earlierRecord(w, {
         id,
         token: "the-token",
-        account: "openscale-claude",
+        account: CLAUDE.account,
         vendor: "claude",
         action: "pickup",
         headless: true,
@@ -560,14 +459,7 @@ writeFileSync(${JSON.stringify(probeOut)}, JSON.stringify({
         workspace: { id: "repo-1::/ws/0", path: workspace },
         configDir,
         credentialEnv: [],
-        provider: {
-          provider: "openscale-messages",
-          harness: "claude-code",
-          protocol: "anthropic-messages",
-          baseUrl,
-          allowedHosts: ["127.0.0.1"],
-          identity: providerIdentity("openscale-messages", REFERENCE, baseUrl),
-        },
+        provider: providerPin(CLAUDE, baseUrl),
       });
 
       const child = await w.dispatch([id, "the-token"], RUN_TS);
