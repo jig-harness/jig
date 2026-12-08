@@ -1638,8 +1638,19 @@ external monitor for the stopped-host notice.
    governed GitHub REST request to `GET /user`; a cache hit makes no network
    request. It reads
    its configuration, branch tips, tags and change-area catalog through
-   the checkout's clone. Fence read-backs, checks at use and reads within
-   the host's fall-back share follow
+   the checkout's clone: one listing of the clone's remote a tick answers
+   every branch tip and tag of the repository, so the base branch heads of
+   serialization and of a stopped drive's conflict and the release
+   station's tags cost no API request, and a clone that cannot be trusted
+   to reach the forge itself sends them to the forge. Its thread samples
+   it counts from the copy's thread inventory of each pull request the
+   copy served. The other pull request reads outside the world view that
+   the App's permissions cover (park threads, the files a pull request
+   changes, reviewer-failure check runs, plan merge proofs and
+   pickup-condition liveness) stay direct until each moves to the hub, in
+   that order of measured cost; the board read, which grants the
+   readiness label, is a check at use. Fence read-backs, checks at use and
+   reads within the host's fall-back share follow
    [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-07--reads-an-enrolled-dispatcher-keeps-v16).
    The fall-back share is built:
    `hello` counts the hosts that share each service's budget from the

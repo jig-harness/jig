@@ -179,6 +179,12 @@ bound.
 Its configuration file it reads in its clone, after
 checking that the clone's remote is the forge's repository and that the
 repository's own `HEAD` still names the default branch, and fetching it.
+Its change-area catalog it fetches the same way, and the base branch heads
+and release tags it reads from one listing of the clone's remote a tick
+(`git ls-remote`), which answers every branch tip and tag of the
+repository; a clone that cannot be trusted to reach the forge itself sends
+them to the forge. The thread samples of its running drives it counts from
+the copy's thread inventory of each pull request the copy served.
 The forge's login it reads with its own credential, and its tracker queues
 on the tracker, as without a hub: the copy does not hold what the tracker
 adapters' queue reads return (the issue fields, types and board status of

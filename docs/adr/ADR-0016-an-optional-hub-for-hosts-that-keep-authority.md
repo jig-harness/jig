@@ -5,7 +5,7 @@ status: amended
 description: "Jig adds an optional shared control plane, the hub: a portable core behind small ports, its state partitioned per repository and per host, run by a process adapter (Bun and SQLite, in a container under its own OS user on a machine that runs sessions) and then a Cloudflare adapter, fed by the forge's and the tracker's signed webhooks with coalesced reads, a re-validation of active targets and an hourly reconciliation sweep, the shared reader of the forge and the tracker for enrolled dispatchers, and a change feed that wakes dispatchers and drive passes instead of their polling; hosts confirm every fact that gates a write on the forge at use and pin the hub's identity at enrollment; building it waits on a week's measurement of what hosts spend; it puts claims with leases in front of the forge and tracker claims, notices a stopped host, serves one view of every host and may offer work; no level of use requires it, hosts keep authority and their own credentials, and a hub that is down returns its hosts to dispatching alone"
 lifecycle: permanent
 version: "1.6"
-last_updated: 2026-12-07
+last_updated: 2026-12-08
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -433,11 +433,31 @@ While the hub answers, an enrolled dispatcher still makes these reads:
   [ADR-0028](ADR-0028-a-person-profile-stays-on-the-host.md), which keeps
   credential-derived information on the host.
 - **Configuration, branch tips, tags and the change-area catalog.** The
-  host reads these with Git through its checkout's clone. These forge
-  reads spend no API quota. The App has no Contents permission. Revisit
-  the split if the App is approved to read those refs and files.
+  host reads these with Git through its checkout's clone. One listing of
+  the clone's remote answers every branch tip and tag of a repository for
+  the tick: the base branch heads that serialization and a stopped drive's
+  conflict compare against, and the release tags the release station
+  waits for. The configuration file and the catalog are fetched the same
+  way. These forge reads spend no API quota. When the clone cannot be
+  trusted to reach the forge itself, the host reads them on the forge. The
+  App has no Contents permission. Revisit the split if the App is approved to read
+  those refs and files.
 - **Fence read-backs and checks at use.** The host reads back its claims
   and checks each fact that gates a write on the system where it writes.
+  These include the board read, which grants or withdraws the readiness
+  label from facts read on a pull request's head and reads the
+  configuration file at the default branch's head in the same query, and
+  the release tag read before a release hand-off opens its tracker item or
+  the steward re-runs a release's failed jobs.
+- **Pull request reads the App covers that have not moved yet.** Park
+  threads, the files a pull request changes, reviewer-failure check runs,
+  plan merge proofs and pickup-condition liveness stay direct until each
+  moves to the hub, in that order, the order of the cost the outbound-call
+  ledger measures for each. A park thread holding a comment whose author's
+  association in the hub's copy is not trusted stays a forge read after
+  the move, as the drive ledgers' comments do. Thread samples have moved:
+  the hub's thread inventory counts each served pull request's unresolved
+  threads.
 - **Reads the hub cannot serve.** The host reads within its fall-back
   share when the hub does not answer or cannot supply a complete,
   current copy. Reads outside the world view that stay direct after
