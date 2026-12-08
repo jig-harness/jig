@@ -138,8 +138,7 @@ import { resolve } from "node:path";
 import { swallow } from "../shared/errors.ts";
 import { passOutput } from "./lib/pass-output.ts";
 import { captureIdentity, type ProcessIdentity } from "../shared/liveness.ts";
-import { endOwnTab, withoutRunTabMarker } from "../shared/orca-tabs.ts";
-import { LAUNCH_VARIABLE } from "../shared/launched-session.ts";
+import { endOwnTab } from "../shared/orca-tabs.ts";
 import { resolveAccountIdentity } from "../skills/drive-pr/scripts/lib/identity.ts";
 import { harnessNamed } from "../shared/agent-harness/index.ts";
 import {
@@ -147,10 +146,7 @@ import {
   startLaunchForwarder,
 } from "./lib/provider-forwarder.ts";
 import type { WrapperRefusal } from "./lib/cancellation.ts";
-import {
-  NO_BACKGROUND_TASKS,
-  passCommand,
-} from "../skills/drive-pr/scripts/lib/pass-command.ts";
+import { passCommand } from "../skills/drive-pr/scripts/lib/pass-command.ts";
 import { DRIVE_EXIT } from "../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { driveTs } from "../skills/drive-pr/scripts/lib/driver/paths.ts";
 import * as providerLaunch from "./lib/provider-launch.ts";
@@ -170,10 +166,7 @@ import {
   printKeptReport,
   recordAndSay,
 } from "./lib/run-report.ts";
-import {
-  DRIVER_REPORT_VARIABLE,
-  readDriverReport,
-} from "../shared/driver-report.ts";
+import { readDriverReport } from "../shared/driver-report.ts";
 import { settleAtExit } from "./lib/shared-launches.ts";
 import { labelFollowupRun } from "./lib/followup-label.ts";
 import {
@@ -186,10 +179,9 @@ import { failureText } from "./lib/text.ts";
 import { configuredPassArgs } from "../skills/drive-pr/scripts/lib/pass-args.ts";
 import {
   effectivePassAt,
-  ROUTING_STAGE_ENV,
   withHarnessModel,
 } from "../skills/drive-pr/scripts/lib/pass-model.ts";
-import { RESOLVED_PARKS_PR_ENV } from "../skills/drive-pr/scripts/lib/driver/rearm.ts";
+import { buildStageEnv } from "./lib/stage-env.ts";
 import {
   enterAfterStage,
   newerStateRefusal,
@@ -276,17 +268,6 @@ function driveCommand(record: LaunchRecord, script: string): StageCommand {
       ...pass,
     ],
   };
-}
-
-/** Only a launch bound to a person's re-arm request can clear resolved parks. */
-function resolvedParkPr(record: LaunchRecord): string {
-  if (
-    record.action !== "rearm" ||
-    record.rearmLabel == null ||
-    typeof record.rearmRequestId !== "number"
-  )
-    return "";
-  return String(record.pr);
 }
 
 /** The host's extra pass words the record kept at admission: only a harness that keeps them there carries them, and one that takes none is pinned to none. */
@@ -546,29 +527,6 @@ async function abortBeforeStage(
   giveBackLaunch(record);
   await endSharedClaim(id);
   return 2;
-}
-
-/** Build the stage process environment before applying any per-launch forwarder overlay. */
-function buildStageEnv(
-  id: string,
-  record: LaunchRecord,
-  endpoint?: string,
-): Record<string, string> {
-  return {
-    ...withoutRunTabMarker(
-      providerLaunch.stageEnvironment(process.env, record, endpoint),
-    ),
-    ...(ownPass(record) ? NO_BACKGROUND_TASKS : {}),
-    [LAUNCH_VARIABLE]: id,
-    [RESOLVED_PARKS_PR_ENV]: resolvedParkPr(record),
-    ...(isDrive(record)
-      ? {
-          [ROUTING_STAGE_ENV]: "rearm",
-          [DRIVER_REPORT_VARIABLE]: driverReportFile(id),
-        }
-      : {}),
-    JIG_OUTBOUND_CALLER: `pass:${record.action}:${record.id}`,
-  };
 }
 
 /** Run the stage inside a per-launch redirect forwarder when its provider route is guarded. */
