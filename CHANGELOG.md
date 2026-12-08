@@ -404,6 +404,49 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.392.0] - 2026-12-08
+
+Dispatcher shared-account quota reserves, Codex usage reporting, and urgent alerting for accounts shared with outside consumers.
+
+### Added
+
+- Shared-account quota reserves in `dispatch.yaml` and `dispatch.local.yaml`:
+  accounts can declare `outside_consumers` and a per-window `reserve` (free
+  percentage kept for outside consumers, such as `reserve: { weekly: 20 }`).
+  Admission reads Codex rollout `rate_limits` dynamically from each account's
+  configured `config_dir`, stops admitting new launches at or above
+  `100% - reserve`, resumes once the window resets, and holds shared Codex
+  accounts closed as unread when their usage telemetry cannot be read, may be
+  incomplete, or lacks a reserved window.
+  **Consumer action:** advised at machine. On dispatcher hosts where a
+  subscription login is shared with an outside consumer, declare
+  `outside_consumers` and `reserve` on that account in `dispatch.local.yaml`
+  and verify with `jig dispatch line --json`.
+- Urgent, notified `shared-account-quota` host need: sent once per account
+  and window reset, at once even on a channel's first tick, when a declared
+  reserve is crossed, when a shared account hits a usage limit, or when an outside consumer reports a quota failure, and
+  cleared automatically once the window or wall resets. **Consumer action:**
+  none.
+- Outside-consumer quota-failure reporting channel via
+  `jig send account@host#<name> quota-failure --consumer <name> [--window <window>] [--reset-at <iso>] [--reason <text>]`
+  (or JSON files under `~/.local/state/jig/dispatch/outside-quota/<account>/`),
+  walling the account until the reported reset or `wall_backoff` and raising
+  the urgent `shared-account-quota` need even with no dispatcher pass on the
+  account. **Consumer action:** none.
+- Codex usage windows (`short`, `weekly`) and declared account reserves now
+  appear on `jig dispatch line --json` and on the dispatch dashboard account
+  view. **Consumer action:** none.
+
+### Fixed
+
+- A due steward pass now asks for an account before it reads its digest's
+  evidence. When every account slot is busy, the host's load holds launches or
+  the tick admits none, the dispatcher records why the pass waits and reads no
+  per-target evidence, so it no longer spends minutes of forge reads under the
+  tick's lock on a pass it then discards. The reads that tell whether a pass is
+  due (queued items and release checks) still come first. **Consumer action:**
+  none.
+
 ## [0.391.2] - 2026-12-08
 
 ### Fixed
@@ -14044,7 +14087,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.391.2...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.392.0...HEAD
+[0.392.0]: https://github.com/jig-harness/jig/compare/v0.391.2...v0.392.0
 [0.391.2]: https://github.com/jig-harness/jig/compare/v0.391.1...v0.391.2
 [0.391.1]: https://github.com/jig-harness/jig/compare/v0.391.0...v0.391.1
 [0.391.0]: https://github.com/jig-harness/jig/compare/v0.390.2...v0.391.0
