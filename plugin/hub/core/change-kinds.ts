@@ -10,6 +10,8 @@
  * subscriber waits on, so they carry none.
  */
 
+import { FILES_FACT } from "./world-files.ts";
+
 /** Every kind, in the order an answer lists them. */
 export const CHANGE_KINDS = [
   "head",
@@ -36,12 +38,15 @@ export function isChangeKind(value: unknown): value is ChangeKind {
  */
 const INVENTORY = "threadInventory";
 
+/** The facts a push moves: the head, and the files changed at it. */
+const HEAD_FACTS: ReadonlySet<string> = new Set(["head", FILES_FACT]);
+
 /** A pull request's update time. */
 const UPDATED_AT = "updatedAt";
 
 /** The kind a fact belongs to; a fact this list does not know is `state`. */
 function factKind(fact: string): ChangeKind {
-  if (fact === "head" || fact === "files") return "head";
+  if (HEAD_FACTS.has(fact)) return "head";
   if (fact === "labels") return "labels";
   if (fact.startsWith("comment:") || fact === "driveLedgerActivityObserved")
     return "comments";

@@ -518,7 +518,7 @@ export function worldReader(
       repository,
       number,
       head,
-      header.open?.value === true,
+      header,
     );
     const read = resources.ok
       ? await completePull(context, repository, number, input, {
@@ -597,7 +597,7 @@ export function worldReader(
     repository: string,
     number: number,
     head: string,
-    open: boolean,
+    header: TargetWrite,
   ) {
     const api = `/repos/${repository}`;
     const route = `${api}/pulls/${number}`;
@@ -630,7 +630,7 @@ export function worldReader(
         path: `${api}/issues/${number}/comments?per_page=100`,
       },
       // An open one's changed files, which a dispatcher's serialization reads.
-      ...(open
+      ...(header.open?.value === true
         ? [{ key: "files" as const, path: `${route}/files?per_page=100` }]
         : []),
     ];
