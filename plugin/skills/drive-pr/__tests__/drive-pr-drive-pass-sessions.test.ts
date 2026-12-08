@@ -45,7 +45,14 @@ for (const scenario of [
       "rearm",
       999,
       "2026-11-15T08:00:00.000Z",
-      JSON.stringify({ action: "rearm", pr: 999 }),
+      JSON.stringify({
+        id: LAUNCH,
+        repo: "example-org/example-repo",
+        action: "rearm",
+        pr: 999,
+        item: null,
+        createdAt: "2026-11-15T08:00:00.000Z",
+      }),
     );
 
     const { dir, stateDir } = writeFixture(

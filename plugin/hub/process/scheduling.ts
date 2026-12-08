@@ -12,6 +12,7 @@
  * next run storage holds, so a restart does not push it back.
  */
 import { Defect, failed, ok, type Outcome } from "../../shared/outcome.ts";
+import type { HubEvent } from "../core/observability.ts";
 import {
   type JobSchedule,
   readJobSchedules,
@@ -90,18 +91,10 @@ export function processScheduling(deps: SchedulingDeps): ProcessScheduling {
       ? null
       : failed("unknown-job", `no handler runs the job ${job}`);
 
-  const report = (
-    job: string,
-    name: string,
-    failure: { code: string; reason: string },
-  ) =>
+  /** Reports one event through the unit the job runs in. */
+  const report = (job: string, event: HubEvent) =>
     runUnit(ports, { name: `job:${job}`, timeoutMs: 1_000 }, async (context) =>
-      ports.observability.event(context, {
-        name,
-        at: ports.clock.now(),
-        code: failure.code,
-        fields: { job, reason: failure.reason },
-      }),
+      ports.observability.event(context, event),
     );
 
   /** Hands one run to the runner, unless the job's last run is still going. */
@@ -110,7 +103,13 @@ export function processScheduling(deps: SchedulingDeps): ProcessScheduling {
     running.add(job);
     void runner.run(job, dueAt).then(async (ran) => {
       running.delete(job);
-      if (!ran.ok) await report(job, "hub.job.failed", ran.failure);
+      if (!ran.ok)
+        await report(job, {
+          name: "hub.job.failed",
+          at: ports.clock.now(),
+          code: ran.failure.code,
+          fields: { job, reason: ran.failure.reason },
+        });
     });
   };
 
@@ -180,7 +179,12 @@ export function processScheduling(deps: SchedulingDeps): ProcessScheduling {
       },
     );
     if (!kept.ok) {
-      await report(row.job, "hub.schedule.unsaved", kept.failure);
+      await report(row.job, {
+        name: "hub.schedule.unsaved",
+        at: ports.clock.now(),
+        code: kept.failure.code,
+        fields: { job: row.job, reason: kept.failure.reason },
+      });
       // The run still happens; the stored schedule runs it again after a restart.
       if (row.everyMs !== null)
         arm({ ...row, nextRunAt: ports.clock.now() + row.everyMs });

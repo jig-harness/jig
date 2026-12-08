@@ -637,14 +637,17 @@ function parseArgs(argv: string[]): Args {
 /** The commands whose record arrives on standard input. */
 const STDIN_COMMANDS = new Map<
   string,
-  (store: StateStore, raw: string) => Promise<number>
+  (store: StateStore, raw: string, pr: string) => Promise<number>
 >([
   [
     "takeover",
     async (store, raw) => recordTakeover(store, raw, await resolveActor()),
   ],
   ["seed-ledger", seedLedgerCommand],
-  ["record-decision", decisions.recordDecision],
+  [
+    "record-decision",
+    (store, raw, pr) => decisions.recordDecision(store, raw, pr),
+  ],
   ["claim-advisory-repair", claimAdvisoryRepair],
   ["reverse-decision", decisions.reverseDecision],
   ["record-event", recordEvent],
@@ -2983,28 +2986,25 @@ async function main(): Promise<number> {
       return resetResult;
     }
 
-    default:
-      return otherCommand(a, store, pr);
+    default: {
+      const roundVerb = Object.hasOwn(ROUND_VERBS, a.cmd)
+        ? ROUND_VERBS[a.cmd]
+        : undefined;
+      if (roundVerb !== undefined) return roundVerb(store, pr, a.sha);
+      return stdinOrUnknown(a.cmd, store, pr);
+    }
   }
 }
 
-/** A review round verb (`review-rounds.ts`), a command whose record arrives on standard input, or the usage refusal. */
-async function otherCommand(
-  a: Args,
+/** A command whose record arrives on standard input, or the usage refusal. */
+async function stdinOrUnknown(
+  cmd: string,
   store: StateStore,
   pr: string,
 ): Promise<number> {
-  const roundVerb = Object.hasOwn(ROUND_VERBS, a.cmd)
-    ? ROUND_VERBS[a.cmd]
-    : undefined;
-  if (roundVerb !== undefined) return roundVerb(store, pr, a.sha);
-  return stdinOrUnknown(a.cmd, store);
-}
-
-/** A command whose record arrives on standard input, or the usage refusal. */
-async function stdinOrUnknown(cmd: string, store: StateStore): Promise<number> {
   const fromStdin = STDIN_COMMANDS.get(cmd);
-  if (fromStdin !== undefined) return fromStdin(store, await readStdinAll());
+  if (fromStdin !== undefined)
+    return fromStdin(store, await readStdinAll(), pr);
   console.error(`unknown command: ${cmd}`);
   usage();
   return 2;

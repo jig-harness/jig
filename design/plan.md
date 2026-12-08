@@ -64,8 +64,13 @@ risk that stays.
   (`plugin/runtime/launcher.ts`) confirms that the plugin copy matches a
   released version, for example by a digest the release records, and
   refuses with a named reason in the job's receipt otherwise.
+- **The site's sync record**: in Jig, the gates fail a change to
+  `website/content-sync.yaml` that `scripts/website-sync.ts --advance` did
+  not make.
 How each boundary is held is part of its work. A boundary no mechanism can
-hold stays, and the map records it as an accepted risk. A person's command
+hold stays, and the map records it as an accepted risk. One accepted risk is
+that an unrestricted session can change the machine's state and its
+integrity metadata under the same operating-system user. A person's command
 sent from their own session (`jig send`, through the operator) is outside
 this item: no pass runs there. It waits on nothing, and delegated merge
 (item 9) waits on it.

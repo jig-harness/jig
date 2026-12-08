@@ -1,7 +1,8 @@
 /**
  * `jig doctor hub`'s checks: the OS user the hub runs as, the modes of its
  * settings file and database directory, the interfaces its listeners bind,
- * and the container tool. Each is skipped on a machine with no hub
+ * the container tool, and what the running hub observed
+ * (`doctor-observe.ts`). Each is skipped on a machine with no hub
  * settings, so a bare `jig doctor` passes where no hub is set up. Later
  * steps add their own checks beside these.
  */
@@ -10,9 +11,11 @@ import { dirname } from "node:path";
 import type { DoctorCheck } from "../../runtime/component.ts";
 import { errnoCode } from "../../shared/errors.ts";
 import { attempt, ok, type Outcome } from "../../shared/outcome.ts";
+import { currentMs } from "../../shared/time.ts";
 import { configuredHubUid, runningUid } from "./account.ts";
 import { containerRuntime, type ContainerRuntime } from "./container.ts";
 import { feedDirectoryMode, feedPathBlocks, groupId } from "./host-paths.ts";
+import { observeDoctorChecks } from "./doctor-observe.ts";
 import { readServeRecord } from "./serve.ts";
 import {
   defaultSettingsPath,
@@ -34,6 +37,8 @@ export interface DoctorProbes {
   /** Why this user is the dispatcher's, or null; `unreadable` when it cannot be told. */
   dispatcherHere(): Promise<Outcome<string | null, "unreadable">>;
   runtime(): ContainerRuntime | null;
+  /** The time now; the clock when absent. */
+  now?(): number;
 }
 
 const check = (
@@ -247,6 +252,7 @@ export async function hubDoctorChecks(
     interfacesCheck(settings),
     feedCheck(settings, probes),
     containerCheck(probes),
+    ...observeDoctorChecks(settings, probes.now?.() ?? currentMs()),
   ];
 }
 

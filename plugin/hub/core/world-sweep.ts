@@ -21,6 +21,7 @@ import type { WorldReader } from "./world-reader.ts";
 import {
   ACTIVE_REPORT_MS,
   refreshWorld,
+  walkFinished,
   type WorldJobPorts,
 } from "./world-refresh.ts";
 
@@ -584,8 +585,10 @@ export function sweepHandler(
           return ok({ ...started.value, yield: sliceReached(ports, unit) });
         }
         const now = ports.clock.now();
-        if (walk.pending.length === 0 || now >= walk.startedAt + WALK_MS)
+        if (walk.pending.length === 0 || now >= walk.startedAt + WALK_MS) {
+          walkFinished(ports, unit, run.job, walk.startedAt);
           return ok(finishWalk(run.job, walk, chunk));
+        }
         const lane = walk.pending.find((entry) => entry.nextAt <= now);
         if (lane === undefined)
           return ok({ progress: walk, done: false, yield: true });

@@ -213,7 +213,40 @@ development and shipped as a version.
   `codex plugin list --json`) for the installed plugin copy, so an update
   reaches the job and the command without a new install
   (`runtime/launcher.ts`). It refuses to run a script that lives inside a git
-  checkout, which a worktree cleanup could remove. `jig upgrade` has each
+  checkout, which a worktree cleanup could remove. For a job it also checks
+  that the copy is a released one before the job runs anything from it
+  (`runtime/released-copy.ts`, copied beside the launcher). It computes the
+  copy's git tree id, the hash git gives its file paths, git modes and bytes (the
+  bookkeeping entries Claude Code adds at the top, `.in_use` and
+  `.orphaned_at`, left out), and compares it with the clone of the `jig`
+  marketplace the agent tool that named the copy keeps: the copy must equal
+  the `plugin` tree of the clone's current commit, which is what the tool
+  installs from (a release channel commit, the tag a pin names, or `main` for
+  a machine that follows development), or the `plugin` tree of a commit in
+  the clone that records the copy's version in its `Jig-Version` trailer (a
+  full clone whose channel has moved past the installed version), unless a
+  `Jig-Withdrawn` trailer says a rollback took that version off the channel.
+  The version in the copy's manifest must be the one the tool reports
+  installed. Git reads the clone's own object store with every `GIT_*`
+  variable of the caller dropped, no system or user configuration, and no
+  fetch of a missing object. The check reads at most 20,000 entries and
+  256 MiB of the copy. The launcher checks the first agent tool's copy it
+  finds and does not fall back to the other tool's when it refuses it, so an
+  edited copy is reported and not routed around. A copy that fails is refused
+  with one of four stable reasons and exit 1: `modified-copy` (the clone
+  holds a tree for the copy's version and this is not it), `no-release-record`
+  (the marketplace is registered from a local folder or is no git clone,
+  holds no plugin folder, has withdrawn the copy's version, or has moved to
+  another version and none of its newest 5000 commits records the copy's),
+  `loaded-in-place` (Claude Code loads the plugin from a local folder) or
+  `unverifiable` (the copy, the marketplace list or git could not be read).
+  The refusal goes to stderr and to `refusal.json` beside the launcher
+  (written whole, then renamed), which a verified run removes. The check runs
+  on the copy the job starts with and again on the copy it would run after
+  the scheduled upgrade, whatever the upgrade reported, and for a woken tick;
+  the scheduled upgrade checks the copy a plugin update has just installed
+  before it runs that copy's `jig upgrade --jobs-only`. The `jig` command a
+  person runs is not checked. `jig upgrade` has each
   agent tool update the plugin on the channel it follows
   (`runtime/harness.ts`), printing each command first, then runs the newly
   installed copy's `jig upgrade --jobs-only`, which refreshes each job's
@@ -238,7 +271,8 @@ development and shipped as a version.
   writing a stamp naming its process (`runtime/upgrade-stamp.ts`) unless the
   latest one is younger than `upgrade.every` (an attempt whose process
   died counting as a failed one) or names a process still running it, withholds it for a harness pinned to a tag or ref, skips
-  a plugin loaded in place from a local folder, and otherwise runs the same
+  a plugin loaded in place from a local folder (a job's launcher refuses
+  that copy before this runs), and otherwise runs the same
   update and refresh as `jig upgrade`, leaving a loaded launchd job's file
   alone. `jig doctor` (`runtime/doctor.ts`) checks Bun, the
   agent tools, the plugin in each tool, each launcher copy, the latest
@@ -257,7 +291,20 @@ development and shipped as a version.
   upgrades; no session is involved.
 - **If it fails.** A job that cannot find the installed copy stops with a
   message naming what to run; the scheduler's own log holds it, and
-  `jig doctor` names the check that fails and its fix. A person reads it.
+  `jig doctor` names the check that fails and its fix. A job whose copy is
+  refused runs nothing and leaves `refusal.json`; `jig doctor` fails the
+  job's launcher check naming the reason until a verified run clears the
+  record, and the fix is what the refusal says: `jig upgrade`, or for a
+  changed copy deleting it and reinstalling the plugin through the agent tool.
+  A scheduled upgrade that updates the marketplace and then fails to update
+  the plugin leaves the copy behind its marketplace. Where the clone still
+  records the copy's version, as a full clone does, the jobs go on running it;
+  where the record is gone, as in a shallow clone that advanced, they stay
+  refused until a person runs `jig upgrade`: the check runs before the next
+  scheduled upgrade, so the jobs cannot repair it themselves. On a
+  machine that follows `main`, whose commits between releases share one
+  version, a marketplace that moved on without the plugin is refused as
+  `modified-copy`. A person reads it.
   A defect is a Jig change.
 
 ### Resource collection (`jig gc`)
@@ -626,6 +673,17 @@ development and shipped as a version.
   dispatcher, `jig ask` and `jig send`. It uses each person's latest edit,
   keeps other text as a free answer, and leaves conflicting choices or
   notes disputed. Any person's answer prevents a provisional decision.
+- **Base-branch autonomy policy.** The driver resolves the base from the
+  forge before each round and exports its fetched commit. For stacked pull
+  requests it also exports the integration branch's commit as a bound.
+  The drive treats a pass's environment as trusted (accepted risk). The
+  driver and pass run under the same account, which can change the exported
+  values and local refs. Checking ancestry against a local ref would still
+  trust data writable by that account. When the snapshot is unreadable,
+  autonomy falls back to attended and `record-decision` refuses with
+  `POLICY_UNREADABLE` (exit 3). The pass parks the decision under
+  `human-decision`. Recovery can still record a provisional reply already
+  posted, so the boundary sweep can find it.
 - **Reasoned.** Each pass decides, for every finding, its outcome and its
   fix, at the repository's
   [autonomy level](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
@@ -1006,9 +1064,20 @@ stops a model. A team that runs passes unattended should know which:
   the session from following one.
 - **The machine's state folders.** Launch records, walls, receipts, the
   outcome log and the drive's state are files under `~/.local/state/jig/`,
-  writable by every session the same user runs. Leases and tokens fence the
-  scripts that write them (`jig dispatch result` checks its record's token);
-  nothing fences a direct write.
+  writable by unrestricted sessions running as the same operating-system
+  user. Leases and tokens fence the scripts that write them
+  (`jig dispatch result` checks its record's token). When loading launches
+  for scheduling or for the launch report, the dispatcher compares each
+  record's identifier, repository, action, pull request, item and creation
+  time with the corresponding SQLite columns. It refuses a record when
+  these copies disagree and reports the mismatch. This catches accidental
+  edits to either copy of those fields, whoever makes them: a pickup whose
+  indexed identity changes is counted as unverified when the dispatcher
+  looks for a later pickup that supersedes another, and the launch report
+  reads a record its edited index would otherwise put outside the window. The ability of an unrestricted
+  session to change both the state and the data used to check it is an
+  accepted risk. Revisit it if the state writer or verification data can
+  be protected from the pass.
 - **Sending a person's command.** `jig send` refuses a person's commands
   in a session the line started (`JIG_LAUNCH`), but in a person's own
   session it cannot tell their yes from the model's: that the operator
@@ -1048,15 +1117,30 @@ stops a model. A team that runs passes unattended should know which:
   authenticates the trailer nor prevents the pass from supplying one. Revisit
   this boundary only when the ratchet verifies a person's authorization from
   evidence a pass cannot create or alter.
-- **The installed copy.** The scheduled jobs run whichever plugin copy the
-  agent tool reports installed, with no check that it matches a released
-  version (`runtime/launcher.ts`).
-- **The site's sync record.** Jig's gates check that
-  `website/content-sync.yaml` has exactly a full commit hash and a calendar
-  date. The update script checks that the commit is on the first-parent
-  history of `origin/main` and is an ancestor of the target, and that the date
-  is between the commit date and today. A plausible hand edit passes those
-  checks. The record changes through a pull request a person merges, where
-  the new public commit is visible in the diff. A false advance can skip
-  content updates, which a later update review or a reader of the site can
-  spot. Jig accepts that risk.
+ - **The site's sync record.** Jig's gates check that
+   `website/content-sync.yaml` has exactly a full commit hash and a calendar
+   date. The update script checks that the commit is on the first-parent
+   history of `origin/main` and is an ancestor of the target, and that the date
+   is between the commit date and today. A plausible hand edit passes those
+   checks. The record changes through a pull request a person merges, where
+   the new public commit is visible in the diff. A false advance can skip
+   content updates, which a later update review or a reader of the site can
+   spot. Jig accepts that risk.
+ - **The installed copy.** The launcher refuses a plugin copy that does not
+  match a release (`runtime/launcher.ts`, `runtime/released-copy.ts`), which
+  holds against an edit to the copy alone. The marketplace clone it checks
+  against, the launcher's own copy, the job's definition and the `git` found
+  on the job's `PATH` are all under the same user's control, so a session that
+  changes those as well gets past the check; this is an accepted risk. A copy
+  whose marketplace moved past it without the plugin following (Claude Code's
+  clone is shallow) is refused as `no-release-record` until `jig upgrade` or
+  the agent tool's own update brings the two together again; the job's own
+  scheduled upgrade cannot repair it, because the check runs first. The check
+  runs once per launch and does not lock the copy: an edit made between the
+  hashing and Bun opening the files reaches that run, as does one made while
+  the job runs, since a job reads files from the copy after it starts (modules
+  it loads later, the skill scripts a tick starts). Only the next launch
+  refuses the copy. The `jig` command a person runs is not checked.
+- **The site's sync record.** In Jig, `website/content-sync.yaml` is written
+  by `scripts/website-sync.ts --advance` by instruction; no check stops a
+  hand edit.

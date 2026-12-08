@@ -11,6 +11,7 @@
 import type { ChangeWaitPort, WaitEnd } from "../core/change-wait.ts";
 import type { HubPorts } from "../core/ports.ts";
 import { type JobRunner, workerRunner } from "./runner.ts";
+import type { TelemetryMessage } from "./telemetry-forward.ts";
 import type { WorkerData } from "./worker-protocol.ts";
 
 /** How often a held call reads its partitions again with no signal. */
@@ -71,8 +72,15 @@ export function wakingWorker(
   jobs: string,
   setup: Omit<WorkerData, "database" | "jobs">,
   recheckMs = RECHECK_MS,
+  onTelemetry?: (message: TelemetryMessage) => void,
 ): { readonly changes: ChangeWaitPort; readonly runner: JobRunner } {
   const changes = processChanges(ports, recheckMs);
-  const runner = workerRunner(database, jobs, setup, changes.moved);
+  const runner = workerRunner(
+    database,
+    jobs,
+    setup,
+    changes.moved,
+    onTelemetry,
+  );
   return { changes, runner };
 }

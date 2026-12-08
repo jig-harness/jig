@@ -281,7 +281,7 @@ describe("the circuit breaker's parks", () => {
     );
   });
 
-  it("reads only an unconditional choice of the override as one", () => {
+  it("recognizes the override choice with or without a note", () => {
     const decision = roundCeilingDecision(facts);
     const verdict = (option: string, note?: string): PendingVerdict => ({
       kind: "finding",
@@ -307,9 +307,9 @@ describe("the circuit breaker's parks", () => {
     expect(answerRaisesCeiling(verdict("Finish by hand"))).toBe(false);
     expect(
       answerRaisesCeiling(
-        verdict("Allow one more budget", "only if CI is green"),
+        verdict("Allow one more budget", "Watch the next CI run"),
       ),
-    ).toBe(false);
+    ).toBe(true);
   });
 });
 
@@ -570,6 +570,7 @@ console.log(JSON.stringify({ override: pastCeilingAnswered(), history: state.rou
     key: string,
     option: string,
     decision: PendingVerdict["decision"],
+    note?: string,
   ) =>
     ({
       kind: "finding",
@@ -582,7 +583,12 @@ console.log(JSON.stringify({ override: pastCeilingAnswered(), history: state.rou
           at: "2026-01-01T00:00:00.000Z",
           author: "person",
           body: `answer ${key}: choose ${option}`,
-          choice: { option, recommended: false, form: "choose" },
+          choice: {
+            option,
+            recommended: false,
+            form: "choose",
+            ...(note === undefined ? {} : { note }),
+          },
         },
       ],
     }) satisfies PendingVerdict;
@@ -591,7 +597,12 @@ console.log(JSON.stringify({ override: pastCeilingAnswered(), history: state.rou
     expect(
       (
         await apply([
-          answer(ROUND_CEILING_PARK, "Allow one more budget", ceiling),
+          answer(
+            ROUND_CEILING_PARK,
+            "Allow one more budget",
+            ceiling,
+            "Watch CI",
+          ),
         ])
       ).override,
     ).toBe(true);
@@ -604,7 +615,7 @@ console.log(JSON.stringify({ override: pastCeilingAnswered(), history: state.rou
   it("starts the count of diverging rounds again only on Continue driving", async () => {
     const decision = divergenceDecision("12", [], 2);
     const answered = await apply([
-      answer("divergence-stop", "Continue driving", decision),
+      answer("divergence-stop", "Continue driving", decision, "Watch CI"),
     ]);
     expect(answered.history).toBeNull();
     expect(answered.stop).toBeNull();
