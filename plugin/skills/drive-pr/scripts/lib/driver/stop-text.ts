@@ -172,6 +172,22 @@ function stallStop(
 }
 
 /**
+ * The line for a stop this driver recorded itself: a person's recorded
+ * answer to a circuit park, which keeps the drive stopped by choice and is
+ * no failure, else the status probe report it stopped on; `null` for
+ * neither.
+ */
+function ownStop(pr: string, code: number): string | null {
+  const person = driverRuntime.personStop;
+  if (code === exitOf("INDETERMINATE") && person !== null)
+    return `PR #${pr}'s drive stopped by a person: the ${person.park} park was answered with ${oneLine(person.choice)}, so the drive stays stopped and asks nothing again (exit ${code})`;
+  const probe = driverRuntime.stopProbe;
+  return probe?.code === code
+    ? `PR #${pr} stopped at ${probe.state} (exit ${code}): ${probe.reason}`
+    : null;
+}
+
+/**
  * The line for a drive that stopped with exit `code`. `state` is the drive
  * state, read for a park's question and a limit's reset; `null` when it
  * could not be read. `stall` is what held a stall's rounds, when its passes
@@ -196,12 +212,8 @@ export function stopText(
   }
   if (code === exitOf("FORGE_RATE_LIMITED"))
     return forgeLimitStop(pr, code, state);
-  const person = driverRuntime.personStop;
-  if (code === exitOf("INDETERMINATE") && person !== null)
-    return `PR #${pr}'s drive stopped by a person: the ${person.park} park was answered with ${oneLine(person.choice)}, so the drive stays stopped and asks nothing again (exit ${code})`;
-  const probe = driverRuntime.stopProbe;
-  if (probe?.code === code)
-    return `PR #${pr} stopped at ${probe.state} (exit ${code}): ${probe.reason}`;
+  const own = ownStop(pr, code);
+  if (own !== null) return own;
   const named = driveExitReport(code);
   if (named === null)
     return `PR #${pr}'s drive ended with exit ${code}, which names no state the drive ends with`;
