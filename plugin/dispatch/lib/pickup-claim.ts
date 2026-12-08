@@ -29,6 +29,10 @@ import { currentMs } from "../../shared/time.ts";
 import { stateRoot } from "../receipts.ts";
 import { claimId, writeCharge } from "./allocation-store.ts";
 import { holdsItem } from "./launch-pickups.ts";
+import {
+  matchesLaunchIdentity,
+  type LaunchIdentityRow,
+} from "./launch-identity.ts";
 import { isLaunchRecord, isRecordId, type LaunchRecord } from "./launches.ts";
 import { inTransaction, stateDb } from "./state.ts";
 
@@ -40,6 +44,8 @@ export type ClaimNote =
   | { noted: true; record: string; chargeFailed?: string }
   | { noted: false; why: string };
 
+type PickupClaimRow = LaunchIdentityRow & { record: string };
+
 /** The active pickup that explicitly noted this item's claim in this launch. */
 export function notedPickupClaim(
   key: string,
@@ -50,15 +56,15 @@ export function notedPickupClaim(
   if (id === null || !isRecordId(id)) return null;
   const row = stateDb(root)
     .query(
-      `SELECT launches.record FROM pickup_claims
+      `SELECT launches.id, launches.repo, launches.action, launches.pr, launches.item, launches.created_at, launches.record FROM pickup_claims
        JOIN launches ON launches.id = pickup_claims.launch
        WHERE pickup_claims.launch = ? AND pickup_claims.item = ?`,
     )
-    .get(id, key) as { record: string } | null;
+    .get(id, key) as PickupClaimRow | null;
   if (row === null) return null;
   const record: unknown = JSON.parse(row.record);
   return isLaunchRecord(record) &&
-    record.id === id &&
+    matchesLaunchIdentity(row, record) &&
     refusal(record, key) === null
     ? record
     : null;
@@ -80,11 +86,13 @@ export function notePickupClaim(
       const db = stateDb(root);
       return inTransaction(db, () => {
         const row = db
-          .query("SELECT record FROM launches WHERE id = ?")
-          .get(id) as { record: string } | null;
+          .query(
+            "SELECT id, repo, action, pr, item, created_at, record FROM launches WHERE id = ?",
+          )
+          .get(id) as PickupClaimRow | null;
         if (row === null) return `launch record ${id} is not on this host`;
         const record: unknown = JSON.parse(row.record);
-        if (!isLaunchRecord(record) || record.id !== id)
+        if (!isLaunchRecord(record) || !matchesLaunchIdentity(row, record))
           return `launch record ${id} does not read`;
         const why = refusal(record, key);
         if (why !== null) return why;

@@ -1,6 +1,3 @@
-import { dropped } from "../../../../../shared/dropped.ts";
-import { isRecord } from "../../../../../shared/guards.ts";
-import { markerText } from "../../../../../shared/records/envelope.ts";
 import { DRIVE_EXIT } from "../status/terminal-states.ts";
 import type { ParsedLedger } from "./ledger.ts";
 
@@ -26,22 +23,4 @@ export function driveMayBeActive(
   parsed: ParsedLedger | null | undefined,
 ): boolean {
   return parsed?.kind === "ledger" && activeDriver(parsed.ledger.driver);
-}
-
-/** Check the activity fields without loading the host's ledger reader or accepting the ledger as authoritative. */
-export function ledgerBodyMayBeActive(body: string): boolean {
-  if (!opensWith(body, LEDGER_MARKER)) return false;
-  const raw = markerText(body, LEDGER_DATA);
-  if (!raw.ok) return false;
-  try {
-    const data: unknown = JSON.parse(raw.value);
-    return isRecord(data) && isRecord(data.driver) && activeDriver(data.driver);
-  } catch (error) {
-    // Invalid JSON cannot carry a readable drive ledger, so the default holds.
-    dropped(
-      error,
-      "the ledger data is not readable JSON, so it names no drive",
-    );
-    return false;
-  }
 }

@@ -18,7 +18,7 @@
  * receipt. Last, the audit's configuration-fit check on the repository,
  * offline. A third component's checks come through the same interface.
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { shellQuote } from "../shared/cli.ts";
@@ -314,8 +314,51 @@ function installedRuntime(fallback: Programs): Runtime {
   };
 }
 
-/** Whether the launcher copy in `directory` is the installed plugin's. */
+/**
+ * What the launcher in `directory` last refused the installed plugin copy for
+ * (`refusal.json`, which a verified launch removes), as a sentence; null when
+ * it has not refused one.
+ */
+function refusalNote(directory: string): string | null {
+  const file = join(directory, "refusal.json");
+  if (!existsSync(file)) return null;
+  try {
+    const record: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (
+      isRecord(record) &&
+      typeof record.code === "string" &&
+      typeof record.at === "string" &&
+      typeof record.reason === "string"
+    )
+      return `the launcher refused the installed plugin copy at ${record.at} (${record.code}): ${record.reason}; the next verified run clears this`;
+  } catch (error) {
+    swallow(error, `${file} does not read, so it is reported as damaged`);
+  }
+  return `${file} does not read as a refusal record`;
+}
+
+/** Whether the launcher copy in `directory` is the installed plugin's, and whether the launcher has refused the plugin copy. */
 function launcherCheck(
+  id: string,
+  directory: string,
+  runtime: string | Error,
+): DoctorCheck {
+  const files = launcherFilesCheck(id, directory, runtime);
+  const refusal = refusalNote(directory);
+  if (refusal === null) return files;
+  const fix =
+    "what the refusal says: reinstall the plugin through the agent tool for a changed copy, or jig upgrade";
+  return files.status === "fail"
+    ? {
+        ...files,
+        detail: `${refusal}; ${files.detail}`,
+        fix: `${files.fix}; and ${fix}`,
+      }
+    : fail(id, refusal, fix);
+}
+
+/** Whether the launcher copy in `directory` is the installed plugin's. */
+function launcherFilesCheck(
   id: string,
   directory: string,
   runtime: string | Error,

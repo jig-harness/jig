@@ -661,6 +661,7 @@ export async function readPickups(
     cache?: import("../pickup-reads.ts").PickupReads;
     people: readonly ServedPerson[];
     personHold?: (key: string) => string | null;
+    claimFrom?: Exclude<ServedPolicy["claimFrom"], undefined>;
     nowMs: number;
     headroom: boolean;
     bound?: FacetBound;

@@ -390,7 +390,11 @@ Jig declares its own scheduled workflow in `.config/scheduled-jobs.yaml` and
 runs the coverage check in its gates. It does not yet run the watcher: that
 needs a monitor account, which is a person's decision, so the watcher and its
 dead-man's switch are described and tested here but not yet switched on for
-Jig itself.
+Jig itself. Jig's [hub](../../plugin/hub/README.md#observing-it) declares
+its events, metrics and job cadences in
+[`plugin/hub/telemetry/`](../../plugin/hub/telemetry/), and the gates run
+the event-schema lint, the no-dark-instruments check and the cadence check
+over them (`scripts/check-hub-telemetry.ts`).
 
 Each reference gate is a standalone Bun script with a self-test and fixtures.
 The parity and precision computation is not repeated here: it is
@@ -421,6 +425,12 @@ and M11 owns the emission, registry and dashboard side.
   [M13 pipeline economy](../M13-pipeline-economy/README.md)'s Strict level.
 
 ### Future
+
+An emission-coverage check, a test that runs a program over fixtures and
+fails on a metric its registry declares that no run emitted, closes the gap
+the no-dark-instruments check leaves (a source named is not a source that
+sends). Jig's hub has one (`plugin/hub/__tests__/telemetry-coverage.test.ts`);
+it joins this module once a repository's own process telemetry has used it.
 
 A reusable scheduled-failure reconciler on the existing tracker interface is
 [designed](../../design/scheduled-failure-reconciliation.md), but not shipped.

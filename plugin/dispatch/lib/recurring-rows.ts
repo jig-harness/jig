@@ -25,12 +25,13 @@ import type { RecurringClass } from "./dashboard-contract.ts";
 import { prHeadOf } from "./recovery-facts.ts";
 import { OUTCOME_CLASSES, type OutcomeClass } from "./log.ts";
 
-/** The classes that are not a stage finishing badly: the finished-well ones, a park, which is a person's to answer, and a follow-up waiting on an arm still pending. */
+/** The classes that are not a stage finishing badly: the finished-well ones, a park, a stop chosen by a person, and a follow-up waiting on an arm. */
 const NOT_BAD: readonly OutcomeClass[] = [
   "converged",
   "merged",
   "parked for a person",
   "arm pending",
+  "stopped by person",
 ];
 
 const quoted = (names: readonly string[]) =>
