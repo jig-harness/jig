@@ -18,7 +18,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { currentMs, isoFromMs } from "../../shared/time.ts";
 import { claimBody } from "../../shared/records/forge-claims.ts";
@@ -177,6 +178,127 @@ describe("one tick lists each pull request's comments once", () => {
         expect.objectContaining({ record: "runtime", ok: true }),
       );
     }
+  });
+
+  it("keeps the host login across ticks until the credential changes", async () => {
+    const w = fixture();
+    const args = ["--json"];
+    expectSpawnExit(await w.dispatch(args), 0);
+    expectSpawnExit(await w.dispatch(args), 0);
+    const loginReads = () =>
+      ghCalls(w).filter((call) => call === "api user --jq .login");
+    expect(loginReads()).toHaveLength(1);
+    expectSpawnExit(
+      await w.dispatch(args, undefined, { GH_TOKEN: "another-test-token" }),
+      0,
+    );
+    expect(loginReads()).toHaveLength(2);
+  });
+
+  it("rechecks a wrapper's effective credential when its origin route changes", async () => {
+    const w = fixture();
+    const gitConfig = (key: string, value: string) =>
+      expectSpawnExit(
+        Bun.spawnSync(["git", "config", key, value], {
+          cwd: w.repo,
+          env: w.env,
+          stderr: "pipe",
+        }),
+        0,
+      );
+    gitConfig("remote.upstream.gh-resolved", "same/default");
+    const bin = join(w.root, "routed-bin");
+    mkdirSync(bin);
+    writeFakeProgram(
+      join(bin, "gh"),
+      String.raw`#!/usr/bin/env bun
+const args = process.argv.slice(2);
+const origin = Bun.spawnSync(["git", "config", "--get", "remote.origin.url"]).stdout.toString();
+const route = origin.includes("other") ? "second" : "first";
+if (args.join(" ") === "auth token --no-refresh") {
+  if (process.env.ROUTED_AUTH_UNKNOWN) process.exit(1);
+  console.log("fixture-token-" + route);
+} else if (args[0] === "api" && args[1] === "user") {
+  require("node:fs").appendFileSync(process.env.DISPATCH_FAKE_DIR + "/gh-calls.log", route + "\n");
+  console.log(route);
+} else {
+  process.exit(1);
+}
+`,
+    );
+    const entry = join(w.root, "read-tick-login.ts");
+    writeFileSync(
+      entry,
+      `import { tickForgeLogin } from ${JSON.stringify(join(import.meta.dir, "../lib/tick-forge-login.ts"))};
+console.log(await tickForgeLogin());`,
+    );
+    const env = {
+      PATH: `${bin}${delimiter}${w.env.PATH ?? ""}`,
+      GH_TOKEN: "",
+      GITHUB_TOKEN: "",
+    };
+    const read = async (login: string, extra = {}) => {
+      const result = await w.dispatch([], entry, { ...env, ...extra });
+      expectSpawnExit(result, 0);
+      expect(result.stdout.trim()).toBe(login);
+    };
+    gitConfig("remote.origin.url", "https://github.com/origin/repo.git");
+    await read("first");
+    await read("first");
+    expect(ghCalls(w)).toEqual(["first"]);
+    gitConfig("remote.origin.url", "https://github.com/other/repo.git");
+    await read("second");
+    await read("second");
+    await read("second", { ROUTED_AUTH_UNKNOWN: "1" });
+    expect(ghCalls(w)).toEqual(["first", "second", "second"]);
+  });
+
+  it("keeps a stored login's identity when the run names no repository", async () => {
+    const w = fixture();
+    const bin = join(w.root, "stored-bin");
+    mkdirSync(bin);
+    writeFakeProgram(
+      join(bin, "gh"),
+      String.raw`#!/usr/bin/env bun
+const args = process.argv.slice(2);
+if (args.join(" ") === "auth token --no-refresh") console.log("fixture-stored-token");
+else if (args[0] === "api" && args[1] === "user") {
+  require("node:fs").appendFileSync(process.env.DISPATCH_FAKE_DIR + "/gh-calls.log", "read\n");
+  console.log("stored");
+} else process.exit(1);
+`,
+    );
+    const outside = join(w.root, "no-repository");
+    mkdirSync(outside);
+    const entry = join(w.root, "read-stored-login.ts");
+    writeFileSync(
+      entry,
+      `import { tickForgeLogin } from ${JSON.stringify(join(import.meta.dir, "../lib/tick-forge-login.ts"))};
+import { pickupReads, TICK_FORGE_LOGIN_KEY } from ${JSON.stringify(join(import.meta.dir, "../lib/pickup-reads.ts"))};
+process.chdir(${JSON.stringify(outside)});
+if (process.env.AGE_KEPT_LOGIN) {
+  const kept = pickupReads.get<{ readAtMs: number }>(TICK_FORGE_LOGIN_KEY)!;
+  pickupReads.set(TICK_FORGE_LOGIN_KEY, { ...kept, readAtMs: kept.readAtMs - 3_600_000 });
+}
+console.log(await tickForgeLogin());`,
+    );
+    const env = {
+      PATH: `${bin}${delimiter}${w.env.PATH ?? ""}`,
+      GH_TOKEN: "",
+      GITHUB_TOKEN: "",
+      GH_REPO: "",
+    };
+    const tick = async (extra = {}) => {
+      const result = await w.dispatch([], entry, { ...env, ...extra });
+      expectSpawnExit(result, 0);
+      expect(result.stdout.trim()).toBe("stored");
+    };
+    await tick();
+    await tick();
+    expect(ghCalls(w)).toEqual(["read"]);
+    // An hour on, the same credential is asked again: the account may be renamed.
+    await tick({ AGE_KEPT_LOGIN: "1" });
+    expect(ghCalls(w)).toEqual(["read", "read"]);
   });
 
   it("fails each repository's runtime record alike when Orca's host-wide listing fails", async () => {

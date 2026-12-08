@@ -54,7 +54,7 @@ function fixture() {
         _context: UnitContext,
         sample: { name: string; value: number },
       ) => {
-        if (sample.name === "hub.world.drift") metrics.push(sample.value);
+        if (sample.name === "hub_world_drift") metrics.push(sample.value);
         return ok(undefined);
       },
     },

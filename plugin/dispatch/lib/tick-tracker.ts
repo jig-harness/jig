@@ -1,3 +1,4 @@
+import { claimSettingsOf } from "../../skills/do-item/scripts/lib/claim-settings.ts";
 /**
  * The tracker's part of a repository's tick: the configuration's keys and
  * served policy, the pickups wanted (`sources/tracker.ts`, answered from the
@@ -195,6 +196,7 @@ function servedPolicyOf(
   const scope = scopeOf(values);
   return {
     mergeEvidence,
+    claimFrom: claimSettingsOf(values).claimFrom,
     hitl: config.labels.hitl,
     manualOps: config.labels.manualOps,
     ...(typeof item?.execution_plan_block === "string"

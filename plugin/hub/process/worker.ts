@@ -13,7 +13,7 @@ import type { HubPorts } from "../core/ports.ts";
 import { runUnit } from "../core/unit.ts";
 import { createStorage } from "../storage/storage.ts";
 import type { JobModule } from "./jobs.ts";
-import { processObservability } from "./observability.ts";
+import { forwardingObservability } from "./telemetry-forward.ts";
 import { openHubSqlite } from "./sqlite.ts";
 import { outboundPort } from "./outbound.ts";
 import type {
@@ -46,7 +46,7 @@ else {
     storage: signalingStorage(createStorage(sqlite.db, sqlite), changes),
     changes,
     clock: systemClock,
-    observability: processObservability(),
+    observability: forwardingObservability(post),
     serving: { serve: async () => unsupported("serve") },
     scheduling: {
       schedule: async () => unsupported("schedule a job"),

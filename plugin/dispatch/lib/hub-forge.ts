@@ -70,6 +70,11 @@
  * since drops them.
  */
 import {
+  DRIVE_ACTIVITY,
+  DRIVE_ACTIVITY_ALL_AUTHORS,
+  DRIVE_ACTIVITY_OBSERVED,
+} from "../../hub/core/world-operations.ts";
+import {
   READ_DEFERRED,
   READ_OVERSIZED,
 } from "../../hub/core/host-read-size.ts";
@@ -344,13 +349,29 @@ function ledgerMayRun(parsed: ParsedLedger | null): boolean {
   );
 }
 
-/** An incomplete or untrusted listing cannot establish that the drive is idle. */
+/** An idle hub copy can cover a listing the host must read on the forge. */
 function heldMayBeActive(
   held: HubHeld,
   listing: readonly unknown[] | null,
   login: string | null,
 ): boolean {
-  return held.active === true || mayBeActive(listing, login);
+  if (held.active === true) return true;
+  if (listing !== null) return mayBeActive(listing, login);
+  const activity = held.facts[DRIVE_ACTIVITY];
+  const allAuthors = held.facts[DRIVE_ACTIVITY_ALL_AUTHORS];
+  const observed = held.facts[DRIVE_ACTIVITY_OBSERVED];
+  // Older hub reads excluded some authors. Require the complete assessment
+  // from the same observation before trusting the hub's idle flag.
+  return (
+    held.active !== false ||
+    activity?.value !== false ||
+    allAuthors?.value !== true ||
+    activity.version === undefined ||
+    activity.version !== allAuthors.version ||
+    observed?.value !== true ||
+    observed.version === undefined ||
+    activity.version < observed.version
+  );
 }
 
 /**

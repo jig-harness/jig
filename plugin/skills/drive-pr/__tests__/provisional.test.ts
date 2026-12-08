@@ -99,6 +99,26 @@ async function decisions(forge: Forge) {
   };
 }
 
+function recordRecoveredReply(forge: Forge) {
+  return runIn(
+    forge,
+    join(SCRIPTS, "drive-state.ts"),
+    ["record-decision", "12"],
+    {
+      env: { ...DRIVER, DRIVE_PR_POLICY_BASE: "" },
+      stdin: JSON.stringify({
+        class: "provisional-reply",
+        what: "kept the configured retry budget",
+        record: "https://example.invalid/PRRT_p/comment-1",
+        reverse: "comment on the thread as an owner, member or collaborator",
+        key: "PRRT_p",
+        outcome: "wont-fix",
+        recovered: true,
+      }),
+    },
+  );
+}
+
 describe("provisional-reply.ts", () => {
   it("under wide, replies provisionally, resolves the thread and records the decision", async () => {
     const forge = fakeForge(WIDE);
@@ -186,22 +206,57 @@ describe("provisional-reply.ts", () => {
     expect((await decisions(forge)).decisions).toHaveLength(1);
   });
 
-  it("a retry completes a posted reply after the level changed, with the outcome it posted", async () => {
+  it.each([
+    ["the level changed", DRIVER],
+    ["the policy became unreadable", { ...DRIVER, DRIVE_PR_POLICY_BASE: "" }],
+  ] as const)(
+    "a retry completes a posted reply after %s",
+    async (_reason, env) => {
+      const forge = fakeForge(UNATTENDED);
+      await rule(forge, { verdict: "escalate", class: "escalated" });
+      forge.thread("PRRT_p", [FINDING, PROVISIONAL]);
+      const r = await runIn(
+        forge,
+        join(SCRIPTS, "provisional-reply.ts"),
+        ["PRRT_p", "12", "--class", "escalated", "--what", "kept the budget"],
+        { stdin: "**rejected** — the budget is right.", env },
+      );
+      expectSpawnExit(r, 0);
+      expect(forge.replies()).toEqual([]);
+      expect(forge.resolved()).toEqual(["PRRT_p"]);
+      const { decisions: d } = await decisions(forge);
+      expect(d).toHaveLength(1);
+      expect(d[0]).toMatchObject({
+        at: "2026-10-27T00:01:00.000Z",
+        level: "wide",
+        outcome: "wont-fix",
+      });
+    },
+  );
+
+  it("refuses recovery evidence from an untrusted author", async () => {
     const forge = fakeForge(UNATTENDED);
-    await rule(forge, { verdict: "escalate", class: "escalated" });
+    forge.thread("PRRT_p", [FINDING, { ...PROVISIONAL, author: "reader" }]);
+    const r = await recordRecoveredReply(forge);
+    expectSpawnExit(r, 3);
+    expect(r.stderr).toContain("existing provisional reply");
+    expect((await decisions(forge)).decisions).toEqual([]);
+  });
+
+  it("refuses recovery evidence from another pull request", async () => {
+    const forge = fakeForge(UNATTENDED);
     forge.thread("PRRT_p", [FINDING, PROVISIONAL]);
-    const r = await runIn(
-      forge,
-      join(SCRIPTS, "provisional-reply.ts"),
-      ["PRRT_p", "12", "--class", "escalated", "--what", "kept the budget"],
-      { stdin: "**rejected** — the budget is right.", env: DRIVER },
+    forge.write(
+      "thread-PRRT_p-pr.json",
+      JSON.stringify({
+        number: 13,
+        repository: { nameWithOwner: "example-org/example-repo" },
+      }),
     );
-    expectSpawnExit(r, 0);
-    expect(forge.replies()).toEqual([]);
-    expect(forge.resolved()).toEqual(["PRRT_p"]);
-    const { decisions: d } = await decisions(forge);
-    expect(d).toHaveLength(1);
-    expect(d[0]).toMatchObject({ level: "wide", outcome: "wont-fix" });
+    const r = await recordRecoveredReply(forge);
+    expectSpawnExit(r, 3);
+    expect(r.stderr).toContain("not on this pull request");
+    expect((await decisions(forge)).decisions).toEqual([]);
   });
 
   it("a retry records but never resolves a reply a person commented after, and the sweep parks its reversal", async () => {

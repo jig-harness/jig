@@ -43,7 +43,8 @@ const UPDATED_AT = "updatedAt";
 function factKind(fact: string): ChangeKind {
   if (fact === "head") return "head";
   if (fact === "labels") return "labels";
-  if (fact.startsWith("comment:")) return "comments";
+  if (fact.startsWith("comment:") || fact === "driveLedgerActivityObserved")
+    return "comments";
   if (fact.startsWith("check:") || fact.startsWith("status:")) return "checks";
   if (
     fact.startsWith("review:") ||

@@ -440,6 +440,12 @@ describe("OpenCode's printed events", () => {
         outputTokens: 4 + 26 + 6,
         model: null,
         costUsd: expect.closeTo(0.025, 10),
+        tokens: {
+          input: 100 + 10,
+          cacheWrite: 50,
+          cacheRead: 1000 + 2000,
+          output: 4 + 26 + 6,
+        },
       },
     });
   });
@@ -455,6 +461,7 @@ describe("OpenCode's printed events", () => {
       outputTokens: 10,
       model: null,
       costUsd: expect.closeTo(0.025, 10),
+      tokens: { input: 110, cacheWrite: 0, cacheRead: 0, output: 10 },
     });
   });
 
@@ -508,6 +515,7 @@ describe("OpenCode's printed events", () => {
         outputTokens: 200,
         model: null,
         costUsd: null,
+        tokens: { input: 700, cacheWrite: 0, cacheRead: 0, output: 200 },
       },
     });
     const collector = openCodeUsageCollector();
@@ -517,6 +525,7 @@ describe("OpenCode's printed events", () => {
       outputTokens: 200,
       model: null,
       costUsd: null,
+      tokens: { input: 700, cacheWrite: 0, cacheRead: 0, output: 200 },
     });
     // A mix of priced and unpriced steps leaves costUsd null rather than partial,
     // keeping what was reported apart from the tokens still to be priced.
@@ -534,6 +543,7 @@ describe("OpenCode's printed events", () => {
         unpricedInputTokens: 300,
         unpricedOutputTokens: 40,
       },
+      tokens: { input: 400, cacheWrite: 0, cacheRead: 0, output: 90 },
     };
     expect(opencode.usage(mixed)).toEqual({ ok: true, value: split });
     const mixedCollector = openCodeUsageCollector();
@@ -543,7 +553,13 @@ describe("OpenCode's printed events", () => {
     // Zero tokens with zero cost stays $0.00.
     expect(opencode.usage(stepFinish(completeTokens(0, 0), 0))).toEqual({
       ok: true,
-      value: { inputTokens: 0, outputTokens: 0, model: null, costUsd: 0 },
+      value: {
+        inputTokens: 0,
+        outputTokens: 0,
+        model: null,
+        costUsd: 0,
+        tokens: { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 },
+      },
     });
   });
 
@@ -562,6 +578,7 @@ describe("OpenCode's printed events", () => {
       outputTokens: 10,
       model: null,
       costUsd: expect.closeTo(0.025, 10),
+      tokens: { input: 110, cacheWrite: 0, cacheRead: 0, output: 10 },
     });
   });
 

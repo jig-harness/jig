@@ -1144,7 +1144,8 @@ stops admit it on a mechanical state:
   recorded as `ceilingRaised` and published to the ledger: an answer to the
   park choosing **Allow one more budget**, read by the next re-arm, or
   `--past-ceiling` on `drive.ts` or `arm-drive.ts`, which implies
-  `--rearm-budget`. Any other answer to `round-ceiling`, and any answer to
+  `--rearm-budget`. A choice to drive on takes effect with or without a note.
+  The next pass receives the note as guidance. Any other answer to `round-ceiling`, and any answer to
   `divergence-stop` but **Continue driving**, keeps the drive stopped: the
   re-arm records it as `circuitStop` and stops with `INDETERMINATE`, asking
   nothing again, until a person's `--past-ceiling`. The dispatcher reads the
@@ -3692,6 +3693,12 @@ reverse it, in one line each. A provisional reply is recorded by
 ```bash
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file .context/scratch/decision.json -- bun "${CLAUDE_SKILL_DIR}/scripts/drive-state.ts" record-decision [PR]
 ```
+
+If the base policy is unreadable, `record-decision` returns exit 3 with
+`POLICY_UNREADABLE`. Park a new decision under `human-decision`. Recovery of
+an already-recorded provisional decision passes `recovered: true` with its
+record URL and key; `provisional-reply.ts` supplies that only after it has
+found the standing reply.
 
 The level is recorded with it: the level in force when the command runs, or
 the one the object's optional `level` names. Capture the effective level at

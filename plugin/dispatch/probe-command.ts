@@ -34,6 +34,7 @@ import {
 import { setProbeShare } from "../shared/outbound/probe-share.ts";
 import { probe, type ProbeDeps, type ProbeReport } from "./lib/change-probe.ts";
 import { githubProbeForge } from "./lib/change-probe-github.ts";
+import { useFallbackCountsFor } from "./lib/hub-budget-counts.ts";
 import {
   type JiraProbeReport,
   liveJiraProbe,
@@ -423,6 +424,7 @@ export async function probeMain(
   // The probe's requests are the dispatcher's, as the tick's are, and the probes'.
   setDispatcherShare(machine.outboundShare ?? DEFAULT_DISPATCHER_SHARE);
   setProbeShare(machine.probeShare ?? null);
+  useFallbackCountsFor(machine);
   const jira = () =>
     probeJira(machine, options.apply, {
       ...liveJiraProbe,

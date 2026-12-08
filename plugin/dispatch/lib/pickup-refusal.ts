@@ -105,6 +105,22 @@ export function refusalOf(
   return refusal.members.find((m) => m.key === item) ?? null;
 }
 
+/** The explicitly named state in a claim_from refusal, if this is one. */
+export function refusedStartState(reason: string, key: string): string | null {
+  const opening = `${key} is in `;
+  const start = reason.indexOf(opening);
+  if (start < 0) return null;
+  const from = start + opening.length;
+  const end = reason.indexOf(
+    "; do_item.claim_from lets work start only from ",
+    from,
+  );
+  if (end < 0) return null;
+  return reason
+    .slice(from, end)
+    .replace(/(?: \([a-z_, ]+\)|, which maps to no canonical state)$/, "");
+}
+
 /** When a `waits` result lets the pass start again, and what it waits for, as the launch row carries them. */
 export function waitsOf(row: {
   result?: string | null;

@@ -67,11 +67,11 @@ describe("the legend", () => {
     );
   });
 
-  it("holds a follow-up waiting on a pending arm back and a park for a person, never as finishing badly", () => {
+  it("groups pending arms and stops chosen by a person under held back", () => {
     expect(roleOf("outcome class", "arm pending")).toBe(ROLES.held);
     const held = buildLegend().find((r) => r.word === "held back");
     expect(held?.sets.find((s) => s.set === "outcome class")?.items).toBe(
-      "arm pending",
+      "arm pending, stopped by person",
     );
     const needs = buildLegend().find((r) => r.word === "needs a person");
     expect(needs?.sets.find((s) => s.set === "outcome class")?.items).toBe(

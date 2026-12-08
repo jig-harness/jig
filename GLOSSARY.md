@@ -2481,10 +2481,24 @@ make, use the entry's term instead.
   their own: before collection's run and each dispatcher tick, the job's launcher has the
   installed plugin copy update the plugin on the *release channel* the
   machine follows, at most once per interval whichever timer fires first,
-  then runs the job on the copy now installed. A pinned machine, one whose
-  plugin is loaded in place from a local folder, and one that opted out
-  receive nothing; each job's receipt says what the upgrade came to
+  then runs the job on the copy now installed. A pinned machine and one
+  that opted out receive nothing; the receipt of each job that runs says what
+  the upgrade came to; a job refused for a copy that is not a *released copy*
+  writes no receipt, and `jig doctor` reports the refusal
   ([plugin/README.md](plugin/README.md#automatic-updates)).
+- **Git tree id** — the hash git gives what it records of a folder: each
+  file's path, git mode (a plain file, an executable one by its owner's
+  execute bit, or a symbolic link) and bytes, so changing any of those changes
+  it. Other permission bits and empty folders are not recorded. Two folders
+  with the same tree id hold the same recorded files.
+- **Released copy** — an installed plugin copy whose recorded files are those
+  the agent tool's `jig` marketplace holds: its git tree id equals the
+  `plugin` folder of the marketplace clone's current commit (a *release
+  channel* commit, the tag a pin names, or `main`) or of a commit in the clone
+  that records the copy's version, which no rollback has withdrawn. A
+  scheduled job's launcher runs only a
+  released copy and refuses any other with a named reason
+  ([plugin/MECHANISMS.md](plugin/MECHANISMS.md#the-jig-command-and-its-timers)).
 - **Trusted publishing** — publishing to a package registry without a
   stored token: the registry is told once which repository and workflow may
   publish a package, the publishing job proves it is that workflow with a
@@ -3222,10 +3236,31 @@ make, use the entry's term instead.
   when the job is done. A run that finds it held does not run; one that
   stopped leaves it to lapse, and the next run resumes from the progress
   it stored.
-- **OpenTelemetry and OTLP** — OpenTelemetry is an open standard for a
+- <a id="opentelemetry-and-otlp"></a>**OpenTelemetry and OTLP** — OpenTelemetry is an open standard for a
   program's telemetry (logs, metrics and spans); OTLP, the OpenTelemetry
   Protocol, is the protocol that sends it to any collector that speaks it. The *hub*'s process adapter exports its
   signals this way.
+- <a id="hub-health"></a>**Hub health** — the *hub*'s one answer to "how
+  is it doing": each scheduled job's class (green, degraded, red, *stale*
+  or running), each feed's age, each budget, each threshold the hub is
+  held to (how late deliveries are applied, how slowly hosts are answered,
+  how much it reads through and spends) and its optional sinks' last
+  results, with an overall class, the worst of them. Hosts, the dashboard
+  and `jig doctor hub` read it
+  ([plugin/hub/README.md](plugin/hub/README.md#observing-it)).
+- **Percentile** — the value a given share of samples stays at or under:
+  the 95th percentile of a latency is the time 95 of every 100 calls took
+  at most, which, unlike an average, shows the slow tail a few calls meet.
+- **Emission coverage** — the check that every metric a program's
+  registry declares is really emitted: a test runs the program over
+  fixtures and fails on a declared metric no run emitted. M11's
+  no-dark-instruments check reads only the registry, so it proves each
+  metric names a source, not that the source sends it.
+- **Optional sink** — a place outside the *hub* its signals can be sent
+  to, off unless a setting names it: an OTLP collector, an external
+  heartbeat monitor. A sink that is set is a claim the signals arrive, so
+  the hub checks it when it starts and after each sweep, and reports it
+  degraded until it answers.
 - **Notification channel** — one way the *dispatcher*'s notices reach a
   person: a workspace card in Orca, an *incoming webhook*, a team's chat.
   The tick sends each notice through every channel a machine enables and

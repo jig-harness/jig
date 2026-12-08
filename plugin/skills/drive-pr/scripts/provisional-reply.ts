@@ -271,7 +271,7 @@ async function recordOnce(
       reverse: "comment on the thread as an verified repository writer",
       key: a.thread,
       outcome: reply.outcome,
-      posted: reply.posted,
+      recovered: reply.posted,
     }),
     stderr: "inherit",
   });
