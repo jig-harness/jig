@@ -1,33 +1,40 @@
-/** The first drives handed back by completed process-runtime pickups. */
+/** The first drives handed back by completed pickups. */
 import type { ReadRecord } from "./launches.ts";
 import type { RepoTarget } from "./types.ts";
 
 export type PickupArms = ReadonlyMap<number, ReadonlySet<string>>;
+
+/** The pull request named by a completed pickup's authenticated result. */
+export function pickupResultPr(
+  { record, state, result, next }: ReadRecord,
+  repo: RepoTarget,
+): number | null {
+  const prefix = `drive@${repo.slug}#`;
+  if (
+    record.action !== "pickup" ||
+    record.repoPath !== repo.path ||
+    record.repo !== repo.slug ||
+    state.kind !== "ended" ||
+    result !== "done" ||
+    next == null ||
+    !("address" in next) ||
+    !next.address.startsWith(prefix)
+  )
+    return null;
+  const key = next.address.slice(prefix.length);
+  const pr = Number(key);
+  return /^[1-9][0-9]*$/.test(key) && Number.isSafeInteger(pr) ? pr : null;
+}
 
 export function pickupArms(
   records: readonly ReadRecord[],
   repo: RepoTarget,
 ): PickupArms {
   const prs = new Map<number, Set<string>>();
-  const prefix = `drive@${repo.slug}#`;
-  for (const { record, state, result, next } of records) {
-    const branch = record.workspace?.branch;
-    if (
-      record.action !== "pickup" ||
-      record.repoPath !== repo.path ||
-      record.repo !== repo.slug ||
-      state.kind !== "ended" ||
-      result !== "done" ||
-      branch === undefined ||
-      branch === "" ||
-      next == null ||
-      !("address" in next) ||
-      !next.address.startsWith(prefix)
-    )
-      continue;
-    const key = next.address.slice(prefix.length);
-    const pr = Number(key);
-    if (!/^[1-9][0-9]*$/.test(key) || !Number.isSafeInteger(pr)) continue;
+  for (const pickup of records) {
+    const branch = pickup.record.workspace?.branch;
+    const pr = pickupResultPr(pickup, repo);
+    if (pr === null || !branch) continue;
     const branches = prs.get(pr) ?? new Set<string>();
     branches.add(branch);
     prs.set(pr, branches);

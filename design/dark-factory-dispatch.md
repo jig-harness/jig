@@ -1387,18 +1387,18 @@ pull request read for a drive gets its changed files from the forge, page
 by page; a pull request touches an area when one of its files matches the
 area's own globs (its seeds, never the `impliedBy` closure: contention is
 two changes in the same files). The pull requests that touch one
-serialized area make its group, ordered by closeness to merge, read from
-the ledger and the forge and never judged: converged and mergeable first,
-then a drive in progress (a running driver, or this machine's launch
-record still holding it), then the fewest unresolved review threads, then
-the most rounds, then the oldest by creation, then the lowest number, so
-the order is the same at every tick until a fact changes. The first leads
+serialized area make its group. An active drive or launch claim ranks
+first, followed by converged and mergeable pull requests. A converged
+leader with failing checks yields to the pull request named by a completed
+expedited pickup when all other members are converged and mergeable. Hosts
+without the pickup record leave the slot unused. Ties go to the fewest unresolved review threads,
+the most rounds, the oldest creation time, then the lowest number. The first leads
 the group and is planned as any pull request is. Every other member is
 **held**: no re-arm, takeover or re-drive, each such action reported as
 `held: serialized behind #N in <area>`; its notifications go on. A pull
-request in two groups is held unless it leads both; the order is one total
-order, so the first pull request of all leads every group it is in and no
-two groups wait on each other. When the leader merges or leaves the group,
+request in two groups is held unless it leads both. The ordinary ranking
+is consistent across groups, and a group yields only to its sole unfinished
+member, and only when that member then leads every group it is in. When the leader merges or leaves the group,
 the next tick promotes the next, which the re-drive of a stale converged
 drive then launches once per change. A drive in progress ranks above
 review progress so that a leader mid-drive, whose threads rise and fall
