@@ -7,6 +7,7 @@ import {
   diagnostic as sanitizeDiagnostic,
   omissions,
 } from "./process-diagnostic.ts";
+import { createOmissionRedactor } from "./process-spool.ts";
 
 export function followupBranch(pr: number, commit: string): string {
   return `jig-followup/pr-${pr}-${commit}`;
@@ -41,6 +42,7 @@ export async function followupCheckout(
     run(["git", "cat-file", "-e", `${commit}^{commit}`], {
       cwd: path,
       timeoutSec: timeoutSec(),
+      redactStderr: createOmissionRedactor(omissions(process.env)),
     });
   const local = await present();
   if (local.code !== 0) {
@@ -53,7 +55,11 @@ export async function followupCheckout(
         "origin",
         mergeOid ?? `refs/pull/${pr}/head`,
       ],
-      { cwd: path, timeoutSec: timeoutSec() },
+      {
+        cwd: path,
+        timeoutSec: timeoutSec(),
+        redactStderr: createOmissionRedactor(omissions(process.env)),
+      },
     );
     if (fetched.code !== 0)
       return refuse(

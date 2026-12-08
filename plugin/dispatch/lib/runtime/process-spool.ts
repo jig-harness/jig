@@ -133,7 +133,7 @@ export function createRedactor(): (chunk: Buffer, final?: boolean) => Buffer {
 }
 
 /** Mask exact environment values before a bounded diagnostic tail is retained. */
-function createOmissionRedactor(
+export function createOmissionRedactor(
   omit: readonly string[],
 ): (chunk: string, final?: boolean) => string {
   const values = [...new Set(omit.filter((value) => value.length > 0))].sort(
