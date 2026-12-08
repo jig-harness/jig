@@ -3132,7 +3132,11 @@ depends on the scheduler.
   reinstall leaves drop-ins alone. `--env` is refused here.
 
   On systemd 254 or later, waking supports `LoadCredential=` and
-  `LoadCredentialEncrypted=` with plain absolute paths to regular files. Use an absolute
+  `LoadCredentialEncrypted=` with absolute paths to regular files. A source
+  can use the drop-in reader's specifiers `%h`, `%u`, `%U`, `%n`, `%N`,
+  `%p`, `%t` when the runtime directory is available, and `%%` for a literal
+  percent. The expanded source must be absolute. An unsupported specifier
+  leaves the request pending and is named in the wake refusal. Use an absolute
   path for the `ExecStart=` wrapper and have it read the credential from
   `CREDENTIALS_DIRECTORY` and forward the tick's arguments. Systemd sets that
   variable and runs the wrapper for the requested repository in a transient
