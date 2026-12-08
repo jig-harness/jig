@@ -81,7 +81,8 @@ export function recordRelease(
     verbatimSymlinks: true,
     filter: (source) => !BOOKKEEPING.has(source.slice(copy.length + 1)),
   });
-  git(clone, ["add", "--all", "--force"]);
+  // One pack for the files, not a loose object for each.
+  git(clone, ["-c", "core.bigFileThreshold=1", "add", "--all", "--force"]);
   git(clone, [
     "commit",
     "--quiet",
@@ -91,6 +92,9 @@ export function recordRelease(
       ? `Release ${version}\n\nJig-Channel: latest\nJig-Action: promote\nJig-Version: ${version}\nJig-Source: test`
       : `Source commit for ${version}`,
   ]);
+  // A test run removes its scratch inside one hook's time limit, so the clone
+  // keeps no checked-out files: the launcher reads only its objects.
+  rmSync(join(clone, "plugin"), { recursive: true, force: true });
   return git(clone, ["rev-parse", "HEAD"]);
 }
 
