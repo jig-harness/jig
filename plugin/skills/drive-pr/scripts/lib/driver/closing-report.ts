@@ -170,6 +170,12 @@ function applyRetrySafeStep(
   report.retry_safe = true;
 }
 
+/** The circuit answer this driver stopped on, which only its own report carries. */
+function applyPersonStop(report: ClosingReport, code: number): void {
+  if (code === exitOf("INDETERMINATE") && driverRuntime.personStop !== null)
+    report.person_stop = driverRuntime.personStop;
+}
+
 /**
  * What a `QUOTA_PARKED` stop on a refused sign-in or credential reports:
  * the park's window is `unauthorized`, and its closing report is
@@ -244,6 +250,7 @@ export function composeDriverReport(input: {
     refusedCredentialReport(code, state),
   );
   applyRetrySafeStep(base, failure, probe);
+  applyPersonStop(base, code);
   if (unscanned !== null) base.suggested_next = unscanned.next;
   const ask = parkAsk(code, state);
   return checkedDriverReport(base, ask, state, stop);

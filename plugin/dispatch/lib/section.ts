@@ -35,7 +35,7 @@ import type {
   StalledScope,
 } from "./types.ts";
 
-const DEFAULT_STATES = ["todo"];
+export const DEFAULT_DISPATCH_STATES = ["todo"];
 /** The command a follow-up runs where the repository names none: the plugin's own follow-up skill. */
 export const DEFAULT_FOLLOWUP_COMMAND = "/jig:followup";
 /** `stalled_after` and `blocked_after`'s default. */
@@ -137,7 +137,7 @@ function states(
   tracker: Pick<TrackerConfig, "states">,
   field = "states",
 ): Checked<string[]> {
-  if (value === undefined || value === null) return ok(DEFAULT_STATES);
+  if (value === undefined || value === null) return ok(DEFAULT_DISPATCH_STATES);
   if (
     !Array.isArray(value) ||
     value.length === 0 ||

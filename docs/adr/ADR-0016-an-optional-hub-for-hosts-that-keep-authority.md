@@ -2,10 +2,10 @@
 title: "ADR-0016: An optional hub serves hosts that keep authority"
 type: adr
 status: amended
-description: "Jig adds an optional shared control plane, the hub: a portable core behind small ports, its state partitioned per repository and per host, run by a process adapter (Bun and SQLite, in a container under its own OS user on a machine that runs sessions) and then a Cloudflare adapter, fed by the forge's and the tracker's signed webhooks with coalesced reads, a re-validation of active targets and an hourly reconciliation sweep, the only reader of the forge and the tracker for enrolled dispatchers, and a change feed that wakes dispatchers and drive passes instead of their polling; hosts confirm every fact that gates a write on the forge at use and pin the hub's identity at enrollment; building it waits on a week's measurement of what hosts spend; it puts claims with leases in front of the forge and tracker claims, notices a stopped host, serves one view of every host and may offer work; no level of use requires it, hosts keep authority and their own credentials, and a hub that is down returns its hosts to dispatching alone"
+description: "Jig adds an optional shared control plane, the hub: a portable core behind small ports, its state partitioned per repository and per host, run by a process adapter (Bun and SQLite, in a container under its own OS user on a machine that runs sessions) and then a Cloudflare adapter, fed by the forge's and the tracker's signed webhooks with coalesced reads, a re-validation of active targets and an hourly reconciliation sweep, the shared reader of the forge and the tracker for enrolled dispatchers, and a change feed that wakes dispatchers and drive passes instead of their polling; hosts confirm every fact that gates a write on the forge at use and pin the hub's identity at enrollment; building it waits on a week's measurement of what hosts spend; it puts claims with leases in front of the forge and tracker claims, notices a stopped host, serves one view of every host and may offer work; no level of use requires it, hosts keep authority and their own credentials, and a hub that is down returns its hosts to dispatching alone"
 lifecycle: permanent
-version: "1.5"
-last_updated: 2026-12-05
+version: "1.6"
+last_updated: 2026-12-07
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -122,7 +122,7 @@ units off the webhook listener's event loop.
   runs from the plugin; `drizzle-kit` is a development dependency that
   never ships.
 
-### Events first, and the hub the only reader
+### Events first, and the hub the shared reader
 
 - The forge's and the tracker's [webhooks](../../GLOSSARY.md) are the
   hub's main feed: GitHub through a [GitHub App](../../GLOSSARY.md) of the
@@ -168,9 +168,7 @@ units off the webhook listener's event loop.
   share, and each host reports the polls its drive passes did not make
   ([Amendments](#amendments)).
 - While its hub answers, an enrolled dispatcher reads the hub's world view
-  and makes no forge or tracker read of its own but a fence's read-back
-  and the check, at use, of a fact that gates a write.
-  When the hub does not answer, it reads for itself.
+  and keeps the direct reads named in the [amendment](#2026-12-07--reads-an-enrolled-dispatcher-keeps-v16).
 - Only `/webhooks/` is public. On the process adapter a
   [tunnel](../../GLOSSARY.md) the hub's machine opens outward (Cloudflare
   Tunnel or Tailscale Funnel, for two) publishes that path and nothing
@@ -181,7 +179,7 @@ units off the webhook listener's event loop.
   its GitHub spend (REST requests and GraphQL points apart) is at most 1.2
   times what one host spends reading those repositories alone, expected
   0.3 to 0.5 times, and the enrolled hosts' own dispatcher reads that spend
-  a forge limit are about zero.
+  a forge limit are about zero beyond the direct reads named in the amendment.
 
 ### Trust on a shared machine
 
@@ -348,8 +346,9 @@ the sweep and the alarms, and Effect stays declined.
 
 ### Benefits
 
-- Hosts dispatching the same repositories spend no reads of their own for
-  the dispatcher; the hub spends reads where an event or the sweep finds a
+- Hosts dispatching the same repositories share the hub's copy and spend
+  their own reads on the direct paths named in the amendment. The hub
+  spends reads where an event or the sweep finds a
   change, and where a fact's confirmation has expired and no completeness
   watermark confirms it.
 - A change reaches every host's next probe within seconds of its event,
@@ -417,6 +416,36 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2026-12-07 · Reads an enrolled dispatcher keeps (v1.6)
+
+While the hub answers, an enrolled dispatcher still makes these reads:
+
+- **GitHub Issues queues that use project boards.** The hub's GitHub App
+  uses repository permissions only. Organization Projects permission
+  cannot be scoped to the installed repositories. Revisit this choice
+  when a served team needs the hub to serve its board queue.
+- **Jira queues.** The approved service account has read access only to
+  the served projects. Provision it when a team asks the hub to serve
+  its Jira queue, then move that queue's reads to the hub.
+- **Forge login.** The host reads and keeps its login until its credential
+  changes. Any move of this read would require revisiting
+  [ADR-0028](ADR-0028-a-person-profile-stays-on-the-host.md), which keeps
+  credential-derived information on the host.
+- **Configuration, branch tips, tags and the change-area catalog.** The
+  host reads these with Git through its checkout's clone. These forge
+  reads spend no API quota. The App has no Contents permission. Revisit
+  the split if the App is approved to read those refs and files.
+- **Fence read-backs and checks at use.** The host reads back its claims
+  and checks each fact that gates a write on the system where it writes.
+- **Reads the hub cannot serve.** The host reads within its fall-back
+  share when the hub does not answer or cannot supply a complete,
+  current copy. Reads outside the world view that stay direct after
+  their routes are settled must be named here.
+
+The hub is the intended reader for Linear and board-less GitHub Issues
+queues. Other reads outside the world view move to the hub where the
+App's existing permissions cover them, in order of measured cost.
 
 ### 2026-12-04 · Drive passes join the change feed whatever their share (v1.5)
 

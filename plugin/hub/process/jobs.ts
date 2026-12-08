@@ -18,7 +18,7 @@ import type { HubPorts } from "../core/ports.ts";
 import type { JobHandler } from "../core/scheduling.ts";
 import { REDRIVE_JOB, redriveHandler } from "../core/redrive.ts";
 import { markedHandler, MARKED_JOB } from "../core/world-marked.ts";
-import { worldReader } from "../core/world-reader.ts";
+import { worldReader } from "./world-reader.ts";
 import {
   ACTIVE_JOB,
   reconciliationHandler,
@@ -91,7 +91,7 @@ const LISTING_BATCH = 500;
  * walked from one partition to the next with one index seek apiece, so a
  * page costs what the partitions it names cost, not the rows they hold.
  */
-function listBatch(
+export function listTrimmingPartitions(
   sqlite: HubSqlite,
   after: string,
 ): Outcome<string[], "unavailable"> {
@@ -265,7 +265,7 @@ export function jobHandlers(
                   reason: "partition listing stopped",
                 },
               };
-            const rows = listBatch(sqlite, after);
+            const rows = listTrimmingPartitions(sqlite, after);
             if (!rows.ok) return rows;
             found.push(...rows.value);
             const last = rows.value.at(-1);

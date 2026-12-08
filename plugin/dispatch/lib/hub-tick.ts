@@ -81,6 +81,7 @@ export type HubReadTarget =
 /** One fact of the hub's copy as `read` answers it. */
 export interface HubHeldFact {
   value: unknown;
+  version?: number;
   confirmedAt: number | null;
 }
 
@@ -174,6 +175,7 @@ function heldTarget(value: unknown, notOlderThan: number): HubHeld | null {
     if (!isMapping(fact) || !("value" in fact)) return null;
     facts[name] = {
       value: fact.value,
+      ...(validRevision(fact.version) ? { version: fact.version } : {}),
       confirmedAt: validRevision(fact.confirmedAt) ? fact.confirmedAt : null,
     };
   }

@@ -46,11 +46,6 @@ risk that stays.
   push), and the refusal reaches the pass. A raw `git push` then no longer
   escapes a person's `hold-push`, and a person's own session is not
   affected.
-- **The machine's state**: the dispatch and drive records under
-  `~/.local/state/jig/` that a script decides from are verified when read,
-  or a direct edit is otherwise detected, and the reader's report names the
-  refusal. Which records need it, and whether detection is enough, is part
-  of the work.
 - **Resolving a thread**:
   `plugin/skills/resolve-review-comments/scripts/resolve-thread.ts` refuses,
   with a named exit, a thread that carries no reply from the resolving
@@ -60,16 +55,14 @@ risk that stays.
   check where the credential is used or records that bypass as an accepted
   risk, and the script's check is not called mechanical enforcement until
   it does.
-- **The installed copy**: before a scheduled job runs, the launcher
-  (`plugin/runtime/launcher.ts`) confirms that the plugin copy matches a
-  released version, for example by a digest the release records, and
-  refuses with a named reason in the job's receipt otherwise.
 - **The site's sync record**: in Jig, the gates fail a change to
   `website/content-sync.yaml` that `scripts/website-sync.ts --advance` did
   not make.
 
 How each boundary is held is part of its work. A boundary no mechanism can
-hold stays, and the map records it as an accepted risk. A person's command
+hold stays, and the map records it as an accepted risk. One accepted risk is
+that an unrestricted session can change the machine's state and its
+integrity metadata under the same operating-system user. A person's command
 sent from their own session (`jig send`, through the operator) is outside
 this item: no pass runs there. It waits on nothing, and delegated merge
 (item 9) waits on it.

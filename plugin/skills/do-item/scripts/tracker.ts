@@ -46,7 +46,7 @@
  * `claim` first runs it, before the claim lock and any write, with the
  * issue's `get_issue.ts` JSON on standard input: exit 0 goes on; exit 3
  * refuses (exit 3 here, the command's first line of output the reason,
- * `"why": "preflight"` and the item's `updatedAt` in the JSON); any other
+ * an `updatedAt` in the JSON); any other
  * exit, or a run past its deadline, refuses too. Where the repository sets
  * `do_item.claim_from`, an item in a state outside it, or in a status that
  * maps to no canonical state, is refused (exit 3, `"why": "state"`). With

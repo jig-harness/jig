@@ -36,6 +36,7 @@ import {
   ACTIVE_INTERVAL_MS,
   ACTIVE_REPORT_MS,
   refreshWorld,
+  walkFinished,
   type WorldJobPorts,
 } from "./world-refresh.ts";
 
@@ -395,6 +396,7 @@ export function reconciliationHandler(
           return startWalk(ports, unit, options);
         if (ports.clock.now() >= progress.startedAt + limit) {
           stale = true;
+          walkFinished(ports, unit, run.job, progress.startedAt);
           return finish(progress.startedAt);
         }
         const moved =
@@ -406,6 +408,7 @@ export function reconciliationHandler(
         if (!moved.ok) return moved;
         if (moved.value.done) {
           stale ||= progress.missed;
+          walkFinished(ports, unit, run.job, progress.startedAt);
           return moved;
         }
         steps += 1;
