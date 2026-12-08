@@ -133,6 +133,9 @@ function ambiguousClaimNeed(
       state: item.state,
       account: record.account,
       question,
+      ...(item.updatedAt === undefined
+        ? {}
+        : { unrecordedClaimAt: item.updatedAt }),
       ...reportEvidence(latest.report),
     },
     cause: "pickup-question",

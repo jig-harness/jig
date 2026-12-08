@@ -813,7 +813,10 @@ it("offers Release when a served claim landed without its launch note", () => {
   const ambiguousNeed = planPickups(input).actions[0];
   if (ambiguousNeed?.cause !== "pickup-question")
     throw new Error("expected an ambiguous-claim pickup question");
-  expect(ambiguousNeed.reason).toContain("may have landed");
+  expect([
+    ambiguousNeed.reason,
+    ambiguousNeed.evidence.unrecordedClaimAt,
+  ]).toEqual([expect.stringContaining("may have landed"), updatedAt]);
   const ambiguousCard = stationDecision(
     { ...ambiguousNeed, cause: ambiguousNeed.cause },
     {
