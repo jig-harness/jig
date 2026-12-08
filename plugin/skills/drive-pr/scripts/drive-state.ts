@@ -2986,22 +2986,14 @@ async function main(): Promise<number> {
       return resetResult;
     }
 
-    default:
-      return otherCommand(a, store, pr);
+    default: {
+      const roundVerb = Object.hasOwn(ROUND_VERBS, a.cmd)
+        ? ROUND_VERBS[a.cmd]
+        : undefined;
+      if (roundVerb !== undefined) return roundVerb(store, pr, a.sha);
+      return stdinOrUnknown(a.cmd, store, pr);
+    }
   }
-}
-
-/** A review round verb (`review-rounds.ts`), a command whose record arrives on standard input, or the usage refusal. */
-async function otherCommand(
-  a: Args,
-  store: StateStore,
-  pr: string,
-): Promise<number> {
-  const roundVerb = Object.hasOwn(ROUND_VERBS, a.cmd)
-    ? ROUND_VERBS[a.cmd]
-    : undefined;
-  if (roundVerb !== undefined) return roundVerb(store, pr, a.sha);
-  return stdinOrUnknown(a.cmd, store, pr);
 }
 
 /** A command whose record arrives on standard input, or the usage refusal. */

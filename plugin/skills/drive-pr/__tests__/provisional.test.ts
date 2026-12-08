@@ -99,6 +99,26 @@ async function decisions(forge: Forge) {
   };
 }
 
+function recordRecoveredReply(forge: Forge) {
+  return runIn(
+    forge,
+    join(SCRIPTS, "drive-state.ts"),
+    ["record-decision", "12"],
+    {
+      env: { ...DRIVER, DRIVE_PR_POLICY_BASE: "" },
+      stdin: JSON.stringify({
+        class: "provisional-reply",
+        what: "kept the configured retry budget",
+        record: "https://example.invalid/PRRT_p/comment-1",
+        reverse: "comment on the thread as an owner, member or collaborator",
+        key: "PRRT_p",
+        outcome: "wont-fix",
+        recovered: true,
+      }),
+    },
+  );
+}
+
 describe("provisional-reply.ts", () => {
   it("under wide, replies provisionally, resolves the thread and records the decision", async () => {
     const forge = fakeForge(WIDE);
@@ -217,23 +237,7 @@ describe("provisional-reply.ts", () => {
   it("refuses recovery evidence from an untrusted author", async () => {
     const forge = fakeForge(UNATTENDED);
     forge.thread("PRRT_p", [FINDING, { ...PROVISIONAL, association: "NONE" }]);
-    const r = await runIn(
-      forge,
-      join(SCRIPTS, "drive-state.ts"),
-      ["record-decision", "12"],
-      {
-        env: { ...DRIVER, DRIVE_PR_POLICY_BASE: "" },
-        stdin: JSON.stringify({
-          class: "provisional-reply",
-          what: "kept the configured retry budget",
-          record: "https://example.invalid/PRRT_p/comment-1",
-          reverse: "comment on the thread as an owner, member or collaborator",
-          key: "PRRT_p",
-          outcome: "wont-fix",
-          recovered: true,
-        }),
-      },
-    );
+    const r = await recordRecoveredReply(forge);
     expectSpawnExit(r, 3);
     expect(r.stderr).toContain("existing provisional reply");
     expect((await decisions(forge)).decisions).toEqual([]);
@@ -249,23 +253,7 @@ describe("provisional-reply.ts", () => {
         repository: { nameWithOwner: "example-org/example-repo" },
       }),
     );
-    const r = await runIn(
-      forge,
-      join(SCRIPTS, "drive-state.ts"),
-      ["record-decision", "12"],
-      {
-        env: { ...DRIVER, DRIVE_PR_POLICY_BASE: "" },
-        stdin: JSON.stringify({
-          class: "provisional-reply",
-          what: "kept the configured retry budget",
-          record: "https://example.invalid/PRRT_p/comment-1",
-          reverse: "comment on the thread as an owner, member or collaborator",
-          key: "PRRT_p",
-          outcome: "wont-fix",
-          recovered: true,
-        }),
-      },
-    );
+    const r = await recordRecoveredReply(forge);
     expectSpawnExit(r, 3);
     expect(r.stderr).toContain("not on this pull request");
     expect((await decisions(forge)).decisions).toEqual([]);
