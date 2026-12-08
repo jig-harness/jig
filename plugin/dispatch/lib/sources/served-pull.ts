@@ -70,6 +70,7 @@ export interface PullPolicy {
   canAssign?: boolean | undefined;
   /** The tracker's name for its `blocked` state, when it has one. */
   blockedState?: BlockedState | undefined;
+  startRefusal?: (issue: PoolIssue) => string | null;
 }
 
 /**
@@ -88,6 +89,8 @@ export function whyNotPulled(
   if (isEpicPickup(blocker)) return EPIC_PICKUP_REASON;
   if (!ready(blocker, policy.blockedState ?? null))
     return `in ${blocker.state.name}`;
+  const refused = policy.startRefusal?.(blocker) ?? null;
+  if (refused !== null) return refused;
   if (otherRepoLabel(blocker.labels, policy.repoScope) !== null)
     return "another repository's";
   const held = queueHold({ issue: blocker, blockers: [], unblocks: 0 }, policy);

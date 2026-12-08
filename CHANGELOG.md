@@ -404,6 +404,43 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.384.0] - 2026-12-08
+
+The scheduled jobs now run only a plugin copy that is a release.
+
+### Added
+
+- The hub says how it is doing. `health` answers each scheduled job's class (green, degraded, red, stale or running), each webhook source's and enrolled host's feed age, each budget, each threshold the design sets (apply lag, webhook acknowledgement, host-protocol and change-feed latency, change-to-host latency, the read-through share, drift, a budget's remaining share, spend against one host's baseline, a late sweep or re-validation) and its optional sinks' last results, with an overall class. Hosts read it with `POST /v1/health`, the feed listener serves `GET /health`, and the hub keeps it in `health.json` beside its database. See [Observing it](plugin/hub/README.md#observing-it).
+- The hub's events, metrics and job cadences are declared in `plugin/hub/telemetry/`, after [M11](modules/M11-process-observability/README.md)'s event schema, metric registry and cadence registry, and the hub emits the signals the design names: webhook intake per source, the sweep and re-validation, reads per host, the change feed, change-to-host latency, quota per credential, repository and operation, host report ages, host-protocol latency and coded failures, and defects per boundary. A job's runs in the worker thread now reach the serve process's log and metrics.
+- Optional `observability` settings: an OTLP collector (`collector.endpoint` and `headers`) that receives the hub's logs and metrics, an external heartbeat monitor (`monitor.url`) pinged when the hub starts and after each sweep, and `spend_baseline`, one host's GitHub requests a day per repository. Each is off by default, sent through the governed transport, and checked when set: `health` is degraded while its last attempt failed. An export that failed has not delivered its batch — a retryable failure puts it back for the next flush, and what cannot be retried is counted as dropped — and a 200 whose body reports rejected records or points (OTLP's partial success) is a failed export whose rejected records are counted as dropped, never re-sent.
+- `jig doctor hub` checks what the running hub observed: its health, each sink that is set (failing until one export or heartbeat has succeeded), the sweep's progress, the change feed's subscriptions, and whether admitted deliveries are being applied. A sink result read while the hub is not running says so: it names the settings the hub last ran with, which a later edit may have replaced.
+
+### Changed
+
+- Before a scheduled job (`jig gc`, the dispatcher, a woken tick) runs anything from the installed plugin copy, its launcher checks that the copy is a release: the copy's git tree id (the hash git gives its file paths, git modes and bytes) must equal what the clone of the `jig` marketplace that Claude Code or Codex keeps holds in its current commit, or in a commit that records the copy's version, unless a rollback withdrew that version. A marketplace pinned at a tag or following `main` keeps working. A copy that was edited after it was installed, one whose version the clone no longer records, one whose marketplace is registered from a local folder and one that cannot be checked are refused with a named reason (`modified-copy`, `no-release-record`, `unverifiable`) on the job's error output and in a `refusal.json` file beside the launcher. The scheduled upgrade checks the installed copy before it runs it, and the job's copy is checked again after the upgrade. `jig doctor` fails the job's launcher check while that record stands, naming the reason beside the launcher check's own result; the next run that passes the check clears the record. The check starts with a launcher copy that has it: a scheduled upgrade refreshes the copies. The `jig` command you run yourself is not checked. **Consumer action:** advised at machine. After the release reaches a host, run `jig upgrade --jobs-only` if the host has upgrades off or is pinned, then `jig doctor`. When it names a refused copy, do what the reason says: for `modified-copy`, delete the folder it names and reinstall the plugin through the agent tool; otherwise run `jig upgrade`.
+- **Breaking:** A plugin that Claude Code loads in place from a local folder, or that either tool installs from a marketplace registered from a local folder, no longer runs the scheduled jobs: the launcher refuses it (`loaded-in-place`, `no-release-record`). **Consumer action:** required at machine. On a host whose jobs run from such a plugin, remove the local `jig` marketplace and install the plugin from a release channel, following "Switching channels" under "Release channels" in `plugin/README.md`; `jig upgrade` alone keeps the local registration. **Detect:** `plugin-source:path`.
+- Every hub log line goes through one check before it is written or exported: a field that holds a body, a header, a token or comment text is dropped, a secret is redacted and prose becomes `[text]`. A failure's reason stays in the local log, scrubbed; an export carries only its code. An event under a name the event schema does not declare is refused, logged and counted as a defect instead. The world view's drift metric is now named `hub_world_drift`.
+
+### Fixed
+
+- Served queues honor the repository's claim start states before launching
+  pickups, including for children that inherit an epic's assignment.
+  Start-state refusals stay quiet on the line. The audit flags served queue
+  states that the claim excludes.
+- A pull request drive refuses to record an unattended decision when its base-branch autonomy policy is unreadable, and only recovers a provisional reply from the same pull request and repository.
+- The dispatcher reports and skips launch records whose stored identity
+  disagrees with their database columns, catching accidental edits to either
+  copy of those fields. The launch report still reads such a record whose
+  indexed creation time was edited out of its window, and the dispatcher
+  keeps counting a pickup as a possible successor of another after its
+  indexed identity is edited, whether the edit came before or after the
+  upgrade and however often the record is rewritten.
+- Enrolled dispatchers can use the hub's background freshness bound for idle
+  pull requests even when their comments must be listed on the forge. The hub
+  checks all authors' comments for possible drive activity before the dispatcher
+  can rely on its idle flag.
+- A choice to continue driving or allow one more round budget takes effect even when it includes a note. The next pass receives the note as guidance. Dispatch names the park and the answer when a person chooses to keep the drive stopped.
+
 ## [0.383.0] - 2026-12-08
 
 ### Added
@@ -13743,7 +13780,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.383.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.384.0...HEAD
+[0.384.0]: https://github.com/jig-harness/jig/compare/v0.383.0...v0.384.0
 [0.383.0]: https://github.com/jig-harness/jig/compare/v0.382.0...v0.383.0
 [0.382.0]: https://github.com/jig-harness/jig/compare/v0.381.1...v0.382.0
 [0.381.1]: https://github.com/jig-harness/jig/compare/v0.381.0...v0.381.1

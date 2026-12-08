@@ -273,7 +273,7 @@ async function recordOnce(
       reverse: "comment on the thread as an owner, member or collaborator",
       key: a.thread,
       outcome: reply.outcome,
-      posted: reply.posted,
+      recovered: reply.posted,
     }),
     stderr: "inherit",
   });

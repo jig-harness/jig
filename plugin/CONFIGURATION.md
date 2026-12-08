@@ -2223,7 +2223,16 @@ launch the anchor is part of never is. A
 person's label (`jig:hold`, the human-in-the-loop or
 manual-operations label) that holds the item, in a served person's queue or
 the ready pool, while it is not claimed releases its record too: once the
-label is off, the item is picked up again, unless its pickup recorded `done`, which a hold never releases. A pull request merged
+label is off, the item is picked up again, unless its pickup recorded `done`, which a hold never releases.
+
+Served queues consider tracker items in triage, backlog or another
+not-started state. When the repository's default branch sets
+`do_item.claim_from`, the queue leaves items outside those allowed states
+out of pickup selection. An epic can still lead to an eligible unassigned
+child. A pickup that records a start-state refusal is held quietly on the
+line. A person can move the item to an allowed state when it is ready.
+
+A pull request merged
 in the follow-up window wants `followup_command` (`/jig:followup`
 where the repository names none and the host runs the stage). The window
 looks back 7 days, from the follow-up stage's start where that is later,

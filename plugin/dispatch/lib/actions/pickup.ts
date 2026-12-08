@@ -261,6 +261,7 @@ export async function changed(
     issue.updatedAt,
     undefined,
     issue.assignee?.name,
+    issue.state.name,
   );
   if (hold.kind !== "none") return { why: hold.why };
   let sessions: SessionsReport;

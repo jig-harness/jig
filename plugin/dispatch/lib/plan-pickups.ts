@@ -378,6 +378,7 @@ function planWanted(
     item.updatedAt,
     input.nowMs,
     assigneeOf(item),
+    item.state,
   );
   if (hold.kind === "held") {
     plan.running.push({
@@ -464,6 +465,14 @@ function planStopped(
   hold: Extract<PickupHold, { kind: "ended" | "refused" }>,
   plan: PickupPlan,
 ): void {
+  if (hold.kind === "refused") {
+    plan.quiet.push({
+      target: item.key,
+      class: "pickup-refused",
+      why: hold.why,
+    });
+    return;
+  }
   const base = input.redBaseRuns?.get(hold.record.record.id);
   if (base !== undefined && !asksPerson(hold.record)) {
     const resume = redBaseStopped(plan, input, item, base);
@@ -481,10 +490,6 @@ function planStopped(
     return;
   }
   const why = hold.why;
-  if (hold.kind === "refused") {
-    plan.quiet.push({ target: item.key, class: "pickup-refused", why });
-    return;
-  }
   const fault = hostFault(hold.record);
   const held = fault === null ? null : hostHeld(fault, input);
   if (held !== null) {

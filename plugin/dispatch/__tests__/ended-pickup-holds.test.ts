@@ -44,6 +44,44 @@ it("names a validation wait when a pickup ended without moving its item", () => 
     result.actions.find((a) => a.cause === "pickup-ended")?.reason,
   ).toContain("last seen waiting for the test lock for 21m");
 });
+it("keeps a structured start-state refusal quiet without recommending release", () => {
+  const launch = endedBatch(["#7"], "failed", []);
+  const reason =
+    "#7 is in Backlog (backlog); do_item.claim_from lets work start only from todo (Todo)";
+  const at = "2026-11-12T16:40:00.000Z";
+  launch.refusal = { reason, updatedAt: at };
+  const result = plan(["#7"], [launch]);
+  expect(result.actions).toEqual([]);
+  expect(result.quiet).toContainEqual(
+    expect.objectContaining({
+      target: "#7",
+      class: "pickup-refused",
+      why: expect.stringContaining(reason),
+    }),
+  );
+  expect(pickupHold("#7", [launch], undefined, NOW, "alex", "Todo").kind).toBe(
+    "none",
+  );
+});
+
+it("does not infer a start-state refusal from a closing report", () => {
+  const launch = endedBatch(["#7"], "failed", []);
+  launch.report = {
+    by: "agent",
+    at: "2026-11-12T16:40:00.000Z",
+    report: {
+      schema: "closing-report/v1",
+      concluded:
+        "#7 is in Backlog (backlog); do_item.claim_from lets work start only from todo (Todo)",
+      cause: "refused",
+      suggested_next: { owner: "none", step: "Wait for a state change." },
+      evidence: ["item:#7"],
+    },
+  };
+  expect(
+    pickupHold("#7", [launch], undefined, NOW, "alex", "Backlog").kind,
+  ).toBe("ended");
+});
 const NOW = Date.parse("2026-11-14T12:00:00Z");
 
 const roots: string[] = [];

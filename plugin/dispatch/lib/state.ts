@@ -75,7 +75,10 @@
  */
 import { CREDENTIAL_STATE_SQL } from "./credential-schema.ts";
 import { PASS_USAGE_COLUMNS, PASS_USAGE_SQL } from "./pass-usage-schema.ts";
-import { PICKUP_SUCCESSOR_SCHEMA } from "./pickup-successor-schema.ts";
+import {
+  LAUNCH_IDENTITY_SCHEMA,
+  PICKUP_SUCCESSOR_SCHEMA,
+} from "./pickup-successor-schema.ts";
 import { type Database, SQLiteError } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -758,6 +761,7 @@ export const MIGRATIONS: readonly Migration[] = [
     additive: true,
     sql: PASS_USAGE_SQL,
   },
+  { additive: true, sql: LAUNCH_IDENTITY_SCHEMA },
 ];
 
 /**

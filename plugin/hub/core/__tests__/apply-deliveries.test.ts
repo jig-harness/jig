@@ -41,6 +41,13 @@ function world(partition: string, targets: readonly string[]) {
   );
 }
 
+function dueRead(target: string, kind: "pull" | "issue") {
+  const { ports } = harness;
+  return runUnit(ports, { name: "test-due", timeoutMs: 1000 }, (context) =>
+    ports.storage.run(context, REPO, takeDueRead, { now: ports.clock.now() }),
+  ).then((due) => expect(due).toEqual(ok({ target, kind })));
+}
+
 function pull(at: number, draft: boolean) {
   return {
     repository: { full_name: "acme/widgets" },
@@ -434,12 +441,8 @@ test("checks for a head GitHub has not announced trigger a read again after sync
     ).status,
   ).toBe(202);
   expect(await apply()).toEqual(ok(undefined));
-  const due = () =>
-    runUnit(ports, { name: "test-due", timeoutMs: 1000 }, (context) =>
-      ports.storage.run(context, REPO, takeDueRead, { now: ports.clock.now() }),
-    );
   ports.advance(10_000);
-  expect(await due()).toEqual(ok({ target: "pull:7", kind: "pull" }));
+  await dueRead("pull:7", "pull");
   expect(
     (
       await submit(
@@ -458,7 +461,7 @@ test("checks for a head GitHub has not announced trigger a read again after sync
   ).toBe(202);
   expect(await apply()).toEqual(ok(undefined));
   ports.advance(10_000);
-  expect(await due()).toEqual(ok({ target: "pull:7", kind: "pull" }));
+  await dueRead("pull:7", "pull");
 });
 
 test("an associated check cannot supply facts for an undiscovered head", async () => {
@@ -486,12 +489,8 @@ test("an associated check cannot supply facts for an undiscovered head", async (
     ).status,
   ).toBe(202);
   expect(await apply()).toEqual(ok(undefined));
-  const due = () =>
-    runUnit(ports, { name: "test-due", timeoutMs: 1000 }, (context) =>
-      ports.storage.run(context, REPO, takeDueRead, { now: ports.clock.now() }),
-    );
   ports.advance(10_000);
-  expect(await due()).toEqual(ok({ target: "pull:7", kind: "pull" }));
+  await dueRead("pull:7", "pull");
   const next = "c".repeat(40);
   expect(
     (
@@ -514,7 +513,7 @@ test("an associated check cannot supply facts for an undiscovered head", async (
   const copied = await world(REPO, ["pull:7"]);
   expect(copied.ok && copied.value[0]?.facts["check:8"]).toBeUndefined();
   ports.advance(10_000);
-  expect(await due()).toEqual(ok({ target: "pull:7", kind: "pull" }));
+  await dueRead("pull:7", "pull");
 });
 
 test("a body a departure cleared before it was applied applies as nothing and is then let go", async () => {
@@ -584,6 +583,10 @@ test("a pull request's comment is kept from its delivery, edited in place and cl
   });
   expect(await apply()).toEqual(ok(undefined));
   expect((await held())?.value).toMatchObject({ body: "ledger v1" });
+  const observed = await world(REPO, ["pull:7"]);
+  expect(
+    observed.ok && observed.value[0]?.facts["driveLedgerActivityObserved"],
+  ).toMatchObject({ value: true, version: at + 1 });
   ports.advance(1_000);
   await harness.github(
     comment(ports.clock.now(), "edited", "ledger v2"),
@@ -601,7 +604,7 @@ test("a pull request's comment is kept from its delivery, edited in place and cl
   expect((await held())?.value).toBeNull();
 });
 
-test("a comment delivery adds no fact to a pull request whose copy holds none of its comments", async () => {
+test("a comment delivery marks an unheld conversation newer without retaining its comment", async () => {
   harness = intakeHarness();
   const { ports } = harness;
   const at = ports.clock.now();
@@ -617,7 +620,14 @@ test("a comment delivery adds no fact to a pull request whose copy holds none of
           {
             target: "pull:7",
             kind: "pull",
-            facts: [{ fact: "commentsHeld", value: false, version: at }],
+            facts: [
+              { fact: "commentsHeld", value: false, version: at },
+              {
+                fact: "driveLedgerActivityObserved",
+                value: true,
+                version: at + 1_000,
+              },
+            ],
             replaces: ["comment:"],
           },
         ],
@@ -626,7 +636,9 @@ test("a comment delivery adds no fact to a pull request whose copy holds none of
   expect(seeded.ok).toBe(true);
   ports.advance(1_000);
   await harness.github(
-    comment(ports.clock.now(), "created", "ledger v1"),
+    // GitHub's source timestamp can precede receipt while still describing
+    // an observation that arrived after the assessment.
+    comment(at, "created", "ledger v1"),
     "c1",
     { event: "issue_comment" },
   );
@@ -634,6 +646,34 @@ test("a comment delivery adds no fact to a pull request whose copy holds none of
   const read = await world(REPO, ["pull:7"]);
   expect(read.ok && read.value[0]?.facts["commentsHeld"]?.value).toBe(false);
   expect(read.ok && read.value[0]?.facts["comment:41"]).toBeUndefined();
+  expect(
+    read.ok && read.value[0]?.facts["driveLedgerActivityObserved"]?.value,
+  ).toBe(true);
+  expect(
+    read.ok && read.value[0]?.facts["driveLedgerActivityObserved"]?.version,
+  ).toBe(ports.clock.now() + 1);
+});
+
+test("an unreadable comment delivery refreshes and signals a held conversation", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const at = ports.clock.now();
+  await harness.github(
+    { ...comment(at, "created", "ledger v1"), comment: { id: 41 } },
+    "c1",
+    { event: "issue_comment" },
+  );
+  expect(await apply()).toEqual(ok(undefined));
+  const read = await world(REPO, ["pull:7"]);
+  expect(read.ok && read.value[0]?.facts["comment:41"]).toBeUndefined();
+  expect(
+    read.ok && read.value[0]?.facts["driveLedgerActivityObserved"]?.value,
+  ).toBe(true);
+  expect(
+    read.ok && read.value[0]?.facts["driveLedgerActivityObserved"]?.version,
+  ).toBe(ports.clock.now() + 1);
+  ports.advance(10_000);
+  await dueRead("pull:7", "pull");
 });
 
 test("an issue that is not a pull request is kept as a GitHub issue, and a deleted one is marked to be read", async () => {
@@ -667,15 +707,7 @@ test("an issue that is not a pull request is kept as a GitHub issue, and a delet
   await harness.github(payload("deleted"), "i2", { event: "issues" });
   expect(await apply()).toEqual(ok(undefined));
   ports.advance(10_000);
-  const due = await runUnit(
-    ports,
-    { name: "test-due", timeoutMs: 1000 },
-    (context) =>
-      ports.storage.run(context, REPO, takeDueRead, {
-        now: ports.clock.now(),
-      }),
-  );
-  expect(due).toEqual(ok({ target: "issue:12", kind: "issue" }));
+  await dueRead("issue:12", "issue");
 });
 
 test("a transferred issue is closed by its delivery, without a read", async () => {
