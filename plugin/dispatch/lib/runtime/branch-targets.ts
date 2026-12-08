@@ -1,6 +1,7 @@
 import { keyFromBranch } from "../../../skills/do-item/scripts/lib/tracker/keys.ts";
 import { run, type RunResult } from "../../../shared/proc.ts";
 import { followupBranch, isCommitOid } from "./followup-checkout.ts";
+import { diagnostic } from "./process-diagnostic.ts";
 import type { JoinTargets } from "./port.ts";
 
 type Pull = JoinTargets["pullRequests"][number];
@@ -39,7 +40,9 @@ function runDiagnostic(result: RunResult): string {
     : result.timedOut
       ? "timed out"
       : `exited ${result.code}`;
-  return `git merge-base ${state}${result.stderrTail === "" ? "" : `: ${result.stderrTail}`}`;
+  return diagnostic(
+    `git merge-base ${state}${result.stderrTail === "" ? "" : `: ${result.stderrTail}`}`,
+  );
 }
 
 /** What a branch names, with ancestry proof for a merged pull request's workspace. */
@@ -61,7 +64,7 @@ export async function branchTargets(
       pr.merged === undefined
         ? { present: branch === pr.head }
         : await containsCommit(path, requiredCommit(branch, pr), signal);
-    if (match.present) prs.push(pr.number);
+    if (match.present || match.diagnostic !== undefined) prs.push(pr.number);
     if (match.diagnostic !== undefined)
       diagnostics.push(`PR #${pr.number}: ${match.diagnostic}`);
   }
