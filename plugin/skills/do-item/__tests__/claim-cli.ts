@@ -130,6 +130,8 @@ export async function cli(
     inaccessible?: number;
     /** A post-transition issue read fails after the tracker has applied the write. */
     failReadAfterTransition?: boolean;
+    /** A bounded number of post-transition issue reads fail after the tracker has applied the write. */
+    failReadAfterTransitionCount?: number;
     /** Report a GraphQL cost for the assignment mutation. */
     assignmentCost?: number;
     /** Start with a kept default branch ref and no fetchable remote. */
@@ -143,6 +145,7 @@ export async function cli(
   let state = { labels, logins };
   const comments = [...(extra.comments ?? [])];
   const writeOps: string[] = [];
+  let failedPostTransitionRead = 0;
   const user = (login: string) => ({ id: `U_${login}`, login });
   const server = Bun.serve({
     port: 0,
@@ -158,10 +161,14 @@ export async function cli(
         return new Response("unavailable", { status: 503 });
       if (
         op === "TrackerIssue" &&
-        extra.failReadAfterTransition === true &&
+        (extra.failReadAfterTransition === true ||
+          (extra.failReadAfterTransitionCount !== undefined &&
+            failedPostTransitionRead < extra.failReadAfterTransitionCount)) &&
         writeOps.includes("TrackerAddLabels")
-      )
+      ) {
+        failedPostTransitionRead += 1;
         return new Response("unavailable", { status: 503 });
+      }
       let data: unknown;
       if (op === "TrackerViewer") data = { viewer: user("factory") };
       if (op === "TrackerUser") data = { user: user(String(variables.login)) };

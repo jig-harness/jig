@@ -11,6 +11,7 @@ import {
 } from "../../../dispatch/lib/launches.ts";
 import { notedPickupClaim } from "../../../dispatch/lib/pickup-claim.ts";
 import { unnotedClaimReason } from "../../../dispatch/lib/pickup-refusal.ts";
+import { ambiguousClaimReason } from "../../../dispatch/lib/pickup-refusal.ts";
 import { closeStateDb, stateDb } from "../../../dispatch/lib/state.ts";
 import { thisHost } from "../../../shared/liveness.ts";
 import { currentIso } from "../../../shared/time.ts";
@@ -75,6 +76,7 @@ async function checkReplay(
   mode:
     | "fresh existing"
     | "post-write read failed"
+    | "post-write read failed without marker"
     | "note write failed"
     | "stood down",
 ) {
@@ -85,7 +87,10 @@ async function checkReplay(
   const sibling = join(home, "sibling");
   mkdirSync(workspace);
   mkdirSync(sibling);
-  const committed = "do_item:\n  claim_marker: true\n  claim_from: [todo]\n";
+  const committed =
+    mode === "post-write read failed without marker"
+      ? "do_item:\n  claim_from: [todo]\n"
+      : "do_item:\n  claim_marker: true\n  claim_from: [todo]\n";
   const record: LaunchRecord = {
     version: 1,
     id,
@@ -145,6 +150,9 @@ async function checkReplay(
           ...options,
           committed,
           failReadAfterTransition: mode === "post-write read failed",
+          ...(mode === "post-write read failed without marker"
+            ? { failReadAfterTransitionCount: 3 }
+            : {}),
         },
       );
       if (mode === "stood down") {
@@ -179,6 +187,16 @@ async function checkReplay(
         });
         expectSpawnExit(rename, 0);
         stateDb(state).run("DROP TRIGGER blocked_claim_note");
+      } else if (mode === "post-write read failed without marker") {
+        expectSpawnExit(first, 3);
+        expect(JSON.parse(first.stdout)).toMatchObject({
+          outcome: "refused",
+          why: "state",
+          reason: expect.stringContaining(ambiguousClaimReason(id, "#5")),
+          updatedAt: "2026-01-02T00:00:00Z",
+        });
+        expect(outcome()).toEqual({ outcome: "refused" });
+        return;
       } else {
         expectSpawnExit(first, 8);
       }
@@ -353,6 +371,7 @@ async function checkReplay(
 test.each([
   "fresh existing",
   "post-write read failed",
+  "post-write read failed without marker",
   "note write failed",
   "stood down",
 ] as const)("dispatched claim recovery: %s", checkReplay, 20000);

@@ -36,6 +36,11 @@ export function unnotedClaimReason(launch: string, key: string): string {
   return `the tracker claim of ${key} landed in launch record ${launch}, but the dispatcher could not record it`;
 }
 
+/** The opening of a refusal after a sent claim request lost its response. */
+export function ambiguousClaimReason(launch: string, key: string): string {
+  return `the tracker claim of ${key} may have landed in launch record ${launch}, but the dispatcher could not record it`;
+}
+
 function isTime(value: unknown): value is string {
   return typeof value === "string" && Number.isFinite(parseMs(value));
 }

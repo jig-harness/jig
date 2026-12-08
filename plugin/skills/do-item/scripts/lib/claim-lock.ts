@@ -3,7 +3,10 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { swallow } from "../../../../shared/errors.ts";
 import { withFileLock } from "../../../../shared/file-lock.ts";
-import { unnotedClaimReason } from "../../../../dispatch/lib/pickup-refusal.ts";
+import {
+  ambiguousClaimReason,
+  unnotedClaimReason,
+} from "../../../../dispatch/lib/pickup-refusal.ts";
 import {
   beginPickupClaim,
   notePickupClaim,
@@ -56,6 +59,33 @@ function stateRefusal(
     reason,
     ...(issue?.updatedAt === undefined ? {} : { updatedAt: issue.updatedAt }),
   };
+}
+
+/**
+ * A failed claim operation may have moved the item before its response was
+ * lost. Do not attribute it to this launch: surface the ambiguity for the
+ * dispatcher's recovery path only when the tracker still shows exactly the
+ * intended claim.
+ */
+async function ambiguousClaim(
+  tracker: Tracker,
+  key: string,
+  person: string | undefined,
+  launch: string,
+): Promise<ClaimResult | null> {
+  const issue = await tracker.poolIssue(key).catch(() => null);
+  if (issue === null) return null;
+  const claimant =
+    person === undefined ? await tracker.viewer() : await tracker.user(person);
+  const state = tracker.stateName("in_progress", issue.nativeType ?? null);
+  if (state === null) return null;
+  const claimed = { outcome: "claimed" as const, issue: key, claimant, state };
+  if ((await claimStillStands(tracker, key, claimed)) !== null) return null;
+  return stateRefusal(
+    key,
+    `${ambiguousClaimReason(launch, key)} after a sent request lost its response; recover the ambiguous claim before another pickup`,
+    issue,
+  );
 }
 
 /**
@@ -157,11 +187,23 @@ export async function claimUnderLock(
   // else can start it between the dispatch read and our first write. Replay
   // only an attempt that has already reached an indeterminate or claimed
   // outcome.
-  const claimed =
-    pending.previous === null
-      ? await body()
-      : ((await replayPickupClaim(tracker, pending, person, usesMarker)) ??
-        (await body()));
+  let claimed: ClaimResult;
+  try {
+    claimed =
+      pending.previous === null
+        ? await body()
+        : ((await replayPickupClaim(tracker, pending, person, usesMarker)) ??
+          (await body()));
+  } catch (error) {
+    const ambiguous = await ambiguousClaim(
+      tracker,
+      key,
+      person,
+      pending.launch,
+    );
+    if (ambiguous === null) throw error;
+    claimed = ambiguous;
+  }
   if (claimed.outcome !== "claimed") {
     const recorded = refusePickupClaim(pending);
     if (!recorded.ok) console.error(recorded.failure.reason);
