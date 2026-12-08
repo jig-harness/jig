@@ -112,6 +112,37 @@ describe("a pass's cost", () => {
     ).toEqual({ costMicros: 1_800_000, source: "priced", estimated: true });
   });
 
+  test("a request with nothing to count it under makes the whole transcript unavailable", () => {
+    const usage = {
+      input_tokens: 1,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+      output_tokens: 1,
+    };
+    const read = claudeCode.usage(
+      [
+        { type: "assistant", message: { id: "a", usage } },
+        { type: "assistant", message: { usage } },
+      ]
+        .map((record) => JSON.stringify(record))
+        .join("\n"),
+    );
+    expect(read.ok).toBe(false);
+  });
+
+  test("a Codex rollout with no total makes its launch's usage unavailable", () => {
+    const whole = fixture("codex-rollout-usage.jsonl");
+    const none = JSON.stringify({ type: "session_meta", payload: {} });
+    expect(codex.usageBySource?.([whole, none]).ok).toBe(false);
+    expect(codex.usageBySource?.([whole, whole])).toMatchObject({
+      ok: true,
+      value: {
+        usage: { inputTokens: 800_000, outputTokens: 80_000 },
+        shares: [440_000, 440_000],
+      },
+    });
+  });
+
   test("a Codex rollout's running total is its usage", () => {
     const usage = codex.usage(fixture("codex-rollout-usage.jsonl"));
     expect(usage).toMatchObject({

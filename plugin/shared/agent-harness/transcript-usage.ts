@@ -26,6 +26,7 @@
  * Claude Code files a session's subagents apart, so its transcripts are read
  * through one request index (`claudeCodeUsageBySource`): a request two of
  * them hold is counted once, for the whole and for the one that first held it.
+ * Codex's rollouts are each read on their own first (`codexUsageBySource`).
  */
 import { failed, ok, type Outcome } from "../outcome.ts";
 import type {
@@ -108,8 +109,9 @@ function claudeRequest(
   if (message === null) return null;
   const usage = mapping(message.usage);
   if (usage === null) return "invalid";
+  // A request with nothing to count it under cannot be left out either.
   const key = requestKey(record, message);
-  if (key === null) return null;
+  if (key === null) return "invalid";
   const cost = usage.cost;
   const uncached = count(usage.input_tokens);
   const cacheWrite = count(usage.cache_creation_input_tokens);
@@ -275,6 +277,20 @@ function riseOf(
     inputTokens: Math.max(0, total.input - (before?.input ?? 0)),
     outputTokens: Math.max(0, total.output - (before?.output ?? 0)),
   };
+}
+
+/** What several Codex rollouts report together; unavailable unless each one reads, so a sibling's total never stands for a whole launch. */
+export function codexUsageBySource(
+  sources: readonly string[],
+): Outcome<SourcedUsage, NotSupplied> {
+  const shares: number[] = [];
+  for (const text of sources) {
+    const read = codexUsage(text);
+    if (!read.ok) return read;
+    shares.push(read.value.inputTokens + read.value.outputTokens);
+  }
+  const whole = codexUsage(sources.join("\n"));
+  return whole.ok ? ok({ usage: whole.value, shares }) : whole;
 }
 
 /** What a Codex rollout (one or several, joined by newlines) reports a pass used: each session's last running total. */

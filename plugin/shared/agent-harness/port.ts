@@ -338,7 +338,7 @@ export interface AgentHarness {
   ): SubagentTranscript[] | null;
   /** The tokens, model and cost a pass reported. */
   usage(output: string): Outcome<HarnessUsage, NotSupplied>;
-  /** Several transcripts' usage through one request index, for a harness that files subagents' apart. */
+  /** Several transcripts' usage read as one whole, with each one's share, for a harness that must tell them apart. */
   usageBySource?(
     sources: readonly string[],
   ): Outcome<SourcedUsage, NotSupplied>;
