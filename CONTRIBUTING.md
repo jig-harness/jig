@@ -522,9 +522,16 @@ nightly reports it stale; add one only for a test that already fails on
 platform because the platform lacks what it needs is skipped through the
 shared skip helpers (`lib/test-helpers/windows-skip.ts`) instead. A test's
 name is bun's: its file from the repository root and its `describe` titles
-and its own joined by ` > `; a hook failing outside a test is `(unnamed)`.
+and its own joined by ` > `; a hook failing outside a test is `(unnamed)`,
+recorded with the text its failure message holds
+(`{ name: "(unnamed)", failure: "EBUSY: resource busy or locked" }`), so it
+excuses hook failures in that scope whose message contains the recorded text.
 `bun run gates` fails on an entry whose test can no longer be found
-(`scripts/check-nightly-baseline.ts`).
+(`scripts/check-nightly-baseline.ts`): the name must be a test's chain of
+`describe`, `test` or `it` titles as the test file or a file it imports
+declares them. The gate reads the source without running it, so a computed
+title or a shared helper nothing calls can keep an entry; the nightly reports
+such an entry as stale once its file's results no longer name it.
 
 ### Where Jig's gates fall short
 

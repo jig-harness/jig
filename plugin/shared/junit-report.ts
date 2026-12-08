@@ -33,6 +33,8 @@ export interface JunitCase {
   classname: string;
   failed: boolean;
   skipped: boolean;
+  /** A failed case's failure message: the `message` attribute of its first <failure> or <error>, empty when it has none. */
+  message?: string;
   /** The suites that hold it, as indexes into `JunitReport.suites`, outermost first. */
   suites: number[];
 }
@@ -432,12 +434,16 @@ type Open = { index: number; suite: JunitSuite }[];
 /** Record one case, counted into every suite that holds it. */
 function readCase(element: Element, open: Open, report: JunitReport): void {
   const skipped = hasChild(element, "skipped");
+  const failure = element.children.find(
+    (child) => child.name === "failure" || child.name === "error",
+  );
   report.cases.push({
     name: element.attributes.get("name") ?? "",
     classname: element.attributes.get("classname") ?? "",
-    failed: hasChild(element, "failure", "error"),
+    failed: failure !== undefined,
     skipped,
     suites: open.map((o) => o.index),
+    ...(failure ? { message: failure.attributes.get("message") ?? "" } : {}),
   });
   for (const { suite } of open) suite[skipped ? "skipped" : "executed"]++;
 }
