@@ -249,6 +249,7 @@ async function describeWorkspace(
   join: Parameters<SessionRuntime["sessions"]>[1],
   carriers: CarrierProbe,
   scan: CwdScan,
+  signal: AbortSignal | undefined,
 ) {
   const inTree = records.filter(
     ({ record }) =>
@@ -258,6 +259,7 @@ async function describeWorkspace(
   const act = activity(inTree, rows);
   const unknown = await unaccounted(carriers, scan, tree.path, act.known);
   const branch = tree.branch ?? "";
+  const targets = await branchTargets(branch, join, tree.path, signal);
   const comment = inTree
     .map(({ record }) => record.mark ?? "")
     .filter(Boolean)
@@ -266,10 +268,22 @@ async function describeWorkspace(
     id: tree.path,
     path: tree.path,
     branch,
-    ...branchTargets(branch, join),
+    prs: targets.prs,
+    items: targets.items,
     agents: act.agents,
-    unverifiableTerminals: unknown.count + (act.uncertain ? 1 : 0),
-    ...(unknown.reason === null ? {} : { unverifiableReason: unknown.reason }),
+    unverifiableTerminals:
+      unknown.count +
+      (act.uncertain ? 1 : 0) +
+      (targets.unverifiableReason === undefined ? 0 : 1),
+    ...(unknown.reason === null && targets.unverifiableReason === undefined
+      ? {}
+      : {
+          unverifiableReason: [unknown.reason, targets.unverifiableReason]
+            .filter(
+              (value): value is string => value !== null && value !== undefined,
+            )
+            .join("; "),
+        }),
     comment,
     unread: null,
     name: marksIn(comment).at(-1)?.name ?? branch,
@@ -339,6 +353,7 @@ export function processRuntime(
             join,
             carriers,
             scan,
+            signal,
           );
           if (signal?.aborted) return no("the session listing was stopped");
           workspaces.push(workspace);

@@ -241,6 +241,8 @@ export interface RunOptions {
    * null device, which is exactly what a `2>/dev/null` child saw.
    */
   stderr?: "pipe" | "inherit" | "ignore";
+  /** Redact stderr while it is captured, before its bounded tail is retained. */
+  redactStderr?: (text: string, final?: boolean) => string;
   /** 'inherit' streams output through (converge.ts's pass command). */
   stdout?: "pipe" | "inherit" | "ignore";
   /** 'inherit' hands the child this process's stdin (the pass command again). */
@@ -632,6 +634,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
 
     const settle = (code: number, extraErr?: string) =>
       windows.finish(() => {
+        output.finish();
         clearProcessTimers(timers);
         opts.signal?.removeEventListener("abort", stopOnAbort);
         // Untracked here rather than on 'close', because `settle` is also the

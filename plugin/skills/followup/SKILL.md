@@ -404,6 +404,21 @@ An arm `arms` lists as a `repository arm` is one the repository declares in
 settles like a core arm: one verdict with its evidence, and `settle` refuses
 to end while it has none. What it runs takes one of these forms:
 
+If an arm reports a missing file in the checkout, first identify the checkout
+where that arm ran from its recorded facts. Only when it is the follow-up
+workspace should you fetch the integration branch and check that exact path:
+
+```bash
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git cat-file -e "<remote>/<base>:<path>"
+```
+
+Substitute the remote and base branch from the follow-up facts, and the missing repository-relative
+path. If the file exists there, compare that checkout's commit and path before
+reporting it stale. A check that ran in its own integration snapshot is already
+on that snapshot, so its missing-file result is evidence about the arm rather
+than the follow-up workspace. Reserve a diagnosis of broken arm tooling for
+evidence from a current checkout.
+
 - **A check command** (`check command` in the list): run it, and the script
   records its verdict:
 

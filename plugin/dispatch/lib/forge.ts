@@ -5,7 +5,7 @@
  * on its default branch, its open pull requests (each with its head commit,
  * its base branch, its mergeability with that base and whether a check on its
  * head fails, read with it) and the
- * files each one changes, the head of a base branch, the pull requests merged
+ * files each one changes (`forge-files.ts`), the head of a base branch, the pull requests merged
  * since a date, and, for Control and
  * serialization, a pull request's unresolved review threads and whether a
  * closed one merged. Where the repository turns dispatch labels on, each listing
@@ -52,20 +52,12 @@ import {
 import {
   type CausedFailure,
   failedBy,
-  outboundFailure,
-  outboundOf,
   type OutboundFailure,
 } from "../../shared/outbound/failure.ts";
 import { ghRunFailure } from "../../shared/outbound/github.ts";
 import type { MergedPr, RepoTarget } from "./types.ts";
 import { mergedRange, mergedWithin } from "./merged-range.ts";
 import { currentMs, parseMs } from "../../shared/time.ts";
-import {
-  ended,
-  passedRead,
-  secondsLeft,
-  type TickBound,
-} from "./sources/bounded.ts";
 
 /** The most pull requests one listing reads; a full page means a partial read. */
 const PR_LIMIT = 1000;
@@ -223,84 +215,6 @@ export async function defaultBranchFile(
   return ok(Buffer.from(file.content, "base64").toString("utf8"));
 }
 
-/** The files one page of a pull request's file listing holds. */
-const FILES_PAGE = 100;
-
-/** The most files the forge lists for one pull request: a listing that reaches it is cut short. */
-const FILES_LIMIT = 3000;
-
-/**
- * Every file a pull request changes, as the forge lists them, read page by
- * page; a renamed file counts under both its names. Unreadable when a
- * page does not read, or when the pull request changes as many files as the
- * forge lists at most: a list read in part would place it in too few areas.
- */
-export async function pullRequestFiles(
-  slug: string,
-  pr: number,
-  bound?: TickBound,
-): Promise<Outcome<string[], "unreadable">> {
-  const files: string[] = [];
-  for (let page = 1; ; page++) {
-    if (ended(bound)) return passedRead(`PR #${pr}'s file listing`);
-    const read = await ghJson(
-      [
-        "api",
-        `repos/${slug}/pulls/${pr}/files?per_page=${FILES_PAGE}&page=${page}`,
-      ],
-      `PR #${pr}'s file listing`,
-      undefined,
-      secondsLeft(bound),
-    );
-    if (!read.ok)
-      return outboundOf(read.failure) === null
-        ? invalidFiles(read.failure.reason, read.failure.cause)
-        : read;
-    const listed = pageFileNames(read.value, pr);
-    if (!listed.ok) return listed;
-    files.push(...listed.value.names);
-    if (listed.value.count < FILES_PAGE) return ok(files);
-    if (page * FILES_PAGE >= FILES_LIMIT)
-      return invalidFiles(
-        `PR #${pr} changes ${FILES_LIMIT} or more files, more than the forge lists`,
-      );
-  }
-}
-
-function invalidFiles(
-  reason: string,
-  cause?: unknown,
-): Outcome<never, "unreadable"> {
-  return failedBy("unreadable", outboundFailure("invalid", reason, { cause }));
-}
-
-/** The names one page of a file listing holds, and how many files it listed. */
-function pageFileNames(
-  out: unknown,
-  pr: number,
-): Outcome<{ names: string[]; count: number }, "unreadable"> {
-  if (!Array.isArray(out))
-    return invalidFiles(`PR #${pr}'s file listing is not a list`);
-  if (out.length > FILES_PAGE)
-    return invalidFiles(`PR #${pr}'s file listing exceeds its page size`);
-  const names: string[] = [];
-  for (const f of out) {
-    const one = fileNames(f);
-    if (one === null)
-      return invalidFiles(`PR #${pr}'s file listing is unreadable`);
-    names.push(...one);
-  }
-  return ok({ names, count: out.length });
-}
-
-/** One listed file's names: its path, and the path it was renamed from; `null` when it does not read. */
-function fileNames(f: unknown): string[] | null {
-  const name = field(f, "filename");
-  if (typeof name !== "string" || name === "") return null;
-  const before = field(f, "previous_filename");
-  return typeof before === "string" && before !== "" ? [name, before] : [name];
-}
-
 /** One pull request as a listing or a view reads it. */
 export interface ListedPr {
   number: number;
@@ -310,6 +224,7 @@ export interface ListedPr {
   isCrossRepository?: boolean;
   createdAt?: string;
   mergedAt?: string;
+  mergeOid?: string;
   /** An open pull request's head commit, as the forge reports it. */
   headRefOid?: string;
   /** An open pull request's base branch. */
@@ -412,6 +327,12 @@ function troubleFacts(
   };
 }
 
+function mergeCommitOf(value: unknown): { mergeOid?: string } {
+  return isRecord(value) && typeof value.oid === "string"
+    ? { mergeOid: value.oid }
+    : {};
+}
+
 /** One pull request of a listing or a view, or why it does not read. */
 function listedPr(
   p: unknown,
@@ -442,6 +363,7 @@ function listedPr(
       : {}),
     ...text("createdAt"),
     ...text("mergedAt"),
+    ...mergeCommitOf(p.mergeCommit),
     ...text("headRefOid"),
     ...text("baseRefName"),
     ...text("baseRefOid"),
@@ -470,7 +392,8 @@ async function listPrs(
   timeoutSec?: number,
 ): Promise<Outcome<ListedPr[], "unreadable">> {
   const fields = [...LISTED];
-  if (extra.includes("merged")) fields.push("mergedAt", "updatedAt");
+  if (extra.includes("merged"))
+    fields.push("mergedAt", "updatedAt", "headRefOid", "mergeCommit");
   if (extra.includes("open")) fields.push(...OPEN_FIELDS);
   if (read.headRepository === true) fields.push("isCrossRepository");
   if (read.labels) fields.push("labels", "body");
@@ -674,6 +597,8 @@ export async function mergedSince(
       url: p.url,
       title: p.title,
       head: p.headRefName,
+      ...(p.headRefOid === undefined ? {} : { headOid: p.headRefOid }),
+      ...(p.mergeOid === undefined ? {} : { mergeOid: p.mergeOid }),
       mergedAt: p.mergedAt as string,
       ...(p.createdAt === undefined ? {} : { createdAt: p.createdAt }),
       ...(p.updatedAt === undefined ? {} : { updatedAt: p.updatedAt }),
@@ -737,7 +662,7 @@ const THREADS_QUERY = `query DispatchThreads($owner: String!, $name: String!, $p
   }
 }`;
 
-function field(value: unknown, key: string): unknown {
+export function field(value: unknown, key: string): unknown {
   return isRecord(value) ? value[key] : undefined;
 }
 
