@@ -22,6 +22,8 @@ import { endedRow, writeRow } from "../../dispatch/lib/log.ts";
 import type { ProcessIdentity } from "../../shared/liveness.ts";
 import { claimBody } from "../../shared/records/forge-claims.ts";
 import {
+  FOLLOWUP_CLAIM,
+  manualClaim,
   endedClaim,
   launchClaim,
   LAUNCH_CLAIM,
@@ -657,6 +659,61 @@ it("waits behind the repository's first update-next pull request", async () => {
   expect(answer.waitsOn).toMatchObject({
     waiting: expect.stringContaining("after #8"),
   });
+});
+
+it("does not lead the update queue past a peer whose ledger author is unverified", async () => {
+  const w = world();
+  const head = "a".repeat(40);
+  w.api(`repos/${REPO}/pulls/9`, pullDoc(9));
+  w.api(`repos/${REPO}/pulls`, [{ number: 8 }, { number: 9 }]);
+  w.api(`repos/${REPO}/collaborators/other/permission`, {});
+  for (const [n, login] of [
+    [8, "other"],
+    [9, "maintainer"],
+  ] as const)
+    w.api(`repos/${REPO}/issues/${n}/comments`, [
+      comment(
+        900 + n,
+        ledgerBody(stoppedLedger(n, 0, { verifiedSha: head })),
+        login,
+      ),
+    ]);
+  const board = JSON.parse(boardAnswer(9, head));
+  board.data.repository.pr9.mergeStateStatus = "BEHIND";
+  board.data.repository.pr8 = { ...board.data.repository.pr9, number: 8 };
+  writeFileSync(join(w.dir, "board.json"), JSON.stringify(board));
+  const { r, answer } = await askJson(w, [`drive@${REPO}#9`]);
+  expectSpawnExit(r, 0);
+  expect(answer.waitsOn).toMatchObject({
+    waiting: expect.stringContaining("PR #8's ledger author"),
+  });
+});
+
+it("does not report an unverified follow-up marker as unclaimed", async () => {
+  const w = world();
+  w.api(
+    `repos/${REPO}/pulls/7`,
+    pullDoc(7, {
+      state: "closed",
+      merged: true,
+      merged_at: "2026-11-01T00:00:00Z",
+    }),
+  );
+  w.api(`repos/${REPO}/collaborators/other/permission`, {});
+  w.api(`repos/${REPO}/issues/7/comments`, [
+    comment(
+      707,
+      claimBody(
+        FOLLOWUP_CLAIM,
+        manualClaim(true, { pr: 7, writer: localWriter("forge", "other") }),
+      ),
+      "other",
+    ),
+  ]);
+  const { r, answer } = await askJson(w, [`followup@${REPO}#7`]);
+  expectSpawnExit(r, 0);
+  expect(answer.state).toBe("unknown");
+  expect(answer.stateDetail).toContain("permission could not be verified");
 });
 
 it("excludes unlabelled peers from a labelled-only update queue", async () => {

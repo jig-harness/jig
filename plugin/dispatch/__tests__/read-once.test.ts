@@ -832,6 +832,31 @@ describe("the tick's comment listings", () => {
     expect(written).toEqual([7]);
   });
 
+  it("asks an author's permission again after a write drops the listing", async () => {
+    let permission = "write";
+    const comments = tickComments({
+      list: async (): Promise<Listing> => ({
+        ok: true,
+        value: [ledgerComment(1, stoppedLedger(7))],
+      }),
+      trust: (repo) =>
+        repositoryAuthorTrust(repo, {
+          readPermission: async () => permission,
+        }),
+    });
+    const writer = async () => {
+      const read = await comments.read(SLUG, 7);
+      return read.ok
+        ? (read.value[0] as { authorRepositoryWriter?: boolean })
+            .authorRepositoryWriter
+        : read;
+    };
+    expect(await writer()).toBe(true);
+    permission = "read";
+    comments.forget(SLUG, 7);
+    expect(await writer()).toBe(false);
+  });
+
   it("keeps ordinary discussion readable when its author's permission cannot be checked", async () => {
     const permissions: string[] = [];
     const comments = tickComments({

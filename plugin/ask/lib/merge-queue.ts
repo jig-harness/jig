@@ -68,6 +68,11 @@ async function peerLedgers(
       }),
       ctx.login,
     );
+    if (snapshot.unreadable.length > 0)
+      return failed(
+        "unreadable",
+        `PR #${n}'s ledger author's repository permission could not be verified`,
+      );
     if (snapshot.malformed.length > 0)
       return failed("unreadable", `PR #${n}'s ledger is malformed`);
     const parsed = snapshot.canonical?.parsed;

@@ -176,6 +176,8 @@ export function tickComments(
       listings.delete(keyOf(repo, pr));
       verified.delete(keyOf(repo, pr));
       started.delete(keyOf(repo, pr));
+      // A permission may have changed since it was kept: ask again.
+      trustByRepo.delete(repo);
       forgotten.set(keyOf(repo, pr), currentMs());
       options.written?.(repo, pr);
     },

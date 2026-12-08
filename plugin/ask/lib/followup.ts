@@ -224,7 +224,17 @@ export async function askFollowup(ctx: AskContext): Promise<StationAnswer> {
           detail:
             "the pull request's comments did not read, so whether a follow-up marker exists is not known",
         }
-      : stateOf(doc.state === "MERGED", marker, unreadable(markers).length > 0);
+      : doc.state === "MERGED" && markers.some((m) => m.authorityUnverified)
+        ? {
+            state: "unknown",
+            detail:
+              "a follow-up marker author's repository permission could not be verified",
+          }
+        : stateOf(
+            doc.state === "MERGED",
+            marker,
+            unreadable(markers).length > 0,
+          );
   const holding = holdingRecord(local.records);
   const path = ctx.dispatcher === null ? "" : statePath(ctx.dispatcher);
   const claimed = new Set(
