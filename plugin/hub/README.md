@@ -305,7 +305,11 @@ recorded in the audit trail. The waiting host receives its credentials,
 then saves the hub address and verified fingerprint in its machine file.
 
 `jig hub status` lists the host ID and its scope. Pass that ID to
-`jig hub revoke HOST` on the hub to end the host's access.
+`jig hub revoke HOST` on the hub to end the host's access. Revoking does
+not stop the host's dispatcher: stop it first
+(`jig uninstall dispatch --machine --yes` on that host). A revoked host is
+no longer counted among those sharing a budget, so one left running can
+make the hosts together spend more than their share.
 `jig hub leave` removes the dispatcher's local enrollment. If the hub
 serves from a custom settings file, pass the same `--settings` path to
 its administrative commands. Dispatchers keep working directly if their hub

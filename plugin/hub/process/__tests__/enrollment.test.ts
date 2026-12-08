@@ -475,7 +475,9 @@ test("a host enrolls by pinned identity, reports in scope, and backfills after e
       (await call(host, "hello", hello, first.body.credential)).status,
     ).toBe(200);
     expect((await call(host, "hello", hello, credential)).status).toBe(401);
-    expectSpawnExit(hub.operator("revoke", id), 0);
+    const revoked = hub.operator("revoke", id);
+    expectSpawnExit(revoked, 0);
+    expect(revoked.stdout.toString()).toContain("does not stop its dispatcher");
     expect(
       (await call(host, "hello", hello, first.body.credential)).status,
     ).toBe(401);

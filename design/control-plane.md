@@ -892,8 +892,13 @@ hub serves the copies the hosts reported.
   balance all stop at the divided floor together. The count is as old as
   the host's last `hello`: a host that enrolled since then is not in it
   until the next one, so a hub that stops in between leaves the earlier
-  hosts with the larger share. A revoked host is not counted, since
-  revoking a host is taken to stop its dispatcher. A host whose credential
+  hosts with the larger share. A revoked host is not counted, and
+  revoking it does not stop its dispatcher, so the person who revokes it
+  stops that dispatcher first (`jig uninstall dispatch --machine --yes` on
+  the host). One left running reads for itself with the last count it was
+  given, beside hosts whose count no longer includes it, so together they
+  can spend more than one share. Leaving the hub does not stop it either: a
+  host with no hub reads with its whole share. A host whose credential
   expired is counted until it is revoked, since it still reads for itself.
   The App's budget is the hub's alone, so no host falls back onto it.
 
