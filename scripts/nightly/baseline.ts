@@ -73,22 +73,39 @@ export interface BaselineProblem {
   problem: string;
 }
 
+/** Each group field's rule, and what is said when a group breaks it. */
+const GROUP_RULES: Array<
+  [(group: Record<string, unknown>) => boolean, string]
+> = [
+  [
+    (group) => PLATFORMS.some((p) => p === group.platform),
+    `platform must be one of ${PLATFORMS.join(", ")}`,
+  ],
+  [
+    (group) =>
+      typeof group.issue === "string" && /^#[1-9][0-9]*$/.test(group.issue),
+    'issue must be the owning issue as "#<number>"',
+  ],
+  [
+    (group) => typeof group.reason === "string" && !!group.reason.trim(),
+    "reason must say why the tests fail",
+  ],
+  [
+    (group) => isRecord(group.tests) && !!Object.keys(group.tests).length,
+    "tests must map each test file to the names that fail in it",
+  ],
+];
+
 function groupProblems(group: unknown, where: string): BaselineProblem[] {
   if (!isRecord(group))
     return [{ where, problem: "a group must be a mapping" }];
-  const problems: BaselineProblem[] = [];
-  const say = (problem: string) => problems.push({ where, problem });
-  for (const key of Object.keys(group))
-    if (!GROUP_KEYS.has(key)) say(`unknown field ${JSON.stringify(key)}`);
-  if (!PLATFORMS.some((p) => p === group.platform))
-    say(`platform must be one of ${PLATFORMS.join(", ")}`);
-  if (typeof group.issue !== "string" || !/^#[1-9][0-9]*$/.test(group.issue))
-    say('issue must be the owning issue as "#<number>"');
-  if (typeof group.reason !== "string" || !group.reason.trim())
-    say("reason must say why the tests fail");
-  if (!isRecord(group.tests) || !Object.keys(group.tests).length)
-    say("tests must map each test file to the names that fail in it");
-  return problems;
+  const unknown = Object.keys(group)
+    .filter((key) => !GROUP_KEYS.has(key))
+    .map((key) => `unknown field ${JSON.stringify(key)}`);
+  const broken = GROUP_RULES.filter(([holds]) => !holds(group)).map(
+    ([, problem]) => problem,
+  );
+  return [...unknown, ...broken].map((problem) => ({ where, problem }));
 }
 
 function fileProblems(
@@ -190,43 +207,54 @@ export function readBaseline(raw: string): {
         },
       ],
     };
-  const entries: BaselineEntry[] = [];
-  const problems: BaselineProblem[] = [];
-  const seen = new Set<string>();
+  const read: Read = { entries: [], problems: [], seen: new Set() };
   document.groups.forEach((group: unknown, index: number) => {
     const where = `group ${index + 1}`;
     const found = groupProblems(group, where);
-    problems.push(...found);
+    read.problems.push(...found);
     if (found.length || !isRecord(group) || !isRecord(group.tests)) return;
     const { platform, issue, reason } = group as Omit<
       BaselineEntry,
       keyof TestId
     >;
-    for (const [file, names] of Object.entries(group.tests)) {
-      const wrong = fileProblems(file, names, where);
-      problems.push(...wrong);
-      if (wrong.length || !Array.isArray(names)) continue;
-      for (const item of names as unknown[]) {
-        const { name, failure } = listed(item) as Listed;
-        const key = `${platform}\n${testKey({ file, name })}\n${failure ?? ""}`;
-        if (seen.has(key)) {
-          problems.push({
-            where: `${where}, ${file}`,
-            problem: `${JSON.stringify(name)} is recorded twice for ${platform}`,
-          });
-          continue;
-        }
-        seen.add(key);
-        entries.push({
-          platform,
-          issue,
-          reason,
-          file,
-          name,
-          ...(failure === undefined ? {} : { failure }),
-        });
-      }
-    }
+    for (const [file, names] of Object.entries(group.tests))
+      readFile(read, { platform, issue, reason, where, file }, names);
   });
-  return { entries, problems };
+  return { entries: read.entries, problems: read.problems };
+}
+
+/** What the baseline read so far: its entries, its problems, and each entry's key. */
+interface Read {
+  entries: BaselineEntry[];
+  problems: BaselineProblem[];
+  seen: Set<string>;
+}
+
+/** Read one file's listed failures into `read`, under its group's fields. */
+function readFile(
+  read: Read,
+  at: Omit<BaselineEntry, "name"> & { where: string },
+  names: unknown,
+): void {
+  const { where, ...fields } = at;
+  const wrong = fileProblems(fields.file, names, where);
+  read.problems.push(...wrong);
+  if (wrong.length || !Array.isArray(names)) return;
+  for (const item of names as unknown[]) {
+    const { name, failure } = listed(item) as Listed;
+    const key = `${fields.platform}\n${testKey({ file: fields.file, name })}\n${failure ?? ""}`;
+    if (read.seen.has(key)) {
+      read.problems.push({
+        where: `${where}, ${fields.file}`,
+        problem: `${JSON.stringify(name)} is recorded twice for ${fields.platform}`,
+      });
+      continue;
+    }
+    read.seen.add(key);
+    read.entries.push({
+      ...fields,
+      name,
+      ...(failure === undefined ? {} : { failure }),
+    });
+  }
 }
