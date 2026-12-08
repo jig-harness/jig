@@ -12,8 +12,8 @@ import {
 } from "../../../../dispatch/lib/pickup-claim.ts";
 import { claimStillStands, type ClaimResult } from "./claim.ts";
 import {
+  claimMarkerOutcomeForLaunch,
   foreignHoldingClaimMarker,
-  holdingClaimMarkerForLaunch,
 } from "./claim-token.ts";
 import type { PoolIssue, Tracker } from "./tracker/port.ts";
 
@@ -71,11 +71,26 @@ async function replayPickupClaim(
   // An indeterminate intent alone says only that this launch planned a
   // tracker write. Replaying it over a matching assignee and state would
   // otherwise attribute a person's independent start to this launch.
-  if (
-    previous === "indeterminate" &&
-    (!usesMarker || !(await holdingClaimMarkerForLaunch(tracker, key, launch)))
-  )
-    return null;
+  if (previous === "indeterminate") {
+    if (!usesMarker) return null;
+    const markerOutcome = await claimMarkerOutcomeForLaunch(
+      tracker,
+      key,
+      launch,
+    );
+    if (markerOutcome === null) return null;
+    // A launch marker is written before the tracker mutation. Reconciliation
+    // needs its own post-write `claimed` outcome, not merely the marker. A
+    // live marker with no such outcome is ambiguous: it can precede either a
+    // failed write or an interrupted, landed one, so never retry a write or
+    // attribute the current item to this launch.
+    if (markerOutcome !== "claimed")
+      return {
+        outcome: "stood_down",
+        issue: key,
+        reason: `launch record ${launch} may have written ${key}, but its marker has no post-write claim record; recover the ambiguous claim before another pickup`,
+      };
+  }
   const issue = await tracker.poolIssue(key);
   if (previous === "refused")
     return stateRefusal(

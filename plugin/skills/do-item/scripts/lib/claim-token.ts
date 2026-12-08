@@ -211,6 +211,27 @@ export async function holdingClaimMarkerForLaunch(
   );
 }
 
+/**
+ * The recorded result of this launch's still-visible marker. A marker alone
+ * only proves that a claim was about to be attempted; `claimed` is the
+ * post-write evidence that permits a dispatched pickup to reconcile it.
+ */
+export async function claimMarkerOutcomeForLaunch(
+  tracker: TokenTracker,
+  key: string,
+  launch: string,
+): Promise<ClaimOutcome | "unrecorded" | null> {
+  const claims = await view(tracker, key);
+  const cutoff = systemClock.now() - CLAIM_LAPSE_MS;
+  const marker = claims.markers.find(
+    (candidate) =>
+      candidate.createdAt >= cutoff && candidate.session === launch,
+  );
+  return marker === undefined
+    ? null
+    : (claims.outcomes.get(marker.attempt) ?? "unrecorded");
+}
+
 /** An attempt that recorded it holds nothing. */
 const released = (v: View, attempt: string) => {
   const o = v.outcomes.get(attempt);
@@ -294,6 +315,7 @@ export async function claimWithMarker(
     outcome: ClaimOutcome = "released",
   ) => {
     await record(outcome, reason);
+    if (outcome === "unresolved") return;
     try {
       const own = (seen ?? (await view(tracker, key))).markers.find(
         (m) => m.attempt === attempt,
@@ -351,7 +373,14 @@ export async function claimWithMarker(
   try {
     result = await claim();
   } catch (error) {
-    await withdraw(`the claim failed: ${reasonOf(error)}`);
+    // A transport failure can follow a tracker write. Keep the marker and
+    // record the ambiguity so a retry cannot mistake its pre-write marker for
+    // proof that this launch owns an independently-started item.
+    await withdraw(
+      `the claim may have landed: ${reasonOf(error)}`,
+      undefined,
+      "unresolved",
+    );
     throw error;
   }
   if (result.outcome !== "claimed") {

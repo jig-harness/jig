@@ -182,7 +182,9 @@ async function checkReplay(
       } else {
         expectSpawnExit(first, 8);
       }
-      if (mode === "post-write read failed") comments = first.comments;
+      if (mode === "post-write read failed") {
+        comments = first.comments;
+      }
       expect(
         first.writes.filter(
           (op) =>
@@ -212,10 +214,10 @@ async function checkReplay(
       return;
     }
     if (mode === "post-write read failed") {
-      expectSpawnExit(replay, 3);
+      expectSpawnExit(replay, 4);
       expect(JSON.parse(replay.stdout)).toMatchObject({
-        outcome: "refused",
-        why: "state",
+        outcome: "stood_down",
+        reason: expect.stringContaining("may have written"),
       });
       expect(notedPickupClaim("#5", env, state)).toBeNull();
       return;
