@@ -246,7 +246,7 @@ function refuseGit(args: string[]): string | null {
 function isForgeMerge(name: string, args: string[]): boolean {
   if (name === "gh" && githubApiMerge(args)) return true;
   return (
-    ["gh", "glab", "hub"].includes(name) &&
+    new Set("gh glab hub".split(" ")).has(name) &&
     ["pr", "mr"].includes(args[0] ?? "") &&
     args[1] === "merge"
   );

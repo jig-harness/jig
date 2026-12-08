@@ -31,6 +31,7 @@ const valid = {
 
 test("declares the compatible provider profile contract in the audit schema", () => {
   expect(profiles).toMatchObject({
+    path: "provider_profiles",
     type: "map",
     values_type: {
       type: "map",
