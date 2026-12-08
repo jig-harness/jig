@@ -4,11 +4,12 @@ import {
   type Kind,
   offeredRunners,
   parse,
+  type RunnerKeys,
   UnparsableSource,
 } from "./declarations.ts";
 
 /** The declarations of `lines`, each as its kind, its chain's texts and whether it floats. */
-const read = (lines: string[], runnerKeys = new Map<string, Kind>()) =>
+const read = (lines: string[], runnerKeys: RunnerKeys = new Map()) =>
   declarations(parse(lines.join("\n")), runnerKeys).map((d) => ({
     kind: d.kind,
     chain: d.chain.map((title) =>
@@ -170,7 +171,9 @@ describe("reading what a source declares", () => {
     const suite = parse(
       "export const suite = () => ({ browserIt: hasBrowser ? it : it.skip, other: 1 });",
     );
-    expect([...offeredRunners(suite)]).toEqual([["browserIt", "test"]]);
+    expect([...offeredRunners(suite)]).toEqual([
+      ["browserIt", { kind: "test", each: false }],
+    ]);
     const lines = [
       "const { browserIt, other: renamed } = await suite();",
       'browserIt("opens the card on a tap", async () => {});',

@@ -212,6 +212,46 @@ describe("finding a recorded test in the source", () => {
     );
   });
 
+  test("a runner offered through .each keeps its placeholders across files and wrappers", () => {
+    const root = repo({
+      "lib/suite.ts":
+        "export const suite = () => ({ row: test.each([[1]]) });\n",
+      "lib/wrapper.ts": [
+        'import { suite } from "./suite.ts";',
+        "export const wrap = () => {",
+        "  const { row } = suite();",
+        "  return { wrapped: row };",
+        "};",
+      ].join("\n"),
+      "lib/a.test.ts": [
+        'import { wrap } from "./wrapper.ts";',
+        'import { suite } from "./suite.ts";',
+        "const { row } = suite();",
+        "const { wrapped } = wrap();",
+        'row("checks row %s of it", () => {});',
+        'wrapped("wraps row %s of it", () => {});',
+      ].join("\n"),
+    });
+    const titles = new TitleIndex(root);
+    expect(titles.has("lib/a.test.ts", "checks row 1 of it")).toBe(true);
+    expect(titles.has("lib/a.test.ts", "wraps row 1 of it")).toBe(true);
+  });
+
+  test("a key offered both plain and through .each reads its placeholders", () => {
+    const root = repo({
+      "lib/plain.ts": "export const plain = () => ({ row: test });\n",
+      "lib/each.ts": "export const rows = () => ({ row: test.each([[1]]) });\n",
+      "lib/a.test.ts": [
+        'import "./plain.ts";',
+        'import { rows } from "./each.ts";',
+        "const { row } = rows();",
+        'row("checks row %s of it", () => {});',
+      ].join("\n"),
+    });
+    const titles = new TitleIndex(root);
+    expect(titles.has("lib/a.test.ts", "checks row 1 of it")).toBe(true);
+  });
+
   test("a test a callback in a block declares answers only under that block", () => {
     const root = repo({
       "lib/a.test.ts": [

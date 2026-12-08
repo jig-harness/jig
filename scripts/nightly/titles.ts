@@ -26,6 +26,7 @@ import {
   offeredRunners,
   type Parsed,
   parse,
+  type Runner,
   type Title,
   titleMatches,
   UnparsableSource,
@@ -157,7 +158,7 @@ interface Read {
 export class TitleIndex {
   private readonly perFile = new Map<string, Read>();
   private readonly perDeclarations = new Map<string, Declaration[]>();
-  private readonly perOffered = new Map<string, Map<string, Kind>>();
+  private readonly perOffered = new Map<string, Map<string, Runner>>();
   private readonly perTest = new Map<string, Closure>();
   private readonly root: string;
   constructor(root: string) {
@@ -197,7 +198,7 @@ export class TitleIndex {
    * The keys of `runnerKeys` a file destructures, all that changes how it
    * reads, and a cache key for the file read with them.
    */
-  private takes(path: string, runnerKeys: Map<string, Kind>) {
+  private takes(path: string, runnerKeys: Map<string, Runner>) {
     const { destructures } = this.read(path).parsed;
     const taken = [...runnerKeys]
       .filter(([key]) => destructures.has(key))
@@ -209,7 +210,7 @@ export class TitleIndex {
   }
 
   /** A file's declarations, with the declarer properties its closure offers for the keys it destructures. */
-  private declared(path: string, runnerKeys: Map<string, Kind>) {
+  private declared(path: string, runnerKeys: Map<string, Runner>) {
     const { taken, key } = this.takes(path, runnerKeys);
     let found = this.perDeclarations.get(key);
     if (!found) {
@@ -220,7 +221,7 @@ export class TitleIndex {
   }
 
   /** The declarer properties a file offers, given those it may take. */
-  private offered(path: string, runnerKeys: Map<string, Kind>) {
+  private offered(path: string, runnerKeys: Map<string, Runner>) {
     const { taken, key } = this.takes(path, runnerKeys);
     let found = this.perOffered.get(key);
     if (!found) {
@@ -231,16 +232,22 @@ export class TitleIndex {
   }
 
   /** The declarer properties these files offer, followed until none forwards a new one. */
-  private runnerKeys(paths: string[]): Map<string, Kind> {
-    const keys = new Map<string, Kind>();
+  private runnerKeys(paths: string[]): Map<string, Runner> {
+    const keys = new Map<string, Runner>();
     for (let grew = true; grew; ) {
       grew = false;
       for (const path of paths)
-        for (const [key, kind] of this.offered(path, keys))
-          if (!keys.has(key)) {
-            keys.set(key, kind);
+        for (const [key, runner] of this.offered(path, keys)) {
+          const known = keys.get(key);
+          // A key one file offers plain and another through `.each` is `.each`.
+          if (!known || (runner.each && !known.each)) {
+            keys.set(key, {
+              kind: known?.kind ?? runner.kind,
+              each: runner.each,
+            });
             grew = true;
           }
+        }
     }
     return keys;
   }

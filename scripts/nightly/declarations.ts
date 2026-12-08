@@ -21,6 +21,14 @@ import { parseSync } from "oxc-parser";
 /** What a test-declaring function declares. */
 export type Kind = "block" | "test";
 
+/** A runner as it passes between files: what it declares, and whether it declares through `.each`. */
+export interface Runner {
+  kind: Kind;
+  each: boolean;
+}
+
+export type RunnerKeys = ReadonlyMap<string, Runner>;
+
 /** One title: the text it spells, the pattern its placeholders make, or for a computed one the strings it may take. */
 export interface Title {
   text: string;
@@ -237,16 +245,19 @@ function destructured(pattern: unknown): Array<[string, string]> {
 function binds(
   declarator: AstNode,
   bound: Bound,
-  runnerKeys: Bound,
-): Array<[string, Kind]> {
+  each: ReadonlySet<string>,
+  runnerKeys: RunnerKeys,
+): Array<[string, Runner]> {
   const name = identifier(declarator.id);
   if (name) {
     const kind = declares(declarator.init, bound);
-    return kind ? [[name, kind]] : [];
+    return kind
+      ? [[name, { kind, each: throughEach(declarator.init, each) }]]
+      : [];
   }
   return destructured(declarator.id).flatMap(([local, key]) => {
-    const kind = runnerKeys.get(key);
-    return kind ? [[local, kind] as [string, Kind]] : [];
+    const runner = runnerKeys.get(key);
+    return runner ? [[local, runner] as [string, Runner]] : [];
   });
 }
 
@@ -258,17 +269,17 @@ function binds(
  */
 function declarers(
   { imported, declarators }: Pick<Parsed, "imported" | "declarators">,
-  runnerKeys: Bound,
+  runnerKeys: RunnerKeys,
 ): { bound: Map<string, Kind>; each: Set<string> } {
   const bound = new Map([...Object.entries(DECLARERS), ...imported]);
   const each = new Set<string>();
   for (let grew = true; grew; ) {
     grew = false;
     for (const declarator of declarators)
-      for (const [name, kind] of binds(declarator, bound, runnerKeys))
+      for (const [name, runner] of binds(declarator, bound, each, runnerKeys))
         if (!bound.has(name)) {
-          bound.set(name, kind);
-          if (throughEach(declarator.init, each)) each.add(name);
+          bound.set(name, runner.kind);
+          if (runner.each) each.add(name);
           grew = true;
         }
   }
@@ -312,14 +323,18 @@ export function parse(source: string, file = "source.ts"): Parsed {
  */
 export function offeredRunners(
   parsed: Parsed,
-  runnerKeys: Bound = new Map(),
-): Map<string, Kind> {
-  const { bound } = declarers(parsed, runnerKeys);
-  const offered = new Map<string, Kind>();
+  runnerKeys: RunnerKeys = new Map(),
+): Map<string, Runner> {
+  const { bound, each } = declarers(parsed, runnerKeys);
+  const offered = new Map<string, Runner>();
   for (const property of parsed.properties) {
     const key = keyName(property);
     const kind = key && declares(property.value, bound);
-    if (key && kind) offered.set(key, kind);
+    if (key && kind)
+      offered.set(key, {
+        kind,
+        each: throughEach(property.value, each) || !!offered.get(key)?.each,
+      });
   }
   return offered;
 }
@@ -429,7 +444,7 @@ class Collector {
  */
 export function declarations(
   parsed: Parsed,
-  runnerKeys: Bound = new Map(),
+  runnerKeys: RunnerKeys = new Map(),
 ): Declaration[] {
   const collector = new Collector(
     declarers(parsed, runnerKeys),
