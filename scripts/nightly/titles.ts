@@ -9,9 +9,10 @@
 // another block no longer answers to its old name. A test declared in a
 // floating function (a shared suite, a helper) may sit under any nesting of
 // the closure's blocks before its own chain, since its caller decides where
-// it runs. The check is an approximation that reads no calls or scopes: an
-// unused helper, a computed title or a local function named like a runner can
-// keep an entry here. The nightly run, which knows what ran, reports an entry
+// it runs. A runner passes from one file to another only as an object
+// property that is destructured. The check is an approximation that reads no
+// calls or scopes: an unused helper, a computed title or a local function
+// named like a runner can keep an entry here. The nightly run, which knows what ran, reports an entry
 // its file's results no longer name. A title that is neither a literal nor taken from one of its
 // file's string literals cannot be found, so its entry is reported: the
 // remedy is to name the test with a literal.
@@ -22,6 +23,7 @@ import {
   type Declaration,
   declarations,
   type Kind,
+  offeredRunners,
   type Parsed,
   parse,
   type Title,
@@ -55,18 +57,6 @@ function jsonStrings(text: string): string[] {
   }
   return found;
 }
-
-/**
- * A source that may declare a test or offer a runner: it calls a declarer,
- * names one of its modifiers (`it(`, `test.skip`), takes one as a value
- * (`const run = test;`), or imports from `bun:test`. A match in prose only
- * costs a parse.
- */
-const MAY_DECLARE =
-  /(?<![.\w$])(?:describe|test|it)\s*(?:\(|\.\s*(?:skip|only|todo|if|skipIf|todoIf|each|failing|concurrent|serial)\b)|[=?:]\s*(?:describe|test|it)\s*(?:[;,:}]|$)|bun:test/m;
-
-/** A test file, which is always read for its declarations: it may call a runner it destructures. */
-const TEST_FILE = /\.test\.[cm]?[jt]sx?$/;
 
 const LOADERS = {
   ts: new Bun.Transpiler({ loader: "ts" }),
@@ -157,48 +147,37 @@ interface Closure {
   blocks: Declaration[];
 }
 
-/** One file read: its imports, and its tree, or its source while no cue to parse it has shown. */
+/** One file read: its tree, and the scripts it imports. */
 interface Read {
-  parsed: Parsed | undefined;
+  parsed: Parsed;
   imports: string[];
-  data: string[];
-  source: string;
 }
 
 /** Finds a recorded test's declaration in a test file and what it imports; reads each file once. */
 export class TitleIndex {
   private readonly perFile = new Map<string, Read>();
   private readonly perDeclarations = new Map<string, Declaration[]>();
+  private readonly perOffered = new Map<string, Map<string, Kind>>();
   private readonly perTest = new Map<string, Closure>();
   private readonly root: string;
   constructor(root: string) {
     this.root = root;
   }
 
+  /** A file's tree, with the strings of the JSON data it imports. */
   private read(path: string): Read {
     let known = this.perFile.get(path);
     if (!known) {
       const source = readFileSync(path, "utf8");
       const all = imports(this.root, path, source);
-      known = {
-        parsed: undefined,
-        imports: all.filter((p) => SCRIPT.test(p)),
-        data: all.filter((p) => p.endsWith(".json")),
-        source,
-      };
-      if (TEST_FILE.test(path) || MAY_DECLARE.test(source))
-        this.parse(path, known);
+      const parsed = parse(source, relative(this.root, path));
+      for (const data of all.filter((p) => p.endsWith(".json")))
+        for (const text of jsonStrings(readFileSync(data, "utf8")))
+          parsed.strings.add(text);
+      known = { parsed, imports: all.filter((p) => SCRIPT.test(p)) };
       this.perFile.set(path, known);
     }
     return known;
-  }
-
-  /** Parse a file read, with the strings of the JSON data it imports. */
-  private parse(path: string, known: Read): void {
-    known.parsed = parse(known.source, relative(this.root, path));
-    for (const data of known.data)
-      for (const text of jsonStrings(readFileSync(data, "utf8")))
-        known.parsed.strings.add(text);
   }
 
   /** The files a test file reaches by relative imports, itself first. */
@@ -214,37 +193,63 @@ export class TitleIndex {
     return queue;
   }
 
+  /**
+   * The keys of `runnerKeys` a file destructures, all that changes how it
+   * reads, and a cache key for the file read with them.
+   */
+  private takes(path: string, runnerKeys: Map<string, Kind>) {
+    const { destructures } = this.read(path).parsed;
+    const taken = [...runnerKeys]
+      .filter(([key]) => destructures.has(key))
+      .sort(([a], [b]) => a.localeCompare(b));
+    return {
+      taken: new Map(taken),
+      key: `${path}\n${JSON.stringify(taken)}`,
+    };
+  }
+
   /** A file's declarations, with the declarer properties its closure offers for the keys it destructures. */
   private declared(path: string, runnerKeys: Map<string, Kind>) {
-    const { parsed } = this.read(path);
-    if (!parsed) return [];
-    const offered = [...runnerKeys]
-      .filter(([key]) => parsed.destructures.has(key))
-      .sort(([a], [b]) => a.localeCompare(b));
-    const key = `${path}\n${JSON.stringify(offered)}`;
+    const { taken, key } = this.takes(path, runnerKeys);
     let found = this.perDeclarations.get(key);
     if (!found) {
-      found = declarations(parsed, new Map(offered));
+      found = declarations(this.read(path).parsed, taken);
       this.perDeclarations.set(key, found);
     }
     return found;
+  }
+
+  /** The declarer properties a file offers, given those it may take. */
+  private offered(path: string, runnerKeys: Map<string, Kind>) {
+    const { taken, key } = this.takes(path, runnerKeys);
+    let found = this.perOffered.get(key);
+    if (!found) {
+      found = offeredRunners(this.read(path).parsed, taken);
+      this.perOffered.set(key, found);
+    }
+    return found;
+  }
+
+  /** The declarer properties these files offer, followed until none forwards a new one. */
+  private runnerKeys(paths: string[]): Map<string, Kind> {
+    const keys = new Map<string, Kind>();
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const path of paths)
+        for (const [key, kind] of this.offered(path, keys))
+          if (!keys.has(key)) {
+            keys.set(key, kind);
+            grew = true;
+          }
+    }
+    return keys;
   }
 
   private closure(file: string): Closure {
     let all = this.perTest.get(file);
     if (all) return all;
     const paths = this.files(file);
-    const runnerKeys = new Map(
-      paths.flatMap((path) => [...(this.read(path).parsed?.runnerKeys ?? [])]),
-    );
-    // A helper that only calls a runner it destructures shows no cue of its
-    // own, so one that names a runner the closure offers is parsed too.
-    for (const path of paths) {
-      const known = this.read(path);
-      const names = (key: string) => known.source.includes(key);
-      if (!known.parsed && [...runnerKeys.keys()].some(names))
-        this.parse(path, known);
-    }
+    const runnerKeys = this.runnerKeys(paths);
     const found = paths.flatMap((path) => this.declared(path, runnerKeys));
     all = {
       declarations: found,

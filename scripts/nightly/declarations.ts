@@ -51,8 +51,8 @@ export interface Parsed {
   imported: Array<[string, Kind]>;
   /** Its variable declarators, which may bind a declarer. */
   declarators: AstNode[];
-  /** Object properties whose value is a declarer, by key: `browserIt: cond ? it : it.skip`. */
-  runnerKeys: Map<string, Kind>;
+  /** Its object properties, which may offer a declarer to another file: `browserIt: cond ? it : it.skip`. */
+  properties: AstNode[];
   /** The keys its declarations destructure, which another file's runner properties may supply. */
   destructures: Set<string>;
   /** Every string literal it holds, and those of the JSON data it imports: the titles a computed title may take. */
@@ -278,7 +278,7 @@ function declarers(
 /** A source that does not parse: its declarations cannot be read. */
 export class UnparsableSource extends Error {}
 
-/** Parse a source, and read the declarer properties it offers to the files that import it. */
+/** Parse a source, and read the nodes that bind and offer declarers. */
 export function parse(source: string, file = "source.ts"): Parsed {
   const parsed = parseSync(file, source, { sourceType: "module" });
   if (parsed.errors.length)
@@ -299,18 +299,29 @@ export function parse(source: string, file = "source.ts"): Parsed {
     if (node.type === "VariableDeclarator") read.declarators.push(node);
     if (node.type === "Property") read.properties.push(node);
   });
-  const { bound } = declarers(read, new Map());
-  const runnerKeys = new Map<string, Kind>();
-  for (const property of read.properties) {
-    const key = keyName(property);
-    const kind = key && declares(property.value, bound);
-    if (key && kind) runnerKeys.set(key, kind);
-  }
   const destructures = new Set(
     read.declarators.flatMap((d) => destructured(d.id).map(([, key]) => key)),
   );
-  const { properties: _, ...kept } = read;
-  return { program, ...kept, runnerKeys, destructures };
+  return { program, ...read, destructures };
+}
+
+/**
+ * The object properties of a parsed source whose value is a declarer, by key:
+ * what it offers a file that destructures one. `runnerKeys` names those the
+ * source may itself have taken, so one forwarded under another key is offered.
+ */
+export function offeredRunners(
+  parsed: Parsed,
+  runnerKeys: Bound = new Map(),
+): Map<string, Kind> {
+  const { bound } = declarers(parsed, runnerKeys);
+  const offered = new Map<string, Kind>();
+  for (const property of parsed.properties) {
+    const key = keyName(property);
+    const kind = key && declares(property.value, bound);
+    if (key && kind) offered.set(key, kind);
+  }
+  return offered;
 }
 
 const FUNCTIONS = new Set([

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   declarations,
   type Kind,
+  offeredRunners,
   parse,
   UnparsableSource,
 } from "./declarations.ts";
@@ -169,14 +170,14 @@ describe("reading what a source declares", () => {
     const suite = parse(
       "export const suite = () => ({ browserIt: hasBrowser ? it : it.skip, other: 1 });",
     );
-    expect([...suite.runnerKeys]).toEqual([["browserIt", "test"]]);
+    expect([...offeredRunners(suite)]).toEqual([["browserIt", "test"]]);
     const lines = [
       "const { browserIt, other: renamed } = await suite();",
       'browserIt("opens the card on a tap", async () => {});',
       'renamed("not a runner", () => {});',
     ];
     expect(read(lines)).toEqual([]);
-    expect(read(lines, suite.runnerKeys)).toEqual([
+    expect(read(lines, offeredRunners(suite))).toEqual([
       top("test", "opens the card on a tap"),
     ]);
     expect([...parse(lines.join("\n")).destructures]).toEqual([

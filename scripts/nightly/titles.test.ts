@@ -189,6 +189,29 @@ describe("finding a recorded test in the source", () => {
     );
   });
 
+  test("follows a runner a wrapper forwards under another key", () => {
+    const root = repo({
+      "lib/suite.ts":
+        "export const suite = () => ({ browserIt: hasBrowser ? it : it.skip });\n",
+      "lib/wrapper.ts": [
+        'import { suite } from "./suite.ts";',
+        "export const wrap = () => {",
+        "  const { browserIt } = suite();",
+        "  return { wrappedIt: browserIt };",
+        "};",
+      ].join("\n"),
+      "lib/a.test.ts": [
+        'import { wrap } from "./wrapper.ts";',
+        "const { wrappedIt } = wrap();",
+        'wrappedIt("a case through the wrapper", () => {});',
+      ].join("\n"),
+    });
+    const titles = new TitleIndex(root);
+    expect(titles.has("lib/a.test.ts", "a case through the wrapper")).toBe(
+      true,
+    );
+  });
+
   test("a test a callback in a block declares answers only under that block", () => {
     const root = repo({
       "lib/a.test.ts": [
