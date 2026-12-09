@@ -155,6 +155,9 @@ test.each([
       expectSpawnExit(guard, 0, "copy's development-state guard");
       expect(guard.stdout.toString().trim()).toBe("null");
 
+      // The pinned copy then reads and submits end to end. Its scripts check
+      // the operating-system user's home, not this one, so the guard call
+      // above is what holds the copy beside a stray .git to the rule.
       writeRecord(record, state);
       keepStewardRun(
         record.id,

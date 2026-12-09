@@ -160,7 +160,10 @@ database with complete migration records retains additive-reader compatibility.
 The shared openers running from a development checkout refuse databases beneath the
 operating-system user's live `~/.local/state/jig/`, including symlink aliases.
 Development runs and tests must use an isolated home or explicit database
-path. Installed plugin copies retain access to live state. Schema refusals
+path. A development checkout is the repository's `plugin/` directory with
+Git's directory or linked-worktree file beside it; installed plugin copies,
+and the copies the dispatcher pins from them, retain access to live state
+whatever their parent directories hold. Schema refusals
 require an operator to reconcile the histories; opening never repairs a
 divergent database or fills in lost dispatch results.
 

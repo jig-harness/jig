@@ -108,7 +108,8 @@ function canonical(path: string, links = new Set<string>()): string {
  * make them one.
  */
 export function inSourceCheckout(moduleDir = import.meta.dir): boolean {
-  const plugin = resolve(moduleDir, "../..");
+  // The real path, so a link named otherwise cannot hide the checkout.
+  const plugin = realpathSync.native(resolve(moduleDir, "../.."));
   return (
     basename(plugin) === "plugin" && existsSync(join(dirname(plugin), ".git"))
   );
