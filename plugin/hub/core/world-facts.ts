@@ -336,7 +336,7 @@ export function githubIssueWrite(
   put("number", issue.number);
   put("title", issue.title);
   put("state", issue.state);
-  put("body", issue.body);
+  put("body", issue.body === "" ? null : issue.body);
   put("created", issue.created_at);
   const labels = labelFact(issue.labels, version);
   if (labels !== null) facts.push(labels);

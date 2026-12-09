@@ -267,17 +267,24 @@ function githubIssueDelivery(delivery: UnappliedDelivery): TargetWrite | null {
         ),
       },
     };
-  // A deleted issue is read again, which finds it gone.
-  return (
-    (payload?.action === "deleted"
-      ? null
-      : githubIssueWrite(target, issue)) ?? {
+  // A deleted issue is read again, which finds it gone. A closed or
+  // unassigned issue is not covered by the repository's `HubWorldAssignedIssues`
+  // refresh, so mark it directly to keep its GraphQL `dispatchRow` current.
+  const write =
+    payload?.action === "deleted" ? null : githubIssueWrite(target, issue);
+  if (write === null) {
+    return {
       target,
       kind: "issue",
       facts: [],
       mark: true,
-    }
-  );
+    };
+  }
+  const hasAssignees =
+    Array.isArray(issue.assignees) && issue.assignees.length > 0;
+  return issue.state !== "open" || !hasAssignees
+    ? { ...write, mark: true }
+    : write;
 }
 
 /**

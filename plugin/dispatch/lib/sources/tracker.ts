@@ -47,6 +47,7 @@ import {
   LIMITED_REASON,
   limitedRow,
 } from "./served-failures.ts";
+import { openBlockers } from "./served-pull.ts";
 import {
   readServedPickups,
   freshServedPickup,
@@ -625,6 +626,18 @@ export async function freshPickup(
       return `it is assigned to ${section.identity} by ${by.name}, who cannot write to ${tracker.team}`;
   } catch (error) {
     return `who assigned it cannot be read again: ${failureText(error)}`;
+  }
+  if (policy !== undefined) {
+    try {
+      const blockers = await openBlockers(
+        (blockerKey) => tracker.poolIssue(blockerKey),
+        await tracker.listRelations(key),
+      );
+      if (blockers.length > 0)
+        return `blocked by ${blockers.map((b) => b.key).join(", ")}`;
+    } catch (error) {
+      return `its blockers cannot be read again: ${failureText(error)}`;
+    }
   }
   return issue;
 }

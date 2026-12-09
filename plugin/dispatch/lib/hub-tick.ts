@@ -681,9 +681,14 @@ export async function beginHubTick(
     began: number,
     continuation: boolean | undefined,
   ): number {
-    const round = targets[0]?.kind === "repo" ? "repository" : "pulls";
+    const round =
+      targets[0]?.kind === "repo"
+        ? "repository"
+        : targets[0]?.kind === "issue"
+          ? "issues"
+          : "pulls";
     // A repository's slow read must not spend another repository's allowance.
-    const deadlineKey = `${continuation ? "continuation" : round}:${repository}`;
+    const deadlineKey = `${continuation ? `continuation:${round}` : round}:${repository}`;
     const deadline =
       readDeadlines.get(deadlineKey) ??
       began + (continuation ? CONTINUATION_MS : CALL_MS);

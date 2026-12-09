@@ -18,8 +18,9 @@
  * | --- | --- | --- |
  * | The repository (`GET /repos/{r}`) | 1 | 0 |
  * | Its open issues and pull requests, 100 a page | 1 a page, at most 3 | 0 |
+ * | Its open assigned issues and facet stores (`HubWorldAssignedIssues`, 50 a page) | 1 a page, at most 10 (plus 1 per 100 extra field values when an issue has > 25) | 3 a page (plus 1 per 100 extra field values) |
  * | Its recently updated closed pull requests, through the retention boundary | 1 a page, at most 10 | 0 |
- * | One GitHub issue (`GET /repos/{r}/issues/{n}`) | 1 | 0 |
+ * | One GitHub issue (`HubWorldGitHubIssue`, or REST fallback without GraphQL) | 1 (plus 1 per 100 extra field values when > 25) | 1 (plus 1 per 100 extra field values; 0 on REST) |
  */
 import { ok } from "../../shared/outcome.ts";
 import { outboundFailure } from "../../shared/outbound/failure.ts";
@@ -32,6 +33,12 @@ import {
   record,
   sourceVersion,
 } from "./world-facts.ts";
+import {
+  type GraphQLRead,
+  readAssignedGitHubIssues,
+  readGitHubIssueGraphQL,
+  wantsAssignedIssues,
+} from "./world-github-issues.ts";
 import {
   githubIssueTarget,
   type FactWrite,
@@ -51,7 +58,7 @@ const ISSUE_PAGES = 3;
  */
 export const MERGE_PAGES = 10;
 
-/** The REST reads a repository read goes through, from the world reader. */
+/** The REST and GraphQL reads a repository read goes through, from the world reader. */
 export interface RepositoryReads {
   rest(
     context: UnitContext,
@@ -70,6 +77,7 @@ export interface RepositoryReads {
   ): Promise<
     OutboundOutcome<{ items: unknown[]; notModified: boolean; capped: boolean }>
   >;
+  graphql?: GraphQLRead;
 }
 
 const invalid = (reason: string) => ({
@@ -367,6 +375,7 @@ export async function repositoryExtras(
   repository: string,
   version: number,
   held?: Readonly<Record<string, HeldFact>>,
+  swept = false,
 ): Promise<
   OutboundOutcome<{
     facts: FactWrite[];
@@ -420,18 +429,45 @@ export async function repositoryExtras(
       version,
     },
   ];
+  const restNotModified =
+    own.value.notModified &&
+    issues.value.notModified &&
+    merges.value.notModified;
+  let assignedFacts: FactWrite[] = [];
+  let assignedWrites: TargetWrite[] = [];
+  if (
+    reads.graphql !== undefined &&
+    wantsAssignedIssues(held, restNotModified, version, swept)
+  ) {
+    const assigned = await readAssignedGitHubIssues(
+      reads.graphql,
+      context,
+      repository,
+      version,
+    );
+    if (!assigned.ok) return assigned;
+    assignedFacts = assigned.value.facts;
+    assignedWrites = assigned.value.writes;
+  }
+  const assignedTargets = new Set(assignedWrites.map((write) => write.target));
   return ok({
     facts: [
       ...own.value.facts,
       issues.value.fact,
       merges.value.fact,
       ...covered,
+      ...assignedFacts,
     ],
-    writes: [...issues.value.writes, ...merges.value.writes],
-    notModified:
-      own.value.notModified &&
-      issues.value.notModified &&
-      merges.value.notModified,
+    writes: [
+      ...(issues.value.notModified && assignedWrites.length === 0
+        ? []
+        : issues.value.writes.filter(
+            (write) => !assignedTargets.has(write.target),
+          )),
+      ...assignedWrites,
+      ...merges.value.writes,
+    ],
+    notModified: restNotModified && assignedFacts.length === 0,
   });
 }
 
@@ -463,6 +499,14 @@ export async function readGitHubIssue(
   target: string,
   version: number,
 ): Promise<OutboundOutcome<{ writes: TargetWrite[]; notModified: boolean }>> {
+  if (reads.graphql !== undefined)
+    return readGitHubIssueGraphQL(
+      reads.graphql,
+      context,
+      repository,
+      target,
+      version,
+    );
   const number = Number(/^issue:(\d+)$/.exec(target)?.[1]);
   if (!Number.isSafeInteger(number) || number < 1)
     return invalid("the hub's issue target is invalid");

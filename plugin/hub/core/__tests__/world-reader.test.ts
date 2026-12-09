@@ -17,7 +17,12 @@ import {
 } from "../../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { freshState } from "../../../skills/drive-pr/scripts/lib/state/schema.ts";
 import { MERGE_PAGES } from "../world-repository.ts";
-import { pullDetailsAnswer, repositoryAnswer } from "./fake-ports.ts";
+import {
+  freshRepoHeld,
+  movedGraphQLIssue,
+  pullDetailsAnswer,
+  repositoryAnswer,
+} from "./fake-ports.ts";
 
 const linearId = "01234567-89ab-cdef-0123-456789abcdef";
 const now = 1_800_000_000_000;
@@ -85,6 +90,7 @@ test("a repository read publishes its open inventory and seeds each pull target"
     target: "repo",
     active: false,
     partition,
+    held: freshRepoHeld(now),
   });
   expect(answer).toMatchObject({ ok: true, value: { notModified: true } });
   if (!answer.ok) return;
@@ -617,6 +623,7 @@ test("a repository read keeps its name, default branch, open issues and recent m
     target: "repo",
     active: false,
     partition,
+    held: freshRepoHeld(now),
   });
   expect(answer.ok).toBe(true);
   if (!answer.ok) return;
@@ -696,6 +703,7 @@ test("a repository read stops closed-pull pagination at the retention boundary",
     target: "repo",
     active: false,
     partition,
+    held: freshRepoHeld(now),
   });
   expect(answer).toMatchObject({ ok: true });
   expect(
@@ -775,30 +783,18 @@ test("a pull request with more comments than the copy holds keeps none of them, 
 });
 
 test("an issue read answered with another repository's issue finds it gone", async () => {
-  const moved = {
-    number: 3,
-    title: "Moved",
-    state: "open",
-    body: "Elsewhere now",
-    created_at: at,
-    updated_at: at,
-    labels: [],
-    assignees: [],
-    repository_url: "https://api.github.com/repos/other/place",
-  };
-  let body: unknown = moved;
+  const moved = movedGraphQLIssue(at);
+  let issue: unknown = moved;
   const reader = worldReader(
     {
       clock: { now: () => now },
       outbound: {
-        call: async (_context, request) =>
-          request.path === `/repos/${repository}`
-            ? ok({
-                body: { full_name: repository, default_branch: "main" },
-                status: 200,
-                notModified: false,
-              })
-            : ok({ body, status: 200, notModified: false }),
+        call: async () =>
+          ok({
+            body: { repository: { nameWithOwner: repository, issue } },
+            status: 200,
+            notModified: false,
+          }),
       },
     },
     [],
@@ -819,12 +815,12 @@ test("an issue read answered with another repository's issue finds it gone", asy
   };
   expect(await reader.read(context, input)).toMatchObject(gone);
   // The same number in another repository is another issue too.
-  body = { ...moved, number: 12 };
+  issue = { ...moved, number: 12 };
   expect(await reader.read(context, input)).toMatchObject(gone);
-  body = {
+  issue = {
     ...moved,
     number: 12,
-    repository_url: `https://api.github.com/repos/${repository}`,
+    repository: { nameWithOwner: repository },
   };
   expect(await reader.read(context, input)).toMatchObject({
     ok: true,

@@ -478,6 +478,13 @@ describe("an enrolled tick's forge part", () => {
     expect(outcome(receipt)).toEqual(direct);
     expect(receipt.repos[0]?.hubNotServed).toEqual([
       {
+        part: "tracker",
+        code: "not-held",
+        reason: expect.stringMatching(
+          /^the hub holds no copy of example-org\/example-repo inside its bound: its copy was confirmed at \S+, outside the bound; its refresh did not finish inside the call, so the hub reads it in the background$/,
+        ),
+      },
+      {
         part: "forge",
         code: "not-held",
         reason: expect.stringMatching(
@@ -493,6 +500,11 @@ describe("an enrolled tick's forge part", () => {
         targets[0]?.kind === "repo" ? null : fromCopy(copy)(targets),
     );
     expect(receipt.repos[0]?.hubNotServed).toEqual([
+      {
+        part: "tracker",
+        code: "not-held",
+        reason: expect.any(String),
+      },
       {
         part: "forge",
         code: "not-held",
@@ -710,14 +722,17 @@ describe("an enrolled tick's forge part", () => {
     try {
       enroll(w, hub.server.url.origin, hub.fingerprint, paths);
       const receipt = await tick(w, { JIG_LOG: "debug" });
-      // Per repository: its read, then its open pulls' page and its merges' page together.
+      // Per repository: its read, then its open pulls' and merges' pages together
+      // (plus one issue read on SLUG, whose tracker scope all three checkouts share).
       for (const slug of [SLUG, ...healthy]) {
         const reads = hub.reads.filter((one) => one[0]?.repository === slug);
-        expect(reads.map((one) => one[0]?.kind)).toEqual([
-          "repo",
-          "pull",
-          "pull",
-        ]);
+        expect(reads[0]?.[0]?.kind).toBe("repo");
+        expect(
+          reads
+            .slice(1)
+            .map((one) => one[0]?.kind)
+            .sort(),
+        ).toEqual(slug === SLUG ? ["issue", "pull", "pull"] : ["pull", "pull"]);
       }
       expect(receipt.hub?.code).toBe("unreachable");
       expect(receipt.stderr).toMatch(
