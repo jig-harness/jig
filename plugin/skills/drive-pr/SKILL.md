@@ -4063,7 +4063,11 @@ Read-only unless `--post`: only `--post` comments on an epic, one comment per
 (signal kind, epic) however many PRs raised on it. Exit `3` means the run did not complete cleanly (gaps in the report, or a `--post` that was refused or failed) — read the stderr line, not the code alone. Its
 GraphQL sampling is the heaviest consumer of a budget every agent on the token
 shares, so it refuses to start below a floor (and at or below the floor of the
-shared REST core budget, which it also enforces per request while it reads)
+shared REST core budget, which it also enforces per request while it reads:
+every request the run causes — its own listings, the drive-ledger read's
+comment pages and permission checks — is charged before it is sent, and a
+charge whose request may still be on its way to GitHub when a probe answers
+stays counted until a probe that provably includes it)
 and stops sampling after a run of consecutive failures — see
 `scripts/lib/fleet-health-budget.ts` for the floors and the header of
 `fleet-health.ts`. On a host enrolled with a hub, it reads each

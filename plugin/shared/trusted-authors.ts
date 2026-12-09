@@ -57,6 +57,17 @@ interface TrustOptions extends PermissionRead {
    * sends anywhere else passes `null`.
    */
   permissionStore?: PermissionStore | null;
+  /**
+   * Awaited before each permission request this trust sends — never for an
+   * answer the store or a prior lookup already holds — and an error it
+   * throws stops the lookup and propagates to the caller, so a spender can
+   * refuse the request before it starts. It may return an after-request
+   * callback, run once the request has ended whatever its answer: the
+   * transport has killed and witnessed its subprocess dead by then, so the
+   * request was either sent or never will be, which is what a caller
+   * holding a spend reservation for it needs to know.
+   */
+  beforeRequest?: () => Promise<(() => void) | undefined>;
 }
 
 /**
@@ -149,7 +160,6 @@ interface Held {
   writer: Promise<boolean | null>;
   expiresAt: number;
 }
-
 export type RepositoryAuthorTrust = (
   login: string,
   association: string,
@@ -174,6 +184,7 @@ export function repositoryAuthorTrust(
     readPermission = readGitHubRepositoryPermission,
     timeoutSec = 20,
     permissionStore = diskPermissionStore(),
+    beforeRequest,
     ...credential
   } = options;
   const reuse = permissionReuse(
@@ -189,6 +200,9 @@ export function repositoryAuthorTrust(
   const inSlot = lookupSlots(4);
   async function check(login: string, held: Held): Promise<boolean | null> {
     if (credential.signal?.aborted === true) return null;
+    // Outside the try: a stop a spender raises before the request is a stop
+    // of the whole read, not an unreadable permission.
+    const after = await beforeRequest?.();
     try {
       const permission = await readPermission(repo, login, {
         ...credential,
@@ -201,6 +215,8 @@ export function repositoryAuthorTrust(
     } catch (error) {
       swallow(error, "GitHub repository permission could not be read");
       return null;
+    } finally {
+      after?.();
     }
   }
   function lookup(login: string): Held | null {
@@ -213,6 +229,13 @@ export function repositoryAuthorTrust(
     if (budgetSec <= 0) return null;
     const held: Held = { writer: Promise.resolve(null), expiresAt: Infinity };
     held.writer = inSlot(() => check(login, held));
+    // A lookup that stopped rather than answered — a spender's refusal
+    // before the request, from `beforeRequest` — is not held: the next
+    // caller reads again, so a refusal a later probe lifts does not turn
+    // the author's permission unreadable for the rest of the read.
+    held.writer.catch(() => {
+      held.expiresAt = 0;
+    });
     return held;
   }
   return async (login, association, self = null) => {

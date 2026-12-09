@@ -18,23 +18,27 @@ release: patch
   request of it has nothing to start for. While it reads, the floor is
   enforced per request, not per probe: the run re-reads the shared balance
   (`gh api rate_limit`, which the primary limits do not charge) at most once
-  every 30 seconds, and charges every GitHub request its own readers start —
-  each page of the pull-request, review and file listings, each pull-request
-  body read — against the last probed balance before the request is sent, so
-  a request that would take the balance below the floor is never sent even
-  when a whole paginated listing or several concurrent reads sit between two
-  probes. The paginated reads page by hand for this, one charged request at
-  a time; the drive-ledger read, whose pages the drive's shared reader owns,
-  is floor-checked between reads instead of charged. A read the floor stops
-  names its pull request in the report's gaps, and a listing the floor
-  stopped is reported as a prefix, so the run's figures are lower bounds and
-  never silently whole. Figures served from the hub's copies — reviewed heads,
-  re-arms — are lower bounds too and the report says so beside them: a copy
-  is confirmed past the pull request's last update, but a ledger edit in
-  place after that confirmation, which need not move the pull request's
-  `updatedAt`, is not seen in the copy. Merged pull requests' changed
-  files are still read on GitHub, because the hub keeps no per-file line
-  counts. The hub now keeps the commit each review was left on, and the run
-  reads its budgets' deadline live, so no budget probe starts after the
-  collector's deadline has fired.
+  every 30 seconds, and charges every GitHub request the run causes against
+  the last probed balance before the request is sent — each page of the
+  pull-request, review and file listings, each pull-request body read, the
+  drive-ledger read's identity request and each of its comment pages, and
+  each permission lookup a ledger or claim author needs — so a request that
+  would take the balance below the floor is never sent even when a whole
+  paginated listing or several concurrent reads sit between two probes. A
+  charge stays counted after its request until a probe that started after
+  the read ended answers: a probe answer proves only what reached it, so a
+  request still on its way to GitHub when the balance was sampled keeps its
+  headroom reserved instead of returning it for the next request to spend
+  twice. The paginated reads page by hand for this, one charged request at a
+  time; a read the floor stops names its pull request in the report's gaps,
+  and a listing the floor stopped is reported as a prefix, so the run's
+  figures are lower bounds and never silently whole. Figures served from the
+  hub's copies — reviewed heads, re-arms — are lower bounds too and the
+  report says so beside them: a copy is confirmed past the pull request's
+  last update, but a ledger edit in place after that confirmation, which
+  need not move the pull request's `updatedAt`, is not seen in the copy.
+  Merged pull requests' changed files are still read on GitHub, because the
+  hub keeps no per-file line counts. The hub now keeps the commit each
+  review was left on, and the run reads its budgets' deadline live, so no
+  budget probe starts after the collector's deadline has fired.
   **Consumer action:** none.

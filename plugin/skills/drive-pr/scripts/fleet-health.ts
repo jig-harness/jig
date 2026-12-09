@@ -63,13 +63,13 @@ import {
 import { calendarDate } from "./defect-escape.ts";
 import { fail, positiveIntArg, runMain } from "./lib/cli.ts";
 import { ghCall } from "./lib/proc.ts";
+import { postSuspicions } from "./lib/fleet-health-post.ts";
 import {
   buildReport,
   inWindow,
   type CommentFact,
   type DepthResult,
   DISPOSITIONS,
-  deriveLifecycle,
   type EpicActivityFact,
   censusCaveats,
   epicsOfPr,
@@ -80,7 +80,6 @@ import {
   type PrFact,
   presentable,
   renderReport,
-  suspicionComment,
   unattributedCeremony,
   unparsedDiagnoses,
   type WindowSpec,
@@ -167,11 +166,17 @@ export interface RunDeps extends BudgetSource, HeldSource {
   prFiles(pr: number, gate?: RestSpendGate): Promise<PrFileStat[]>;
   /** `gate` charges the body read's one request against the run's spend reserve. */
   prBody(pr: number, gate?: RestSpendGate): Promise<string | null>;
-  /** A diagnostic string explains an unreadable ledger; `null` is a legacy reader refusal. */
+  /**
+   * A diagnostic string explains an unreadable ledger; `null` is a legacy reader refusal.
+   * `gate` charges the ledger read's requests — its comment pages and each
+   * permission lookup — against the run's spend reserve, and the floor
+   * refusing one stops the pull request's reading as a `BudgetError`.
+   */
   driveRearms(
     pr: number,
     signal?: AbortSignal,
     held?: readonly unknown[],
+    gate?: RestSpendGate,
   ): Promise<string[] | string | null>;
   /** `null` + a reason when the catalog could not be loaded. */
   classifier: Classifier | null;
@@ -240,21 +245,16 @@ export async function runFleetHealth(
   // (with their fallbacks and pagination) can spend more than it left above
   // the minimum. The reserve bounds them twice over: the shared balance is
   // re-read on a cadence and no further GitHub read starts once it has
-  // fallen below the floor, and every request the run's own readers start is
-  // charged against the last probed balance before it starts — a probe
-  // interval can hide a whole paginated listing and several concurrent
-  // reads, so the cadence alone cannot keep the run's own spend off the
-  // floor. Reads whose requests the run cannot see (the re-arm ledger
-  // listing, the tracker port) are floor-checked between reads instead.
+  // fallen below the floor, and every request the run causes is charged
+  // against the last probed balance before it starts — the sensor's own
+  // readers, the drive-ledger read's pages and permission lookups alike —
+  // so a probe interval can hide a whole paginated listing and several
+  // concurrent reads without any of them spending the floor. A charge stays
+  // counted until a probe that started after its read ended answers, so a
+  // request still on its way to GitHub when a probe answers keeps its
+  // headroom reserved. Reads behind the tracker port, whose transport is
+  // not the sensor's to see, are floor-checked between reads instead.
   const restReserve = restSpendReserve(deps, deps.cadenceMs);
-  /** Mark a pull request the REST floor stopped, and say whether it did. */
-  const stoppedByFloor = async (l: PrListing): Promise<boolean> => {
-    const stop = await restReserve.stopReason();
-    if (stop === null) return false;
-    failed.push(l.number);
-    failureReasons.add(stop);
-    return true;
-  };
   /** Throw the reason no further GitHub read may start, when there is one. */
   const stopAtFloor = async (): Promise<void> => {
     const stop = await restReserve.stopReason();
@@ -287,10 +287,11 @@ export async function runFleetHealth(
    * gate, with the stops that can end this pull request's reads before any
    * head-count branch retains it: the collector deadline firing while the
    * read was pending, a page charge the floor refused, or the floor being
-   * reached while it ran — the ledger read that follows is another outbound
-   * REST read, so the reserve is asked again between the two. Each marks the
-   * pull request failed and answers `"unread"`, never `null`, which would
-   * read as unreadable and spend a GraphQL sample on it.
+   * reached while it ran — the ledger read that follows charges its own
+   * requests through the same gate, so a floor it reaches refuses that read
+   * the same way. Each marks the pull request failed and answers
+   * `"unread"`, never `null`, which would read as unreadable and spend a
+   * GraphQL sample on it.
    */
   const headsAtFloor = async (
     l: PrListing,
@@ -316,6 +317,32 @@ export async function runFleetHealth(
       return "unread";
     }
   };
+  /**
+   * The pull request's re-arms, or `null` when the floor stopped their read:
+   * the ledger read charges every request it starts — each comment page, each
+   * permission lookup — through the reserve, so the floor stopping it arrives
+   * as the reserve's own stop, which marks the pull request failed like any
+   * other floor stop, never as an unreadable ledger the run kept reading
+   * past.
+   */
+  const rearmsAtFloor = async (
+    l: PrListing,
+  ): Promise<string[] | string | null> => {
+    try {
+      return await readRearmsWithReason(
+        deps.driveRearms,
+        l.number,
+        deps.signal,
+        hub.comments(l.number),
+        restReserve,
+      );
+    } catch (err) {
+      if (!(err instanceof BudgetError)) throw err;
+      failed.push(l.number);
+      failureReasons.add(err.message);
+      return null;
+    }
+  };
   const listings = new Map<number, PrListing>(
     candidates.prs.map((p) => [p.number, p]),
   );
@@ -330,23 +357,18 @@ export async function runFleetHealth(
         // Checked before ANY per-PR read, the review-list request included: once
         // the collector deadline has fired no further operation may start, and
         // once the shared REST budget has fallen below the floor no further
-        // GitHub read does either — the ledger listing and the review list are
-        // REST reads too, not only the sample, and the review list's own pages
-        // are charged by the reserve's gate on top of this check.
+        // GitHub read does either — every request the run causes, the ledger
+        // read's included, is charged by the reserve's gate, and a refused
+        // charge stops its own read before the request is sent.
         if (deps.signal?.aborted === true) {
           aborted = true;
           failed.push(l.number);
           return null;
         }
-        if (await stoppedByFloor(l)) return null;
         const heads = await headsAtFloor(l);
         if (heads === "unread") return null;
-        const rearms = await readRearmsWithReason(
-          deps.driveRearms,
-          l.number,
-          deps.signal,
-          hub.comments(l.number),
-        );
+        const rearms = await rearmsAtFloor(l);
+        if (rearms === null) return null;
         const driveRearms = usableRearms(rearms, l.number, rearmGaps);
         // The ledger read is another outbound operation. Do not retain or
         // sample a PR after the collector deadline fired while it was pending.
@@ -795,102 +817,6 @@ export async function runFleetHealth(
     epicComments,
     unknownEpics,
   };
-}
-
-export interface PostDeps {
-  /** `issue` is the tracker id `fetchEpicComments` returned. */
-  postComment(issue: string, body: string): Promise<void>;
-  fetchEpicComments(epic: string): Promise<EpicComments>;
-}
-
-export interface PostOutcome {
-  /** `kind→epic` pairs commented on. */
-  posted: string[];
-  /** Pairs that were due but not commented on, with why. */
-  skipped: string[];
-  failed: Array<{ target: string; error: string }>;
-  /** Why nothing was attempted at all, or `null`. */
-  refused: string | null;
-}
-
-/**
- * The ONLY writing path: comment once per (signal kind, epic) that has a `new`
- * suspicion.
- *
- * - It REFUSES on a partial report. A comment is a public accusation against an
- *   epic's owner, and every gap that makes the report partial — an unclassified
- *   catalog, an unread tracker page, a failed file listing — narrows the progress
- *   side or the lifecycle it is judged against. Measured in review: with the
- *   catalog unavailable no PR counts as progress, so every epic with five
- *   ceremony units reads "no progress" at maximum severity.
- * - It re-reads each epic's comments immediately before posting, so a comment
- *   that landed since the report was built (an earlier run, a person) is not
- *   talked over or duplicated. The read and the post are two remote operations
- *   and the tracker offers no conditional create, so two `--post` runs racing each
- *   other can both see `new` and both post: the guarantee is once per run and
- *   across sequential runs, not under simultaneous posters. Run `--post` from
- *   one place (the lifecycle tolerates the duplicate — the newest presentation
- *   decides — but the epic would carry two comments).
- * - One failed post does not abort the rest, and every failure is returned.
- */
-export async function postSuspicions(
-  report: FleetHealthReport,
-  known: ReadonlyMap<string, EpicComments>,
-  unknownEpics: ReadonlySet<string>,
-  cfg: FleetHealthConfig,
-  nowMs: number,
-  deps: PostDeps,
-): Promise<PostOutcome> {
-  const out: PostOutcome = {
-    posted: [],
-    skipped: [],
-    failed: [],
-    refused: null,
-  };
-  if (parseMs(report.window.until) < nowMs - DAY_MS) {
-    out.refused =
-      "the window ended in the past, so PRs that existed during it may be missing and a comment would rest on partial figures; post from a current window";
-    return out;
-  }
-  if (report.gaps.length > 0) {
-    out.refused = `the report is partial (${report.gaps.length} gap(s), the first: ${report.gaps[0]}) and a comment on an epic must rest on complete figures`;
-    return out;
-  }
-  const due = presentable(
-    report,
-    new Map([...known].map(([e, c]) => [e, c.comments])),
-    nowMs,
-    cfg.lifecycle.cooldownDays,
-    unknownEpics,
-  );
-  for (const t of due) {
-    const target = `${t.kind}→${t.epic}`;
-    try {
-      const fresh = await deps.fetchEpicComments(t.epic);
-      const l = deriveLifecycle(
-        t.kind,
-        fresh.comments,
-        nowMs,
-        cfg.lifecycle.cooldownDays,
-      );
-      if (l.state === "unknown") {
-        out.skipped.push(`${target} (an unparsed diagnosis comment)`);
-        continue;
-      }
-      if (l.state !== "new") {
-        out.skipped.push(`${target} (now ${l.state})`);
-        continue;
-      }
-      await deps.postComment(fresh.uuid, suspicionComment(t, report));
-      out.posted.push(target);
-    } catch (err) {
-      out.failed.push({
-        target,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
-  return out;
 }
 
 // ── CLI ─────────────────────────────────────────────────────────────────────

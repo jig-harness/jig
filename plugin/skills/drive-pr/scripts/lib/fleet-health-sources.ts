@@ -131,17 +131,25 @@ const MAX_LIST_PAGES = 25;
  * spend reserve, and stop before them — never partway — when the charge
  * would spend the floor. A stopped read throws `BudgetError` so the caller
  * records a bound, not a shorter population: a listing stopped at the floor
- * is a prefix, never `capped`-style completion. Reads whose requests the run
- * cannot count (a shared paged reader, the tracker port) take no gate; their
- * callers floor-check between reads instead.
+ * is a prefix, never `capped`-style completion. The charge is settled once
+ * the read returns — the transport kills and then witnesses its subprocess
+ * dead by then, so a request it sent has reached GitHub and one it never
+ * sent never will, and the charge waits for a probe that starts later to
+ * leave the ledger — and a read that throws leaves its charge counted, the
+ * safe direction. Reads whose requests the run cannot count (the tracker
+ * port) take no gate; their callers floor-check between reads instead.
  */
-async function chargeRequest(
+async function chargedRead<R>(
   gate: RestSpendGate | undefined,
-  requests = 1,
-): Promise<void> {
-  if (gate === undefined) return;
-  const stop = await gate.charge(requests);
-  if (stop !== null) throw new BudgetError(stop);
+  requests: number,
+  read: () => Promise<R>,
+): Promise<R> {
+  if (gate === undefined) return read();
+  const charge = await gate.charge(requests);
+  if (typeof charge === "string") throw new BudgetError(charge);
+  const r = await read();
+  charge.settled();
+  return r;
 }
 
 /**
@@ -183,13 +191,14 @@ export async function listCandidatePrs(
     // The listing is a REST read too, and its pages are the first thing a run
     // starting at the floor would spend: each page is charged before it is
     // asked for, so the run never spends the floor on its own listing.
-    await chargeRequest(gate);
-    const r = await ghCall(
-      [
-        "api",
-        `repos/${repo.owner}/${repo.name}/pulls?state=all&sort=updated&direction=desc&per_page=100&page=${page}`,
-      ],
-      { stderr: "ignore" },
+    const r = await chargedRead(gate, 1, () =>
+      ghCall(
+        [
+          "api",
+          `repos/${repo.owner}/${repo.name}/pulls?state=all&sort=updated&direction=desc&per_page=100&page=${page}`,
+        ],
+        { stderr: "ignore" },
+      ),
     );
     if (r.code !== 0) {
       throw new Error(
@@ -280,15 +289,16 @@ export async function fetchReviewedHeads(
 ): Promise<number | null> {
   const commits = new Set<string>();
   for (let page = 1; ; page++) {
-    await chargeRequest(gate);
-    const r = await ghCall(
-      [
-        "api",
-        `repos/${repo.owner}/${repo.name}/pulls/${pr}/reviews?per_page=100&page=${page}`,
-        "--jq",
-        ".[].commit_id",
-      ],
-      { stderr: "ignore" },
+    const r = await chargedRead(gate, 1, () =>
+      ghCall(
+        [
+          "api",
+          `repos/${repo.owner}/${repo.name}/pulls/${pr}/reviews?per_page=100&page=${page}`,
+          "--jq",
+          ".[].commit_id",
+        ],
+        { stderr: "ignore" },
+      ),
     );
     if (r.code !== 0) return null;
     const ids = r.stdout.split("\n").filter((l) => l !== "");
@@ -362,18 +372,19 @@ export async function fetchPrBody(
   // a repository from the working directory's remotes, which need not be the
   // one `resolveRepo()` chose (a fork checkout, or a cwd outside the clone).
   // One REST request, charged as one before it starts.
-  await chargeRequest(gate);
-  const r = await ghCall(
-    [
-      "pr",
-      "view",
-      String(pr),
-      "--repo",
-      `${repo.owner}/${repo.name}`,
-      "--json",
-      "body",
-    ],
-    { stderr: "ignore" },
+  const r = await chargedRead(gate, 1, () =>
+    ghCall(
+      [
+        "pr",
+        "view",
+        String(pr),
+        "--repo",
+        `${repo.owner}/${repo.name}`,
+        "--json",
+        "body",
+      ],
+      { stderr: "ignore" },
+    ),
   );
   if (r.code !== 0) return null;
   try {
@@ -432,15 +443,16 @@ export async function fetchPrFiles(
 ): Promise<PrFileStat[]> {
   const out: PrFileStat[] = [];
   for (let page = 1; ; page++) {
-    await chargeRequest(gate);
-    const r = await ghCall(
-      [
-        "api",
-        `repos/${repo.owner}/${repo.name}/pulls/${pr}/files?per_page=100&page=${page}`,
-        "--jq",
-        ".[] | [.filename, .additions, .deletions] | @tsv",
-      ],
-      { stderr: "ignore" },
+    const r = await chargedRead(gate, 1, () =>
+      ghCall(
+        [
+          "api",
+          `repos/${repo.owner}/${repo.name}/pulls/${pr}/files?per_page=100&page=${page}`,
+          "--jq",
+          ".[] | [.filename, .additions, .deletions] | @tsv",
+        ],
+        { stderr: "ignore" },
+      ),
     );
     if (r.code !== 0)
       throw new Error(`could not list the files of PR #${pr} (exit ${r.code})`);

@@ -36,11 +36,13 @@ import { teamKeys } from "../../do-item/scripts/lib/tracker/keys.ts";
 import {
   BudgetError,
   MIN_GRAPHQL_BUDGET,
-  type PostDeps,
-  postSuspicions,
   type RunDeps,
   runFleetHealth,
 } from "../scripts/fleet-health.ts";
+import {
+  type PostDeps,
+  postSuspicions,
+} from "../scripts/lib/fleet-health-post.ts";
 import {
   activeSignals,
   lifecycleTargets,

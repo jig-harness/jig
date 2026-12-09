@@ -203,6 +203,28 @@ test("the reserve fails open on an unreadable budget, and never stops a run with
   expect(await noReader.stopReason()).toBeNull();
 });
 
+/**
+ * Why `gate.charge(n)` stops the requests, `null` when it permits them
+ * (and they are then charged).
+ */
+async function stopOf(
+  gate: { charge(requests?: number): Promise<unknown> },
+  requests = 1,
+): Promise<string | null> {
+  const charge = await gate.charge(requests);
+  return typeof charge === "string" ? charge : null;
+}
+
+/** A charge the caller holds, as the run's readers do while a read is in flight. */
+async function chargedOf(
+  gate: { charge(requests?: number): Promise<unknown> },
+  requests = 1,
+): Promise<{ settled(): void }> {
+  const charge = await gate.charge(requests);
+  if (typeof charge === "string") throw new Error(charge);
+  return charge as { settled(): void };
+}
+
 test("a charge is bounded per request, not per probe: it is refused once it would spend the floor, and a refused charge spends nothing", async () => {
   const remaining = MIN_REST_BUDGET + 10;
   let probes = 0;
@@ -220,20 +242,20 @@ test("a charge is bounded per request, not per probe: it is refused once it woul
   // The whole headroom above the floor is spendable, one charged request at
   // a time, with no probe in between.
   for (let i = 0; i < 10; i++) {
-    expect(await guard.charge(1)).toBeNull();
+    expect(await stopOf(guard, 1)).toBeNull();
   }
   // The floor reached: a zero-cost view still permits, an actual request does
   // not — the run stops starting reads at the floor, not below it.
   expect(await guard.stopReason()).toBeNull();
-  const stop = await guard.charge(1);
+  const stop = await stopOf(guard, 1);
   expect(stop).toContain("below the 1500 floor reserved");
   // The refused charge spent nothing: the balance the reserve holds is still
   // the one the last charge left, and no probe ran to re-read it.
   expect(probes).toBe(1);
-  expect(await guard.charge(1)).not.toBeNull();
+  expect(await stopOf(guard, 1)).not.toBeNull();
 });
 
-test("a fresh probe resets the ledger: what the run spent since the last one is already in the new balance", async () => {
+test("a fresh probe drops the charges of reads that ended before it started: their requests are in the new balance", async () => {
   let remaining = MIN_REST_BUDGET + 10;
   let now = 1_000;
   const guard = restSpendReserve(
@@ -243,16 +265,73 @@ test("a fresh probe resets the ledger: what the run spent since the last one is 
     },
     () => now,
   );
-  expect(await guard.charge(5)).toBeNull();
-  // Without a new probe the run's own 5 charges hold: only 5 more fit.
-  expect(await guard.charge(5)).toBeNull();
-  expect(await guard.charge(1)).not.toBeNull();
+  // Ten charged requests whose reads complete at once: their charges are
+  // settled while the probe cadence still holds, so no probe ran to see them.
+  // Without a new probe the run's own 10 charges hold the whole headroom.
+  for (let i = 0; i < 2; i++) {
+    (await chargedOf(guard, 5)).settled();
+  }
+  expect(await stopOf(guard, 1)).not.toBeNull();
   // The cadence passes and the probe re-reads a balance that already
-  // includes the 10 spent requests: the ledger starts from it again.
+  // includes the 10 spent requests — the reads ended long before the probe
+  // started, so the ledger starts from the new balance again.
   now += REST_SPEND_PROBE_MS + 1;
   remaining = MIN_REST_BUDGET + 3;
-  expect(await guard.charge(3)).toBeNull();
-  expect(await guard.charge(1)).not.toBeNull();
+  expect(await stopOf(guard, 3)).toBeNull();
+  expect(await stopOf(guard, 1)).not.toBeNull();
+});
+
+test("a probe keeps the charge of a read still in flight: its headroom stays reserved until a later probe", async () => {
+  // The reviewer's scenario: `charge()` runs before the subprocess sends its
+  // request, so a charged request can still be on its way to GitHub when the
+  // next probe answers. A probe answer proves only what reached it, and a
+  // balance that does not include the in-flight request must not hand the
+  // next charge the headroom it is about to consume.
+  let remaining = MIN_REST_BUDGET + 10;
+  let now = 1_000;
+  const guard = restSpendReserve(
+    {
+      budget: async () => null,
+      restBudget: async () => ({ remaining, resetAt: "soon" }),
+    },
+    () => now,
+  );
+  const inFlight = await chargedOf(guard, 10);
+  // The cadence passes and the probe answers a balance that does not include
+  // the in-flight request — as GitHub would answer while it is still on its
+  // way. The charge must survive the probe: the headroom it reserves stays
+  // reserved, so no further request may start.
+  now += REST_SPEND_PROBE_MS + 1;
+  remaining = MIN_REST_BUDGET + 10;
+  expect(await stopOf(guard, 1)).not.toBeNull();
+  // The read ends and the NEXT probe — which starts after the read ended,
+  // so its answer provably includes the request — is the one that drops it.
+  inFlight.settled();
+  now += REST_SPEND_PROBE_MS + 1;
+  expect(await stopOf(guard, 1)).toBeNull();
+});
+
+test("a charge settled while a probe was pending stays counted: the answer may predate the request", async () => {
+  const remaining = MIN_REST_BUDGET + 10;
+  let now = 1_000;
+  const guard = restSpendReserve(
+    {
+      budget: async () => null,
+      restBudget: async () => ({ remaining, resetAt: "soon" }),
+    },
+    () => now,
+  );
+  const inFlight = await chargedOf(guard, 10);
+  now += REST_SPEND_PROBE_MS + 1;
+  // The probe answers while the read is still in flight, and the read ends
+  // only after it: its request may not be in this probe's answer, so the
+  // charge stays counted against it.
+  await guard.stopReason();
+  inFlight.settled();
+  expect(await stopOf(guard, 1)).not.toBeNull();
+  // A probe that starts after the read ended provably includes it.
+  now += REST_SPEND_PROBE_MS + 1;
+  expect(await stopOf(guard, 1)).toBeNull();
 });
 
 test("the probe's below-floor stop is charged too: once the shared balance is below the floor no charge is permitted", async () => {
@@ -266,7 +345,7 @@ test("the probe's below-floor stop is charged too: once the shared balance is be
     },
     () => 1,
   );
-  expect(await guard.charge(1)).toContain("the shared REST budget fell to");
+  expect(await stopOf(guard, 1)).toContain("the shared REST budget fell to");
 });
 
 test("a run stops reading pull requests when the shared budget falls to the floor after the start", async () => {
@@ -350,8 +429,8 @@ test("a run stops a pull request's own reads at the floor: a refused charge mark
       throw new Error("unreadable");
     },
     reviewedHeads: async (_n, gate) => {
-      const stop = await gate?.charge(1);
-      if (stop !== null) throw new BudgetError(stop);
+      const charge = await gate?.charge(1);
+      if (typeof charge === "string") throw new BudgetError(charge);
       reviewPages += 1;
       return 0;
     },
@@ -371,11 +450,44 @@ test("a run stops a pull request's own reads at the floor: a refused charge mark
   expect(gaps).toContain("below the 1500 floor reserved");
 });
 
+test("a run stops a pull request's rearm read at the floor: the pull request is failed, never reported an unreadable ledger", async () => {
+  // The start gate reads a healthy balance; the reserve's first probe lands
+  // exactly ON the floor. There a zero-cost view still permits — the balance
+  // is not below the floor — so the pull request reaches its ledger read,
+  // whose own charged requests do not: at the floor itself every request
+  // would come out of the reserve. The floor refusing them must mark the
+  // pull request absent from every figure, not record a re-arm gap the run
+  // kept reading past.
+  let probes = 0;
+  let rearms = 0;
+  const deps = runDeps([listing(1)], {
+    driveRearms: async (_pr, _signal, _held, gate) => {
+      const charge = await gate?.charge(1);
+      if (typeof charge === "string") throw new BudgetError(charge);
+      rearms += 1;
+      return [];
+    },
+    restBudget: async () => {
+      probes += 1;
+      return probes === 1
+        ? { remaining: MIN_REST_BUDGET + 500, resetAt: "soon" }
+        : { remaining: MIN_REST_BUDGET, resetAt: "soon" };
+    },
+  });
+  const { report } = await runFleetHealth(OPTS, deps);
+  expect(rearms).toBe(0);
+  const gaps = report.gaps.join(" ");
+  expect(gaps).toContain("absent from every figure");
+  expect(gaps).toContain("#1");
+  expect(gaps).toContain("below the 1500 floor reserved");
+  expect(gaps).not.toContain("drive re-arms could not be read");
+});
+
 test("a run reports a listing the floor stopped as a prefix, and reads nothing further it would charge", async () => {
   const deps = runDeps([listing(1)], {
     listCandidates: async (_win, _limit, gate) => {
-      const stop = await gate?.charge(1);
-      if (stop !== null) throw new BudgetError(stop);
+      const charge = await gate?.charge(1);
+      if (typeof charge === "string") throw new BudgetError(charge);
       return { prs: [], capped: false, floorStopped: true };
     },
     restBudget: async () => ({
