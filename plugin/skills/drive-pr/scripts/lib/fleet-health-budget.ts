@@ -3,6 +3,7 @@
  * token draws on the same hourly GraphQL and REST allowances, so a run that
  * would spend most of what is left refuses before it reads anything.
  */
+import { swallow } from "../../../../shared/errors.ts";
 import { isRecord } from "../../../../shared/guards.ts";
 import { isoFromMs } from "../../../../shared/time.ts";
 import type { GraphqlBudget } from "./fleet-health-sources.ts";
@@ -37,11 +38,12 @@ export interface RestBudget {
 export async function restBudget(
   ghCall: typeof realGhCall = realGhCall,
 ): Promise<RestBudget | null> {
-  const r = await ghCall(["api", "rate_limit"], { stderr: "ignore" });
+  const r = await ghCall(["api", "rate_limit"], { stderr: "pipe" });
   let parsed: unknown;
   try {
     parsed = JSON.parse(r.stdout);
-  } catch {
+  } catch (error) {
+    swallow(error, "the REST rate limit answer is not JSON");
     return null;
   }
   const resources = isRecord(parsed) ? parsed.resources : null;
