@@ -2258,7 +2258,7 @@ child. A pickup that records a start-state refusal is held quietly on the
 line. A person can move the item to an allowed state when it is ready.
 
 An epic assigned to a served person or to `identity` is
-[released](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) when
+[released](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#released-epic) when
 its own state is one `do_item.claim_from` allows, or `in_progress` (where
 the parent-status roll-up moves it once its first child starts). A
 not-started child of a released epic (triage, backlog or unstarted) is
