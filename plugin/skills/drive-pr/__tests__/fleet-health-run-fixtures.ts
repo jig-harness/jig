@@ -40,6 +40,7 @@ export function runDeps(
   return {
     cfg: parseConfig(raw),
     nowMs: () => UNTIL,
+    cadenceMs: () => UNTIL,
     budget: async () => ({ remaining: 5000, resetAt: AT }),
     listCandidates: async () => ({ prs, capped: false }),
     reviewedHeads: async () => 0,

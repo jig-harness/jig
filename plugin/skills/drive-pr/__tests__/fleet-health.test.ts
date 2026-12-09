@@ -1085,6 +1085,7 @@ function deps(over: Partial<RunDeps> = {}): RunDeps {
   return {
     cfg: CFG,
     nowMs: () => UNTIL + DAY,
+    cadenceMs: () => UNTIL + DAY,
     budget: async () => ({
       remaining: 5000,
       resetAt: "2026-09-15T01:00:00.000Z",

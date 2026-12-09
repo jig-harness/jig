@@ -206,6 +206,9 @@ test("a run stops reading pull requests when the shared budget falls to the floo
 });
 
 test("a run stops reading merged pull requests' files at the floor", async () => {
+  // The CLI composition: the report clock pinned to the run's start, the
+  // reserve's cadence clock live — a pinned cadence would never re-probe, so
+  // the files read would spend below the floor.
   let probes = 0;
   let filesReads = 0;
   let now = 1_000;
@@ -215,7 +218,8 @@ test("a run stops reading merged pull requests' files at the floor", async () =>
     mergedAt: listing(1).createdAt,
   };
   const deps = runDeps([merged], {
-    nowMs: () => now,
+    nowMs: () => 1_000,
+    cadenceMs: () => now,
     classifier: {
       classify: () => ({
         productPr: true,

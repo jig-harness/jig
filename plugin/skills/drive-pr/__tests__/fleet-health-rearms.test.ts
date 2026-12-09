@@ -47,6 +47,7 @@ function depsFor(
   return {
     cfg: parseConfig(raw),
     nowMs: () => window.untilMs,
+    cadenceMs: () => window.untilMs,
     budget: async () => ({ remaining: 5000, resetAt: at }),
     listCandidates: async () => ({ prs, capped: false }),
     reviewedHeads: async () => 0,

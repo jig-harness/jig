@@ -138,7 +138,18 @@ export interface RunOptions {
 
 export interface RunDeps extends BudgetSource, HeldSource {
   cfg: FleetHealthConfig;
+  /**
+   * The report's clock. Read once at the run's start, so a caller may pin it
+   * to that start for a fixed report timestamp.
+   */
   nowMs(): number;
+  /**
+   * A clock that advances while the run reads, for cadences that measure
+   * elapsed time — the REST reserve's probe spacing. A caller that pins
+   * `nowMs` must leave this one live: a pinned clock never advances, so a
+   * cadence measured against it never fires again after its first tick.
+   */
+  cadenceMs(): number;
   listCandidates(win: WindowSpec, limit: number): Promise<Candidates>;
   /** Distinct reviewed commits, `null` when unreadable (the PR is then sampled to be safe). */
   reviewedHeads(pr: number): Promise<number | null>;
@@ -218,7 +229,7 @@ export async function runFleetHealth(
   // (with their fallbacks and pagination) can spend more than it left above
   // the minimum, so the shared budget is re-read while the run reads and no
   // further GitHub read starts once it has fallen to the floor.
-  const restReserve = restSpendReserve(deps, deps.nowMs);
+  const restReserve = restSpendReserve(deps, deps.cadenceMs);
   /** Mark a pull request the REST floor stopped, and say whether it did. */
   const stoppedByFloor = async (l: PrListing): Promise<boolean> => {
     const stop = await restReserve.stopReason();
@@ -911,6 +922,7 @@ export async function realDeps(
   return {
     cfg,
     nowMs: () => currentMs(),
+    cadenceMs: () => currentMs(),
     budget: graphqlBudget,
     restBudget,
     ...hubDeps(`${repo.owner}/${repo.name}`, note),
@@ -950,6 +962,9 @@ async function main(): Promise<number> {
   const deps = await realDeps(cfg, (m) => console.error(m));
   let result: RunResult;
   try {
+    // `nowMs` is pinned to the run's start for a fixed report timestamp; the
+    // reserve's cadence clock `cadenceMs` stays live, so a long run keeps
+    // re-reading the shared balance on its probe cadence.
     result = await runFleetHealth(args, { ...deps, nowMs: () => startMs });
   } catch (err) {
     if (err instanceof BudgetError)
