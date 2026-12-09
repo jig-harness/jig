@@ -16,9 +16,11 @@
  * account available the action waits, naming every account's slots and weights.
  *
  * An account the machine file narrows to some stages (`accounts[].stages`,
- * `account-stages.ts`) is passed over for an action of any other stage
- * before any of that is weighed, and an action whose stage no listed account
- * serves waits saying so. A takeover whose replaced record's account does not
+ * `account-stages.ts`) is passed over for an action of any other stage, and
+ * one narrowed to some complexity tiers (`accounts[].tiers`,
+ * `account-tiers.ts`) for a pickup of any other tier, before any of that is
+ * weighed; an action whose stage or pickup tier no listed account serves
+ * waits saying so, and a pickup's replay keeps its recorded tier. A takeover whose replaced record's account does not
  * serve its stage is admitted as a new launch of that stage, on a free slot
  * of its own (`admission.ts`): it shares the replaced record's slot only on
  * the same account.
@@ -109,6 +111,7 @@ import type { ServedStage } from "./account-stages.ts";
 import {
   launchEligibilityRefusal,
   type Tier,
+  tierRefusal,
   unservedReason,
 } from "./account-tiers.ts";
 import {
@@ -633,7 +636,7 @@ function zeroCapBlock(slots: Slots): string | null {
 export function replaySlotBlock(
   slots: Slots,
   record: Pick<LaunchRecord, "vendor" | "configDir"> &
-    Partial<Pick<LaunchRecord, "action" | "headless">>,
+    Partial<Pick<LaunchRecord, "action" | "headless" | "tier">>,
   codex: CodexOptIn,
   allowed?: AllowList,
 ): string | null {
@@ -642,6 +645,11 @@ export function replaySlotBlock(
     slots.account.configDir !== record.configDir
   )
     return `${slots.account.name} no longer has the vendor and directory the launch was recorded with`;
+  const narrowed =
+    record.action === "pickup"
+      ? tierRefusal(slots.account, record.tier ?? "complex")
+      : null;
+  if (narrowed !== null) return `${slots.account.name}: ${narrowed}`;
   const refused =
     providerHold(slots.account) ??
     codexProfileArgsRefusal(slots.account, codex) ??

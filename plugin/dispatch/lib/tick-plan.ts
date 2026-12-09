@@ -267,6 +267,29 @@ export async function planObserved(
   report.planned = true;
 }
 
+/** The launches the plan wants of the stages the tick runs, a pickup's by tier. */
+function readyLaunches(
+  actions: readonly Action[],
+  stages: ReadonlySet<string>,
+) {
+  const ready = new Map<
+    string,
+    ServedStage | { stage: ServedStage; tier: NonNullable<Action["tier"]> }
+  >();
+  for (const { stage, release, tier } of actions) {
+    if (stage === "followup" && release !== undefined) continue;
+    if (
+      (stage === "pickup" || stage === "rearm" || stage === "followup") &&
+      stages.has(stage)
+    )
+      ready.set(
+        `${stage}:${tier}`,
+        tier === undefined ? stage : { stage, tier },
+      );
+  }
+  return ready;
+}
+
 /** A single repository need, regardless of how many launches the list blocks. */
 async function planProviderNeed(
   context: TickContext,
@@ -275,21 +298,7 @@ async function planProviderNeed(
   const { repo, section, report, stages } = observation.opened;
   const machine = context.options.machine;
   if (machine == null) return;
-  const ready = new Map<
-    string,
-    ServedStage | { stage: ServedStage; tier: NonNullable<Action["tier"]> }
-  >();
-  for (const { stage, release, tier } of report.actions) {
-    if (stage === "followup" && release !== undefined) continue;
-    if (
-      (stage === "pickup" || stage === "rearm" || stage === "followup") &&
-      stages.has(stage)
-    ) {
-      if (stage === "pickup" && tier !== undefined)
-        ready.set(`pickup:${tier}`, { stage, tier });
-      else ready.set(stage, stage);
-    }
-  }
+  const ready = readyLaunches(report.actions, stages);
   if (
     context.apply === null &&
     (await stewardReady(

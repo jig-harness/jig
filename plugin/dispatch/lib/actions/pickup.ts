@@ -11,15 +11,18 @@
  * 1. the fresh read: the item still assigned to the factory identity in a
  *    dispatch state, no running session joined to it, no launch record
  *    holding it;
- * 2. admit an account with a free slot and no wall, as a headless pass
- *    under the pickup's own deadline (`dispatch.pickup_deadline`), and
+ * 2. derive the item's (or batch's) complexity tier (`pickup-tier.ts`) and
+ *    admit an account that serves it, with a free slot and no wall, as a
+ *    headless pass under the pickup's own deadline (`dispatch.pickup_deadline`), and
  *    check that the wrapper's environment resolves to that account's
  *    identity; a Codex account only on a host opted in to its bypass;
  * 3. the item's workspace: the one joined to it, else a new branch named
  *    by the repository's branch rule with the issue linked, the workspace
  *    named for the pickup and the item (`dispatched` in `runtime/port.ts`)
  *    under the launch record's id minted here;
- * 4. the fresh read again, now that the workspace is open, and the route's
+ * 4. the fresh read again, now that the workspace is open, with the tier
+ *    derived again (the launch ends where the account no longer serves
+ *    it), and the route's
  *    model and effort, which the record keeps for the report and the
  *    line: the pass itself keeps the agent's own, and `do-item` forwards
  *    the route to its implementer (`session.ts`);
@@ -46,7 +49,11 @@ import {
 } from "../queue-batch.ts";
 import { admittedVendor, codexLaunchFields } from "../accounts.ts";
 import { tierRefusal } from "../account-tiers.ts";
-import { deriveBatchTier, derivePickupTier } from "../pickup-tier.ts";
+import {
+  type TierReader,
+  tierReader,
+  type TierVerdict,
+} from "../pickup-tier.ts";
 import { holding } from "../holding.ts";
 import { sessionIdFor } from "../session.ts";
 import { type LaunchRecord, newRecordId, newToken } from "../launches.ts";
@@ -110,10 +117,8 @@ export interface PickupContext {
   section: DispatchSection;
   /** Repository values read from the default branch. */
   values?: Record<string, unknown>;
-  /** Default-branch change-area catalog read during observe (`null` when absent or unreadable). */
-  catalog?:
-    | import("../../../skills/drive-pr/scripts/lib/change-areas-catalog.ts").ChangeAreaCatalog
-    | null;
+  /** The repository's tier derivation for this apply (`pickup-tier.ts`). */
+  tiers?: TierReader;
   tracker: Tracker;
   keys: IssueKeys;
   /** `pull_requests.branch_name`. */
@@ -368,6 +373,38 @@ async function pickupLaunchRoute(
   return outOfTime(state) ?? { ...itemRoute, recordFields: {} };
 }
 
+/** The tier a pickup, or its batch, is admitted under, from its fresh reads. */
+function tierDeriver(repo: RepoTarget, ctx: PickupContext, batched: boolean) {
+  const tiers =
+    ctx.tiers ??
+    tierReader({
+      values: ctx.values,
+      root: repo.path,
+      defaultBranch: repo.defaultBranch,
+    });
+  return (issue: PoolIssue, members: PoolIssue[]) =>
+    batched && members.length > 0 ? tiers.batch(members) : tiers.tier(issue);
+}
+
+/** `admitAccount` for a pickup of `verdict`'s tier; a wait names why an unread rule made it `complex`. */
+async function admitForTier(
+  state: ApplyState,
+  repo: RepoTarget,
+  action: Action,
+  { tier, why }: TierVerdict,
+  deadline: number,
+) {
+  const admitted = await admitAccount(
+    state,
+    repo.slug,
+    { ...action, tier },
+    deadline,
+  );
+  if (!("outcome" in admitted) || why === null) return admitted;
+  const detail = `${admitted.outcome.detail}; taken as complex: ${why}`;
+  return { outcome: { ...admitted.outcome, detail } };
+}
+
 /** One planned pickup, through its fresh reads, admission, workspace and launch. */
 async function launchOne(
   state: ApplyState,
@@ -409,20 +446,12 @@ async function launchOne(
   };
   const beforeBatch = await checkBatch();
   if ("why" in beforeBatch) return waits(action, beforeBatch.why);
-  const tierOptions = {
-    values: ctx.values,
-    root: repo.path,
-    defaultBranch: repo.defaultBranch,
-    catalog: ctx.catalog,
-  };
-  const tier =
-    batch !== undefined && beforeBatch.issues.length > 0
-      ? await deriveBatchTier(beforeBatch.issues, tierOptions)
-      : await derivePickupTier(before.issue, tierOptions);
-  const admitted = await admitAccount(
+  const tierOf = tierDeriver(repo, ctx, batch !== undefined);
+  const admitted = await admitForTier(
     state,
-    repo.slug,
-    { ...action, tier },
+    repo,
+    action,
+    await tierOf(before.issue, beforeBatch.issues),
     deadlineSec(ctx),
   );
   if ("outcome" in admitted) return admitted.outcome;
@@ -452,10 +481,7 @@ async function launchOne(
   if ("why" in after) return waitsAfterOpen(after.why);
   const afterBatch = await checkBatch();
   if ("why" in afterBatch) return waitsAfterOpen(afterBatch.why);
-  const afterTier =
-    batch !== undefined && afterBatch.issues.length > 0
-      ? await deriveBatchTier(afterBatch.issues, tierOptions)
-      : await derivePickupTier(after.issue, tierOptions);
+  const { tier: afterTier } = await tierOf(after.issue, afterBatch.issues);
   const tierBlock = tierRefusal(slots.account, afterTier);
   if (tierBlock !== null)
     return waitsAfterOpen(

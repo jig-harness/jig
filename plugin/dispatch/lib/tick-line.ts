@@ -6,6 +6,7 @@
  * the next tick writes both again.
  */
 import { accountStartupNeeds } from "./account-startup.ts";
+import { narrowing } from "./account-tiers.ts";
 import { creditNeeds } from "./provider-park.ts";
 import { sharedAccountQuotaNeeds } from "./shared-account-needs.ts";
 import { weightReport } from "./account-report.ts";
@@ -220,12 +221,7 @@ export function accountsOf(
     vendor: slots.account.vendor,
     cap: slots.account.maxPerAccount,
     held: slots.held,
-    ...(slots.account.stages === undefined
-      ? {}
-      : { stages: [...slots.account.stages] }),
-    ...(slots.account.tiers === undefined
-      ? {}
-      : { tiers: [...slots.account.tiers] }),
+    ...narrowing(slots.account),
     ...(slots.account.outsideConsumers === undefined
       ? {}
       : { outsideConsumers: [...slots.account.outsideConsumers] }),

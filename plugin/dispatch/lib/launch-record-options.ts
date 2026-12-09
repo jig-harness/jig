@@ -69,6 +69,15 @@ function optionalStrings(value: unknown): boolean {
   );
 }
 
+/** A record's optional `batchItems` and `tier`. */
+function batchAndTierShapes(value: Record<string, unknown>): boolean {
+  return (
+    batchShape(value.batchItems) &&
+    (value.tier === undefined ||
+      (TIERS as readonly unknown[]).includes(value.tier))
+  );
+}
+
 /** The fields a later version added, each absent or of its type. */
 export function optionalLaunchFields(value: Record<string, unknown>): boolean {
   return (
@@ -99,9 +108,7 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
     [value.marker, value.round].every(
       (v) => v === undefined || v === null || typeof v === "number",
     ) &&
-    batchShape(value.batchItems) &&
-    (value.tier === undefined ||
-      (TIERS as readonly unknown[]).includes(value.tier)) &&
+    batchAndTierShapes(value) &&
     [undefined, "hold", "start"].includes(value.missingPriority as string) &&
     (value.stewardDecision === undefined ||
       Number.isSafeInteger(value.stewardDecision)) &&

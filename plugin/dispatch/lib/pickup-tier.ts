@@ -4,41 +4,31 @@
  * `determine_route.ts`.
  *
  * A `work_batch` pickup starts at `standard` and elevates if any batch
- * member derives a higher tier (`complex`). When routing configuration or a
- * declared change-area catalog cannot be read, derivation fails closed to
- * `complex` so an unread rule never routes complex work onto a lower-tier
- * account.
+ * member derives a higher tier (`complex`). When routing configuration, a
+ * size facet's label taxonomy or a declared change-area catalog cannot be
+ * read, derivation fails closed to `complex` so an unread rule never routes
+ * complex work onto a lower-tier account; the reason is logged and travels
+ * with the tier.
  */
 import { join, relative as relativePath, resolve } from "node:path";
-import { swallow } from "../../shared/errors.ts";
+import { failureFields } from "../../shared/errors.ts";
+import { log } from "../../shared/log.ts";
 import { Defect } from "../../shared/outcome.ts";
-import { parseTrackerLabels } from "../../shared/tracker-labels.ts";
 import { parseAgentRouting } from "../../skills/do-item/scripts/determine_agent.ts";
 import {
+  bySizeFacet,
   CatalogFieldError,
   type CatalogFacts,
   catalogFacts,
   deriveRoute,
+  readRouteSettings,
   type RouteFacts,
 } from "../../skills/do-item/scripts/determine_route.ts";
 import {
   deriveType,
   type TitleConvention,
 } from "../../skills/do-item/scripts/determine_type.ts";
-import {
-  parseRouting,
-  TIERS,
-  type Tier,
-} from "../../skills/do-item/scripts/lib/routing.ts";
-import {
-  facetsOf,
-  parseTrackerConfig,
-} from "../../skills/do-item/scripts/lib/tracker/config.ts";
-import {
-  facetValueOf,
-  type ResolvedFacet,
-  usable,
-} from "../../skills/do-item/scripts/lib/tracker/facets/config.ts";
+import { TIERS, type Tier } from "../../skills/do-item/scripts/lib/routing.ts";
 import { parseWorkTypes } from "../../skills/do-item/scripts/lib/work-types.ts";
 import {
   type ChangeAreaCatalog,
@@ -69,9 +59,22 @@ export interface PickupTierOptions {
   /**
    * Pre-loaded change-area catalog from the repository's default branch.
    * When supplied (`!== undefined`), local disk is never read as a fallback;
-   * `null` means the default-branch catalog could not be read and fails closed.
+   * `null` means the default-branch catalog was not read and fails closed.
    */
   catalog?: ChangeAreaCatalog | null | undefined;
+}
+
+/** A derived tier; `why` is set when an unreadable rule forced `complex`. */
+export interface TierVerdict {
+  tier: Tier;
+  why: string | null;
+}
+
+/** Derives tiers for one repository's tick, reading its rules once. */
+export interface TierReader {
+  tier(issue: PickupTierIssue): Promise<TierVerdict>;
+  /** A `work_batch` pickup: `standard`, or `complex` if any member is. */
+  batch(issues: readonly PickupTierIssue[]): Promise<TierVerdict>;
 }
 
 /** Strictest complexity tier in `tiers`, defaulting to `simple` when empty. */
@@ -93,194 +96,258 @@ function isBug(error: unknown): boolean {
   );
 }
 
+/** A rule that cannot be read, so the tier is `complex`. */
+interface Unread {
+  unread: string;
+  cause?: unknown;
+}
+
+const isUnread = (value: unknown): value is Unread =>
+  typeof value === "object" && value !== null && "unread" in value;
+
+const said = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+
 function resolveCatalog(
   config: Record<string, unknown>,
   options: PickupTierOptions,
-): ChangeAreaCatalog | null | "none" {
+): ChangeAreaCatalog | "none" | Unread {
   const configured = configuredCatalog(config);
   if (configured === null) return "none";
   const relative = repositoryPath(configured);
-  if (!relative.ok) {
-    swallow(
-      new Error(relative.failure.reason),
-      "configured change-area catalog path is invalid for pickup tier",
-    );
-    return null;
-  }
+  if (!relative.ok) return { unread: relative.failure.reason };
+  if (options.catalog === null)
+    return {
+      unread:
+        "the default-branch change-area catalog was not read this tick, or does not parse",
+    };
   if (options.catalog !== undefined) return options.catalog;
-  if (options.root === undefined) {
-    swallow(
-      new Error("no default-branch catalog or repository root was supplied"),
-      "declared change-area catalog is unavailable for pickup tier",
-    );
-    return null;
-  }
-  const rootDir = resolve(options.root);
-  const fullPath = resolve(join(rootDir, relative.value));
+  if (options.root === undefined)
+    return { unread: "no change-area catalog or repository root was supplied" };
+  return localCatalog(options.root, relative.value);
+}
+
+/** The catalog a checkout holds at `path`, for a caller with no default-branch copy. */
+function localCatalog(root: string, path: string): ChangeAreaCatalog | Unread {
+  const rootDir = resolve(root);
+  const fullPath = resolve(join(rootDir, path));
   const rel = relativePath(rootDir, fullPath);
-  if (rel === "" || rel.startsWith("..") || /^[A-Za-z]:/.test(rel)) {
-    swallow(
-      new Error("change-area catalog path escapes the repository root"),
-      "configured change-area catalog path is invalid for pickup tier",
-    );
-    return null;
-  }
+  if (rel === "" || rel.startsWith("..") || /^[A-Za-z]:/.test(rel))
+    return { unread: "the change-area catalog path escapes the repository" };
   try {
     return loadCatalogFile(fullPath);
   } catch (error) {
     if (isBug(error)) throw error;
-    swallow(error, "change-area catalog could not be loaded for pickup tier");
-    return null;
+    return {
+      unread: `the change-area catalog cannot be loaded: ${said(error)}`,
+      cause: error,
+    };
   }
 }
 
-function readCatalogFactsFor(
-  config: Record<string, unknown>,
-  options: PickupTierOptions,
-  labels: string[],
-  codeareaAreas: ReturnType<typeof parseAgentRouting>["codeareaAreas"],
-): CatalogFacts | null {
-  const catalog = resolveCatalog(config, options);
-  if (catalog === "none") return { flags: [], reviews: [] };
-  if (catalog === null) return null;
-  try {
-    return catalogFacts(catalog, labels, codeareaAreas);
-  } catch (error) {
-    if (!(error instanceof CatalogFieldError)) throw error;
-    swallow(
-      error,
-      "change-area catalog facts could not be read for pickup tier",
-    );
-    return null;
-  }
-}
-
-function sizesFor(
-  issue: PickupTierIssue,
-  sizeFacet: ResolvedFacet | null,
-): string[] | undefined {
-  if (sizeFacet !== null) {
-    const sizeValue = facetValueOf(sizeFacet);
-    if (issue.size === undefined)
-      return issue.labels
-        .map(sizeValue)
-        .filter((label) => sizeFacet.values.includes(label));
-    return issue.size === null ? [] : [issue.size];
-  }
-  if (issue.size !== undefined && issue.size !== null) return [issue.size];
-  return undefined;
-}
-
-interface ParsedTierConfig {
-  workTypes: ReturnType<typeof parseWorkTypes>;
-  policy: ReturnType<typeof parsePrPolicy>;
-  rules: ReturnType<typeof parseRouting>;
-  agentRouting: ReturnType<typeof parseAgentRouting>;
-  labels: ReturnType<typeof parseTrackerLabels>;
-  sizeFacet: ResolvedFacet | null;
-}
-
+/** The repository's routing settings, as `do-item` reads them. */
 function readTierConfig(
   config: Record<string, unknown>,
   options: PickupTierOptions,
-): ParsedTierConfig | null {
+) {
   try {
     const workTypes = parseWorkTypes(config);
     const policy = parsePrPolicy(config);
-    const rules = parseRouting(config, workTypes);
     const agentRouting = parseAgentRouting(config);
-    const labels = parseTrackerLabels(config);
-    let sizeFacet: ResolvedFacet | null = null;
-    if (options.root !== undefined) {
-      const facets = facetsOf(parseTrackerConfig(config), options.root);
-      sizeFacet = usable(facets.size) ? facets.size : null;
-    }
-    return { workTypes, policy, rules, agentRouting, labels, sizeFacet };
+    const settings = readRouteSettings(config, workTypes, options.root ?? null);
+    if (settings.sizeProblem !== null)
+      return { unread: settings.sizeProblem } satisfies Unread;
+    return { workTypes, policy, ...settings, agentRouting };
   } catch (error) {
     if (isBug(error)) throw error;
-    swallow(
-      error,
-      "pickup complexity tier configuration could not be parsed; treating as complex",
-    );
-    return null;
+    return {
+      unread: `the routing configuration cannot be read: ${said(error)}`,
+      cause: error,
+    } satisfies Unread;
+  }
+}
+
+/** The title convention a type without a label is read from. */
+async function conventionOf(
+  policy: ReturnType<typeof parsePrPolicy>,
+  options: PickupTierOptions,
+): Promise<TitleConvention> {
+  if (options.root === undefined)
+    return {
+      value: policy.titleFormat ?? "conventional",
+      source:
+        policy.titleFormat === null ? "default" : "pull_requests.title_format",
+    };
+  const trunk =
+    policy.titleFormat === null
+      ? (options.defaultBranch ?? (await baseBranch(options.root)))
+      : null;
+  return detectTitleFormat(
+    options.root,
+    policy,
+    trunk === null ? null : `origin/${trunk}`,
+  );
+}
+
+/** The catalog's facts for one item's labels; none without a catalog. */
+function itemFacts(
+  catalog: ChangeAreaCatalog | "none",
+  labels: string[],
+  agentRouting: ReturnType<typeof parseAgentRouting>,
+): CatalogFacts | Unread {
+  if (catalog === "none") return { flags: [], reviews: [] };
+  try {
+    return catalogFacts(catalog, labels, agentRouting.codeareaAreas);
+  } catch (error) {
+    if (!(error instanceof CatalogFieldError)) throw error;
+    return { unread: error.message, cause: error };
   }
 }
 
 /**
- * Derive one candidate issue's complexity tier using `do-item`'s routing
- * rules. Fails closed to `complex` if routing settings cannot be read.
+ * The facts and rules sized as `determine_route.ts` sizes them: a size facet
+ * gives the item's size. Without one, a size the tracker gave stands in for
+ * the size labels.
  */
+function sized(
+  base: RouteFacts,
+  {
+    sizeFacet,
+    rules,
+  }: Pick<ReturnType<typeof readRouteSettings>, "sizeFacet" | "rules">,
+  issue: PickupTierIssue,
+) {
+  if (sizeFacet === null)
+    return {
+      facts: issue.size ? { ...base, sizes: [issue.size] } : base,
+      rules,
+    };
+  return bySizeFacet(base, rules, sizeFacet, {
+    ...issue,
+    type: issue.type ?? null,
+    nativeType: issue.nativeType ?? null,
+  });
+}
+
+/**
+ * A reader of one repository's tiers: its settings, catalog and title
+ * convention are read on first use and kept. Each reason for failing closed
+ * is logged once.
+ */
+export function tierReader(options: PickupTierOptions = {}): TierReader {
+  const config = options.values ?? {};
+  const logged = new Set<string>();
+  const complex = ({ unread, cause }: Unread): TierVerdict => {
+    if (!logged.has(unread)) {
+      logged.add(unread);
+      log.warn("pickup tier is taken as complex: a rule cannot be read", {
+        root: options.root,
+        reason: unread,
+        ...(cause === undefined ? {} : failureFields(cause)),
+      });
+    }
+    return { tier: "complex", why: unread };
+  };
+
+  let settings: ReturnType<typeof readTierConfig> | undefined;
+  let catalog: ReturnType<typeof resolveCatalog> | undefined;
+  let convention: Promise<TitleConvention> | undefined;
+
+  const tier = async (issue: PickupTierIssue): Promise<TierVerdict> => {
+    settings ??= readTierConfig(config, options);
+    if (isUnread(settings)) return complex(settings);
+    const read = settings;
+    catalog ??= resolveCatalog(config, options);
+    if (isUnread(catalog)) return complex(catalog);
+    const facts = itemFacts(catalog, issue.labels, read.agentRouting);
+    if (isUnread(facts)) return complex(facts);
+    const verdict = await deriveType(
+      {
+        type: issue.type ?? null,
+        ...(issue.size === undefined ? {} : { size: issue.size }),
+        labels: issue.labels,
+        title: issue.title,
+        nativeType: issue.nativeType ?? null,
+      },
+      read.workTypes,
+      () => (convention ??= conventionOf(read.policy, options)),
+    );
+    const base: RouteFacts = {
+      agent: read.agentRouting.default,
+      type: verdict.type,
+      labels: issue.labels,
+      catalog: facts,
+      hitl: read.labels.hitl,
+      knownSizes: read.sizes,
+      batchSizes: read.labels.batchSizes,
+      runtime: null,
+    };
+    const route = sized(base, read, issue);
+    return { tier: deriveRoute(route.facts, route.rules).tier, why: null };
+  };
+
+  const batch = async (
+    issues: readonly PickupTierIssue[],
+  ): Promise<TierVerdict> => {
+    const members: TierVerdict[] = [];
+    for (const issue of issues) members.push(await tier(issue));
+    return {
+      tier: maxTier(["standard", ...members.map((m) => m.tier)]),
+      why: members.find((m) => m.why !== null)?.why ?? null,
+    };
+  };
+
+  return { tier, batch };
+}
+
+/** Derive one candidate issue's complexity tier (`tierReader`). */
 export async function derivePickupTier(
   issue: PickupTierIssue,
   options: PickupTierOptions = {},
 ): Promise<Tier> {
-  const config = options.values ?? {};
-  const parsed = readTierConfig(config, options);
-  if (parsed === null) return "complex";
-  const titleConvention = async (): Promise<TitleConvention> => {
-    if (options.root === undefined) {
-      return {
-        value: parsed.policy.titleFormat ?? "conventional",
-        source:
-          parsed.policy.titleFormat === null
-            ? "default"
-            : "pull_requests.title_format",
-      };
-    }
-    const trunk =
-      parsed.policy.titleFormat === null
-        ? (options.defaultBranch ?? (await baseBranch(options.root)))
-        : null;
-    return detectTitleFormat(
-      options.root,
-      parsed.policy,
-      trunk === null ? null : `origin/${trunk}`,
-    );
-  };
-  const verdict = await deriveType(
-    {
-      type: issue.type ?? null,
-      ...(issue.size === undefined ? {} : { size: issue.size }),
-      labels: issue.labels,
-      title: issue.title,
-      nativeType: issue.nativeType ?? null,
-    },
-    parsed.workTypes,
-    titleConvention,
-  );
-  const catalog = readCatalogFactsFor(
-    config,
-    options,
-    issue.labels,
-    parsed.agentRouting.codeareaAreas,
-  );
-  const sizes = sizesFor(issue, parsed.sizeFacet);
-  const facts: RouteFacts = {
-    agent: parsed.agentRouting.default,
-    type: verdict.type,
-    labels: issue.labels,
-    catalog,
-    hitl: parsed.labels.hitl,
-    knownSizes: parsed.labels.batchSizes,
-    batchSizes: parsed.labels.batchSizes,
-    ...(sizes === undefined ? {} : { sizes }),
-    runtime: null,
-  };
-  return deriveRoute(facts, parsed.rules).tier;
+  return (await tierReader(options).tier(issue)).tier;
 }
 
-/**
- * Derive a `work_batch` pickup's complexity tier: `standard` by default,
- * elevated to `complex` if any member derives `complex`.
- */
+/** Derive a `work_batch` pickup's complexity tier (`tierReader`). */
 export async function deriveBatchTier(
   issues: readonly PickupTierIssue[],
   options: PickupTierOptions = {},
 ): Promise<Tier> {
-  const memberTiers = await Promise.all(
-    issues.map((issue) => derivePickupTier(issue, options)),
-  );
-  return maxTier(["standard", ...memberTiers]);
+  return (await tierReader(options).batch(issues)).tier;
+}
+
+/** The tier of a relaunch: the one its record carries. */
+function recordedTier(
+  action: Action,
+  records: readonly ReadRecord[],
+): TierVerdict {
+  const tier = records.find((row) => row.record.id === action.relaunch?.record)
+    ?.record.tier;
+  return tier === undefined
+    ? { tier: "complex", why: "the record it relaunches carries no tier" }
+    : { tier, why: null };
+}
+
+/** The tier one planned pickup is admitted under. */
+async function plannedTier(
+  action: Action,
+  byKey: ReadonlyMap<string, WantedItem>,
+  reader: TierReader,
+): Promise<TierVerdict> {
+  const batch = batchItemsOf(action.evidence.batchItems);
+  if (!batch.ok) return { tier: "complex", why: batch.failure.reason };
+  if (batch.value === undefined || batch.value.length === 0) {
+    const issue = byKey.get(action.target)?.queueIssue;
+    return issue === undefined
+      ? { tier: "complex", why: "the item was not read" }
+      : reader.tier(issue);
+  }
+  const members = batch.value
+    .map((member) => byKey.get(member.key)?.queueIssue)
+    .filter((issue): issue is NonNullable<typeof issue> => Boolean(issue));
+  return members.length === batch.value.length
+    ? reader.batch(members)
+    : { tier: "complex", why: "a batch member's item was not read" };
 }
 
 /** Annotate planned pickup actions (single, batch, and relaunch) with their complexity tier. */
@@ -291,36 +358,14 @@ export async function assignPickupTiers(
   records: readonly ReadRecord[] = [],
 ): Promise<void> {
   const byKey = new Map(pickups.map((item) => [item.key, item]));
+  const reader = tierReader(options);
   for (const action of actions) {
     if (action.stage !== "pickup") continue;
-    if (action.relaunch !== undefined) {
-      const source = records.find(
-        (row) => row.record.id === action.relaunch?.record,
-      )?.record;
-      action.tier = source?.tier ?? "complex";
-      continue;
-    }
-    const batch = batchItemsOf(action.evidence.batchItems);
-    if (!batch.ok) {
-      swallow(
-        batch.failure.cause ?? new Error(batch.failure.reason),
-        "planned batch pickup evidence could not be parsed; treating as complex",
-      );
-      action.tier = "complex";
-      continue;
-    }
-    if (batch.value !== undefined && batch.value.length > 0) {
-      const memberIssues = batch.value
-        .map((member) => byKey.get(member.key)?.queueIssue)
-        .filter((issue): issue is NonNullable<typeof issue> => Boolean(issue));
-      action.tier =
-        memberIssues.length === batch.value.length
-          ? await deriveBatchTier(memberIssues, options)
-          : "complex";
-      continue;
-    }
-    const issue = byKey.get(action.target)?.queueIssue;
-    action.tier =
-      issue === undefined ? "complex" : await derivePickupTier(issue, options);
+    const { tier, why } =
+      action.relaunch === undefined
+        ? await plannedTier(action, byKey, reader)
+        : recordedTier(action, records);
+    action.tier = tier;
+    if (why !== null) action.tierWhy = why;
   }
 }

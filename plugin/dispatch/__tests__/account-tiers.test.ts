@@ -3,15 +3,20 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { slotTable } from "../lib/accounts.ts";
+import {
+  admitted,
+  expectRefused,
+  parsed,
+  record,
+  state,
+} from "./account-fixtures.ts";
+import { replaySlotBlock, slotTable } from "../lib/accounts.ts";
 import {
   pickupTierAccounts,
   servesTier,
   tierRefusal,
 } from "../lib/account-tiers.ts";
-import { admission } from "../lib/actions/admission.ts";
 import { optionalLaunchFields } from "../lib/launch-record-options.ts";
-import type { ReadRecord } from "../lib/launches.ts";
 import {
   type MachineAccount,
   parseMachineConfigText,
@@ -21,20 +26,13 @@ import {
   assignPickupTiers,
   deriveBatchTier,
   derivePickupTier,
+  tierReader,
 } from "../lib/pickup-tier.ts";
 import { addProviderNeed } from "../lib/provider-allow.ts";
 import type { Action, RepoReport } from "../lib/types.ts";
 import { loadCatalogText } from "../../skills/drive-pr/scripts/lib/change-areas-catalog.ts";
 
 const localIt = process.platform === "win32" ? it.skip : it;
-
-/** The machine file with one subscription account whose entry ends with `extra`. */
-function parsed(extra: string) {
-  return parseMachineConfigText(
-    `accounts:\n  - {name: work, vendor: claude, config_dir: /tmp/work, identity: me@example.com${extra}}\n`,
-    "dispatch.yaml",
-  );
-}
 
 describe("an account's tiers in the machine file", () => {
   it("reads a left-out list as every complexity tier", () => {
@@ -94,16 +92,8 @@ describe("an account's tiers in the machine file", () => {
     ["null", "must be a list"],
     ["[123]", "must list tier names"],
   ] as const)
-    it(`refuses ${value}, naming the account and the value`, () => {
-      const read = parsed(`, tiers: ${value}`);
-      expect(read.ok).toBe(false);
-      if (read.ok) return;
-      expect(read.failure.code).toBe("invalid");
-      expect(read.failure.reason).toContain("dispatch.yaml");
-      expect(read.failure.reason).toContain("accounts[0].tiers");
-      expect(read.failure.reason).toContain("work");
-      expect(read.failure.reason).toContain(says);
-    });
+    it(`refuses ${value}, naming the account and the value`, () =>
+      expectRefused("tiers", value, says));
 });
 
 describe("dispatch.local.yaml tiers override", () => {
@@ -184,53 +174,23 @@ describe("pickup complexity tier derivation", () => {
         complex_flags: ["security", "has-migration"],
       },
     };
-    expect(
-      await derivePickupTier(
-        { type: "task", size: "small", labels: [], title: "tidy script" },
-        { values },
-      ),
-    ).toBe("simple");
-    expect(
-      await derivePickupTier(
-        { type: "task", size: "xl", labels: [], title: "big cleanup" },
-        { values },
-      ),
-    ).toBe("standard");
-    expect(
-      await derivePickupTier(
-        { type: "bug", size: "medium", labels: [], title: "fix crash" },
-        { values },
-      ),
-    ).toBe("standard");
-    expect(
-      await derivePickupTier(
-        { type: "feature", size: "large", labels: [], title: "big feature" },
-        { values },
-      ),
-    ).toBe("complex");
-    expect(
-      await derivePickupTier(
-        {
-          type: "bug",
-          size: "small",
-          labels: ["security"],
-          title: "auth check",
-        },
-        { values },
-      ),
-    ).toBe("complex");
-    expect(
-      await derivePickupTier(
-        { type: "spike", size: "xs", labels: [], title: "investigate" },
-        { values },
-      ),
-    ).toBe("complex");
-    expect(
-      await derivePickupTier(
-        { type: null, size: "small", labels: [], title: "mystery" },
-        { values },
-      ),
-    ).toBe("complex");
+    for (const [type, size, labels, tier] of [
+      ["task", "small", [], "simple"],
+      ["task", "xl", [], "standard"],
+      ["bug", "medium", [], "standard"],
+      ["feature", "large", [], "complex"],
+      ["bug", "small", ["security"], "complex"],
+      ["spike", "xs", [], "complex"],
+      [null, "small", [], "complex"],
+    ] as const)
+      expect([
+        type,
+        size,
+        await derivePickupTier(
+          { type, size, labels: [...labels], title: "mystery" },
+          { values },
+        ),
+      ]).toEqual([type, size, tier]);
   });
 
   it("elevates when a seeded catalog area carries a complex flag", async () => {
@@ -321,52 +281,6 @@ const account = (
 
 const ROOT = "/nonexistent-state-root";
 
-function record(id: string, on: string): ReadRecord {
-  return {
-    state: { kind: "pending" },
-    record: {
-      version: 1,
-      id,
-      token: "t",
-      action: "pickup",
-      repo: "o/r",
-      repoPath: "/tmp/r",
-      pr: null,
-      account: on,
-      vendor: "claude",
-      configDir: `/tmp/config-${on}`,
-      wallBackoffMs: 1000,
-      replaces: null,
-      facts: "f",
-      createdAt: "2026-01-01T00:00:00.000Z",
-      workspace: null,
-      attempts: [],
-      item: "#1",
-      agentId: null,
-      model: null,
-      effort: null,
-      released: false,
-      command: null,
-      marker: null,
-    },
-    result: null,
-  };
-}
-
-function state(
-  accounts: MachineAccount[],
-  records: ReadRecord[] = [],
-  last: string | null = null,
-) {
-  return {
-    table: slotTable(accounts, records, Date.now(), ROOT),
-    last,
-    records,
-    codexOptIn: { on: true } as const,
-    passDeadlineSec: 5400,
-  };
-}
-
 const action = (stage: Action["stage"], fields: Partial<Action> = {}) =>
   ({
     stage,
@@ -376,14 +290,6 @@ const action = (stage: Action["stage"], fields: Partial<Action> = {}) =>
     evidence: {},
     ...fields,
   }) satisfies Action;
-
-function admitted(
-  s: ReturnType<typeof state>,
-  a: Action,
-): string | { waits: string } {
-  const answer = admission(s, a, new Set(), 10_800);
-  return "admitted" in answer ? answer.admitted.account.name : answer;
-}
 
 describe("pickup admission with per-account complexity tiers", () => {
   const mixed = () => [
@@ -552,6 +458,43 @@ describe("fail-closed tier derivation, catalog trust boundary, and secondary pat
         root: dir,
       }),
     ).toBe("complex");
+  });
+
+  it("fails closed to complex when the size facet's taxonomy fails its lint", async () => {
+    const repo = join(dir, "broken-taxonomy");
+    mkdirSync(repo, { recursive: true });
+    writeFileSync(join(repo, "label-taxonomy.yaml"), "groups: [unclosed\n");
+    const issue = { type: "task", labels: ["big"], title: "chore" };
+    const verdict = await tierReader({ root: repo }).tier(issue);
+    expect(verdict).toEqual({
+      tier: "complex",
+      why: expect.stringContaining("label taxonomy"),
+    });
+  });
+
+  it("keeps a narrowed account closed to a pending pickup's replay", () => {
+    const slots = slotTable(
+      [account("cheap", { tiers: ["simple"] })],
+      [],
+      Date.now(),
+      ROOT,
+    )[0];
+    if (slots === undefined) throw new Error("no slot");
+    const replayed = {
+      vendor: "claude" as const,
+      configDir: "/tmp/config-cheap",
+      action: "pickup" as const,
+    };
+    const codex = { on: true } as const;
+    expect(
+      replaySlotBlock(slots, { ...replayed, tier: "complex" }, codex),
+    ).toBe("cheap: serves simple, not complex");
+    expect(replaySlotBlock(slots, replayed, codex)).toBe(
+      "cheap: serves simple, not complex",
+    );
+    expect(
+      replaySlotBlock(slots, { ...replayed, tier: "simple" }, codex),
+    ).toBeNull();
   });
 
   it("validates optional tier on stored launch records", () => {

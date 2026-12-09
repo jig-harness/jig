@@ -13,6 +13,7 @@
  * once per tick.
  */
 import { applyDelegatedMerge } from "./tick-merge.ts";
+import { type TierReader, tierReader } from "./pickup-tier.ts";
 import { standingHostNoticeKeys } from "./failure-notices.ts";
 import { serialUndecided } from "./serial-pickups.ts";
 import type { Contention } from "./contention.ts";
@@ -268,7 +269,12 @@ export async function actObserved(
     unplaced: withheldFromReplay(afterWait(context, observation.serialized)),
     book,
     values: opened.values,
-    catalog: observation.overlap?.catalog ?? null,
+    tiers: tierReader({
+      values: opened.values,
+      root: repo.path,
+      defaultBranch: repo.defaultBranch,
+      catalog: observation.overlap?.catalog ?? null,
+    }),
     stewardRedrive: opened.owner && opened.stages.has("steward"),
     about: aboutTargets(
       repo.slug,
@@ -370,10 +376,8 @@ interface ApplyInputs {
   book: ActionBook | null;
   /** The repository's configuration as the tick read it. */
   values: Record<string, unknown>;
-  /** Default-branch change-area catalog read during observe (`null` when absent or unreadable). */
-  catalog:
-    | import("../../skills/drive-pr/scripts/lib/change-areas-catalog.ts").ChangeAreaCatalog
-    | null;
+  /** The pickup tier derivation, over the default-branch catalog observe read. */
+  tiers: TierReader;
   stewardRedrive: boolean;
   /** A target's title and link as this tick's reads gave them (`aboutTargets`). */
   about: (target: string) => { title: string | null; url: string | null };
@@ -529,7 +533,7 @@ async function applyStages(
             admit: inputs.admitPickups,
             section,
             values: inputs.values,
-            catalog: inputs.catalog,
+            tiers: inputs.tiers,
             tracker,
             keys,
             branchPattern: join.branchPattern,

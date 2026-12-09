@@ -122,6 +122,10 @@ function stageLine(
   tierServed?: TickReceipt["pickupTierAccounts"],
 ): string {
   const stage = action.stage;
+  const unread =
+    action.tierWhy === undefined
+      ? ""
+      : `\n        tier: taken as complex, ${action.tierWhy}`;
   if (served === undefined || !(stage in served)) return "";
   const names = served[stage as keyof typeof served];
   if (names.length === 0)
@@ -133,8 +137,8 @@ function stageLine(
   ) {
     const tierNames = tierServed[action.tier];
     return tierNames.length === 0
-      ? `\n        accounts: none, no account serves the ${action.tier} tier for pickup`
-      : `\n        accounts: ${tierNames.join(", ")}`;
+      ? `\n        accounts: none, no account serves the ${action.tier} tier for pickup${unread}`
+      : `\n        accounts: ${tierNames.join(", ")}${unread}`;
   }
   return `\n        accounts: ${names.join(", ")}`;
 }

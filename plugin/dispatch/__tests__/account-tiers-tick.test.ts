@@ -264,17 +264,17 @@ it("admits a complex pickup on frontier while simple and standard pickups run on
   const routineReceipt = await tick(w, true);
   const launches = routineReceipt.repos[0]?.launches ?? [];
   expect(
-    launches.map((l) => ({
-      target: l.target,
-      outcome: l.outcome,
-      account: l.account,
-    })),
-  ).toEqual(
-    expect.arrayContaining([
-      { target: "#21", outcome: "launched", account: "cheap" },
-      { target: "#22", outcome: "launched", account: "cheap" },
-    ]),
-  );
+    launches
+      .filter((l) => l.target === "#21" || l.target === "#22")
+      .map((l) => ({
+        target: l.target,
+        outcome: l.outcome,
+        account: l.account,
+      })),
+  ).toEqual([
+    { target: "#21", outcome: "launched", account: "cheap" },
+    { target: "#22", outcome: "launched", account: "cheap" },
+  ]);
   for (const l of launches)
     if (typeof l.record === "string")
       await waitFor(`pickup ${l.target} to finish`, () =>

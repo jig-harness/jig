@@ -389,10 +389,13 @@ is policy, not an override, and the reasons name the rule that fired.
   file `dispatch.yaml` and host-local `dispatch.local.yaml`) narrows which
   complexity tiers (`simple`, `standard`, `complex`) an account may absorb
   during `pickup`. Before reserving a slot, admission derives the
-  candidate's complexity tier using the same rules as `determine_route.ts`
-  (treating `work_batch` pickups as `standard` unless a member elevates to
-  `complex`, and failing closed to `complex` if routing settings or a
-  declared catalog cannot be read), and passes over any account whose
+  candidate's complexity tier using `do-item`'s routing rules (treating
+  `work_batch` pickups as `standard` unless a member elevates to `complex`,
+  and failing closed to `complex`, with the reason logged, if routing
+  settings, the size facet's label taxonomy or a declared catalog cannot be
+  read). A relaunch or steward resume reuses the tier its record carries,
+  and takes a record with none as `complex`. Admission passes over any
+  account whose
   `tiers` list excludes that tier — recording `serves <tiers>, not <tier>`
   in the launch wait reason — so lower-tier or flat-rate accounts can absorb
   routine pickups while `complex` work waits for frontier accounts. Omitting

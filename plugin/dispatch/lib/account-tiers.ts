@@ -7,50 +7,33 @@
  * slots are weighed — while non-pickup stages (`rearm`, `followup`,
  * `steward`) continue to gate only on `accounts[].stages`.
  */
-import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import type { Outcome } from "../../shared/outcome.ts";
 import {
   TIERS,
   type Tier,
 } from "../../skills/do-item/scripts/lib/routing-fields.ts";
-import { serves, type ServedStage } from "./account-stages.ts";
+import { serves, servedList, type ServedStage } from "./account-stages.ts";
 
 export { TIERS, type Tier };
 
-type Checked<T> = Outcome<T, "invalid">;
-
-function invalid(reason: string): Checked<never> {
-  return failed("invalid", reason);
-}
-
-/**
- * An account's pickup complexity tiers: `undefined` when left out (every
- * tier), else a nonempty list of distinct tiers from `simple`, `standard`,
- * `complex`. `where` names the account in the reason.
- */
+/** An account's pickup complexity tiers (`servedList`). */
 export function accountTiers(
   value: unknown,
   where: string,
-): Checked<Tier[] | undefined> {
-  if (value === undefined) return ok(undefined);
-  const known = TIERS.join(", ");
-  if (!Array.isArray(value))
-    return invalid(`${where} must be a list of tiers from ${known}`);
-  if (value.length === 0)
-    return invalid(
-      `${where} is empty: list the tiers the account serves from ${known}, or leave it out to serve every one`,
-    );
-  const seen = new Set<unknown>();
-  for (const tier of value) {
-    if (typeof tier !== "string")
-      return invalid(`${where} must list tier names from ${known}`);
-    if (!(TIERS as readonly unknown[]).includes(tier))
-      return invalid(
-        `${where} names an unknown tier ${tier}: an account serves ${known}`,
-      );
-    if (seen.has(tier)) return invalid(`${where} lists ${tier} twice`);
-    seen.add(tier);
-  }
-  return ok(value as Tier[]);
+): Outcome<Tier[] | undefined, "invalid"> {
+  return servedList(value, where, "tier", TIERS);
+}
+
+/** The stages and tiers an account is narrowed to, as a report carries them. */
+export function narrowing(account: {
+  stages?: readonly ServedStage[] | undefined;
+  tiers?: readonly Tier[] | undefined;
+}): { stages?: ServedStage[]; tiers?: Tier[] } {
+  const { stages, tiers } = account;
+  return {
+    ...(stages === undefined ? {} : { stages: [...stages] }),
+    ...(tiers === undefined ? {} : { tiers: [...tiers] }),
+  };
 }
 
 /** Whether an account serves `tier` for pickups: every account serves every tier its file does not narrow. */

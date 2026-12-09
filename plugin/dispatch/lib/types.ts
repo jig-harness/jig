@@ -436,6 +436,8 @@ export interface Action {
   relaunch?: PickupRelaunch;
   /** For a pickup: its derived complexity tier (`simple`, `standard`, or `complex`), used for per-account tier admission (`account-tiers.ts`). */
   tier?: import("./account-tiers.ts").Tier;
+  /** Why `tier` is `complex` for want of a readable rule or item. */
+  tierWhy?: string;
   /** For a notification: its cause. */
   cause?: NotifyCause;
   /** For a notification: the message, with the key that suppresses a repeat. */
