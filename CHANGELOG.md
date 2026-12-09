@@ -404,6 +404,19 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.392.3] - 2026-12-09
+
+### Fixed
+
+- One merged pull request whose hub read passed the hub's fact or page cap
+  (`pullReadIncomplete`) no longer sends the whole repository's merge listing
+  to the forge on every dispatcher tick. The dispatcher serves that merge from
+  the hub's copy when the held read confirmed every fact the merged listing
+  reads (link, title, head branch and commit, creation and merge times, merge
+  commit, and labels and description where it reads them), and lists only
+  that pull request's comments on the forge. A held merge whose facts an
+  earlier read left behind still sends the merges to the forge.
+
 ## [0.392.2] - 2026-12-09
 
 ### Fixed
@@ -14114,7 +14127,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.392.2...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.392.3...HEAD
+[0.392.3]: https://github.com/jig-harness/jig/compare/v0.392.2...v0.392.3
 [0.392.2]: https://github.com/jig-harness/jig/compare/v0.392.1...v0.392.2
 [0.392.1]: https://github.com/jig-harness/jig/compare/v0.392.0...v0.392.1
 [0.392.0]: https://github.com/jig-harness/jig/compare/v0.391.2...v0.392.0
