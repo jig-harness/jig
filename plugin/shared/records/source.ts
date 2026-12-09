@@ -5,6 +5,7 @@ import {
   basename,
   dirname,
   isAbsolute,
+  join,
   relative,
   resolve,
   sep,
@@ -98,13 +99,26 @@ function canonical(path: string, links = new Set<string>()): string {
     : `${canonical(parent, links)}${sep}${basename(absolute)}`;
 }
 
+/**
+ * Whether the plugin holding `moduleDir` (a directory two levels inside it)
+ * is a source checkout: the repository's `plugin/` directory with Git's
+ * directory or linked-worktree file beside it. Published artifacts and the
+ * copies made of them are named after a version or a temporary directory,
+ * never `plugin`, so a `.git` entry their parent happens to hold does not
+ * make them one.
+ */
+export function inSourceCheckout(moduleDir = import.meta.dir): boolean {
+  const plugin = resolve(moduleDir, "../..");
+  return (
+    basename(plugin) === "plugin" && existsSync(join(dirname(plugin), ".git"))
+  );
+}
+
 export function sourceDatabaseRefusal(
   path: string,
   home?: string,
 ): Outcome<never, "source-state"> | null {
-  // Published artifacts contain plugin/ alone. A source checkout has Git's
-  // directory or linked-worktree file beside that plugin directory.
-  if (!existsSync(resolve(import.meta.dir, "../../..", ".git"))) return null;
+  if (!inSourceCheckout()) return null;
   const operator = home === undefined ? systemHome() : ok(home);
   if (!operator.ok) return operator;
   const checked = attempt(

@@ -45,6 +45,15 @@ describe("a steward end without submitting", () => {
       "error: Cannot find config file '/cache/dispatch/bunfig.toml'",
       "output reports missing installed runtime configuration",
     ],
+    [
+      "steward.ts read exited 2: /state/dispatch/state.sqlite: a development checkout cannot open the operator's live Jig state; run an installed release",
+      "output reports a development-state refusal of the live state",
+    ],
+    ["API Error: 529 Overloaded", "output reports a vendor overload error"],
+    [
+      '{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
+      "output reports a vendor overload error",
+    ],
     ["normal final prose", "unknown; inspect the retained output tail"],
     ["", "unknown; no output was retained"],
   ])(

@@ -101,10 +101,13 @@ export function reclaimAbandonedRuntimes(
 }
 
 /** Pin the dispatcher release outside the vendor's replaceable cache. */
-export function keepStewardRuntime(source = resolve(import.meta.dir, "../..")) {
-  reclaimAbandonedRuntimes();
+export function keepStewardRuntime(
+  source = resolve(import.meta.dir, "../.."),
+  parent = tmpdir(),
+) {
+  reclaimAbandonedRuntimes(parent);
   const created = attempt("installation", STEWARD_INSTALLATION_FAILURE, () =>
-    mkdtempSync(join(tmpdir(), `${PREFIX}${process.pid}-`)),
+    mkdtempSync(join(parent, `${PREFIX}${process.pid}-`)),
   );
   if (!created.ok) return created;
   const directory = created.value;

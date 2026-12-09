@@ -1,10 +1,16 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { sourceDatabaseRefusal } from "../records/source.ts";
+import { inSourceCheckout, sourceDatabaseRefusal } from "../records/source.ts";
 
 const root = mkdtempSync(join(tmpdir(), "records-source-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -19,6 +25,26 @@ test("source copies refuse live state but allow explicitly isolated state", () =
   expect(
     sourceDatabaseRefusal(live + "/../../../../jig-other/state.sqlite", home),
   ).toBeNull();
+});
+
+test("this repository's plugin is a source checkout", () => {
+  expect(inSourceCheckout()).toBe(true);
+});
+
+test("only plugin/ beside Git's entry is a source checkout, never a copy beside a stray one", () => {
+  const module = (plugin: string) => join(plugin, "shared", "records");
+  const repository = join(root, "layout-repository");
+  mkdirSync(module(join(repository, "plugin")), { recursive: true });
+  writeFileSync(join(repository, ".git"), "gitdir: /elsewhere\n");
+  expect(inSourceCheckout(module(join(repository, "plugin")))).toBe(true);
+  const temporary = join(root, "layout-temporary");
+  mkdirSync(join(temporary, ".git"), { recursive: true });
+  const copy = join(temporary, "jig-steward-1-abc");
+  mkdirSync(module(copy), { recursive: true });
+  expect(inSourceCheckout(module(copy))).toBe(false);
+  const bare = join(root, "layout-bare", "plugin");
+  mkdirSync(module(bare), { recursive: true });
+  expect(inSourceCheckout(module(bare))).toBe(false);
 });
 
 test("a symlink alias cannot disguise the live state directory", () => {

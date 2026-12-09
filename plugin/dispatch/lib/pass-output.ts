@@ -43,6 +43,11 @@ export function reportsUsageLimit(output: string): boolean {
   );
 }
 
+/** Whether a pass's output carries its vendor's overload error. */
+export function reportsVendorOverload(output: string): boolean {
+  return /\bAPI Error:\s*529\b|"type"\s*:\s*"overloaded_error"/i.test(output);
+}
+
 /** Closed descriptions keep untrusted output out of the outcome log's reason. */
 export function stewardNoSubmitCause(output: string): string {
   if (
@@ -51,7 +56,15 @@ export function stewardNoSubmitCause(output: string): string {
     )
   )
     return "output reports a refused skill invocation";
+  if (
+    output.includes(
+      "a development checkout cannot open the operator's live Jig state",
+    )
+  )
+    return "output reports a development-state refusal of the live state";
   if (reportsUsageLimit(output)) return "output reports a vendor usage limit";
+  if (reportsVendorOverload(output))
+    return "output reports a vendor overload error";
   if (reportsStewardInstallationFailure(output))
     return "output reports missing installed runtime configuration";
   return output.trim() === ""
