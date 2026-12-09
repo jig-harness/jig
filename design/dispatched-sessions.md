@@ -31,7 +31,7 @@ log, and the prompts that ask for it; a drive's round reports, the report
 record, the wrapper recording and printing the report, and the report's
 `cause` and `by` on the shared claim's end; and the report shown on the
 dashboard's run lines, each piece of work's page of runs (the History view
-filtered to that work) and *What needs you*, `jig ask`'s *Last run* line
+filtered to that work) and _What needs you_, `jig ask`'s _Last run_ line
 (`last.run`), and the `notify` stage's `notices_read` event; and the
 wrapper's own report of an end it explains, the transcript copy of a run
 that left no report, with its retention, and the steward's `cause` record
@@ -67,15 +67,15 @@ behave.
 A closing report is one JSON record, `closing-report/v1`. It holds
 conclusions, never output:
 
-| Field | Required | What it holds |
-| --- | --- | --- |
-| `concluded` | yes | What the run concluded, in the agent's words: at most 600 characters. "Opened #812 for the item; its drive is armed." "Stopped: the item asks for a schema the repository does not have." |
-| `question` | when a person must decide | The question for a person, one line ending in `?`, at most 1000 characters. With a framed decision, its `call.question` |
-| `decision` | with `question`, where the pass can frame it | A [`parked-decision/v1`](structured-answers.md) record, checked as `jig dispatch result --decision` checks one today |
-| `suggested_next` | yes | The next step the agent suggests: `step`, at most 300 characters, and `owner`, one of `line` (a stage of the line takes it: a drive, a follow-up), `person` (with `act` from the steward's closed list: `Merge`, `Decide`, `Authorize`, `Reply`, `Do`, `Investigate`) or `none` |
-| `cause` | when the run ended short of its goal | One class from the closed list below |
-| `retry_safe` | only on a tool-failure stop the failing step classified as retry-safe | `true`, never another value, with cause `tool-failed` and a line-owned next step. The dispatcher's bounded re-drive of an exit-1 stop requires it, so the signal is the failing step's own classification, never an inference from the cause |
-| `evidence` | no | Up to 10 references, never contents: `pr:#12`, `commit:<sha>`, `item:<key>`, `path:<path in the repository>`, `run:<CI run address>` |
+| Field            | Required                                                              | What it holds                                                                                                                                                                                                                                                                   |
+| ---------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `concluded`      | yes                                                                   | What the run concluded, in the agent's words: at most 600 characters. "Opened #812 for the item; its drive is armed." "Stopped: the item asks for a schema the repository does not have."                                                                                       |
+| `question`       | when a person must decide                                             | The question for a person, one line ending in `?`, at most 1000 characters. With a framed decision, its `call.question`                                                                                                                                                         |
+| `decision`       | with `question`, where the pass can frame it                          | A [`parked-decision/v1`](structured-answers.md) record, checked as `jig dispatch result --decision` checks one today                                                                                                                                                            |
+| `suggested_next` | yes                                                                   | The next step the agent suggests: `step`, at most 300 characters, and `owner`, one of `line` (a stage of the line takes it: a drive, a follow-up), `person` (with `act` from the steward's closed list: `Merge`, `Decide`, `Authorize`, `Reply`, `Do`, `Investigate`) or `none` |
+| `cause`          | when the run ended short of its goal                                  | One class from the closed list below                                                                                                                                                                                                                                            |
+| `retry_safe`     | only on a tool-failure stop the failing step classified as retry-safe | `true`, never another value, with cause `tool-failed` and a line-owned next step. The dispatcher's bounded re-drive of an exit-1 stop requires it, so the signal is the failing step's own classification, never an inference from the cause                                    |
+| `evidence`       | no                                                                    | Up to 10 references, never contents: `pr:#12`, `commit:<sha>`, `item:<key>`, `path:<path in the repository>`, `run:<CI run address>`                                                                                                                                            |
 
 The record names no secret and no person's data. The command that stores it
 replaces anything shaped like an email address, an account identifier or a
@@ -87,12 +87,12 @@ fell short; the outcome log's existing `class` (`OUTCOME_CLASSES` in
 ended, read from its exit and result, and both are kept: a run that ended
 `failed` may have fallen short for any of these reasons.
 
-| Cause | Written by |
-| --- | --- |
-| `needs-person`, `refused`, `tool-failed`, `environment`, `scope` | the agent, in its report, or the steward |
-| `deadline`, `startup`, `usage-limit` | the wrapper or the driver, from what it observed, or the agent where it knows |
-| `crashed` | the steward, from a transcript |
-| `unknown` | anyone, when nothing else fits |
+| Cause                                                            | Written by                                                                    |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `needs-person`, `refused`, `tool-failed`, `environment`, `scope` | the agent, in its report, or the steward                                      |
+| `deadline`, `startup`, `usage-limit`                             | the wrapper or the driver, from what it observed, or the agent where it knows |
+| `crashed`                                                        | the steward, from a transcript                                                |
+| `unknown`                                                        | anyone, when nothing else fits                                                |
 
 **Who writes it, and how.** One command, `jig dispatch report <record>
 <token> <file>`, takes the report, separate from `jig dispatch result`. A
@@ -114,7 +114,7 @@ way:
   state directory, stamped with the launch record and the round, and never
   into the handoff narrative, whose last lines the drive ledger posts on the
   pull request. When `drive.ts` stops, it writes the closing report (`by:
-  driver`): `cause` and `suggested_next` from the
+driver`): `cause` and `suggested_next` from the
   [terminal-state registry](../plugin/skills/drive-pr/references/terminal-states.md)'s
   entry for its exit, and `concluded` from the stop's own text followed by
   the last round report of this launch, the stop's text first and the round
@@ -153,8 +153,8 @@ others can read it.
 
 - The dashboard: each piece of work's page lists its runs, newest first,
   each with its `concluded`, `suggested_next` and `cause`. The log view
-  shows them on the run's line and filters on `cause` and `by`. *What needs
-  you* shows a report's `question` and `decision` where it shows a pass's
+  shows them on the run's line and filters on `cause` and `by`. _What needs
+  you_ shows a report's `question` and `decision` where it shows a pass's
   `Question:` today, with `concluded` beside them as context. A drive's
   need (a park, or a stop for a person) reads the report of the re-arm or
   takeover launch whose driver wrote the stop, and shows its question only
@@ -162,7 +162,7 @@ others can read it.
   which the need lists. Where the
   agent's `suggested_next` and the tick's `next` differ, the page shows
   both and decides nothing.
-- `jig ask <pull request|item>`: the status card gains a *Last run* line:
+- `jig ask <pull request|item>`: the status card gains a _Last run_ line:
   the stage, when it ended, `concluded` and `suggested_next`.
 - The run's own output: the wrapper prints the report as its last lines, so
   a person watching the run sees it there too.
@@ -177,18 +177,18 @@ are ([`plugin/shared/orca-tabs.ts`](../plugin/shared/orca-tabs.ts)): only
 the recorded terminal is closed, never a pane a person added, and a
 terminal someone typed into stays open.
 
-| Exit | What the report is | The tab |
-| --- | --- | --- |
-| Converged, or a pass recorded `done` | the agent's, or the driver's | closes, as it does today |
-| Parked: a drive's park, or a pass that recorded `failed` with a question | the agent's or the driver's, with the question and its decision | closes; the question waits on the dashboard |
-| Failed: a non-zero exit, or `failed` without a question | the agent's or the driver's when there is one, else none | closes |
-| Refused: a lock, a start rule, a claim another session holds | the driver's for a drive; the agent's for a refused claim | closes, as it does today |
-| Waits: a pickup the tracker's rate limit stopped | the agent's | closes; the tick starts the item again after the reset |
-| Stopped at a usage limit (a drive's exit `16`, a pass's startup wall) | the driver's or `by: wrapper`, the wall recorded as today | closes |
-| Timed out: a pickup, follow-up or steward pass the wrapper ended at its deadline | none from the agent; the wrapper records cause `deadline` | closes once the pass's processes are gone |
-| Timed out: a drive's pass past `DRIVE_PR_PASS_TIMEOUT`, which `drive.ts` ends with its own exit | the driver's | closes |
-| Died: the wrapper ended without recording an exit | none | the tick asks the runtime to end the run (`endRun`, below): on Orca, the recorded run tab is closed by the same idle checks |
-| Stopped or taken over by a person | `by: person` | closes; a terminal the person typed into stays |
+| Exit                                                                                            | What the report is                                              | The tab                                                                                                                     |
+| ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Converged, or a pass recorded `done`                                                            | the agent's, or the driver's                                    | closes, as it does today                                                                                                    |
+| Parked: a drive's park, or a pass that recorded `failed` with a question                        | the agent's or the driver's, with the question and its decision | closes; the question waits on the dashboard                                                                                 |
+| Failed: a non-zero exit, or `failed` without a question                                         | the agent's or the driver's when there is one, else none        | closes                                                                                                                      |
+| Refused: a lock, a start rule, a claim another session holds                                    | the driver's for a drive; the agent's for a refused claim       | closes, as it does today                                                                                                    |
+| Waits: a pickup the tracker's rate limit stopped                                                | the agent's                                                     | closes; the tick starts the item again after the reset                                                                      |
+| Stopped at a usage limit (a drive's exit `16`, a pass's startup wall)                           | the driver's or `by: wrapper`, the wall recorded as today       | closes                                                                                                                      |
+| Timed out: a pickup, follow-up or steward pass the wrapper ended at its deadline                | none from the agent; the wrapper records cause `deadline`       | closes once the pass's processes are gone                                                                                   |
+| Timed out: a drive's pass past `DRIVE_PR_PASS_TIMEOUT`, which `drive.ts` ends with its own exit | the driver's                                                    | closes                                                                                                                      |
+| Died: the wrapper ended without recording an exit                                               | none                                                            | the tick asks the runtime to end the run (`endRun`, below): on Orca, the recorded run tab is closed by the same idle checks |
+| Stopped or taken over by a person                                                               | `by: person`                                                    | closes; a terminal the person typed into stays                                                                              |
 
 Closing every tab on every exit is how a tab stops outliving its merged
 pull request: no run leaves one. Tabs earlier releases left are collected
@@ -273,10 +273,10 @@ transcript's copy.
 A host selects it in its machine file:
 
 ```yaml
-runtime: process    # default on Linux and macOS, chosen on x64 Windows; orca keeps Orca workspaces
+runtime: process # default on Linux and macOS, chosen on x64 Windows; orca keeps Orca workspaces
 process:
-  path: /home/me/.local/bin:/usr/local/bin:/usr/bin:/bin   # the runs' PATH
-  env_keep: []      # further variables a run keeps, by name
+  path: /home/me/.local/bin:/usr/local/bin:/usr/bin:/bin # the runs' PATH
+  env_keep: [] # further variables a run keeps, by name
 ```
 
 A repository cannot set either, and an environment variable cannot
@@ -286,15 +286,15 @@ interface](dark-factory-dispatch.md#the-session-runtime-interface): nothing
 in the tick changes but the new `endRun`. The implementation is
 `plugin/dispatch/lib/runtime/process.ts`.
 
-| Method | On the process runtime |
-| --- | --- |
-| `sessions(repo)` | Every worktree of the repository's checkout (`git worktree list --porcelain`), joined to items and pull requests by branch as Orca's are. An agent in state `working` is each launch record that names the worktree and has any recorded process alive under its identity: the wrapper's, or a pass's (below). Any other process with its working directory in a worktree (a person's shell or session, by the idle-holder test the opener uses) counts as one terminal whose state cannot be told, so the tick reads that worktree's target as unknown, never as "no session", except a process a worktree hook run for that worktree left behind ([below](#a-worktree-hooks-leftovers)) and a process Orca's terminal host or chat-session host owns (one that is, or descends from, a process running from Orca's `orcad-artifacts` directory or `orca-provider-exec`). Orca's `worktree ps` row for the worktree judges those when its listing reads whole: its `unverifiableTerminalCount` stands in for them and its agents join the worktree's. With no Orca on the host, no usable row or an agent the row does not state readably, they count like any other process |
-| `openWorkspace` | A git worktree under the runs root, opened by the workspace rules Orca's open uses today (branch choice, an existing checkout first, an idle holder detached, the repository's create hook run once), moved from `plugin/shared/orca-workspace/` to a shared opener both runtimes call |
-| `launch` | The wrapper, `run.ts <record> <token>`, started as a run of its own (below) |
-| `notify` | None: refused, saying the dashboard lists the cause. The `notify` stage writes no Orca card on this runtime and sends its notices through the [notification channels](chat.md#notification-channels) the machine file names under `notify.channels`; a machine file that enables the stage here with no channel is refused, naming the field |
-| `steer` | None: a headless pass has no input prompt to nudge, and this runtime starts no interactive session (`interactiveBinding` answers no) |
-| `retire` | Nothing to retire: there is no notices workspace |
-| `endRun` | Reports whether any of the run's recorded processes is alive; never kills one |
+| Method           | On the process runtime                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sessions(repo)` | Every worktree of the repository's checkout (`git worktree list --porcelain`), joined to items and pull requests by branch as Orca's are. An agent in state `working` is each launch record that names the worktree and has any recorded process alive under its identity: the wrapper's, or a pass's (below). Any other process with its working directory in a worktree (a person's shell or session, by the idle-holder test the opener uses) counts as one terminal whose state cannot be told, so the tick reads that worktree's target as unknown, never as "no session", except a process a worktree hook run for that worktree left behind ([below](#a-worktree-hooks-leftovers)) and a process Orca's terminal host or chat-session host owns (one that is, or descends from, a process running from Orca's `orcad-artifacts` directory or `orca-provider-exec`, through a shell or provider that itself works in this worktree: a process an Orca session of another workspace started here counts like any other). Orca's `worktree ps` row for the worktree judges those when its listing reads whole: its `unverifiableTerminalCount` stands in for them and its agents join the worktree's. With no Orca on the host, no usable row or an agent the row does not state readably, they count like any other process |
+| `openWorkspace`  | A git worktree under the runs root, opened by the workspace rules Orca's open uses today (branch choice, an existing checkout first, an idle holder detached, the repository's create hook run once), moved from `plugin/shared/orca-workspace/` to a shared opener both runtimes call                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `launch`         | The wrapper, `run.ts <record> <token>`, started as a run of its own (below)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `notify`         | None: refused, saying the dashboard lists the cause. The `notify` stage writes no Orca card on this runtime and sends its notices through the [notification channels](chat.md#notification-channels) the machine file names under `notify.channels`; a machine file that enables the stage here with no channel is refused, naming the field                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `steer`          | None: a headless pass has no input prompt to nudge, and this runtime starts no interactive session (`interactiveBinding` answers no)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `retire`         | Nothing to retire: there is no notices workspace                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `endRun`         | Reports whether any of the run's recorded processes is alive; never kills one                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 **One run, start to end.** Take a pickup of item #123 on a host with
 `runtime: process`, and the drive it leads to.
@@ -316,8 +316,8 @@ in the tick changes but the new `endRun`. The implementation is
    the collector waits on before it collects a worktree no workspace runtime
    manages ([`plugin/gc/README.md`](../plugin/gc/README.md)).
 3. **The run.** `launch` starts the wrapper as `bun --no-env-file
-   --config=<plugin>/dispatch/bunfig.toml <plugin>/dispatch/run.ts <record>
-   <token>`, with the installed plugin's absolute paths, as an Orca tab's
+--config=<plugin>/dispatch/bunfig.toml <plugin>/dispatch/run.ts <record>
+<token>`, with the installed plugin's absolute paths, as an Orca tab's
    command does, so a configuration file or environment file in the
    worktree, which holds branch-controlled content, is never loaded before
    the wrapper has claimed and checked its record. It runs as a run the
@@ -326,7 +326,7 @@ in the tick changes but the new `endRun`. The implementation is
    started with it (a `Type=oneshot` systemd service kills its whole control
    group when it exits):
    - systemd: a transient user unit per run (`systemd-run --user
-     --unit=jig-run-<record> --collect`), whose control group holds the
+--unit=jig-run-<record> --collect`), whose control group holds the
      wrapper and everything it starts;
    - launchd: a job of its own per run, labelled with the record;
    - cron, which ends nothing when its command exits: a new session and
@@ -385,6 +385,7 @@ in the tick changes but the new `endRun`. The implementation is
    record: the pass leads a group of its own, so it can outlive a wrapper
    that was killed, and every reader that asks whether the run is alive
    (`sessions`, `endRun`, `attach`, the collector) reads all of them.
+
 4. **The account and the environment.** The run's environment is built
    from a list, never inherited from the tick: `HOME`, `USER`, `LANG` and
    the `LC_` variables, `TMPDIR`, `JIG_HOME` when the tick has it set, so the
@@ -447,7 +448,7 @@ in the tick changes but the new `endRun`. The implementation is
   stopped with its end unrecorded, and running the command again reconciles
   either: it stops a live run, records the end and releases the slot. It then prints the command that resumes the vendor's session in
   the worktree, bound to the same account's directory: `claude --resume
-  <session-id>` for Claude Code, the last pass's id for a drive; Codex's
+<session-id>` for Claude Code, the last pass's id for a drive; Codex's
   resume for a session whose id the run recorded, and for one without, a
   line saying it cannot be resumed and naming the worktree. The command is
   printed, not run: the person runs it in a shell of their own, and the
@@ -537,8 +538,8 @@ security change.
 Dispatched sessions send no phone notices: no run writes to its workspace
 beyond the dispatched mark, marks it unread, or asks its runtime to reach a
 person. The dashboard, which a person reaches from a phone
-([dispatch-dashboard.md](dispatch-dashboard.md)), is the signal: its *What
-needs you* lists every cause the tick finds, whether or not any notice was
+([dispatch-dashboard.md](dispatch-dashboard.md)), is the signal: its _What
+needs you_ lists every cause the tick finds, whether or not any notice was
 sent.
 
 The `notify` stage is a different thing: the tick, not a session, sends a
@@ -605,7 +606,7 @@ fixes, have merged.
    report `drive.ts` writes at its stop; the per-round session ids on the
    launch record; the wrapper recording the report.
 3. **The closing report, shown.** The dashboard's run lines, the work's
-   page and *What needs you*; `jig ask`'s *Last run* line; the `notices_read`
+   page and _What needs you_; `jig ask`'s _Last run_ line; the `notices_read`
    event the `notify` stage's retirement measure reads.
 4. **The steward's `cause` record.** Runs without a report in the digest,
    with their transcript excerpts; the `cause` record kind; the transcript
@@ -632,8 +633,7 @@ fixes, have merged.
 Steps 1 to 5 change Orca hosts only: the report comes first, and step 5
 waits on steps 1, 2 and 4, so that a tab closes only once a report or a
 recorded cause holds what it showed. Steps 6 to 8 add the process runtime
-without making it the default; step 7 waits on step 6, and step 8 on step
-7. Step 9 waits on all of them and on the proof week.
+without making it the default; step 7 waits on step 6, and step 8 on step 7. Step 9 waits on all of them and on the proof week.
 
 ## Left out
 

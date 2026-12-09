@@ -41,6 +41,9 @@ it("recognises Orca's hosts by the program or script they run", () => {
   expect(isOrcaHost("/bin/sh /opt/orca/bin/orca-provider-exec 3")).toBe(true);
   expect(isOrcaHost("/usr/bin/zsh -l")).toBe(false);
   expect(isOrcaHost("node app.js --note orcad-artifacts/")).toBe(false);
+  expect(
+    isOrcaHost("git -C /home/u/.config/orca/orcad-artifacts/x status"),
+  ).toBe(false);
   expect(isOrcaHost("")).toBe(false);
 });
 
@@ -99,7 +102,7 @@ async function seen(pid: number, listing: () => Promise<Record<string, unknown> 
   const probe = localProbe(5);
   const runtime = processRuntime(
     { runtimeTimeoutMs: 8_000, workspaceTimeoutMs: 8_000 },
-    (argv, cwd, timeout) => argv.length === 3
+    (argv, cwd, timeout) => argv[0] === "sh" && argv[1] === "-c" && String(argv[2]).includes("find /proc")
       ? Promise.resolve({ status: 0, stdout: "/proc/" + pid + "\\t" + tree + "\\n", stderr: "" })
       : probe(argv, cwd, timeout),
     async () => { calls++; return listing(); },
@@ -109,7 +112,8 @@ async function seen(pid: number, listing: () => Promise<Record<string, unknown> 
     { keys: null, branchPattern: "", pullRequests: [] },
   );
   if (!listed.ok) throw new Error(listed.reason);
-  const w = listed.workspaces.find((x) => x.path === tree)!;
+  const w = listed.workspaces.find((x) => x.path === tree);
+  if (w === undefined) throw new Error("the fixture's workspace was not listed");
   return { count: w.unverifiableTerminals, reason: w.unverifiableReason ?? null, agents: w.agents, calls };
 }
 const out: Record<string, unknown> = {};
@@ -120,6 +124,7 @@ try {
   out.failed = await seen(daemon.pid, async () => "orca worktree ps failed (exit 1)");
   out.noRow = await seen(daemon.pid, async () => whole(row({ path: "/elsewhere" })));
   out.cut = await seen(daemon.pid, async () => ({ ...whole(row({})), truncated: true, totalCount: 9 }));
+  out.several = await seen(daemon.pid, async () => whole(row({}), row({})));
   out.working = await seen(daemon.pid, async () =>
     whole(row({ agents: [{ paneKey: "t:1", state: "working", agentType: "claude" }] })));
   out.oneTerminal = await seen(daemon.pid, async () => whole(row({ unverifiableTerminalCount: 1 })));
@@ -198,7 +203,14 @@ setInterval(() => {}, 1000);
         count: 1,
         reason: expect.stringContaining("no row"),
       });
-      expect(seen.cut.count).toBe(1);
+      expect(seen.cut).toMatchObject({
+        count: 1,
+        reason: expect.stringContaining("orca worktree ps"),
+      });
+      expect(seen.several).toMatchObject({
+        count: 1,
+        reason: expect.stringContaining("2 rows"),
+      });
       expect(seen.working).toMatchObject({
         count: 0,
         agents: [{ id: "t:1", state: "working", agentType: "claude" }],

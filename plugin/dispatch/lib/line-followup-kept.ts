@@ -11,9 +11,12 @@
  */
 import type { LineNeed, LineSnapshot } from "./dashboard-contract.ts";
 
-/** Whether two needs are the same need: one repository, target and cause. */
+/** Whether two needs are the same need: one repository, stage, target and cause. */
 const sameNeed = (a: LineNeed, b: LineNeed): boolean =>
-  a.repo === b.repo && a.target === b.target && a.cause === b.cause;
+  a.repo === b.repo &&
+  a.stage === b.stage &&
+  a.target === b.target &&
+  a.cause === b.cause;
 
 /**
  * `line`, with each repository of `unread` (slugs the tick read whose pull

@@ -18,11 +18,8 @@ import { isRecord } from "../../../shared/guards.ts";
 import { run } from "../../../shared/proc.ts";
 import type { ProcessRow } from "../../../shared/process-table.ts";
 import { realPath } from "../../../shared/worktree-hooks.ts";
-import { agents, partial, terminalCount } from "./orca.ts";
+import { agents, partial, ROW_LIMIT, terminalCount } from "./orca.ts";
 import type { AgentSession } from "./port.ts";
-
-/** The most rows the listing asks for; a cut page is no answer. */
-const ROW_LIMIT = 2000;
 
 /** Orca's host-wide workspace listing, or why it cannot be read. */
 export type OrcaListing = (
@@ -46,15 +43,22 @@ export const orcaWorktreeListing: OrcaListing = async (timeoutSec, signal) => {
   return orcaResult(done) ?? `orca worktree ps failed ${orcaFailure(done)}`;
 };
 
+/** The programs that run a script named among their arguments. */
+const INTERPRETERS = new Set(["node", "bun", "sh", "bash", "dash", "zsh"]);
+
 /**
- * Whether a command line is one of Orca's hosts: its program, or the script
- * it runs (the first argument that is not an option), is a file inside an
- * `orcad-artifacts` directory, or is Orca's `orca-provider-exec`. Later
- * arguments never decide: a process that merely names such a path is not one.
+ * Whether a command line is one of Orca's hosts: its program, or, for an
+ * interpreter, the script it runs (the first argument that is not an option),
+ * is a file inside an `orcad-artifacts` directory, or is Orca's
+ * `orca-provider-exec`. Later arguments never decide, and a program that is
+ * not an interpreter never has a script: its arguments may be an option's
+ * value (`git -C <path>`), which names a path without running it.
  */
 export function isOrcaHost(args: string): boolean {
   const [program, ...rest] = args.trim().split(/\s+/);
-  const script = rest.find((word) => !word.startsWith("-"));
+  const script = INTERPRETERS.has(program?.split("/").at(-1) ?? "")
+    ? rest.find((word) => !word.startsWith("-"))
+    : undefined;
   return [program, script].some(
     (word) =>
       word !== undefined &&

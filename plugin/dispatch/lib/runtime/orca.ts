@@ -100,7 +100,7 @@ const ORCA_BINDING: Binding = {
 const ORCA_TIMEOUT_SEC = 60;
 
 /** The most rows one listing asks for; a cut page is an unknown. */
-const ROW_LIMIT = 2000;
+export const ROW_LIMIT = 2000;
 
 async function orca(
   args: string[],

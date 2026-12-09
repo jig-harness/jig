@@ -61,6 +61,13 @@ describe("keepFollowupNeeds", () => {
     expect(keepFollowupNeeds(line, null, UNREAD)).toBe(line);
   });
 
+  it("keeps a follow-up need beside a fresh need of another stage for the same target", () => {
+    const held = need({ since: T(1) });
+    const other = need({ stage: "drive", since: T(5) });
+    const kept = keepFollowupNeeds(lineOf([other]), lineOf([held]), UNREAD);
+    expect(kept.needs).toEqual([other, held]);
+  });
+
   it("adds no second need when the fresh line holds the same one", () => {
     const now = need({ since: T(5) });
     const kept = keepFollowupNeeds(

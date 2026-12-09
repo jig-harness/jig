@@ -572,7 +572,8 @@ async function applyStages(
     [
       "followup",
       async () => {
-        if (enabled.has("followup"))
+        if (enabled.has("followup")) {
+          const waivers = readTerminalWaivers(repo.slug, apply.root);
           await applyFollowups(apply, repo, report, {
             section,
             values: inputs.values,
@@ -581,8 +582,7 @@ async function applyStages(
             sessions: fresh,
             shared: inputs.shared,
             ...closeTabsOf(runtime, apply),
-            waived: (pr: number) =>
-              waivedFor(readTerminalWaivers(repo.slug, apply.root), pr),
+            waived: (pr: number) => waivedFor(waivers, pr),
             ...(labels === null
               ? {}
               : {
@@ -600,6 +600,7 @@ async function applyStages(
                   },
                 }),
           });
+        }
       },
     ],
   ];
