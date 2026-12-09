@@ -29,12 +29,17 @@ import {
 import type { Tracker } from "../../do-item/scripts/lib/tracker/port.ts";
 import { parseConfig } from "../scripts/lib/fleet-health-config.ts";
 import {
+  BudgetError,
+  type RestSpendGate,
+} from "../scripts/lib/fleet-health-budget.ts";
+import {
   fetchAcceptedEpics,
   fetchEpicActivity,
   fetchEpicComments,
   fetchIssuesByIds,
   fetchPrBody,
   fetchPrFiles,
+  fetchReviewedHeads,
   type Gh,
   GITHUB_FILE_CAP,
   graphqlBudget,
@@ -138,6 +143,39 @@ describe("listCandidatePrs (REST)", () => {
     // updated while the walk ran
     expect(pages).toEqual([1, 2, 1]);
     expect(c.prs.length).toBeGreaterThan(0);
+  });
+
+  it("charges each listing page against the reserve, and a refused page stops the walk as a prefix", async () => {
+    const full = (start: number) =>
+      Array.from({ length: 100 }, (_, i) =>
+        rest(start + i, { updated_at: "2026-09-10T00:00:00Z" }),
+      );
+    const asked: number[] = [];
+    let charged = 0;
+    const gate = {
+      charge: async () => {
+        charged += 1;
+        // The first page fits; every later charge would spend the floor.
+        return charged > 1 ? "below the floor reserved" : null;
+      },
+    };
+    const c = await listCandidatePrs(
+      REPO,
+      WIN,
+      1000,
+      gh((args) => {
+        const page = Number(/[&?]page=(\d+)/.exec(args[1] ?? "")?.[1]);
+        asked.push(page);
+        return ok(JSON.stringify(full(1000 + (page - 1) * 100)));
+      }),
+      gate,
+    );
+    // Only page 1 was asked for: page 2's charge was refused before the call,
+    // and the closing re-read's charge was too.
+    expect(asked).toEqual([1]);
+    expect(c.floorStopped).toBe(true);
+    expect(c.capped).toBe(false);
+    expect(c.prs).toHaveLength(100);
   });
 
   it("reports itself capped when the page cap or the limit bites, rather than truncating quietly", async () => {
@@ -428,6 +466,122 @@ describe("fetchPrFiles", () => {
         gh(() => bad()),
       ),
     ).rejects.toThrow(/could not list/);
+  });
+
+  it("reads files a page at a time, charging each page, with no unbounded --paginate", async () => {
+    const charges: number[] = [];
+    const gate: RestSpendGate = {
+      charge: async (n = 1) => {
+        charges.push(n);
+        return null;
+      },
+    };
+    const sawPaginate: boolean[] = [];
+    const row = (i: number) => `f${i}.ts\t1\t0`;
+    const files = await fetchPrFiles(
+      REPO,
+      7,
+      gh((args) => {
+        sawPaginate.push(args.includes("--paginate"));
+        const page = Number(/[&?]page=(\d+)/.exec(args[1] ?? "")?.[1]);
+        return ok(
+          page === 1
+            ? Array.from({ length: 100 }, (_, i) => row(i)).join("\n")
+            : [row(100), row(101)].join("\n"),
+        );
+      }),
+      gate,
+    );
+    expect(sawPaginate.every((saw) => !saw)).toBe(true);
+    expect(charges).toEqual([1, 1]);
+    expect(files).toHaveLength(102);
+    expect(files[100]).toEqual({ path: "f100.ts", additions: 1, deletions: 0 });
+  });
+
+  it("stops at the floor before a page is requested: the refusal spends no request", async () => {
+    let charged = 0;
+    const gate: RestSpendGate = {
+      charge: async () => {
+        charged += 1;
+        return charged > 1
+          ? "spending 1 more REST request(s) would spend the floor"
+          : null;
+      },
+    };
+    const asked: number[] = [];
+    await expect(
+      fetchPrFiles(
+        REPO,
+        7,
+        gh((args) => {
+          asked.push(Number(/[&?]page=(\d+)/.exec(args[1] ?? "")?.[1]));
+          return ok(
+            Array.from({ length: 100 }, (_, i) => `f${i}.ts\t1\t0`).join("\n"),
+          );
+        }),
+        gate,
+      ),
+    ).rejects.toThrow(BudgetError);
+    expect(asked).toEqual([1]);
+  });
+});
+
+describe("fetchReviewedHeads (REST, a page at a time)", () => {
+  it("unions commit ids across pages and stops at a short page, with no unbounded --paginate", async () => {
+    const charges: number[] = [];
+    const gate: RestSpendGate = {
+      charge: async (n = 1) => {
+        charges.push(n);
+        return null;
+      },
+    };
+    const sawPaginate: boolean[] = [];
+    const asked: number[] = [];
+    const heads = await fetchReviewedHeads(
+      REPO,
+      7,
+      gh((args) => {
+        sawPaginate.push(args.includes("--paginate"));
+        const page = Number(/[&?]page=(\d+)/.exec(args[1] ?? "")?.[1]);
+        asked.push(page);
+        return ok(
+          page === 1
+            ? // A full page: 100 ids over 50 distinct commits.
+              Array.from({ length: 100 }, (_, i) => `c${i % 50}`).join("\n")
+            : "c0\nc100\nc101",
+        );
+      }),
+      gate,
+    );
+    expect(sawPaginate.every((saw) => !saw)).toBe(true);
+    expect(asked).toEqual([1, 2]);
+    expect(charges).toEqual([1, 1]);
+    expect(heads).toBe(52);
+  });
+
+  it("stops at the floor before a page is requested: the refusal spends no request", async () => {
+    let charged = 0;
+    const gate: RestSpendGate = {
+      charge: async () => {
+        charged += 1;
+        return charged > 1
+          ? "spending 1 more REST request(s) would spend the floor"
+          : null;
+      },
+    };
+    const asked: number[] = [];
+    await expect(
+      fetchReviewedHeads(
+        REPO,
+        7,
+        gh((args) => {
+          asked.push(Number(/[&?]page=(\d+)/.exec(args[1] ?? "")?.[1]));
+          return ok(Array.from({ length: 100 }, (_, i) => `c${i}`).join("\n"));
+        }),
+        gate,
+      ),
+    ).rejects.toThrow(BudgetError);
+    expect(asked).toEqual([1]);
   });
 });
 

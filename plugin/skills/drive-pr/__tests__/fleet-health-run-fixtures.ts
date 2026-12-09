@@ -42,7 +42,7 @@ export function runDeps(
     nowMs: () => UNTIL,
     cadenceMs: () => UNTIL,
     budget: async () => ({ remaining: 5000, resetAt: AT }),
-    listCandidates: async () => ({ prs, capped: false }),
+    listCandidates: async () => ({ prs, capped: false, floorStopped: false }),
     reviewedHeads: async () => 0,
     samplePr: async () => {
       throw new Error("no sample needed");

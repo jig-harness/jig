@@ -16,11 +16,14 @@ import { ghCall as realGhCall } from "./proc.ts";
 export const MIN_GRAPHQL_BUDGET = 2500;
 
 /**
- * Below this many REST core requests a run is refused: its per-pull-request
- * reads (reviews, comments, permissions, files) would spend most of what is
- * left of the hour from every other agent on the token. The same floor is the
- * reserve a running run leaves: it starts no further GitHub read once the
- * shared remaining has fallen to it.
+ * The REST core floor a run leaves unspent: at or below this many remaining
+ * requests a run is refused (its per-pull-request reads — reviews, comments,
+ * permissions, files — would spend the floor every other agent on the token
+ * draws on), and a running run starts no request that would take the shared
+ * remaining down to it. The floor is a per-request bound, not a per-probe one:
+ * what the run itself starts between probes is charged against the last
+ * probed balance, so the run's own reads cannot spend the floor while the
+ * probe cadence has not yet caught up.
  */
 export const MIN_REST_BUDGET = 1500;
 
@@ -105,12 +108,26 @@ export async function readBudgets(
   return { graphql, rest };
 }
 
-export interface RestSpendReserve {
+export interface RestSpendGate {
   /**
-   * Why no further REST read may start (`null` when they may): the shared
-   * core remaining has fallen to the floor reserved for the other agents on
-   * the token. The answer is re-read at most once per probe cadence, and an
-   * unreadable budget fails open, as the start gate does.
+   * Charge `requests` REST requests the run is about to start, and say why
+   * they may not start (`null` when they may, and they are then charged). A
+   * charge is permitted only while the balance it would leave — the last
+   * probed shared remaining, less everything this run has charged since that
+   * probe — still holds the floor reserved for the other agents on the
+   * token; a refused charge spends nothing.
+   */
+  charge(requests?: number): Promise<string | null>;
+}
+
+export interface RestSpendReserve extends RestSpendGate {
+  /**
+   * Why no further REST read may start (`null` when they may): the charge-0
+   * view of the same ledger — either the shared core remaining probed below
+   * the floor reserved for the other agents on the token, or this run's own
+   * charges since the last probe have used up the headroom above it. The
+   * answer is re-read at most once per probe cadence, and an unreadable
+   * budget fails open, as the start gate does.
    */
   stopReason(): Promise<string | null>;
 }
@@ -119,61 +136,90 @@ export interface RestSpendReserve {
  * The run's runtime spending budget. The start floor alone cannot bound a
  * run: hundreds of candidate pull requests, each with paginated review,
  * comment and file listings, spend more than the floor left above the
- * minimum, so a run re-reads the shared core budget while it reads and
- * starts no further GitHub read once the remaining has fallen to
- * `MIN_REST_BUDGET` — the floor the start gate refuses below, reserved for
- * every other agent on the token whoever spent the requests between the
- * probes.
+ * minimum. Two bounds run together:
+ *
+ * - the probe: the shared core balance is re-read at most once every
+ *   `REST_SPEND_PROBE_MS` (`gh api rate_limit`, which the primary limits do
+ *   not charge), and once the remaining has fallen below `MIN_REST_BUDGET` —
+ *   whoever spent the requests — no further GitHub read starts;
+ * - the ledger: every request the run's own readers start is charged here
+ *   before it starts, and a request whose charge would take the last probed
+ *   balance below the floor does not start. A probe interval can hide a
+ *   whole paginated listing and several concurrent reads, so the cadence
+ *   alone cannot keep the run's own spend off the floor; the charge is what
+ *   does.
+ *
+ * Reads whose requests the run cannot see — the drive's shared paged readers
+ * (the re-arm ledger listing) and the tracker port, whose transport is not
+ * the sensor's to know — are floor-checked between reads through
+ * `stopReason` rather than charged per request.
  */
 export function restSpendReserve(
   deps: BudgetSource,
   nowMs: () => number,
 ): RestSpendReserve {
   let checkedAt: number | null = null;
-  let ok = true;
-  let reason: string | null = null;
+  let remaining: number | null = null;
+  let resetAt: string | null = null;
+  /** This run's charges since the last successful probe. */
+  let spent = 0;
   let probing: Promise<void> | null = null;
+  const floorStop = (): string | null =>
+    remaining !== null && remaining < MIN_REST_BUDGET && resetAt !== null
+      ? `the shared REST budget fell to ${remaining} (< ${MIN_REST_BUDGET}) until ${resetAt}, the floor reserved for every other agent on the token`
+      : null;
   const probe = async (): Promise<void> => {
     checkedAt = nowMs();
     if (deps.restBudget === undefined) return;
     const budget = await deps.restBudget();
     if (budget === null) return;
-    if (budget.remaining >= MIN_REST_BUDGET) {
-      ok = true;
-      return;
+    // A successful answer already includes what this run spent since the
+    // last one, so the ledger starts from it too. An unreadable answer keeps
+    // both: the stale balance stays, and the charges against it stand.
+    remaining = budget.remaining;
+    resetAt = budget.resetAt;
+    spent = 0;
+  };
+  const charge = async (requests = 1): Promise<string | null> => {
+    if (probing !== null) await probing;
+    else if (checkedAt === null || nowMs() - checkedAt >= REST_SPEND_PROBE_MS) {
+      probing = probe()
+        .catch((): void => undefined)
+        .finally(() => {
+          probing = null;
+        });
+      await probing;
     }
-    ok = false;
-    reason = `the shared REST budget fell to ${budget.remaining} (< ${MIN_REST_BUDGET}) until ${budget.resetAt}, the floor reserved for every other agent on the token`;
+    const below = floorStop();
+    if (below !== null) return below;
+    if (remaining === null) return null;
+    const left = remaining - spent - requests;
+    if (left < MIN_REST_BUDGET) {
+      return `spending ${requests} more REST request(s) would take the shared budget to ${left}, below the ${MIN_REST_BUDGET} floor reserved for every other agent on the token${resetAt === null ? "" : ` until ${resetAt}`}`;
+    }
+    spent += requests;
+    return null;
   };
   return {
-    async stopReason(): Promise<string | null> {
-      if (probing !== null) await probing;
-      else if (
-        checkedAt === null ||
-        nowMs() - checkedAt >= REST_SPEND_PROBE_MS
-      ) {
-        probing = probe()
-          .catch((): void => undefined)
-          .finally(() => {
-            probing = null;
-          });
-        await probing;
-      }
-      return ok ? null : reason;
-    },
+    charge,
+    stopReason: () => charge(0),
   };
 }
 
-/** Refuse the run when either shared budget is below its minimum. */
+/** Refuse the run when either shared budget has reached its floor. */
 export function gateBudgets({ graphql, rest }: BudgetReads): void {
   if (graphql !== null && graphql.remaining < MIN_GRAPHQL_BUDGET) {
     throw new BudgetError(
       `GitHub's GraphQL budget is ${graphql.remaining} (< ${MIN_GRAPHQL_BUDGET}) until ${graphql.resetAt}; a run would starve every other agent on this token`,
     );
   }
-  if (rest != null && rest.remaining < MIN_REST_BUDGET) {
+  // At the floor itself there is nothing a run may spend — every request
+  // would come out of the reserve — so the gate refuses there too, not only
+  // below it: the runtime reserve permits a request only while the balance
+  // it leaves still holds the floor.
+  if (rest != null && rest.remaining <= MIN_REST_BUDGET) {
     throw new BudgetError(
-      `GitHub's REST core budget is ${rest.remaining} (< ${MIN_REST_BUDGET}) until ${rest.resetAt}; a run would starve every other agent on this token`,
+      `GitHub's REST core budget is ${rest.remaining} (at or below the ${MIN_REST_BUDGET} floor) until ${rest.resetAt}; a run would spend the floor every other agent on this token draws on`,
     );
   }
 }

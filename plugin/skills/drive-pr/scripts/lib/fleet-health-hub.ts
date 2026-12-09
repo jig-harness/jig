@@ -21,6 +21,7 @@ import { callHub, type HubTarget } from "../../../../hub/host/client.ts";
 import { readHubCredentials } from "../../../../hub/host/credentials.ts";
 import { isRecord } from "../../../../shared/guards.ts";
 import { currentMs, parseMs } from "../../../../shared/time.ts";
+import type { RestSpendGate } from "./fleet-health-budget.ts";
 import type { PrListing } from "./fleet-health-sources.ts";
 
 /** Targets per call: well under the hub's per-call limit, to stay under its 1 MiB answer. */
@@ -240,8 +241,12 @@ export function hubDeps(
 
 /** What a run reads of each pull request: the hub's copy where it holds one, else GitHub. */
 export interface PrReads {
-  /** The distinct reviewed commits of `pr`. */
-  reviewedHeads(pr: number): Promise<number | null>;
+  /**
+   * The distinct reviewed commits of `pr`. `gate` charges the GitHub
+   * fallback's requests against the run's spend reserve; a hub copy costs
+   * no REST and charges nothing.
+   */
+  reviewedHeads(pr: number, gate?: RestSpendGate): Promise<number | null>;
   /** The hub's comment listing for `pr`, when it holds one whole. */
   comments(pr: number): readonly unknown[] | undefined;
   /**
@@ -254,7 +259,9 @@ export interface PrReads {
 
 /** The run's reads; a caveat is added to `caveats` when the hub could not be read. */
 export async function heldFor(
-  deps: HeldSource & { reviewedHeads(pr: number): Promise<number | null> },
+  deps: HeldSource & {
+    reviewedHeads(pr: number, gate?: RestSpendGate): Promise<number | null>;
+  },
   listings: readonly PrListing[],
   aborted: boolean,
   caveats: string[],
@@ -270,13 +277,13 @@ export async function heldFor(
   const held = answer?.held ?? new Map<number, HeldPull>();
   const served = new Set<number>();
   return {
-    reviewedHeads: async (pr) => {
+    reviewedHeads: async (pr, gate) => {
       const copy = held.get(pr)?.reviewedHeads;
       if (copy !== null && copy !== undefined) {
         served.add(pr);
         return copy;
       }
-      return await deps.reviewedHeads(pr);
+      return await deps.reviewedHeads(pr, gate);
     },
     comments: (pr) => {
       const copy = held.get(pr)?.comments;

@@ -33,6 +33,7 @@ import {
   loadCatalogFile,
 } from "./change-areas-catalog.ts";
 import type { FleetHealthConfig } from "./fleet-health-config.ts";
+import { BudgetError, type RestSpendGate } from "./fleet-health-budget.ts";
 import { ghCall as realGhCall } from "./proc.ts";
 
 /** The `gh` chokepoint; injectable so the paging and budget logic are testable without a network. */
@@ -113,10 +114,35 @@ export interface Candidates {
   prs: PrListing[];
   /** True when a listing hit its cap, so the oldest PRs were not read. */
   capped: boolean;
+  /**
+   * True when the REST floor stopped the listing before its end: `prs` is a
+   * prefix of the update-ordered list, so the figures built on it are lower
+   * bounds. The oldest PRs were not read — or, when the floor stopped the
+   * closing re-read, the newest updates were not seen.
+   */
+  floorStopped: boolean;
 }
 
 /** Pages of 100 read before a listing gives up and reports itself capped. */
 const MAX_LIST_PAGES = 25;
+
+/**
+ * Charge the REST requests a read here is about to start against the run's
+ * spend reserve, and stop before them — never partway — when the charge
+ * would spend the floor. A stopped read throws `BudgetError` so the caller
+ * records a bound, not a shorter population: a listing stopped at the floor
+ * is a prefix, never `capped`-style completion. Reads whose requests the run
+ * cannot count (a shared paged reader, the tracker port) take no gate; their
+ * callers floor-check between reads instead.
+ */
+async function chargeRequest(
+  gate: RestSpendGate | undefined,
+  requests = 1,
+): Promise<void> {
+  if (gate === undefined) return;
+  const stop = await gate.charge(requests);
+  if (stop !== null) throw new BudgetError(stop);
+}
 
 /**
  * The PRs that could have activity in the window: every PR that existed during
@@ -142,6 +168,7 @@ export async function listCandidatePrs(
   win: WindowSpec,
   limit: number,
   ghCall: Gh = realGhCall,
+  gate?: RestSpendGate,
 ): Promise<Candidates> {
   const sinceIso = isoFromMs(win.sinceMs);
   const untilIso = isoFromMs(win.untilMs);
@@ -151,7 +178,12 @@ export async function listCandidatePrs(
   // would double-charge a PR's review rounds to its epic.
   const byNumber = new Map<number, PrListing>();
   let capped = false;
+  let floorStopped = false;
   const readPage = async (page: number): Promise<PrListing[]> => {
+    // The listing is a REST read too, and its pages are the first thing a run
+    // starting at the floor would spend: each page is charged before it is
+    // asked for, so the run never spends the floor on its own listing.
+    await chargeRequest(gate);
     const r = await ghCall(
       [
         "api",
@@ -177,6 +209,18 @@ export async function listCandidatePrs(
     }
     return rows.map((row, i) => parseRestPr(row, i));
   };
+  // A page the floor refused reads as an empty one, which the walk already
+  // treats as its end: the listing keeps the pages it read and says it
+  // stopped (`floorStopped`), never a shorter population as complete.
+  const pageOrStopped = async (page: number): Promise<PrListing[]> => {
+    try {
+      return await readPage(page);
+    } catch (err) {
+      if (!(err instanceof BudgetError)) throw err;
+      floorStopped = true;
+      return [];
+    }
+  };
   const keep = (p: PrListing): boolean =>
     p.createdAt < untilIso &&
     // Existed during the window: closed inside or after it, or still open and
@@ -187,7 +231,7 @@ export async function listCandidatePrs(
       capped = true;
       break;
     }
-    const listed = await readPage(page);
+    const listed = await pageOrStopped(page);
     if (listed.length === 0) break;
     for (const p of listed) if (keep(p)) byNumber.set(p.number, p);
     // Ordered by update time, so the first page ending behind the window ends the walk.
@@ -201,8 +245,9 @@ export async function listCandidatePrs(
   // Anything updated while the walk was running has moved to the front of the
   // list, behind the page already read: read page 1 again and add what is new.
   // A PR already seen may have been edited or merged meanwhile: the fresher read
-  // replaces the retained row.
-  for (const p of await readPage(1)) {
+  // replaces the retained row. Best-effort: the floor stopping it leaves the
+  // walk's own rows as they were, said by `floorStopped`.
+  for (const p of await pageOrStopped(1)) {
     if (!keep(p)) continue;
     const seen = byNumber.get(p.number);
     if (seen === undefined || p.updatedAt > seen.updatedAt)
@@ -215,32 +260,42 @@ export async function listCandidatePrs(
     a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0,
   );
   if (prs.length > limit) capped = true;
-  return { prs: prs.slice(0, limit), capped };
+  return { prs: prs.slice(0, limit), capped, floorStopped };
 }
 
 /**
  * Distinct commits any review was submitted against — a cheap, over-inclusive
  * stand-in for "how many rounds could this PR have", so the expensive GraphQL
- * sample is only spent where it can matter. REST, one call per PR; `null` when
- * unreadable (the caller then samples to be safe).
+ * sample is only spent where it can matter. REST, one request per page read
+ * by hand (`gh api --paginate` would spend unbounded pages one charge cannot
+ * see): each page is charged against the run's spend reserve before it is
+ * asked for, so the read cannot spend the floor. `null` when unreadable (the
+ * caller then samples to be safe).
  */
 export async function fetchReviewedHeads(
   repo: Repo,
   pr: number,
   ghCall: Gh = realGhCall,
+  gate?: RestSpendGate,
 ): Promise<number | null> {
-  const r = await ghCall(
-    [
-      "api",
-      `repos/${repo.owner}/${repo.name}/pulls/${pr}/reviews?per_page=100`,
-      "--paginate",
-      "--jq",
-      ".[].commit_id",
-    ],
-    { stderr: "ignore" },
-  );
-  if (r.code !== 0) return null;
-  return new Set(r.stdout.split("\n").filter((l) => l !== "")).size;
+  const commits = new Set<string>();
+  for (let page = 1; ; page++) {
+    await chargeRequest(gate);
+    const r = await ghCall(
+      [
+        "api",
+        `repos/${repo.owner}/${repo.name}/pulls/${pr}/reviews?per_page=100&page=${page}`,
+        "--jq",
+        ".[].commit_id",
+      ],
+      { stderr: "ignore" },
+    );
+    if (r.code !== 0) return null;
+    const ids = r.stdout.split("\n").filter((l) => l !== "");
+    for (const id of ids) commits.add(id);
+    // A short page is the last; a full one may have another behind it.
+    if (ids.length < 100) return commits.size;
+  }
 }
 
 export interface GraphqlBudget {
@@ -301,10 +356,13 @@ export async function fetchPrBody(
   repo: Repo,
   pr: number,
   ghCall: Gh = realGhCall,
+  gate?: RestSpendGate,
 ): Promise<string | null> {
   // `--repo` is explicit, like every sibling reader here: without it `gh` picks
   // a repository from the working directory's remotes, which need not be the
   // one `resolveRepo()` chose (a fork checkout, or a cwd outside the clone).
+  // One REST request, charged as one before it starts.
+  await chargeRequest(gate);
   const r = await ghCall(
     [
       "pr",
@@ -338,51 +396,66 @@ export interface PrFileStat {
 /** GitHub lists at most this many files per PR; a PR at the cap is truncated. */
 export const GITHUB_FILE_CAP = 3000;
 
+/**
+ * One TSV file row of a PR's changed-files listing. `Number('')` is 0, so an
+ * empty field is refused by shape, not by value.
+ */
+function fileRow(pr: number, line: string): PrFileStat {
+  const [path, a, d] = line.split("\t");
+  const additions = a !== undefined && /^\d+$/.test(a) ? Number(a) : Number.NaN;
+  const deletions = d !== undefined && /^\d+$/.test(d) ? Number(d) : Number.NaN;
+  if (
+    path === undefined ||
+    path === "" ||
+    !Number.isInteger(additions) ||
+    !Number.isInteger(deletions)
+  ) {
+    throw new Error(`PR #${pr}: unreadable file row ${JSON.stringify(line)}`);
+  }
+  return { path, additions, deletions };
+}
+
+/**
+ * A merged PR's changed files with their line counts. Read a page at a time
+ * (`gh api --paginate` would spend unbounded pages one charge cannot see):
+ * each page is charged against the run's spend reserve before it is asked
+ * for. GitHub stops listing a PR's files at `GITHUB_FILE_CAP`, silently; a PR
+ * at the cap is a prefix, and the largest PRs are exactly the ones that move
+ * the delivery-system share — so it is a failure (reported as a gap), never
+ * a figure.
+ */
 export async function fetchPrFiles(
   repo: Repo,
   pr: number,
   ghCall: Gh = realGhCall,
+  gate?: RestSpendGate,
 ): Promise<PrFileStat[]> {
-  const r = await ghCall(
-    [
-      "api",
-      `repos/${repo.owner}/${repo.name}/pulls/${pr}/files?per_page=100`,
-      "--paginate",
-      "--jq",
-      ".[] | [.filename, .additions, .deletions] | @tsv",
-    ],
-    { stderr: "ignore" },
-  );
-  if (r.code !== 0)
-    throw new Error(`could not list the files of PR #${pr} (exit ${r.code})`);
   const out: PrFileStat[] = [];
-  for (const line of r.stdout.split("\n")) {
-    if (line === "") continue;
-    const [path, a, d] = line.split("\t");
-    // `Number('')` is 0, so an empty field must be refused by shape, not by value.
-    const additions =
-      a !== undefined && /^\d+$/.test(a) ? Number(a) : Number.NaN;
-    const deletions =
-      d !== undefined && /^\d+$/.test(d) ? Number(d) : Number.NaN;
-    if (
-      path === undefined ||
-      path === "" ||
-      !Number.isInteger(additions) ||
-      !Number.isInteger(deletions)
-    ) {
-      throw new Error(`PR #${pr}: unreadable file row ${JSON.stringify(line)}`);
-    }
-    out.push({ path, additions, deletions });
-  }
-  // GitHub stops listing a PR's files at this many, silently. A PR at the cap
-  // is a prefix, and the largest PRs are exactly the ones that move the
-  // delivery-system share — so it is a failure (reported as a gap), not a figure.
-  if (out.length >= GITHUB_FILE_CAP) {
-    throw new Error(
-      `PR #${pr} lists ${out.length} files, GitHub's listing limit, so the list is truncated`,
+  for (let page = 1; ; page++) {
+    await chargeRequest(gate);
+    const r = await ghCall(
+      [
+        "api",
+        `repos/${repo.owner}/${repo.name}/pulls/${pr}/files?per_page=100&page=${page}`,
+        "--jq",
+        ".[] | [.filename, .additions, .deletions] | @tsv",
+      ],
+      { stderr: "ignore" },
     );
+    if (r.code !== 0)
+      throw new Error(`could not list the files of PR #${pr} (exit ${r.code})`);
+    const rows = r.stdout.split("\n").filter((line) => line !== "");
+    for (const line of rows) out.push(fileRow(pr, line));
+    // The cap is checked per page, so a listing at it stops before it asks
+    // for a page beyond it — and a run cannot spend the floor reaching it.
+    if (out.length >= GITHUB_FILE_CAP) {
+      throw new Error(
+        `PR #${pr} lists ${out.length} files, GitHub's listing limit, so the list is truncated`,
+      );
+    }
+    // A short page is the last; a full one may have another behind it.
+    if (rows.length < 100) return out;
   }
-  return out;
 }
 
 // ── The change-area catalog ────────────────────────────────────────────────

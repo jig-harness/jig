@@ -62,21 +62,39 @@ test("a run refuses when the REST core budget is below the minimum", async () =>
     }),
     listCandidates: async () => {
       listed = true;
-      return { prs: [], capped: false };
+      return { prs: [], capped: false, floorStopped: false };
     },
   });
   await expect(runFleetHealth(OPTS, deps)).rejects.toThrow(BudgetError);
   expect(listed).toBe(false);
 });
 
-test("a run at the minimum proceeds; an unreadable REST budget is a caveat, not a refusal", async () => {
-  const atMinimum = await runFleetHealth(
+test("a run at the REST floor refuses — the floor is unspendable — while one above it proceeds; an unreadable REST budget is a caveat, not a refusal", async () => {
+  // At the floor itself a run may not spend even one request: every request
+  // would come out of the reserve the floor names, so the start gate refuses
+  // there rather than letting the run read its way below the floor.
+  let listed = false;
+  const atFloor = runDeps([listing(1)], {
+    restBudget: async () => ({ remaining: MIN_REST_BUDGET, resetAt: "soon" }),
+    listCandidates: async () => {
+      listed = true;
+      return { prs: [], capped: false, floorStopped: false };
+    },
+  });
+  await expect(runFleetHealth(OPTS, atFloor)).rejects.toThrow(
+    /at or below the 1500 floor/,
+  );
+  expect(listed).toBe(false);
+  const aboveMinimum = await runFleetHealth(
     OPTS,
     runDeps([listing(1)], {
-      restBudget: async () => ({ remaining: MIN_REST_BUDGET, resetAt: "soon" }),
+      restBudget: async () => ({
+        remaining: MIN_REST_BUDGET + 1,
+        resetAt: "soon",
+      }),
     }),
   );
-  expect(atMinimum.report.caveats.join(" ")).not.toContain("REST");
+  expect(aboveMinimum.report.caveats.join(" ")).not.toContain("REST");
   const unreadable = await runFleetHealth(
     OPTS,
     runDeps([listing(1)], { restBudget: async () => null }),
@@ -185,6 +203,72 @@ test("the reserve fails open on an unreadable budget, and never stops a run with
   expect(await noReader.stopReason()).toBeNull();
 });
 
+test("a charge is bounded per request, not per probe: it is refused once it would spend the floor, and a refused charge spends nothing", async () => {
+  const remaining = MIN_REST_BUDGET + 10;
+  let probes = 0;
+  const now = 1_000;
+  const guard = restSpendReserve(
+    {
+      budget: async () => null,
+      restBudget: async () => {
+        probes += 1;
+        return { remaining, resetAt: "soon" };
+      },
+    },
+    () => now,
+  );
+  // The whole headroom above the floor is spendable, one charged request at
+  // a time, with no probe in between.
+  for (let i = 0; i < 10; i++) {
+    expect(await guard.charge(1)).toBeNull();
+  }
+  // The floor reached: a zero-cost view still permits, an actual request does
+  // not — the run stops starting reads at the floor, not below it.
+  expect(await guard.stopReason()).toBeNull();
+  const stop = await guard.charge(1);
+  expect(stop).toContain("below the 1500 floor reserved");
+  // The refused charge spent nothing: the balance the reserve holds is still
+  // the one the last charge left, and no probe ran to re-read it.
+  expect(probes).toBe(1);
+  expect(await guard.charge(1)).not.toBeNull();
+});
+
+test("a fresh probe resets the ledger: what the run spent since the last one is already in the new balance", async () => {
+  let remaining = MIN_REST_BUDGET + 10;
+  let now = 1_000;
+  const guard = restSpendReserve(
+    {
+      budget: async () => null,
+      restBudget: async () => ({ remaining, resetAt: "soon" }),
+    },
+    () => now,
+  );
+  expect(await guard.charge(5)).toBeNull();
+  // Without a new probe the run's own 5 charges hold: only 5 more fit.
+  expect(await guard.charge(5)).toBeNull();
+  expect(await guard.charge(1)).not.toBeNull();
+  // The cadence passes and the probe re-reads a balance that already
+  // includes the 10 spent requests: the ledger starts from it again.
+  now += REST_SPEND_PROBE_MS + 1;
+  remaining = MIN_REST_BUDGET + 3;
+  expect(await guard.charge(3)).toBeNull();
+  expect(await guard.charge(1)).not.toBeNull();
+});
+
+test("the probe's below-floor stop is charged too: once the shared balance is below the floor no charge is permitted", async () => {
+  const guard = restSpendReserve(
+    {
+      budget: async () => null,
+      restBudget: async () => ({
+        remaining: MIN_REST_BUDGET - 1,
+        resetAt: "soon",
+      }),
+    },
+    () => 1,
+  );
+  expect(await guard.charge(1)).toContain("the shared REST budget fell to");
+});
+
 test("a run stops reading pull requests when the shared budget falls to the floor after the start", async () => {
   let probes = 0;
   const deps = runDeps([listing(1), listing(2)], {
@@ -249,5 +333,58 @@ test("a run stops reading merged pull requests' files at the floor", async () =>
   expect(filesReads).toBe(0);
   expect(report.gaps.join(" ")).toContain(
     "1 merged PR(s) could not have their files read",
+  );
+});
+
+test("a run stops a pull request's own reads at the floor: a refused charge marks it a gap, never a sample", async () => {
+  // The start gate reads a healthy balance; the reserve's first probe lands
+  // exactly on the floor, where a zero-cost view still permits but the
+  // reviewed-head read's own pages do not — so the run's own spend, not a
+  // later probe, is what stops it.
+  let probes = 0;
+  let sampled = 0;
+  let reviewPages = 0;
+  const deps = runDeps([listing(1)], {
+    samplePr: async () => {
+      sampled += 1;
+      throw new Error("unreadable");
+    },
+    reviewedHeads: async (_n, gate) => {
+      const stop = await gate?.charge(1);
+      if (stop !== null) throw new BudgetError(stop);
+      reviewPages += 1;
+      return 0;
+    },
+    restBudget: async () => {
+      probes += 1;
+      return probes === 1
+        ? { remaining: MIN_REST_BUDGET + 500, resetAt: "soon" }
+        : { remaining: MIN_REST_BUDGET, resetAt: "soon" };
+    },
+  });
+  const { report } = await runFleetHealth(OPTS, deps);
+  expect(reviewPages).toBe(0);
+  expect(sampled).toBe(0);
+  const gaps = report.gaps.join(" ");
+  expect(gaps).toContain("absent from every figure");
+  expect(gaps).toContain("#1");
+  expect(gaps).toContain("below the 1500 floor reserved");
+});
+
+test("a run reports a listing the floor stopped as a prefix, and reads nothing further it would charge", async () => {
+  const deps = runDeps([listing(1)], {
+    listCandidates: async (_win, _limit, gate) => {
+      const stop = await gate?.charge(1);
+      if (stop !== null) throw new BudgetError(stop);
+      return { prs: [], capped: false, floorStopped: true };
+    },
+    restBudget: async () => ({
+      remaining: MIN_REST_BUDGET + 1,
+      resetAt: "soon",
+    }),
+  });
+  const { report } = await runFleetHealth(OPTS, deps);
+  expect(report.gaps.join(" ")).toContain(
+    "reached the floor reserved for the other agents during the PR listing",
   );
 });

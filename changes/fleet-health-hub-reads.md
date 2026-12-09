@@ -12,16 +12,23 @@ release: patch
   report, and every pull request is then read on GitHub as before. One
   permission check serves each comment author for the whole run, and a comment
   that is neither a drive ledger nor a takeover claim is never checked. A run
-  now also refuses to start when the shared REST core budget is below 1,500
-  requests, beside the existing GraphQL floor, and enforces the same floor
-  while it reads: it re-reads the shared balance (`gh api rate_limit`, which
-  the primary limits do not charge) at most once every 30 seconds and starts
-  no further GitHub read once the remaining has fallen to the floor — the
-  per-pull-request reviews, ledger and file listings with their fallbacks and
-  pagination can spend more than the floor left above the minimum, whoever
-  spent the requests in between. The pull requests it therefore did not read
-  are named in the report's gaps, so their figures are lower bounds and never
-  silently whole. Figures served from the hub's copies — reviewed heads,
+  now also refuses to start when the shared REST core budget is at or below
+  1,500 requests, beside the existing GraphQL floor: the floor is a reserve
+  for every other agent on the token, and a run that may not spend even one
+  request of it has nothing to start for. While it reads, the floor is
+  enforced per request, not per probe: the run re-reads the shared balance
+  (`gh api rate_limit`, which the primary limits do not charge) at most once
+  every 30 seconds, and charges every GitHub request its own readers start —
+  each page of the pull-request, review and file listings, each pull-request
+  body read — against the last probed balance before the request is sent, so
+  a request that would take the balance below the floor is never sent even
+  when a whole paginated listing or several concurrent reads sit between two
+  probes. The paginated reads page by hand for this, one charged request at
+  a time; the drive-ledger read, whose pages the drive's shared reader owns,
+  is floor-checked between reads instead of charged. A read the floor stops
+  names its pull request in the report's gaps, and a listing the floor
+  stopped is reported as a prefix, so the run's figures are lower bounds and
+  never silently whole. Figures served from the hub's copies — reviewed heads,
   re-arms — are lower bounds too and the report says so beside them: a copy
   is confirmed past the pull request's last update, but a ledger edit in
   place after that confirmation, which need not move the pull request's

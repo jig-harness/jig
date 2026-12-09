@@ -49,7 +49,7 @@ function depsFor(
     nowMs: () => window.untilMs,
     cadenceMs: () => window.untilMs,
     budget: async () => ({ remaining: 5000, resetAt: at }),
-    listCandidates: async () => ({ prs, capped: false }),
+    listCandidates: async () => ({ prs, capped: false, floorStopped: false }),
     reviewedHeads: async () => 0,
     samplePr: async () => {
       throw new Error("no expensive sample needed");
