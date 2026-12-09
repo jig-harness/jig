@@ -21,6 +21,8 @@ import {
   pulledNodes,
   servedClaim,
   servedStartRefusal,
+  freshParentHold,
+  freshStartRefusal,
 } from "./served-walk-inputs.ts";
 import type {
   CanonicalState,
@@ -77,10 +79,7 @@ import {
 import { freshAuthority, freshPulledAuthority } from "./served-authority.ts";
 import { childMergeEvidence, planKeys, servedPlan } from "./served-plan.ts";
 import type { ServedView, ServedViews } from "./served-reads.ts";
-import {
-  releasedBelow,
-  releasedByAncestry,
-} from "../../../skills/do-item/scripts/lib/epic-release.ts";
+import { releasedBelow } from "../../../skills/do-item/scripts/lib/epic-release.ts";
 import type { LiveIssue } from "../../../skills/do-item/scripts/lib/execution-plan.ts";
 import type { ServedPerson } from "../serve-config.ts";
 import { pickupReads, type PickupReads } from "../pickup-reads.ts";
@@ -310,42 +309,6 @@ export async function readServedPickups(
   }
   finishAdmission(candidates, shared, out, options);
   return out;
-}
-
-/** The parent hold of a pulled item, read with no cache of the tick's own. */
-function freshParentHold(
-  tracker: Tracker,
-  issue: PoolIssue,
-  policy: ServedPolicy,
-): Promise<string | null> {
-  const none = { get: () => null, set: () => undefined };
-  return servedParentHold(
-    tracker,
-    issue,
-    none,
-    policy.executionPlanBlock,
-    undefined,
-    policy.mergeEvidence,
-    policy.personHold,
-  );
-}
-
-/** The start-state refusal at launch, unless the item's epics, read live up to `ancestor`, release it. */
-async function freshStartRefusal(
-  tracker: Tracker,
-  issue: PoolIssue,
-  policy: ServedPolicy,
-  ancestor: string | undefined,
-): Promise<string | null> {
-  const refusal = servedStartRefusal(issue, tracker, policy);
-  if (refusal === null || ancestor === undefined) return refusal;
-  const released = await releasedByAncestry(
-    tracker,
-    issue.identifier,
-    ancestor,
-    policy.claimFrom ?? null,
-  );
-  return released ? null : refusal;
 }
 
 /** Launch-time revalidation; do-item's serialized claim repeats the ancestry and writer checks at the write. */

@@ -1,4 +1,6 @@
 import { claimFromRefusal } from "../../../skills/do-item/scripts/lib/claim.ts";
+import { releasedByAncestry } from "../../../skills/do-item/scripts/lib/epic-release.ts";
+import { servedParentHold } from "./served-parents.ts";
 import { ready, closed } from "./served-pull.ts";
 /** Queue facts expanded into the next nodes a served or factory walk visits. */
 import type { PoolIssue } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
@@ -131,4 +133,40 @@ function isBlocked(issue: PoolIssue, blocked: string | null): boolean {
     blocked !== null &&
     issue.state.name.trim().toLowerCase() === blocked.trim().toLowerCase()
   );
+}
+
+/** The parent hold of a pulled item, read with no cache of the tick's own. */
+export function freshParentHold(
+  tracker: Tracker,
+  issue: PoolIssue,
+  policy: ServedPolicy,
+): Promise<string | null> {
+  const none = { get: () => null, set: () => undefined };
+  return servedParentHold(
+    tracker,
+    issue,
+    none,
+    policy.executionPlanBlock,
+    undefined,
+    policy.mergeEvidence,
+    policy.personHold,
+  );
+}
+
+/** The start-state refusal at launch, unless the item's epics, read live up to `ancestor`, release it. */
+export async function freshStartRefusal(
+  tracker: Tracker,
+  issue: PoolIssue,
+  policy: ServedPolicy,
+  ancestor: string | undefined,
+): Promise<string | null> {
+  const refusal = servedStartRefusal(issue, tracker, policy);
+  if (refusal === null || ancestor === undefined) return refusal;
+  const released = await releasedByAncestry(
+    tracker,
+    issue.identifier,
+    ancestor,
+    policy.claimFrom ?? null,
+  );
+  return released ? null : refusal;
 }
