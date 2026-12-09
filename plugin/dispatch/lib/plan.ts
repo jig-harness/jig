@@ -524,7 +524,9 @@ function wantReason(
         ? "adoption rule"
         : pr.evidence.pickupArm === true
           ? "pickup handoff"
-          : "drive label";
+          : typeof pr.evidence.assignedTo === "string"
+            ? "pull request assignment"
+            : "drive label";
   return `${source} ${pr.class}: ${pr.why}`;
 }
 

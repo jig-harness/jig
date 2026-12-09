@@ -42,7 +42,13 @@ import { applySteward } from "./actions/steward.ts";
 import { applyStewardRecords } from "./steward-apply.ts";
 import { stewardRedriveAllowed } from "./steward-redrive.ts";
 import { applySteers, retireSteers } from "./actions/steer.ts";
-import { adoptionOf, ownAuthors, trustedBot } from "./adopt.ts";
+import {
+  type Adoption,
+  adoptionOf,
+  assignedToServed,
+  ownAuthors,
+  trustedBot,
+} from "./adopt.ts";
 import { type LaunchGroup, launchStageOrder } from "./apply-order.ts";
 import { readOutcomes } from "./followup-outcomes.ts";
 import { holderActions } from "./holder-notices.ts";
@@ -405,13 +411,15 @@ async function withThreads(
   return ok({ ...pr, unresolvedThreads: threads.value });
 }
 
-/** Whether the pickup or a person's label asks for a drive. */
+/** Whether the pickup, a served assignment or a person's label asks for a drive. */
 function asksForDrive(
   pickupArms: PickupArms,
   labels: LabelConfig | null,
+  adoption: Adoption | null,
   pr: ListedPr,
 ): boolean {
   if (pickupAsked(pickupArms, pr)) return true;
+  if (assignedToServed(pr, adoption, labels) !== null) return true;
   return (
     labels !== null &&
     (hasCommand(labels, pr.labels, "drive") ||
@@ -669,7 +677,7 @@ async function freshDriveReading(
     ownAuthors(adoption, login),
     // A same-repository trusted bot is adopted while healthy, so its launch
     // does not wait on the trouble count, as adoption and idleness read it.
-    asksForDrive(inputs.pickupArms, labels, listed) ||
+    asksForDrive(inputs.pickupArms, labels, adoption, listed) ||
       (listed.isCrossRepository === false &&
         trustedBot(listed.author, adoption)),
   );
