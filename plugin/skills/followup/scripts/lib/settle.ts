@@ -97,13 +97,19 @@ export function settle(run: RunFile): Outcome<Settled, "unsettled"> {
 
 /**
  * The merged items the tracker arm moved without a plan: none in a preview,
- * where the tracker arm is skipped or unread, or where the item links could
- * not be read.
+ * where the tracker arm is skipped or unread because the item links could not
+ * be read (an `unread` that records an ambiguous item still plans the
+ * closing items).
  */
 function unplannedItems(run: RunFile): string[] {
   if (run.facts.mode !== "post-merge" || !run.facts.itemRead) return [];
   if (!run.arms.apply.includes("tracker")) return [];
-  if (run.verdicts.tracker?.verdict === "unread") return [];
+  // An `unread` verdict that records an ambiguous item leaves the closing
+  // items to be planned; any other `unread` means the links were not read.
+  const ambiguous = referencedItems(run.facts).some(
+    (r) => r.kind === "ambiguous",
+  );
+  if (run.verdicts.tracker?.verdict === "unread" && !ambiguous) return [];
   return run.facts.items
     .map((i) => i.key)
     .filter((key) => run.items?.[key] === undefined);
@@ -287,11 +293,16 @@ function endingLines(s: Settled): string[] {
         `- Run by hand: report each pending arm and leave the marker open: it keeps the claim, and a done marker would hold against the later run. Once the arm can settle, run the follow-up again with this marker (${marker}) instead of claiming a new one, and end it as the settled ending says`,
         `- Started by the dispatcher: report each pending arm, then record \`waits --until <when to look again> --reason pending --arm "<arm>"\` with the \`jig dispatch result\` command your prompt names, the time at most a day ahead and the arm in one line: ${pendingArm(s)}`,
       ];
-    case "failed":
+    case "failed": {
+      const unread = s.rows.some((r) => r.verdict === "unread");
+      const why = unread
+        ? "unread: nobody could tell whether the merge owes it"
+        : "an item the merge names is ambiguous: its links disagree, and a person decides it";
       return [
-        `End: failed, on ${s.because.join(", ")} (unread: nobody could tell whether the merge owes it).`,
+        `End: failed, on ${s.because.join(", ")} (${why}).`,
         `- Run by hand: ${markerFailed}, and say what could not be read`,
         "- Started by the dispatcher: record failed with the `jig dispatch result` command your prompt names",
       ];
+    }
   }
 }

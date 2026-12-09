@@ -260,7 +260,8 @@ export interface ReferencedItem {
   /**
    * The comment the tracker arm posts on it, naming the merge, for an item
    * the merge contributes to; `null` for an ambiguous one, which is left
-   * for a person, and before the merge.
+   * for a person, and before the merge (an open pull request has no merge
+   * commit to name, so SKILL.md's tracker step posts nothing for it).
    */
   comment: string | null;
   /**
@@ -278,12 +279,21 @@ function referenceMarker(facts: Facts): string | null {
 }
 
 /** The comment on an item the merge contributes to: the pull request and its merge commit, and that the item keeps its state. */
-function referenceComment(facts: Facts, key: string): string | null {
+function referenceComment(
+  facts: Facts,
+  key: string,
+  namedBy: ItemLink["namedBy"],
+): string | null {
   const marker = referenceMarker(facts);
   if (marker === null) return null;
   const pr = facts.url === "" ? `#${facts.pr}` : `[#${facts.pr}](${facts.url})`;
+  // A key only the branch name carries is not in the pull request's text.
+  const text = namedBy.some((n) => n === "description" || n === "title");
+  const how = text
+    ? `references ${key} without closing it`
+    : `carries ${key} in its branch name and does not close it`;
   return [
-    `Pull request ${pr} merged as \`${facts.mergeSha}\` and references ${key} without closing it.`,
+    `Pull request ${pr} merged as \`${facts.mergeSha}\` and ${how}.`,
     "",
     `${key} keeps its state: the follow-up moves only an item a merge closes.`,
     "",
@@ -304,7 +314,7 @@ export function referencedItems(facts: Facts): ReferencedItem[] {
             reason: link.reason,
             comment:
               link.kind === "contributes"
-                ? referenceComment(facts, link.key)
+                ? referenceComment(facts, link.key, link.namedBy)
                 : null,
             marker: link.kind === "contributes" ? referenceMarker(facts) : null,
           },

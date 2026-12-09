@@ -537,7 +537,12 @@ export function itemOf(
       ? forgeClosingKeys(
           keys,
           qualifiedRepository ?? pullRequestRepository,
-          inputs.forgeClosing,
+          // Closing links asked for with no repository to match them
+          // against cannot be read: ambiguous, never silently absent.
+          (qualifiedRepository ?? pullRequestRepository) === undefined &&
+            inputs.forgeClosing !== undefined
+            ? null
+            : inputs.forgeClosing,
         )
       : undefined,
     epics,

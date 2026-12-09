@@ -242,4 +242,38 @@ describe("only a closing link moves an item the merge names", () => {
       "ABC-123",
     ]);
   });
+  test("a closing item beside an ambiguous one is still planned when the tracker arm is unread", () => {
+    const read = facts.itemOf(
+      linear(),
+      "Closes ABC-123\nReferences ABC-124",
+      BRANCH,
+      undefined,
+      { title: "Fixes ABC-124: add the export" },
+    );
+    const run: RunFile = {
+      schema: 1,
+      pr: 7,
+      startedAt: "2026-12-09T00:00:00.000Z",
+      facts: mergeFacts(read),
+      arms: { apply: ["tracker"], skipped: [] },
+      verdicts: {
+        tracker: {
+          verdict: "unread",
+          check: "answered",
+          items: [],
+          evidence: "ABC-124 is ambiguous",
+        },
+      } as unknown as RunFile["verdicts"],
+      marker: 1,
+    };
+    const settled = settle(run);
+    expect(settled.ok).toBe(false);
+  });
+
+  test("a key only the branch carries is commented on as a branch name, not a reference", () => {
+    const read = facts.itemOf(linear(), "Adds the export button.", BRANCH);
+    const [referenced] = itemStatus.referencedItems(mergeFacts(read));
+    expect(referenced?.comment).toContain("in its branch name");
+    expect(referenced?.comment).not.toContain("references ABC-123");
+  });
 });
