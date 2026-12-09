@@ -500,3 +500,41 @@ test("a run reports a listing the floor stopped as a prefix, and reads nothing f
     "reached the floor reserved for the other agents during the PR listing",
   );
 });
+
+test("a charge settled in the same millisecond a probe started stays counted: equal instants prove no order", async () => {
+  const remaining = MIN_REST_BUDGET + 10;
+  let now = 1_000;
+  const guard = restSpendReserve(
+    {
+      budget: async () => null,
+      restBudget: async () => ({ remaining, resetAt: "soon" }),
+    },
+    () => now,
+  );
+  const inFlight = await chargedOf(guard, 10);
+  now += REST_SPEND_PROBE_MS;
+  // The read ends at the very instant the next probe starts.
+  inFlight.settled();
+  await guard.stopReason();
+  expect(await stopOf(guard, 1)).not.toBeNull();
+});
+
+test("restBudget binds its probe to the repository the run reads", async () => {
+  let seen: string | undefined;
+  const probe: Gh = async (_args, opts) => {
+    seen = opts?.env?.GH_REPO;
+    return {
+      code: 0,
+      stdout: JSON.stringify({
+        resources: { core: { remaining: 9, reset: 1 } },
+      }),
+      stderr: "",
+      timedOut: false,
+      bufferExceeded: false,
+      spawnFailed: false,
+      stderrTail: "",
+    };
+  };
+  await restBudget(probe, "example/repo");
+  expect(seen).toBe("example/repo");
+});

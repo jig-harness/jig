@@ -4,6 +4,7 @@
  * would spend most of what is left refuses before it reads anything.
  */
 import { swallow } from "../../../../shared/errors.ts";
+import { ghRepoEnvFor } from "../../../../shared/gh-repo-env.ts";
 import { isRecord } from "../../../../shared/guards.ts";
 import { isoFromMs } from "../../../../shared/time.ts";
 import type { GraphqlBudget } from "./fleet-health-sources.ts";
@@ -52,8 +53,14 @@ export interface RestBudget {
  */
 export async function restBudget(
   ghCall: typeof realGhCall = realGhCall,
+  repository: string | null = null,
 ): Promise<RestBudget | null> {
-  const r = await ghCall(["api", "rate_limit"], { stderr: "pipe" });
+  // Bound to the repository the run reads, so the account that serves its
+  // requests is the account whose balance is probed.
+  const r = await ghCall(["api", "rate_limit"], {
+    stderr: "pipe",
+    ...(repository === null ? {} : { env: ghRepoEnvFor(repository) }),
+  });
   if (r.code !== 0 || r.timedOut || r.spawnFailed) {
     swallow(
       new Error(r.stderrTail || `exit ${r.code}`),
@@ -204,15 +211,16 @@ export function restSpendReserve(
     if (deps.restBudget === undefined) return;
     const budget = await deps.restBudget();
     if (budget === null) return;
-    // A probe answer includes every charge whose read ended before the probe
-    // started — its request was sent, or definitively never sent, before
+    // A probe answer includes every charge whose read ended strictly before the
+    // probe started (the clock has whole-millisecond resolution, so an equal
+    // instant proves no order) — its request was sent, or definitively never sent, before
     // GitHub computed this balance — so those charges leave the ledger. The
     // rest stay: a charge still in flight, or settled while this probe was
     // pending, may not be in the answer, and a charge the answer may not
     // include is still owed. An unreadable answer keeps both: the stale
     // balance stays, and the charges against it stand.
     pending = pending.filter(
-      (charge) => charge.settledAt === null || charge.settledAt > startedAt,
+      (charge) => charge.settledAt === null || charge.settledAt >= startedAt,
     );
     remaining = budget.remaining;
     resetAt = budget.resetAt;

@@ -135,3 +135,19 @@ test("a beforeRequest error stops the lookup and propagates rather than reading 
   expect(await gated("writer", "COLLABORATOR")).toBe(true);
   expect(retryEvents).toEqual(["sent", "after"]);
 });
+
+test("a refused lookup does not poison the slot chain: later lookups still run", async () => {
+  let refuse = true;
+  const trusted = repositoryAuthorTrust("example/repo", {
+    readPermission: async () => "write",
+    beforeRequest: async () => {
+      if (refuse) throw new Error("budget floor");
+      return undefined;
+    },
+  });
+  // Five logins cycle every one of the four slots through a refusal.
+  for (const login of ["a", "b", "c", "d", "e"])
+    await trusted(login, "COLLABORATOR").catch(() => undefined);
+  refuse = false;
+  expect(await trusted("late", "COLLABORATOR")).toBe(true);
+});

@@ -564,17 +564,18 @@ export async function runFleetHealth(
     );
   } else {
     try {
-      const stop = (): void => {
+      const stop = async (): Promise<void> => {
         if (deps.signal?.aborted === true) throw new Error(DEADLINE_MESSAGE);
+        await stopAtFloor();
       };
-      stop();
+      await stop();
       issues = await deps.fetchIssues(named);
       issuesFetched = true;
-      stop();
+      await stop();
       windowIssues = await deps.fetchWindowIssues(win);
-      stop();
+      await stop();
       acceptedEpics = await deps.fetchAcceptedEpics(win);
-      stop();
+      await stop();
       epicActivity = await deps.fetchEpicActivity(deps.signal);
     } catch (err) {
       gaps.push(
@@ -621,6 +622,7 @@ export async function runFleetHealth(
     );
     if (missing.length > 0 && deps.tracker !== null) {
       if (deps.signal?.aborted === true) throw new Error(DEADLINE_MESSAGE);
+      await stopAtFloor();
       const got = await deps.fetchIssues(missing);
       for (const [k, v] of got) issueCache.set(k, v);
       for (const r of missing) if (!got.has(r)) unresolvable.add(r);
@@ -781,6 +783,7 @@ export async function runFleetHealth(
     await mapLimit([...needComments], opts.concurrency, async (epic) => {
       try {
         if (deps.signal?.aborted === true) throw new Error(DEADLINE_MESSAGE);
+        await stopAtFloor();
         epicComments.set(epic, await deps.fetchEpicComments(epic));
       } catch (err) {
         unknownEpics.add(epic);
@@ -901,7 +904,7 @@ export async function realDeps(
     nowMs: () => currentMs(),
     cadenceMs: () => currentMs(),
     budget: graphqlBudget,
-    restBudget,
+    restBudget: () => restBudget(ghCall, `${repo.owner}/${repo.name}`),
     ...hubDeps(`${repo.owner}/${repo.name}`, note),
     listCandidates: (w, limit, gate) =>
       listCandidatePrs(repo, w, limit, ghCall, gate),

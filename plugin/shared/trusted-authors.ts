@@ -263,7 +263,12 @@ function lookupSlots(width: number) {
     const slot = next;
     next = (slot + 1) % width;
     const result = (slots[slot] ?? Promise.resolve()).then(run);
-    slots[slot] = result;
+    // A rejected run answers its own caller only: the slot's chain continues
+    // from a settled promise, so a refusal never poisons the lookups after it.
+    slots[slot] = result.then(
+      () => undefined,
+      () => undefined,
+    );
     return result;
   };
 }
