@@ -370,11 +370,12 @@ export function storageContract(
               );
             expect({
               name,
-              // A multi-row INSERT scans its own bounded VALUES list, not a stored table.
+              // A multi-row INSERT scans its own bounded VALUES list, and an
+              // INSERT of one selected row its single constant row: neither a stored table.
               scans: rows.filter(
                 (row) =>
                   /^SCAN /.test(row) &&
-                  !/^SCAN \d+-ROW VALUES CLAUSE$/.test(row),
+                  !/^SCAN (\d+-ROW VALUES CLAUSE|CONSTANT ROW)$/.test(row),
               ),
               searches: searches.sort(),
             }).toEqual({

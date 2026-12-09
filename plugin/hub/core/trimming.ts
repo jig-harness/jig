@@ -55,7 +55,7 @@ export const RETENTION = {
   auditTrail: 365 * DAY_MS,
   /** An in-flight read's row, after its deadline. */
   inFlightReadAfterDeadline: DAY_MS,
-  /** A source's per-second delivery count, after its second. */
+  /** A source's per-second delivery count, after its second; longer than the window intake sums them over (`WEBHOOK_RATE_WINDOW_SECONDS`). */
   webhookRate: 60 * 1000,
   /** A world-view windowed count, after its window began. */
   worldRate: DAY_MS,

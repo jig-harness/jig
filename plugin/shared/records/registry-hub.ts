@@ -94,7 +94,7 @@ export const HUB: RecordKind[] = [
   hubTable(
     "hub-webhook-rate",
     "webhook_rates",
-    "How many deliveries one source sent in one second, counted by one conditional statement, so the webhook listener admits at most its cap a second and answers 429 above it. Kept a minute.",
+    "How many deliveries one source sent in one second, counted by one conditional statement, so the webhook listener admits a burst in one second and a sustained rate over a short window and answers 429 above either. Kept a minute.",
   ),
   hubTable(
     "hub-redrive-mark",
