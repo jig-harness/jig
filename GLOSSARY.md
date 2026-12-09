@@ -1040,7 +1040,8 @@ make, use the entry's term instead.
   was under way, which that epic's designed scope does not need. It is
   linked to the original epic by a `related` relation, never as its child,
   may have another type (quality work beside a feature, for example), and
-  starts only when its own priority ranks it
+  starts only when a person assigns it or opts the host in, since ranking
+  grants no authority to start
   ([ADR-0031](docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
 - **Person-checks list** — one standing open issue that holds the checks only
   a person can perform after an epic's designed scope is delivered. At

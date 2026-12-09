@@ -135,7 +135,11 @@ close on a count that looks complete.
   planned child that turns out to be a refinement or waits on work outside
   the plan. A child that is not needed, not yet started, moves to a
   [follow-up epic](../../GLOSSARY.md) linked to the epic by a native
-  `related` relation. The planner proposes the move and a person approves it.
+  `related` relation. The move is recorded on the original epic with a
+  comment naming the child and its destination, so the acceptance review
+  sees what left. Until the planner exists (a future step), the person who
+  adds the child, or the planning session that splits work into the epic,
+  proposes the move; the planner takes that over later. A person approves it.
   Scope never grows silently: a child joins an epic under way only through
   an act a person sees. How strictly the planner proposes moves is each
   repository's setting; the approval is not

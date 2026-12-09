@@ -1,3 +1,7 @@
+---
+release: patch
+---
+
 ### Changed
 
 - [M9](../modules/M9-tasks-memory/README.md#an-epic-closes-on-an-accepted-verdict)
@@ -9,3 +13,7 @@
   read how strictly to propose moves from the repository's own settings.
   The decision is recorded in ADR-0031, and the glossary defines *follow-up
   epic*.
+
+- The audit's M9 closure criterion also credits the documented practice for
+  work found while an epic is under way: a person sees how it joins, a move
+  is approved and recorded on the original epic.
