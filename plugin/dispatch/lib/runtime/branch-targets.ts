@@ -32,7 +32,7 @@ function git(
 }
 
 /** Whether a read answered on its own terms: it ran, finished and was not cancelled or killed. */
-function answered(result: RunResult, signal?: AbortSignal): boolean {
+export function answered(result: RunResult, signal?: AbortSignal): boolean {
   return (
     !result.timedOut &&
     !result.spawnFailed &&

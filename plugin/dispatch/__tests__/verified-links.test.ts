@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { verifiedLinks } from "../lib/runtime/branch-targets.ts";
+import { answered, verifiedLinks } from "../lib/runtime/branch-targets.ts";
 
 const cleanup: string[] = [];
 afterEach(() => {
@@ -151,4 +151,23 @@ it("keeps a link unverifiable when a promisor remote is enabled, and rules it ou
   const partial = await verifiedLinks([7], join_, dir);
   expect(partial.prs).toEqual([7]);
   expect(partial.unverifiableReason).toContain("partial");
+});
+
+it("reads a read as unanswered when any one of its failure marks is set", () => {
+  const clean = {
+    code: 0,
+    stdout: "",
+    stderr: "",
+    timedOut: false,
+    bufferExceeded: false,
+    spawnFailed: false,
+  };
+  expect(answered(clean)).toBe(true);
+  expect(answered({ ...clean, timedOut: true })).toBe(false);
+  expect(answered({ ...clean, spawnFailed: true })).toBe(false);
+  expect(answered({ ...clean, bufferExceeded: true })).toBe(false);
+  // A child the runtime killed by signal (the listing's deadline settles as exit 1) is never an answer.
+  expect(answered({ ...clean, code: 1, signal: "SIGTERM" })).toBe(false);
+  expect(answered(clean, AbortSignal.abort())).toBe(false);
+  expect(answered(clean, new AbortController().signal)).toBe(true);
 });
