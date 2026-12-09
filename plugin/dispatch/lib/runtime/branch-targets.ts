@@ -32,9 +32,9 @@ function answered(result: RunResult, signal?: AbortSignal): boolean {
 
 /**
  * `null` when the checkout's history provably lacks `commit`: the clone does
- * not hold the object, and its history is whole (neither shallow nor
- * partial), so every commit HEAD reaches is local and `commit` cannot be
- * among them. Otherwise, why that is not proven.
+ * not hold the object, its history is whole (neither shallow nor partial)
+ * and every commit HEAD reaches reads, so `commit` cannot be among them.
+ * Otherwise, why that is not proven.
  */
 async function absenceUnproven(
   path: string,
@@ -47,7 +47,7 @@ async function absenceUnproven(
     signal,
   );
   if (shallow.code !== 0 || !answered(shallow, signal))
-    return runDiagnostic("git rev-parse", shallow);
+    return runDiagnostic("git rev-parse", shallow, signal);
   if (shallow.stdout.trim() !== "false")
     return "the clone is shallow, so its history may hold a commit it lacks";
   // Exit 0: a partial-clone extension or a promisor remote is configured; 1: none is.
@@ -63,19 +63,30 @@ async function absenceUnproven(
   if (partial.code === 0 && answered(partial, signal))
     return "the clone is partial, so its history may hold a commit it lacks";
   if (partial.code !== 1 || !answered(partial, signal))
-    return runDiagnostic("git config", partial);
-  // Without the peel, a missing object exits 1 and prints nothing; an object
-  // store git cannot read exits 1 too, with an error on stderr.
+    return runDiagnostic("git config", partial, signal);
+  // Asked whether an object exists, cat-file exits 1 and prints nothing when
+  // the clone does not hold it, and prints an error when part of the store
+  // cannot be read.
   const object = await git(path, ["cat-file", "-e", commit], signal);
+  if (object.code === 0 && answered(object, signal))
+    return "the clone holds the commit, yet its ancestry did not read";
   if (
-    object.code === 1 &&
-    answered(object, signal) &&
-    object.stderr.trim() === ""
+    object.code !== 1 ||
+    !answered(object, signal) ||
+    object.stderr.trim() !== ""
   )
-    return null;
-  return object.code === 0
-    ? "the clone holds the commit, yet its ancestry did not read"
-    : runDiagnostic("git cat-file", object);
+    return runDiagnostic("git cat-file", object, signal);
+  // Some damage to the store is silent, so walk HEAD's history from the
+  // commit objects themselves (not the commit-graph file, which can answer
+  // without them): it reads whole only when every commit in it is readable.
+  const walk = await git(
+    path,
+    ["-c", "core.commitGraph=false", "rev-list", "--count", "HEAD"],
+    signal,
+  );
+  if (walk.code !== 0 || !answered(walk, signal))
+    return runDiagnostic("git rev-list", walk, signal);
+  return null;
 }
 
 async function containsCommit(
@@ -91,7 +102,7 @@ async function containsCommit(
   );
   if (ancestry.code === 0) return { present: true };
   if (ancestry.code === 1) return { present: false };
-  const failure = runDiagnostic("git merge-base", ancestry);
+  const failure = runDiagnostic("git merge-base", ancestry, signal);
   if (!answered(ancestry, signal))
     return { present: false, diagnostic: failure };
   const why = await absenceUnproven(path, commit, signal);
@@ -100,12 +111,18 @@ async function containsCommit(
     : { present: false, diagnostic: `${failure}; ${why}` };
 }
 
-function runDiagnostic(command: string, result: RunResult): string {
+function runDiagnostic(
+  command: string,
+  result: RunResult,
+  signal?: AbortSignal,
+): string {
   const state = result.spawnFailed
     ? "could not start"
-    : result.timedOut
-      ? "timed out"
-      : `exited ${result.code}`;
+    : signal?.aborted === true
+      ? "was cancelled"
+      : result.timedOut
+        ? "timed out"
+        : `exited ${result.code}`;
   return diagnostic(
     `${command} ${state}${result.stderrTail === "" ? "" : `: ${result.stderrTail}`}`,
     omissions(process.env),
