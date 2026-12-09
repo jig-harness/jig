@@ -7,6 +7,8 @@
  *   init-plan --snapshot <file> [--out <file>]            plan.json skeleton (keeps every live blocker)
  *   propose   --snapshot <file> --plan <file>             the changeset, split auto / needs-approval
  *   apply     <EPIC> --plan <file> [--approve <digest>]
+ *   decision  --snapshot <file> --plan <file> [--attempt 1|2] [--out <file>]
+ *                                                         the approval rows as one parked decision
  *   sweep     [--maxPlanAgeDays N] [--format json]        rank every open epic by plan health; no writes
  *
  * `apply` without `--approve` writes only the rows that apply on their own.
@@ -27,8 +29,15 @@ import {
   formatChangeset,
   liveEdges,
 } from "./lib/changeset.ts";
+import { approvalDecision } from "./lib/decision.ts";
 import { EXIT, UsageError } from "./lib/exits.ts";
 import { criticalPath, findCycle, pointsOf, restrict } from "./lib/graph.ts";
+import {
+  type InitPlacement,
+  placeNewChildren,
+  recoveredGates,
+  recoveredLanes,
+} from "./lib/init-placed.ts";
 import { lint } from "./lib/lint.ts";
 import {
   carriesHumanLabel,
@@ -39,6 +48,8 @@ import {
   UNREVIEWED_EDGE_REASON,
 } from "./lib/model.ts";
 import { runCli } from "./lib/failure.ts";
+import { formatPlaced } from "./lib/placement.ts";
+import { formatReport, planReport } from "./lib/report.ts";
 import { checkPlan, PlanError, parsePlan } from "./lib/plan.ts";
 import { readStamp, recoverPlan } from "./lib/render.ts";
 import { defaultRuntime, type Runtime } from "./lib/runtime.ts";
@@ -73,15 +84,26 @@ function loadPlan(path: string): Plan {
 
 type Prior = NonNullable<ReturnType<typeof recoverPlan>>;
 
-/** The recovered lanes that still hold an open child, plus one placeholder lane for the children no lane covers. */
-function initLanes(open: string[], prior: Prior | null): Plan["lanes"] {
+/**
+ * The recovered lanes that still hold an open child, a lane of its own for
+ * each child added after planning that nothing ties to a sibling, and one
+ * placeholder lane for the children no lane covers.
+ */
+function initLanes(
+  open: string[],
+  prior: Prior | null,
+  placement: InitPlacement,
+): Plan["lanes"] {
   const openSet = new Set(open);
-  const lanes = (prior?.lanes ?? [])
-    .map((l) => ({
-      name: l.name,
-      issues: l.issues.filter((x) => openSet.has(x)),
-    }))
-    .filter((l) => l.issues.length > 0);
+  const lanes = [
+    ...recoveredLanes(prior)
+      .map((l) => ({
+        name: l.name,
+        issues: l.issues.filter((x) => openSet.has(x)),
+      }))
+      .filter((l) => l.issues.length > 0),
+    ...placement.ownLanes,
+  ];
   const laned = new Set(lanes.flatMap((l) => l.issues));
   const unlaned = open.filter((x) => !laned.has(x));
   if (unlaned.length > 0)
@@ -184,6 +206,7 @@ export function initPlan(snap: Snapshot): Plan {
   const openSet = new Set(open);
   const byId = new Map(snap.children.map((child) => [child.identifier, child]));
   const prior = recoverPlan(snap.epic.description);
+  const placement = placeNewChildren(snap, open, prior);
   const edges = initEdges(snap, open, prior);
   const criticalPathRationale = initRationale(snap, open, edges, prior);
   return {
@@ -191,7 +214,7 @@ export function initPlan(snap: Snapshot): Plan {
     intent: prior?.intent ?? "TODO — one line: what the sequence achieves",
     ...(criticalPathRationale ? { criticalPathRationale } : {}),
     edges,
-    lanes: initLanes(open, prior),
+    lanes: initLanes(open, prior, placement),
     closures: [],
     // Recover the requested override, not the live priority: propagation can
     // make the latter equal a successor while the approved request was lower.
@@ -202,9 +225,9 @@ export function initPlan(snap: Snapshot): Plan {
       .filter((b) => b.issues.filter((x) => openSet.has(x)).length >= 2)
       .map((b) => ({ ...b, issues: b.issues.filter((x) => openSet.has(x)) })),
     notes: prior?.notes ?? [],
-    ...(prior?.gates.length
+    ...(recoveredGates(prior).length
       ? {
-          gates: prior.gates.filter(
+          gates: recoveredGates(prior).filter(
             (g) =>
               openSet.has(g.issue) &&
               !carriesHumanLabel(
@@ -214,6 +237,7 @@ export function initPlan(snap: Snapshot): Plan {
           ),
         }
       : {}),
+    ...(placement.placed.length > 0 ? { placed: placement.placed } : {}),
   };
 }
 
@@ -225,6 +249,7 @@ interface Invocation {
     snapshot?: string;
     plan?: string;
     approve?: string;
+    attempt?: string;
     format?: string;
     maxPlanAgeDays?: string;
   };
@@ -272,7 +297,11 @@ function lintCommand(inv: Invocation): number {
       : Number(values.maxPlanAgeDays);
   if (!Number.isFinite(maxAge) || maxAge < 0)
     throw new UsageError("--maxPlanAgeDays must be a non-negative number");
-  const findings = lint(snap, { maxAgeDays: maxAge, nowMs: runtime.nowMs() });
+  const findings = lint(snap, {
+    maxAgeDays: maxAge,
+    nowMs: runtime.nowMs(),
+    scope: runtime.settings().scope,
+  });
   if (values.format === "json") out(JSON.stringify(findings, null, 2));
   else if (findings.length === 0) out("No findings.");
   else
@@ -302,20 +331,91 @@ function initPlanCommand(inv: Invocation): number {
 function proposeCommand(inv: Invocation): number {
   const snap = loadSnapshot(need(inv, inv.values.snapshot, "snapshot"));
   const plan = loadPlan(need(inv, inv.values.plan, "plan"));
-  const problems = checkPlan(snap, plan);
+  const scope = inv.runtime.settings().scope;
+  const problems = checkPlan(snap, plan, scope);
   if (problems.length > 0)
     throw new PlanError(`plan.json problems:\n- ${problems.join("\n- ")}`);
-  const cs = computeChangeset(snap, plan);
+  const cs = computeChangeset(snap, plan, undefined, { scope });
+  const report = planReport(snap, plan, scope);
   inv.out(
     inv.values.format === "json"
-      ? JSON.stringify({ ...cs, digest: digest(cs) }, null, 2)
-      : formatChangeset(cs),
+      ? JSON.stringify(
+          {
+            ...cs,
+            digest: digest(cs),
+            placed: report.placed,
+            scopeCandidates: report.scopeCandidates,
+            movesWithoutRow: report.movesWithoutRow,
+          },
+          null,
+          2,
+        )
+      : formatChangeset(cs, formatReport(report, scope)),
   );
   return EXIT.ok;
 }
 
+/** The changeset's approval rows as one `parked-decision/v1` record, printed or written to `--out`. */
+function decisionCommand(inv: Invocation): number {
+  const snap = loadSnapshot(need(inv, inv.values.snapshot, "snapshot"));
+  const plan = loadPlan(need(inv, inv.values.plan, "plan"));
+  const attempt = inv.values.attempt ?? "1";
+  if (attempt !== "1" && attempt !== "2")
+    throw new UsageError("--attempt must be 1 or 2");
+  const scope = inv.runtime.settings().scope;
+  const problems = checkPlan(snap, plan, scope);
+  if (problems.length > 0)
+    throw new PlanError(`plan.json problems:\n- ${problems.join("\n- ")}`);
+  const decision = approvalDecision(
+    computeChangeset(snap, plan, undefined, { scope }),
+    attempt === "1" ? 1 : 2,
+  );
+  if (decision === null)
+    throw new UsageError(
+      "no row needs approval, so there is no decision to park",
+    );
+  const text = JSON.stringify(decision, null, 2);
+  if (inv.values.out === undefined) inv.out(text);
+  else {
+    writeFileSync(inv.values.out, `${text}\n`);
+    inv.out(`parked decision → ${inv.values.out}`);
+  }
+  return EXIT.ok;
+}
+
+/** What an apply reports: the rows written, those waiting, the children placed, and anything left over. */
+function reportApply(
+  inv: Invocation,
+  r: Awaited<ReturnType<typeof applyPlan>>,
+): void {
+  const { out } = inv;
+  out(
+    `applied ${r.applied.length} row(s)${r.applied.length ? `:\n${r.applied.map((x) => `  - ${x.key}`).join("\n")}` : ""}`,
+  );
+  if (r.pendingApproval.length > 0)
+    out(
+      `${r.pendingApproval.length} row(s) await approval — re-run with --approve ${r.digest} after review (${
+        r.provisional
+          ? "the plan section was written without them, and each child they touch is held as a human gate until then"
+          : "the plan section is written with them"
+      })`,
+    );
+  for (const line of formatPlaced(r.placed)) out(line);
+  // Independent failure paths: a business-rule rejection the tracker
+  // applies after a write returned success, and a failed audit comment,
+  // can both fire on the same apply, so both are reported.
+  if (r.residue.length > 0)
+    out(
+      `RESIDUE — still differing after apply:\n${r.residue.map((x) => `  - ${x.key}`).join("\n")}`,
+    );
+  if (r.auditCommentError)
+    out(
+      `WARNING: the rows above applied, but the audit comment failed to post (${r.auditCommentError}); it will not be retried (the changeset has nothing left to diff). Post the summary on ${epicArg(inv)} by hand if it matters.`,
+    );
+}
+
 async function applyCommand(inv: Invocation): Promise<number> {
-  const { runtime, values, out } = inv;
+  const { runtime, values } = inv;
   const plan = loadPlan(need(inv, values.plan, "plan"));
   if (/^TODO\b/.test(plan.intent))
     throw new UsageError("plan.json intent is still the TODO placeholder");
@@ -328,24 +428,7 @@ async function applyCommand(inv: Invocation): Promise<number> {
     runtime.readContext(tracker),
     runtime.nowMs,
   );
-  out(
-    `applied ${r.applied.length} row(s)${r.applied.length ? `:\n${r.applied.map((x) => `  - ${x.key}`).join("\n")}` : ""}`,
-  );
-  if (r.pendingApproval.length > 0)
-    out(
-      `${r.pendingApproval.length} row(s) await approval — re-run with --approve ${r.digest} after review (the plan section is written with them)`,
-    );
-  // Independent failure paths: a business-rule rejection the tracker
-  // applies after a write returned success, and a failed audit comment,
-  // can both fire on the same apply, so both are reported.
-  if (r.residue.length > 0)
-    out(
-      `RESIDUE — still differing after apply:\n${r.residue.map((x) => `  - ${x.key}`).join("\n")}`,
-    );
-  if (r.auditCommentError)
-    out(
-      `WARNING: the rows above applied, but the audit comment failed to post (${r.auditCommentError}); it will not be retried (the changeset has nothing left to diff). Post the summary on ${epicArg(inv)} by hand if it matters.`,
-    );
+  reportApply(inv, r);
   if (r.residue.length > 0) return EXIT.partial;
   if (r.auditCommentError) return EXIT.auditComment;
   return EXIT.ok;
@@ -370,6 +453,7 @@ export async function main(
       snapshot: { type: "string" },
       plan: { type: "string" },
       approve: { type: "string" },
+      attempt: { type: "string" },
       format: { type: "string" },
       maxPlanAgeDays: { type: "string" },
     },
@@ -386,9 +470,11 @@ export async function main(
       return proposeCommand(inv);
     case "apply":
       return applyCommand(inv);
+    case "decision":
+      return decisionCommand(inv);
     default:
       throw new UsageError(
-        `unknown subcommand "${cmd ?? ""}": snapshot | lint | init-plan | propose | apply | sweep`,
+        `unknown subcommand "${cmd ?? ""}": snapshot | lint | init-plan | propose | apply | decision | sweep`,
       );
   }
 }

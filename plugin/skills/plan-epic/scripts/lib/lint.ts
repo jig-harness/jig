@@ -5,6 +5,7 @@
  */
 
 import { Defect } from "../../../../shared/errors.ts";
+import { readExecutionPlan } from "../../../do-item/scripts/lib/execution-plan.ts";
 import { currentMs, parseMs } from "../../../../shared/time.ts";
 import { findCycle } from "./graph.ts";
 import {
@@ -17,15 +18,23 @@ import {
   type Relation,
   type Snapshot,
 } from "./model.ts";
+import { scopeCandidates } from "./scope.ts";
+import { DEFAULT_SCOPE, type PlanEpicScope } from "./settings.ts";
 import {
   liveBlockEdges,
   liveRenderHash,
   liveStructureHash,
   readStamp,
+  recoverPlan,
 } from "./render.ts";
 
 type Stamp = NonNullable<ReturnType<typeof readStamp>>;
-type Options = { nowMs?: number; maxAgeDays?: number };
+type Options = {
+  nowMs?: number;
+  maxAgeDays?: number;
+  /** `plan_epic.scope`; the defaults when absent. */
+  scope?: PlanEpicScope;
+};
 
 function epicFindings(snap: Snapshot): Finding[] {
   const f: Finding[] = [];
@@ -220,6 +229,59 @@ function planFindings(snap: Snapshot, options: Options): Finding[] {
   return aged ? [aged] : [];
 }
 
+/**
+ * Open children the epic's execution plan block leaves out: the dispatcher
+ * holds each until the epic is planned again. A block that cannot be read is
+ * its own finding, never a crash.
+ */
+function blockFindings(snap: Snapshot, open: Child[]): Finding[] {
+  let block: ReturnType<typeof readExecutionPlan>;
+  try {
+    block = readExecutionPlan(
+      snap.epic.description,
+      snap.settings.executionPlanBlock,
+    );
+  } catch (error) {
+    return [
+      {
+        code: "plan-block-malformed",
+        severity: "warn",
+        message: `the ${snap.settings.executionPlanBlock} block cannot be read (${error instanceof Error ? error.message : String(error)}) — run /jig:plan-epic ${snap.epic.identifier} to write it again`,
+      },
+    ];
+  }
+  if (block === null) return [];
+  const listed = new Set(block.steps.map((s) => s.issue));
+  return open
+    .filter((c) => !listed.has(c.identifier))
+    .map((c) => ({
+      code: "not-in-plan",
+      severity: "warn",
+      issue: c.identifier,
+      message: `is not in the epic's execution plan — the dispatcher holds it until the epic is planned again; re-run /jig:plan-epic ${snap.epic.identifier}`,
+    }));
+}
+
+/** Not-started children that carry a sign the epic's designed scope may not need them (ADR-0031). */
+function candidateFindings(
+  snap: Snapshot,
+  open: Child[],
+  scope: PlanEpicScope,
+): Finding[] {
+  return scopeCandidates(snap, scope, {
+    epicPriority: snap.epic.priority,
+    open: open.map((c) => c.identifier),
+    edges: liveBlockEdges(snap),
+    // The overrides a person approved are recorded in the rendered section.
+    overrides: recoverPlan(snap.epic.description)?.priorityOverrides ?? [],
+  }).map((c) => ({
+    code: "scope-candidate",
+    severity: "info",
+    issue: c.issue,
+    message: `has not started and may not be needed for the epic's designed scope: ${c.evidence.join("; ")}. If the epic's goal and criteria are met without it, a move to a follow-up epic is a row for a person to approve${scope.candidates === "report" ? " (plan_epic.scope.candidates is report, so the planner only reports it)" : ""}`,
+  }));
+}
+
 export function lint(snap: Snapshot, options: Options = {}): Finding[] {
   const open = snap.children.filter((c) => !isTerminal(c.state));
   const openIds = new Set(open.map((c) => c.identifier));
@@ -228,6 +290,8 @@ export function lint(snap: Snapshot, options: Options = {}): Finding[] {
     ...cycleFindings(snap, openIds),
     ...open.flatMap((c) => openChildFindings(snap, c, openIds)),
     ...canceledBlockerFindings(snap, openIds),
+    ...blockFindings(snap, open),
+    ...candidateFindings(snap, open, options.scope ?? DEFAULT_SCOPE),
     ...planFindings(snap, options),
   ];
 }

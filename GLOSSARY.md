@@ -1043,6 +1043,18 @@ make, use the entry's term instead.
   starts only when a person assigns it or opts the host in, since ranking
   grants no authority to start
   ([ADR-0031](docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
+- **Placed child** — an open child of an *epic* that was added after the
+  epic's *execution plan* was last rendered. `/jig:plan-epic` places it in a
+  lane of its own with no edge, since plans default to parallel, and holds it
+  as a *human gate* until a planning session has read it against its open
+  siblings, so an open step with no blocking edge never becomes eligible
+  unexamined.
+- **Scope candidate** — a not-started child of an *epic* that carries a
+  mechanical sign its designed scope may not need it: its priority is below
+  what the epic's priority rule gives the epic's children, or it waits on an
+  unfinished issue outside the epic. A sign is evidence for a person to weigh;
+  a move to a *follow-up epic* is always an approval row
+  ([ADR-0031](docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
 - **Person-checks list** — one standing open issue that holds the checks only
   a person can perform after an epic's designed scope is delivered. At
   closure, person-only tails move there; an epic's own owed operator step is

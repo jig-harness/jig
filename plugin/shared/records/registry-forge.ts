@@ -258,6 +258,16 @@ export const TRACKER: RecordKind[] = [
     meaning:
       "Binds a tracker item to the exact pull request opened for it, where no issue-link line is required, so the item's parent roll-up can tell whether that pull request merged. A link in any other comment is no evidence.",
   },
+  {
+    name: "plan-epic-move-record",
+    medium: "tracker",
+    owner: "skills/plan-epic/scripts/lib/move.ts",
+    at: "a marked comment on an epic, naming the child that left it",
+    markers: ["plan-epic:move"],
+    version: 0,
+    meaning:
+      "The epic planner's record that a person approved moving a not-started child out of the epic, with the reason, the destination, the approved digest and a token every run of that move shares. A rerun that finds it posts no second one and finds the follow-up epic by the token.",
+  },
   plain(
     "tracker",
     "tracker-claim",

@@ -1836,6 +1836,10 @@ issues may be batched.
 | `explain.figure_build_command` | shell command; the figure's stem is appended | none: explainers have no figures | explain | Builds one explainer figure. The [repository commands chapter](protocol/repo-commands.md) gives its invocation, input, answer, exits and deadline. |
 | `plan_epic.ops_check_command` | command line, or a list of words | none: the planner never closes a child waiting on an operator step | plan-epic | Says whether the operator step a child is waiting on (its state is `ops_pending`) is complete. It runs without a shell, with the child's key as its one argument, for at most 60 seconds, and prints one JSON line, `{"complete": true, "evidence": "<text>"}`. Only `complete: true` with evidence lets the planner propose the child's closure, as a row that needs approval; `false`, an empty or malformed line, a non-zero exit or a timeout keeps the child open and is reported. The [repository commands chapter](protocol/repo-commands.md) gives its invocation, input, answer, exits and deadline |
 | `plan_epic.max_plan_age_days` | number of days, 0 or more | `30` | plan-epic | The age after which `lint` and `sweep` call a plan whose structure still matches the tracker old (`plan-aged`), so its comments and scope get another look; the command's `--maxPlanAgeDays` overrides it for one run |
+| `plan_epic.scope.candidates` | `propose`, `report` | `propose` | plan-epic | What the planner does with a not-started child its epic's designed scope may not need ([ADR-0031](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)): `propose` accepts a `moves` entry in `plan.json` for it, as an approval row; `report` only lists it, for a team whose epics do not yet state a goal. No setting turns off a person's approval of a move |
+| `plan_epic.scope.destination` | `follow_up_epic`, `backlog` | `follow_up_epic` | plan-epic | Where a moved child goes: a follow-up epic (a new one, or an open one), linked to the original with the tracker's `related` relation and never its child, or the backlog with no parent |
+| `plan_epic.scope.signs` | `both`, `priority_rule`, `outside_work`, `none` | `both` | plan-epic | Which mechanical signs make a child a candidate beside the planning session's judgment: its priority below the rule's baseline for the epic's children (a child promoted because it blocks other work never counts), and a blocker outside the epic that is not finished. `lint` and `propose` list the candidates the setting counts, and a move naming a sign it leaves out is refused; the judgment that the epic's goal is met without the child is always allowed |
+| `plan_epic.scope.follow_up_type` | `chosen`, or a mapping of the original epic's type to the follow-up epic's type | `chosen` | plan-epic | The type of a new follow-up epic: `chosen` leaves it to the plan's `newEpic.type`; a mapping fixes it from the original's type and refuses a `newEpic.type` that contradicts it |
 
 Each skill's `SKILL.md` explains how its fields are used.
 
@@ -4053,6 +4057,11 @@ explain:
 plan_epic:
   ops_check_command: "<your ops check command>"   # prints {"complete": true|false, "evidence": "..."}; see the Protocol's repo-commands chapter
   max_plan_age_days: 30
+  scope:
+    candidates: propose          # or report
+    destination: follow_up_epic  # or backlog
+    signs: both                  # or priority_rule, outside_work, none
+    follow_up_type: chosen       # or a mapping, such as { Feature: Chore }
 reflection:
   enabled: true
   store: filesystem

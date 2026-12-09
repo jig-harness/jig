@@ -17,9 +17,10 @@ the plan current: the mechanical changes apply on their own, and the
 changes that need judgment wait for one approval from a person.
 
 This is the design of [plan.md](plan.md) item 56. Of the
-[build order](#build-order), steps 1 and 2 are built: the tracker interface
-removes a blocker (`unrelate`), and the planner is the skill at
-`plugin/skills/plan-epic/`. Steps 3 to 7 are open. The reader side is:
+[build order](#build-order), steps 1, 2 and 6 are built: the tracker interface
+removes a blocker (`unrelate`), the planner is the skill at
+`plugin/skills/plan-epic/`, and it keeps a plan current. Steps 3 to 5 and 7
+are open. The reader side is:
 `plugin/skills/do-item/scripts/lib/execution-plan.ts` (the format
 contract, which refuses any field it does not know),
 `select_execution_issue.ts` (the pickup's choice of the next child),
@@ -318,9 +319,9 @@ nobody can approve applies the mechanical rows and stops on the rest, the
 way any dispatched pass stops on a decision: it records the rows and their
 digest as one parked decision with two options, approve as shown or amend
 ([structured-answers.md](structured-answers.md)), which a person answers in
-a word. Until step 6 of the build order, that decision is a plain question
-naming the digest; from step 6, an approval writes only under that digest,
-so one given after the epic moved again writes nothing. The pass started on that answer proposes
+a word. The planner's `decision` command writes that record, and an approval
+writes only under its digest, so one given after the epic moved again writes
+nothing. The pass started on that answer proposes
 once more and parks once more when the rows changed, and after a second
 mismatch it reports the epic as moving too fast to plan unattended and asks
 a person to run the planner.
@@ -397,7 +398,7 @@ and 7 of #309; both issues are children of item 56's epic.
    planner's JSON output for a view to read.
 5. **Footprints.** Each step's footprint, written where the design of #1179
    keeps it. It waits for that record.
-6. **Keeping a plan current.** The mechanical edits for a changed epic,
+6. **Keeping a plan current** (built). The mechanical edits for a changed epic,
    new children placed in parallel, the `is not in the plan` finding, and a
    dispatched pass's approval rows framed as one parked decision with the
    digest. A not-started child the epic's designed scope may not need (the

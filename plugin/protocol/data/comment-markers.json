@@ -369,6 +369,19 @@
     },
     {
       "kind": "active",
+      "name": "plan-epic-move-record",
+      "part": "marker",
+      "marker": "plan-epic:move",
+      "fieldType": null,
+      "fieldRequired": null,
+      "medium": "tracker",
+      "version": 0,
+      "key": null,
+      "writtenBy": "Jig",
+      "meaning": "The epic planner's record that a person approved moving a not-started child out of the epic, with the reason, the destination, the approved digest and a token every run of that move shares. A rerun that finds it posts no second one and finds the follow-up epic by the token."
+    },
+    {
+      "kind": "active",
       "name": "deferred-batch",
       "part": "marker",
       "marker": "defer-batch-key",

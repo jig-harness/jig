@@ -4,6 +4,8 @@
 
 - [The file](#the-file)
 - [Fields](#fields)
+- [Children added after planning: `placed`](#children-added-after-planning-placed)
+- [Moving work out: `moves`](#moving-work-out-moves)
 - [Why the rules are what they are](#why-the-rules-are-what-they-are)
 - [Execution Plan pickup contract](#execution-plan-pickup-contract)
 
@@ -60,10 +62,88 @@ On GitHub Issues the same file names `#101`, `#102` and so on.
 | `gates[]` | no | Extra per-issue `human` checkpoints for open children without the human-in-the-loop label; each requires a reason. The label `issue_tracker.labels.hitl`, and any of its `<hitl>:<stakeholder>` facets, always makes a human gate and the plan cannot weaken it. A gate is a hexagon in the graph and `/jig:do-item` honours it at pickup. |
 | `batches[]` | no | At least two open children each; rendered as advisory candidates. `/jig:work-batch` selects from fresh live candidates at pickup. |
 | `notes[]` | no | Rendered verbatim: gaps, splits, cross-epic context. |
+| `placed[]` | no | Open children added since the last rendered plan, each `{ "issue", "assessed" }`; `init-plan` writes it. [Below](#children-added-after-planning-placed). |
+| `moves[]` | no | Not-started children the plan moves out of the epic, each an approval row. [Below](#moving-work-out-moves). |
 
 Every string is a single line: a line break in a reason would open a Markdown
 block the plan never had, so the parser refuses it. A lane name holds no `*` or
 backtick, since it is rendered in bold.
+
+## Children added after planning: `placed`
+
+A child that is open and was not in the last rendered plan is **placed**.
+`init-plan` writes `"placed": [{ "issue": "ENG-110", "assessed": false }]` and
+gives each new child that no live blocker ties to an open sibling a lane of its
+own, named `<KEY> — added after planning`, with no edge: plans default to
+parallel. A new child that does have a live blocker with a sibling keeps the
+`TODO` lane and the `TODO` reason on that edge, as any unreviewed relation does.
+Each entry must be an open child, once.
+
+- **`assessed: false` holds the child.** The section and its block list it as a
+  human gate with the reason "added after planning; held until a planning
+  session assesses it against its open siblings", so an open step with no
+  blocking edge never becomes eligible unexamined. The hold is derived, never
+  written to `gates[]` (`propose` refuses a gate that uses it).
+- **The session sets `assessed` to `true`** after reading the child's
+  description and comments and finding no dependency or overlap with an open
+  sibling, or after giving it the edges it needs. The hold is gone from the next
+  render.
+- **An edge for a placed child, and its rule priority, are approval rows.** An
+  `edges[]` entry with a placed child at either end, and a priority change the
+  rule gives it (an override is a priority change too), wait for the approval;
+  a child that already has the rule's value has no row.
+- **A provisional section.** When every row awaiting approval is such a row (or
+  a move), `apply` without `--approve` still writes the rows that apply on their
+  own and a section that leaves the awaiting edges and priorities out, with
+  every child they touch held as a human gate ("held until the approval of its
+  pending plan change"). The approved run writes the full section without the
+  hold. The digest hashes only the rows awaiting approval, so the provisional
+  section never changes it. With any other kind of row awaiting approval, no
+  section is written before the approval.
+- **`propose` and `apply` name each placed child**, whether it was assessed, and
+  whether it stands alone in a lane with no edge, so a person can give it one.
+
+## Moving work out: `moves`
+
+A child the epic's designed scope does not need can leave for a follow-up epic
+([ADR-0031](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
+
+```json
+"moves": [
+  {
+    "issue": "ENG-120",
+    "sign": "outside-work",
+    "reason": "waits on another team's API, which nobody has scheduled",
+    "to": { "newEpic": { "title": "Follow-up: partner API work", "type": "Chore" } }
+  }
+]
+```
+
+- `sign` is `not-needed` (the epic's goal and criteria are met without it, the
+  session's judgment), `priority-rule` (below the baseline the rule gives the
+  epic's children) or `outside-work` (a blocker outside the epic that is not
+  finished). `lint` and `propose` list the children that carry a mechanical
+  sign; `plan_epic.scope.signs` says which signs count, and `not-needed` always
+  does.
+- `to` names exactly one of `{ "epic": "<KEY>" }` (an open follow-up epic),
+  `{ "newEpic": { "title", "type"? } }` (filed unassigned, with the epic label)
+  and `{ "backlog": true }` (no parent). `plan_epic.scope.destination` allows
+  the epic forms or the backlog, and `plan_epic.scope.follow_up_type`, when a
+  mapping, fixes `newEpic.type` from the original epic's type and refuses a
+  contradicting one. The destination is never the original epic.
+- Only a child that has not started moves: its state is triage, backlog or
+  unstarted. `propose` refuses any other, and `apply` checks again, with a fresh
+  read and for a claim and an open pull request, before it writes; an answer it
+  cannot read refuses the move.
+- A moved child leaves the plan: it appears in no lane, edge, closure, override,
+  batch or gate. `plan_epic.scope.candidates: report` refuses every move.
+- **A move is always an approval row.** Until it is approved, a provisional
+  section holds the child as a human gate in the lane `Pending scope move`.
+- **Apply order**, so a rerun finishes it and never files twice: the record on
+  the original epic (a comment with the child, the reason, the destination, the
+  approved digest and a token), the new follow-up epic (found again by its token
+  if an earlier run filed it), the `related` relations (the follow-up epic and
+  the child, each to the original epic), and the reparenting last.
 
 ## Why the rules are what they are
 

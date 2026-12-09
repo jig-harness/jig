@@ -6,6 +6,9 @@
  * Contract: references/plan-schema.md.
  */
 
+import { checkPlacedAndMoves, parseMoves, parsePlaced } from "./plan-moves.ts";
+import { DEFAULT_SCOPE, type PlanEpicScope } from "./settings.ts";
+import { arr, fail, id, onlyKeys, PlanError, s } from "./plan-parse-helpers.ts";
 import {
   criticalPath,
   type Edge,
@@ -17,7 +20,6 @@ import {
   type Child,
   type ConflictSurfaceKind,
   carriesHumanLabel,
-  ISSUE_IDENTIFIER_PATTERN,
   isOpsPending,
   isRecord,
   isTerminal,
@@ -29,6 +31,8 @@ import {
   type StateRef,
   UNREVIEWED_EDGE_REASON,
 } from "./model.ts";
+
+export { PlanError };
 
 const PLAN_KEYS = new Set([
   "epic",
@@ -42,6 +46,8 @@ const PLAN_KEYS = new Set([
   "batches",
   "notes",
   "gates",
+  "placed",
+  "moves",
 ]);
 const SURFACE_KINDS = new Set<ConflictSurfaceKind>([
   "repository-files",
@@ -49,49 +55,6 @@ const SURFACE_KINDS = new Set<ConflictSurfaceKind>([
   "shared-data",
   "external-system",
 ]);
-
-/** A plan.json that is malformed or does not fit the epic — a usage error, not a crash. */
-export class PlanError extends Error {}
-
-function fail(msg: string): never {
-  throw new PlanError(`plan.json: ${msg}`);
-}
-function s(v: unknown, where: string): string {
-  if (typeof v !== "string" || v.trim() === "")
-    fail(`${where}: expected a non-empty string`);
-  // Every string field parsed through here ends up rendered inline as prose
-  // (a bullet, a table cell) by renderPlan/formatChangeset. An embedded
-  // newline can open a new Markdown block — a heading, a table row — that
-  // was never part of the approved changeset: a closure/edge/override reason
-  // containing `\n## Later` would inject a heading readStamp and
-  // spliceSection mistake for the section boundary, and one containing
-  // `\n| x | y |` would inject an apparent extra row into the approval
-  // table. Banning it here, once, closes every call site at once rather than
-  // escaping at each render call.
-  if (/[\r\n]/.test(v))
-    fail(`${where}: must not contain a newline (rendered inline in the plan)`);
-  return v;
-}
-function id(v: unknown, where: string): string {
-  const x = s(v, where);
-  if (!ISSUE_IDENTIFIER_PATTERN.test(x))
-    fail(`${where}: "${x}" is not an issue identifier`);
-  return x;
-}
-function arr(v: unknown, where: string): unknown[] {
-  if (v === undefined) return [];
-  if (!Array.isArray(v)) fail(`${where}: expected a list`);
-  return v;
-}
-
-function onlyKeys(
-  value: Record<string, unknown>,
-  keys: string[],
-  where: string,
-): void {
-  for (const key of Object.keys(value))
-    if (!keys.includes(key)) fail(`${where}: unknown key "${key}"`);
-}
 
 /** A lane name is rendered inside `**…:**`; `*` would break that markup and the re-plan recovery. */
 function laneName(v: unknown, where: string): string {
@@ -306,16 +269,23 @@ export function parsePlan(raw: unknown): Plan {
       ? {}
       : { gates: arr(raw.gates, "gates").map((x, i) => parseGate(x, i)) }),
   };
+  const placed = parsePlaced(raw.placed);
+  if (placed !== undefined) plan.placed = placed;
+  const moves = parseMoves(raw.moves);
+  if (moves !== undefined) plan.moves = moves;
   if (raw.epicPriority !== undefined)
     plan.epicPriority = prio(raw.epicPriority, "epicPriority");
   return plan;
 }
 
-/** Children still open once the plan's closures land. */
+/** Children still open once the plan's closures land and its moves leave the epic. */
 export function projectedOpen(snap: Snapshot, plan: Plan): string[] {
-  const closing = new Set(plan.closures.map((c) => c.issue));
+  const leaving = new Set([
+    ...plan.closures.map((c) => c.issue),
+    ...(plan.moves ?? []).map((m) => m.issue),
+  ]);
   return snap.children
-    .filter((c) => !isTerminal(c.state) && !closing.has(c.identifier))
+    .filter((c) => !isTerminal(c.state) && !leaving.has(c.identifier))
     .map((c) => c.identifier);
 }
 
@@ -642,7 +612,11 @@ function checkCycle({ plan, open, problems }: Check): void {
  * so the planner fixes them in one pass. The snapshot carries the ops check's
  * answer for each child waiting on an operator step.
  */
-export function checkPlan(snap: Snapshot, plan: Plan): string[] {
+export function checkPlan(
+  snap: Snapshot,
+  plan: Plan,
+  scope: PlanEpicScope = DEFAULT_SCOPE,
+): string[] {
   const byId = new Map(snap.children.map((c) => [c.identifier, c]));
   const check: Check = {
     snap,
@@ -662,5 +636,6 @@ export function checkPlan(snap: Snapshot, plan: Plan): string[] {
   checkLanes(check);
   checkBatches(check);
   checkCycle(check);
+  checkPlacedAndMoves(snap, plan, scope, check.open, check.problems);
   return check.problems;
 }
