@@ -1,5 +1,6 @@
 import { keyFromBranch } from "../../../skills/do-item/scripts/lib/tracker/keys.ts";
 import { run, type RunResult } from "../../../shared/proc.ts";
+import { currentMs } from "../../../shared/time.ts";
 import { followupBranch, isCommitOid } from "./followup-checkout.ts";
 import { diagnostic, omissions } from "./process-diagnostic.ts";
 import { createDiagnosticRedactor } from "./process-spool.ts";
@@ -65,9 +66,9 @@ async function wholeHistoryUnproven(
   path: string,
   signal?: AbortSignal,
 ): Promise<string | null> {
-  const started = Date.now();
+  const started = currentMs();
   const left = () =>
-    Math.max(1, Math.ceil(PROOF_BUDGET_SEC - (Date.now() - started) / 1000));
+    Math.max(1, Math.ceil(PROOF_BUDGET_SEC - (currentMs() - started) / 1000));
   const shallow = await git(
     path,
     ["rev-parse", "--is-shallow-repository"],
