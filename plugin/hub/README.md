@@ -300,9 +300,9 @@ older than the bound or absent sends that evaluation to the forge, and so
 does a read the hub does not answer or refuses, after which the pass reads
 the forge for a minute before it asks again; a family the copy holds only
 in part, such as a check run kept before the copy kept its app, is read on
-the forge. An evaluation served from the copy answers only a wait: a
-verdict that ends the wait, and every read that guards a write, are the
-forge's. A pass's comments and reviews from the copy are trusted by their
+the forge. An evaluation served from the copy answers only a wait for the
+reviewer: whether GitHub shows a push, a verdict that ends the wait, and
+every read that guards a write, are the forge's. A pass's comments and reviews from the copy are trusted by their
 author's login, as the forge's are; the copy's author association is never
 read. Each evaluation is counted on the host's outbound ledger as
 `drive-status hub evaluation served` or

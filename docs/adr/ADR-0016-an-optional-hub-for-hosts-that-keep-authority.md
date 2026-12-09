@@ -442,11 +442,12 @@ reads the forge as it would without a hub wherever the hub cannot serve:
   at its limits, older than the bound or absent, and a hub that does not
   answer or refuses, send the whole evaluation to the forge; a family the
   copy holds only in part is read on the forge.
-- **Waits only.** An evaluation the copy serves answers only a wait the
-  change feed can end. Where it would enumerate the work or check the pull
-  request again before a terminal claim, the evaluation is gathered again
-  from the forge, so every verdict that ends a wait, and every read that
-  guards a write, rests on the forge. A comment or review from the copy is
+- **Waits only.** An evaluation the copy serves answers only a wait for
+  the reviewer that the change feed can end; whether the forge shows a push
+  is the forge's to answer. Where it would enumerate the work or check the
+  pull request again before a terminal claim, the evaluation is gathered
+  again from the forge, so every verdict that ends a wait, and every read
+  that guards a write, rests on the forge. A comment or review from the copy is
   trusted by its author's login, as one listed on the forge is; the copy's
   author association is never read. A hub that lies can make a pass wait,
   never end its wait.

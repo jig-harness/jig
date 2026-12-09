@@ -2204,8 +2204,8 @@ Other signed retry delays can extend the wait before asking the hub again.
 One hub `read` under the watch credential, confirmed within 10 minutes,
 serves the header, the head's check runs and statuses, the reviews and the
 conversation comments wherever the copy holds them whole; every other read
-goes to GitHub. A served evaluation reports only `AWAITING_REVIEWER`,
-`STALE_REVIEW` or `HEAD_LAG`: any verdict that would end the wait, and every
+goes to GitHub. A served evaluation reports only `AWAITING_REVIEWER` or
+`STALE_REVIEW`: `HEAD_LAG`, any verdict that would end the wait, and every
 read that guards a write (`stillOnHead`, mark-ready, push, thread and
 ledger checks), is gathered again from GitHub. A copy that is stale, held at
 the hub's limits, absent or not answered sends the evaluation to GitHub as

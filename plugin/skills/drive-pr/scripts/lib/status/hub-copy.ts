@@ -22,8 +22,10 @@
  * that does not answer and a refusal all send the whole evaluation to the
  * forge, the waiting cache's path included (`evaluate.ts`).
  *
- * A served evaluation answers only a wait the change feed can end
- * (`HubWait.holds`). It reads nothing that only a verdict needs: where the
+ * A served evaluation answers only a wait for the reviewer that the change
+ * feed can end (`HubWait.holds`): a wait for GitHub to show a push
+ * (`HEAD_LAG`) is GitHub's own to answer. It reads nothing that only a
+ * verdict needs: where the
  * evaluation would enumerate the work (the review threads and summary
  * findings) or re-read the pull request before a terminal claim
  * (`stillOnHead`, the closure re-check), it stops (`servedStop`), and the
@@ -74,7 +76,7 @@ export const PASS_BOUND_MS = 10 * 60_000;
 export const READ_REST_MS = 60_000;
 
 /** The deadline of one read: the hub answers from its copy, or reads through within a second. */
-const READ_MS = 2_000;
+export const READ_MS = 2_000;
 
 /** The families an evaluation can take from the copy. */
 export type HubFamily = "pull" | "checks" | "statuses" | "reviews" | "comments";
@@ -88,7 +90,12 @@ type FamilyWhy =
   | "malformed";
 
 /** Why a whole evaluation reads the forge. */
-type EvaluationWhy = PassReadCode | "resting" | "header" | "ends-wait";
+type EvaluationWhy =
+  | PassReadCode
+  | "resting"
+  | "budget"
+  | "header"
+  | "ends-wait";
 
 const SHA = /^[0-9a-f]{40,64}$/;
 
@@ -367,8 +374,11 @@ export function servedStop(): boolean {
 }
 
 export interface HubReadsDependencies extends Pick<Clock, "now"> {
-  /** One `read` of the pull request, confirmed no earlier than `notOlderThan`. */
-  read(notOlderThan: number): Promise<Outcome<HubHeld, PassReadCode>>;
+  /** One `read` of the pull request, confirmed no earlier than `notOlderThan`, within `timeoutMs`. */
+  read(
+    notOlderThan: number,
+    timeoutMs: number,
+  ): Promise<Outcome<HubHeld, PassReadCode>>;
   /** Whether a state is a wait the change feed can end (`HubWait.holds`). */
   holds(state: string): boolean;
   /** Add `count` to the ledger row `operation`, in `unit`. */
@@ -395,14 +405,23 @@ export class HubReads {
    * One evaluation through the copy: the served wait's exit code, the exit
    * code of the same evaluation gathered again from the forge when the copy
    * led to a verdict that ends the wait, or null when the copy was not used
-   * (the caller then evaluates as without a hub).
+   * (the caller then evaluates as without a hub). `leftSec`, the whole
+   * seconds the caller has left of its `--timeout` (undefined for its
+   * first evaluation), bounds the read, and a spent one sends the
+   * evaluation to the forge, which says the budget is spent.
    */
   async evaluate(
     report: { state: string },
     evaluateFresh: () => Promise<number>,
+    leftSec?: number,
   ): Promise<number | null> {
     if (this.deps.now() < this.restUntil) return this.direct("resting");
-    const held = await this.deps.read(this.deps.now() - PASS_BOUND_MS);
+    const timeoutMs = Math.min(READ_MS, (leftSec ?? Infinity) * 1000);
+    if (timeoutMs <= 0) return this.direct("budget");
+    const held = await this.deps.read(
+      this.deps.now() - PASS_BOUND_MS,
+      timeoutMs,
+    );
     if (!held.ok) {
       const { code, reason } = held.failure;
       if (code === "unanswered" || code === "refused") {
@@ -418,7 +437,13 @@ export class HubReads {
         `the hub's copy does not hold the pull request's header whole (${copy.families().get("pull")})`,
       );
     const code = await scope.run(copy, evaluateFresh);
-    if (code === 4 && this.deps.holds(report.state)) {
+    // A wait for GitHub to show a push is GitHub's own to answer: only it
+    // says whether the push landed, so the copy never holds a pass there.
+    if (
+      code === 4 &&
+      report.state !== "HEAD_LAG" &&
+      this.deps.holds(report.state)
+    ) {
       this.served(copy);
       return code;
     }
@@ -473,11 +498,11 @@ export function hubReadsFor(
   );
   return new HubReads(repository, pull.pr, {
     ...deps,
-    read: (notOlderThan) =>
+    read: (notOlderThan, timeoutMs) =>
       readPassPull(
         watch,
         { repository, pull: Number(pull.pr) },
-        { notOlderThan, timeoutMs: READ_MS },
+        { notOlderThan, timeoutMs },
       ),
     record(operation, unit, count) {
       recordCall({

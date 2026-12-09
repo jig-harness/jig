@@ -14,6 +14,7 @@ import {
   hubCopy,
   HubReads,
   PASS_BOUND_MS,
+  READ_MS,
   READ_REST_MS,
   servedStop,
 } from "../scripts/lib/status/hub-copy.ts";
@@ -363,14 +364,16 @@ describe("the copy's comments are trusted as the forge's are", () => {
 function reads(answers: Array<Outcome<HubHeld, PassReadCode>>) {
   let now = AT;
   const asked: number[] = [];
+  const deadlines: number[] = [];
   const records: string[] = [];
   const notes: string[] = [];
   const hub = new HubReads(REPOSITORY, "999", {
     now: () => now,
     holds: (state) =>
       ["AWAITING_REVIEWER", "STALE_REVIEW", "HEAD_LAG"].includes(state),
-    read: async (notOlderThan) => {
+    read: async (notOlderThan, timeoutMs) => {
       asked.push(notOlderThan);
+      deadlines.push(timeoutMs);
       return answers.shift() ?? failed("absent", "no copy");
     },
     record: (operation, unit, count) =>
@@ -380,6 +383,7 @@ function reads(answers: Array<Outcome<HubHeld, PassReadCode>>) {
   return {
     hub,
     asked,
+    deadlines,
     records,
     notes,
     advance: (ms: number) => {
@@ -398,6 +402,22 @@ describe("an evaluation through the copy", () => {
       return 4;
     });
     expect(run.asked).toEqual([AT - PASS_BOUND_MS]);
+  });
+
+  test("a read is bounded by what is left of the caller's budget, and none is made with none left", async () => {
+    const run = reads([ok(held(whole())), ok(held(whole()))]);
+    const report = { state: "" };
+    const fresh = async () => {
+      report.state = "AWAITING_REVIEWER";
+      return 4;
+    };
+    expect(await run.hub.evaluate(report, fresh)).toBe(4);
+    expect(await run.hub.evaluate(report, fresh, 1)).toBe(4);
+    expect(await run.hub.evaluate(report, fresh, 0)).toBeNull();
+    expect(run.deadlines).toEqual([READ_MS, 1_000]);
+    expect(run.records.at(-1)).toBe(
+      "drive-status hub evaluation direct (budget) [1 evaluations]",
+    );
   });
 
   test("a wait the change feed can end is the copy's, counted with each family it served", async () => {
@@ -432,6 +452,8 @@ describe("an evaluation through the copy", () => {
       ["ROUND_READY", 0],
       ["INDETERMINATE", 1],
       ["HEAD_MOVED", 4],
+      // Whether GitHub shows the push is GitHub's to answer.
+      ["HEAD_LAG", 4],
     ] as const) {
       const run = reads([ok(held(whole()))]);
       const report = { state: "" };

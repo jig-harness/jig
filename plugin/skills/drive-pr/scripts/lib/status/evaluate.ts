@@ -147,7 +147,9 @@ export async function evaluate(
 ): Promise<number> {
   return withObservedEvaluation(async () => {
     const fresh = () => evaluateFresh(ctx, report);
-    const served = (await ctx.hubReads?.evaluate(report, fresh)) ?? null;
+    const served =
+      (await ctx.hubReads?.evaluate(report, fresh, ctx.budgetLeftSec?.())) ??
+      null;
     if (served === null)
       return ctx.waitingCache
         ? ctx.waitingCache.evaluate(ctx, report, fresh)

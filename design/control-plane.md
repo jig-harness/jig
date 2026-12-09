@@ -950,10 +950,11 @@ instead, and read the forge only when their target moved.
   waiting cache can reuse the report it held. A copy the hub held at its
   limits, older than the bound or absent, and a hub that does not answer or
   refuses, send the whole evaluation to the forge. An evaluation served
-  from the copy answers only a wait the feed can end: one that would end
-  the wait is gathered again from the forge, and every read that guards a
-  write is a forge read, so a hub that lies can make a pass wait but never
-  end its wait. A subscriber that is not woken makes no forge call, but for
+  from the copy answers only a wait for the reviewer that the feed can end:
+  one that would end the wait, or that waits for the forge to show a push,
+  is gathered again from the forge, and every read that guards a write is a
+  forge read, so a hub that lies can make a pass wait but never end its
+  wait. A subscriber that is not woken makes no forge call, but for
   one: a drive pass whose wait reaches its backoff's ceiling
   (`review.reviewer_poll_max_seconds`, 5 minutes by default) reads once, as
   an unchanged pull request is polled without a hub, since a reviewer's run
