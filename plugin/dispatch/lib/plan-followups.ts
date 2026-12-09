@@ -127,7 +127,7 @@ export interface FollowupInput {
   /** The launch records of follow-ups whose spent pending arm the tick read again as settled (`arm-reread.ts`). */
   armsSettled?: ReadonlySet<string>;
   /** The unreportable terminals a person waived, by pull request and workspace. */
-  terminalWaivers?: TerminalWaivers;
+  terminalWaivers?: TerminalWaivers | undefined;
   nowMs: number;
 }
 

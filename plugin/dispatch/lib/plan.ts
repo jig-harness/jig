@@ -290,9 +290,7 @@ export function planTick(input: PlanInput): Plan {
         owner: input.shared?.owner ?? true,
         retried: input.retried ?? new Set(),
         rerunsHeld: input.rerunsHeld ?? null,
-        ...(input.terminalWaivers === undefined
-          ? {}
-          : { terminalWaivers: input.terminalWaivers }),
+        terminalWaivers: input.terminalWaivers,
         ...(input.armsSettled === undefined
           ? {}
           : { armsSettled: input.armsSettled }),

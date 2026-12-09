@@ -200,8 +200,8 @@ const FACTS: Partial<
   "pickup-question": pickupQuestionFacts,
   "pickup-ended": pickupEndedFacts,
   "busy-holder": (action) => needsPersonFacts(action, null),
-  "needs-person": (action) => needsPersonFacts(action, prOf(action.target)),
-  "stopped-unknown": (action) => needsPersonFacts(action, prOf(action.target)),
+  "needs-person": (action) => personFacts(action, prOf(action.target)),
+  "stopped-unknown": (action) => personFacts(action, prOf(action.target)),
 };
 
 /** The facts the tick frames a need's decision from; `null` for a cause it frames none for. */
@@ -224,6 +224,27 @@ function factsOf(action: NeedAction, ctx: StationContext): StationFacts | null {
   return FACTS[action.cause]?.(action, ctx) ?? null;
 }
 
+/** A follow-up's need is no drive's: it is framed by what holds it, its workspace's unreportable terminals. */
+function personFacts(
+  action: Action & { cause: NeedCause },
+  pr: number | null,
+): StationFacts | null {
+  return text(action.evidence, "stage") === "followup"
+    ? followupTerminalsFacts(action.evidence, pr)
+    : needsPersonFacts(action, pr);
+}
+
+/** A follow-up's need is held by its workspace's unreportable terminals; `null` when it names no pull request or workspace. */
+function followupTerminalsFacts(
+  evidence: Evidence,
+  pr: number | null,
+): StationFacts | null {
+  const workspace = text(evidence, "workspace");
+  return pr === null || workspace === null
+    ? null
+    : { kind: "followup-terminals", pr, workspace };
+}
+
 function needsPersonFacts(
   action: Action & { cause: NeedCause },
   pr: number | null,
@@ -235,14 +256,6 @@ function needsPersonFacts(
   if (holder !== null && branch !== null)
     return { kind: "checkout", target, branch, path: holder };
   // A held drive moves once its hold is settled: re-arming it would be refused.
-  // A follow-up's need is no drive's: it is framed by what holds it, its
-  // workspace's unreportable terminals.
-  if (text(evidence, "stage") === "followup") {
-    const workspace = text(evidence, "workspace");
-    return pr === null || workspace === null
-      ? null
-      : { kind: "followup-terminals", pr, workspace };
-  }
   if (pr === null || text(evidence, "heldSince") !== null) return null;
   const exit = evidence.exit;
   const readReason = text(evidence, "probeReason");
