@@ -7,6 +7,9 @@
  * did not place, in the plan's order. A pickup whose lane a weight of 0 took
  * out of rotation is withheld and reported, so a paused lane starts nothing.
  *
+ * A batch's claims each take a start, so a batch holds together only members
+ * that stand next to each other in the order (`priorities-batch-split.ts`).
+ *
  * The order only says which work is owed the next start: capacity stays the
  * host's (load admission, each account's slots and walls), and each launch
  * still reads its item again and may wait. A pickup that cannot start passes
@@ -21,6 +24,12 @@ import {
 import type { RankerOutput } from "../../shared/priorities/ranker.ts";
 import type { ItemClass } from "./allocation-store.ts";
 import { batchItemsOf } from "./queue-batch.ts";
+import {
+  membersOf,
+  partsOf,
+  regroup,
+  splitBatches,
+} from "./priorities-batch-split.ts";
 import type { Action } from "./types.ts";
 import {
   policyReason,
@@ -78,9 +87,11 @@ interface Places {
 /**
  * Reorder `actions`' pickups by `ranking`, keeping every other action where
  * it stands. `classes` is each item's lane as the ranking classified it. A
- * batch member whose lane is out of rotation leaves the batch; a batch whose
- * lead is in such a lane is withheld whole, since its launch reads its items
- * through the lead.
+ * batch member whose lane is out of rotation leaves the batch, the lead
+ * included: the others start under one of their own. A batch that does not
+ * carry its members' own pickups is withheld whole when its lead's lane is
+ * out of rotation, since its launch reads its items through the lead, and is
+ * never split.
  */
 export function enforcePickupOrder(
   actions: readonly Action[],
@@ -110,23 +121,32 @@ export function enforcePickupOrder(
         : policyReason(policy, item);
     return why === null ? null : { target, lane: "unallocated", why };
   };
-  const placed: Placed[] = [];
   const withheld: EnforcedOrder["withheld"] = [];
+  const kept: Array<{ action: Action; index: number }> = [];
   actions.forEach((action, index) => {
     if (action.stage !== "pickup" || action.relaunch !== undefined) return;
-    const kept = withoutPaused(action, blocked, withheld, classes);
-    if (kept !== null) placed.push(place(kept, index, places, classes));
+    const left = withoutPaused(action, blocked, withheld, classes);
+    if (left !== null) kept.push({ action: left, index });
   });
+  const placed = splitBatches(kept, (key, index) =>
+    rankOf(places, key, index),
+  ).map((p) => place(p.action, p.index, places, classes));
   placed.sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1]);
   const queue = placed.map((p) => p.action);
+  const slots = actions.filter(
+    (a) => a.stage === "pickup" && a.relaunch === undefined,
+  ).length;
   const out: Action[] = [];
+  let filled = 0;
   for (const action of actions)
     if (action.stage !== "pickup" || action.relaunch !== undefined)
       out.push(action);
-    else {
+    else if (++filled < slots) {
       const next = queue.shift();
       if (next !== undefined) out.push(next);
     }
+    // The last pickup's slot takes the rest, the pieces of a split batch included.
+    else out.push(...queue.splice(0));
   return {
     actions: out,
     order: { starts: placed.map((p) => p.start), withheld },
@@ -154,7 +174,15 @@ const PAUSED =
 
 type Withheld = EnforcedOrder["withheld"][number];
 
-/** Hold a blocked lead's entire batch, or remove only the blocked members. */
+/** Where the ranking puts one item: tier (ranked, unallocated, other) and place; an item it did not place keeps its pickup's place in the plan. */
+function rankOf(places: Places, key: string, index: number): [number, number] {
+  const ranked = places.positions.get(key);
+  if (ranked !== undefined) return [0, ranked.at];
+  const loose = places.unallocated.get(key);
+  return loose === undefined ? [2, index] : [1, loose.at];
+}
+
+/** Remove the blocked members, a blocked lead included where the batch can start under another; else hold a blocked lead's entire batch. */
 function withoutPaused(
   action: Action,
   blocked: (key: string) => Withheld | null,
@@ -164,6 +192,8 @@ function withoutPaused(
   const lead = blocked(action.target);
   const batch = batchItemsOf(action.evidence.batchItems);
   const members = batch.ok ? (batch.value ?? []) : [];
+  if (lead !== null && members.length > 1 && partsOf(action) !== null)
+    return withoutLead(action, lead, blocked, withheld);
   if (lead !== null) {
     withheld.push(
       lead,
@@ -199,6 +229,36 @@ function withoutPaused(
         ? evidence
         : { ...evidence, batchItems: JSON.stringify(kept) },
   };
+}
+
+/** A batch whose lead is held: its other members start without it, under one of their own. */
+function withoutLead(
+  action: Action,
+  lead: Withheld,
+  blocked: (key: string) => Withheld | null,
+  withheld: Withheld[],
+): Action | null {
+  withheld.push({ ...lead, why: `${lead.why}; its batch starts without it` });
+  const removed = [action.target];
+  const kept: string[] = [];
+  for (const key of membersOf(action).slice(1)) {
+    const hold = blocked(key);
+    if (hold === null) kept.push(key);
+    else {
+      removed.push(key);
+      withheld.push({
+        ...hold,
+        why: `${hold.why}; left out of ${action.target}'s batch`,
+      });
+    }
+  }
+  return kept.length === 0
+    ? null
+    : regroup(
+        action,
+        kept,
+        `${removed.join(", ")} left out under the priorities policy`,
+      );
 }
 
 function behindLead(
@@ -288,12 +348,7 @@ function place(
   };
 }
 
-/** The items a pickup starts: its target, and a batch's members. */
-export function membersOf(action: Action): string[] {
-  const batch = batchItemsOf(action.evidence.batchItems);
-  const members = batch.ok ? (batch.value ?? []).map((m) => m.key) : [];
-  return [action.target, ...members.filter((k) => k !== action.target)];
-}
+export { membersOf };
 
 /** The key with the smallest place, or `null` when none has one. */
 function best(
