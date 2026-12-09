@@ -82,6 +82,13 @@ export type HubReadTarget =
 export interface HubHeldFact {
   value: unknown;
   version?: number;
+  /**
+   * When the copy wrote the fact's current value; absent from a fixture or a
+   * hub that does not say. A webhook write replaces a value without a new
+   * `confirmedAt`, so only equal `copiedAt` says the current value came from
+   * the read that confirmed it, and one that does not say is not served.
+   */
+  copiedAt?: number | null;
   confirmedAt: number | null;
 }
 
@@ -176,6 +183,7 @@ function heldTarget(value: unknown, notOlderThan: number): HubHeld | null {
     facts[name] = {
       value: fact.value,
       ...(validRevision(fact.version) ? { version: fact.version } : {}),
+      copiedAt: validRevision(fact.copiedAt) ? fact.copiedAt : null,
       confirmedAt: validRevision(fact.confirmedAt) ? fact.confirmedAt : null,
     };
   }

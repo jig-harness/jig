@@ -12,10 +12,12 @@
  *    live secret of the source (two while one replaces the other), before
  *    anything is parsed; a delivery that does not verify answers 401 and
  *    leaves nothing behind.
- * 3. **Rate**: at most 100 deliveries a second per source, counted in
- *    storage by one conditional statement; above it, 429. GitHub's
- *    refused deliveries come back through the redrive job
- *    (`redrive.ts`); Linear retries its own.
+ * 3. **Rate**: per source, at most 500 deliveries in any one second
+ *    (a CI fan-out is one burst) and at most 100 a second on average over
+ *    any 10 seconds, counted in storage by one
+ *    conditional statement; a delivery above either is answered 429 and
+ *    not counted. GitHub's refused deliveries come back through the
+ *    redrive job (`redrive.ts`); Linear retries its own.
  * 4. **Parse and route**: a GitHub delivery belongs to its repository's
  *    partition, or the directory's when it names none. Linear deliveries
  *    go to the directory, since no repository maps to a Linear issue yet;
@@ -76,8 +78,16 @@ import { bodyHash, signedBy } from "./webhook-signature.ts";
 
 /** The largest body taken: GitHub's own cap on a payload. */
 export const WEBHOOK_BODY_LIMIT = 25 * 1024 * 1024;
-/** The most deliveries a second one source may send. */
+/** The most deliveries one source may send in any one second. */
+export const WEBHOOK_BURST = 500;
+/** The sustained rate: the most deliveries a second one source may send on average over the window. */
 export const DELIVERIES_PER_SECOND = 100;
+/**
+ * How many seconds the sustained rate is averaged over, the second of the
+ * delivery included. Shorter than the retention of the second counts
+ * (`RETENTION.webhookRate`), which the window reads.
+ */
+export const WEBHOOK_RATE_WINDOW_SECONDS = 10;
 /** The bytes of unapplied delivery bodies one partition holds at most: 100 MiB. */
 const BODY_BUDGET = 100 * 1024 * 1024;
 /** How far a Linear delivery's own timestamp may be from the clock. */
@@ -326,7 +336,9 @@ async function verify(
     {
       source,
       secondAt: Math.floor(request.receivedAt / 1000) * 1000,
-      cap: DELIVERIES_PER_SECOND,
+      burst: WEBHOOK_BURST,
+      windowSeconds: WEBHOOK_RATE_WINDOW_SECONDS,
+      windowCap: DELIVERIES_PER_SECOND * WEBHOOK_RATE_WINDOW_SECONDS,
     },
   );
   if (!slot.ok)
@@ -335,7 +347,7 @@ async function verify(
     return refuse(
       429,
       "rate-limited",
-      `at most ${DELIVERIES_PER_SECOND} deliveries a second`,
+      `at most ${WEBHOOK_BURST} deliveries in one second and ${DELIVERIES_PER_SECOND} a second on average over ${WEBHOOK_RATE_WINDOW_SECONDS} seconds`,
     );
   const text = new TextDecoder().decode(request.body);
   const payload = parsePayload(text);
