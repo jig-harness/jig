@@ -35,7 +35,8 @@ import { jiraModel } from "./jira/model.ts";
 import { requestBase, requireSite } from "./jira/settings.ts";
 import { jiraTracker } from "./jira/tracker.ts";
 import { defaultTransport as jiraTransport } from "./jira/transport.ts";
-import { defaultTransport, linearTracker } from "./linear.ts";
+import { linearTracker } from "./linear.ts";
+import { configuredTransport } from "./linear-routed-transport.ts";
 import type { Tracker } from "./port.ts";
 
 export type { CanonicalState, Tracker } from "./port.ts";
@@ -100,10 +101,15 @@ function gitHub(
 }
 
 const ADAPTERS: Record<string, AdapterFactory> = {
-  linear: (config, _root, facets, signal) => {
-    const transport = defaultTransport();
+  linear: (config, root, facets, signal) => {
+    const team = requireTeamKey(config);
+    const transport = configuredTransport({
+      team,
+      app: config.linear?.app ?? null,
+      root,
+    });
     return linearTracker({
-      team: requireTeamKey(config),
+      team,
       states: config.states,
       transport:
         signal === undefined
