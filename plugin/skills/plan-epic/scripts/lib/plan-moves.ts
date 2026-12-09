@@ -21,7 +21,7 @@ import {
 import { arr, fail, id, onlyKeys, s } from "./plan-parse-helpers.ts";
 import { isNotStarted } from "./scope.ts";
 import type { PlanEpicScope } from "./settings.ts";
-import { PENDING_HOLD_REASON, PLACED_HOLD_REASON } from "./placement.ts";
+import { isPlannerHold } from "./placement.ts";
 
 const SIGNS: readonly MoveSign[] = [
   "not-needed",
@@ -258,7 +258,7 @@ function checkPlaced(c: PlacedCheck): void {
     seen.add(p.issue);
   }
   for (const [i, g] of (plan.gates ?? []).entries())
-    if (g.reason === PLACED_HOLD_REASON || g.reason === PENDING_HOLD_REASON)
+    if (isPlannerHold(g.reason))
       problems.push(
         `gates[${i}]: this reason is the planner's own hold for ${g.issue}, derived from placed and the pending rows — remove the gate`,
       );
