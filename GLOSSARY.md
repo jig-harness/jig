@@ -1609,6 +1609,13 @@ make, use the entry's term instead.
   on a *routine question*. Every kind counts against the one budget of 3, so
   a stop that keeps recurring ends as a notice to a person rather than a
   loop.
+- **Proof week** — the observation a new dispatch runtime runs through before
+  it may become a host's default: seven consecutive days and at least 20
+  launches on a host that dispatches, with every stage that host enables, and
+  that week's outcome log showing the checks the design lists. An operator may
+  approve the change on less evidence; each shortfall then stays an open
+  observation recorded with the design
+  ([plan item 51](design/dispatched-sessions.md#the-proof-for-the-default)).
 - **Routine question (class)** — a question a follow-up's headless pass may
   stop on that has one safe answer, so the *dispatcher* gives it without a
   person, in one of these kinds: housekeeping whose safe answer is to keep and
