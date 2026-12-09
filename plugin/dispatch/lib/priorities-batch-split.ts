@@ -60,14 +60,22 @@ export function regroup(
     ...items.filter((i) => i.key === lead),
     ...items.filter((i) => i.key !== lead),
   ];
+  const list = (is: readonly BatchItem[]): string =>
+    `one work-batch pickup for ${is.map((i) => i.key).join(", ")}`;
+  const all = read.ok ? (read.value ?? []) : [];
+  const stated = list(all);
+  // The batch's own reason names every member: name the run's instead.
+  const reason =
+    base === batch && base.reason.includes(stated)
+      ? base.reason.replace(stated, list(ordered))
+      : base === batch
+        ? base.reason
+        : `${base.reason}; ${list(ordered)}`;
   return {
     ...action,
-    reason:
-      base === batch
-        ? `${base.reason}; ${why}`
-        : `${base.reason}; one work-batch pickup for ${ordered.map((i) => i.key).join(", ")}; ${why}`,
+    reason: `${reason}; ${why}`,
     evidence: { ...evidence, batchItems: JSON.stringify(ordered) },
-    batchParts: keys.flatMap((k) => parts.get(k) ?? []),
+    batchParts: ordered.flatMap((i) => parts.get(i.key) ?? []),
   };
 }
 
@@ -103,7 +111,14 @@ export function splitBatches(
   }
   return pickups.flatMap((p, owner) => {
     const pieces = runs.get(owner) ?? [];
-    if (pieces.length < 2 || partsOf(p.action) === null) return [p];
+    if (pieces.length < 2) return [p];
+    if (partsOf(p.action) === null) {
+      // Kept whole, so the batch still takes its best member's place while each claim takes a start.
+      console.warn(
+        `priorities: ${p.action.target}'s batch carries no pickup per member and stays unsplit`,
+      );
+      return [p];
+    }
     const why = `the enforced order puts other work between ${p.action.target}'s batch members, so ${pieces.map((r) => r.join(" + ")).join(", ")} start apart`;
     return pieces.map((keys) => ({
       action: regroup(p.action, keys, why),

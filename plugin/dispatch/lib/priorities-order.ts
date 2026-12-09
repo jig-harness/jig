@@ -208,11 +208,13 @@ function withoutPaused(
 
   const kept = [];
   const removed: string[] = [];
+  const holds: Withheld[] = [];
   for (const member of members) {
     const hold = blocked(member.key);
     if (hold === null) kept.push(member);
     else {
       removed.push(member.key);
+      holds.push(hold);
       withheld.push({
         ...hold,
         why: `${hold.why}; left out of ${action.target}'s batch`,
@@ -224,17 +226,22 @@ function withoutPaused(
     return regroup(
       action,
       membersOf(action).filter((k) => !removed.includes(k)),
-      `${removed.join(", ")} left out under the priorities policy`,
+      leftOut(holds),
     );
   const { batchItems: _, ...evidence } = action.evidence;
   return {
     ...action,
-    reason: `${action.reason}; ${removed.join(", ")} left out under the priorities policy`,
+    reason: `${action.reason}; ${leftOut(holds)}`,
     evidence:
       kept.length < 2
         ? evidence
         : { ...evidence, batchItems: JSON.stringify(kept) },
   };
+}
+
+/** The reason a batch's pickup names for the members it left out: each one's own cause. */
+function leftOut(holds: readonly Withheld[]): string {
+  return `left out: ${holds.map((h) => `${h.target} (${h.why})`).join("; ")}`;
 }
 
 /** A batch whose lead is held: its other members start without it, under one of their own. */
@@ -244,27 +251,28 @@ function withoutLead(
   blocked: (key: string) => Withheld | null,
   withheld: Withheld[],
 ): Action | null {
-  withheld.push({ ...lead, why: `${lead.why}; its batch starts without it` });
-  const removed = [action.target];
+  const holds: Withheld[] = [lead];
+  const held: Withheld[] = [];
   const kept: string[] = [];
   for (const key of membersOf(action).slice(1)) {
     const hold = blocked(key);
     if (hold === null) kept.push(key);
     else {
-      removed.push(key);
-      withheld.push({
+      holds.push(hold);
+      held.push({
         ...hold,
         why: `${hold.why}; left out of ${action.target}'s batch`,
       });
     }
   }
-  return kept.length === 0
-    ? null
-    : regroup(
-        action,
-        kept,
-        `${removed.join(", ")} left out under the priorities policy`,
-      );
+  // The lead's entry claims its batch starts without it only when a member does.
+  withheld.push(
+    kept.length === 0
+      ? lead
+      : { ...lead, why: `${lead.why}; its batch starts without it` },
+    ...held,
+  );
+  return kept.length === 0 ? null : regroup(action, kept, leftOut(holds));
 }
 
 function behindLead(

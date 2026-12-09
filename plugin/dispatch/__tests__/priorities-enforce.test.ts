@@ -574,6 +574,20 @@ describe("a batch whose members stand apart in the enforced order", () => {
     ]);
   });
 
+  it("names only the run's members in the reason of a run that keeps the batch's lead", () => {
+    const { ranking: out, classes } = ranking();
+    const { actions } = enforcePickupOrder(
+      [planned(["#102", "#103", "#101"]), own("#201")],
+      out,
+      classes,
+    );
+    const run = actions.find((a) => a.target === "#102");
+    expect(shape([run as Action])).toEqual([["#102", "#103"]]);
+    expect(run?.reason).toContain("one work-batch pickup for #102, #103;");
+    expect(run?.reason).not.toContain("for #102, #103, #101");
+    expect(run?.batchParts?.map((p) => p.target)).toEqual(["#102", "#103"]);
+  });
+
   it("keeps a batch whole when nothing it would start ahead of stands between its members", () => {
     const { ranking: out, classes } = ranking();
     const batch = planned(["#102", "#103"]);
@@ -665,6 +679,30 @@ describe("a batch whose members stand apart in the enforced order", () => {
       ["#101", { title: "item #101" }],
     ]);
     expect(order.withheld.map((w) => w.target)).toEqual(["#201", "#202"]);
+  });
+
+  it("withholds a batch whose lead and members are all paused, without claiming it started", () => {
+    const { ranking: out, classes } = ranking({ tactical: 0 });
+    const { actions, order } = enforcePickupOrder(
+      [planned(["#201", "#202"])],
+      out,
+      classes,
+    );
+    expect(actions).toEqual([]);
+    expect(order.withheld.map((w) => w.target)).toEqual(["#201", "#202"]);
+    expect(order.withheld[0]?.why).not.toContain("starts without it");
+    expect(order.starts).toEqual([]);
+  });
+
+  it("names the paused lead as the cause in the reason of the batch that starts without it", () => {
+    const { ranking: out, classes } = ranking({ tactical: 0 });
+    const { actions } = enforcePickupOrder(
+      [planned(["#201", "#101", "#102"])],
+      out,
+      classes,
+    );
+    expect(actions[0]?.reason).toContain("#201 (");
+    expect(actions[0]?.reason).not.toContain("priorities policy");
   });
 });
 
