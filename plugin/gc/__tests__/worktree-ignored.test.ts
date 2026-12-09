@@ -42,6 +42,9 @@ function classify(root: string, paths: string[]) {
   if (!result.ok) throw new Error(result.failure.reason);
   return result.value;
 }
+function classifyOwned(root: string, paths: string[]) {
+  return classifyIgnored(root, paths, undefined, undefined, undefined, true);
+}
 const TAG = `${CACHEDIR_TAG_SIGNATURE}\n# a cache\n`;
 const HANDOFF = `# Drive handoff — PR #7\n\n${HANDOFF_MACHINE_BLOCK}\n\nnotes\n`;
 
@@ -91,16 +94,7 @@ describe("marked ignored content", () => {
       ".context/batch/nested/threads.json": "[]\n",
       ".context/scratch/reply.md": "discard this\n",
     });
-    expect(
-      classifyIgnored(
-        root,
-        [".context/"],
-        undefined,
-        undefined,
-        undefined,
-        true,
-      ),
-    ).toEqual({
+    expect(classifyOwned(root, [".context/"])).toEqual({
       ok: true,
       value: {
         rebuildable: [],
@@ -121,14 +115,7 @@ describe("marked ignored content", () => {
       ".context/closing-report.json": "{}\n",
     });
     expect(
-      classifyIgnored(
-        root,
-        [".context/closing-report.json", ".context/err.txt"],
-        undefined,
-        undefined,
-        undefined,
-        true,
-      ),
+      classifyOwned(root, [".context/closing-report.json", ".context/err.txt"]),
     ).toEqual({
       ok: true,
       value: {
@@ -148,16 +135,7 @@ describe("marked ignored content", () => {
       ".context/unfiled/pending.json": "{}\n",
       ".context/decide/issue-7/decision.json": "{}\n",
     });
-    expect(
-      classifyIgnored(
-        root,
-        [".context/"],
-        undefined,
-        undefined,
-        undefined,
-        true,
-      ),
-    ).toEqual({
+    expect(classifyOwned(root, [".context/"])).toEqual({
       ok: true,
       value: {
         rebuildable: [],
@@ -174,14 +152,7 @@ describe("marked ignored content", () => {
       const locked = join(root, ".context/batch/locked");
       chmodSync(locked, 0o000);
       try {
-        const result = classifyIgnored(
-          root,
-          [".context/"],
-          undefined,
-          undefined,
-          undefined,
-          true,
-        );
+        const result = classifyOwned(root, [".context/"]);
         if (!result.ok) throw new Error(result.failure.reason);
         expect(result.value.setAside).toEqual([]);
         expect(result.value.other).toEqual([".context/batch/locked/"]);
@@ -210,16 +181,7 @@ describe("marked ignored content", () => {
       ".context/facet-move/CACHEDIR.TAG": TAG,
       ".context/facet-move/rollback.json": "{}\n",
     });
-    expect(
-      classifyIgnored(
-        root,
-        [".context/"],
-        undefined,
-        undefined,
-        undefined,
-        true,
-      ),
-    ).toEqual({
+    expect(classifyOwned(root, [".context/"])).toEqual({
       ok: true,
       value: {
         rebuildable: [],
@@ -236,16 +198,7 @@ describe("marked ignored content", () => {
       ".context/facet-move/rollback.json": "{}\n",
       ".context/scout-findings.md": "findings\n",
     });
-    expect(
-      classifyIgnored(
-        root,
-        [".context/"],
-        undefined,
-        undefined,
-        undefined,
-        true,
-      ),
-    ).toEqual({
+    expect(classifyOwned(root, [".context/"])).toEqual({
       ok: true,
       value: {
         rebuildable: [],
@@ -265,16 +218,7 @@ describe("marked ignored content", () => {
       "bun.lock": "\n",
       ".context/unfiled/node_modules/pkg/index.js": "module.exports = {}\n",
     });
-    expect(
-      classifyIgnored(
-        root,
-        [".context/"],
-        undefined,
-        undefined,
-        undefined,
-        true,
-      ),
-    ).toEqual({
+    expect(classifyOwned(root, [".context/"])).toEqual({
       ok: true,
       value: {
         rebuildable: [],
@@ -289,16 +233,7 @@ describe("marked ignored content", () => {
       ".context/CACHEDIR.TAG": TAG,
       ".context/cache.bin": "cache\n",
     });
-    expect(
-      classifyIgnored(
-        root,
-        [".context/"],
-        undefined,
-        undefined,
-        undefined,
-        true,
-      ),
-    ).toEqual({
+    expect(classifyOwned(root, [".context/"])).toEqual({
       ok: true,
       value: {
         rebuildable: [],
