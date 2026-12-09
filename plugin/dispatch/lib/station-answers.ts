@@ -186,7 +186,7 @@ function ownAnswerOf(
   if (
     sent === null ||
     sent.login.toLowerCase() !== name.toLowerCase() ||
-    sent.key.toLowerCase() !== decision.key.toLowerCase()
+    sent.key !== decision.key
   )
     return null;
   const answer = answerOf(decision, c);
