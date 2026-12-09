@@ -2704,6 +2704,13 @@ make, use the entry's term instead.
   budget record is kept per quota owner, so several tokens of one user
   share one balance and one hold, while ledger rows and cached answers stay
   per credential.
+- **Application token** — a tracker credential that belongs to an
+  application registered with the tracker rather than to a person, which the
+  application obtains itself (OAuth's client-credentials grant) and which
+  has a rate limit of its own. The Linear adapter can send the reads it
+  makes for its own bookkeeping on one, beside the personal key, and keeps
+  everything that acts for a person on that key
+  ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#a-linear-application-beside-the-personal-key)).
 - **Cost ceiling** — the most a query may cost in total, declared beside
   the query with its unit: objects (the sum over its paths of the nested
   page sizes' product) or, where the system's formula can be computed from

@@ -168,6 +168,14 @@ describe("the fields only the host sets", () => {
     ["drive.codex_pass_args", "drive:\n  codex_pass_args: []\n"],
     ["drive.codex_bypass", "drive:\n  codex_bypass: true\n"],
     ["drive.codex_bypass", "drive:\n  codex_bypass: false\n"],
+    [
+      "issue_tracker.linear.app.client_id",
+      "issue_tracker:\n  linear:\n    app:\n      client_id: op://vault/app/id\n",
+    ],
+    [
+      "issue_tracker.linear.app.client_secret",
+      "issue_tracker:\n  linear:\n    app:\n      client_secret: op://vault/app/secret\n",
+    ],
   ])("a repository's file refuses %s: %j", (field, text) => {
     repository(text);
     expect(() => loadLayeredConfig(repo, hostEnv())).toThrow(field);
@@ -192,6 +200,52 @@ describe("the fields only the host sets", () => {
       repository(text);
       expect(() => loadLayeredConfig(repo, hostEnv())).toThrow(
         "drive.pass_args",
+      );
+    },
+  );
+
+  test.each([
+    ["an empty issue_tracker section", "issue_tracker:\n"],
+    ["a null linear section", "issue_tracker:\n  linear: null\n"],
+    ["an empty drive section", "drive:\n"],
+  ])(
+    "a repository's file with %s loads on a host that sets none of the fields under it",
+    (_, text) => {
+      user("review:\n  bots: [user-bot]\n");
+      repository(text);
+      expect(() => loadLayeredConfig(repo, hostEnv())).not.toThrow();
+    },
+  );
+
+  test.each([
+    ["drive:\n", "drive:\n  max_rounds: 4\n"],
+    ["drive: null\n", "drive:\n  reviews_drafts: true\n"],
+    ["issue_tracker:\n", "issue_tracker:\n  adapter: linear\n"],
+  ])(
+    "a repository's file with %j is refused when the host sets any field under that section",
+    (text, userText) => {
+      user(userText);
+      repository(text);
+      expect(() => loadLayeredConfig(repo, hostEnv())).toThrow(
+        "replace the host's whole section",
+      );
+    },
+  );
+
+  test.each([
+    ["issue_tracker:\n"],
+    ["issue_tracker: null\n"],
+    ["issue_tracker:\n  linear: null\n"],
+    ["issue_tracker:\n  linear:\n    app: []\n"],
+  ])(
+    "a repository's file that would replace the host's Linear application is refused: %j",
+    (text) => {
+      user(
+        "issue_tracker:\n  linear:\n    app:\n      client_id: op://vault/app/id\n",
+      );
+      repository(text);
+      expect(() => loadLayeredConfig(repo, hostEnv())).toThrow(
+        "issue_tracker.linear.app.client_id",
       );
     },
   );
