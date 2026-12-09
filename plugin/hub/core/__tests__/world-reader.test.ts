@@ -494,6 +494,10 @@ test("a malformed pull resource row refuses the read without replacing its held 
       conclusion: null,
       url: null,
       suite: null,
+      app: null,
+      title: null,
+      startedAt: null,
+      completedAt: null,
     },
     version: now,
   });

@@ -27,6 +27,7 @@ import {
 } from "../paged-read.ts";
 import { type CheckRun, parsePages } from "./commit-observations.ts";
 export type { CheckRun } from "./commit-observations.ts";
+import { hubCopy } from "./hub-copy.ts";
 import { ghCall, run, tsArgv } from "../proc.ts";
 import {
   type FailedRun,
@@ -105,6 +106,9 @@ export async function checkRunListing(
   sha: string,
   read: PagedRead = "fresh",
 ): Promise<CheckRunListing> {
+  // Only an observation is taken from the hub's copy (`hub-copy.ts`).
+  const served = read === "observed" && hubCopy()?.checkRuns(owner, repo, sha);
+  if (served) return { runs: served, cutShort: null };
   const result = await slurpCheckRuns(owner, repo, sha, read);
   if (result.code !== 0)
     return { runs: null, cutShort: listingCutShort(sha, result) };
@@ -193,6 +197,8 @@ export async function readCommitStatuses(
   sha: string,
   read: PagedRead = "fresh",
 ): Promise<Outcome<CommitStatus[], ForgeReadCode>> {
+  const served = read === "observed" && hubCopy()?.statuses(owner, repo, sha);
+  if (served) return ok(served);
   const r = await slurpPages(
     `repos/${owner}/${repo}/commits/${sha}/status?per_page=100`,
     read,
@@ -825,23 +831,34 @@ export async function reviewerStickyMarkers(
   repo: string,
   pr: string,
 ): Promise<ReviewerSticky | null> {
-  // An observation for the evaluation's verdict (`paged-read.ts`).
-  const r = await slurpPages(
-    `repos/${owner}/${repo}/issues/${pr}/comments?per_page=100`,
-    "observed",
-    { stderr: "ignore" },
-  );
-  if (r.code !== 0) return null;
-  const pages = parsePages(r.stdout);
-  if (pages === null) return null;
+  // From the hub's copy where it holds the conversation (`hub-copy.ts`).
+  const comments =
+    hubCopy()?.comments(owner, repo, pr) ??
+    (await listedComments(owner, repo, pr));
+  if (comments === null) return null;
 
   return reviewerStickyIn(
-    pages.flatMap((page) => (Array.isArray(page) ? page : [])),
+    comments,
     isReviewerLogin,
     STICKY_MARKER,
     SHA_MARKER,
     skipNoticeMarker(),
   );
+}
+
+/** The pull request's conversation comments, every page, as an observation for the evaluation's verdict (`paged-read.ts`); `null` when unreadable. */
+async function listedComments(
+  owner: string,
+  repo: string,
+  pr: string,
+): Promise<unknown[] | null> {
+  const r = await slurpPages(
+    `repos/${owner}/${repo}/issues/${pr}/comments?per_page=100`,
+    "observed",
+    { stderr: "pipe" },
+  );
+  const pages = r.code === 0 ? parsePages(r.stdout) : null;
+  return pages?.flatMap((page) => (Array.isArray(page) ? page : [])) ?? null;
 }
 
 export interface UnresolvedThread {
