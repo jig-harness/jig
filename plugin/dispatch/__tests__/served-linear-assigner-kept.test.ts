@@ -5,7 +5,7 @@
  * read of its assignment history. The read just before a launch asks
  * Linear again.
  */
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import type { PickupReads } from "../lib/pickup-reads.ts";
 import { freshPickup, readPickups } from "../lib/sources/tracker.ts";
 import type { DispatchSection } from "../lib/types.ts";
@@ -41,14 +41,20 @@ function workspace(history?: FakeIssue["history"]): FakeLinear {
   return fake;
 }
 
-const tick = (tracker: Tracker, cache: PickupReads, minutes: number) =>
-  readPickups(() => tracker, section, undefined, {
+/** One tick at `minutes` past `T0`, the clock pinned there. */
+function tick(tracker: Tracker, cache: PickupReads, minutes: number) {
+  const nowMs = T0 + minutes * 60_000;
+  setSystemTime(new Date(nowMs));
+  return readPickups(() => tracker, section, undefined, {
     people: [],
     cache,
-    nowMs: T0 + minutes * 60_000,
+    nowMs,
     headroom: true,
     views: new Map(),
   });
+}
+
+afterEach(() => setSystemTime());
 
 /** The items whose history a run of `fake` read since `mark`. */
 const historyReads = (fake: FakeLinear, mark: number) =>
@@ -67,7 +73,10 @@ describe("a Linear assigner kept by the item's update time", () => {
     const whole = await tick(tracker, cache, 16);
     expect(fake.requests.slice(mark)).toContain("TrackerNativeQueue");
     expect(historyReads(fake, mark)).toBe(0);
-    expect(fake.requests.slice(mark)).not.toContain("TrackerTeamMember");
+    // The assigner's standing has outlived its window: one read for all five.
+    expect(
+      fake.requests.slice(mark).filter((r) => r === "TrackerTeamMember"),
+    ).toHaveLength(1);
     expect(whole.wanted.map((w) => w.key)).toEqual(
       first.wanted.map((w) => w.key),
     );

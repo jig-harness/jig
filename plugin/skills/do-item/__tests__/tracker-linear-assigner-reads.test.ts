@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import { AssignerUnknown } from "../scripts/lib/tracker/assigner-unknown.ts";
 import { parseTrackerConfig } from "../scripts/lib/tracker/config.ts";
 import { linearTracker } from "../scripts/lib/tracker/linear.ts";
+import { LinearApiError } from "../scripts/lib/tracker/linear-transport.ts";
 
 const ASSIGNEE = {
   id: "u-factory",
@@ -40,8 +41,12 @@ const ACTORS: Record<string, Actor> = {
   },
 };
 
-/** A workspace whose ENG-1 was assigned to the factory by `actor`; counts each request by operation. */
-function workspace(actor: Actor) {
+/**
+ * A workspace whose ENG-1 was assigned to the factory by `actor`; counts each
+ * request by operation. `member` answers a read of the person, by default
+ * with `actor`.
+ */
+function workspace(actor: Actor, member: () => unknown = () => actor) {
   const requests: string[] = [];
   const tracker = linearTracker({
     team: "ENG",
@@ -68,7 +73,7 @@ function workspace(actor: Actor) {
         };
       if (op === "TrackerTeamMember") {
         expect(variables).toEqual({ id: actor?.id, team: "ENG" });
-        return { user: actor };
+        return { user: member() };
       }
       throw new Error(`unexpected ${op}`);
     },
@@ -112,14 +117,41 @@ describe("the Linear assigner read in two parts", () => {
     expect(String(error.message)).toContain("made by no user");
   });
 
-  it("reads the person again when the history read named someone else", async () => {
+  it("answers the carried standing once, then reads the person", async () => {
     const read = workspace(ACTORS.member ?? null);
     await read.actor("ENG-1", ASSIGNEE.email);
     expect(await read.access("u-member")).toBe(true);
-    // The carried standing answers once; the next ask reads the person.
     expect(await read.access("u-member")).toBe(true);
     expect(read.requests.filter((r) => r === "TrackerTeamMember")).toHaveLength(
       1,
     );
+  });
+
+  it("answers a person Linear does not find as one who may not start work", async () => {
+    const read = workspace(ACTORS.member ?? null, () => {
+      throw new LinearApiError("Entity not found: User", null, "not-found");
+    });
+    expect(await read.access("u-member")).toBe(false);
+  });
+
+  it("throws a failed read of the person rather than answer it", async () => {
+    for (const code of ["rate-limited", "unreachable"] as const) {
+      const read = workspace(ACTORS.member ?? null, () => {
+        throw new LinearApiError("no answer", null, code);
+      });
+      const error = await read.access("u-member").catch((e) => e);
+      expect(error).toBeInstanceOf(LinearApiError);
+      expect(error.code).toBe(code);
+    }
+  });
+
+  it("sends nothing once its read has been stopped", async () => {
+    const read = workspace(ACTORS.member ?? null);
+    const signal = AbortSignal.abort();
+    await expect(read.access("u-member", { signal })).rejects.toBeDefined();
+    await expect(
+      read.actor("ENG-1", ASSIGNEE.email, { signal }),
+    ).rejects.toBeDefined();
+    expect(read.requests).toEqual([]);
   });
 });

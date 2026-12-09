@@ -1,8 +1,9 @@
 /**
  * A fake Linear workspace behind a `LinearTransport`: it answers the
  * queries the served walk sends (the queue, the change probe, lookups by
- * key, one issue, an assignment's history, the team's lead) from an in-memory model of the
- * team's issues, and counts every request by operation name.
+ * key, one issue, an assignment's history, the team's lead) from an
+ * in-memory model of the team's issues, and counts every request by
+ * operation name.
  */
 import { parseTrackerConfig } from "../../skills/do-item/scripts/lib/tracker/config.ts";
 import {
