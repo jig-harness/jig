@@ -404,6 +404,19 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.393.1] - 2026-12-09
+
+### Fixed
+
+- On a repository whose tracker is Linear, the dispatcher's assigned lane
+  (`dispatch.identity`) no longer reads every assigned item's assignment
+  history on every tick. Who made an assignment is now kept by the item's
+  update time, and whether that person may start work (a non-guest member of
+  the team) for a quarter of an hour, as on GitHub, so an unchanged item
+  costs Linear no assignment-history request (the queue itself is still
+  re-read each quarter hour, and each distinct assigner is looked up once per
+  window). The read just before a launch still asks Linear again.
+
 ## [0.393.0] - 2026-12-09
 
 ### Changed
@@ -14207,7 +14220,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.393.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.393.1...HEAD
+[0.393.1]: https://github.com/jig-harness/jig/compare/v0.393.0...v0.393.1
 [0.393.0]: https://github.com/jig-harness/jig/compare/v0.392.5...v0.393.0
 [0.392.5]: https://github.com/jig-harness/jig/compare/v0.392.4...v0.392.5
 [0.392.4]: https://github.com/jig-harness/jig/compare/v0.392.3...v0.392.4
