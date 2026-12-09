@@ -648,6 +648,10 @@ criteria:
     # An epic's children run on an execution plan the tracker holds: each real dependency between them is the tracker's own relation and the epic's description carries the plan block the pickup and the dispatcher read, and the plan is re-worked when the epic's shape moves — the mechanical changes applied on their own and the changes that need judgment shown as one approval — rather than an order living in prose a reader cannot check.
     score: absent
     evidence: "At the audited commit, nothing in the repository writes the execution-plan block: do-item reads it, and the epics the tracker holds list their steps in prose with dependencies as child links rather than native relations; tracker.ts sync-plan-blocks copies a hand-written plan's dependency edges into blocks relations, but no tool re-works a plan when an epic's shape moves, and no epic carries the block"
+  M9/epic-scope-kept:   # standard, requires convention
+    # An epic keeps only the work its designed scope needs: scope does not grow silently, only work that has not started is ever moved out, a person approves each move, and each move is recorded on the epic it left.
+    score: convention
+    evidence: "docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md states the four rules and modules/M9-tasks-memory/README.md repeats them as work-item rules; plugin/skills/plan-epic proposes each move as an approval row that no plan_epic.scope setting waives, rechecks that the child has not started before it writes, records the move on the original epic first and reparents last (its tests: plugin/skills/plan-epic/__tests__/scope-moves.test.ts); not mechanical, because nothing refuses a person who parents a new child under an epic under way"
   M9/epic-closure-requires-acceptance:   # standard, requires convention
     # An epic closes when its newest verdict accepts that its designed scope is delivered, or on a recorded human waiver that cannot override a rejection, never on its count of open children; tails it was never scoped to finish are linked back and given a comment naming the epic before they are extracted and it closes.
     score: absent

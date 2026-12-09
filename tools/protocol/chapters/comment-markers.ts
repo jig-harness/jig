@@ -133,6 +133,8 @@ export const NON_JSON_MARKERS: Readonly<Record<string, string>> = {
   "epic-acceptance-verdict": "A verdict word on a marker line.",
   "epic-sweep": "A digest on an epic closure proposal marker.",
   "epic-waiver": "A marker on a person's epic closure decision.",
+  "plan-epic-move-record":
+    "A move marker whose fields the planner reads from the comment line.",
 };
 
 /** The media whose kinds the chapter covers. */
