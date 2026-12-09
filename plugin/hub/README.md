@@ -475,7 +475,7 @@ fails:
 2. its signature, an HMAC-SHA256 over the body with the source's secret,
    verifies, before anything in it is read (401 when it does not);
 3. its source has sent at most 500 deliveries in this second and at most
-   100 a second on average over the last 10 seconds (429 above either;
+   100 a second on average over any 10 seconds (429 above either;
    a CI run that fans out many deliveries at once fits the first limit,
    a flood does not fit the second; GitHub's refused ones are asked for
    again by the redrive below, Linear resends its own);

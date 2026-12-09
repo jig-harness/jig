@@ -47,8 +47,9 @@ const DELIVERY_KEY =
   "webhook_deliveries USING INDEX sqlite_autoindex_webhook_deliveries_1 (partition=? AND source=? AND delivery_id=?)";
 const DELIVERY_KEY_OF_BODY =
   "webhook_bodies USING INDEX sqlite_autoindex_webhook_bodies_1 (partition=? AND source=? AND delivery_id=?)";
-const RATE_WINDOW =
-  "webhook_rates USING INDEX sqlite_autoindex_webhook_rates_1 (partition=? AND source=? AND second_at>? AND second_at<?)";
+/** A read of the rate counts under the alias `row`, through the key's index. */
+const rateRead = (row: string) =>
+  `${row} USING INDEX sqlite_autoindex_webhook_rates_1 (partition=? AND source=? AND second_at>? AND second_at<?)`;
 const BODY_SIZES =
   "webhook_bodies USING INDEX webhook_bodies_pending_size (partition=? AND applied_at=?)";
 
@@ -133,8 +134,9 @@ export const WEBHOOK_SAMPLES: Record<string, readonly WebhookSample[]> = {
     {
       partition: DIRECTORY_PARTITION,
       input: { source: "github", secondAt: T0, ...SLOT_LIMITS },
-      // The window's sum reads the key's index; the insert shows no plan.
-      searches: [RATE_WINDOW],
+      // This second's window, the later seconds and each of their windows
+      // read the key's index; the insert shows no plan.
+      searches: [rateRead("held"), rateRead("held"), rateRead("later")],
     },
   ],
   admitDelivery: [
@@ -275,8 +277,28 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
       expect(value(await take(T0 + 2000)).taken).toBe(false);
       // The window of 4 seconds ending at T0 + 4000 starts after T0.
       expect(value(await take(T0 + 4000)).taken).toBe(true);
-      // A second before the window's end does not see later seconds.
+      // A second whose own window is full is refused.
       expect(value(await take(T0 + 1000)).taken).toBe(false);
+    });
+
+    test("a slot taken late holds the cap of every later window that includes its second", async () => {
+      const { storage } = store();
+      const take = async (secondAt: number) =>
+        value(
+          await storage.run(context(), DIRECTORY_PARTITION, takeWebhookSlot, {
+            source: "github",
+            secondAt,
+            ...SLOT_LIMITS,
+          }),
+        ).taken;
+      for (let i = 0; i < 3; i++) await take(T0 + 2000);
+      for (let i = 0; i < 2; i++) await take(T0 + 3000);
+      // The window ending at T0 + 3000 holds 5 of 5, and starts after
+      // T0 - 1000: an earlier second inside it takes no more.
+      expect(await take(T0)).toBe(false);
+      expect(await take(T0 + 1000)).toBe(false);
+      // A second that window does not hold still does.
+      expect(await take(T0 - 1000)).toBe(true);
     });
 
     test("a slot with limits that are not whole numbers above 0 is refused", async () => {

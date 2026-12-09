@@ -14,7 +14,7 @@
  *    leaves nothing behind.
  * 3. **Rate**: per source, at most 500 deliveries in any one second
  *    (a CI fan-out is one burst) and at most 100 a second on average over
- *    the 10 seconds ending with this one, counted in storage by one
+ *    any 10 seconds, counted in storage by one
  *    conditional statement; a delivery above either is answered 429 and
  *    not counted. GitHub's refused deliveries come back through the
  *    redrive job (`redrive.ts`); Linear retries its own.

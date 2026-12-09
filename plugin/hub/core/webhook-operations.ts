@@ -16,9 +16,11 @@ export type WebhookSource = "github" | "linear";
 /**
  * Takes one of `source`'s slots for the second starting at `secondAt`: one
  * statement that counts the delivery only while both limits hold, the
- * second's count below `burst` and the count of the `windowSeconds`
- * seconds ending with this one (it included) below `windowCap`. A
- * delivery that is not taken is not counted. `taken` says whether it was.
+ * second's count below `burst` and the count of every run of
+ * `windowSeconds` seconds that includes this one below `windowCap`, later
+ * seconds already counted included, so the order deliveries are counted
+ * in cannot take a window past its cap. A delivery that is not taken is
+ * not counted. `taken` says whether it was.
  */
 export const takeWebhookSlot = operation<
   {

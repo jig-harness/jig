@@ -133,7 +133,7 @@ test("enabling owner filtering rereads legacy pending deliveries with installati
   expect(forge.posts()).toEqual(["/app/hook/deliveries/1/attempts"]);
 });
 
-test("the next redrive admits the deliveries refused in a same-second burst across two pages", async () => {
+test("the next redrive admits the deliveries refused in a same-second burst across the pages of the log", async () => {
   harness = intakeHarness();
   const payload = (guid: string) => ({
     after: `sha-${guid}`,
@@ -141,7 +141,7 @@ test("the next redrive admits the deliveries refused in a same-second burst acro
   });
   const burst = WEBHOOK_BURST + 4;
   const at = harness.ports.clock.now();
-  const deliveries = [];
+  const deliveries: unknown[] = [];
   const refused = new Map<string, string>();
   for (let n = 0; n < burst; n++) {
     const guid = `g-${n}`;
@@ -166,16 +166,20 @@ test("the next redrive admits the deliveries refused in a same-second burst acro
     ).toBe(false);
 
   harness.ports.advance(10 * 60 * 1000);
-  const second = "/app/hook/deliveries?per_page=100&cursor=2";
+  const paths = Array.from({ length: Math.ceil(burst / 100) }, (_, page) =>
+    page === 0 ? FIRST_PAGE : `${FIRST_PAGE}&cursor=${page + 1}`,
+  );
   const redelivered: string[] = [];
   const github = fakeGithub(
-    {
-      [FIRST_PAGE]: {
-        entries: deliveries.slice(0, 100),
-        next: second,
-      },
-      [second]: { entries: deliveries.slice(100), next: null },
-    },
+    Object.fromEntries(
+      paths.map((path, page) => [
+        path,
+        {
+          entries: deliveries.slice(page * 100, (page + 1) * 100),
+          next: paths[page + 1] ?? null,
+        },
+      ]),
+    ),
     async (id) => {
       const guid = refused.get(id);
       if (guid === undefined) return "not-found";
@@ -190,7 +194,7 @@ test("the next redrive admits the deliveries refused in a same-second burst acro
     github.asked
       .filter((request) => request.method === "GET")
       .map((request) => request.path),
-  ).toEqual([FIRST_PAGE, second]);
+  ).toEqual(paths);
   expect(github.posts()).toEqual(
     expected.map(([id]) => `/app/hook/deliveries/${id}/attempts`),
   );
