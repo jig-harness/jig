@@ -25,24 +25,32 @@ function git(path: string, args: string[], signal?: AbortSignal) {
   });
 }
 
+/** Whether a read answered on its own terms: it ran, finished and was not cancelled. */
+function answered(result: RunResult, signal?: AbortSignal): boolean {
+  return !result.timedOut && !result.spawnFailed && signal?.aborted !== true;
+}
+
 /**
- * Whether the checkout's history provably lacks `commit`: the clone does not
- * hold the object, and its history is whole (neither shallow nor partial),
- * so every commit HEAD reaches is local and `commit` cannot be among them.
- * Any read that does not answer plainly leaves it unproven.
+ * `null` when the checkout's history provably lacks `commit`: the clone does
+ * not hold the object, and its history is whole (neither shallow nor
+ * partial), so every commit HEAD reaches is local and `commit` cannot be
+ * among them. Otherwise, why that is not proven.
  */
-async function provablyAbsent(
+async function absenceUnproven(
   path: string,
   commit: string,
   signal?: AbortSignal,
-): Promise<boolean> {
+): Promise<string | null> {
   const shallow = await git(
     path,
     ["rev-parse", "--is-shallow-repository"],
     signal,
   );
-  if (shallow.code !== 0 || shallow.stdout.trim() !== "false") return false;
-  // Exit 1: no partial-clone extension and no promisor remote is configured.
+  if (shallow.code !== 0 || !answered(shallow, signal))
+    return runDiagnostic("git rev-parse", shallow);
+  if (shallow.stdout.trim() !== "false")
+    return "the clone is shallow, so its history may hold a commit it lacks";
+  // Exit 0: a partial-clone extension or a promisor remote is configured; 1: none is.
   const partial = await git(
     path,
     [
@@ -52,11 +60,22 @@ async function provablyAbsent(
     ],
     signal,
   );
-  if (partial.code !== 1 || partial.timedOut || partial.spawnFailed)
-    return false;
-  // Exit 1, without the peel: the object is not in the clone.
+  if (partial.code === 0 && answered(partial, signal))
+    return "the clone is partial, so its history may hold a commit it lacks";
+  if (partial.code !== 1 || !answered(partial, signal))
+    return runDiagnostic("git config", partial);
+  // Without the peel, a missing object exits 1 and prints nothing; an object
+  // store git cannot read exits 1 too, with an error on stderr.
   const object = await git(path, ["cat-file", "-e", commit], signal);
-  return object.code === 1 && !object.timedOut && !object.spawnFailed;
+  if (
+    object.code === 1 &&
+    answered(object, signal) &&
+    object.stderr.trim() === ""
+  )
+    return null;
+  return object.code === 0
+    ? "the clone holds the commit, yet its ancestry did not read"
+    : runDiagnostic("git cat-file", object);
 }
 
 async function containsCommit(
@@ -72,23 +91,23 @@ async function containsCommit(
   );
   if (ancestry.code === 0) return { present: true };
   if (ancestry.code === 1) return { present: false };
-  if (
-    !ancestry.timedOut &&
-    !ancestry.spawnFailed &&
-    (await provablyAbsent(path, commit, signal))
-  )
-    return { present: false };
-  return { present: false, diagnostic: runDiagnostic(ancestry) };
+  const failure = runDiagnostic("git merge-base", ancestry);
+  if (!answered(ancestry, signal))
+    return { present: false, diagnostic: failure };
+  const why = await absenceUnproven(path, commit, signal);
+  return why === null
+    ? { present: false }
+    : { present: false, diagnostic: `${failure}; ${why}` };
 }
 
-function runDiagnostic(result: RunResult): string {
+function runDiagnostic(command: string, result: RunResult): string {
   const state = result.spawnFailed
     ? "could not start"
     : result.timedOut
       ? "timed out"
       : `exited ${result.code}`;
   return diagnostic(
-    `git merge-base ${state}${result.stderrTail === "" ? "" : `: ${result.stderrTail}`}`,
+    `${command} ${state}${result.stderrTail === "" ? "" : `: ${result.stderrTail}`}`,
     omissions(process.env),
   );
 }

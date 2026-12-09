@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -91,4 +91,26 @@ it("drops a link whose merged commit a whole clone does not hold, and keeps it u
   const cut = await verifiedLinks([7], join_, shallow);
   expect(cut.prs).toEqual([7]);
   expect(cut.unverifiableReason).toContain("PR #7");
+  expect(cut.unverifiableReason).toContain("shallow");
+});
+
+it("keeps a link unverifiable when the clone's object store cannot be read", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "verified-links-"));
+  cleanup.push(dir);
+  const source = join(dir, "source");
+  git(dir, "init", "-q", source);
+  git(source, "commit", "-q", "--allow-empty", "-m", "one");
+  const head = git(source, "rev-parse", "HEAD");
+  const borrowed = join(dir, "borrowed");
+  git(dir, "clone", "-q", "--shared", source, borrowed);
+  // The clone borrows every object from the source; without it, HEAD itself cannot be read.
+  renameSync(join(source, ".git", "objects"), join(dir, "moved-objects"));
+  const join_ = {
+    keys: null,
+    branchPattern: "",
+    pullRequests: [{ number: 7, head: "b", merged: { headOid: head } }],
+  };
+  const result = await verifiedLinks([7], join_, borrowed);
+  expect(result.prs).toEqual([7]);
+  expect(result.unverifiableReason).toContain("git cat-file");
 });
