@@ -811,8 +811,9 @@ open item under an epic assigned to one, nested epics walked level by
 level, with `jig:hold` and `hitl` keeping an item waiting. Where the
 repository limits the states a claim may start from (`do_item.claim_from`),
 an epic whose own state is one of them, or `in_progress`, is released: its
-not-started children are eligible as if they were in its start state, and a
-not-started child epic passes the release on to its own children. The
+not-started children are eligible as if they were in that state, and a
+not-started child epic outside `blocked` whose status maps to a canonical
+state passes the release on to its own children. The
 release only adds eligibility; the child's `blocked`, started or closed
 state, its holds and blockers and the epic's execution plan still apply,
 and the launch recheck and the served claim apply the same rule to the

@@ -20,6 +20,7 @@ const TYPES = {
   Todo: "unstarted",
   "In Progress": "started",
   Blocked: "unstarted",
+  "Needs spec": "backlog",
 } as const;
 type Named = keyof typeof TYPES;
 const S = (name: Named) => ({ name, type: TYPES[name] });
@@ -131,6 +132,45 @@ describe("a served claim of a child its epic released", () => {
     expect(w.writes).toEqual([]);
   });
 
+  test("is refused through an intermediate epic in a side state that maps to no canonical state", async () => {
+    const w = fake(
+      { "#1": "Triage", "#2": "Needs spec", "#3": "Todo" },
+      { "#1": "#2", "#2": "#3" },
+    );
+    expect(await claimServedIssue(w.tracker, "#1", options)).toMatchObject({
+      outcome: "refused",
+      why: "state",
+      reason: expect.stringContaining(
+        "do_item.claim_from lets work start only from todo",
+      ),
+    });
+    expect(w.writes).toEqual([]);
+  });
+
+  test("is refused, not merely caught by the authority walk, when the ancestry is cyclic", async () => {
+    const w = fake(
+      { "#1": "Triage", "#2": "Todo", "#3": "Backlog" },
+      { "#1": "#2", "#2": "#2" },
+    );
+    expect(await claimServedIssue(w.tracker, "#1", options)).toMatchObject({
+      outcome: "refused",
+      why: "state",
+    });
+    expect(w.writes).toEqual([]);
+  });
+
+  test("is refused when the live ancestry never reaches the claim's ancestor", async () => {
+    const w = fake(
+      { "#1": "Triage", "#9": "Todo", "#3": "Todo" },
+      { "#1": "#9" },
+    );
+    expect(await claimServedIssue(w.tracker, "#1", options)).toMatchObject({
+      outcome: "refused",
+      why: "state",
+    });
+    expect(w.writes).toEqual([]);
+  });
+
   test("refuses before any write when the epic leaves its start state during the claim", async () => {
     const w = under("Todo");
     const read = w.tracker.poolIssue.bind(w.tracker);
@@ -148,6 +188,26 @@ describe("a served claim of a child its epic released", () => {
       why: "state",
     });
     expect(w.writes).toEqual([]);
+  });
+
+  test("stands down after its assignment when the epic leaves its start state before the start write", async () => {
+    const w = under("Todo");
+    const read = w.tracker.poolIssue.bind(w.tracker);
+    w.tracker.poolIssue = async (key) => {
+      const item = await read(key);
+      if (key !== "#3" || item === null) return item;
+      return w.writes.includes("assign")
+        ? { ...item, state: { id: "b", name: "Backlog", type: "backlog" } }
+        : item;
+    };
+    expect(await claimServedIssue(w.tracker, "#1", options)).toMatchObject({
+      outcome: "stood_down",
+      issue: "#1",
+      reason: expect.stringContaining(
+        "#1 changed before it could be started: #1 is in Backlog",
+      ),
+    });
+    expect(w.writes).toEqual(["assign"]);
   });
 
   test("applies to the factory identity's inherited claim", async () => {

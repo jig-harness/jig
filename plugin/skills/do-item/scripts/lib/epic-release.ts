@@ -76,8 +76,9 @@ export function releasesChildren(
 
 /**
  * The walk's step down one level: whether the children of `epic` are
- * released, by its own state or, while it has not started, by the epic
- * above it (`aboveReleased`).
+ * released, by its own state or, while it is itself releasable (a release
+ * lifts only a not-started child outside `blocked` in a status that maps
+ * to a canonical state), by the epic above it (`aboveReleased`).
  */
 export function releasedBelow(
   tracker: StateNames,
@@ -87,14 +88,17 @@ export function releasedBelow(
 ): boolean {
   return (
     releasesChildren(tracker, epic, claimFrom) ||
-    (aboveReleased && notStarted(tracker, epic))
+    (aboveReleased && releasable(tracker, epic))
   );
 }
 
 /**
  * Whether `key`'s epics, read live from its parent up to `ancestor` (the
- * epic its assignment is inherited through), release it. An unreadable
- * link, a cycle or an ancestry deeper than 100 levels releases nothing.
+ * epic its assignment is inherited through), release it. The chain up to
+ * `ancestor` is established before any release counts: an unreadable link,
+ * a cycle, an ancestry deeper than 100 levels, or one that never reaches
+ * `ancestor` releases nothing, as does a release that would have to pass
+ * through an epic it cannot lift.
  */
 export async function releasedByAncestry(
   tracker: Pick<Tracker, "getIssue" | "poolIssue" | "stateName">,
@@ -104,6 +108,7 @@ export async function releasedByAncestry(
 ): Promise<boolean> {
   if (claimFrom === null) return false;
   const seen = new Set<string>();
+  const epics: Stated[] = [];
   let current = key;
   for (;;) {
     const parent = (await tracker.getIssue(current))?.parent?.identifier;
@@ -112,8 +117,10 @@ export async function releasedByAncestry(
     seen.add(parent);
     const epic = await tracker.poolIssue(parent);
     if (epic === null || epic.truncated.length > 0) return false;
-    if (releasesChildren(tracker, epic, claimFrom)) return true;
-    if (parent === ancestor || !notStarted(tracker, epic)) return false;
+    epics.push(epic);
+    if (parent === ancestor)
+      return epics.some((read) => releasesChildren(tracker, read, claimFrom));
+    if (!releasable(tracker, epic)) return false;
     current = parent;
   }
 }

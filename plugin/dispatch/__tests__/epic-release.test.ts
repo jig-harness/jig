@@ -137,6 +137,18 @@ describe("what a release does not reach", () => {
       }),
     ).toEqual([]);
   });
+
+  it("stops at an intermediate epic in a side state that maps to no canonical state", async () => {
+    const parked: PoolIssue = {
+      ...epic("#2", "Backlog", null),
+      state: { id: "n", name: "Needs spec", type: "backlog" },
+    };
+    const w = named({
+      assigned: [epic("#1", "Todo")],
+      children: { "#1": [parked], "#2": [child("#3", "Backlog")] },
+    });
+    expect((await w.read(policy)).wanted).toEqual([]);
+  });
 });
 
 describe("a blocker pulled for a released child", () => {
