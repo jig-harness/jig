@@ -3,7 +3,8 @@
  * request's state (merged: the post-merge run; open: a preview; anything
  * else refused), its merge commit and the diff range the merge brought in,
  * the files that range changes and the change areas they touch, the
- * tracker item and epic its description and branch name, its
+ * tracker items it names and how it links each (only a closing link moves
+ * an item: `links.ts`), the epics it is part of, its
  * `## Out-of-tree follow-ups` steps, and the added lines in the diff that
  * look like temporary scaffolding.
  *
@@ -30,9 +31,11 @@ import {
 import { branchPattern } from "../../../../dispatch/lib/section.ts";
 import {
   closingKeys,
+  mentionedKeys,
   partOfKeys,
   qualifiedClosingKeys,
   referencedKeys,
+  referencingKeys,
 } from "../../../../dispatch/lib/work-links.ts";
 import { markdownVisibleTextLines } from "../../../../dispatch/lib/owed-steps.ts";
 import { trackerConfigFrom } from "../../../do-item/scripts/lib/tracker/config.ts";
@@ -41,6 +44,7 @@ import {
   issueKeysOf,
   keyFromBranch,
 } from "../../../do-item/scripts/lib/tracker/keys.ts";
+import { classifyLinks, type ItemLink } from "./links.ts";
 import type { ConfigOrigin } from "./settings.ts";
 import { type ScaffoldingHit, scanAddedLines } from "./scaffolding.ts";
 
@@ -119,10 +123,12 @@ export interface Facts {
   range: DiffRange | null;
   changedFiles: string[];
   changeAreas: ChangeAreas;
-  /** The item the merge closes: a closing keyword in the description, else the branch name's key. */
-  item: { key: string; source: "description" | "branch" } | null;
-  /** Every item the merge closes: all the closing keywords of the description (a batch closes several), else the branch name's key. `item` is the first. */
-  items: { key: string; source: "description" | "branch" }[];
+  /** The first item the merge closes, or `null` when it closes none. */
+  item: ClosedItem | null;
+  /** Every item the merge closes (a batch closes several): the `links` of kind `closes`, in order. A branch name never closes one. `item` is the first. */
+  items: ClosedItem[];
+  /** Every item the pull request names, with how it links it: only `closes` moves an item. Absent from a run started before links were read. */
+  links?: ItemLink[];
   /** Whether tracker linkage was read, rather than merely absent. */
   itemRead: boolean;
   /** The epics the description says it is part of. */
@@ -134,6 +140,19 @@ export interface Facts {
   configOrigin: ConfigOrigin;
   /** What a reader should know about how these facts were read. */
   notes: string[];
+}
+
+/** An item the merge closes, and the first source that closes it. */
+export interface ClosedItem {
+  key: string;
+  source: "description" | "title" | "forge";
+}
+
+/** An issue the forge records the pull request as closing. */
+export interface ForgeClosing {
+  number: number;
+  /** Its repository, `owner/name`. */
+  repository: string;
 }
 
 /** What `gh pr view` says of the pull request. */
@@ -150,11 +169,28 @@ export interface PrView {
   labels: string[];
   files: string[];
   commits: string[];
+  /** The issues the forge records it as closing; `null` when that could not be read. */
+  closing: ForgeClosing[] | null;
 }
 
 /** The `gh pr view` fields `parsePrView` reads. */
 export const PR_VIEW_FIELDS =
-  "number,url,title,state,mergeCommit,baseRefName,headRefName,headRefOid,body,labels,files,commits";
+  "number,url,title,state,mergeCommit,baseRefName,headRefName,headRefOid,body,labels,files,commits,closingIssuesReferences";
+
+/** The forge's closing references as `gh pr view` prints them, or `null` when they do not read. */
+function closingOf(raw: unknown): ForgeClosing[] | null {
+  if (!Array.isArray(raw)) return null;
+  const read = raw.map((e): ForgeClosing | null => {
+    if (!isMapping(e) || typeof e.number !== "number") return null;
+    const repo = e.repository;
+    if (!isMapping(repo) || typeof repo.name !== "string") return null;
+    const owner = isMapping(repo.owner) ? repo.owner.login : undefined;
+    return typeof owner === "string"
+      ? { number: e.number, repository: `${owner}/${repo.name}` }
+      : null;
+  });
+  return read.every((e): e is ForgeClosing => e !== null) ? read : null;
+}
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
@@ -186,6 +222,7 @@ export function parsePrView(text: string): PrView | null {
     labels: names(raw.labels, "name"),
     files: names(raw.files, "path"),
     commits: names(raw.commits, "oid"),
+    closing: closingOf(raw.closingIssuesReferences),
   };
 }
 
@@ -363,7 +400,7 @@ function batchInventoryIssueCells(lines: readonly string[]): string[] {
   );
 }
 
-/** The item the merge closes and the epics it is part of. */
+/** The keys a work-batch inventory's Issue cells reference: each a member the batch closes. */
 function batchInventoryReferenceKeys(
   body: string,
   keys: IssueKeys,
@@ -378,14 +415,66 @@ function batchInventoryReferenceKeys(
   );
 }
 
+/** The keys a text names without implying it closes them: any mention of a key of its own shape, or a referencing phrase for a key shared with pull-request numbers. */
+function namedKeys(
+  text: string,
+  keys: IssueKeys,
+  qualifiedRepository: string | undefined,
+  readBare: boolean,
+): string[] {
+  const bare = readBare
+    ? keys.sharesPullRequestNumbers
+      ? referencingKeys(text, keys)
+      : mentionedKeys(text, keys)
+    : [];
+  const qualified =
+    qualifiedRepository === undefined
+      ? []
+      : referencingKeys(text, keys, qualifiedRepository);
+  return [...new Set([...bare, ...qualified])];
+}
+
+/** The forge's closing references to the tracker's issues, as keys; `undefined` when the tracker's items are not the forge's issues. */
+function forgeClosingKeys(
+  keys: IssueKeys,
+  issueRepository: string | undefined,
+  closing: readonly ForgeClosing[] | null | undefined,
+): string[] | null | undefined {
+  if (closing === undefined) return undefined;
+  // Asked for with no repository to match against: unreadable, never absent.
+  if (issueRepository === undefined || closing === null) return null;
+  return closing.flatMap((ref) => {
+    if (ref.repository.toLowerCase() !== issueRepository.toLowerCase())
+      return [];
+    const key = keys.normalize(String(ref.number));
+    return key === null ? [] : [key];
+  });
+}
+
+/** A title without its Conventional Commits type (`fix:`, `feat(scope)!:`), which is no closing keyword. */
+function titleSummary(title: string): string {
+  return title.replace(/^\s*[a-z]+(?:\([^)]*\))?!?:\s*/i, "");
+}
+
+/** What `itemOf` reads beyond the description and the branch. */
+export interface LinkInputs {
+  /** The pull request's title. */
+  title?: string;
+  /** The forge's closing references; `null` when they could not be read; absent when not asked. */
+  forgeClosing?: readonly ForgeClosing[] | null;
+}
+
+/** The items the merge names, how it links each, the ones it closes and the epics it is part of. */
 export function itemOf(
   values: Record<string, unknown>,
   body: string,
   branch: string,
   pullRequestRepository?: string,
+  inputs: LinkInputs = {},
 ): {
   item: Facts["item"];
   items: Facts["items"];
+  links: ItemLink[];
   itemRead: boolean;
   epics: string[];
   note: string | null;
@@ -395,21 +484,22 @@ export function itemOf(
     return {
       item: null,
       items: [],
+      links: [],
       itemRead: false,
       epics: [],
       note: "the tracker's key shape cannot be told from the configuration, so no item is read",
     };
   const tracker = trackerConfigFrom(values);
+  const github = tracker.adapter === "github";
   const externalGitHubIssues =
-    tracker.adapter === "github" &&
+    github &&
     tracker.github.repository !== null &&
     pullRequestRepository !== undefined &&
     tracker.github.repository.toLowerCase() !==
       pullRequestRepository.toLowerCase();
-  const qualifiedRepository =
-    tracker.adapter === "github"
-      ? (tracker.github.repository ?? undefined)
-      : undefined;
+  const qualifiedRepository = github
+    ? (tracker.github.repository ?? undefined)
+    : undefined;
   const readBareLinks = !externalGitHubIssues;
   const issueLink = isMapping(values.pull_requests)
     ? values.pull_requests.issue_link
@@ -431,18 +521,40 @@ export function itemOf(
       ),
     ]),
   ];
-  const fromBranch = keyFromBranch(branch, keys, branchPattern(values));
-  const items: Facts["items"] =
-    closing.length > 0
-      ? closing.map((key) => ({ key, source: "description" as const }))
-      : fromBranch !== null
-        ? [{ key: fromBranch, source: "branch" as const }]
-        : [];
+  const title = inputs.title ?? "";
+  const epics = partOfKeys(body, keys);
+  const links = classifyLinks({
+    descriptionCloses: closing,
+    descriptionNames: namedKeys(body, keys, qualifiedRepository, readBareLinks),
+    // Of the trackers, only Linear's integration reads a closing keyword in
+    // a pull request's title; GitHub and Jira read none there.
+    titleCloses:
+      tracker.adapter === "linear"
+        ? closingKeys(titleSummary(title), keys)
+        : [],
+    titleNames: namedKeys(title, keys, qualifiedRepository, readBareLinks),
+    branch: keyFromBranch(branch, keys, branchPattern(values)),
+    forgeCloses: github
+      ? forgeClosingKeys(
+          keys,
+          qualifiedRepository ?? pullRequestRepository,
+          inputs.forgeClosing,
+        )
+      : undefined,
+    epics,
+  });
+  const items: Facts["items"] = links.flatMap((link) => {
+    const source = link.closedBy[0];
+    return link.kind === "closes" && source !== undefined && source !== "branch"
+      ? [{ key: link.key, source }]
+      : [];
+  });
   return {
     item: items[0] ?? null,
     items,
+    links,
     itemRead: true,
-    epics: partOfKeys(body, keys),
+    epics,
     note: null,
   };
 }
@@ -673,18 +785,20 @@ function describedFacts(
   notes: string[],
 ): Pick<
   Facts,
-  "item" | "items" | "itemRead" | "epics" | "outOfTree" | "labels"
+  "item" | "items" | "links" | "itemRead" | "epics" | "outOfTree" | "labels"
 > {
-  const { item, items, itemRead, epics, note } = itemOf(
+  const { item, items, links, itemRead, epics, note } = itemOf(
     values,
     view.body,
     view.headRefName,
     repositoryFromPullRequestUrl(view.url),
+    { title: view.title, forgeClosing: view.closing },
   );
   if (note !== null) notes.push(note);
   return {
     item,
     items,
+    links,
     itemRead,
     epics,
     outOfTree: outOfTreeSteps(view.body),

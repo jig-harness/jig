@@ -18,7 +18,7 @@ import {
   stationContextOf,
   stationDecision,
 } from "../../dispatch/lib/line-station.ts";
-import { stationChoice } from "../lib/answer-station.ts";
+import { keyedDecision, stationChoice } from "../lib/answer-station.ts";
 import {
   settleStationAnswers,
   type StationPorts,
@@ -666,5 +666,105 @@ describe("a hidden follow-up decision", () => {
       expect(result.stderr).toContain("no listed or hidden");
     }
     expect(w.writes()).toEqual([]);
+  });
+
+  it("matches station decision keys case-sensitively when two keys differ only in letter case", async () => {
+    const baseDecision = FAILED.decisions[0];
+    if (baseDecision === undefined) throw new Error("missing fixture decision");
+    const upper = {
+      ...baseDecision,
+      key: "PRRT_kwDOExample01AbC4N",
+      digest: "aaaaaaaaaaaa",
+    };
+    const lower = {
+      ...baseDecision,
+      key: "PRRT_kwDOExample01AbC4n",
+      digest: "bbbbbbbbbbbb",
+    };
+    const pairNeed: LineNeed = {
+      ...FAILED,
+      decisions: [upper, lower],
+    };
+
+    const selectedUpper = keyedDecision([{ need: pairNeed }], {
+      verb: "answer",
+      all: false,
+      key: upper.key,
+      form: { kind: "approve" },
+    });
+    expect(typeof selectedUpper).toBe("object");
+    expect(
+      typeof selectedUpper === "object" ? selectedUpper.decision.key : null,
+    ).toBe(upper.key);
+    expect(
+      typeof selectedUpper === "object" ? selectedUpper.decision.digest : null,
+    ).toBe("aaaaaaaaaaaa");
+
+    const selectedLower = keyedDecision([{ need: pairNeed }], {
+      verb: "answer",
+      all: false,
+      key: lower.key,
+      form: { kind: "approve" },
+    });
+    expect(typeof selectedLower).toBe("object");
+    expect(
+      typeof selectedLower === "object" ? selectedLower.decision.key : null,
+    ).toBe(lower.key);
+    expect(
+      typeof selectedLower === "object" ? selectedLower.decision.digest : null,
+    ).toBe("bbbbbbbbbbbb");
+
+    const wrongCase = keyedDecision([{ need: pairNeed }], {
+      verb: "answer",
+      all: false,
+      key: "prrt_kwdoexample01abc4n",
+      form: { kind: "approve" },
+    });
+    expect(wrongCase).toBeUndefined();
+
+    const twin = { ...upper, digest: "cccccccccccc" };
+    const ambiguous = keyedDecision(
+      [{ need: { ...FAILED, decisions: [upper, twin] } }],
+      { verb: "answer", all: false, key: upper.key, form: { kind: "approve" } },
+    );
+    expect(typeof ambiguous).toBe("string");
+    expect(ambiguous).toContain(`multiple decisions keyed ${upper.key}`);
+    const byDigest = keyedDecision(
+      [{ need: { ...FAILED, decisions: [upper, twin] } }],
+      {
+        verb: "answer",
+        all: false,
+        key: upper.key,
+        decision: "cccccccccccc",
+        form: { kind: "approve" },
+      },
+    );
+    expect(typeof byDigest === "object" ? byDigest.decision.digest : null).toBe(
+      "cccccccccccc",
+    );
+
+    const w = world();
+    writeLine(line([pairNeed]), "{}", w.state);
+    const dry = await w.send([
+      FOLLOWUP,
+      "answer",
+      upper.key,
+      "--approve",
+      "--dry-run",
+    ]);
+    expectSpawnExit(dry, 0);
+    expect(dry.stdout).toContain("aaaaaaaaaaaa");
+    expect(dry.stdout).not.toContain("bbbbbbbbbbbb");
+
+    const missing = await w.send([
+      FOLLOWUP,
+      "answer",
+      "prrt_kwdoexample01abc4n",
+      "--approve",
+      "--dry-run",
+    ]);
+    expectSpawnExit(missing, 1);
+    expect(missing.stderr).toContain(upper.key);
+    expect(missing.stderr).toContain(lower.key);
   });
 });

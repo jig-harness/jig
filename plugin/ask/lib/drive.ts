@@ -589,20 +589,20 @@ function recordEntries(
     ...claimEntries(r.claims, name, url, loggedRecords(r.rows)),
     ...localLaunchEntries(r.records, name, claimed, path),
     ...logEntries(r.rows, name, path),
-    ...answerEntries(comments, name, url).filter(
-      (e) =>
-        !ledger?.parked.some((p) =>
-          e.text.toLowerCase().startsWith(`answer ${p.key}:`.toLowerCase()),
-        ) &&
-        !r.keptAnswers.some((k) => {
-          const key = /^answer (\S+):/i.exec(e.text)?.[1];
-          return (
-            key !== undefined &&
+    ...answerEntries(comments, name, url).filter((e) => {
+      // Every entry here came from `ANSWER_LINE`, so its text starts `answer `,
+      // and every kept answer carries its key.
+      const rest = /^answer\s+(.*)$/i.exec(e.text)?.[1] ?? "";
+      return (
+        !ledger?.parked.some((p) => rest.startsWith(`${p.key}:`)) &&
+        !r.keptAnswers.some(
+          (k) =>
             k.record.url === e.record.url &&
-            k.text.toLowerCase().startsWith(`${key.toLowerCase()}:`)
-          );
-        }),
-    ),
+            k.key !== undefined &&
+            rest.startsWith(`${k.key}:`),
+        )
+      );
+    }),
     ...r.keptAnswers,
     ...parkAnswerEntries(r.parks, name),
     ...ledgerEntries(
