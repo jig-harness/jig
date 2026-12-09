@@ -21,7 +21,7 @@ gc:
     - ../../orca/workspaces/jig
     - .claude/worktrees # Claude Code's isolated subagent worktrees, inside the clone
 dispatch:
-  allowed_providers: [anthropic, openai, melious, opencode-go]
+  allowed_providers: [anthropic, openai, melious, opencode-go, openscale]
   # The follow-up after a merge is the plugin's default `/jig:followup`, with
   # Jig's own obligations as the repository arms under `followup` below.
   # The dispatcher's state on every pull request it manages (`jig:driving`,
