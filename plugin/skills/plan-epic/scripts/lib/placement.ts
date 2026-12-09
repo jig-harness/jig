@@ -113,12 +113,14 @@ export function effectivePlan(
     return plan;
   const out = pendingOf(pending);
   const placed = new Set((plan.placed ?? []).map((p) => p.issue));
-  for (const issue of [...out.touched].sort())
+  for (const issue of [...out.touched].sort((a, b) => a.localeCompare(b)))
     hold(
       issue,
       placed.has(issue) ? PENDING_PLACED_HOLD_REASON : PENDING_HOLD_REASON,
     );
-  const laneless = [...out.moved].filter((issue) => open.has(issue)).sort();
+  const laneless = [...out.moved]
+    .filter((issue) => open.has(issue))
+    .sort((a, b) => a.localeCompare(b));
   return {
     ...plan,
     edges: plan.edges.filter((e) => !out.edges.has(edgeKey(e))),
