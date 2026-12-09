@@ -457,6 +457,38 @@ export function computeChangeset(
   };
 }
 
+/** The changeset a plan makes, its digest, and what a run of it writes: apply and the parked decision both read it here, so they cannot disagree about the digest or about whether the section is written provisionally. */
+export interface PlannedRun {
+  /** Every row, the section in its full form: what `propose` shows and the digest hashes. */
+  cs: Changeset;
+  digest: string;
+  gated: Row[];
+  /** Only placements and moves wait (and the section itself needs no approval), so a run without the approval writes the section without them. */
+  provisional: boolean;
+  /** The rows a run writes: `cs`, or `cs` with the provisional section. */
+  run: Changeset;
+}
+
+export function plannedRun(
+  snap: Snapshot,
+  plan: Plan,
+  scope: PlanEpicScope,
+  plannedAtMs: number | undefined,
+  approved: boolean,
+): PlannedRun {
+  const cs = computeChangeset(snap, plan, plannedAtMs, { scope });
+  const provisional = !approved && provisionalRows(cs.rows, plan) !== null;
+  return {
+    cs,
+    digest: digest(cs),
+    gated: cs.rows.filter((r) => r.needsApproval),
+    provisional,
+    run: provisional
+      ? computeChangeset(snap, plan, plannedAtMs, { scope, provisional: true })
+      : cs,
+  };
+}
+
 /**
  * Binds an approval to the exact approval rows shown — the full row, not
  * just its `key`. A closure's reason, a priority override's reason, and the

@@ -28,19 +28,20 @@ import { DriftError } from "./drift.ts";
 import { Defect } from "../../../../shared/errors.ts";
 import { currentMs, isoFromMs } from "../../../../shared/time.ts";
 import type { PoolIssue } from "../../../do-item/scripts/lib/tracker/port.ts";
-import { computeChangeset, digest, liveEdges } from "./changeset.ts";
+import {
+  computeChangeset,
+  liveEdges,
+  type PlannedRun,
+  plannedRun,
+} from "./changeset.ts";
 import {
   assertNotStarted,
   MoveRefusedError,
+  openFollowUp,
   type MoveRun,
   runMove,
 } from "./move.ts";
-import {
-  effectivePlan,
-  type PlacedReport,
-  placedReport,
-  provisionalRows,
-} from "./placement.ts";
+import { effectivePlan, type PlacedReport, placedReport } from "./placement.ts";
 import { DEFAULT_SCOPE, type PlanEpicScope } from "./settings.ts";
 import {
   type Changeset,
@@ -483,9 +484,11 @@ async function assertMovesNotStarted(
   toRun: Row[],
   move: MoveRun,
 ): Promise<void> {
-  for (const row of toRun)
-    if (row.op.op === "move")
-      await assertNotStarted(tracker, row.op.issue, move);
+  for (const { op } of toRun) {
+    if (op.op !== "move") continue;
+    await assertNotStarted(tracker, op.issue, move);
+    if ("epic" in op.to) await openFollowUp(tracker, op.to.epic, op.issue);
+  }
 }
 
 async function resolveTargets(
@@ -675,7 +678,7 @@ function approvedChangeset(
   approve: string | null,
   scope: PlanEpicScope,
   now: () => number,
-): { cs: Changeset; d: string; gated: Row[] } {
+): PlannedRun {
   const problems = checkPlan(snap, plan, scope);
   if (problems.length > 0 && approve !== null)
     // The approval followed a proposal the plan fitted: a plan that no longer
@@ -687,13 +690,12 @@ function approvedChangeset(
     throw new PlanError(
       `plan.json does not fit the live epic:\n- ${problems.join("\n- ")}`,
     );
-  const cs = computeChangeset(snap, plan, now(), { scope });
-  const d = digest(cs);
-  if (approve !== null && approve !== d)
+  const planned = plannedRun(snap, plan, scope, now(), approve !== null);
+  if (approve !== null && approve !== planned.digest)
     throw new DriftError(
-      `approval ${approve} does not match the current changeset (${d}): the epic or the plan moved since it was proposed; propose again`,
+      `approval ${approve} does not match the current changeset (${planned.digest}): the epic or the plan moved since it was proposed; propose again`,
     );
-  return { cs, d, gated: cs.rows.filter((r) => r.needsApproval) };
+  return planned;
 }
 
 export async function applyPlan(
@@ -706,13 +708,9 @@ export async function applyPlan(
 ): Promise<ApplyResult> {
   const snap = await fetchSnapshot(tracker, epicKey, { ...ctx, nowMs: now() });
   const scope = ctx.scope ?? DEFAULT_SCOPE;
-  const { cs, d, gated } = approvedChangeset(snap, plan, approve, scope, now);
+  const planned = approvedChangeset(snap, plan, approve, scope, now);
+  const { digest: d, gated, provisional, run } = planned;
   const approved = approve !== null;
-  // Only placements and moves wait: the section may be written without them.
-  const provisional = !approved && provisionalRows(cs.rows, plan) !== null;
-  const run = provisional
-    ? computeChangeset(snap, plan, now(), { scope, provisional: true })
-    : cs;
   const toRun = rowsToRun(run, approved, provisional);
   const guard = new Revalidator(tracker, snap);
   const moveRun: MoveRun = { digest: d, startEvidence: ctx.startEvidence };

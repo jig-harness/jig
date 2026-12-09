@@ -13,13 +13,14 @@ import { computeChangeset, digest } from "../scripts/lib/changeset.ts";
 import { lint } from "../scripts/lib/lint.ts";
 import {
   PENDING_HOLD_REASON,
+  PENDING_PLACED_HOLD_REASON,
   PLACED_HOLD_REASON,
 } from "../scripts/lib/placement.ts";
 import { checkPlan, parsePlan } from "../scripts/lib/plan.ts";
 import { readExecutionPlan } from "../../do-item/scripts/lib/execution-plan.ts";
 import { recoverPlan } from "../scripts/lib/render.ts";
 import { fetchSnapshot } from "../scripts/lib/tracker-read.ts";
-import { main } from "../scripts/plan-epic.ts";
+import { initNotices, main } from "../scripts/plan-epic.ts";
 import { ctx, descriptionOf, now } from "./apply-fixtures.ts";
 import { type MemoryTracker, memoryIssue } from "./memory-tracker.ts";
 import {
@@ -244,9 +245,10 @@ describe("a placed child's edge and priority wait for the approval", () => {
     expect(description).toContain("## Execution Plan");
     const block = readExecutionPlan(description);
     expect(block?.edges).toEqual([]);
+    // ENG-4 was added after planning, and its hold says so.
     expect(block?.gates.map((g) => [g.issue, g.reason])).toEqual([
       ["ENG-2", PENDING_HOLD_REASON],
-      ["ENG-4", PENDING_HOLD_REASON],
+      ["ENG-4", PENDING_PLACED_HOLD_REASON],
     ]);
     expect(stepOf(description, "ENG-4")?.gate).toBe("human");
     expect(stepOf(description, "ENG-2")?.gate).toBe("human");
@@ -399,23 +401,26 @@ describe("planning again after a provisional section", () => {
     return { t, edit };
   }
 
-  it("places both held children again, so the hold and the pending edge are not lost", async () => {
+  it("places the child added after planning again, so its hold and its pending edge are not lost", async () => {
     const { t } = await provisional();
     expect(stepOf(descriptionOf(t), "ENG-4")?.gate).toBe("human");
     const again = await replan(t);
     expect(again.plan.edges).toEqual([]);
     expect(again.plan.gates ?? []).toEqual([]);
-    expect(again.plan.placed).toEqual([
-      { issue: "ENG-2", assessed: false },
-      { issue: "ENG-4", assessed: false },
-    ]);
-    expect(again.plan.notes.join("\n")).toContain(
-      "ENG-4 was held for a change awaiting approval",
+    // The established sibling at the far end is not "added after planning".
+    expect(again.plan.placed).toEqual([{ issue: "ENG-4", assessed: false }]);
+    // What was pending is told, not written into the plan's own notes.
+    expect(again.plan.notes).toEqual([]);
+    expect(initNotices(again.snap).join("\n")).toContain(
+      "ENG-4 had an edge or a priority awaiting approval",
     );
-    // A mechanical run keeps both held: nothing became eligible unseen.
+    expect(initNotices(again.snap).join("\n")).toContain(
+      "ENG-2 was held because a change awaiting approval touched it",
+    );
+    // A mechanical run keeps the new child held: nothing it was waiting for became eligible unseen.
     await applyPlan(t, "ENG-1", again.plan, null, ctx, now);
     expect(stepOf(descriptionOf(t), "ENG-4")?.gate).toBe("human");
-    expect(stepOf(descriptionOf(t), "ENG-2")?.gate).toBe("human");
+    expect(stepOf(descriptionOf(t), "ENG-2")?.gate).toBe("agent");
   });
 
   it("still asks for approval when the session gives the edge again", async () => {
@@ -461,7 +466,8 @@ describe("planning again after a provisional section", () => {
       issue: "ENG-3",
       assessed: false,
     });
-    expect(again.plan.notes.join("\n")).toContain(
+    expect(again.plan.notes).toEqual([]);
+    expect(initNotices(again.snap).join("\n")).toContain(
       "ENG-3 had a move awaiting approval",
     );
     expect(again.plan.gates ?? []).toEqual([]);

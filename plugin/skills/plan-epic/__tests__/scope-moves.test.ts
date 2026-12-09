@@ -376,8 +376,9 @@ describe("an approved move", () => {
     const error = await approved(closed, movePlan({ epic: "ENG-90" })).catch(
       (e: unknown) => e,
     );
-    expect(error).toBeInstanceOf(PartialApplyError);
-    expect((error as PartialApplyError).cause).toBeInstanceOf(MoveRefusedError);
+    // Refused before the run's first write.
+    expect(error).toBeInstanceOf(MoveRefusedError);
+    expect(closed.writes).toEqual([]);
     expect(closed.issue("ENG-3").parent).toBe("ENG-1");
   });
 

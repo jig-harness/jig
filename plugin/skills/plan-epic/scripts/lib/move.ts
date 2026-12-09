@@ -215,7 +215,7 @@ function whyNotOpenEpic(
 }
 
 /** An existing destination must be an open epic nobody holds: unassigned and not started. */
-async function openFollowUp(
+export async function openFollowUp(
   tracker: PlanTracker,
   key: string,
   issue: string,
@@ -276,38 +276,12 @@ async function relateOnce(
     await tracker.relate(a, "related", b);
 }
 
-/** The reparenting, last: refused after one more check that the child has not started, which withdraws the record. */
-async function reparent(
-  tracker: PlanTracker,
-  snap: Snapshot,
-  o: MoveOp,
-  run: MoveRun,
-  destination: string | null,
-): Promise<void> {
-  try {
-    await assertNotStarted(tracker, o.issue, run);
-  } catch (error) {
-    if (error instanceof MoveRefusedError)
-      await tracker
-        .postComment(
-          snap.epic.identifier,
-          retractionBody(snap, o, error.message),
-        )
-        .catch((err: unknown) =>
-          swallow(
-            err,
-            "the retraction is best effort; the refusal is reported",
-          ),
-        );
-    throw error;
-  }
-  await tracker.updateIssue(o.issue, { parent: destination });
-}
-
 /**
  * Write one approved move. `landed` is called once the record is on the
  * epic: from then on a failure leaves the move partly written, which the row
- * reports, and a rerun completes it.
+ * reports, and a rerun completes it. A move refused after the record was
+ * posted withdraws the record with a marked comment, so it does not claim a
+ * move that will not happen.
  */
 export async function runMove(
   tracker: PlanTracker,
@@ -323,9 +297,24 @@ export async function runMove(
   if (!recordStands(markers))
     await tracker.postComment(epic, recordBody(snap, o, run));
   landed();
-  const destination =
-    "backlog" in o.to ? null : await followUpEpic(tracker, snap, o, markers);
-  if (destination !== null) await relateOnce(tracker, destination, epic);
-  await relateOnce(tracker, o.issue, epic);
-  await reparent(tracker, snap, o, run, destination);
+  try {
+    const destination =
+      "backlog" in o.to ? null : await followUpEpic(tracker, snap, o, markers);
+    if (destination !== null) await relateOnce(tracker, destination, epic);
+    await relateOnce(tracker, o.issue, epic);
+    // One more look before the write that moves the child.
+    await assertNotStarted(tracker, o.issue, run);
+    await tracker.updateIssue(o.issue, { parent: destination });
+  } catch (error) {
+    if (error instanceof MoveRefusedError)
+      await tracker
+        .postComment(epic, retractionBody(snap, o, error.message))
+        .catch((err: unknown) =>
+          swallow(
+            err,
+            "the retraction is best effort; the refusal is reported",
+          ),
+        );
+    throw error;
+  }
 }

@@ -8,13 +8,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { framedDecisionProblems } from "../../../shared/decisions/framed.ts";
 import type { ParkedDecision } from "../../../shared/decisions/park.ts";
-import { DriftError } from "../scripts/lib/apply.ts";
+import { applyPlan, DriftError } from "../scripts/lib/apply.ts";
 import { digest, computeChangeset } from "../scripts/lib/changeset.ts";
 import { EXIT, UsageError } from "../scripts/lib/exits.ts";
 import { failure } from "../scripts/lib/failure.ts";
 import type { Plan } from "../scripts/lib/model.ts";
 import { main } from "../scripts/plan-epic.ts";
 import { fetchSnapshot } from "../scripts/lib/tracker-read.ts";
+import { ctx, descriptionOf, now } from "./apply-fixtures.ts";
 import { plan, SETTINGS } from "./fixtures.ts";
 import type { MemoryTracker } from "./memory-tracker.ts";
 import { memoryIssue, memoryState } from "./memory-tracker.ts";
@@ -282,4 +283,47 @@ describe("what the parked decision says the pass already did", () => {
     expect(text).toContain("No row applies on its own");
     expect(text).not.toContain("nothing was written to the tracker");
   });
+});
+
+describe("the decision's digest is the one apply asks for", () => {
+  const digestOf = (decision: ParkedDecision) =>
+    /digest ([0-9a-f]{10})/.exec(decision.call.question)?.[1];
+
+  /** ENG-4 added with a priority that waits, and optionally the section hand-edited. */
+  async function scenario(handEdited: boolean) {
+    const t = await plannedEpic();
+    addChild(t, "ENG-4", { priority: 4 });
+    if (handEdited)
+      t.issue("ENG-1").description = descriptionOf(t).replace(
+        "**Intent:**",
+        "**Intent (edited by hand):**",
+      );
+    // A hand-edited section cannot be recovered, so the plan is written out.
+    const p = plan({
+      ...basePlan,
+      lanes: [{ name: "core", issues: ["ENG-2", "ENG-3", "ENG-4"] }],
+      placed: [{ issue: "ENG-4", assessed: true }],
+    });
+    return { t, plan: p };
+  }
+
+  for (const handEdited of [false, true])
+    it(`matches applyPlan's digest${handEdited ? " when the section was hand-edited" : ""}, and that digest approves the apply`, async () => {
+      const { t, plan: p } = await scenario(handEdited);
+      const [text] = await run(
+        t,
+        (f) => ["decision", "--snapshot", f.snapshot, "--plan", f.plan],
+        { plan: p },
+      );
+      const decision = JSON.parse(text as string) as ParkedDecision;
+      const applied = await applyPlan(t, "ENG-1", p, null, ctx, now);
+      expect(applied.provisional).toBe(!handEdited);
+      expect(digestOf(decision)).toBe(applied.digest);
+      expect(decision.call.options[0]?.summary).toContain(
+        `--approve ${applied.digest}`,
+      );
+      const done = await applyPlan(t, "ENG-1", p, applied.digest, ctx, now);
+      expect(done.pendingApproval).toEqual([]);
+      expect(t.issue("ENG-4").priority).toBe(3);
+    });
 });

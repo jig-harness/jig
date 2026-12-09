@@ -28,13 +28,14 @@ import {
   digest,
   formatChangeset,
   liveEdges,
+  plannedRun,
 } from "./lib/changeset.ts";
 import { approvalDecision } from "./lib/decision.ts";
 import { EXIT, UsageError } from "./lib/exits.ts";
 import { criticalPath, findCycle, pointsOf, restrict } from "./lib/graph.ts";
 import {
   type InitPlacement,
-  pendingNotes,
+  pendingNotices,
   placeNewChildren,
   recoveredGates,
   recoveredLanes,
@@ -49,7 +50,7 @@ import {
   UNREVIEWED_EDGE_REASON,
 } from "./lib/model.ts";
 import { runCli } from "./lib/failure.ts";
-import { formatPlaced, provisionalRows } from "./lib/placement.ts";
+import { formatPlaced } from "./lib/placement.ts";
 import { formatReport, planReport } from "./lib/report.ts";
 import { checkPlan, PlanError, parsePlan } from "./lib/plan.ts";
 import { readStamp, recoverPlan } from "./lib/render.ts";
@@ -226,10 +227,7 @@ export function initPlan(snap: Snapshot): Plan {
     batches: (prior?.batches ?? [])
       .filter((b) => b.issues.filter((x) => openSet.has(x)).length >= 2)
       .map((b) => ({ ...b, issues: b.issues.filter((x) => openSet.has(x)) })),
-    notes: [
-      ...(prior?.notes ?? []),
-      ...pendingNotes(open, prior).filter((n) => !prior?.notes.includes(n)),
-    ],
+    notes: prior?.notes ?? [],
     ...(recoveredGates(prior).length
       ? {
           gates: recoveredGates(prior).filter(
@@ -319,16 +317,22 @@ function lintCommand(inv: Invocation): number {
   return findings.some((f) => f.severity === "error") ? EXIT.blocking : EXIT.ok;
 }
 
+/** What the last render was holding back that `initPlan` cannot carry, for a person to read: printed with `--out`, never written into the plan. */
+export function initNotices(snap: Snapshot): string[] {
+  const open = snap.children
+    .filter((c) => !isTerminal(c.state))
+    .map((c) => c.identifier);
+  return pendingNotices(open, recoverPlan(snap.epic.description));
+}
+
 function initPlanCommand(inv: Invocation): number {
-  const skeleton = JSON.stringify(
-    initPlan(loadSnapshot(need(inv, inv.values.snapshot, "snapshot"))),
-    null,
-    2,
-  );
+  const snap = loadSnapshot(need(inv, inv.values.snapshot, "snapshot"));
+  const skeleton = JSON.stringify(initPlan(snap), null, 2);
   if (inv.values.out === undefined) inv.out(skeleton);
   else {
     writeFileSync(inv.values.out, `${skeleton}\n`);
     inv.out(`plan skeleton → ${inv.values.out}`);
+    for (const notice of initNotices(snap)) inv.out(`NOTE: ${notice}`);
   }
   return EXIT.ok;
 }
@@ -376,14 +380,12 @@ function decisionCommand(inv: Invocation): number {
   if (attempt !== "1" && attempt !== "2")
     throw new UsageError("--attempt must be 1 or 2");
   const { snap, plan, scope } = checkedInputs(inv);
-  const cs = computeChangeset(snap, plan, undefined, {
-    scope,
-    provisional: true,
-  });
+  // The digest and the rows come from the changeset apply computes.
+  const planned = plannedRun(snap, plan, scope, undefined, false);
   const decision = approvalDecision(
-    cs,
+    planned.cs,
     attempt === "1" ? 1 : 2,
-    rowsToRun(cs, false, provisionalRows(cs.rows, plan) !== null),
+    rowsToRun(planned.run, false, planned.provisional),
   );
   if (decision === null)
     throw new UsageError(

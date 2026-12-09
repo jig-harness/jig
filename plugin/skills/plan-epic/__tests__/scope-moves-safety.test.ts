@@ -164,7 +164,9 @@ describe("an existing destination epic", () => {
       withEvidence(),
       now,
     ).catch((e: unknown) => e);
-    expect((error as PartialApplyError).cause).toBeInstanceOf(MoveRefusedError);
+    // Refused before the run's first write: no record, nothing else.
+    expect(error).toBeInstanceOf(MoveRefusedError);
+    expect(t.writes).toEqual([]);
     expect(t.issue("ENG-3").parent).toBe("ENG-1");
   };
 
@@ -180,6 +182,34 @@ describe("an existing destination epic", () => {
     refuse((t) => {
       t.issue("ENG-90").state = memoryState("in_progress");
     }));
+
+  it("withdraws the record when it is refused after the record was posted", async () => {
+    const t = await waiting();
+    t.add(memoryIssue("ENG-90", { isEpic: true, labels: ["epic"] }));
+    const p = movePlan({ epic: "ENG-90" });
+    const first = await applyPlan(t, "ENG-1", p, null, withEvidence(), now);
+    // Someone takes the destination just after the record is posted.
+    t.failOn = (operation) => {
+      if (operation === "postComment") t.issue("ENG-90").assignee = "someone";
+      return undefined;
+    };
+    const error = await applyPlan(
+      t,
+      "ENG-1",
+      p,
+      first.digest,
+      withEvidence(),
+      now,
+    ).catch((e: unknown) => e);
+    expect((error as PartialApplyError).cause).toBeInstanceOf(MoveRefusedError);
+    const token = moveToken("ENG-1", "ENG-3", { epic: "ENG-90" });
+    expect(
+      t
+        .commentsOn("ENG-1")
+        .filter((c) => c.includes(token) && c.includes('"retracted":true')),
+    ).toHaveLength(1);
+    expect(t.issue("ENG-3").parent).toBe("ENG-1");
+  });
 
   it("is refused offline when the snapshot knows it has started", async () => {
     const t = await waiting();

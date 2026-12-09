@@ -12,6 +12,7 @@ import {
   isPlannerHold,
   PENDING_HOLD_REASON,
   PENDING_MOVE_LANE,
+  PENDING_PLACED_HOLD_REASON,
   PLACED_HOLD_REASON,
   placedLaneName,
 } from "./placement.ts";
@@ -24,32 +25,37 @@ export interface InitPlacement {
   ownLanes: Plan["lanes"];
 }
 
-/** The children a provisional render held for a change that awaits approval, and those it held for a move. */
+/** The children a provisional render held: for a move, for a change awaiting approval that touched a child added after planning (the near end), and for one that touched an established sibling (the far end). */
 function pendingChildren(
   open: string[],
   prior: RecoveredPlan | null,
-): { change: string[]; move: string[] } {
+): { move: string[]; near: string[]; far: string[] } {
   const openSet = new Set(open);
   const move = new Set(
     (prior?.lanes ?? [])
       .filter((l) => l.name === PENDING_MOVE_LANE)
       .flatMap((l) => l.issues),
   );
-  const held = (prior?.gates ?? [])
-    .filter((g) => g.reason === PENDING_HOLD_REASON)
-    .map((g) => g.issue);
+  const held = (reason: string) =>
+    (prior?.gates ?? [])
+      .filter((g) => g.reason === reason)
+      .map((g) => g.issue)
+      .filter((x) => openSet.has(x) && !move.has(x));
   return {
     move: [...move].filter((x) => openSet.has(x)),
-    change: held.filter((x) => openSet.has(x) && !move.has(x)),
+    near: held(PENDING_PLACED_HOLD_REASON),
+    far: held(PENDING_HOLD_REASON),
   };
 }
 
 /**
  * The open children the prior plan did not list, held with the planner's own
- * hold marker (still unassessed, or held for a change awaiting approval that
- * this plan no longer carries), or held for a move. Each is placed again, so
- * nothing the earlier plan was holding back becomes eligible unseen. First
- * planning (no prior plan) has none.
+ * hold marker for being unassessed, held as a child added after planning
+ * whose change awaits approval, or held for a move. Each is placed again, so
+ * nothing the earlier plan was holding back becomes eligible unseen. An
+ * established sibling at the far end of a pending change is not placed: it
+ * is held again only through the re-gated change of the child placed.
+ * First planning (no prior plan) has none.
  */
 function newChildren(open: string[], prior: RecoveredPlan | null): string[] {
   if (prior === null) return [];
@@ -59,14 +65,18 @@ function newChildren(open: string[], prior: RecoveredPlan | null): string[] {
     ...prior.gates
       .filter((g) => g.reason === PLACED_HOLD_REASON)
       .map((g) => g.issue),
-    ...pending.change,
+    ...pending.near,
     ...pending.move,
   ]);
   return open.filter((x) => !listed.has(x) || waiting.has(x));
 }
 
-/** What a session must propose again: the change the last render held a child for is not in this plan. */
-export function pendingNotes(
+/**
+ * What a session must propose again, for `init-plan` to print: the changes the
+ * last render held children for are not in this plan. They are not written into
+ * `plan.json`, whose notes are rendered and carried forward.
+ */
+export function pendingNotices(
   open: string[],
   prior: RecoveredPlan | null,
 ): string[] {
@@ -74,11 +84,15 @@ export function pendingNotes(
   return [
     ...pending.move.map(
       (x) =>
-        `${x} had a move awaiting approval when the plan was last rendered; propose it again in moves if it still applies. It is held until then.`,
+        `${x} had a move awaiting approval when the plan was last rendered; it is placed again and held; propose the move again in moves if it still applies.`,
     ),
-    ...pending.change.map(
+    ...pending.near.map(
       (x) =>
-        `${x} was held for a change awaiting approval (an edge or a priority) when the plan was last rendered; that change is not in this plan, so give it again if it still applies. It is held until then.`,
+        `${x} had an edge or a priority awaiting approval when the plan was last rendered; it is placed again and held; give the change again if it still applies.`,
+    ),
+    ...pending.far.map(
+      (x) =>
+        `${x} was held because a change awaiting approval touched it; that change is not in this plan, so ${x} is no longer held; give the change again if it still applies.`,
     ),
   ];
 }

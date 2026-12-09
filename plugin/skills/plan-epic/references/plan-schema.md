@@ -100,6 +100,12 @@ Each entry must be an open child, once.
   hold. The digest hashes only the rows awaiting approval, so the provisional
   section never changes it. With any other kind of row awaiting approval, no
   section is written before the approval.
+- **Planning again after a provisional section** places a child added after
+  planning again (unassessed) when the section was holding it for a pending
+  edge, priority or move; the pending change is not in the new skeleton, and
+  `init-plan --out` prints a `NOTE:` line for it. An established sibling at the
+  far end of a pending edge is not placed; it is held again only through the
+  re-gated edge of the placed child.
 - **`propose` and `apply` name each placed child**, whether it was assessed, and
   whether it stands alone in a lane with no edge, so a person can give it one.
 

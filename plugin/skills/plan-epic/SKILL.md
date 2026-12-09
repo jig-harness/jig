@@ -161,7 +161,12 @@ rendered plan's intent, lanes, edge reasons, batches and notes:
 bun "${CLAUDE_SKILL_DIR}/scripts/plan-epic.ts" init-plan --snapshot ".context/plan-epic/ENG-12/snapshot.json" --out ".context/plan-epic/ENG-12/plan.json"
 ```
 
-It writes the skeleton to `plan.json`; edit that file.
+It writes the skeleton to `plan.json`; edit that file. When the last render was
+holding a child back for an edge, a priority or a move still awaiting approval,
+the skeleton cannot carry that change: a child added after planning is placed
+again (held), and `init-plan --out` prints a `NOTE:` line for each, so give the
+change again if it still applies. The notes are printed, never written into
+`plan.json`.
 
 For an epic filed but never planned, first read the filing handoff comments:
 [references/filing-handoff.md](references/filing-handoff.md) says how they map

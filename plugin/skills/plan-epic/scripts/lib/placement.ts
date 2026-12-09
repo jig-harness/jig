@@ -30,6 +30,10 @@ export const PLACED_HOLD_REASON =
 export const PENDING_HOLD_REASON =
   "held until the approval of its pending plan change";
 
+/** The reason for a placed child touched by such a change: it also says the child was added after planning, so planning again places it again. */
+export const PENDING_PLACED_HOLD_REASON =
+  "added after planning; held until the approval of its pending plan change";
+
 /** The lane of a child whose move awaits approval, in a provisional render only. */
 export const PENDING_MOVE_LANE = "Pending scope move";
 
@@ -39,7 +43,9 @@ export const placedLaneName = (issue: string): string =>
 
 /** Whether `reason` is one of the planner's own holds, never carried back into plan.json. */
 export const isPlannerHold = (reason: string): boolean =>
-  reason === PLACED_HOLD_REASON || reason === PENDING_HOLD_REASON;
+  reason === PLACED_HOLD_REASON ||
+  reason === PENDING_HOLD_REASON ||
+  reason === PENDING_PLACED_HOLD_REASON;
 
 const edgeKey = (e: { from: string; to: string }) => `${e.from}>${e.to}`;
 
@@ -106,7 +112,12 @@ export function effectivePlan(
   if (pending.length === 0 && gates.length === (plan.gates ?? []).length)
     return plan;
   const out = pendingOf(pending);
-  for (const issue of [...out.touched].sort()) hold(issue, PENDING_HOLD_REASON);
+  const placed = new Set((plan.placed ?? []).map((p) => p.issue));
+  for (const issue of [...out.touched].sort())
+    hold(
+      issue,
+      placed.has(issue) ? PENDING_PLACED_HOLD_REASON : PENDING_HOLD_REASON,
+    );
   const laneless = [...out.moved].filter((issue) => open.has(issue)).sort();
   return {
     ...plan,
