@@ -41,6 +41,7 @@ import { dirname } from "node:path";
 import {
   forgeRearmReader,
   readRearmsWithReason,
+  usableRearms,
 } from "./lib/fleet-health-rearms.ts";
 import {
   BudgetError,
@@ -50,8 +51,14 @@ import {
   readBudgets,
   type BudgetSource,
   restBudget,
+  restSpendReserve,
 } from "./lib/fleet-health-budget.ts";
-import { type HeldSource, heldFor, hubDeps } from "./lib/fleet-health-hub.ts";
+import {
+  type HeldSource,
+  heldFor,
+  hubCopiesCaveat,
+  hubDeps,
+} from "./lib/fleet-health-hub.ts";
 import { calendarDate } from "./defect-escape.ts";
 import { fail, positiveIntArg, runMain } from "./lib/cli.ts";
 import {
@@ -102,7 +109,8 @@ import {
   parseIssueRefs,
   type WindowIssues,
 } from "./lib/fleet-health-sources.ts";
-import { computeLoopMetrics, initiatingBotReviews } from "./lib/metrics.ts";
+import { mapLimit } from "./fractal-metrics.ts";
+import { computeLoopMetrics, roundTimes } from "./lib/metrics.ts";
 import { type PrSample, resolveRepo, samplePr } from "./lib/sample.ts";
 import type { Tracker } from "../../do-item/scripts/lib/tracker/port.ts";
 import { currentMs, isoFromMs, parseMs } from "../../../shared/time.ts";
@@ -164,18 +172,6 @@ export interface RunDeps extends BudgetSource, HeldSource {
   signal?: AbortSignal;
 }
 
-function usableRearms(
-  rearms: string[] | string,
-  pr: number,
-  gaps: Map<number, string>,
-): string[] {
-  if (typeof rearms === "string") {
-    gaps.set(pr, rearms);
-    return [];
-  }
-  return rearms;
-}
-
 export interface RunResult {
   report: FleetHealthReport;
   /** Per-epic comments and UUIDs the lifecycle was read from — what `--post` needs. */
@@ -185,37 +181,6 @@ export interface RunResult {
 }
 
 const DEADLINE_MESSAGE = "the collector deadline passed";
-
-async function mapLimit<T, R>(
-  items: ReadonlyArray<T>,
-  limit: number,
-  fn: (item: T, index: number) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, async () => {
-      for (;;) {
-        const i = next++;
-        if (i >= items.length) return;
-        results[i] = await fn(items[i] as T, i);
-      }
-    }),
-  );
-  return results;
-}
-
-/** First-review time of each bot-reviewed head, in round order. */
-function roundTimes(sample: PrSample): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const r of initiatingBotReviews(sample.reviews)) {
-    if (seen.has(r.oid)) continue;
-    seen.add(r.oid);
-    out.push(r.submittedAt);
-  }
-  return out;
-}
 
 /**
  * Everything `main()` does after argv parsing — its own injectable function so
@@ -241,7 +206,7 @@ export async function runFleetHealth(
   const deadlineFired = (): boolean => deps.signal?.aborted === true;
   let aborted = deadlineFired();
   if (aborted) gaps.push("the collector deadline passed before any read began");
-  const budgets = await readBudgets(deps, aborted);
+  const budgets = await readBudgets(deps, deadlineFired);
   gateBudgets(budgets);
   // The deadline can also fire while the budget read is pending; the captured
   // flag above cannot see that, so re-read the live signal before dispatching.
@@ -249,6 +214,24 @@ export async function runFleetHealth(
     aborted = true;
     gaps.push("the collector deadline passed during the budget read");
   }
+  // The start floor alone cannot bound this run: the per-pull-request reads
+  // (with their fallbacks and pagination) can spend more than it left above
+  // the minimum, so the shared budget is re-read while the run reads and no
+  // further GitHub read starts once it has fallen to the floor.
+  const restReserve = restSpendReserve(deps, deps.nowMs);
+  /** Mark a pull request the REST floor stopped, and say whether it did. */
+  const stoppedByFloor = async (l: PrListing): Promise<boolean> => {
+    const stop = await restReserve.stopReason();
+    if (stop === null) return false;
+    failed.push(l.number);
+    failureReasons.add(stop);
+    return true;
+  };
+  /** Throw the reason no further GitHub read may start, when there is one. */
+  const stopAtFloor = async (): Promise<void> => {
+    const stop = await restReserve.stopReason();
+    if (stop !== null) throw new BudgetError(stop);
+  };
   const candidates: Candidates = aborted
     ? { prs: [], capped: false }
     : await deps.listCandidates(win, opts.limit);
@@ -278,12 +261,16 @@ export async function runFleetHealth(
         // rounds and cannot be a carousel, so the (expensive) sample is skipped;
         // the listing alone decides whether it merged or closed in the window.
         // Checked before ANY per-PR read, the review-list request included: once
-        // the collector deadline has fired no further operation may start.
+        // the collector deadline has fired no further operation may start, and
+        // once the shared REST budget has fallen to the floor no further
+        // GitHub read does either — the ledger listing and the review list are
+        // REST reads too, not only the sample.
         if (deps.signal?.aborted === true) {
           aborted = true;
           failed.push(l.number);
           return null;
         }
+        if (await stoppedByFloor(l)) return null;
         const heads = await hub.reviewedHeads(l.number);
         // The deadline may have fired while `reviewedHeads` was pending; check
         // before either head-count branch retains this PR.
@@ -341,6 +328,8 @@ export async function runFleetHealth(
         deps.note(`prs: [${i + 1}/${candidates.prs.length}] #${l.number}`);
         let sample: PrSample;
         try {
+          // The floor can be crossed while this task's earlier reads ran.
+          await stopAtFloor();
           sample = await deps.samplePr(l.number, asOf);
           recentAttempts.push(true);
         } catch (err) {
@@ -423,6 +412,10 @@ export async function runFleetHealth(
         .join(", ")}`,
     );
   }
+  // A hub copy's confirmation bounds cannot see an edit in place, so the
+  // figures it served are lower bounds — said beside them, never as whole.
+  const hubCaveat = hubCopiesCaveat(hub.servedCount());
+  if (hubCaveat !== null) caveats.push(hubCaveat);
 
   // ── Change-area classification of what merged ────────────────────────────
   const mergedInWindow = facts.filter(
@@ -444,6 +437,7 @@ export async function runFleetHealth(
     await mapLimit(mergedInWindow, opts.concurrency, async (f) => {
       try {
         if (deps.signal?.aborted === true) throw new Error(DEADLINE_MESSAGE);
+        await stopAtFloor();
         const files = await deps.prFiles(f.number);
         const c = classifier.classify(files);
         f.productPr = c.productPr;
@@ -519,10 +513,16 @@ export async function runFleetHealth(
     if (known !== undefined) return Promise.resolve(known.body);
     let p = bodyReads.get(pr);
     if (p === undefined) {
-      // A recursive walk dispatches reads outside the per-PR loop's own check.
-      if (deps.signal?.aborted === true) throw new Error(DEADLINE_MESSAGE);
-      p = deps.prBody(pr);
+      // A recursive walk dispatches reads outside the per-PR loop's own check,
+      // and a stop (the deadline, the REST floor) must not be memoized as the
+      // pull request's body: the floor can lift within the run's probe cadence.
+      p = (async () => {
+        if (deps.signal?.aborted === true) throw new Error(DEADLINE_MESSAGE);
+        await stopAtFloor();
+        return deps.prBody(pr);
+      })();
       bodyReads.set(pr, p);
+      p.catch(() => bodyReads.delete(pr));
     }
     return p;
   };

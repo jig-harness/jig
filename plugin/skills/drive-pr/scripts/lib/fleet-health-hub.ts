@@ -38,7 +38,7 @@ const MARGIN_MS = 5_000;
  * request's `updatedAt`, so an open pull request's copy must also have been
  * confirmed this recently (the dispatcher keeps active ones fresher).
  */
-const OPEN_BOUND_MS = 600_000;
+export const OPEN_BOUND_MS = 600_000;
 
 /** What the hub's copy of one pull request answers for fleet-health; `null` for a part it does not hold. */
 export interface HeldPull {
@@ -244,6 +244,12 @@ export interface PrReads {
   reviewedHeads(pr: number): Promise<number | null>;
   /** The hub's comment listing for `pr`, when it holds one whole. */
   comments(pr: number): readonly unknown[] | undefined;
+  /**
+   * How many pull requests a hub copy has served a part of (reviewed
+   * commits, comments) so far: the run's report words the lower bound a
+   * copy's confirmation bound leaves.
+   */
+  servedCount(): number;
 }
 
 /** The run's reads; a caveat is added to `caveats` when the hub could not be read. */
@@ -262,9 +268,38 @@ export async function heldFor(
       `the hub could not be read (${answer.unavailable}), so the pull requests it did not answer were read on GitHub`,
     );
   const held = answer?.held ?? new Map<number, HeldPull>();
+  const served = new Set<number>();
   return {
-    reviewedHeads: async (pr) =>
-      held.get(pr)?.reviewedHeads ?? (await deps.reviewedHeads(pr)),
-    comments: (pr) => held.get(pr)?.comments ?? undefined,
+    reviewedHeads: async (pr) => {
+      const copy = held.get(pr)?.reviewedHeads;
+      if (copy !== null && copy !== undefined) {
+        served.add(pr);
+        return copy;
+      }
+      return await deps.reviewedHeads(pr);
+    },
+    comments: (pr) => {
+      const copy = held.get(pr)?.comments;
+      if (copy !== null && copy !== undefined) {
+        served.add(pr);
+        return copy;
+      }
+      return undefined;
+    },
+    servedCount: () => served.size,
   };
+}
+
+/**
+ * The report's caveat for the figures hub copies served, `null` when no copy
+ * served anything: a copy is confirmed past the pull request's last update —
+ * and, while it is open, within `OPEN_BOUND_MS` — but a ledger edit in place
+ * need not move `updatedAt`, so an edit after the copy's confirmation is not
+ * seen in it, and the counts it served are lower bounds.
+ */
+export function hubCopiesCaveat(servedCount: number): string | null {
+  if (servedCount <= 0) return null;
+  return `Reviewed-head and re-arm counts are LOWER BOUNDS for the ${servedCount} pull request(s) the hub's copy served: a copy is confirmed past the pull request's last update (and within ${
+    OPEN_BOUND_MS / 60_000
+  } minutes while it is open), but a review or an in-place ledger edit after that confirmation — which need not move the pull request's \`updatedAt\` — is not seen in the copy.`;
 }

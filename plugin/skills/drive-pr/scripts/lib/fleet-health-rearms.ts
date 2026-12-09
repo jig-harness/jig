@@ -84,3 +84,19 @@ export async function readRearmsWithReason(
     return error instanceof Error ? error.message : String(error);
   }
 }
+
+/**
+ * The re-arm times a pull request's read answered, recording a diagnostic
+ * string as that pull request's gap rather than counting it as none.
+ */
+export function usableRearms(
+  rearms: string[] | string,
+  pr: number,
+  gaps: Map<number, string>,
+): string[] {
+  if (typeof rearms === "string") {
+    gaps.set(pr, rearms);
+    return [];
+  }
+  return rearms;
+}

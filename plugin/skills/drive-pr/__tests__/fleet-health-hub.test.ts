@@ -214,7 +214,12 @@ test("a run reads reviews and ledger comments from the hub for the pull requests
     [1, [{ id: 5 }]],
     [2, undefined],
   ]);
-  expect(report.caveats.join(" ")).not.toContain("hub");
+  // The hub answered, so no unreachable-hub caveat — but the figures a copy
+  // served are lower bounds, and the report says so beside them.
+  const caveats = report.caveats.join(" ");
+  expect(caveats).not.toContain("the hub could not be read");
+  expect(caveats).toContain("LOWER BOUNDS");
+  expect(caveats).toContain("1 pull request(s) the hub's copy served");
 });
 
 test("a held part the hub lacks is read on GitHub: reviews held without comments, comments held without reviews", async () => {
@@ -329,4 +334,31 @@ test("no hub caveat is added once the run's deadline has passed", async () => {
     caveats,
   );
   expect(caveats).toEqual([]);
+});
+
+test("servedCount counts each pull request a copy served either part of, once", async () => {
+  const reads = await heldFor(
+    {
+      heldPulls: async () => ({
+        held: new Map([
+          [1, { reviewedHeads: 1, comments: [{ id: 5 }] }],
+          [2, { reviewedHeads: null, comments: null }],
+          [3, { reviewedHeads: 2, comments: null }],
+        ]),
+        unavailable: null,
+      }),
+      reviewedHeads: async () => 0,
+    },
+    [listing(1), listing(2), listing(3)],
+    false,
+    [],
+  );
+  expect(reads.servedCount()).toBe(0);
+  expect(await reads.reviewedHeads(1)).toBe(1);
+  expect(await reads.reviewedHeads(2)).toBe(0);
+  expect(reads.comments(1)).toEqual([{ id: 5 }]);
+  expect(reads.comments(2)).toBeUndefined();
+  expect(reads.servedCount()).toBe(1);
+  expect(await reads.reviewedHeads(3)).toBe(2);
+  expect(reads.servedCount()).toBe(2);
 });
