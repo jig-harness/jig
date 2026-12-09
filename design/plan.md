@@ -170,8 +170,7 @@ execution plan, the block the pickup and the dispatcher read. `/jig:plan-epic`
 writes it, through the tracker interface, each dependency recorded as a
 native relation first
 ([ADR-0015](../docs/adr/ADR-0015-relationships-live-in-the-tracker.md)) and
-plans parallel by default; most open epics have not been planned with it yet,
-and some have no children.
+plans parallel by default.
 [design/epic-planner.md](epic-planner.md) has the design and the build
 order. What is still to build, one pull request per step:
 

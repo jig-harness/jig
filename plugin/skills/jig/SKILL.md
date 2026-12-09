@@ -50,8 +50,9 @@ version's tag, `https://github.com/jig-harness/jig/blob/v<version>/…`.
 
 The groups below are the README's, in its order; read its tables for what
 each skill does and how it hands on. The delivery loop runs `file-issue`,
-then `plan-epic` for an epic's sub-issues, then `do-item` (or `work-batch`), which opens the pull request and arms
-`drive-pr`; a person merges.
+then, when the work is an epic, `plan-epic` for its sub-issues, then `do-item`
+(or `work-batch`), which opens the pull request and arms `drive-pr`; a person
+merges.
 
 - **Find your way:** `jig`, this skill.
 - **Deliver a change:** `file-issue`, `plan-epic`, which orders an epic's
