@@ -12,6 +12,7 @@ import { describe, expect, it } from "bun:test";
 import { applyPlan } from "../scripts/lib/apply.ts";
 import { lint } from "../scripts/lib/lint.ts";
 import { renderPlan } from "../scripts/lib/render.ts";
+import { DEFAULT_SCOPE } from "../scripts/lib/settings.ts";
 import {
   computeEpicHealth,
   type EpicHealth,
@@ -325,7 +326,11 @@ describe("sweep over an in-memory tracker", () => {
         (s) => lines.push(s),
         fakeRuntime(t, {
           nowMs: () => later,
-          settings: () => ({ opsCheckCommand: null, maxPlanAgeDays }),
+          settings: () => ({
+            opsCheckCommand: null,
+            maxPlanAgeDays,
+            scope: DEFAULT_SCOPE,
+          }),
         }),
       );
       return (JSON.parse(lines.join("\n")) as EpicHealth[]).map(
