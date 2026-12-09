@@ -72,36 +72,42 @@ function words(sources: readonly LinkSource[]): string {
     : `${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}`;
 }
 
-function linkOf(
+/** `verb` agreeing with how many `sources` there are. */
+function verbFor(sources: readonly LinkSource[], verb: string): string {
+  return sources.length === 1 ? `${verb}s` : verb;
+}
+
+/** An item something closes: delivered, unless the description only references it. */
+function closedLink(
   key: string,
   closedBy: LinkSource[],
   namedBy: LinkSource[],
+): ItemLink {
+  const closers = `${words(closedBy)} ${verbFor(closedBy, "close")} ${key}`;
+  const disagrees =
+    namedBy.includes("description") && !closedBy.includes("description");
+  return disagrees
+    ? {
+        key,
+        kind: "ambiguous",
+        closedBy,
+        namedBy,
+        reason: `${closers}, but the description only references it: a person decides whether the merge delivers it`,
+      }
+    : { key, kind: "closes", closedBy, namedBy, reason: closers };
+}
+
+/** An item nothing closes: referenced, unless the forge's closing links could not be read. */
+function openLink(
+  key: string,
+  namedBy: LinkSource[],
   forgeUnread: boolean,
 ): ItemLink {
-  if (closedBy.length > 0) {
-    const disagrees =
-      namedBy.includes("description") && !closedBy.includes("description");
-    return disagrees
-      ? {
-          key,
-          kind: "ambiguous",
-          closedBy,
-          namedBy,
-          reason: `${words(closedBy)} ${closedBy.length === 1 ? "closes" : "close"} ${key}, but the description only references it: a person decides whether the merge delivers it`,
-        }
-      : {
-          key,
-          kind: "closes",
-          closedBy,
-          namedBy,
-          reason: `${words(closedBy)} ${closedBy.length === 1 ? "closes" : "close"} ${key}`,
-        };
-  }
   if (forgeUnread)
     return {
       key,
       kind: "ambiguous",
-      closedBy,
+      closedBy: [],
       namedBy,
       reason: `no text closes ${key} and the forge's closing links could not be read, so whether the merge closes it cannot be told`,
     };
@@ -109,11 +115,11 @@ function linkOf(
   return {
     key,
     kind: "contributes",
-    closedBy,
+    closedBy: [],
     namedBy,
     reason: onlyBranch
       ? `${key} is named only by the branch name, which never closes an item`
-      : `${words(namedBy)} ${namedBy.length === 1 ? "names" : "name"} ${key} without a closing keyword`,
+      : `${words(namedBy)} ${verbFor(namedBy, "name")} ${key} without a closing keyword`,
   };
 }
 
@@ -145,8 +151,11 @@ export function classifyLinks(s: LinkSignals): ItemLink[] {
     // An epic the description is part of is reconciled as an epic, never
     // commented on as an item, unless something closes it.
     if (closing.length === 0 && s.epics.includes(key)) return [];
+    const named = namedBy.get(key) ?? [];
     return [
-      linkOf(key, closing, namedBy.get(key) ?? [], s.forgeCloses === null),
+      closing.length > 0
+        ? closedLink(key, closing, named)
+        : openLink(key, named, s.forgeCloses === null),
     ];
   });
 }
