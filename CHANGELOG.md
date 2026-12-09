@@ -404,6 +404,48 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.392.4] - 2026-12-09
+
+### Changed
+
+- [M9](modules/M9-tasks-memory/README.md#an-epic-closes-on-an-accepted-verdict)
+  extends its rule for review findings to all work found while an epic is
+  under way. That work stays in the epic only when the epic's designed scope
+  needs it, and scope never grows silently. A child the epic does not need,
+  if it has not started yet, moves to a *follow-up epic* linked by a
+  `related` relation, once a person approves the move. The epic planner will
+  read how strictly to propose moves from the repository's own settings.
+  The decision is recorded in ADR-0031, and the glossary defines *follow-up
+  epic*.
+- The audit's M9 closure criterion also credits the documented practice for
+  work found while an epic is under way: a person sees how it joins, a move
+  is approved and recorded on the original epic.
+
+## [0.392.3] - 2026-12-09
+
+### Fixed
+
+- One merged pull request whose hub read passed the hub's fact or page cap
+  (`pullReadIncomplete`) no longer sends the whole repository's merge listing
+  to the forge on every dispatcher tick. The dispatcher serves that merge from
+  the hub's copy when the held read confirmed every fact the merged listing
+  reads (link, title, head branch and commit, creation and merge times, merge
+  commit, and labels and description where it reads them), and lists only
+  that pull request's comments on the forge. A held merge whose facts an
+  earlier read left behind still sends the merges to the forge.
+
+## [0.392.2] - 2026-12-09
+
+### Fixed
+
+- The hub's webhook listener refused a CI fan-out that sent more than 100
+  deliveries from one source in a single second: the excess was answered 429
+  and only came back later, through the redrive job. A source may now send up
+  to 500 deliveries in one second, as long as it stays under 100 a second on
+  average over 10 seconds. A flood above that is still answered 429, counted
+  as rate-limited as before, and GitHub's refused deliveries still come back
+  through the redrive. No setting or schema changes.
+
 ## [0.392.1] - 2026-12-08
 
 ### Fixed
@@ -14102,7 +14144,10 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.392.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.392.4...HEAD
+[0.392.4]: https://github.com/jig-harness/jig/compare/v0.392.3...v0.392.4
+[0.392.3]: https://github.com/jig-harness/jig/compare/v0.392.2...v0.392.3
+[0.392.2]: https://github.com/jig-harness/jig/compare/v0.392.1...v0.392.2
 [0.392.1]: https://github.com/jig-harness/jig/compare/v0.392.0...v0.392.1
 [0.392.0]: https://github.com/jig-harness/jig/compare/v0.391.2...v0.392.0
 [0.391.2]: https://github.com/jig-harness/jig/compare/v0.391.1...v0.391.2

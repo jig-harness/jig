@@ -309,8 +309,9 @@ export const admittedDeliveries = sqliteTable(
 
 /**
  * How many deliveries a source sent in one second, so the webhook
- * listener admits at most its cap a second without memory shared between
- * requests. Kept a minute.
+ * listener admits a burst in one second and a sustained rate over a
+ * window of seconds without memory shared between requests. Kept a
+ * minute, longer than the window it is summed over.
  */
 export const webhookRates = sqliteTable(
   "webhook_rates",

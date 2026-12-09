@@ -95,7 +95,11 @@ answer of `304 Not Modified` costs no request of the primary rate limit):
 | GitHub issue | Title, state, body, creation time, `labels` and `assignees`; a transferred one is closed | 1 | 0 |
 
 A pull request that exceeds the fact cap or either page cap keeps its header
-and a `pullReadIncomplete` reason. The dispatcher then reads on the forge.
+and a `pullReadIncomplete` reason. The dispatcher reads an open one on its
+own on the forge. It still serves a merged one from the copy for its
+follow-ups when the held read wrote every header fact the merged listing
+reads and no later delivery replaced one, and lists that one's comments on
+the forge; otherwise it lists the repository's merges on the forge.
 A delivery or head change that marks the pull request, or the hourly sweep,
 can clear the hold with a complete read. The cap is 100 requests per REST
 listing and 100 requests for review threads. Each REST request costs zero
@@ -166,8 +170,9 @@ whose follow-up the host has seen and still owes it lists on the forge.
 A window that starts earlier (the host's first tick after an upgrade
 looks back to the stage's start), a listing the copy does not hold, a
 partial listing (`mergesCapped`) that starts after the window, a
-merge it holds in part, outside its bound or whose read it held at its
-limits, or a merges page that fails or runs out of time sends the merges
+merge it holds in part, outside its bound, whose capped read did not write
+every header fact the merged listing reads, or one a later delivery
+replaced, or a merges page that fails or runs out of time sends the merges
 alone to the forge, leaving the open pull requests' copies, their later
 reads and the receipt's hub status alone. The merges go to the forge all
 together: the forge lists them in one listing whatever it names, so reading
@@ -474,9 +479,11 @@ fails:
 1. its body is at most 25 MiB (413 above it);
 2. its signature, an HMAC-SHA256 over the body with the source's secret,
    verifies, before anything in it is read (401 when it does not);
-3. its source has sent at most 100 deliveries in this second (429 above
-   it; GitHub's are asked for again by the redrive below, Linear resends
-   its own);
+3. its source has sent at most 500 deliveries in this second and at most
+   100 a second on average over any 10 seconds (429 above either;
+   a CI run that fans out many deliveries at once fits the first limit,
+   a flood does not fit the second; GitHub's refused ones are asked for
+   again by the redrive below, Linear resends its own);
 4. a Linear delivery's own timestamp is within a minute of the hub's
    clock (401 when it is not);
 5. a Linear delivery is about an issue in a served team. One about no
