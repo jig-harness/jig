@@ -67,3 +67,28 @@ it("keeps a link to a merged pull request with no usable commit, as unverifiable
   expect(result.prs).toEqual([7]);
   expect(result.unverifiableReason).toContain("PR #7");
 });
+
+it("drops a link whose merged commit a whole clone does not hold, and keeps it unverifiable in a shallow one", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "verified-links-"));
+  cleanup.push(dir);
+  const full = join(dir, "full");
+  git(dir, "init", "-q", full);
+  git(full, "commit", "-q", "--allow-empty", "-m", "one");
+  git(full, "commit", "-q", "--allow-empty", "-m", "two");
+  const join_ = {
+    keys: null,
+    branchPattern: "",
+    pullRequests: [
+      { number: 7, head: "b", merged: { headOid: "a".repeat(40) } },
+    ],
+  };
+  const whole = await verifiedLinks([7], join_, full);
+  expect(whole.prs).toEqual([]);
+  expect(whole.unverifiableReason).toBeUndefined();
+
+  const shallow = join(dir, "shallow");
+  git(dir, "clone", "-q", "--depth", "1", `file://${full}`, shallow);
+  const cut = await verifiedLinks([7], join_, shallow);
+  expect(cut.prs).toEqual([7]);
+  expect(cut.unverifiableReason).toContain("PR #7");
+});

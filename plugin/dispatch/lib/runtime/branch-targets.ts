@@ -15,24 +15,69 @@ function requiredCommit(branch: string, pr: Pull): string | undefined {
   return branch === pr.head ? pr.merged?.headOid : undefined;
 }
 
+function git(path: string, args: string[], signal?: AbortSignal) {
+  return run(["git", ...args], {
+    cwd: path,
+    timeoutSec: 2,
+    env: { ...process.env, GIT_NO_LAZY_FETCH: "1" },
+    redactStderr: createDiagnosticRedactor(omissions(process.env)),
+    ...(signal === undefined ? {} : { signal }),
+  });
+}
+
+/**
+ * Whether the checkout's history provably lacks `commit`: the clone does not
+ * hold the object, and its history is whole (neither shallow nor partial),
+ * so every commit HEAD reaches is local and `commit` cannot be among them.
+ * Any read that does not answer plainly leaves it unproven.
+ */
+async function provablyAbsent(
+  path: string,
+  commit: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const shallow = await git(
+    path,
+    ["rev-parse", "--is-shallow-repository"],
+    signal,
+  );
+  if (shallow.code !== 0 || shallow.stdout.trim() !== "false") return false;
+  // Exit 1: no partial-clone extension and no promisor remote is configured.
+  const partial = await git(
+    path,
+    [
+      "config",
+      "--get-regexp",
+      String.raw`^(extensions\.partialclone|remote\..*\.promisor)$`,
+    ],
+    signal,
+  );
+  if (partial.code !== 1 || partial.timedOut || partial.spawnFailed)
+    return false;
+  // Exit 1, without the peel: the object is not in the clone.
+  const object = await git(path, ["cat-file", "-e", commit], signal);
+  return object.code === 1 && !object.timedOut && !object.spawnFailed;
+}
+
 async function containsCommit(
   path: string,
   commit: string | undefined,
   signal?: AbortSignal,
 ): Promise<{ present: boolean; diagnostic?: string }> {
   if (path === "" || !isCommitOid(commit)) return { present: false };
-  const ancestry = await run(
-    ["git", "merge-base", "--is-ancestor", commit, "HEAD"],
-    {
-      cwd: path,
-      timeoutSec: 2,
-      env: { ...process.env, GIT_NO_LAZY_FETCH: "1" },
-      redactStderr: createDiagnosticRedactor(omissions(process.env)),
-      ...(signal === undefined ? {} : { signal }),
-    },
+  const ancestry = await git(
+    path,
+    ["merge-base", "--is-ancestor", commit, "HEAD"],
+    signal,
   );
   if (ancestry.code === 0) return { present: true };
   if (ancestry.code === 1) return { present: false };
+  if (
+    !ancestry.timedOut &&
+    !ancestry.spawnFailed &&
+    (await provablyAbsent(path, commit, signal))
+  )
+    return { present: false };
   return { present: false, diagnostic: runDiagnostic(ancestry) };
 }
 
