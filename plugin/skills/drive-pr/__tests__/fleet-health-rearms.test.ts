@@ -15,6 +15,8 @@ import {
   rearmsFromSnapshot,
 } from "../scripts/lib/fleet-health-rearms.ts";
 import * as forge from "../scripts/lib/state/ledger-forge.ts";
+import * as proc from "../scripts/lib/proc.ts";
+import type { RestSpendGate } from "../scripts/lib/fleet-health-budget.ts";
 import * as trusted from "../../../shared/trusted-authors.ts";
 import {
   ledgerFromState,
@@ -47,8 +49,9 @@ function depsFor(
   return {
     cfg: parseConfig(raw),
     nowMs: () => window.untilMs,
+    cadenceMs: () => window.untilMs,
     budget: async () => ({ remaining: 5000, resetAt: at }),
-    listCandidates: async () => ({ prs, capped: false }),
+    listCandidates: async () => ({ prs, capped: false, floorStopped: false }),
     reviewedHeads: async () => 0,
     samplePr: async () => {
       throw new Error("no expensive sample needed");
@@ -293,4 +296,204 @@ test("the collector reports an unreadable re-arm ledger even when no fact is ret
   expect(result.report.gaps).toContain(
     "#3: drive re-arms could not be read from the forge ledger (comments unreadable: request timed out)",
   );
+});
+
+// ── the charged read ─────────────────────────────────────────────────────────
+
+/** A gate that records every charge and permits them all. */
+function countingGate() {
+  const charges: number[] = [];
+  const gate: RestSpendGate = {
+    charge: async (n = 1) => {
+      charges.push(n);
+      return { settled: () => undefined };
+    },
+  };
+  return { charges, gate };
+}
+
+/** A gate that refuses every charge, as the floor does. */
+const refusingGate = (): RestSpendGate => ({
+  charge: async () =>
+    "spending 1 more REST request(s) would take the shared budget below the 1500 floor reserved for every other agent on the token",
+});
+
+/** The run result a successful `gh` call reports. */
+const runOk = (stdout: string) => ({
+  code: 0,
+  stdout,
+  stderr: "",
+  timedOut: false,
+  bufferExceeded: false,
+  spawnFailed: false,
+  stderrTail: "",
+});
+
+/** A rendered ledger body with one re-arm event, as the drive posts it. */
+function ledgerBody(): string {
+  const rendered = renderLedger(
+    ledgerFromState(
+      {
+        ...freshState(1),
+        events: [{ at, round: 1, kind: "rearm", cause: "answered" }],
+      },
+      {
+        generation: 1,
+        driver: {
+          actor: "worker",
+          clone: "clone-a",
+          heartbeat: at,
+          state: "running",
+        },
+        narrative: [],
+        claims: [],
+      },
+    ),
+  );
+  if ("error" in rendered) throw new Error(rendered.error);
+  return rendered.body;
+}
+
+/** A forge comment object carrying the ledger, by an author other than the reader. */
+function driverLedgerComment(body: string) {
+  return {
+    id: 1,
+    body,
+    updated_at: at,
+    author_association: "CONTRIBUTOR",
+    user: { login: "driver" },
+  };
+}
+
+test("a charged rearm read charges its login, each comment page and each permission lookup before they are sent", async () => {
+  const { charges, gate } = countingGate();
+  const login = spyOn(trusted, "readGitHubRepositoryLogin").mockResolvedValue(
+    "me",
+  );
+  const permission = spyOn(
+    trusted,
+    "readGitHubRepositoryPermission",
+  ).mockResolvedValue("write");
+  const pages: string[] = [];
+  const gh = spyOn(proc, "ghCall").mockImplementation(
+    async (args: string[]) => {
+      pages.push(args.join(" "));
+      return runOk(JSON.stringify([driverLedgerComment(ledgerBody())]));
+    },
+  );
+  try {
+    expect(
+      await forgeRearmReader("o/r")(7, undefined, undefined, gate),
+    ).toEqual([at]);
+  } finally {
+    login.mockRestore();
+    permission.mockRestore();
+    gh.mockRestore();
+  }
+  // One request for the run's identity read, one per comment page, one per
+  // permission lookup the ledger's author needs — each charged before it
+  // is sent.
+  expect(charges).toEqual([1, 1, 1]);
+  expect(pages).toEqual([
+    "api repos/o/r/issues/7/comments?per_page=100&page=1",
+  ]);
+});
+
+test("a charged rearm read charges each comment page of a long conversation, one at a time", async () => {
+  const { charges, gate } = countingGate();
+  const login = spyOn(trusted, "readGitHubRepositoryLogin").mockResolvedValue(
+    "me",
+  );
+  const permission = spyOn(
+    trusted,
+    "readGitHubRepositoryPermission",
+  ).mockResolvedValue("write");
+  const gh = spyOn(proc, "ghCall").mockImplementation(
+    async (args: string[]) => {
+      const page = Number(/[&?]page=(\d+)/.exec(args[1] ?? "")?.[1]);
+      const rows =
+        page === 1
+          ? Array.from({ length: 100 }, (_, i) => ({
+              id: i + 1,
+              body: `note ${i}`,
+              updated_at: at,
+              author_association: "NONE",
+              user: { login: "chatty" },
+            }))
+          : [driverLedgerComment(ledgerBody())];
+      return runOk(JSON.stringify(rows));
+    },
+  );
+  try {
+    expect(
+      await forgeRearmReader("o/r")(7, undefined, undefined, gate),
+    ).toEqual([at]);
+  } finally {
+    login.mockRestore();
+    permission.mockRestore();
+    gh.mockRestore();
+  }
+  expect(charges).toEqual([1, 1, 1, 1]);
+});
+
+test("a charged rearm read of a hub-held listing charges the login and its permission lookups, never a comment page", async () => {
+  const { charges, gate } = countingGate();
+  const login = spyOn(trusted, "readGitHubRepositoryLogin").mockResolvedValue(
+    "me",
+  );
+  const permission = spyOn(
+    trusted,
+    "readGitHubRepositoryPermission",
+  ).mockResolvedValue("write");
+  const gh = spyOn(proc, "ghCall");
+  try {
+    expect(
+      await forgeRearmReader("o/r")(
+        7,
+        undefined,
+        [driverLedgerComment(ledgerBody())],
+        gate,
+      ),
+    ).toEqual([at]);
+    expect(gh).not.toHaveBeenCalled();
+  } finally {
+    login.mockRestore();
+    permission.mockRestore();
+    gh.mockRestore();
+  }
+  expect(charges).toEqual([1, 1]);
+});
+
+test("a floor-refused charge stops the rearm read as a BudgetError, never as an unreadable ledger", async () => {
+  const login = spyOn(trusted, "readGitHubRepositoryLogin").mockResolvedValue(
+    "me",
+  );
+  const permission = spyOn(
+    trusted,
+    "readGitHubRepositoryPermission",
+  ).mockResolvedValue("write");
+  try {
+    await expect(
+      forgeRearmReader("o/r")(7, undefined, undefined, refusingGate()),
+    ).rejects.toThrow(
+      "spending 1 more REST request(s) would take the shared budget below the 1500 floor",
+    );
+    // A floor the probe can lift does not poison the run: the identity read
+    // is retried by the next pull request, not memoized as refused.
+    const { gate } = countingGate();
+    expect(
+      await forgeRearmReader("o/r")(
+        8,
+        undefined,
+        [driverLedgerComment(ledgerBody())],
+        gate,
+      ),
+    ).toEqual([at]);
+    // The refused read never reached the identity reader, so the login was
+    // asked once: by the retried read.
+    expect(login).toHaveBeenCalledTimes(1);
+  } finally {
+    login.mockRestore();
+    permission.mockRestore();
+  }
 });

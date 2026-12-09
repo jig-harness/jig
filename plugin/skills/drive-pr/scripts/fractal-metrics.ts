@@ -195,7 +195,7 @@ function isoDate(ms: number): string {
   return isoFromMs(ms).slice(0, 10);
 }
 
-async function mapLimit<T, R>(
+export async function mapLimit<T, R>(
   items: ReadonlyArray<T>,
   limit: number,
   fn: (item: T, index: number) => Promise<R>,

@@ -400,7 +400,22 @@ and 7 of #309; both issues are children of item 56's epic.
 6. **Keeping a plan current.** The mechanical edits for a changed epic,
    new children placed in parallel, the `is not in the plan` finding, and a
    dispatched pass's approval rows framed as one parked decision with the
-   digest. It works beside #1144, the dispatcher's need for an epic its plan
+   digest. A not-started child the epic's designed scope may not need (the
+   planning session's judgment that the goal and criteria are met without
+   it, a current priority below the rule's baseline, or waiting on work
+   outside the plan; arriving after planning is not itself a sign) becomes
+   an approval row that moves it to a follow-up epic, linked `related`.
+   Until the row is approved or refused the child is held as a human gate,
+   whatever its priority, and kept out of the applied plan. The row names
+   the destination, the dependencies and plan entries the move touches, and
+   the record on the original epic. Apply writes that record (a comment
+   carrying the row's digest and the destination) first, then reparents, then
+   relates and updates the plan; a rerun finds the record and completes the
+   remaining writes against the same destination, never filing a second one,
+   and rechecks before each write that the child has not started (state,
+   claim, open pull request). The `plan_epic.scope` settings say how strictly
+   the planner proposes such moves; a person approves every one
+   ([ADR-0031](../docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)). It works beside #1144, the dispatcher's need for an epic its plan
    does not cover.
 7. **The doctrine: acceptance, checked claims and the plan format.**
    [M6](../modules/M6-feature-delivery-pipeline/README.md) states an
