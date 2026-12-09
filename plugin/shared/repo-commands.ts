@@ -43,6 +43,9 @@ export const REFLECTION_STORE_UNAVAILABLE_EXIT = 3;
 /** Seconds one operation of a reflection store's command may take unless `reflection.timeout_sec` says otherwise; `list` and `diagnose` get five times it. */
 export const DEFAULT_REFLECTION_TIMEOUT_SEC = 120;
 
+/** Seconds one run of `plan_epic.ops_check_command` may take; fixed. */
+export const OPS_CHECK_TIMEOUT_SEC = 60;
+
 /** The variable that bounds `changelog.after_version`, in seconds. */
 export const AFTER_VERSION_TIMEOUT_ENV = "JIG_AFTER_VERSION_TIMEOUT_SEC";
 export const DEFAULT_AFTER_VERSION_TIMEOUT_SEC = 1800;
@@ -255,6 +258,19 @@ export const REPO_COMMANDS = {
     deadline: null,
     exits: {},
     meaning: "Builds one explainer figure.",
+  },
+  "plan_epic.ops_check_command": {
+    runBy: ["plan-epic"],
+    shell: false,
+    given:
+      "A command line split into words, or a list of words, run without a shell, with the key of the epic's child (the issue waiting on an operator step) appended as its one argument. Nothing on standard input.",
+    answers:
+      'Exit 0 and one JSON line on standard output, `{"complete": true|false, "evidence": "<text>"}`, at most 64 KiB. Only `complete: true` with evidence lets the planner propose the child\'s closure, as a row that needs approval; `false`, an empty or malformed line, a non-zero exit or a run past its deadline keeps the child open and is reported. Without the command, the planner never closes such a child.',
+    commandStore: false,
+    deadline: { seconds: OPS_CHECK_TIMEOUT_SEC, changedBy: "fixed" },
+    exits: {},
+    meaning:
+      "Says whether the operator step a child is waiting on is complete, so the planner may propose closing it.",
   },
   "reflection.command": {
     runBy: ["reflect", "review-reflections", "dispatch"],

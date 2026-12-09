@@ -85,6 +85,7 @@ import { DEFAULT_MERGE_MODE } from "../../../dispatch/lib/merge-policy-config.ts
 import { dispatchSection } from "../../../dispatch/lib/section.ts";
 import { DEFAULT_SCANNER_APPS } from "../../resolve-review-comments/scripts/lib/scanner-annotations.ts";
 import { DEFAULT_BLOCK } from "../../do-item/scripts/lib/execution-plan.ts";
+import { DEFAULT_MAX_PLAN_AGE_DAYS } from "../../plan-epic/scripts/lib/settings.ts";
 import { parseWorkTypes } from "../../do-item/scripts/lib/work-types.ts";
 import {
   DEFAULT_POST_MERGE,
@@ -632,6 +633,7 @@ describe("the reading skills", () => {
       "issue_tracker.jira.issue_type": DEFAULT_ISSUE_TYPE,
       "issue_tracker.taxonomy": DEFAULT_TAXONOMY,
       "do_item.execution_plan_block": DEFAULT_BLOCK,
+      "plan_epic.max_plan_age_days": DEFAULT_MAX_PLAN_AGE_DAYS,
       "changelog.notes_dir": CHANGELOG_DEFAULTS.notesDir,
       "changelog.authors": CHANGELOG_DEFAULTS.authors,
       "changelog.tag_prefix": CHANGELOG_DEFAULTS.tagPrefix,

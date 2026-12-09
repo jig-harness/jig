@@ -1,0 +1,30 @@
+/**
+ * A `Runtime` (`scripts/lib/runtime.ts`) over an in-memory tracker, for the
+ * commands' tests: no configuration file, no real tracker, a fixed clock.
+ */
+import type { Runtime } from "../scripts/lib/runtime.ts";
+import { DEFAULT_MAX_PLAN_AGE_DAYS } from "../scripts/lib/settings.ts";
+import { SETTINGS } from "./fixtures.ts";
+import type { MemoryTracker } from "./memory-tracker.ts";
+
+export const NOW_MS = Date.parse("2026-09-28T00:00:00Z");
+
+export function fakeRuntime(
+  tracker: MemoryTracker,
+  over: Partial<Runtime> = {},
+): Runtime {
+  return {
+    tracker: () => tracker,
+    settings: () => ({
+      opsCheckCommand: null,
+      maxPlanAgeDays: DEFAULT_MAX_PLAN_AGE_DAYS,
+    }),
+    normalizeKey: (input) =>
+      /^(?:[A-Z][A-Z0-9]*-\d+|#[1-9]\d*)$/.test(input.trim())
+        ? input.trim()
+        : null,
+    readContext: () => ({ settings: SETTINGS }),
+    nowMs: () => NOW_MS,
+    ...over,
+  };
+}

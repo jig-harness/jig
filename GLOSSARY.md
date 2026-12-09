@@ -1069,6 +1069,24 @@ make, use the entry's term instead.
 - **Critical path** — the longest chain of an *epic*'s open children that
   must land one after another, each child weighted by its size. Its children
   take the epic's priority in the *epic planner*'s priority rule.
+- **Lane** — a group of related children of an *epic*, named for the reader,
+  in the *execution plan*. Being in one lane orders nothing: only an edge
+  between two children does.
+- **Precedence band** — a step's depth in an *execution plan*'s order. Band 1
+  waits on nothing in the plan; a step in band 2 or later waits only on its
+  own predecessors and live blockers. A band is a depth, never a barrier that
+  every earlier step must clear.
+- **Changeset** — the list of writes an *epic*'s plan needs to match the
+  tracker, in two parts: the changes that apply on their own (a blocker the
+  plan records, the plan section) and the changes that need one approval (a
+  closure, a priority change, a dropped blocker). The approval is a *digest*
+  of the rows the person saw, so it writes nothing once the epic or the plan
+  has moved ([design](design/epic-planner.md)).
+- **Ops check** — the command a repository may declare
+  (`plan_epic.ops_check_command`) to say whether the operator step a child is
+  waiting on is complete. Only a complete answer with evidence lets the *epic
+  planner* propose closing the child; without the command it never does
+  ([CONFIGURATION.md](plugin/CONFIGURATION.md)).
 - **Relation statement** — a hold or an order stated as data rather than a
   sentence: subject references, a relation word from a closed list (such as
   "waits on"), object references, a count and an optional reason. Each reference carries its

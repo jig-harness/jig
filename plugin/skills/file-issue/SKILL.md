@@ -1,6 +1,6 @@
 ---
 name: file-issue
-description: "File a tracker issue from the discussion, or plan an existing one (re-label, split into sub-issues, relate): write a durable body, derive labels from the change's areas or its description, check them against the repository's label taxonomy, search for duplicates, confirm, then write through the tracker scripts; or sweep open issues for a missing type, priority or size, or move those to another store."
+description: "File a tracker issue from the discussion, or plan an existing one (re-label, split, relate): write a durable body, derive labels from the change's areas or its description, check them against the label taxonomy, search for duplicates, confirm, then write through the tracker scripts; or sweep open issues for a missing type, priority or size, or move those to another store."
 argument-hint: "[title or summary] | plan <issue-key> | check | move"
 allowed-tools: "Read Grep Glob Write Bash(bun *) Bash(git *) AskUserQuestion"
 ---

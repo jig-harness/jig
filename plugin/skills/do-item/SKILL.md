@@ -1858,7 +1858,16 @@ each in a session of its own, subject to the usual dispatch holds and capacity.
       an issue the tracker's `blocks` makes wait for another that the plan
       puts after it, and names both issues. Remove the wrong side (the
       relation, or re-run the planner). A dependency edge the tracker lacks
-      is no contradiction; `bun "${CLAUDE_SKILL_DIR}/scripts/tracker.ts" sync-plan-blocks "<EPIC>"` writes it as a native `blocks`.
+      is no contradiction in a plan the planner did not write:
+      `bun "${CLAUDE_SKILL_DIR}/scripts/tracker.ts" sync-plan-blocks "<EPIC>"`
+      writes it as a native `blocks`. A plan whose section ends with the
+      stamp of `/jig:plan-epic` (a line of the form
+      `plan-epic:v2 planned=… structure=… render=…` in backticks) is the
+      planner's own: do not run `sync-plan-blocks` on it (it reports
+      `"stamped": true` and writes nothing); run
+      [`/jig:plan-epic`](../plan-epic/SKILL.md) on the epic instead, which
+      writes the relations it plans, so a relation a person removed is not
+      written back from the block.
    d. `eligible` lists incomplete, eligible issues in band order, each
       checked against its own plan predecessors and live blockers. Bands are
       precedence depth, never whole-group barriers. Honour human checkpoints

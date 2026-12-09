@@ -1,6 +1,6 @@
 ---
 name: docs
-description: "Check a repository's documentation tree against its docs-governance rules in one pass (frontmatter schema, generated index, last_updated dates, review scars, deferrals), flag stale drafts and list the documents its project type still lacks; also holds those gates for hooks and CI. Use before a docs change or to plan a docs tree. Not for removing scars (use descar) or writing decision records (use adr)."
+description: "Check a documentation tree against its docs-governance rules in one pass (frontmatter schema, generated index, last_updated dates, review scars, deferrals), flag stale drafts and list the documents its project type lacks; also holds those gates for hooks and CI. Use before a docs change or to plan a tree. Not for removing scars (use descar) or writing decision records (use adr)."
 argument-hint: "[--json] [--base <ref>] [--type service|library|application]"
 allowed-tools: "Read Write Edit Grep Glob Bash(bun *) Bash(git *)"
 ---
