@@ -62,6 +62,7 @@ import {
   isWorkspace,
   namesTarget,
   optionalLaunchFields,
+  type RelaunchFields,
 } from "./launch-record-options.ts";
 import { readNext, type NextOwner } from "./next-owner.ts";
 import { type FramedResult, framedOf } from "./framed-result.ts";
@@ -143,22 +144,13 @@ export interface LaunchAttempt {
   detail: string;
 }
 /** The tick's part of a record. */
-export interface LaunchRecord extends RoutineFields {
+export interface LaunchRecord extends RoutineFields, RelaunchFields {
   /** The last attributable test-lock wait this host observed, retained after it ends. */
   testLockWait?: import("./test-lock-waits.ts").TestLockWait;
   stewardResume?: string;
   stewardDecision?: number;
   stewardContext?: string;
   stewardRequest?: string;
-  /** The source pickup and the head of its original tree (`pickup-relaunch.ts`). */
-  relaunchOf?: string;
-  relaunchHead?: string;
-  /** For the relaunch of a pickup stopped on a fault of its host: that fault, which the relaunch's prompt names (`pickup-host-fault.ts`). */
-  relaunchFault?: string;
-  relaunchDependency?: string;
-  /** For the relaunch of a claimed pickup whose push the host's test lock held past its wait (`pickup-lock-wait.ts`): its prompt is to push and go on. */
-  relaunchLockWait?: true;
-  relaunchFailedPickup?: true;
   version: 1;
   id: string;
   /** The plugin release that launched it (`release.ts`), stamped when the record is first written; absent on a record written before releases were named. */

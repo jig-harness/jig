@@ -78,6 +78,19 @@ function batchAndTierShapes(value: Record<string, unknown>): boolean {
   );
 }
 
+/** What a record keeps of a pickup's relaunch. */
+export interface RelaunchFields {
+  /** The source pickup and the head of its original tree (`pickup-relaunch.ts`). */
+  relaunchOf?: string;
+  relaunchHead?: string;
+  /** For the relaunch of a pickup stopped on a fault of its host: that fault, which the relaunch's prompt names (`pickup-host-fault.ts`). */
+  relaunchFault?: string;
+  relaunchDependency?: string;
+  /** For the relaunch of a claimed pickup whose push the host's test lock held past its wait (`pickup-lock-wait.ts`): its prompt is to push and go on. */
+  relaunchLockWait?: true;
+  relaunchFailedPickup?: true;
+}
+
 /** The fields a later version added, each absent or of its type. */
 export function optionalLaunchFields(value: Record<string, unknown>): boolean {
   return (
