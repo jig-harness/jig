@@ -646,8 +646,9 @@ export interface OpenPr {
   mergeable?: string;
   /** Its labels, where the read asked for them. */
   labels?: string[];
-  /** Its author, whether it is a draft and its last update, which the adoption rule reads. */
+  /** Its author, assignees, whether it is a draft and its last update, which arming and adoption read. */
   author?: Author;
+  assignees?: string[];
   isDraft?: boolean;
   updatedAt?: string;
   /** Whether a check on its head fails, and its unresolved review threads: what says an automation pull request needs work. */
@@ -884,8 +885,9 @@ function waitingOf(
 /**
  * The open pull requests that carry a ledger, each classified; a pull
  * request with no ledger the drive trusts is not a drive and is left out,
- * unless `labels` are on and it carries the `drive` label, or `adoption`
- * adopts it (`unarmed`). Each pull request's comments are read through
+ * unless `labels` are on and it carries the `drive` label, it is assigned to a
+ * served person, a completed pickup hands it off, or `adoption` adopts it
+ * (`unarmed`). Each pull request's comments are read through
  * `comments`, the tick's listings, where the observe phase passes them, and
  * from the forge where it does not, as a launch's fresh read does. Under
  * the tick's `bound`, no base branch's head and no driver's presence is
