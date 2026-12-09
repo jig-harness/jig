@@ -404,6 +404,19 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.397.3] - 2026-12-09
+
+### Fixed
+
+- The dispatch outcome log's `ended` row now records the model the pass's
+  command line names, whichever source chose it and as its launch measured it:
+  a drive's `drive.pass_model` or stage routing cell, a pickup's, follow-up's
+  or steward's route, or a provider account's own `model`. A pass whose
+  command line names no model reports `modelSource: "harness-default"`, so a
+  report can tell the harness's own default from a model that was never
+  recorded: a row from an earlier release, or a drive whose exit recorded
+  none, with `model: null` and no `modelSource`.
+
 ## [0.397.2] - 2026-12-09
 
 ### Fixed
@@ -14368,7 +14381,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.397.2...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.397.3...HEAD
+[0.397.3]: https://github.com/jig-harness/jig/compare/v0.397.2...v0.397.3
 [0.397.2]: https://github.com/jig-harness/jig/compare/v0.397.1...v0.397.2
 [0.397.1]: https://github.com/jig-harness/jig/compare/v0.397.0...v0.397.1
 [0.397.0]: https://github.com/jig-harness/jig/compare/v0.396.0...v0.397.0
