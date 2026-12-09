@@ -1,6 +1,6 @@
 ---
 name: audit
-description: "Audit repositories against Jig's practice modules: check configuration, score maturity against a target profile with file-path evidence, compare the committed audit and recommend priorities in HTML. Record pasted decisions. Read-only unless asked to apply recommendations. Use for standing, drift or comparisons."
+description: "Audit repositories against Jig's practice modules: check configuration, score maturity against a target profile with file-path evidence, compare the committed audit and recommend priorities in HTML. Record pasted decisions. Read-only unless asked to apply. Use for standing, drift or comparisons."
 argument-hint: "[apply <ref> ...] | [portfolio <name>=<record> ...] | (paste an audit_feedback block)"
 allowed-tools: "Read Write Edit Grep Glob Agent Bash(bun *) Bash(git *) Bash(gh *)"
 ---

@@ -166,19 +166,15 @@ wait for a person's review before any step is filed.
 ### 56. The epic planner: every epic planned, and its plan kept current
 
 An epic's children run in parallel only when the epic carries an
-execution plan, the block the pickup and the dispatcher read, and nothing
-in Jig writes one: of 51 open epics on 2026-11-14, one had a plan and 17
-had no children. A consumer repository operates a planner on one tracker.
-[design/epic-planner.md](epic-planner.md) has how it moves into Jig and
-what is reshaped on the way: every read and write through the tracker
-interface, each dependency recorded as a native relation first
-([ADR-0015](../docs/adr/ADR-0015-relationships-live-in-the-tracker.md)),
-plans parallel by default, holds and order stated as relation statements,
-and a plan kept current, its mechanical edits applied and its judgment
-edits approved. What it will build, one pull request per step:
+execution plan, the block the pickup and the dispatcher read. `/jig:plan-epic`
+writes it, through the tracker interface, each dependency recorded as a
+native relation first
+([ADR-0015](../docs/adr/ADR-0015-relationships-live-in-the-tracker.md)) and
+plans parallel by default; most open epics have not been planned with it yet,
+and some have no children.
+[design/epic-planner.md](epic-planner.md) has the design and the build
+order. What is still to build, one pull request per step:
 
-- **The planner moves in** as `/jig:plan-epic`, with its tests, and the
-  consumer's copy is deleted in the same rollout.
 - **Filing hands its epic to the planner**: `/jig:file-issue`'s split ends
   with a plan run on the epic.
 - **Relation statements**: the holds and order a view renders, computed by

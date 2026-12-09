@@ -1,6 +1,6 @@
 ---
 name: jig
-description: "Find your way around the Jig plugin in a repository that uses it: which /jig: skill fits a task and what comes next, where a setting or practice is documented, and how to report a Jig bug as a GitHub issue. Not for doing the work; it names the skill that does."
+description: "Find your way around the Jig plugin in a repository that uses it: which /jig: skill fits a task and what comes next, where a setting or practice is documented, and how to report a Jig bug. Not for doing the work; it names the skill that does."
 argument-hint: "[question | bug]"
 allowed-tools: "Read Bash(bun *) Bash(claude plugin *) Bash(jig doctor*)"
 ---
@@ -50,11 +50,12 @@ version's tag, `https://github.com/jig-harness/jig/blob/v<version>/…`.
 
 The groups below are the README's, in its order; read its tables for what
 each skill does and how it hands on. The delivery loop runs `file-issue`,
-then `do-item` (or `work-batch`), which opens the pull request and arms
+then `plan-epic` for an epic's sub-issues, then `do-item` (or `work-batch`), which opens the pull request and arms
 `drive-pr`; a person merges.
 
 - **Find your way:** `jig`, this skill.
-- **Deliver a change:** `file-issue`, `do-item`, `work-batch`, `drive-pr`,
+- **Deliver a change:** `file-issue`, `plan-epic`, which orders an epic's
+  sub-issues and keeps its plan current, `do-item`, `work-batch`, `drive-pr`,
   `resolve-review-comments`, `resolve-conflicts`, `fix-ci`, `followup`,
   which settles what a merge still owes, `operator`, which says where work
   stands and what waits on a person.

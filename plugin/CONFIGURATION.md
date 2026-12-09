@@ -1834,6 +1834,8 @@ issues may be batched.
 | `decide.architect_agent` | agent name | A briefed general-purpose subagent | decide | The subagent that rules on a dilemma; a name the agent tool does not know falls back to the default |
 | `decide.escalation_labels` | list of labels | none | decide | Labels added beside `issue_tracker.labels.hitl` and its facets when a call is escalated |
 | `explain.figure_build_command` | shell command; the figure's stem is appended | none: explainers have no figures | explain | Builds one explainer figure. The [repository commands chapter](protocol/repo-commands.md) gives its invocation, input, answer, exits and deadline. |
+| `plan_epic.ops_check_command` | command line, or a list of words | none: the planner never closes a child waiting on an operator step | plan-epic | Says whether the operator step a child is waiting on (its state is `ops_pending`) is complete. It runs without a shell, with the child's key as its one argument, for at most 60 seconds, and prints one JSON line, `{"complete": true, "evidence": "<text>"}`. Only `complete: true` with evidence lets the planner propose the child's closure, as a row that needs approval; `false`, an empty or malformed line, a non-zero exit or a timeout keeps the child open and is reported. The [repository commands chapter](protocol/repo-commands.md) gives its invocation, input, answer, exits and deadline |
+| `plan_epic.max_plan_age_days` | whole number of days, 0 or more | `30` | plan-epic | The age after which `lint` and `sweep` call a plan whose structure still matches the tracker old (`plan-aged`), so its comments and scope get another look; the command's `--maxPlanAgeDays` overrides it for one run |
 
 Each skill's `SKILL.md` explains how its fields are used.
 
@@ -4026,6 +4028,9 @@ decide:
   escalation_labels: [agent:architect]
 explain:
   figure_build_command: "<your figure build command>"
+plan_epic:
+  ops_check_command: "<your ops check command>"   # prints {"complete": true|false, "evidence": "..."}; see the Protocol's repo-commands chapter
+  max_plan_age_days: 30
 reflection:
   enabled: true
   store: filesystem

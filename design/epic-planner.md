@@ -17,9 +17,9 @@ the plan current: the mechanical changes apply on their own, and the
 changes that need judgment wait for one approval from a person.
 
 This is the design of [plan.md](plan.md) item 56. Of the
-[build order](#build-order), only step 1 is built: the tracker interface
-removes a blocker (`unrelate`). Nothing of the planner itself is in Jig yet.
-The reader side is:
+[build order](#build-order), steps 1 and 2 are built: the tracker interface
+removes a blocker (`unrelate`), and the planner is the skill at
+`plugin/skills/plan-epic/`. Steps 3 to 7 are open. The reader side is:
 `plugin/skills/do-item/scripts/lib/execution-plan.ts` (the format
 contract, which refuses any field it does not know),
 `select_execution_issue.ts` (the pickup's choice of the next child),
@@ -30,12 +30,13 @@ native `blocks` relations
 
 ## Where the planner comes from
 
-A [consumer repository](../GLOSSARY.md) operates the planner as a skill: a
+A [consumer repository](../GLOSSARY.md) operated the planner as a skill: a
 command-line program with its library and tests, and the instructions for
-the session that runs it. It reads and writes one tracker, Linear, through
-its own client. Jig brings it in by moving it, not by writing a new one
-([AGENTS.md](../AGENTS.md), "move, never copy"): the files come with their
-tests, and the consumer's copy is deleted in the same rollout.
+the session that runs it, reading and writing one tracker through its own
+client. Jig brought it in by moving it, not by writing a new one
+([AGENTS.md](../AGENTS.md), "move, never copy"): the files came with their
+tests, and the consumer's copy is deleted in the rollout that follows the
+release.
 
 The planner splits its work strictly in two:
 
@@ -369,7 +370,7 @@ and 7 of #309; both issues are children of item 56's epic.
    "blocks", target)` on the port, with a native removal on GitHub Issues,
    Linear and Jira, and a `tracker.ts unrelate` operation; tests per adapter.
    Nothing uses it yet.
-2. **The planner moves in.** `plugin/skills/plan-epic/` with its
+2. **The planner moves in** (built). `plugin/skills/plan-epic/` with its
    instructions, scripts, schema document and tests, reshaped as the table
    above says: every read and write through the port, the format writer
    joined with the reader, dependency edges written as native relations
