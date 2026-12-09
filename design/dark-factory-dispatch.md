@@ -842,7 +842,11 @@ them. Overlap with work in flight orders pickups across the repository's
 queues, and the host's available slots and validation capacity limit how
 many can start. An epic none of whose open children can start reports one
 reason of its own, so the queue says why the epic is idle. Every repository's tick reads the same assigned list from a shared tracker namespace, so an item that carries another repository's label (one of `review.taxonomy.repos` other than this repository's `review.repo_label`) is left to that repository's checkout, neither wanted nor reported as held, and refused again at the launch recheck. An item no repository label places is started only by the repository the machine file's `serve_defaults` names for the tracker namespace, and reported once as needing a repository label where none is named, so that several repositories reading one tracker never start it together. Their pull
-requests are adopted as `dispatch.adopt.authors` adopts a repository's own.
+requests are adopted as `dispatch.adopt.authors` adopts a repository's own, and
+any open same-repository pull request with no drive ledger assigned to one of
+their forge logins is armed on first sight like a `drive` label (ignoring
+`dispatch.adopt.within` and automation idleness while respecting `jig:hold` and
+`dispatch.labels.only_labeled`).
 The tick ranks those items by rules as data, shows each item it holds out
 with its reason, and starts the next within the host's load factor; the
 session claims it with `claim --for <person>`, which keeps the served person

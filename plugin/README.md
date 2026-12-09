@@ -643,7 +643,11 @@ The Queue view names holds: an open blocker reads "waiting on #N" (with
 Eligible items are ranked by priority, the work they unblock, epic order,
 size and age. Assignment provenance, relations and children are cached
 until the item's update time changes. Served forge logins also join the
-pull-request adoption authors.
+pull-request adoption authors, and any open same-repository pull request
+with no drive ledger assigned to a served forge login is armed on first
+sight like a `drive` label — regardless of author, update age, or
+automation idleness — while still respecting `jig:hold` and
+`dispatch.labels.only_labeled`.
 
 A served queue costs the tracker a handful of requests a tick. On Linear,
 one paged query reads a person's assignments with each one's relations
