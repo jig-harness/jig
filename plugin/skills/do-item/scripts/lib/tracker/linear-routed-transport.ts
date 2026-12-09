@@ -222,13 +222,16 @@ export function routedTransport(options: RoutedOptions): LinearTransport {
           : now;
       const visible = checkTeam(team, signal);
       visibility = { at, visible };
-      // An unlearned or failed answer is asked again on the next call.
+      // An unlearned answer is asked again after `FAILURE_HOLD_MS`, not on every call;
+      // a thrown one (an abort) is asked again on the next call.
+      const held = visibility;
       visible.then(
         (v) => {
-          if (v === null) visibility = null;
+          if (v === null && visibility === held)
+            held.at = clock() - TEAM_RECHECK_MS + FAILURE_HOLD_MS;
         },
         () => {
-          visibility = null;
+          if (visibility === held) visibility = null;
         },
       );
     }

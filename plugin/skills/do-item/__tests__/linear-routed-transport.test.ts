@@ -24,6 +24,7 @@ import {
   type AppToken,
   appCredential,
   appTokenSource,
+  FAILURE_HOLD_MS,
   LINEAR_TOKEN_URL,
   TOKEN_OPERATION,
 } from "../scripts/lib/tracker/linear-app-token.ts";
@@ -342,15 +343,20 @@ describe("Linear calls with an application beside the personal key", () => {
   it("treats a visibility answer with no team list as unlearned, not as a private team", async () => {
     const linear = fakeLinear({ noTeamList: true });
     const dir = join(scratch(), "linear-app");
-    const tick = routed(linear, { dir });
+    let now = Date.parse("2026-01-01T00:00:00Z");
+    const tick = routed(linear, { dir, clock: () => now });
     await tick.transport(QUEUE, {});
     expect(tick.notes).toEqual([
       "Linear: the team visibility answer for ENG held no team list; its reads go on the personal key for now",
     ]);
+    // Held for a while: further reads do not re-send the probe.
     await tick.transport(QUEUE, {});
-    expect(
-      linear.sent.filter((s) => s.operation === TEAM_VISIBLE_OPERATION),
-    ).toHaveLength(2);
+    const probes = () =>
+      linear.sent.filter((s) => s.operation === TEAM_VISIBLE_OPERATION);
+    expect(probes()).toHaveLength(1);
+    now += FAILURE_HOLD_MS + 1;
+    await tick.transport(QUEUE, {});
+    expect(probes()).toHaveLength(2);
   });
 
   it("keeps a spent application allowance its own: the read fails rather than move onto the person's", async () => {
