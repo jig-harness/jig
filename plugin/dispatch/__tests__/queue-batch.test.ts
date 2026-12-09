@@ -76,6 +76,23 @@ it("batches small launchable items of one area and preserves fixed served contex
     { key: "#1", person: "alex" },
     { key: "#2", person: "alex" },
   ]);
+  // Each member's own pickup, as planned before batching, so an enforced order can split the batch.
+  expect(result[0]?.batchParts).toEqual([
+    {
+      stage: "pickup",
+      target: "#1",
+      record: "tracker",
+      reason: "ready",
+      evidence: { servedPerson: "alex" },
+    },
+    {
+      stage: "pickup",
+      target: "#2",
+      record: "tracker",
+      reason: "ready",
+      evidence: { servedPerson: "alex" },
+    },
+  ]);
   // A member of a continuation's scope launches apart from the rest.
   expect(
     batchPickups(

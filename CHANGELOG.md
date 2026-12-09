@@ -404,6 +404,31 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.398.0] - 2026-12-09
+
+### Added
+
+- `jig dispatch` now reads pull request assignees (from the forge and the hub) and arms any open same-repository pull request with no drive ledger assigned to a served person's forge login (`serve[].forge` in `~/.jig/dispatch.yaml`), even when the pull request was opened outside `/jig:do-item`, by another author or bot, or outside `dispatch.adopt.within`, while still respecting `jig:hold` (read only with the dispatch labels on), `dispatch.labels.only_labeled`, and once-per-head arming ([CONFIGURATION.md](plugin/CONFIGURATION.md#the-machines-dispatch-file)).
+
+## [0.397.3] - 2026-12-09
+
+### Fixed
+
+- The dispatch outcome log's `ended` row now records the model the pass's
+  command line names, whichever source chose it and as its launch measured it:
+  a drive's `drive.pass_model` or stage routing cell, a pickup's, follow-up's
+  or steward's route, or a provider account's own `model`. A pass whose
+  command line names no model reports `modelSource: "harness-default"`, so a
+  report can tell the harness's own default from a model that was never
+  recorded: a row from an earlier release, or a drive whose exit recorded
+  none, with `model: null` and no `modelSource`.
+
+## [0.397.2] - 2026-12-09
+
+### Fixed
+
+- Under `priorities.enforce`, a batch of served items no longer starts work ahead of what the ranking put between its members. A batch took its best member's place in the order while each of its claims took a start, so a batch of two core items could start both ahead of the tactical item the ranking put between them. Now a batch whose members have other ready work between them is split into one pickup for each run of members that stand together, each in its own place. A batch whose first item's lane is out of rotation no longer waits whole: that item is withheld and the batch's other members start without it, when each carries its own pickup.
+
 ## [0.397.1] - 2026-12-09
 
 ### Fixed
@@ -14362,7 +14387,10 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.397.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.398.0...HEAD
+[0.398.0]: https://github.com/jig-harness/jig/compare/v0.397.3...v0.398.0
+[0.397.3]: https://github.com/jig-harness/jig/compare/v0.397.2...v0.397.3
+[0.397.2]: https://github.com/jig-harness/jig/compare/v0.397.1...v0.397.2
 [0.397.1]: https://github.com/jig-harness/jig/compare/v0.397.0...v0.397.1
 [0.397.0]: https://github.com/jig-harness/jig/compare/v0.396.0...v0.397.0
 [0.396.0]: https://github.com/jig-harness/jig/compare/v0.395.1...v0.396.0

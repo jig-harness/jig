@@ -59,6 +59,7 @@ import { DRIVE_EXIT } from "../../skills/drive-pr/scripts/lib/status/terminal-st
 import { stateRoot } from "../receipts.ts";
 import type { LaunchAction, ReadRecord } from "./launches.ts";
 import { isDrive } from "./launch-kind.ts";
+import { launchedModel, type LaunchedModel } from "./pass-model.ts";
 import { targetOf } from "./launch-target.ts";
 import type { WrapperRefusal } from "./cancellation.ts";
 import { insertLogRow } from "./log-insert.ts";
@@ -95,7 +96,7 @@ export const OUTCOME_CLASSES = [
 export type OutcomeClass = (typeof OUTCOME_CLASSES)[number];
 
 /** One launch record's end, with what its closing report says (`closing-report-store.ts`). */
-export interface EndedRow extends ReportFields {
+export interface EndedRow extends ReportFields, LaunchedModel {
   kind: "ended";
   key: string;
   at: string;
@@ -108,8 +109,6 @@ export interface EndedRow extends ReportFields {
   /** What started the tick that launched the run (its launch record's `startedBy`: `sweep`, `probe:forge`, `wake:send`, …), never the tick that saw it end; unrelated to `cause`, the closing report's why it fell short. Absent when the record names none. */
   startedBy?: string;
   account: string;
-  /** The model the tick launched it with; `null` when it named none. */
-  model: string | null;
   durationMs: number | null;
   /** A drive's rounds: its ledger's round at the end less the round at launch; `null` for any other stage, or when either is unknown. */
   rounds: number | null;
@@ -681,7 +680,7 @@ export function endedRow(
     record: record.id,
     ...(record.startedBy === undefined ? {} : { startedBy: record.startedBy }),
     account: record.account,
-    model: record.model,
+    ...launchedModel(record, r.state.kind === "ended" ? r.state.exit : null),
     durationMs: Number.isFinite(duration) ? Math.max(0, duration) : null,
     rounds:
       isDrive(record) && start !== null && endRound !== null

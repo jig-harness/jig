@@ -94,14 +94,11 @@ export function pullWrite(
   const base = record(pull.base);
   put("baseRef", base?.ref);
   put("baseHead", base?.sha);
-  const headSide = record(pull.head);
-  put("headRef", headSide?.ref);
-  if (headSide !== null && "repo" in headSide) {
-    const repo = record(headSide.repo);
-    put("headRepo", repo === null ? null : repo.full_name);
-  }
+  putHead(pull.head, put);
   const labels = labelFact(pull.labels, version);
   if (labels !== null) facts.push(labels);
+  const assignees = assigneeFact(pull.assignees, version);
+  if (assignees !== null) facts.push(assignees);
   return {
     target,
     kind: "pull",
@@ -125,6 +122,34 @@ export function labelFact(
     ? {
         fact: "labels",
         value: [...new Set(names)].sort((left, right) =>
+          left.localeCompare(right),
+        ),
+        version,
+      }
+    : null;
+}
+
+function putHead(
+  value: unknown,
+  put: (fact: string, field: unknown) => void,
+): void {
+  const head = record(value);
+  put("headRef", head?.ref);
+  if (head === null || !("repo" in head)) return;
+  const repo = record(head.repo);
+  put("headRepo", repo === null ? null : repo.full_name);
+}
+
+function assigneeFact(
+  assignees: unknown,
+  version: number,
+): (FactWrite & { value: string[] }) | null {
+  if (!Array.isArray(assignees)) return null;
+  const logins = assignees.map((assignee: unknown) => record(assignee)?.login);
+  return logins.every((login) => typeof login === "string")
+    ? {
+        fact: "assignees",
+        value: [...new Set(logins)].sort((left, right) =>
           left.localeCompare(right),
         ),
         version,
@@ -340,17 +365,8 @@ export function githubIssueWrite(
   put("created", issue.created_at);
   const labels = labelFact(issue.labels, version);
   if (labels !== null) facts.push(labels);
-  if (Array.isArray(issue.assignees)) {
-    const logins = issue.assignees.map(
-      (assignee: unknown) => record(assignee)?.login,
-    );
-    if (logins.every((login) => typeof login === "string"))
-      facts.push({
-        fact: "assignees",
-        value: [...logins].sort((left, right) => left.localeCompare(right)),
-        version,
-      });
-  }
+  const assignees = assigneeFact(issue.assignees, version);
+  if (assignees !== null) facts.push(assignees);
   return {
     target,
     kind: "issue",

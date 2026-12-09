@@ -269,6 +269,10 @@ export function repositoryQuery(
               p.author.login.replace(/^app\//, ""),
               p.author.is_bot === true,
             ),
+      assignees: {
+        pageInfo: { hasNextPage: false },
+        nodes: Array.isArray(p.assignees) ? p.assignees : [],
+      },
       labels: { pageInfo: { hasNextPage: false }, nodes: p.labels },
       ...(query.includes("statusCheckRollup") ? { headRef: headRef(p) } : {}),
       ...(query.includes("reviewThreads")
