@@ -150,12 +150,17 @@ describe("every drive reader of the conversation lists it conditionally", () => 
   ])("%s calls the ledger reader rather than only importing it", (_, path) => {
     const source = text(path);
     const imports =
-      /import \{[^}]*\bread(Complete)?LedgerSnapshot\b[^}]*\} from "[./]*(state\/)?ledger-forge\.ts"/;
+      /import \{[^}]*\b(?:read(Complete)?LedgerSnapshot|heldLedgerSnapshot)\b[^}]*\} from "[./]*(state\/)?ledger-forge\.ts"/;
     expect(imports.test(source)).toBe(true);
     expect(
-      /await (?:read(Complete)?LedgerSnapshot|readSnapshot)\(/.test(source),
+      /await (?:read(Complete)?LedgerSnapshot|heldLedgerSnapshot|readSnapshot)\(/.test(
+        source,
+      ),
     ).toBe(true);
-    expect(/issues\/\$\{[^}]+\}\/comments/.test(source)).toBe(false);
+    // Fleet health pages the listing itself so each page is charged against
+    // the run's REST floor, then hands the pages to the held-snapshot reader.
+    if (path !== "lib/fleet-health-rearms.ts")
+      expect(/issues\/\$\{[^}]+\}\/comments/.test(source)).toBe(false);
   });
 
   it("the re-arm decision reads the conversation through prComments", () => {

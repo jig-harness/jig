@@ -76,3 +76,78 @@ test("a login that is no user account settles as unable to write", () => {
   expect(namesNoUser('{"message":"Not Found","status":"404"}')).toBe(false);
   expect(namesNoUser("")).toBe(false);
 });
+
+test("beforeRequest runs before each permission request, its stop propagates, and its callback runs once the request ended", async () => {
+  const events: string[] = [];
+  const trusted = repositoryAuthorTrust("example/repo", {
+    readPermission: async () => {
+      events.push("sent");
+      return "write";
+    },
+    beforeRequest: async () => {
+      events.push("before");
+      return () => events.push("after");
+    },
+  });
+  expect(await trusted("writer", "COLLABORATOR")).toBe(true);
+  // A cached answer asks again within the same read only once the held
+  // answer expires; the hooks ran around the one request that was sent.
+  expect(events).toEqual(["before", "sent", "after"]);
+  // The next lookup for the same login is served by the held answer: no
+  // request, and no hooks.
+  expect(await trusted("writer", "COLLABORATOR")).toBe(true);
+  expect(events).toEqual(["before", "sent", "after"]);
+});
+
+test("a beforeRequest error stops the lookup and propagates rather than reading as an unreadable permission", async () => {
+  const events: string[] = [];
+  const trusted = repositoryAuthorTrust("example/repo", {
+    readPermission: async () => {
+      events.push("sent");
+      return "write";
+    },
+    beforeRequest: async () => {
+      throw new Error("the floor is spent");
+    },
+  });
+  await expect(trusted("writer", "COLLABORATOR")).rejects.toThrow(
+    "the floor is spent",
+  );
+  expect(events).toEqual([]);
+  // A stopped lookup is not held: once the spender allows again the same
+  // login is read afresh, never memoized as refused.
+  let refusals = 0;
+  const retryEvents: string[] = [];
+  const gated = repositoryAuthorTrust("example/repo", {
+    readPermission: async () => {
+      retryEvents.push("sent");
+      return "write";
+    },
+    beforeRequest: async () => {
+      if (refusals > 0) return () => retryEvents.push("after");
+      refusals += 1;
+      throw new Error("the floor is spent");
+    },
+  });
+  await expect(gated("writer", "COLLABORATOR")).rejects.toThrow(
+    "the floor is spent",
+  );
+  expect(await gated("writer", "COLLABORATOR")).toBe(true);
+  expect(retryEvents).toEqual(["sent", "after"]);
+});
+
+test("a refused lookup does not poison the slot chain: later lookups still run", async () => {
+  let refuse = true;
+  const trusted = repositoryAuthorTrust("example/repo", {
+    readPermission: async () => "write",
+    beforeRequest: async () => {
+      if (refuse) throw new Error("budget floor");
+      return undefined;
+    },
+  });
+  // Five logins cycle every one of the four slots through a refusal.
+  for (const login of ["a", "b", "c", "d", "e"])
+    await trusted(login, "COLLABORATOR").catch(() => undefined);
+  refuse = false;
+  expect(await trusted("late", "COLLABORATOR")).toBe(true);
+});

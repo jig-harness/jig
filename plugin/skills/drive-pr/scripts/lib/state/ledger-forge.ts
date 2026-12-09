@@ -16,6 +16,7 @@
  */
 import { ghRepoEnvFor } from "../../../../../shared/gh-repo-env.ts";
 import {
+  type RepositoryAuthorTrust,
   repositoryAuthorTrust,
   verifyGitHubComments,
 } from "../../../../../shared/trusted-authors.ts";
@@ -272,14 +273,18 @@ function completePages(pages: readonly unknown[][]): string | null {
 }
 
 async function forgeComments(
-  pages: readonly unknown[][],
+  pages: readonly (readonly unknown[])[],
   repo: string,
   self: string | null,
   signal?: AbortSignal,
+  trust: RepositoryAuthorTrust = repositoryAuthorTrust(
+    repo,
+    signal === undefined ? {} : { signal },
+  ),
 ): Promise<ForgeComment[]> {
   const comments = await verifyGitHubComments(
     pages.flat(),
-    repositoryAuthorTrust(repo, signal === undefined ? {} : { signal }),
+    trust,
     (c) =>
       isRecord(c) &&
       typeof c.body === "string" &&
@@ -302,13 +307,14 @@ async function listComments(
   repo = "{owner}/{repo}",
   signal?: AbortSignal,
   self: string | null = null,
+  trust?: RepositoryAuthorTrust,
 ): Promise<ForgeComment[] | string> {
   const r = await commentListing(pr, repo, signal);
   if (!r.ok) return r.why;
   const pages = commentPages(json(r.stdout, "the comment listing"));
   return typeof pages === "string"
     ? pages
-    : forgeComments(pages, repo, self, signal);
+    : forgeComments(pages, repo, self, signal, trust);
 }
 
 /**
@@ -332,10 +338,35 @@ export async function readLedgerSnapshot(
   selfLogin: string | null,
   repo?: string,
   signal?: AbortSignal,
+  trust?: RepositoryAuthorTrust,
 ): Promise<LedgerSnapshot | string> {
   const aborted = abortReason(signal);
   if (aborted !== null) return aborted;
-  const comments = await listComments(pr, repo, signal, selfLogin);
+  const comments = await listComments(pr, repo, signal, selfLogin, trust);
+  return snapshotFromComments(comments, selfLogin);
+}
+
+/**
+ * The snapshot of a comment `listing` already read (the hub's copy), checked
+ * as a forge listing is: only a comment opening with the ledger or claim
+ * marker has its author's repository permission asked, through `trust`.
+ */
+export async function heldLedgerSnapshot(
+  listing: readonly unknown[],
+  selfLogin: string | null,
+  repo: string,
+  trust: RepositoryAuthorTrust,
+  signal?: AbortSignal,
+): Promise<LedgerSnapshot | string> {
+  const aborted = abortReason(signal);
+  if (aborted !== null) return aborted;
+  const comments = await forgeComments(
+    [listing],
+    repo,
+    selfLogin,
+    signal,
+    trust,
+  );
   return snapshotFromComments(comments, selfLogin);
 }
 

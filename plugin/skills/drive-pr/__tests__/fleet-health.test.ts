@@ -36,11 +36,13 @@ import { teamKeys } from "../../do-item/scripts/lib/tracker/keys.ts";
 import {
   BudgetError,
   MIN_GRAPHQL_BUDGET,
-  type PostDeps,
-  postSuspicions,
   type RunDeps,
   runFleetHealth,
 } from "../scripts/fleet-health.ts";
+import {
+  type PostDeps,
+  postSuspicions,
+} from "../scripts/lib/fleet-health-post.ts";
 import {
   activeSignals,
   lifecycleTargets,
@@ -1085,11 +1087,16 @@ function deps(over: Partial<RunDeps> = {}): RunDeps {
   return {
     cfg: CFG,
     nowMs: () => UNTIL + DAY,
+    cadenceMs: () => UNTIL + DAY,
     budget: async () => ({
       remaining: 5000,
       resetAt: "2026-09-15T01:00:00.000Z",
     }),
-    listCandidates: async () => ({ prs: [], capped: false }),
+    listCandidates: async () => ({
+      prs: [],
+      capped: false,
+      floorStopped: false,
+    }),
     reviewedHeads: async () => 0,
     samplePr: async () => {
       throw new Error("should not be sampled");
@@ -1140,7 +1147,11 @@ describe("runFleetHealth", () => {
       OPTS,
       deps({
         reviewedHeads: async () => CFG.ceremony.freeRounds,
-        listCandidates: async () => ({ prs: [listing(1)], capped: false }),
+        listCandidates: async () => ({
+          prs: [listing(1)],
+          capped: false,
+          floorStopped: false,
+        }),
       }),
     );
     expect(r.report.counts.prs).toBe(1);
@@ -1156,6 +1167,7 @@ describe("runFleetHealth", () => {
         listCandidates: async () => ({
           prs: [listing(2), listing(3)],
           capped: false,
+          floorStopped: false,
         }),
         samplePr: async (n) => {
           sampled.push(n);
@@ -1173,7 +1185,11 @@ describe("runFleetHealth", () => {
       { ...OPTS, concurrency: 1 },
       deps({
         reviewedHeads: async () => 9,
-        listCandidates: async () => ({ prs, capped: false }),
+        listCandidates: async () => ({
+          prs,
+          capped: false,
+          floorStopped: false,
+        }),
         samplePr: async () => {
           calls++;
           throw new Error("rate limited");
@@ -1197,7 +1213,11 @@ describe("runFleetHealth", () => {
       deps({
         classifier: null,
         classifierError: "boom",
-        listCandidates: async () => ({ prs: [listing(4)], capped: false }),
+        listCandidates: async () => ({
+          prs: [listing(4)],
+          capped: false,
+          floorStopped: false,
+        }),
       }),
     );
     expect(r.report.gaps.join("\n")).toMatch(
@@ -1234,6 +1254,7 @@ describe("runFleetHealth", () => {
             }),
           ],
           capped: false,
+          floorStopped: false,
         }),
         prBody: async (n) => body[n] ?? null,
         tracker: STUB_TRACKER,
@@ -1706,6 +1727,7 @@ describe("the no-re-comment guarantee, end to end", () => {
             }),
           ],
           capped: false,
+          floorStopped: false,
         }),
         reviewedHeads: async () => 1,
         prBody: async (n) => body[n] ?? null,
@@ -1772,6 +1794,7 @@ describe("the no-re-comment guarantee, end to end", () => {
             }),
           ],
           capped: false,
+          floorStopped: false,
         }),
         reviewedHeads: async () => 1,
         prBody: async (n) =>
@@ -1817,6 +1840,7 @@ describe("the no-re-comment guarantee, end to end", () => {
             }),
           ],
           capped: false,
+          floorStopped: false,
         }),
         reviewedHeads: async () => 1,
         prBody: async () => null,
@@ -1862,6 +1886,7 @@ describe("the no-re-comment guarantee, end to end", () => {
             }),
           ],
           capped: false,
+          floorStopped: false,
         }),
         reviewedHeads: async () => 1,
         // Two different origin PRs whose bodies name the same dead issue.
@@ -1888,7 +1913,11 @@ describe("the no-re-comment guarantee, end to end", () => {
       { ...OPTS, concurrency: 1 },
       deps({
         reviewedHeads: async () => 9,
-        listCandidates: async () => ({ prs, capped: false }),
+        listCandidates: async () => ({
+          prs,
+          capped: false,
+          floorStopped: false,
+        }),
         samplePr: async () => {
           calls++;
           throw new Error("GraphQL: rate limited");
@@ -1916,6 +1945,7 @@ describe("the no-re-comment guarantee, end to end", () => {
         listCandidates: async () => ({
           prs: [listing(300), listing(301)],
           capped: false,
+          floorStopped: false,
         }),
         samplePr: async () => {
           calls++;
@@ -1973,6 +2003,7 @@ describe("review-round fixes: windows in the past, unparsed answers, epics as ce
             }),
           ],
           capped: false,
+          floorStopped: false,
         }),
         reviewedHeads: async () => 1,
         prBody: async (n) =>
@@ -2090,6 +2121,7 @@ describe("review-round fixes: windows in the past, unparsed answers, epics as ce
             }),
           ],
           capped: false,
+          floorStopped: false,
         }),
       }),
     );
@@ -2135,6 +2167,7 @@ describe("run-level completeness", () => {
         listCandidates: async () => ({
           prs: [listing(300, { body: "Closes ENG-9001" })],
           capped: false,
+          floorStopped: false,
         }),
         reviewedHeads: async () => 0,
         fetchIssues: async () => new Map(),
@@ -2158,6 +2191,7 @@ describe("run-level completeness", () => {
         listCandidates: async () => ({
           prs: [listing(816, { body: "Closes ENG-313" })],
           capped: false,
+          floorStopped: false,
         }),
         reviewedHeads: async () => 0,
         // the first batch misses it; a later single read resolves it
@@ -2186,6 +2220,7 @@ describe("run-level completeness", () => {
         listCandidates: async () => ({
           prs: [listing(301)],
           capped: false,
+          floorStopped: false,
         }),
         reviewedHeads: async () => 9,
         fetchIssues: async () => {
@@ -2205,6 +2240,7 @@ describe("run-level completeness", () => {
         listCandidates: async () => ({
           prs: [listing(200)],
           capped: false,
+          floorStopped: false,
         }),
         reviewedHeads: async () => ROUND_FREE + 5,
         samplePr: async () =>
@@ -2267,7 +2303,11 @@ describe("bounded reads must not read as complete", () => {
     const r = await runFleetHealth(
       OPTS,
       deps({
-        listCandidates: async () => ({ prs: [open], capped: false }),
+        listCandidates: async () => ({
+          prs: [open],
+          capped: false,
+          floorStopped: false,
+        }),
         reviewedHeads: async () => ROUND_FREE + 5,
         samplePr: async () => sampleOf([review("a", "2026-07-01T00:00:00Z")]),
       }),
@@ -2284,6 +2324,7 @@ describe("bounded reads must not read as complete", () => {
         listCandidates: async () => ({
           prs: [listing(401), listing(402)],
           capped: false,
+          floorStopped: false,
         }),
         reviewedHeads: async () => {
           headReads++;
@@ -2307,7 +2348,7 @@ describe("bounded reads must not read as complete", () => {
         },
         listCandidates: async () => {
           calls.push("list");
-          return { prs: [], capped: false };
+          return { prs: [], capped: false, floorStopped: false };
         },
       }),
     );
@@ -2328,7 +2369,7 @@ describe("bounded reads must not read as complete", () => {
         },
         listCandidates: async () => {
           calls.push("list");
-          return { prs: [], capped: false };
+          return { prs: [], capped: false, floorStopped: false };
         },
       }),
     );
@@ -2346,6 +2387,7 @@ describe("bounded reads must not read as complete", () => {
         listCandidates: async () => ({
           prs: [listing(601)],
           capped: false,
+          floorStopped: false,
         }),
         reviewedHeads: async () => {
           ac.abort();
@@ -2370,6 +2412,7 @@ describe("bounded reads must not read as complete", () => {
         listCandidates: async () => ({
           prs: [listing(602)],
           capped: false,
+          floorStopped: false,
         }),
         reviewedHeads: async () => {
           ac.abort();
@@ -2391,6 +2434,7 @@ describe("bounded reads must not read as complete", () => {
         listCandidates: async () => ({
           prs: [listing(603)],
           capped: false,
+          floorStopped: false,
         }),
         reviewedHeads: async () => ROUND_FREE + 5,
         driveRearms: async (_pr, signal) => {
@@ -2423,6 +2467,7 @@ describe("bounded reads must not read as complete", () => {
             }),
           ],
           capped: false,
+          floorStopped: false,
         }),
         reviewedHeads: async () => 0,
       }),
@@ -2444,6 +2489,7 @@ describe("bounded reads must not read as complete", () => {
             }),
           ],
           capped: false,
+          floorStopped: false,
         }),
         reviewedHeads: async () => ROUND_FREE + 1,
         samplePr: async () => sampleOf([review("a", "2026-09-20T00:00:00Z")]),
@@ -2456,7 +2502,11 @@ describe("bounded reads must not read as complete", () => {
     const r = await runFleetHealth(
       OPTS,
       deps({
-        listCandidates: async () => ({ prs: [listing(210)], capped: false }),
+        listCandidates: async () => ({
+          prs: [listing(210)],
+          capped: false,
+          floorStopped: false,
+        }),
         reviewedHeads: async () => ROUND_FREE + 5,
         samplePr: async () =>
           sampleOf(
@@ -2590,6 +2640,7 @@ describe("a listing with no activity inside the window", () => {
             }),
           ],
           capped: false,
+          floorStopped: false,
         }),
       }),
     );
