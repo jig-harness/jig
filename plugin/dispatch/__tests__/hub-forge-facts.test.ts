@@ -78,7 +78,7 @@ const queried = {
   },
 };
 
-const fact = (value: unknown) => ({ value, confirmedAt: 1 });
+const fact = (value: unknown) => ({ value, confirmedAt: 1, copiedAt: 1 });
 
 /** PR #7 as the hub's copy holds it, from GitHub's REST resources. */
 function held(
@@ -556,10 +556,113 @@ describe("a merged pull request from the hub's copy", () => {
     expect(code(merge({ mergedAt: "yesterday" }))).toBe("malformed");
     expect(code(merge({ body: 7 }))).toBe("malformed");
     expect(code(merge({ body: 7 }), false)).toBe("served");
-    // A read the hub held at its fixed limits is not the whole pull request.
-    expect(code(merge({ pullReadIncomplete: "too many comments" }))).toBe(
-      "not-held",
-    );
+  });
+
+  describe("held at the hub's fixed limits", () => {
+    const capped = () => merge({ [PULL_READ_INCOMPLETE]: "fact cap" });
+    /** `copy` with `names` written by an earlier read than the hold's. */
+    const earlier = (copy: HubHeld, names: readonly string[]) => {
+      for (const name of names) {
+        const one = copy.facts[name];
+        if (one !== undefined)
+          copy.facts[name] = { ...one, confirmedAt: 0, copiedAt: 0 };
+      }
+      return copy;
+    };
+    /** `copy` with `names` values written by a webhook after the hold's read. */
+    const replaced = (copy: HubHeld, names: readonly string[]) => {
+      for (const name of names) {
+        const one = copy.facts[name];
+        if (one !== undefined) copy.facts[name] = { ...one, copiedAt: 2 };
+      }
+      return copy;
+    };
+
+    it("is served as the merged listing gives it when the read that held it confirmed every fact the listing reads", () => {
+      expect(heldMerge(capped(), true)).toEqual(heldMerge(merge(), true));
+      expect(heldMerge(capped(), false)).toEqual(heldMerge(merge(), false));
+    });
+
+    it("lists its comments on the forge, since an earlier read may have left them behind", () => {
+      expect(heldComments(merge())).not.toBeNull();
+      expect(heldComments(capped())).toBeNull();
+    });
+
+    it("is not served when a fact the listing reads was confirmed by another read than the hold's, or the hold by none", () => {
+      for (const name of [
+        "url",
+        "title",
+        "headRef",
+        "created",
+        "merged",
+        "mergedAt",
+        "mergeCommit",
+        "head",
+        "labels",
+        "body",
+      ])
+        expect(heldMerge(earlier(capped(), [name]), true)).toEqual({
+          ok: false,
+          failure: expect.objectContaining({
+            code: "not-held",
+            reason: "the copy of PR #7 is incomplete (fact cap)",
+          }),
+        });
+      // Labels and description are not read where the listing reads none.
+      expect(code(earlier(capped(), ["labels", "body"]), false)).toBe("served");
+      const unconfirmed = capped();
+      unconfirmed.facts[PULL_READ_INCOMPLETE] = {
+        value: "fact cap",
+        confirmedAt: null,
+      };
+      expect(code(unconfirmed)).toBe("not-held");
+      expect(code(capped(), true)).toBe("served");
+    });
+
+    it("is not served when a fact the listing reads was written after the hold's read, even though an earlier read confirmed it", () => {
+      for (const name of [
+        "url",
+        "title",
+        "headRef",
+        "created",
+        "merged",
+        "mergedAt",
+        "mergeCommit",
+        "head",
+        "labels",
+        "body",
+      ])
+        expect(heldMerge(replaced(capped(), [name]), true)).toEqual({
+          ok: false,
+          failure: expect.objectContaining({
+            code: "not-held",
+            reason: "the copy of PR #7 is incomplete (fact cap)",
+          }),
+        });
+      expect(code(replaced(capped(), ["labels", "body"]), false)).toBe(
+        "served",
+      );
+    });
+
+    it("is not served when a fact it holds does not read, or it is missing, open or unmerged", () => {
+      for (const extra of [
+        { title: 7 },
+        { mergedAt: "yesterday" },
+        { labels: "drive" },
+        { body: 7 },
+        { head: 7 },
+      ])
+        expect(
+          code(merge({ [PULL_READ_INCOMPLETE]: "fact cap", ...extra })),
+        ).toBe("malformed");
+      expect(
+        code(merge({ [PULL_READ_INCOMPLETE]: "fact cap" }, ["mergeCommit"])),
+      ).toBe("not-held");
+      expect(code({ ...capped(), open: true })).toBe("not-held");
+      expect(
+        code(merge({ [PULL_READ_INCOMPLETE]: "fact cap", merged: false })),
+      ).toBe("not-held");
+    });
   });
 });
 
