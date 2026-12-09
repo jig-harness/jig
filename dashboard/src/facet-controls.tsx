@@ -10,6 +10,7 @@ import {
   QUEUE_GROUPINGS,
   type QueueGrouping,
 } from "./facets.ts";
+import { safeHref } from "./host-stamp.tsx";
 import { Glyph } from "./icon-word.tsx";
 import {
   ACT_ICONS,
@@ -216,14 +217,11 @@ function NeedsHeading({
 
 function OldestWait({ oldest }: { oldest: Oldest | null }) {
   if (oldest === null) return null;
+  const href = safeHref(oldest.url);
   return (
     <p className="sm mut facetOldest">
       Oldest {oldest.age},{" "}
-      {oldest.url === null ? (
-        oldest.target
-      ) : (
-        <a href={oldest.url}>{oldest.target}</a>
-      )}
+      {href === null ? oldest.target : <a href={href}>{oldest.target}</a>}
     </p>
   );
 }

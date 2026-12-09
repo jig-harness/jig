@@ -124,6 +124,10 @@ export interface EndedRow extends ReportFields {
   transcript?: string;
   /** The OpenCode diagnostic's path on the host while it is retained. */
   diagnostic?: string;
+  /** The enrolled host that reported this row (present on hub-sourced views). */
+  host?: string;
+  /** The reporting host's display name. */
+  hostName?: string;
 }
 
 /** One cause the tick observed. */
@@ -161,6 +165,10 @@ export interface EventRow {
   /** The target's title and link as the tick's reads gave them; absent on rows written before they were kept, and when no read gave one. */
   title?: string;
   url?: string;
+  /** The enrolled host that reported this row (present on hub-sourced views). */
+  host?: string;
+  /** The reporting host's display name. */
+  hostName?: string;
 }
 
 /** How one park occurrence left its ledger, as its event row records it. */

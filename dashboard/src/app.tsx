@@ -26,6 +26,7 @@ import {
 import { Fold, Hint, PopupRoot } from "./fold.tsx";
 import { clock as clockLabel, hostDay } from "./format.ts";
 import { HelpView } from "./help.tsx";
+import { hubBanners } from "./hub-health.tsx";
 import { CONTROL_ICONS } from "./icons.ts";
 import { Banner, COMMAND } from "./banner.tsx";
 import { LinePanel } from "./line.tsx";
@@ -551,6 +552,11 @@ function Banners({ view }: { view: PageView }) {
           />
         ))
       )}
+      {line === null
+        ? null
+        : hubBanners(line, view.clock).map((b) => (
+            <Banner key={b.key} title={b.title} body={b.body} command={false} />
+          ))}
       {coded === null ? null : (
         <Banner
           title={coded.reason}
@@ -673,9 +679,13 @@ function HistoryPanels({
 /** The footer's line: versions, the receipt, when the page read, and that it writes nothing to the host. */
 function Colophon({ view, token }: { view: PageView; token: string }) {
   const { answer, version, line } = view;
+  const hostSummary =
+    line?.hosts !== undefined
+      ? `${line.hosts.length} ${line.hosts.length === 1 ? "host" : "hosts"} via hub${line.hubHealth ? ` (${line.hubHealth.class})` : ""}`
+      : "this host";
   return (
     <div className="colophon m">
-      <span>this host</span>
+      <span>{hostSummary}</span>
       {version === null || answer === null ? null : (
         <>
           <span>{version}</span>

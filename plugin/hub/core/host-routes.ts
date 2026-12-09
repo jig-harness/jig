@@ -1,3 +1,4 @@
+import { dropped } from "../../shared/dropped.ts";
 import { attempt, ok, type Outcome } from "../../shared/outcome.ts";
 import {
   BUDGET_COUNTS_CAPABILITY,
@@ -5,6 +6,8 @@ import {
   budgetCounts,
 } from "./budget-counts.ts";
 import { hashText, type HostIdentity } from "./host-crypto.ts";
+import { PROJECTION_KINDS } from "./feed-fold.ts";
+import { rebuildHostProjections } from "./feed-operations.ts";
 import {
   directory,
   hostJson,
@@ -237,6 +240,33 @@ async function report({
       code: reason,
       fields: { host: auth.host, ...line },
     });
+  // Refresh per-repository projections for the records this report changed.
+  // Projections are a rebuildable cache, so a busy store never fails the report.
+  const projectionRepos = [
+    ...new Set(
+      page.records
+        .filter((record) => PROJECTION_KINDS.has(record.kind))
+        .map((record) => record.repository),
+    ),
+  ];
+  if (projectionRepos.length > 0) {
+    const rebuilt = await ports.storage.run(
+      context,
+      hostPartition(auth.host),
+      rebuildHostProjections,
+      {
+        host: auth.host,
+        incarnation: page.incarnation,
+        repositories: projectionRepos,
+        now: request.receivedAt,
+      },
+    );
+    if (!rebuilt.ok)
+      dropped(
+        rebuilt.failure.cause ?? rebuilt.failure,
+        `hub feed projection refresh skipped after report (${rebuilt.failure.code})`,
+      );
+  }
   // A host stages a refused generation's line again; an older one ignores the list.
   return ok(
     hostJson(

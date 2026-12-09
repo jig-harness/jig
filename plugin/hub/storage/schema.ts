@@ -195,6 +195,53 @@ export const hubReports = sqliteTable(
     index("hub_reports_receipt_time")
       .on(t.partition, t.reportedAt)
       .where(sql`${t.kind} = 'receipt'`),
+    index("hub_reports_incarnation_rev").on(
+      t.partition,
+      t.incarnation,
+      t.revision,
+    ),
+    index("hub_reports_kind_key").on(t.partition, t.kind, t.key),
+  ],
+);
+
+/**
+ * The viewer grants last applied from the hub's settings, in the directory
+ * partition: each viewer's identity and the repositories (`all`, or a sorted
+ * JSON list of `owner/name` slugs) it may read through `/feed`. Comparing
+ * the settings against these rows at startup records every grant addition,
+ * edit and removal in `hub_enrollment_audit`.
+ */
+export const hubViewerGrants = sqliteTable(
+  "hub_viewer_grants",
+  {
+    partition: text("partition").notNull(),
+    viewer: text("viewer").notNull(),
+    repositories: text("repositories").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.partition, t.viewer] })],
+);
+
+/**
+ * A cached per-host-partition, per-repository fold of `hub_reports` for
+ * the source feed (`/feed`), keyed by `(partition, repository)` in each
+ * `host:<id>` partition. Recomputed for the repositories a report changed
+ * and rebuilt when `fold_version` advances; holds no state of its own.
+ */
+export const hubFeedProjections = sqliteTable(
+  "hub_feed_projections",
+  {
+    partition: text("partition").notNull(),
+    repository: text("repository").notNull(),
+    incarnation: text("incarnation").notNull(),
+    foldVersion: integer("fold_version").notNull(),
+    revision: integer("revision").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    body: text("body").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.partition, t.repository] }),
+    index("hub_feed_projections_updated").on(t.partition, t.updatedAt),
   ],
 );
 

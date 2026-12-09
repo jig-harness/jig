@@ -79,6 +79,12 @@ function list(value: unknown, max: number): value is string[] {
   );
 }
 
+/** Normalizes and validates an `owner/name` repository slug; null when invalid. */
+export function repoSlug(value: string): string | null {
+  const normalized = value.trim().toLowerCase();
+  return repository(normalized) ? normalized : null;
+}
+
 function repository(value: unknown): value is string {
   return (
     typeof value === "string" && parsePartition(repositoryPartition(value)).ok
