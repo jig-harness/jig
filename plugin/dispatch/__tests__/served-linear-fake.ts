@@ -1,8 +1,9 @@
 /**
  * A fake Linear workspace behind a `LinearTransport`: it answers the
  * queries the served walk sends (the queue, the change probe, lookups by
- * key, one issue, an assignment's history) from an in-memory model of the
- * team's issues, and counts every request by operation name.
+ * key, one issue, an assignment's history, the team's lead) from an
+ * in-memory model of the team's issues, and counts every request by
+ * operation name.
  */
 import { parseTrackerConfig } from "../../skills/do-item/scripts/lib/tracker/config.ts";
 import {
@@ -10,6 +11,22 @@ import {
   linearTracker,
 } from "../../skills/do-item/scripts/lib/tracker/linear.ts";
 import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
+
+/** A Linear person as the assignment history and a team-member read carry one. */
+export interface FakeActor {
+  id: string;
+  name: string;
+  guest: boolean;
+  teams: { nodes: Array<{ key: string }> };
+}
+
+/** The team's lead: who made an assignment when an issue names no other actor. */
+const LEAD: FakeActor = {
+  id: "lead",
+  name: "lead",
+  guest: false,
+  teams: { nodes: [{ key: "ENG" }] },
+};
 
 export interface FakeIssue {
   identifier: string;
@@ -21,6 +38,8 @@ export interface FakeIssue {
   description: string;
   /** Keys of the issues that block this one. */
   blockedBy: string[];
+  /** Who made its assignment; the team's lead when absent. */
+  assigner?: FakeActor;
   /**
    * What its assignment history answers: the assignment by a team member
    * (`assigned`, the default), no assignment of the assignee (`none`), an
@@ -87,6 +106,7 @@ export class FakeLinear {
       parent: null,
       description: "",
       blockedBy: [],
+      assigner: LEAD,
       ...issue,
     });
   }
@@ -457,18 +477,25 @@ export class FakeLinear {
                               i?.history === "no-user" ||
                               i?.history === "bad-target"
                                 ? null
-                                : {
-                                    id: "lead",
-                                    name: "lead",
-                                    guest: false,
-                                    teams: { nodes: [{ key: "ENG" }] },
-                                  },
+                                : (i?.assigner ?? LEAD),
                           }),
                     },
                   ],
             ),
           },
         };
+      }
+      case "TrackerTeamMember": {
+        // A known assigner answers with the standing its history carries;
+        // the lead is always known, and an unknown id is not found.
+        const known = all.flatMap((i) =>
+          i.assigner === undefined ? [] : [i.assigner],
+        );
+        const user =
+          variables.id === "lead"
+            ? LEAD
+            : (known.find((a) => a.id === variables.id) ?? null);
+        return { user };
       }
       default:
         throw new Error(`the fake Linear does not answer ${op}`);
