@@ -11,6 +11,10 @@
  *   itself (a deploy, a release run) and the follow-up looks again later;
  * - otherwise it is `done`.
  *
+ * After a merge, an item whose link is ambiguous (`links.ts`) ends the run
+ * `failed` whatever the tracker arm recorded: nothing moved it, and a
+ * person decides whether the merge delivers it.
+ *
  * After a merge, a run whose tracker arm read its items settles only once
  * `item` has planned each of them, so the report can list every merged item
  * the follow-up leaves open, with its state and who closes it.
@@ -18,7 +22,12 @@
 import { failed, ok, type Outcome } from "../../../../shared/outcome.ts";
 import { armTags } from "../../../../dispatch/lib/followup-waits.ts";
 import { armTitle, repoArmOf } from "./arms.ts";
-import { leftOpen, type LeftOpen } from "./item-status.ts";
+import {
+  leftOpen,
+  type LeftOpen,
+  type ReferencedItem,
+  referencedItems,
+} from "./item-status.ts";
 import type { RunFile, Verdict } from "./run.ts";
 
 export type Ending = "done" | "wait" | "failed" | "preview";
@@ -44,6 +53,8 @@ export interface Settled {
   marker: number | null;
   /** The merged items the follow-up leaves open, with their state. */
   leftOpen: LeftOpen[];
+  /** The items the merge names without closing them: left in their state. */
+  referenced: ReferencedItem[];
 }
 
 /** Whether `arm` is one of the run's repository arms. */
@@ -66,7 +77,12 @@ export function settle(run: RunFile): Outcome<Settled, "unsettled"> {
       `not settled: the tracker arm has no item plan for ${unplanned.join(", ")}; run item with the issue file of every item the merge closes, in one call, before the run ends`,
     );
   const rows = reportRows(run);
-  const { ending, because } = endingOf(run.facts.mode, rows);
+  const referenced = referencedItems(run.facts);
+  const { ending, because } = endingOf(
+    run.facts.mode,
+    rows,
+    referenced.some((r) => r.kind === "ambiguous"),
+  );
   return ok({
     pr: run.pr,
     mode: run.facts.mode,
@@ -75,18 +91,25 @@ export function settle(run: RunFile): Outcome<Settled, "unsettled"> {
     because,
     marker: run.marker,
     leftOpen: leftOpen(run.items ?? {}),
+    referenced,
   });
 }
 
 /**
  * The merged items the tracker arm moved without a plan: none in a preview,
- * where the tracker arm is skipped or unread, or where the item links could
- * not be read.
+ * where the tracker arm is skipped or unread because the item links could not
+ * be read (an `unread` that records an ambiguous item still plans the
+ * closing items).
  */
 function unplannedItems(run: RunFile): string[] {
   if (run.facts.mode !== "post-merge" || !run.facts.itemRead) return [];
   if (!run.arms.apply.includes("tracker")) return [];
-  if (run.verdicts.tracker?.verdict === "unread") return [];
+  // An `unread` verdict that records an ambiguous item leaves the closing
+  // items to be planned; any other `unread` means the links were not read.
+  const ambiguous = referencedItems(run.facts).some(
+    (r) => r.kind === "ambiguous",
+  );
+  if (run.verdicts.tracker?.verdict === "unread" && !ambiguous) return [];
   return run.facts.items
     .map((i) => i.key)
     .filter((key) => run.items?.[key] === undefined);
@@ -129,11 +152,13 @@ function reportRows(run: RunFile): ReportRow[] {
 function endingOf(
   mode: RunFile["facts"]["mode"],
   rows: readonly ReportRow[],
+  ambiguous: boolean,
 ): { ending: Ending; because: string[] } {
   const having = (verdict: Verdict) =>
     rows.filter((r) => r.verdict === verdict).map((r) => r.arm);
   if (mode === "preview") return { ending: "preview", because: [] };
   const unread = having("unread");
+  if (ambiguous && !unread.includes("tracker")) unread.push("tracker");
   if (unread.length > 0) return { ending: "failed", because: unread };
   const pending = having("pending");
   return pending.length > 0
@@ -178,6 +203,7 @@ export function renderSettled(s: Settled): string {
       : `Owed: ${owed.length === 0 ? "none" : owed.map((r) => r.arm).join(", ")}.`,
     "",
     ...leftOpenLines(s.leftOpen),
+    ...referencedLines(s.referenced),
     ...endingLines(s),
   ];
   return lines.join("\n");
@@ -231,6 +257,20 @@ function leftOpenLines(open: readonly LeftOpen[]): string[] {
   ];
 }
 
+/** The items the merge names without closing them, one line each: referenced, or ambiguous and left for a person. */
+function referencedLines(referenced: readonly ReferencedItem[]): string[] {
+  if (referenced.length === 0) return [];
+  return [
+    "Items the merge names but does not close (none was moved):",
+    ...referenced.map((r) =>
+      r.kind === "ambiguous"
+        ? `- ${r.key}: ambiguous, left for a person: ${r.reason}.`
+        : `- ${r.key}: referenced, not delivered: ${r.reason}.`,
+    ),
+    "",
+  ];
+}
+
 /** How the session ends the run, for each way it was started. */
 function endingLines(s: Settled): string[] {
   const marker = s.marker === null ? "<marker>" : String(s.marker);
@@ -253,11 +293,16 @@ function endingLines(s: Settled): string[] {
         `- Run by hand: report each pending arm and leave the marker open: it keeps the claim, and a done marker would hold against the later run. Once the arm can settle, run the follow-up again with this marker (${marker}) instead of claiming a new one, and end it as the settled ending says`,
         `- Started by the dispatcher: report each pending arm, then record \`waits --until <when to look again> --reason pending --arm "<arm>"\` with the \`jig dispatch result\` command your prompt names, the time at most a day ahead and the arm in one line: ${pendingArm(s)}`,
       ];
-    case "failed":
+    case "failed": {
+      const unread = s.rows.some((r) => r.verdict === "unread");
+      const why = unread
+        ? "unread: nobody could tell whether the merge owes it"
+        : "an item the merge names is ambiguous: its links disagree, and a person decides it";
       return [
-        `End: failed, on ${s.because.join(", ")} (unread: nobody could tell whether the merge owes it).`,
+        `End: failed, on ${s.because.join(", ")} (${why}).`,
         `- Run by hand: ${markerFailed}, and say what could not be read`,
         "- Started by the dispatcher: record failed with the `jig dispatch result` command your prompt names",
       ];
+    }
   }
 }
