@@ -79,17 +79,25 @@ function canonicalTableLine(line: string): string {
 /**
  * A step-table row as the render hash reads it. `tableCell` writes entities
  * (`&amp;`) and a tracker may save them decoded (`&`) or keep them, so both
- * forms must hash alike: entities are decoded until the row stops changing.
- * Used only for hashing; reading a row back goes through `readTableCell`,
- * which must decode exactly once.
+ * forms hash alike: `&`, `<` and `>` entities are decoded until the row stops
+ * changing, canonicalizing the row after each decode. The pipe entity stays
+ * encoded: a decoded pipe splits the row into extra columns that
+ * `readTableCell` cannot read back, so that form must read as a hand edit
+ * (`plan-stale`) rather than as current. The fixed point is deliberately
+ * looser than `readTableCell`, which decodes exactly once: an edit that only
+ * changes escaping (`&lt;` against `<`) is not detected as a hand edit.
+ * Used only for hashing.
  */
 function hashLine(line: string): string {
-  const canonical = canonicalTableLine(line);
-  if (!/^\| \d+[a-z]* \|/.test(canonical)) return canonical;
-  let row = canonical;
-  for (let next = readTableCell(row); next !== row; next = readTableCell(row))
+  let row = canonicalTableLine(line);
+  if (!/^\| \d+[a-z]* \|/.test(row)) return row;
+  for (;;) {
+    const next = canonicalTableLine(
+      row.replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&"),
+    );
+    if (next === row) return row;
     row = next;
-  return row;
+  }
 }
 
 function hashBody(lines: string[]): string {

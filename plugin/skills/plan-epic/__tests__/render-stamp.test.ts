@@ -367,7 +367,9 @@ describe("a step table whose cells hold characters the planner writes as entitie
   it("renders entities in the step table, which is what the tracker then decodes", () => {
     const { s, decision } = fresh();
     const md = renderPlan(s, decision);
-    expect(entityKeys.every((e) => md.includes(e))).toBe(true);
+    const row = md.split("\n").find((l) => l.startsWith("| 1 |")) as string;
+    expect(entityKeys.every((e) => row.includes(e))).toBe(true);
+    expect(row).toContain("Fix A &amp; B &lt;draft&gt; &#124; notes");
     expect(decodeOnSave(md, true)).not.toBe(md);
   });
 
@@ -375,7 +377,15 @@ describe("a step table whose cells hold characters the planner writes as entitie
     const { s, decision } = fresh();
     const md = renderPlan(s, decision);
     expect(liveRenderHash(md)).toBe(readStamp(md)?.render as string);
-    expect(liveRenderHash(decodeOnSave(md, true))).toBe(
+    expect(liveRenderHash(decodeOnSave(md))).toBe(
+      readStamp(md)?.render as string,
+    );
+  });
+
+  it("reads a tracker-decoded pipe as a hand edit, since its row cannot be read back", () => {
+    const { s, decision } = fresh();
+    const md = renderPlan(s, decision);
+    expect(liveRenderHash(decodeOnSave(md, true))).not.toBe(
       readStamp(md)?.render as string,
     );
   });
