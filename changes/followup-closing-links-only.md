@@ -7,9 +7,11 @@ release: minor
 - The follow-up's merge facts carry `links`: every tracker item a merged pull
   request names, with how it links it (`closes`, `contributes` or
   `ambiguous`) and the sources that say so (description, title, branch name,
-  the forge's own closing link on GitHub Issues). `followup.ts references`
-  prints the items it names without closing them, with the comment naming
-  the merge that the tracker arm posts on each.
+  the forge's own closing link on GitHub Issues). A title's closing keyword
+  counts on Linear only, after any Conventional Commits type.
+  `followup.ts references` prints the items it names without closing them,
+  with the comment naming the merge that the tracker arm posts on each,
+  marked so that a run again does not post it twice.
 
 ### Fixed
 
@@ -21,4 +23,5 @@ release: minor
   forge's closing link, beside a description that only references it) is
   moved nowhere: the report names it and what disagreed, and the run ends
   failed for a person. A repository with `pull_requests.issue_link: refs`
-  still moves the item its `Refs <KEY>` line names.
+  still moves the item its `Refs <KEY>` line names; under `closes` and
+  `none`, an item moves only when a closing link names it.

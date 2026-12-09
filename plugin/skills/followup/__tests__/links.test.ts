@@ -166,6 +166,56 @@ describe("only a closing link moves an item the merge names", () => {
     ).toEqual([["ABC-123", "in_review"]]);
   });
 
+  test("a Conventional Commits type in the title is no closing keyword", () => {
+    const read = facts.itemOf(
+      linear(),
+      "References ABC-123",
+      BRANCH,
+      undefined,
+      {
+        title: "fix: ABC-123 handle a missing column",
+      },
+    );
+    expect(read.items).toEqual([]);
+    expect(kinds(read)).toEqual([["ABC-123", "contributes"]]);
+  });
+
+  test("a title closes nothing on a tracker that reads no closing keyword there", () => {
+    const jira = {
+      issue_tracker: {
+        adapter: "jira",
+        team: "ABC",
+        jira: { site: "https://example.atlassian.net" },
+      },
+      pull_requests: { branch_name: "feature/{key}-{slug}" },
+    };
+    const read = facts.itemOf(jira, "", BRANCH, undefined, {
+      title: "Fixes ABC-123 crash",
+    });
+    expect(read.items).toEqual([]);
+    expect(kinds(read)).toEqual([["ABC-123", "contributes"]]);
+  });
+
+  test("on GitHub Issues a bare or see-also number is no item: it may be a pull request", () => {
+    const read = facts.itemOf(
+      github,
+      "Closes #12\n\nSee #13 for the earlier attempt; follows #14.",
+      "feature/12-add-export",
+      "code-org/application",
+      { forgeClosing: [{ number: 12, repository: "code-org/application" }] },
+    );
+    expect(kinds(read)).toEqual([["#12", "closes"]]);
+  });
+
+  test("the merge comment ends with a marker naming the pull request and its merge", () => {
+    const read = facts.itemOf(linear(), "References ABC-123", BRANCH);
+    const [referenced] = itemStatus.referencedItems(mergeFacts(read));
+    expect(referenced?.marker).toBe(
+      `<!-- jig:followup-reference pr=7 merge=${MERGE} -->`,
+    );
+    expect(referenced?.comment?.endsWith(referenced?.marker ?? "-")).toBe(true);
+  });
+
   test("a merge with an ambiguous item ends failed for a person, and the report names it", () => {
     const read = facts.itemOf(
       linear(),

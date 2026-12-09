@@ -398,7 +398,7 @@ export function partOfKeys(body: string, keys: IssueKeys): string[] {
 
 /** A phrase that names an item a pull request contributes to without closing it. */
 const REFERENCING =
-  "(?:refs?|references?|referencing|related[ \\t]+to|relates[ \\t]+to|see|contributes[ \\t]+to|part[ \\t]+of)";
+  "(?:refs?|references?|referencing|related[ \\t]+to|relates[ \\t]+to|contributes[ \\t]+to|part[ \\t]+of)";
 
 /**
  * The keys a text names after a referencing phrase (`Refs`, `References`,

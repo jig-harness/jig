@@ -263,16 +263,31 @@ export interface ReferencedItem {
    * for a person, and before the merge.
    */
   comment: string | null;
+  /**
+   * The hidden line the comment ends with, naming the pull request and its
+   * merge: an item whose comments already hold it was commented on by an
+   * earlier run, so it is not posted again. `null` with `comment`.
+   */
+  marker: string | null;
+}
+
+/** The hidden line that marks the comment on `facts`' merge. */
+function referenceMarker(facts: Facts): string | null {
+  if (facts.mode !== "post-merge" || facts.mergeSha === null) return null;
+  return `<!-- jig:followup-reference pr=${facts.pr} merge=${facts.mergeSha} -->`;
 }
 
 /** The comment on an item the merge contributes to: the pull request and its merge commit, and that the item keeps its state. */
 function referenceComment(facts: Facts, key: string): string | null {
-  if (facts.mode !== "post-merge" || facts.mergeSha === null) return null;
+  const marker = referenceMarker(facts);
+  if (marker === null) return null;
   const pr = facts.url === "" ? `#${facts.pr}` : `[#${facts.pr}](${facts.url})`;
   return [
     `Pull request ${pr} merged as \`${facts.mergeSha}\` and references ${key} without closing it.`,
     "",
     `${key} keeps its state: the follow-up moves only an item a merge closes.`,
+    "",
+    marker,
   ].join("\n");
 }
 
@@ -291,6 +306,7 @@ export function referencedItems(facts: Facts): ReferencedItem[] {
               link.kind === "contributes"
                 ? referenceComment(facts, link.key)
                 : null,
+            marker: link.kind === "contributes" ? referenceMarker(facts) : null,
           },
         ],
   );

@@ -450,6 +450,11 @@ function forgeClosingKeys(
   });
 }
 
+/** A title without its Conventional Commits type (`fix:`, `feat(scope)!:`), which is no closing keyword. */
+function titleSummary(title: string): string {
+  return title.replace(/^\s*[a-z]+(?:\([^)]*\))?!?:\s*/i, "");
+}
+
 /** What `itemOf` reads beyond the description and the branch. */
 export interface LinkInputs {
   /** The pull request's title. */
@@ -520,9 +525,12 @@ export function itemOf(
   const links = classifyLinks({
     descriptionCloses: closing,
     descriptionNames: namedKeys(body, keys, qualifiedRepository, readBareLinks),
-    // GitHub reads closing keywords in a pull request's description only;
-    // the other trackers' integrations read the title as well.
-    titleCloses: github ? [] : closingKeys(title, keys),
+    // Of the trackers, only Linear's integration reads a closing keyword in
+    // a pull request's title; GitHub and Jira read none there.
+    titleCloses:
+      tracker.adapter === "linear"
+        ? closingKeys(titleSummary(title), keys)
+        : [],
     titleNames: namedKeys(title, keys, qualifiedRepository, readBareLinks),
     branch: keyFromBranch(branch, keys, branchPattern(values)),
     forgeCloses: github
