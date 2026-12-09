@@ -287,6 +287,8 @@ describe("the in-memory tracker the planner's tests stand on", () => {
     const name: string = t.stateName("done");
     expect(name).toBe(memoryState("done").name);
     await t.postComment("ENG-2", "a reason");
-    expect(await t.listComments("ENG-2")).toEqual([{ body: "a reason" }]);
+    expect(await t.listComments("ENG-2")).toEqual([
+      { body: "a reason", self: true },
+    ]);
   });
 });

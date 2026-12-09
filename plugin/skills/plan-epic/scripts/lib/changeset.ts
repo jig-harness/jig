@@ -28,8 +28,16 @@ import {
   type Row,
   type Snapshot,
 } from "./model.ts";
+import { describeTarget, moveRows } from "./move.ts";
 import { projectedOpen } from "./plan.ts";
+import {
+  effectivePlan,
+  PLACED_EDGE_NOTE,
+  provisionalRows,
+  touchesPlaced,
+} from "./placement.ts";
 import { derivePriorities } from "./priority.ts";
+import { DEFAULT_SCOPE, type PlanEpicScope } from "./settings.ts";
 import {
   liveRenderHash,
   readStamp,
@@ -107,11 +115,18 @@ interface EdgeDiff {
   edgeRows: EdgeRow[];
   removalNeedsApproval: Map<string, boolean>;
   addNeedsApproval: Map<string, boolean>;
+  /** Additions that wait for approval only because they complete a cycle with a pending removal. */
+  escalated: Set<string>;
 }
 
 function diffEdges(snap: Snapshot, plan: Plan): EdgeDiff {
+  // A child the plan moves out is no longer the plan's: the relations it
+  // keeps with issues outside the epic are the move's business, not removals.
+  const leaving = new Set((plan.moves ?? []).map((m) => m.issue));
   const openNow = new Set(
-    snap.children.filter((c) => !isTerminal(c.state)).map((c) => c.identifier),
+    snap.children
+      .filter((c) => !isTerminal(c.state) && !leaving.has(c.identifier))
+      .map((c) => c.identifier),
   );
   const touchesOpen = (e: { from: string; to: string }) =>
     openNow.has(e.from) || openNow.has(e.to);
@@ -162,18 +177,26 @@ function diffEdges(snap: Snapshot, plan: Plan): EdgeDiff {
     a.localeCompare(b),
   )) {
     if (liveKeys.has(k)) continue;
-    addNeedsApproval.set(k, false);
+    // An edge for a child added after planning is a judgment a person confirms.
+    addNeedsApproval.set(k, touchesPlaced(plan, e));
     edgeRows.push({
       key: `edge+:${k}`,
       op: {
         op: "addBlocks",
         from: e.from,
         to: e.to,
-        reason: `${e.kind}: ${e.reason}`,
+        reason: `${e.kind}: ${e.reason}${touchesPlaced(plan, e) ? ` — ${PLACED_EDGE_NOTE}` : ""}`,
       },
     });
   }
-  return { live, planned, edgeRows, removalNeedsApproval, addNeedsApproval };
+  return {
+    live,
+    planned,
+    edgeRows,
+    removalNeedsApproval,
+    addNeedsApproval,
+    escalated: new Set(),
+  };
 }
 
 /**
@@ -230,6 +253,7 @@ function escalateOnce(diff: EdgeDiff): boolean {
     const comp = compOf.get(e.from);
     if (comp !== undefined && comp === compOf.get(e.to)) {
       addNeedsApproval.set(k, true);
+      diff.escalated.add(k);
       escalated = true;
     }
   }
@@ -249,7 +273,7 @@ function edgeChangeRows(snap: Snapshot, plan: Plan): Row[] {
       key: r.key,
       needsApproval,
       op:
-        r.op.op === "addBlocks" && needsApproval
+        r.op.op === "addBlocks" && diff.escalated.has(k)
           ? {
               ...r.op,
               reason: `${r.op.reason} — completes a cycle with a blocker still awaiting approval; escalated together`,
@@ -394,19 +418,74 @@ function renderRow(
   ];
 }
 
+/** What `computeChangeset` is asked besides the snapshot and the plan. */
+export interface ChangesetOptions {
+  /** `plan_epic.scope`; the defaults when absent. */
+  scope?: PlanEpicScope;
+  /**
+   * Compute the section a provisional render writes: the plan with the rows
+   * still awaiting approval left out, and each child they touch held as a
+   * human gate. Only when every row awaiting approval is a placement or a
+   * move (`provisionalRows`); otherwise the full section, which nothing
+   * writes before the approval.
+   */
+  provisional?: boolean;
+}
+
+/** The rows that change the tracker, before the section is rendered from what they leave. */
+function changeRows(snap: Snapshot, plan: Plan, scope: PlanEpicScope): Row[] {
+  return [
+    ...closureRows(snap, plan),
+    ...moveRows(snap, plan, scope),
+    ...edgeChangeRows(snap, plan),
+    ...priorityRows(snap, plan),
+  ];
+}
+
 export function computeChangeset(
   snap: Snapshot,
   plan: Plan,
   plannedAtMs?: number,
+  options: ChangesetOptions = {},
 ): Changeset {
+  const rows = changeRows(snap, plan, options.scope ?? DEFAULT_SCOPE);
+  const pending = options.provisional ? provisionalRows(rows, plan) : null;
+  const shown = effectivePlan(snap, plan, pending ?? []);
   return {
     epic: snap.epic.identifier,
-    rows: [
-      ...closureRows(snap, plan),
-      ...edgeChangeRows(snap, plan),
-      ...priorityRows(snap, plan),
-      ...renderRow(snap, plan, plannedAtMs),
-    ],
+    rows: [...rows, ...renderRow(snap, shown, plannedAtMs)],
+  };
+}
+
+/** The changeset a plan makes, its digest, and what a run of it writes: apply and the parked decision both read it here, so they cannot disagree about the digest or about whether the section is written provisionally. */
+export interface PlannedRun {
+  /** Every row, the section in its full form: what `propose` shows and the digest hashes. */
+  cs: Changeset;
+  digest: string;
+  gated: Row[];
+  /** Only placements and moves wait (and the section itself needs no approval), so a run without the approval writes the section without them. */
+  provisional: boolean;
+  /** The rows a run writes: `cs`, or `cs` with the provisional section. */
+  run: Changeset;
+}
+
+export function plannedRun(
+  snap: Snapshot,
+  plan: Plan,
+  scope: PlanEpicScope,
+  plannedAtMs: number | undefined,
+  approved: boolean,
+): PlannedRun {
+  const cs = computeChangeset(snap, plan, plannedAtMs, { scope });
+  const provisional = !approved && provisionalRows(cs.rows, plan) !== null;
+  return {
+    cs,
+    digest: digest(cs),
+    gated: cs.rows.filter((r) => r.needsApproval),
+    provisional,
+    run: provisional
+      ? computeChangeset(snap, plan, plannedAtMs, { scope, provisional: true })
+      : cs,
   };
 }
 
@@ -448,31 +527,39 @@ export function digest(cs: Changeset): string {
     .slice(0, 10);
 }
 
-export function formatChangeset(cs: Changeset): string {
+/** One row in a sentence, as the approval table and a parked decision show it. */
+export function describeRow(r: Row, epic: string): string {
+  const o = r.op;
+  switch (o.op) {
+    case "addBlocks":
+      return `wire ${o.from} blocks ${o.to} — ${o.reason}`;
+    case "removeRelation":
+      return `remove ${o.from} blocks ${o.to} — ${o.reason}`;
+    case "setPriority":
+      return `priority ${o.issue}: ${o.from} → ${o.to} — ${o.reason}`;
+    case "close":
+      return `close ${o.issue} as ${o.as}${o.duplicateOf ? ` of ${o.duplicateOf}` : ""} — ${o.reason}`;
+    case "move":
+      return `move ${o.issue} out of ${epic} to ${describeTarget(o.to)} (${o.sign}: ${o.reason}) — until approved it is held as a human gate; the record is a comment on ${epic}, and ${o.issue} stays related to it`;
+    case "renderPlan":
+      return `plan section — ${o.reason.split("\n")[0]}`;
+    default: {
+      const never: never = o;
+      return String(never);
+    }
+  }
+}
+
+export function formatChangeset(
+  cs: Changeset,
+  report: readonly string[] = [],
+): string {
   const auto = cs.rows.filter((r) => !r.needsApproval);
   const gated = cs.rows.filter((r) => r.needsApproval);
-  const describe = (r: Row): string => {
-    const o = r.op;
-    switch (o.op) {
-      case "addBlocks":
-        return `wire ${o.from} blocks ${o.to} — ${o.reason}`;
-      case "removeRelation":
-        return `remove ${o.from} blocks ${o.to} — ${o.reason}`;
-      case "setPriority":
-        return `priority ${o.issue}: ${o.from} → ${o.to} — ${o.reason}`;
-      case "close":
-        return `close ${o.issue} as ${o.as}${o.duplicateOf ? ` of ${o.duplicateOf}` : ""} — ${o.reason}`;
-      case "renderPlan":
-        return `plan section — ${o.reason.split("\n")[0]}`;
-      default: {
-        const never: never = o;
-        return String(never);
-      }
-    }
-  };
+  const describe = (r: Row): string => describeRow(r, cs.epic);
   const out: string[] = [`## /jig:plan-epic changeset — ${cs.epic}`, ""];
   if (cs.rows.length === 0)
-    return `${out.join("\n")}Nothing to change — the epic matches its plan.\n`;
+    return `${out.join("\n")}Nothing to change — the epic matches its plan.\n${report.length > 0 ? `\n${report.join("\n")}\n` : ""}`;
   out.push(`### Applies on its own (${auto.length})`, "");
   if (auto.length === 0) out.push("- none");
   for (const r of auto) out.push(`- ${describe(r)}`);
@@ -489,6 +576,7 @@ export function formatChangeset(cs: Changeset): string {
       `Approve all with \`--approve ${digest(cs)}\`; to decline a row, amend plan.json and propose again.`,
     );
   }
+  if (report.length > 0) out.push("", ...report);
   const render = cs.rows.find((r) => r.op.op === "renderPlan");
   if (render?.op.op === "renderPlan") {
     if (render.op.replaced !== undefined)
