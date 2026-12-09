@@ -1,0 +1,195 @@
+import { describe, expect, test } from "bun:test";
+import * as facts from "../scripts/lib/facts.ts";
+import * as itemStatus from "../scripts/lib/item-status.ts";
+import type { RunFile } from "../scripts/lib/run.ts";
+import { settle } from "../scripts/lib/settle.ts";
+import { factsOf } from "./helpers.ts";
+
+const BRANCH = "feature/ABC-123-add-export";
+const MERGE = "d".repeat(40);
+
+const linear = (issueLink = "closes") => ({
+  issue_tracker: { adapter: "linear", team: "ABC" },
+  pull_requests: { issue_link: issueLink, branch_name: "feature/{key}-{slug}" },
+});
+
+const github = {
+  issue_tracker: {
+    adapter: "github",
+    github: { repository: "code-org/application" },
+  },
+  pull_requests: { branch_name: "feature/{key_lower}-{slug}" },
+};
+
+/** The merged pull request's facts as `gatherFacts` builds them from `read`. */
+function mergeFacts(read: ReturnType<typeof facts.itemOf>) {
+  return factsOf({
+    headRefName: BRANCH,
+    mergeSha: MERGE,
+    item: read.item,
+    items: read.items,
+    links: read.links,
+    epics: read.epics,
+  });
+}
+
+/** The plans `item` writes for the merge's items, each read with no label. */
+function plansOf(
+  read: ReturnType<typeof facts.itemOf>,
+  state: "done" | "in_review" = "done",
+) {
+  const merged = mergeFacts(read);
+  const run: RunFile = {
+    schema: 1,
+    pr: merged.pr,
+    startedAt: "2026-12-09T00:00:00.000Z",
+    facts: merged,
+    arms: { apply: [], skipped: [] },
+    verdicts: {},
+    marker: 1,
+  };
+  return itemStatus.withItemPlans(
+    run,
+    read.items.map((i) => ({ key: i.key, labels: [] })),
+    "manual-ops",
+    { state, closer: null },
+  );
+}
+
+const kinds = (read: ReturnType<typeof facts.itemOf>) =>
+  (read.links ?? []).map((l) => [l.key, l.kind]);
+
+describe("only a closing link moves an item the merge names", () => {
+  test("a branch named after an item the description only references plans no move", () => {
+    const read = facts.itemOf(linear(), "References ABC-123", BRANCH);
+    expect(read.items).toEqual([]);
+    expect(plansOf(read).ok).toBe(false);
+    expect(kinds(read)).toEqual([["ABC-123", "contributes"]]);
+    const [referenced] = itemStatus.referencedItems(mergeFacts(read));
+    expect(referenced).toMatchObject({
+      key: "ABC-123",
+      kind: "contributes",
+      namedBy: ["description", "branch"],
+    });
+    expect(referenced?.comment).toContain(MERGE);
+    expect(referenced?.comment).toContain("#7");
+  });
+
+  test("the same branch with a closing keyword still plans the post-merge state", () => {
+    const read = facts.itemOf(linear(), "Closes ABC-123", BRANCH);
+    expect(read.items).toEqual([{ key: "ABC-123", source: "description" }]);
+    expect(kinds(read)).toEqual([["ABC-123", "closes"]]);
+    const planned = plansOf(read);
+    expect(
+      planned.ok && planned.value.plans.map((p) => [p.key, p.state]),
+    ).toEqual([["ABC-123", "done"]]);
+    expect(itemStatus.referencedItems(mergeFacts(read))).toEqual([]);
+  });
+
+  test("a description that names no key plans no move and reports the branch as the only source", () => {
+    const read = facts.itemOf(linear(), "Adds the export button.", BRANCH);
+    expect(read.items).toEqual([]);
+    expect(read.links?.[0]).toMatchObject({
+      key: "ABC-123",
+      kind: "contributes",
+      closedBy: [],
+      namedBy: ["branch"],
+    });
+    expect(read.links?.[0]?.reason).toContain("named only by the branch");
+  });
+
+  test("a closing title beside a referencing description is ambiguous: no move, the disagreement reported", () => {
+    const read = facts.itemOf(
+      linear(),
+      "References ABC-123",
+      BRANCH,
+      undefined,
+      {
+        title: "Fixes ABC-123: add the export",
+      },
+    );
+    expect(read.items).toEqual([]);
+    expect(read.links?.[0]).toMatchObject({
+      key: "ABC-123",
+      kind: "ambiguous",
+      closedBy: ["title"],
+      namedBy: ["description", "title", "branch"],
+    });
+    expect(read.links?.[0]?.reason).toContain("only references it");
+    const [referenced] = itemStatus.referencedItems(mergeFacts(read));
+    expect(referenced).toMatchObject({ kind: "ambiguous", comment: null });
+  });
+
+  test("the forge's closing link beside a referencing description is ambiguous", () => {
+    const read = facts.itemOf(
+      github,
+      "Refs #12",
+      "feature/12-add-export",
+      "code-org/application",
+      { forgeClosing: [{ number: 12, repository: "code-org/application" }] },
+    );
+    expect(read.items).toEqual([]);
+    expect(kinds(read)).toEqual([["#12", "ambiguous"]]);
+  });
+
+  test("forge closing links that cannot be read leave a referenced item ambiguous", () => {
+    const read = facts.itemOf(
+      github,
+      "Refs #12",
+      "feature/12-add-export",
+      "code-org/application",
+      { forgeClosing: null },
+    );
+    expect(read.items).toEqual([]);
+    expect(kinds(read)).toEqual([["#12", "ambiguous"]]);
+  });
+
+  test("the forge's closing link alone closes the item", () => {
+    const read = facts.itemOf(
+      github,
+      "Adds the export button.",
+      "feature/12-add-export",
+      "code-org/application",
+      { forgeClosing: [{ number: 12, repository: "code-org/application" }] },
+    );
+    expect(read.items).toEqual([{ key: "#12", source: "forge" }]);
+    expect(kinds(read)).toEqual([["#12", "closes"]]);
+  });
+
+  test("a refs-policy repository still moves the item its Refs line names to the post-merge state", () => {
+    const read = facts.itemOf(linear("refs"), "Refs ABC-123", BRANCH);
+    expect(read.items).toEqual([{ key: "ABC-123", source: "description" }]);
+    expect(kinds(read)).toEqual([["ABC-123", "closes"]]);
+    const planned = plansOf(read, "in_review");
+    expect(
+      planned.ok && planned.value.plans.map((p) => [p.key, p.state]),
+    ).toEqual([["ABC-123", "in_review"]]);
+  });
+
+  test("a merge with an ambiguous item ends failed for a person, and the report names it", () => {
+    const read = facts.itemOf(
+      linear(),
+      "References ABC-123",
+      BRANCH,
+      undefined,
+      {
+        title: "Fixes ABC-123: add the export",
+      },
+    );
+    const run: RunFile = {
+      schema: 1,
+      pr: 7,
+      startedAt: "2026-12-09T00:00:00.000Z",
+      facts: mergeFacts(read),
+      arms: { apply: [], skipped: [] },
+      verdicts: {},
+      marker: 1,
+    };
+    const settled = settle(run);
+    expect(settled.ok && settled.value.ending).toBe("failed");
+    expect(settled.ok && settled.value.because).toEqual(["tracker"]);
+    expect(settled.ok && settled.value.referenced.map((r) => r.key)).toEqual([
+      "ABC-123",
+    ]);
+  });
+});

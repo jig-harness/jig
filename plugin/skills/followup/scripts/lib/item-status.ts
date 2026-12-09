@@ -16,11 +16,16 @@
  *
  * An item that ends short of `done` is left open, and the follow-up's
  * report lists it with its state, what it waits on and who closes it.
+ *
+ * Only an item the merge closes is planned (`links.ts`): one it only
+ * references keeps its state and gets a comment naming the merge, and one
+ * whose link is ambiguous is left for a person.
  */
 import { isMapping } from "../../../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../../../shared/outcome.ts";
 import type { PostMergeState } from "../../../do-item/scripts/lib/post-merge.ts";
 import type { Facts } from "./facts.ts";
+import type { ItemLink, LinkKind } from "./links.ts";
 import type { RunFile } from "./run.ts";
 
 /** Where the merge's owed out-of-tree steps are tracked. */
@@ -243,4 +248,50 @@ export function withItemPlans(
     run: { ...run, items: Object.fromEntries(plans.map((p) => [p.key, p])) },
     plans,
   });
+}
+
+/** An item the merge names but does not close: what the follow-up reports and posts for it. */
+export interface ReferencedItem {
+  key: string;
+  kind: Exclude<LinkKind, "closes">;
+  /** The sources that name it. */
+  namedBy: ItemLink["namedBy"];
+  reason: string;
+  /**
+   * The comment the tracker arm posts on it, naming the merge, for an item
+   * the merge contributes to; `null` for an ambiguous one, which is left
+   * for a person, and before the merge.
+   */
+  comment: string | null;
+}
+
+/** The comment on an item the merge contributes to: the pull request and its merge commit, and that the item keeps its state. */
+function referenceComment(facts: Facts, key: string): string | null {
+  if (facts.mode !== "post-merge" || facts.mergeSha === null) return null;
+  const pr = facts.url === "" ? `#${facts.pr}` : `[#${facts.pr}](${facts.url})`;
+  return [
+    `Pull request ${pr} merged as \`${facts.mergeSha}\` and references ${key} without closing it.`,
+    "",
+    `${key} keeps its state: the follow-up moves only an item a merge closes.`,
+  ].join("\n");
+}
+
+/** The items the merge names without closing them (it contributes to them, or which it closes cannot be told), each with what the follow-up reports and posts. */
+export function referencedItems(facts: Facts): ReferencedItem[] {
+  return (facts.links ?? []).flatMap((link) =>
+    link.kind === "closes"
+      ? []
+      : [
+          {
+            key: link.key,
+            kind: link.kind,
+            namedBy: link.namedBy,
+            reason: link.reason,
+            comment:
+              link.kind === "contributes"
+                ? referenceComment(facts, link.key)
+                : null,
+          },
+        ],
+  );
 }

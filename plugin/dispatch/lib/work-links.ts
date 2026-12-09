@@ -396,6 +396,26 @@ export function partOfKeys(body: string, keys: IssueKeys): string[] {
   return descriptionKeys(body, keys, "part[ \\t]+of");
 }
 
+/** A phrase that names an item a pull request contributes to without closing it. */
+const REFERENCING =
+  "(?:refs?|references?|referencing|related[ \\t]+to|relates[ \\t]+to|see|contributes[ \\t]+to|part[ \\t]+of)";
+
+/**
+ * The keys a text names after a referencing phrase (`Refs`, `References`,
+ * `Related to`, `Part of`, …), anywhere on a line, in canonical form, each
+ * once. For a tracker whose keys share the forge's pull-request numbers a
+ * bare `#123` may name a pull request, so this is how such a text names an
+ * item it does not close; `qualifiedRepository` reads `owner/name#123`
+ * references to that issue repository instead.
+ */
+export function referencingKeys(
+  body: string,
+  keys: IssueKeys,
+  qualifiedRepository?: string,
+): string[] {
+  return descriptionKeys(body, keys, REFERENCING, qualifiedRepository);
+}
+
 /** Keys mentioned as evidence, with no implication that the description closes them. */
 export function mentionedKeys(body: string, keys: IssueKeys): string[] {
   const matches = assertedText(body).matchAll(new RegExp(keys.source, "gi"));

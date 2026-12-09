@@ -11,6 +11,10 @@
  *   itself (a deploy, a release run) and the follow-up looks again later;
  * - otherwise it is `done`.
  *
+ * After a merge, an item whose link is ambiguous (`links.ts`) ends the run
+ * `failed` whatever the tracker arm recorded: nothing moved it, and a
+ * person decides whether the merge delivers it.
+ *
  * After a merge, a run whose tracker arm read its items settles only once
  * `item` has planned each of them, so the report can list every merged item
  * the follow-up leaves open, with its state and who closes it.
@@ -18,7 +22,12 @@
 import { failed, ok, type Outcome } from "../../../../shared/outcome.ts";
 import { armTags } from "../../../../dispatch/lib/followup-waits.ts";
 import { armTitle, repoArmOf } from "./arms.ts";
-import { leftOpen, type LeftOpen } from "./item-status.ts";
+import {
+  leftOpen,
+  type LeftOpen,
+  type ReferencedItem,
+  referencedItems,
+} from "./item-status.ts";
 import type { RunFile, Verdict } from "./run.ts";
 
 export type Ending = "done" | "wait" | "failed" | "preview";
@@ -44,6 +53,8 @@ export interface Settled {
   marker: number | null;
   /** The merged items the follow-up leaves open, with their state. */
   leftOpen: LeftOpen[];
+  /** The items the merge names without closing them: left in their state. */
+  referenced: ReferencedItem[];
 }
 
 /** Whether `arm` is one of the run's repository arms. */
@@ -66,7 +77,12 @@ export function settle(run: RunFile): Outcome<Settled, "unsettled"> {
       `not settled: the tracker arm has no item plan for ${unplanned.join(", ")}; run item with the issue file of every item the merge closes, in one call, before the run ends`,
     );
   const rows = reportRows(run);
-  const { ending, because } = endingOf(run.facts.mode, rows);
+  const referenced = referencedItems(run.facts);
+  const { ending, because } = endingOf(
+    run.facts.mode,
+    rows,
+    referenced.some((r) => r.kind === "ambiguous"),
+  );
   return ok({
     pr: run.pr,
     mode: run.facts.mode,
@@ -75,6 +91,7 @@ export function settle(run: RunFile): Outcome<Settled, "unsettled"> {
     because,
     marker: run.marker,
     leftOpen: leftOpen(run.items ?? {}),
+    referenced,
   });
 }
 
@@ -129,11 +146,13 @@ function reportRows(run: RunFile): ReportRow[] {
 function endingOf(
   mode: RunFile["facts"]["mode"],
   rows: readonly ReportRow[],
+  ambiguous: boolean,
 ): { ending: Ending; because: string[] } {
   const having = (verdict: Verdict) =>
     rows.filter((r) => r.verdict === verdict).map((r) => r.arm);
   if (mode === "preview") return { ending: "preview", because: [] };
   const unread = having("unread");
+  if (ambiguous && !unread.includes("tracker")) unread.push("tracker");
   if (unread.length > 0) return { ending: "failed", because: unread };
   const pending = having("pending");
   return pending.length > 0
@@ -178,6 +197,7 @@ export function renderSettled(s: Settled): string {
       : `Owed: ${owed.length === 0 ? "none" : owed.map((r) => r.arm).join(", ")}.`,
     "",
     ...leftOpenLines(s.leftOpen),
+    ...referencedLines(s.referenced),
     ...endingLines(s),
   ];
   return lines.join("\n");
@@ -226,6 +246,20 @@ function leftOpenLines(open: readonly LeftOpen[]): string[] {
     ...open.map(
       (o) =>
         `- ${o.key}: left open in ${o.state}${o.waitsOn.length === 0 ? "" : `, waiting on ${o.waitsOn.join("; ")}`}. ${o.closing}`,
+    ),
+    "",
+  ];
+}
+
+/** The items the merge names without closing them, one line each: referenced, or ambiguous and left for a person. */
+function referencedLines(referenced: readonly ReferencedItem[]): string[] {
+  if (referenced.length === 0) return [];
+  return [
+    "Items the merge names but does not close (none was moved):",
+    ...referenced.map((r) =>
+      r.kind === "ambiguous"
+        ? `- ${r.key}: ambiguous, left for a person: ${r.reason}.`
+        : `- ${r.key}: referenced, not delivered: ${r.reason}.`,
     ),
     "",
   ];

@@ -7,6 +7,7 @@
  *   bun followup.ts facts <PR>
  *   bun followup.ts arms [--pr <n>] [--json]
  *   bun followup.ts item <issue.json>... [--pr <n>]
+ *   bun followup.ts references [--pr <n>]
  *   bun followup.ts record <arm> <owed|not-owed|pending|unread> --evidence <text> [--item <ref>]... [--pr <n>]
  *   bun followup.ts check <arm> [--pr <n>]
  *   bun followup.ts instructions <arm> [--pr <n>]
@@ -26,6 +27,10 @@
  *   state the tracker arm moves it to, and whether the out-of-tree arm files
  *   the owed steps as items of their own or the item stays open as their
  *   home. It takes `get_issue.ts`'s JSON for every item the merge closes.
+ * - `references` prints the items the merge names without closing them
+ *   (JSON): each one it contributes to, with the comment naming the merge
+ *   the tracker arm posts on it, and each whose link is ambiguous, which
+ *   is left for a person. None is moved.
  * - `record` writes one arm's verdict with its evidence; empty evidence is
  *   refused.
  * - `check` runs a repository arm's check command, as the integration
@@ -132,7 +137,7 @@ import {
 import { mergeNotes, statusInCheckout } from "./lib/release.ts";
 import { type ForgeRead, readDeployRun, STUCK_AFTER_MS } from "./lib/deploy.ts";
 import { renderSettled, settle } from "./lib/settle.ts";
-import { issueOf, withItemPlans } from "./lib/item-status.ts";
+import { issueOf, referencedItems, withItemPlans } from "./lib/item-status.ts";
 import { parsePostMerge } from "../../do-item/scripts/lib/post-merge.ts";
 import { trackerConfigFrom } from "../../do-item/scripts/lib/tracker/config.ts";
 
@@ -145,6 +150,7 @@ const USAGE = [
   "usage: followup.ts facts <PR>",
   "       followup.ts arms [--pr <n>] [--json]",
   "       followup.ts item <issue.json>... [--pr <n>]",
+  "       followup.ts references [--pr <n>]",
   "       followup.ts record <arm> <owed|not-owed|pending|unread> --evidence <text> [--item <ref>]... [--pr <n>]",
   "       followup.ts check <arm> [--pr <n>]",
   "       followup.ts instructions <arm> [--pr <n>]",
@@ -519,6 +525,17 @@ async function itemCommand(args: string[]): Promise<number> {
   return 0;
 }
 
+async function referencesCommand(args: string[]): Promise<number> {
+  const { values } = parseArgs({
+    args,
+    options: { pr: { type: "string" } },
+    strict: true,
+  });
+  const { run } = loadRun(values.pr);
+  console.log(JSON.stringify(referencedItems(run.facts), null, 2));
+  return 0;
+}
+
 /**
  * Repository arm `id` of the run, as the configuration declares it now (from
  * the integration branch where the clone has it), with the settings it was
@@ -851,6 +868,7 @@ const COMMANDS: Record<string, (args: string[]) => Promise<number>> = {
   facts: factsCommand,
   arms: armsCommand,
   item: itemCommand,
+  references: referencesCommand,
   record: recordCommand,
   check: checkCommand,
   instructions: instructionsCommand,
