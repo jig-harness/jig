@@ -42,6 +42,9 @@ function classify(root: string, paths: string[]) {
   if (!result.ok) throw new Error(result.failure.reason);
   return result.value;
 }
+function classifyOwned(root: string, paths: string[]) {
+  return classifyIgnored(root, paths, undefined, undefined, undefined, true);
+}
 const TAG = `${CACHEDIR_TAG_SIGNATURE}\n# a cache\n`;
 const HANDOFF = `# Drive handoff — PR #7\n\n${HANDOFF_MACHINE_BLOCK}\n\nnotes\n`;
 
@@ -83,27 +86,91 @@ describe("marked ignored content", () => {
     });
   });
 
-  test("a process-owned context still needs an independent preservation proof", () => {
+  test("a process-owned context's loose working files and directories are set aside", () => {
     const root = tree({
-      ".context/notes.md": "keep this\n",
+      ".context/gates.log": "gate output\n",
+      ".context/scratch-msg.txt": "commit message\n",
+      ".context/batch/notes.md": "working notes\n",
+      ".context/batch/nested/threads.json": "[]\n",
       ".context/scratch/reply.md": "discard this\n",
     });
+    expect(classifyOwned(root, [".context/"])).toEqual({
+      ok: true,
+      value: {
+        rebuildable: [],
+        setAside: [
+          { path: ".context/batch/", rule: "process-context" },
+          { path: ".context/gates.log", rule: "process-context" },
+          { path: ".context/scratch/", rule: "jig-scratch" },
+          { path: ".context/scratch-msg.txt", rule: "process-context" },
+        ],
+        other: [],
+      },
+    });
+  });
+
+  test("loose context files listed one by one are set aside in a process-owned checkout", () => {
+    const root = tree({
+      ".context/err.txt": "error\n",
+      ".context/closing-report.json": "{}\n",
+    });
     expect(
-      classifyIgnored(
-        root,
-        [".context/"],
-        undefined,
-        undefined,
-        undefined,
-        true,
-      ),
+      classifyOwned(root, [".context/closing-report.json", ".context/err.txt"]),
     ).toEqual({
       ok: true,
       value: {
         rebuildable: [],
-        setAside: [{ path: ".context/scratch/", rule: "jig-scratch" }],
-        other: [".context/notes.md"],
+        setAside: [
+          { path: ".context/closing-report.json", rule: "process-context" },
+          { path: ".context/err.txt", rule: "process-context" },
+        ],
+        other: [],
       },
+    });
+  });
+
+  test("a process-owned context keeps its retained records beside loose files", () => {
+    const root = tree({
+      ".context/gates.log": "gate output\n",
+      ".context/unfiled/pending.json": "{}\n",
+      ".context/decide/issue-7/decision.json": "{}\n",
+    });
+    expect(classifyOwned(root, [".context/"])).toEqual({
+      ok: true,
+      value: {
+        rebuildable: [],
+        setAside: [{ path: ".context/gates.log", rule: "process-context" }],
+        other: [".context/decide/", ".context/unfiled/"],
+      },
+    });
+  });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "an unreadable path under a process-owned context still vetoes",
+    () => {
+      const root = tree({ ".context/batch/locked/notes.md": "notes\n" });
+      const locked = join(root, ".context/batch/locked");
+      chmodSync(locked, 0o000);
+      try {
+        const result = classifyOwned(root, [".context/"]);
+        if (!result.ok) throw new Error(result.failure.reason);
+        expect(result.value.setAside).toEqual([]);
+        expect(result.value.other).toEqual([".context/batch/locked/"]);
+        expect(result.value.unreadable).toEqual([
+          ".context/batch/locked/: EACCES",
+        ]);
+      } finally {
+        chmodSync(locked, 0o700);
+      }
+    },
+  );
+
+  test("loose context files outside a process-owned checkout still veto", () => {
+    const root = tree({ ".context/gates.log": "gate output\n" });
+    expect(classify(root, [".context/"])).toEqual({
+      rebuildable: [],
+      setAside: [],
+      other: [".context/"],
     });
   });
 
@@ -114,16 +181,7 @@ describe("marked ignored content", () => {
       ".context/facet-move/CACHEDIR.TAG": TAG,
       ".context/facet-move/rollback.json": "{}\n",
     });
-    expect(
-      classifyIgnored(
-        root,
-        [".context/"],
-        undefined,
-        undefined,
-        undefined,
-        true,
-      ),
-    ).toEqual({
+    expect(classifyOwned(root, [".context/"])).toEqual({
       ok: true,
       value: {
         rebuildable: [],
@@ -140,22 +198,12 @@ describe("marked ignored content", () => {
       ".context/facet-move/rollback.json": "{}\n",
       ".context/scout-findings.md": "findings\n",
     });
-    expect(
-      classifyIgnored(
-        root,
-        [".context/"],
-        undefined,
-        undefined,
-        undefined,
-        true,
-      ),
-    ).toEqual({
+    expect(classifyOwned(root, [".context/"])).toEqual({
       ok: true,
       value: {
         rebuildable: [],
-        setAside: [],
+        setAside: [{ path: ".context/CACHEDIR.TAG", rule: "process-context" }],
         other: [
-          ".context/CACHEDIR.TAG",
           ".context/facet-move/",
           ".context/scout-findings.md",
           ".context/unfiled/",
@@ -170,16 +218,7 @@ describe("marked ignored content", () => {
       "bun.lock": "\n",
       ".context/unfiled/node_modules/pkg/index.js": "module.exports = {}\n",
     });
-    expect(
-      classifyIgnored(
-        root,
-        [".context/"],
-        undefined,
-        undefined,
-        undefined,
-        true,
-      ),
-    ).toEqual({
+    expect(classifyOwned(root, [".context/"])).toEqual({
       ok: true,
       value: {
         rebuildable: [],
@@ -194,16 +233,7 @@ describe("marked ignored content", () => {
       ".context/CACHEDIR.TAG": TAG,
       ".context/cache.bin": "cache\n",
     });
-    expect(
-      classifyIgnored(
-        root,
-        [".context/"],
-        undefined,
-        undefined,
-        undefined,
-        true,
-      ),
-    ).toEqual({
+    expect(classifyOwned(root, [".context/"])).toEqual({
       ok: true,
       value: {
         rebuildable: [],

@@ -1,4 +1,9 @@
-import { type Adoption, adopts, requiresManualTrustedDrive } from "../adopt.ts";
+import {
+  type Adoption,
+  adopts,
+  assignedToServed,
+  requiresManualTrustedDrive,
+} from "../adopt.ts";
 import { commandLabel, hasCommand, type LabelConfig } from "../labels.ts";
 import { pickupAsked, type PickupArms } from "../pickup-arms.ts";
 import {
@@ -18,9 +23,9 @@ export interface ArmingReading {
 }
 
 /**
- * A pull request with no ledger whose `drive` label asks for one, or which
- * the repository's adoption rule adopts: the plan arms it once per head
- * commit.
+ * A pull request with no ledger whose `drive` label, served assignment,
+ * completed pickup or adoption rule asks for one: the plan arms it once per
+ * head commit.
  */
 export function unarmed(
   pr: OpenPr,
@@ -51,14 +56,23 @@ export function unarmed(
   };
 }
 
-/** What asks for a pull request with no ledger to be armed: a person's `drive` label, else the adoption rule; `null` when nothing does. */
+/** What asks for a pull request with no ledger to be armed: a person's `drive` label, a served assignment, a completed pickup, else the adoption rule; `null` when nothing does. */
 function askedToArm(
   pr: OpenPr,
   r: ArmingReading,
-): { asks: string; evidence: { adopted?: string; pickupArm?: true } } | null {
+): {
+  asks: string;
+  evidence: { adopted?: string; pickupArm?: true; assignedTo?: string };
+} | null {
   const { labels, adoption } = r;
   if (labels !== null && hasCommand(labels, pr.labels, "drive"))
     return { asks: "a person's drive label asks for one", evidence: {} };
+  const assignee = assignedToServed(pr, adoption, labels);
+  if (assignee !== null)
+    return {
+      asks: `assigned to served login ${assignee}`,
+      evidence: { assignedTo: assignee },
+    };
   if (requiresManualTrustedDrive(pr.author, adoption)) return null;
   if (pickupAsked(r.pickupArms, pr))
     return {

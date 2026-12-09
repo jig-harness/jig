@@ -34,12 +34,7 @@ export async function keptAnswerEntries(
   const conversation = listing === null ? [] : conversationOf(listing);
   const entries: ThreadEntry[] = [];
   for (const verdict of kept) {
-    if (
-      ledger?.parked.some(
-        (p) => p.key.toLowerCase() === verdict.key.toLowerCase(),
-      )
-    )
-      continue;
+    if (ledger?.parked.some((p) => p.key === verdict.key)) continue;
     entries.push(...(await verdictEntries(ctx, verdict, conversation)));
   }
   return entries;

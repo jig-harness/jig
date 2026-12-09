@@ -42,6 +42,7 @@ import { OVERLAY_RELPATH } from "../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { checksFail, checksState } from "./automation.ts";
 import {
+  assigneeLogins,
   authorOf,
   type ClosingIssueReference,
   closingReferences,
@@ -238,6 +239,8 @@ export interface ListedPr {
   labels?: string[];
   /** An open pull request's author, as the forge reports it. */
   author?: { login: string; bot: boolean };
+  /** An open pull request's assignees' logins, as the forge reports them. */
+  assignees?: string[];
   /** Whether an open pull request is a draft. */
   isDraft?: boolean;
   /** When an open pull request was last updated. */
@@ -272,13 +275,14 @@ const LISTED = ["number", "url", "title", "headRefName", "createdAt"];
 /** The checks on each pull request's head: the field of a listing that costs the forge the most. */
 const CHECKS = "statusCheckRollup";
 
-/** What an open pull request adds: its head commit, its base branch, its mergeability, and what the adoption rule reads (its author, whether it is a draft, its last update, its checks). */
+/** What an open pull request adds: its head commit, its base branch, its mergeability, its assignees, and what the adoption rule reads (its author, whether it is a draft, its last update, its checks). */
 const OPEN_FIELDS = [
   "headRefOid",
   "baseRefName",
   "baseRefOid",
   "mergeable",
   "author",
+  "assignees",
   "isDraft",
   "updatedAt",
   CHECKS,
@@ -373,6 +377,7 @@ function listedPr(
     ...(read.labels ? text("body") : {}),
     ...troubleFacts(p),
     ...authorOf(p.author),
+    ...assigneeLogins(p.assignees),
     ...(typeof p.isDraft === "boolean" ? { isDraft: p.isDraft } : {}),
     ...(labels === null ? {} : { labels: labels.value }),
     ...(closing === null ? {} : { closingIssuesReferences: closing.value }),

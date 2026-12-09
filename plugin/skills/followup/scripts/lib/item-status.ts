@@ -16,11 +16,16 @@
  *
  * An item that ends short of `done` is left open, and the follow-up's
  * report lists it with its state, what it waits on and who closes it.
+ *
+ * Only an item the merge closes is planned (`links.ts`): one it only
+ * references keeps its state and gets a comment naming the merge, and one
+ * whose link is ambiguous is left for a person.
  */
 import { isMapping } from "../../../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../../../shared/outcome.ts";
 import type { PostMergeState } from "../../../do-item/scripts/lib/post-merge.ts";
 import type { Facts } from "./facts.ts";
+import type { ItemLink, LinkKind } from "./links.ts";
 import type { RunFile } from "./run.ts";
 
 /** Where the merge's owed out-of-tree steps are tracked. */
@@ -243,4 +248,76 @@ export function withItemPlans(
     run: { ...run, items: Object.fromEntries(plans.map((p) => [p.key, p])) },
     plans,
   });
+}
+
+/** An item the merge names but does not close: what the follow-up reports and posts for it. */
+export interface ReferencedItem {
+  key: string;
+  kind: Exclude<LinkKind, "closes">;
+  /** The sources that name it. */
+  namedBy: ItemLink["namedBy"];
+  reason: string;
+  /**
+   * The comment the tracker arm posts on it, naming the merge, for an item
+   * the merge contributes to; `null` for an ambiguous one, which is left
+   * for a person, and before the merge (an open pull request has no merge
+   * commit to name, so SKILL.md's tracker step posts nothing for it).
+   */
+  comment: string | null;
+  /**
+   * The hidden line the comment ends with, naming the pull request and its
+   * merge: an item whose comments already hold it was commented on by an
+   * earlier run, so it is not posted again. `null` with `comment`.
+   */
+  marker: string | null;
+}
+
+/** The hidden line that marks the comment on `facts`' merge. */
+function referenceMarker(facts: Facts): string | null {
+  if (facts.mode !== "post-merge" || facts.mergeSha === null) return null;
+  return `<!-- jig:followup-reference pr=${facts.pr} merge=${facts.mergeSha} -->`;
+}
+
+/** The comment on an item the merge contributes to: the pull request and its merge commit, and that the item keeps its state. */
+function referenceComment(
+  facts: Facts,
+  key: string,
+  namedBy: ItemLink["namedBy"],
+): string | null {
+  const marker = referenceMarker(facts);
+  if (marker === null) return null;
+  const pr = facts.url === "" ? `#${facts.pr}` : `[#${facts.pr}](${facts.url})`;
+  // A key only the branch name carries is not in the pull request's text.
+  const text = namedBy.some((n) => n === "description" || n === "title");
+  const how = text
+    ? `references ${key} without closing it`
+    : `carries ${key} in its branch name and does not close it`;
+  return [
+    `Pull request ${pr} merged as \`${facts.mergeSha}\` and ${how}.`,
+    "",
+    `${key} keeps its state: the follow-up moves only an item a merge closes.`,
+    "",
+    marker,
+  ].join("\n");
+}
+
+/** The items the merge names without closing them (it contributes to them, or which it closes cannot be told), each with what the follow-up reports and posts. */
+export function referencedItems(facts: Facts): ReferencedItem[] {
+  return (facts.links ?? []).flatMap((link) =>
+    link.kind === "closes"
+      ? []
+      : [
+          {
+            key: link.key,
+            kind: link.kind,
+            namedBy: link.namedBy,
+            reason: link.reason,
+            comment:
+              link.kind === "contributes"
+                ? referenceComment(facts, link.key, link.namedBy)
+                : null,
+            marker: link.kind === "contributes" ? referenceMarker(facts) : null,
+          },
+        ],
+  );
 }
