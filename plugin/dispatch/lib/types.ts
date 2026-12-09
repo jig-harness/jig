@@ -432,10 +432,10 @@ export interface Action {
   takeoverGone?: string;
   /** For a re-drive: why the drive's stop no longer settles its pull request. */
   redrive?: StaleCause;
+  /** For a batch pickup: each member's own pickup as the plan made it before batching, the lead's included, so an enforced order can split the batch or start it under another member (`priorities-batch-split.ts`). */
+  batchParts?: Action[];
   /** For a pickup: the stalled pickup it relaunches in that pickup's own tree, at the tree's head (`pickup-relaunch.ts`), rather than a fresh pickup. */
   relaunch?: PickupRelaunch;
-  /** For a batched pickup: each member's own action, whose evidence and reason a member promoted out of the batch keeps (`priorities-order.ts`). Never written to a launch record. */
-  batchMembers?: Action[];
   /** For a notification: its cause. */
   cause?: NotifyCause;
   /** For a notification: the message, with the key that suppresses a repeat. */

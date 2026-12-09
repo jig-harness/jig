@@ -53,7 +53,7 @@ the repository configures a changelog.
 
 | Arm | It settles |
 |---|---|
-| `tracker` | The item the merge closes (its status under the post-merge status rule, its closing comment) and its epic's status; an epic closes only on an accepted verdict or a waiver. Each step a person owes is tracked in one open item: a `manual-ops` item stays open in `ops_pending` as the steps' home, and any other item ends done while each step gets its own item. The report names every merged item left open, its state and who closes it |
+| `tracker` | The item the merge closes (its status under the post-merge status rule, its closing comment) and its epic's status. Only a closing link moves an item: one the pull request only references, or whose key only its branch name carries, keeps its state and gets a comment naming the merge, and one whose links disagree (a closing title beside a referencing description, say) is left for a person and ends the run failed; an epic closes only on an accepted verdict or a waiver. Each step a person owes is tracked in one open item: a `manual-ops` item stays open in `ops_pending` as the steps' home, and any other item ends done while each step gets its own item. The report names every merged item left open, its state and who closes it |
 | `deferred-findings` | That every review finding deferred to later has its item, resolved threads and summary findings included, with or without a tracker item |
 | `out-of-tree` | Each step the `## Out-of-tree follow-ups` section lists: done, or filed unless a `manual-ops` item it closes already holds it. A section that says "None" is evidence; no section at all is not |
 | `release` | Where the repository keeps a changelog: that the release consumed the merge's notes and that every released version has its tag |
@@ -102,8 +102,9 @@ follows the same steps:
 
 | Command | What it does |
 |---|---|
-| `facts <PR>` | Reads the merge facts as JSON (the state, the merge commit and the range it brought in, the changed files and change areas, the tracker item and epic, the out-of-tree steps, scaffolding candidates) and starts the run's ledger under `.context/scratch/followup/` |
+| `facts <PR>` | Reads the merge facts as JSON (the state, the merge commit and the range it brought in, the changed files and change areas, the tracker items it names and how it links each, the epics, the out-of-tree steps, scaffolding candidates) and starts the run's ledger under `.context/scratch/followup/` |
 | `arms` | The arms this run settles, the repository's own included, and the ones it skips with why |
+| `references` | The items the merge names without closing them, as JSON: each it only references, with the comment naming the merge the tracker arm posts on it, and each whose links disagree, left for a person |
 | `record <arm> <verdict> --evidence <text> [--item <ref>]` | Records one arm's verdict; refuses empty evidence |
 | `check <arm>` | Runs a repository arm's check command and records its verdict, `unread` when it does not answer |
 | `instructions <arm>` | Prints a repository arm's instructions file as the integration branch holds it |

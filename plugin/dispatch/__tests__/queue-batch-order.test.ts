@@ -249,11 +249,7 @@ function inFlightPr(ref: string, files: string[]): InFlight {
 describe("post-ranking batching under priorities.enforce", () => {
   it("groups same-area items only within the same active lane and preserves memberLanes", () => {
     const root = checkout();
-    const items = [
-      ...objectiveWork(2, ["core", "tactical"]),
-      item("#901"),
-      item("#902"),
-    ];
+    const items = [...objectiveWork(2, ["core"]), item("#901"), item("#902")];
     const base = input({
       snapshot: { readAt: "now", items },
       capacity: { starts: items.length },
@@ -270,14 +266,12 @@ describe("post-ranking batching under priorities.enforce", () => {
     const wanted = [
       wantedItem("#101"),
       wantedItem("#102"),
-      wantedItem("#201"),
-      wantedItem("#202"),
       wantedItem("#901"),
       wantedItem("#902"),
     ];
-    // Queue order puts unallocated and tactical before core; enforced order must govern.
-    const rawActions = ["#901", "#201", "#102", "#902", "#202", "#101"].map(
-      (k) => pickupAction(k),
+    // Queue order puts unallocated work before core; enforced order must govern.
+    const rawActions = ["#901", "#102", "#902", "#101"].map((k) =>
+      pickupAction(k),
     );
     const { actions, order } = enforcePickupOrder(
       rawActions,
@@ -291,11 +285,10 @@ describe("post-ranking batching under priorities.enforce", () => {
         }),
     );
 
-    // Core #101 + #102 batch together even though tactical #201 sits between them in the shortlist.
-    // Tactical #201 + #202 batch in their own lane; unallocated #901 + #902 batch after ranked work.
+    // Core #101 + #102 batch in their lane; unallocated #901 + #902 batch
+    // after ranked work, never with it.
     expect(actions.map((a) => [a.target, membersOfAction(a)])).toEqual([
       ["#101", ["#101", "#102"]],
-      ["#201", ["#201", "#202"]],
       ["#901", ["#901", "#902"]],
     ]);
     expect(
@@ -306,11 +299,6 @@ describe("post-ranking batching under priorities.enforce", () => {
       })),
     ).toEqual([
       { target: "#101", lane: "core", memberLanes: ["core", "core"] },
-      {
-        target: "#201",
-        lane: "tactical",
-        memberLanes: ["tactical", "tactical"],
-      },
       {
         target: "#901",
         lane: "unallocated",
@@ -400,7 +388,7 @@ describe("post-ranking batching under priorities.enforce", () => {
     mkdirSync(join(home, ".jig"), { recursive: true });
     const wanted = [
       wantedItem("#1", { labels: ["core-goal"] }),
-      wantedItem("#2", { labels: ["tactical-goal"] }),
+      wantedItem("#2", { labels: ["core-goal"] }),
       wantedItem("#3", { labels: ["core-goal"] }),
     ];
     const r = report({
@@ -429,11 +417,9 @@ describe("post-ranking batching under priorities.enforce", () => {
       });
     const host = rankPriorities([prepared], NOW, true, true);
     expect(r.actions.map((a) => [a.target, membersOfAction(a)])).toEqual([
-      ["#1", ["#1", "#3"]],
-      ["#2", null],
+      ["#1", ["#1", "#2", "#3"]],
     ]);
-    expect(host?.repos[0]?.members?.get("#1")).toBe(2);
-    expect(host?.repos[0]?.members?.get("#2")).toBe(1);
+    expect(host?.repos[0]?.members?.get("#1")).toBe(3);
   });
 
   it("defers batching only for an owned repository with a prepared ranking under enforce", () => {

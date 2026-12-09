@@ -426,4 +426,58 @@ describe("one park interpretation for local state and the published ledger", () 
     expect(notice).toContain("cut; read the rest");
     expect(notice.length).toBeLessThanOrEqual(15_000);
   });
+
+  it("settles two parked items whose keys differ only in letter case without colliding or marking stale", async () => {
+    const upper: ParkedItem = {
+      ...item,
+      key: "PRRT_kwDOExample01AbC4N",
+      digest: "aaaaaaaaaaaa",
+    };
+    const lower: ParkedItem = {
+      ...item,
+      key: "PRRT_kwDOExample01AbC4n",
+      digest: "bbbbbbbbbbbb",
+    };
+    const result = await parkAnswers(
+      12,
+      [upper, lower],
+      "example/repo",
+      [
+        conversation(
+          "answer PRRT_kwDOExample01AbC4N: approve [aaaaaaaaaaaa]",
+          "alice",
+          "2026-11-10T11:00:00Z",
+        ),
+        conversation(
+          "answer PRRT_kwDOExample01AbC4n: choose Remove [bbbbbbbbbbbb]",
+          "bob",
+          "2026-11-10T11:05:00Z",
+        ),
+      ],
+      { threadComments: async () => [] },
+    );
+    if ("unreadable" in result) throw new Error("fixture unreadable");
+    expect(result.waiting).toEqual([]);
+    expect(result.stale).toEqual([]);
+    expect(result.disputed).toEqual([]);
+    expect(result.answered).toHaveLength(2);
+    expect(result.answered.find((v) => v.key === upper.key)?.answers).toEqual([
+      expect.objectContaining({
+        digest: "aaaaaaaaaaaa",
+        choice: expect.objectContaining({
+          option: "Keep",
+          digest: "aaaaaaaaaaaa",
+        }),
+      }),
+    ]);
+    expect(result.answered.find((v) => v.key === lower.key)?.answers).toEqual([
+      expect.objectContaining({
+        digest: "bbbbbbbbbbbb",
+        choice: expect.objectContaining({
+          option: "Remove",
+          digest: "bbbbbbbbbbbb",
+        }),
+      }),
+    ]);
+  });
 });

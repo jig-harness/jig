@@ -321,6 +321,17 @@ export const TRACKER: RecordKind[] = [
       "Identifies one blocker-override comment by its attempt id, so a retry checks trusted comments before posting and never duplicates a comment whose response was lost.",
   },
   {
+    name: "followup-reference-comment",
+    medium: "tracker",
+    owner: "skills/followup/scripts/lib/item-status.ts",
+    foreign: "the session following the followup skill",
+    at: "a comment on an item a merged pull request names without closing it",
+    markers: ["jig:followup-reference"],
+    version: 0,
+    meaning:
+      "Names the merged pull request and its merge commit on an item it only references, so a run of the follow-up again finds the comment and does not post it twice.",
+  },
+  {
     name: "tracker-claim-marker",
     medium: "tracker",
     owner: "skills/do-item/scripts/lib/claim-marker.ts",

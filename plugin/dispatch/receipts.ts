@@ -221,7 +221,12 @@ export function newRunId(now: Temporal.Instant): string {
 
 /** A receipt as stored, in its file and in the line: it names the release that ran its tick, whichever path wrote it. */
 export function receiptJson(receipt: TickReceipt): string {
-  return JSON.stringify({ release: releaseOf(), ...receipt }, null, 2);
+  return JSON.stringify({ release: releaseOf(), ...receipt }, withoutParts, 2);
+}
+
+/** A batch's members' own pickups serve only the tick's ordering (`Action.batchParts`); the receipt keeps the batch as it launched. */
+function withoutParts(key: string, value: unknown): unknown {
+  return key === "batchParts" ? undefined : value;
 }
 
 /** Write the receipt atomically; returns its path. */

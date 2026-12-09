@@ -29,7 +29,7 @@ import { parseMachineConfigText } from "../lib/machine-config.ts";
 import { priorityLines } from "../lib/priorities-lines.ts";
 import type { ApplyState } from "../lib/actions/launch.ts";
 import { pickupSequence } from "../lib/actions/pickup.ts";
-import { enforcePickupOrder } from "../lib/priorities-order.ts";
+import { enforcePickupOrder, membersOf } from "../lib/priorities-order.ts";
 import {
   preparePriorities,
   type PrioritiesReport,
@@ -419,6 +419,7 @@ describe("a batch under the enforced order", () => {
     evidence: {
       batchItems: JSON.stringify(keys.map((key) => ({ key, person: "p" }))),
     },
+    batchParts: keys.map((key) => pickup(key)),
   });
 
   it("leaves a paused-lane member out of the batch and withholds it", () => {
@@ -546,7 +547,7 @@ describe("a batch under the enforced order", () => {
           { key: "#101", person: "p" },
         ]),
       },
-      batchMembers: [leadAction, memberAction],
+      batchParts: [leadAction, memberAction],
     };
     const { actions } = enforcePickupOrder([batched], out, classes);
     expect(actions.map((a) => a.target)).toEqual(["#101"]);
@@ -559,7 +560,7 @@ describe("a batch under the enforced order", () => {
       blockingFor: "#900",
     });
     expect(actions[0]?.reason).toContain("assigned to alex by writer");
-    expect(actions[0]?.reason).toContain("promoted out of #301's batch");
+    expect(actions[0]?.reason).toContain("#301");
   });
 
   it("withholds a batched target the member list omits when its own lane is paused", () => {
@@ -571,10 +572,237 @@ describe("a batch under the enforced order", () => {
       },
     };
     const { actions, order } = enforcePickupOrder([batched], out, classes);
-    expect(actions.map((a) => a.target)).toEqual(["#101"]);
+    // A batch without each member's own pickup cannot start one safely: the
+    // target's own lane is still checked, and the batch is held.
+    expect(actions).toEqual([]);
     expect(order.withheld.map((w) => [w.target, w.lane])).toEqual([
       ["#301", "peripheral"],
+      ["#101", "core"],
     ]);
+  });
+});
+
+describe("a batch whose members stand apart in the enforced order", () => {
+  // Ranked #101 core, #201 tactical, #102 core, #103 core, #202 tactical, #203 tactical.
+  const items = objectiveWork(3, ["core", "tactical"]);
+  const ranking = (w: Partial<Record<WeightedLane, number>> = {}) => {
+    const base = input({
+      snapshot: { readAt: "now", items },
+      capacity: { starts: items.length },
+      weights: {
+        weights: {
+          core: 50,
+          tactical: 25,
+          peripheral: 10,
+          "bug-other": 15,
+          ...w,
+        },
+        source: "file",
+        problems: [],
+      },
+    });
+    return { ranking: rank(base), classes: classesOf(items, base.records) };
+  };
+  /** Each member's own pickup, as the plan makes it before batching. */
+  const own = (key: string): Action => ({
+    ...pickup(key),
+    reason: `assigned ${key}`,
+    evidence: { title: `item ${key}` },
+  });
+  /** A batch as the plan makes it: the lead's pickup carrying its members and each member's own pickup. */
+  const planned = (keys: string[]): Action => {
+    const lead = own(keys[0] as string);
+    return {
+      ...lead,
+      reason: `${lead.reason}; one work-batch pickup for ${keys.join(", ")}`,
+      evidence: {
+        ...lead.evidence,
+        batchItems: JSON.stringify(keys.map((key) => ({ key, person: "p" }))),
+      },
+      batchParts: keys.map(own),
+    };
+  };
+  const shape = (actions: Action[]) =>
+    actions.map((a) => [a.target, ...membersOf(a).slice(1)]);
+
+  it("ranks the fixture with tactical work between two core items", () => {
+    const { ranking: out } = ranking();
+    expect(out.shortlist.filter((p) => p.eligible).map((p) => p.key)).toEqual([
+      "#101",
+      "#201",
+      "#102",
+      "#103",
+      "#202",
+      "#203",
+    ]);
+  });
+
+  it("splits a batch whose members have ranked work between them, each member starting in its own place", () => {
+    const { ranking: out, classes } = ranking();
+    const { actions, order } = enforcePickupOrder(
+      [planned(["#101", "#102"]), own("#201")],
+      out,
+      classes,
+    );
+    expect(shape(actions)).toEqual([["#101"], ["#201"], ["#102"]]);
+    // A lone member starts as its own pickup, not as a one-member batch.
+    expect(actions[0]?.evidence).toEqual({ title: "item #101" });
+    expect(actions[0]?.batchParts).toBeUndefined();
+    expect(actions[2]?.evidence).toEqual({ title: "item #102" });
+    expect(actions[2]?.reason).toContain("assigned #102; the enforced order");
+    expect(order.starts.map((s) => [s.target, s.lane])).toEqual([
+      ["#101", "core"],
+      ["#201", "tactical"],
+      ["#102", "core"],
+    ]);
+  });
+
+  it("keeps the members that stand together batched, under the lead where it is among them", () => {
+    const { ranking: out, classes } = ranking();
+    const { actions } = enforcePickupOrder(
+      [planned(["#101", "#102", "#103"]), own("#201")],
+      out,
+      classes,
+    );
+    expect(shape(actions)).toEqual([["#101"], ["#201"], ["#102", "#103"]]);
+    expect(actions[2]?.reason).toBe(
+      "assigned #102; one work-batch pickup for #102, #103; the enforced order puts other work between #101's batch members, so #101, #102 + #103 start apart",
+    );
+    expect(actions[2]?.batchParts?.map((p) => p.target)).toEqual([
+      "#102",
+      "#103",
+    ]);
+  });
+
+  it("names only the run's members in the reason of a run that keeps the batch's lead", () => {
+    const { ranking: out, classes } = ranking();
+    const { actions } = enforcePickupOrder(
+      [planned(["#102", "#103", "#101"]), own("#201")],
+      out,
+      classes,
+    );
+    const run = actions.find((a) => a.target === "#102");
+    expect(shape([run as Action])).toEqual([["#102", "#103"]]);
+    expect(run?.reason).toContain("one work-batch pickup for #102, #103;");
+    expect(run?.reason).not.toContain("for #102, #103, #101");
+    expect(run?.batchParts?.map((p) => p.target)).toEqual(["#102", "#103"]);
+  });
+
+  it("keeps a batch whole when nothing it would start ahead of stands between its members", () => {
+    const { ranking: out, classes } = ranking();
+    const batch = planned(["#102", "#103"]);
+    const { actions } = enforcePickupOrder(
+      [own("#101"), batch, own("#201")],
+      out,
+      classes,
+    );
+    expect(shape(actions)).toEqual([["#101"], ["#201"], ["#102", "#103"]]);
+    expect(actions[2]).toBe(batch);
+  });
+
+  it("splits two batches whose members alternate into a pickup each", () => {
+    const { ranking: out, classes } = ranking();
+    const { actions } = enforcePickupOrder(
+      [planned(["#101", "#102"]), planned(["#201", "#103"])],
+      out,
+      classes,
+    );
+    expect(shape(actions)).toEqual([["#101"], ["#201"], ["#102"], ["#103"]]);
+  });
+
+  it("splits off an unranked member that ranked work stands ahead of", () => {
+    const { ranking: out, classes } = ranking();
+    const { actions, order } = enforcePickupOrder(
+      [planned(["#101", "#900"]), own("#201")],
+      out,
+      classes,
+    );
+    expect(shape(actions)).toEqual([["#101"], ["#201"], ["#900"]]);
+    expect(order.starts.at(-1)?.unranked).toBe(true);
+  });
+
+  it("keeps every other action in its place, the pieces of a split batch following at the last pickup's", () => {
+    const { ranking: out, classes } = ranking();
+    const rearm: Action = { ...pickup("PR #7"), stage: "rearm" };
+    const { actions } = enforcePickupOrder(
+      [planned(["#101", "#102"]), rearm, own("#201")],
+      out,
+      classes,
+    );
+    expect(actions.map((a) => a.target)).toEqual([
+      "#101",
+      "PR #7",
+      "#201",
+      "#102",
+    ]);
+  });
+
+  it("drops a paused member's own pickup from the batch it leaves", () => {
+    const { ranking: out, classes } = ranking({ tactical: 0 });
+    const { actions, order } = enforcePickupOrder(
+      [planned(["#102", "#202", "#103"])],
+      out,
+      classes,
+    );
+    expect(shape(actions)).toEqual([["#102", "#103"]]);
+    expect(actions[0]?.batchParts?.map((p) => p.target)).toEqual([
+      "#102",
+      "#103",
+    ]);
+    expect(order.withheld.map((w) => w.target)).toEqual(["#202"]);
+  });
+
+  it("lets a paused lead's members start without it, under one of their own", () => {
+    const { ranking: out, classes } = ranking({ tactical: 0 });
+    const { actions, order } = enforcePickupOrder(
+      [planned(["#201", "#101", "#102"])],
+      out,
+      classes,
+    );
+    expect(shape(actions)).toEqual([["#101", "#102"]]);
+    expect(actions[0]?.evidence.title).toBe("item #101");
+    expect(order.withheld.map((w) => [w.target, w.lane])).toEqual([
+      ["#201", "tactical"],
+    ]);
+    expect(order.withheld[0]?.why).toContain("its batch starts without it");
+    expect(order.starts.map((s) => s.target)).toEqual(["#101"]);
+  });
+
+  it("withholds every member whose lane is paused, and starts the one left as its own pickup", () => {
+    const { ranking: out, classes } = ranking({ tactical: 0 });
+    const { actions, order } = enforcePickupOrder(
+      [planned(["#201", "#101", "#202"])],
+      out,
+      classes,
+    );
+    expect(actions.map((a) => [a.target, a.evidence])).toEqual([
+      ["#101", { title: "item #101" }],
+    ]);
+    expect(order.withheld.map((w) => w.target)).toEqual(["#201", "#202"]);
+  });
+
+  it("withholds a batch whose lead and members are all paused, without claiming it started", () => {
+    const { ranking: out, classes } = ranking({ tactical: 0 });
+    const { actions, order } = enforcePickupOrder(
+      [planned(["#201", "#202"])],
+      out,
+      classes,
+    );
+    expect(actions).toEqual([]);
+    expect(order.withheld.map((w) => w.target)).toEqual(["#201", "#202"]);
+    expect(order.withheld[0]?.why).not.toContain("starts without it");
+    expect(order.starts).toEqual([]);
+  });
+
+  it("names the paused lead as the cause in the reason of the batch that starts without it", () => {
+    const { ranking: out, classes } = ranking({ tactical: 0 });
+    const { actions } = enforcePickupOrder(
+      [planned(["#201", "#101", "#102"])],
+      out,
+      classes,
+    );
+    expect(actions[0]?.reason).toContain("#201 (");
+    expect(actions[0]?.reason).not.toContain("priorities policy");
   });
 });
 

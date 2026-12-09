@@ -213,7 +213,6 @@ function groupedActions(
   footprints?: BatchFootprintContext,
 ): Action[] {
   const removed = new Set<Action>();
-  const replaced = new Map<Action, Action>();
   for (const group of groups.values()) {
     // The batch skill's normal upper bound; overflow stays a later independent launch.
     const members = fittingMembers(group, wanted, policy, footprints);
@@ -235,18 +234,14 @@ function groupedActions(
             },
           ];
     });
-    replaced.set(first, {
-      ...first,
-      reason: `${first.reason}; one work-batch pickup for ${items.map((i) => i.key).join(", ")}`,
-      evidence: {
-        ...first.evidence,
-        batchItems: JSON.stringify(items),
-      },
-      batchMembers: members,
-    });
+    // Each member's own pickup, kept before the lead becomes the batch, so an enforced order can split it again.
+    const parts = members.map((a) => ({ ...a, evidence: { ...a.evidence } }));
+    first.evidence.batchItems = JSON.stringify(items);
+    first.batchParts = parts;
+    first.reason += `; one work-batch pickup for ${items.map((i) => i.key).join(", ")}`;
     for (const action of members.slice(1)) removed.add(action);
   }
-  return actions.flatMap((a) => (removed.has(a) ? [] : [replaced.get(a) ?? a]));
+  return actions.filter((a) => !removed.has(a));
 }
 
 /** Whether a value is a list of item keys, such as an ancestor chain. */

@@ -22,9 +22,8 @@ driven to merge-ready while a person keeps every decision that is theirs.
 First what keeps an unattended pass from getting past a person, then what
 keeps the line from stranding work, then one place to see and steer it
 with the related work and its correspondence together,
-then what a dispatched run leaves behind and where it runs, then Orca, the
-dispatcher's first session runtime, then the accounts and agent programs a
-dispatched run may use.
+then Orca, the dispatcher's first session runtime, then the accounts and agent
+programs a dispatched run may use.
 
 ### 40. The pass trust boundary as mechanisms
 
