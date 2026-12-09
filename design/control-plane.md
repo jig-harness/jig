@@ -1629,7 +1629,10 @@ external monitor for the stopped-host notice.
    head kept without its link, no thread inventory, a mergeability read for
    an earlier head), are read
    on their own on the forge and the rest from the copy; past that the
-   repository's query reads the whole forge part. The receipt names each
+   repository's query reads the whole forge part. A merge whose read the
+   hub held at its limits is still served from the copy when that read
+   confirmed the header facts the merged listing reads, its comments alone
+   listed on the forge. The receipt names each
    part the hub did not serve and why (`hubNotServed`).
    The hub will serve Linear and board-less GitHub Issues queues when
    queue support lands. The enrolled dispatcher keeps GitHub Issues

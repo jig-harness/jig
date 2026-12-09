@@ -95,7 +95,11 @@ answer of `304 Not Modified` costs no request of the primary rate limit):
 | GitHub issue | Title, state, body, creation time, `labels` and `assignees`; a transferred one is closed | 1 | 0 |
 
 A pull request that exceeds the fact cap or either page cap keeps its header
-and a `pullReadIncomplete` reason. The dispatcher then reads on the forge.
+and a `pullReadIncomplete` reason. The dispatcher reads an open one on its
+own on the forge. It still serves a merged one from the copy for its
+follow-ups when the held read confirmed every header fact the merged listing
+reads, and lists that one's comments on the forge; otherwise it lists the
+repository's merges on the forge.
 A delivery or head change that marks the pull request, or the hourly sweep,
 can clear the hold with a complete read. The cap is 100 requests per REST
 listing and 100 requests for review threads. Each REST request costs zero

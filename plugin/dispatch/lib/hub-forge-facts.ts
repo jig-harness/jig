@@ -27,10 +27,15 @@
  * not read. The caller then reads the forge itself. A copy the hub read
  * whole serves every check and thread it holds, however many: the hub pages
  * through them all and marks a read it held at its limits
- * (`PULL_READ_INCOMPLETE`), which is not served, so a copy past one page of
- * the query is more complete than the query's own first page. Its comments alone are
+ * (`PULL_READ_INCOMPLETE`), which is not served as open, so a copy past one page of
+ * the query is more complete than the query's own first page. A merged one
+ * held at its limits is still served as the merged listing gives it when
+ * the read that held it confirmed every fact that listing reads, since that
+ * read keeps the pull request's header, and its comments are then listed on
+ * the forge. Its comments alone are
  * listed on the forge when the copy holds none of them (`commentsHeld`
- * false), or one without its link (`heldComments`). The caller checks any comment author
+ * false), one without its link, or its read was held at its limits
+ * (`heldComments`). The caller checks any comment author
  * permissions against GitHub under its own credential. The base branch's live tip
  * (`baseTipOid`) is not served either: the hub cannot read a branch, so a
  * reader that needs it reads it (`sources/pr-files.ts`), through the
@@ -78,9 +83,14 @@ function family(
   return out;
 }
 
-/** Complete conversation comments, oldest first. The reader verifies repository permissions using its own credential. */
+/**
+ * Complete conversation comments, oldest first; null for a copy the hub
+ * read at its limits, whose comments an earlier read may have left behind.
+ * The reader verifies repository permissions using its own credential.
+ */
 export function heldComments(held: HubHeld): Record<string, unknown>[] | null {
-  if (fact(held, "commentsHeld") !== true) return null;
+  if (incomplete(held) !== null || fact(held, "commentsHeld") !== true)
+    return null;
   const out: Record<string, unknown>[] = [];
   for (const [name, entry] of Object.entries(held.facts)) {
     if (!name.startsWith("comment:") || entry.value === null) continue;
@@ -369,7 +379,7 @@ function mergeRefusal(
  * comments.
  */
 export function heldMerge(held: HubHeld, withLabels: boolean): Held<MergedPr> {
-  const number = wholePull(held);
+  const number = mergedPull(held, withLabels);
   if (!number.ok) return number;
   const read = mergeTexts(held, number.value);
   if (!read.ok) return read;
@@ -429,15 +439,55 @@ function mergeLabels(held: HubHeld, number: number): Held<string[]> {
     : failed("malformed", `the labels of PR #${number} do not read`);
 }
 
+/** Why the hub held its last read of `held` at its limits; null when it held it whole. */
+function incomplete(held: HubHeld): string | null {
+  const hold = fact(held, PULL_READ_INCOMPLETE);
+  return typeof hold === "string" ? hold : null;
+}
+
 /** The number of the pull request `held` is, when the hub held its read whole; malformed for another target, not held for a read it held at its limits. */
 function wholePull(held: HubHeld): Held<number> {
   const number = pullNumber(held);
   if (number === null)
     return failed("malformed", `${held.target} is not a pull request`);
-  const hold = fact(held, PULL_READ_INCOMPLETE);
-  return typeof hold === "string"
+  const hold = incomplete(held);
+  return hold !== null
     ? notHeld(number, `is incomplete (${hold})`)
     : ok(number);
+}
+
+/** The facts the merged listing reads of a merge, its labels and description apart. */
+const MERGE_FACTS = [
+  "url",
+  "title",
+  "headRef",
+  "created",
+  "merged",
+  "mergedAt",
+  "mergeCommit",
+  "head",
+] as const;
+
+/**
+ * The number of the merged pull request `held` is, when the copy holds what
+ * the merged listing reads of it: a read the hub held whole, or one it held
+ * at its limits (`PULL_READ_INCOMPLETE`) that still wrote the pull request's
+ * header, which carries every one of those facts. A held read keeps its
+ * header, so each of those facts, its labels and description where
+ * `withLabels`, must have been confirmed by the read that recorded the hold:
+ * one an earlier read left behind is not served. Malformed for another
+ * target.
+ */
+function mergedPull(held: HubHeld, withLabels: boolean): Held<number> {
+  const number = pullNumber(held);
+  const whole = wholePull(held);
+  if (whole.ok || number === null) return whole;
+  const at = held.facts[PULL_READ_INCOMPLETE]?.confirmedAt ?? null;
+  const names = withLabels ? [...MERGE_FACTS, "labels", "body"] : MERGE_FACTS;
+  const confirmed = names.every(
+    (name) => at !== null && held.facts[name]?.confirmedAt === at,
+  );
+  return confirmed ? ok(number) : whole;
 }
 
 /**
