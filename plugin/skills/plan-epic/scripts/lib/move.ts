@@ -20,6 +20,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { swallow } from "../../../../shared/errors.ts";
 import { DriftError } from "./drift.ts";
 import {
   isTerminal,
@@ -29,6 +30,12 @@ import {
   type Snapshot,
 } from "./model.ts";
 import { followUpTypeOf } from "./plan-moves.ts";
+import {
+  markerLine,
+  movesMarkers,
+  recordedDestination,
+  recordStands,
+} from "./move-record.ts";
 import { isNotStarted } from "./scope.ts";
 import type { PlanEpicScope } from "./settings.ts";
 import type { StartEvidence } from "./start-evidence.ts";
@@ -101,7 +108,8 @@ export interface MoveRun {
   startEvidence: StartEvidence | undefined;
 }
 
-async function assertNotStarted(
+/** Refuse the move, writing nothing for it, unless the child has not started: its state from a fresh read, and no claim or pull request. */
+export async function assertNotStarted(
   tracker: PlanTracker,
   key: string,
   run: MoveRun,
@@ -126,75 +134,134 @@ async function assertNotStarted(
     );
 }
 
-/** The record the original epic keeps of a move: a marker a rerun reads, and a sentence a person reads. */
+/** The record the original epic keeps of an approved move being carried out: a marker a rerun reads, and a sentence a person reads. */
 function recordBody(snap: Snapshot, o: MoveOp, run: MoveRun): string {
   const token = moveToken(snap.epic.identifier, o.issue, o.to);
-  // `<` and `>` are escaped so a title can never close the comment early.
-  const data = JSON.stringify({
-    issue: o.issue,
-    digest: run.digest,
-    to: o.to,
-    token,
-  })
-    .replace(/</g, "\\u003c")
-    .replace(/>/g, "\\u003e");
   return [
-    `<!-- plan-epic:move ${data} -->`,
-    `**/jig:plan-epic moved ${o.issue} out of this epic** (${token})`,
+    markerLine({ issue: o.issue, digest: run.digest, to: o.to, token }),
+    `**/jig:plan-epic is carrying out an approved move of ${o.issue} out of this epic** (${token})`,
     "",
     `- Why: ${o.reason} (${o.sign})`,
     `- Where it goes: ${describeTarget(o.to)}`,
-    `- A person approved it with digest \`${run.digest}\`. ${o.issue} stays \`related\` to this epic, and the epic's acceptance review judges the scope that remains.`,
+    `- A person approved it with digest \`${run.digest}\`. ${o.issue} stays \`related\` to this epic, and the epic's acceptance review judges the scope that remains. A later comment with this reference says if the move was refused before ${o.issue} was reparented.`,
+  ].join("\n");
+}
+
+/** The comment that withdraws the record when the move was refused after it was posted. */
+function retractionBody(snap: Snapshot, o: MoveOp, why: string): string {
+  const token = moveToken(snap.epic.identifier, o.issue, o.to);
+  return [
+    markerLine({ token, retracted: true }),
+    `**/jig:plan-epic did not move ${o.issue}** (${token}): ${why}. It is still a child of this epic.`,
+  ].join("\n");
+}
+
+/** The comment that records the follow-up epic a move filed, so a rerun finds it first. */
+function destinationBody(epic: string, token: string, filed: string): string {
+  return [
+    markerLine({ token, destination: filed }),
+    `The follow-up epic for this move out of ${epic} is ${filed} (${token}).`,
   ].join("\n");
 }
 
 const MAX_SEARCH_HITS = 20;
 
-/** The follow-up epic an earlier run filed for this move: linked to the epic, or found by its token. */
+/** Whether `key` is the follow-up epic the move filed: an epic label and the token in its description. */
+async function filedFor(
+  tracker: PlanTracker,
+  key: string,
+  epicLabel: string,
+  token: string,
+): Promise<boolean> {
+  const issue = await tracker.getIssue(key);
+  return (
+    issue?.labels.includes(epicLabel) === true &&
+    issue.description.includes(token)
+  );
+}
+
+/** The follow-up epic an earlier run filed: the key recorded on the epic, else one linked to the epic, else one found by the token. */
 async function findFollowUp(
   tracker: PlanTracker,
-  epic: string,
+  snap: Snapshot,
   token: string,
+  recorded: string | null,
 ): Promise<string | null> {
-  const carries = async (key: string) =>
-    ((await tracker.getIssue(key))?.description ?? "").includes(token);
-  for (const r of await tracker.listRelations(epic))
-    if (r.type === "related" && (await carries(r.issue))) return r.issue;
+  const label = snap.settings.epicLabel;
+  if (recorded !== null && (await filedFor(tracker, recorded, label, token)))
+    return recorded;
+  for (const r of await tracker.listRelations(snap.epic.identifier))
+    if (
+      r.type === "related" &&
+      (await filedFor(tracker, r.issue, label, token))
+    )
+      return r.issue;
   const hits = await tracker.searchIssues(token, { includeClosed: true });
   for (const hit of hits.slice(0, MAX_SEARCH_HITS))
-    if (await carries(hit.identifier)) return hit.identifier;
+    if (await filedFor(tracker, hit.identifier, label, token))
+      return hit.identifier;
   return null;
 }
 
-/** The follow-up epic: the open one the row names, or the one a previous run filed, or a new one. */
+/** Why an issue is no open follow-up epic, or `null` when it is an epic nobody holds that has not started. */
+function whyNotOpenEpic(
+  dest: Awaited<ReturnType<PlanTracker["poolIssue"]>>,
+): string | null {
+  if (dest === null) return "cannot be read";
+  if (!dest.isEpic) return "is not an epic";
+  if (isTerminal(dest.state)) return `is already ${dest.state.name}`;
+  if (!isNotStarted(dest.state)) return `has started (${dest.state.name})`;
+  return dest.assignee === null ? null : "is assigned to someone";
+}
+
+/** An existing destination must be an open epic nobody holds: unassigned and not started. */
+async function openFollowUp(
+  tracker: PlanTracker,
+  key: string,
+  issue: string,
+): Promise<void> {
+  const why = whyNotOpenEpic(await tracker.poolIssue(key));
+  if (why !== null)
+    throw new MoveRefusedError(
+      `${key} ${why}, so it is no open follow-up epic to move ${issue} to; nothing was written for its move`,
+    );
+}
+
+/** The follow-up epic: the open one the row names, or the one a previous run filed, or a new one whose key is recorded at once. */
 async function followUpEpic(
   tracker: PlanTracker,
   snap: Snapshot,
   o: MoveOp,
+  markers: ReturnType<typeof movesMarkers>,
 ): Promise<string> {
   const epic = snap.epic.identifier;
   if ("epic" in o.to) {
-    const dest = await tracker.poolIssue(o.to.epic);
-    if (dest === null || isTerminal(dest.state))
-      throw new MoveRefusedError(
-        `${o.to.epic} is not an open epic to move ${o.issue} to; nothing was written for its move`,
-      );
+    await openFollowUp(tracker, o.to.epic, o.issue);
     return o.to.epic;
   }
   if (!("newEpic" in o.to)) throw new MoveRefusedError(`${o.issue}: no epic`);
   const token = moveToken(epic, o.issue, o.to);
-  const found = await findFollowUp(tracker, epic, token);
+  const found = await findFollowUp(
+    tracker,
+    snap,
+    token,
+    recordedDestination(markers),
+  );
   if (found !== null) return found;
   const filed = await tracker.createIssue({
     title: o.to.newEpic.title,
     description: [
-      `A follow-up epic for work moved out of ${epic} (${snap.epic.title}), whose designed scope does not need it.`,
+      `A follow-up epic for work moved out of ${epic} (${snap.epic.title}), whose designed scope does not need it. It is filed without a priority and unassigned: a person sets its priority and decides when it starts.`,
       "",
       `The record of the move is on ${epic}. Move reference: ${token}`,
     ].join("\n"),
     labels: [snap.settings.epicLabel],
     ...(o.to.newEpic.type === undefined ? {} : { type: o.to.newEpic.type }),
   });
+  await tracker.postComment(
+    epic,
+    destinationBody(epic, token, filed.identifier),
+  );
   return filed.identifier;
 }
 
@@ -207,6 +274,34 @@ async function relateOnce(
   const held = await tracker.listRelations(a);
   if (!held.some((r) => r.type === "related" && r.issue === b))
     await tracker.relate(a, "related", b);
+}
+
+/** The reparenting, last: refused after one more check that the child has not started, which withdraws the record. */
+async function reparent(
+  tracker: PlanTracker,
+  snap: Snapshot,
+  o: MoveOp,
+  run: MoveRun,
+  destination: string | null,
+): Promise<void> {
+  try {
+    await assertNotStarted(tracker, o.issue, run);
+  } catch (error) {
+    if (error instanceof MoveRefusedError)
+      await tracker
+        .postComment(
+          snap.epic.identifier,
+          retractionBody(snap, o, error.message),
+        )
+        .catch((err: unknown) =>
+          swallow(
+            err,
+            "the retraction is best effort; the refusal is reported",
+          ),
+        );
+    throw error;
+  }
+  await tracker.updateIssue(o.issue, { parent: destination });
 }
 
 /**
@@ -224,15 +319,13 @@ export async function runMove(
   const epic = snap.epic.identifier;
   await assertNotStarted(tracker, o.issue, run);
   const token = moveToken(epic, o.issue, o.to);
-  const recorded = (await tracker.listComments(epic)).some((c) =>
-    c.body.includes(token),
-  );
-  if (!recorded) await tracker.postComment(epic, recordBody(snap, o, run));
+  const markers = movesMarkers(await tracker.listComments(epic), token);
+  if (!recordStands(markers))
+    await tracker.postComment(epic, recordBody(snap, o, run));
   landed();
   const destination =
-    "backlog" in o.to ? null : await followUpEpic(tracker, snap, o);
+    "backlog" in o.to ? null : await followUpEpic(tracker, snap, o, markers);
   if (destination !== null) await relateOnce(tracker, destination, epic);
   await relateOnce(tracker, o.issue, epic);
-  await assertNotStarted(tracker, o.issue, run);
-  await tracker.updateIssue(o.issue, { parent: destination });
+  await reparent(tracker, snap, o, run, destination);
 }

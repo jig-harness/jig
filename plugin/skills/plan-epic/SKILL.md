@@ -221,7 +221,9 @@ into `plan.json` and when `init-plan` must not run over them. Then edit
   `to` ([schema](references/plan-schema.md#moving-work-out-moves)), and drop the
   child from lanes, edges, overrides and batches. Never propose a child that has
   started (state, claim or open pull request). A move is an approval row
-  whatever `plan_epic.scope` says.
+  whatever `plan_epic.scope` says. A new follow-up epic is filed unassigned and
+  without a priority: a person sets its priority and decides when it starts, since
+  ranking grants no authority to start.
 
 ### 4. Propose
 
@@ -286,10 +288,14 @@ nothing. The section is written only once nothing awaits approval, and only
 over relations it has read back. Afterwards `apply` checks the result and exits
 `4` on residue; a run stopped halfway is safe to repeat, because every row is
 recomputed from the tracker. An approved move is written in an order a rerun
-completes without filing twice: it rechecks that the child has not started
-(state, claim, open pull request; an answer it cannot read refuses the move),
-records the move on the epic, files or finds the follow-up epic, links
-`related`, and reparents last. Each run that writes leaves one audit comment on
+completes without filing twice: before the run's first write it checks every
+moved child has not started (state, claim, open pull request; an answer it
+cannot read refuses the run), then records the move on the epic, finds or files
+the follow-up epic and records its key, links `related`, and reparents last,
+after one more check (a refusal there withdraws the record with a marked
+comment). A move stopped partway is finished by running `propose` and `apply`
+again: apply reads the epic as it is, and an approval whose digest no longer
+matches writes nothing (exit `3`), so a fresh proposal and approval follow. Each run that writes leaves one audit comment on
 the epic, and each closure leaves its reason on the closed issue. If that
 comment fails to post, `apply` exits `14`: it will not be retried, so post the
 printed row list on the epic by hand.

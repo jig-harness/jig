@@ -172,3 +172,18 @@ describe("lint: scope candidates", () => {
     expect(found?.message).toContain("only reports it");
   });
 });
+
+describe("lint: an in-progress child the plan leaves out", () => {
+  it("does not say the dispatcher holds it", async () => {
+    const t = await plannedEpic();
+    addChild(t, "ENG-4", { state: memoryState("in_progress") });
+    addChild(t, "ENG-5");
+    const found = lint(await read(t)).filter((f) => f.code === "not-in-plan");
+    const message = (issue: string) =>
+      found.find((f) => f.issue === issue)?.message ?? "";
+    expect(message("ENG-5")).toContain("the dispatcher holds it");
+    expect(message("ENG-4")).toContain("is under way (In Progress)");
+    expect(message("ENG-4")).toContain("raises no need");
+    expect(message("ENG-4")).not.toContain("the dispatcher holds it");
+  });
+});

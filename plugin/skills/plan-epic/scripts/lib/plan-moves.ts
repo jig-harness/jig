@@ -10,6 +10,7 @@ import {
   type Child,
   isRecord,
   isTerminal,
+  knownIdentifierStates,
   type MoveSign,
   type MoveTarget,
   type PlacedChild,
@@ -153,7 +154,7 @@ function checkDestination(
   m: PlanMove,
   at: string,
 ): void {
-  const { snap, plan, problems } = c;
+  const { problems } = c;
   const to = m.to;
   if ("backlog" in to && scope.destination !== "backlog")
     problems.push(
@@ -163,14 +164,29 @@ function checkDestination(
     problems.push(
       `${at}.to: plan_epic.scope.destination is backlog — a moved child goes to the backlog with no parent`,
     );
-  if (!("epic" in to)) return;
-  if (to.epic === plan.epic || to.epic === m.issue)
+  if ("epic" in to) checkFollowUpEpic(c, m, to.epic, at);
+}
+
+/** An existing follow-up epic is never the original or one of its children, and is not started where the snapshot knows its state; whether it is an epic nobody holds is read at apply. */
+function checkFollowUpEpic(
+  c: PlacedCheck,
+  m: PlanMove,
+  epic: string,
+  at: string,
+): void {
+  const { snap, plan, problems } = c;
+  if (epic === plan.epic || epic === m.issue)
     problems.push(
-      `${at}.to.epic: ${to.epic} is not a follow-up epic — a moved child never becomes a child of ${plan.epic}`,
+      `${at}.to.epic: ${epic} is not a follow-up epic — a moved child never becomes a child of ${plan.epic}`,
     );
-  if (snap.children.some((x) => x.identifier === to.epic))
+  if (snap.children.some((x) => x.identifier === epic))
     problems.push(
-      `${at}.to.epic: ${to.epic} is a child of ${plan.epic}, not a follow-up epic`,
+      `${at}.to.epic: ${epic} is a child of ${plan.epic}, not a follow-up epic`,
+    );
+  const state = knownIdentifierStates(snap).get(epic);
+  if (state !== undefined && !isNotStarted(state))
+    problems.push(
+      `${at}.to.epic: ${epic} is ${state.name}, so it is no open follow-up epic that has not started`,
     );
 }
 

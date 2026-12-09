@@ -10,6 +10,7 @@ import { liveEdges } from "./changeset.ts";
 import type { PlacedChild, Plan, Snapshot } from "./model.ts";
 import {
   isPlannerHold,
+  PENDING_HOLD_REASON,
   PENDING_MOVE_LANE,
   PLACED_HOLD_REASON,
   placedLaneName,
@@ -23,16 +24,63 @@ export interface InitPlacement {
   ownLanes: Plan["lanes"];
 }
 
-/** The open children the prior plan did not list, or held with the planner's own hold marker. First planning (no prior plan) has none. */
+/** The children a provisional render held for a change that awaits approval, and those it held for a move. */
+function pendingChildren(
+  open: string[],
+  prior: RecoveredPlan | null,
+): { change: string[]; move: string[] } {
+  const openSet = new Set(open);
+  const move = new Set(
+    (prior?.lanes ?? [])
+      .filter((l) => l.name === PENDING_MOVE_LANE)
+      .flatMap((l) => l.issues),
+  );
+  const held = (prior?.gates ?? [])
+    .filter((g) => g.reason === PENDING_HOLD_REASON)
+    .map((g) => g.issue);
+  return {
+    move: [...move].filter((x) => openSet.has(x)),
+    change: held.filter((x) => openSet.has(x) && !move.has(x)),
+  };
+}
+
+/**
+ * The open children the prior plan did not list, held with the planner's own
+ * hold marker (still unassessed, or held for a change awaiting approval that
+ * this plan no longer carries), or held for a move. Each is placed again, so
+ * nothing the earlier plan was holding back becomes eligible unseen. First
+ * planning (no prior plan) has none.
+ */
 function newChildren(open: string[], prior: RecoveredPlan | null): string[] {
   if (prior === null) return [];
   const listed = new Set(prior.lanes.flatMap((l) => l.issues));
-  const waiting = new Set(
-    prior.gates
+  const pending = pendingChildren(open, prior);
+  const waiting = new Set([
+    ...prior.gates
       .filter((g) => g.reason === PLACED_HOLD_REASON)
       .map((g) => g.issue),
-  );
+    ...pending.change,
+    ...pending.move,
+  ]);
   return open.filter((x) => !listed.has(x) || waiting.has(x));
+}
+
+/** What a session must propose again: the change the last render held a child for is not in this plan. */
+export function pendingNotes(
+  open: string[],
+  prior: RecoveredPlan | null,
+): string[] {
+  const pending = pendingChildren(open, prior);
+  return [
+    ...pending.move.map(
+      (x) =>
+        `${x} had a move awaiting approval when the plan was last rendered; propose it again in moves if it still applies. It is held until then.`,
+    ),
+    ...pending.change.map(
+      (x) =>
+        `${x} was held for a change awaiting approval (an edge or a priority) when the plan was last rendered; that change is not in this plan, so give it again if it still applies. It is held until then.`,
+    ),
+  ];
 }
 
 export function placeNewChildren(

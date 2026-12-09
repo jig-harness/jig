@@ -262,11 +262,11 @@ export const TRACKER: RecordKind[] = [
     name: "plan-epic-move-record",
     medium: "tracker",
     owner: "skills/plan-epic/scripts/lib/move.ts",
-    at: "a marked comment on an epic, naming the child that left it",
+    at: "marked comments on an epic, naming the child that is leaving it",
     markers: ["plan-epic:move"],
     version: 0,
     meaning:
-      "The epic planner's record that a person approved moving a not-started child out of the epic, with the reason, the destination, the approved digest and a token every run of that move shares. A rerun that finds it posts no second one and finds the follow-up epic by the token.",
+      "The epic planner's record of a move a person approved, with the reason, the destination, the approved digest and a token every run of that move shares; a second comment names the follow-up epic once it is filed, and a third withdraws the record when the move was refused before the child was reparented. Only a comment the planner's own credential or a trusted author wrote counts, and an issue found by the token counts only with the epic label. A rerun posts no second record, finds the follow-up epic by the recorded key first, and treats a withdrawn record as none.",
   },
   plain(
     "tracker",

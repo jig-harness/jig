@@ -32,64 +32,21 @@ import {
   SCOPE_SIGNS,
 } from "../scripts/lib/settings.ts";
 import type { StartEvidence } from "../scripts/lib/start-evidence.ts";
-import {
-  fetchSnapshot,
-  type ReadContext,
-} from "../scripts/lib/tracker-read.ts";
+import type { ReadContext } from "../scripts/lib/tracker-read.ts";
 import { readExecutionPlan } from "../../do-item/scripts/lib/execution-plan.ts";
 import { ctx, descriptionOf, now } from "./apply-fixtures.ts";
-import { plan } from "./fixtures.ts";
 import type { MemoryTracker } from "./memory-tracker.ts";
 import { memoryIssue, memoryState } from "./memory-tracker.ts";
-import { basePlan, plannedEpic } from "./placement-fixtures.ts";
-
-const NEW_EPIC: MoveTarget = { newEpic: { title: "Follow-up: outside work" } };
-const unstarted: StartEvidence = async () => null;
-const withEvidence = (
-  scope: PlanEpicScope = DEFAULT_SCOPE,
-  startEvidence: StartEvidence = unstarted,
-): ReadContext => ({ ...ctx, scope, startEvidence });
-
-/** The planned epic, where ENG-3 waits on ENG-77 outside it. */
-async function waiting(): Promise<MemoryTracker> {
-  const t = await plannedEpic();
-  t.add(memoryIssue("ENG-77"));
-  t.block("ENG-77", "ENG-3");
-  return t;
-}
-
-/** A plan that moves ENG-3 and plans only ENG-2. */
-function movePlan(
-  to: MoveTarget = NEW_EPIC,
-  over: Partial<Plan> = {},
-  sign: MoveSign = "outside-work",
-): Plan {
-  return plan({
-    ...basePlan,
-    lanes: [{ name: "core", issues: ["ENG-2"] }],
-    moves: [
-      {
-        issue: "ENG-3",
-        sign,
-        reason: "waits on ENG-77, which nobody has scheduled",
-        to,
-      },
-    ],
-    ...over,
-  });
-}
-
-const read = (t: MemoryTracker) =>
-  fetchSnapshot(t, "ENG-1", { ...ctx, nowMs: now() });
-
-/** The follow-up epics the tracker holds (issues filed in the run, labelled epic). */
-const followUps = (t: MemoryTracker) =>
-  [...t.issues.values()].filter(
-    (i) => i.identifier !== "ENG-1" && i.isEpic && i.parent === null,
-  );
-
-const has = (t: MemoryTracker, a: string, b: string) =>
-  t.related.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+import {
+  followUps,
+  has,
+  movePlan,
+  NEW_EPIC,
+  read,
+  records,
+  waiting,
+  withEvidence,
+} from "./move-fixtures.ts";
 
 describe("which moves a plan may propose", () => {
   it("is parsed strictly", () => {
@@ -287,10 +244,7 @@ describe("a move waits for approval under every plan_epic.scope", () => {
         ),
         label,
       ).toEqual([]);
-      expect(
-        t.commentsOn("ENG-1").filter((c) => c.includes("plan-epic:move")),
-        label,
-      ).toEqual([]);
+      expect(records(t), label).toEqual([]);
       expect(t.issue("ENG-3").parent, label).toBe("ENG-1");
       expect(followUps(t), label).toEqual([]);
     }
@@ -346,9 +300,7 @@ describe("an approved move", () => {
     expect(has(t, "ENG-3", "ENG-1")).toBe(true);
     expect(followUp?.parent).toBeNull();
     // The record is on the original epic and names the digest and the destination.
-    const record = t
-      .commentsOn("ENG-1")
-      .find((c) => c.includes("plan-epic:move"));
+    const record = t.commentsOn("ENG-1").find((c) => c.includes('"issue"'));
     expect(record).toContain("ENG-3");
     expect(record).toContain("waits on ENG-77");
     expect(record).toContain("Follow-up: outside work");
@@ -487,14 +439,10 @@ describe("a move never takes a child that has started", () => {
       withEvidence(DEFAULT_SCOPE, evidence),
       now,
     ).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(PartialApplyError);
-    expect((error as PartialApplyError).cause).toBeInstanceOf(MoveRefusedError);
-    expect(((error as PartialApplyError).cause as Error).message).toContain(
-      "open",
-    );
-    expect(t.writes.filter((w) => !w.startsWith("updateIssue ENG-1"))).toEqual(
-      [],
-    );
+    // The check runs before the run's first write, so nothing was written.
+    expect(error).toBeInstanceOf(MoveRefusedError);
+    expect((error as Error).message).toContain("open");
+    expect(t.writes).toEqual([]);
     expect(t.issue("ENG-3").parent).toBe("ENG-1");
     expect(followUps(t)).toEqual([]);
   });
@@ -518,12 +466,8 @@ describe("a move never takes a child that has started", () => {
         context,
         now,
       ).catch((e: unknown) => e);
-      expect((error as PartialApplyError).cause).toBeInstanceOf(
-        MoveRefusedError,
-      );
-      expect(
-        t.writes.filter((w) => !w.startsWith("updateIssue ENG-1")),
-      ).toEqual([]);
+      expect(error).toBeInstanceOf(MoveRefusedError);
+      expect(t.writes).toEqual([]);
       expect(t.issue("ENG-3").parent).toBe("ENG-1");
     }
   });
@@ -549,9 +493,7 @@ describe("a rerun completes a move and files nothing twice", () => {
     expect(error).toBeInstanceOf(PartialApplyError);
     expect(t.issue("ENG-3").parent).toBe("ENG-1");
     expect(followUps(t)).toHaveLength(1);
-    expect(
-      t.commentsOn("ENG-1").filter((c) => c.includes("plan-epic:move")),
-    ).toHaveLength(1);
+    expect(records(t)).toHaveLength(1);
 
     t.failOn = () => undefined;
     const rerun = await applyPlan(
@@ -564,9 +506,7 @@ describe("a rerun completes a move and files nothing twice", () => {
     );
     expect(rerun.residue).toEqual([]);
     expect(followUps(t)).toHaveLength(1);
-    expect(
-      t.commentsOn("ENG-1").filter((c) => c.includes("plan-epic:move")),
-    ).toHaveLength(1);
+    expect(records(t)).toHaveLength(1);
     expect(t.issue("ENG-3").parent).toBe(followUps(t)[0]?.identifier as string);
     expect(t.writes.filter((w) => w.startsWith("createIssue"))).toHaveLength(1);
   });

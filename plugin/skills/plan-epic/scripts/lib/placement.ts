@@ -68,6 +68,9 @@ function pendingOf(rows: readonly Row[]): Pending {
     } else if (op.op === "move") {
       p.moved.add(op.issue);
       p.touched.add(op.issue);
+    } else if (op.op === "removeRelation") {
+      // A relation a move leaves behind is removed with the move, not before.
+      p.touched.add(op.from).add(op.to);
     }
   }
   return p;
@@ -122,7 +125,8 @@ export function effectivePlan(
 
 /**
  * The gated rows when every one of them is a placement row (an edge for a
- * placed child, a placed child's priority) or a scope move, so a provisional
+ * placed child, a placed child's priority), a scope move or the removal of a
+ * relation a moved child leaves behind, so a provisional
  * render may leave exactly them out; `null` when any other kind of row waits
  * for approval, or none does.
  */
@@ -133,9 +137,12 @@ export function provisionalRows(
   const gated = rows.filter((r) => r.needsApproval);
   if (gated.length === 0) return null;
   const placed = new Set((plan.placed ?? []).map((p) => p.issue));
+  const moving = new Set((plan.moves ?? []).map((m) => m.issue));
   const placement = (r: Row): boolean => {
     const o = r.op;
     if (o.op === "move") return true;
+    if (o.op === "removeRelation")
+      return moving.has(o.from) || moving.has(o.to);
     if (o.op === "addBlocks") return placed.has(o.from) || placed.has(o.to);
     return o.op === "setPriority" && placed.has(o.issue);
   };

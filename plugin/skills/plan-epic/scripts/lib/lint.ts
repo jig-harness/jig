@@ -18,7 +18,7 @@ import {
   type Relation,
   type Snapshot,
 } from "./model.ts";
-import { scopeCandidates } from "./scope.ts";
+import { isNotStarted, scopeCandidates } from "./scope.ts";
 import { DEFAULT_SCOPE, type PlanEpicScope } from "./settings.ts";
 import {
   liveBlockEdges,
@@ -258,7 +258,9 @@ function blockFindings(snap: Snapshot, open: Child[]): Finding[] {
       code: "not-in-plan",
       severity: "warn",
       issue: c.identifier,
-      message: `is not in the epic's execution plan — the dispatcher holds it until the epic is planned again; re-run /jig:plan-epic ${snap.epic.identifier}`,
+      message: isNotStarted(c.state)
+        ? `is not in the epic's execution plan — the dispatcher holds it until the epic is planned again; re-run /jig:plan-epic ${snap.epic.identifier}`
+        : `is under way (${c.state.name}) and not in the epic's execution plan — the dispatcher raises no need for a child already started, but the plan does not order it; re-run /jig:plan-epic ${snap.epic.identifier}`,
     }));
 }
 

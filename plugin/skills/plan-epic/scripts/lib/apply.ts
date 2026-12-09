@@ -29,7 +29,12 @@ import { Defect } from "../../../../shared/errors.ts";
 import { currentMs, isoFromMs } from "../../../../shared/time.ts";
 import type { PoolIssue } from "../../../do-item/scripts/lib/tracker/port.ts";
 import { computeChangeset, digest, liveEdges } from "./changeset.ts";
-import { MoveRefusedError, type MoveRun, runMove } from "./move.ts";
+import {
+  assertNotStarted,
+  MoveRefusedError,
+  type MoveRun,
+  runMove,
+} from "./move.ts";
 import {
   effectivePlan,
   type PlacedReport,
@@ -449,7 +454,7 @@ class Revalidator {
  * approved rest. The section is written once nothing awaits approval, or
  * provisionally (its render leaves the awaiting rows out).
  */
-function rowsToRun(
+export function rowsToRun(
   cs: Changeset,
   approved: boolean,
   provisional: boolean,
@@ -472,10 +477,23 @@ function rowsToRun(
  * here, before the batch starts, not partway through it. A new blocker never
  * lands on a finished issue.
  */
+/** Every move's child is checked before the run's first write, so a child that has started stops the whole run, not just its own move. */
+async function assertMovesNotStarted(
+  tracker: PlanTracker,
+  toRun: Row[],
+  move: MoveRun,
+): Promise<void> {
+  for (const row of toRun)
+    if (row.op.op === "move")
+      await assertNotStarted(tracker, row.op.issue, move);
+}
+
 async function resolveTargets(
+  tracker: PlanTracker,
   guard: Revalidator,
   snap: Snapshot,
   toRun: Row[],
+  move: MoveRun,
 ): Promise<void> {
   const states = knownIdentifierStates(snap);
   const newBlockerEndpoints = new Set<string>();
@@ -486,6 +504,7 @@ async function resolveTargets(
     }
   for (const row of toRun)
     for (const key of Revalidator.touched(row)) await guard.adopt(key);
+  await assertMovesNotStarted(tracker, toRun, move);
   for (const key of newBlockerEndpoints) {
     const state = states.get(key) ?? guard.stateOf(key);
     if (state !== undefined && isTerminal(state))
@@ -696,7 +715,8 @@ export async function applyPlan(
     : cs;
   const toRun = rowsToRun(run, approved, provisional);
   const guard = new Revalidator(tracker, snap);
-  await resolveTargets(guard, snap, toRun);
+  const moveRun: MoveRun = { digest: d, startEvidence: ctx.startEvidence };
+  await resolveTargets(tracker, guard, snap, toRun, moveRun);
 
   const { applied, unverified, failure } = await writeRows(
     tracker,
@@ -704,7 +724,7 @@ export async function applyPlan(
     effectivePlan(snap, plan, provisional ? gated : []),
     guard,
     toRun,
-    { digest: d, startEvidence: ctx.startEvidence },
+    moveRun,
   );
   // Verify before claiming verification in the audit comment. A failed read
   // still needs an audit of rows that landed before the failure.

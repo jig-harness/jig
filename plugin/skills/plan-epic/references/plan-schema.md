@@ -139,11 +139,25 @@ A child the epic's designed scope does not need can leave for a follow-up epic
   batch or gate. `plan_epic.scope.candidates: report` refuses every move.
 - **A move is always an approval row.** Until it is approved, a provisional
   section holds the child as a human gate in the lane `Pending scope move`.
-- **Apply order**, so a rerun finishes it and never files twice: the record on
-  the original epic (a comment with the child, the reason, the destination, the
-  approved digest and a token), the new follow-up epic (found again by its token
-  if an earlier run filed it), the `related` relations (the follow-up epic and
-  the child, each to the original epic), and the reparenting last.
+- **Apply order**, so a rerun finishes it and never files twice. Before the
+  run's first write, every moved child is checked once more. Then, per move: the
+  record on the original epic (a comment with the child, the reason, the
+  destination, the approved digest and a token, worded as an approved move being
+  carried out); the follow-up epic, found again if an earlier run filed it
+  (first by the key recorded on the epic, then by its `related` links, then by
+  the token) and otherwise filed unassigned, without a priority and with the
+  epic label, its key recorded on the original epic at once; the `related`
+  relations (the follow-up epic and the child, each to the original epic); and
+  the reparenting last, after one more check that the child has not started. A
+  refusal at that last check posts a marked retraction on the epic, and a rerun
+  treats a retracted record as none. Only comments the planner's own credential
+  or a trusted author wrote count, and a found issue counts only with the epic
+  label. An existing destination epic must be an epic, unassigned and not
+  started.
+- **A move stopped partway** is finished by proposing and applying again: apply
+  reads the epic as it is, and an approval whose digest no longer matches writes
+  nothing, so it fails closed and a fresh proposal and approval follow. A person
+  sets the new follow-up epic's priority; ranking grants no authority to start.
 
 ## Why the rules are what they are
 

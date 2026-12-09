@@ -88,6 +88,8 @@ export class MemoryTracker implements PlanTracker {
   duplicates: Array<[string, string]> = [];
   related: Array<[string, string]> = [];
   readonly comments = new Map<string, string[]>();
+  /** Comments another author wrote: no `self` flag and no association. */
+  readonly foreignComments = new Map<string, string[]>();
   /** Every write, in order, as `operation key …`. */
   readonly writes: string[] = [];
   /** Every read, in order. */
@@ -247,7 +249,10 @@ export class MemoryTracker implements PlanTracker {
 
   async listComments(key: string): Promise<IssueComment[]> {
     this.guard("listComments", key, false);
-    return this.commentsOn(key).map((body) => ({ body }));
+    return [
+      ...this.commentsOn(key).map((body) => ({ body, self: true })),
+      ...(this.foreignComments.get(key) ?? []).map((body) => ({ body })),
+    ];
   }
 
   async listRelations(key: string): Promise<IssueRelation[]> {

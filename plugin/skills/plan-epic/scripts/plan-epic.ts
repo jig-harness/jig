@@ -22,7 +22,7 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { applyPlan } from "./lib/apply.ts";
+import { applyPlan, rowsToRun } from "./lib/apply.ts";
 import {
   computeChangeset,
   digest,
@@ -34,6 +34,7 @@ import { EXIT, UsageError } from "./lib/exits.ts";
 import { criticalPath, findCycle, pointsOf, restrict } from "./lib/graph.ts";
 import {
   type InitPlacement,
+  pendingNotes,
   placeNewChildren,
   recoveredGates,
   recoveredLanes,
@@ -48,10 +49,11 @@ import {
   UNREVIEWED_EDGE_REASON,
 } from "./lib/model.ts";
 import { runCli } from "./lib/failure.ts";
-import { formatPlaced } from "./lib/placement.ts";
+import { formatPlaced, provisionalRows } from "./lib/placement.ts";
 import { formatReport, planReport } from "./lib/report.ts";
 import { checkPlan, PlanError, parsePlan } from "./lib/plan.ts";
 import { readStamp, recoverPlan } from "./lib/render.ts";
+import type { PlanEpicScope } from "./lib/settings.ts";
 import { defaultRuntime, type Runtime } from "./lib/runtime.ts";
 import { fetchSnapshot } from "./lib/tracker-read.ts";
 import { main as sweepMain } from "./sweep.ts";
@@ -224,7 +226,10 @@ export function initPlan(snap: Snapshot): Plan {
     batches: (prior?.batches ?? [])
       .filter((b) => b.issues.filter((x) => openSet.has(x)).length >= 2)
       .map((b) => ({ ...b, issues: b.issues.filter((x) => openSet.has(x)) })),
-    notes: prior?.notes ?? [],
+    notes: [
+      ...(prior?.notes ?? []),
+      ...pendingNotes(open, prior).filter((n) => !prior?.notes.includes(n)),
+    ],
     ...(recoveredGates(prior).length
       ? {
           gates: recoveredGates(prior).filter(
@@ -328,13 +333,23 @@ function initPlanCommand(inv: Invocation): number {
   return EXIT.ok;
 }
 
-function proposeCommand(inv: Invocation): number {
+/** The snapshot and plan files, checked against each other under the repository's scope settings. */
+function checkedInputs(inv: Invocation): {
+  snap: Snapshot;
+  plan: Plan;
+  scope: PlanEpicScope;
+} {
   const snap = loadSnapshot(need(inv, inv.values.snapshot, "snapshot"));
   const plan = loadPlan(need(inv, inv.values.plan, "plan"));
   const scope = inv.runtime.settings().scope;
   const problems = checkPlan(snap, plan, scope);
   if (problems.length > 0)
     throw new PlanError(`plan.json problems:\n- ${problems.join("\n- ")}`);
+  return { snap, plan, scope };
+}
+
+function proposeCommand(inv: Invocation): number {
+  const { snap, plan, scope } = checkedInputs(inv);
   const cs = computeChangeset(snap, plan, undefined, { scope });
   const report = planReport(snap, plan, scope);
   inv.out(
@@ -357,18 +372,18 @@ function proposeCommand(inv: Invocation): number {
 
 /** The changeset's approval rows as one `parked-decision/v1` record, printed or written to `--out`. */
 function decisionCommand(inv: Invocation): number {
-  const snap = loadSnapshot(need(inv, inv.values.snapshot, "snapshot"));
-  const plan = loadPlan(need(inv, inv.values.plan, "plan"));
   const attempt = inv.values.attempt ?? "1";
   if (attempt !== "1" && attempt !== "2")
     throw new UsageError("--attempt must be 1 or 2");
-  const scope = inv.runtime.settings().scope;
-  const problems = checkPlan(snap, plan, scope);
-  if (problems.length > 0)
-    throw new PlanError(`plan.json problems:\n- ${problems.join("\n- ")}`);
+  const { snap, plan, scope } = checkedInputs(inv);
+  const cs = computeChangeset(snap, plan, undefined, {
+    scope,
+    provisional: true,
+  });
   const decision = approvalDecision(
-    computeChangeset(snap, plan, undefined, { scope }),
+    cs,
     attempt === "1" ? 1 : 2,
+    rowsToRun(cs, false, provisionalRows(cs.rows, plan) !== null),
   );
   if (decision === null)
     throw new UsageError(

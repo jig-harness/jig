@@ -18,7 +18,12 @@ import { fetchSnapshot } from "../scripts/lib/tracker-read.ts";
 import { plan, SETTINGS } from "./fixtures.ts";
 import type { MemoryTracker } from "./memory-tracker.ts";
 import { memoryIssue, memoryState } from "./memory-tracker.ts";
-import { addChild, basePlan, plannedEpic } from "./placement-fixtures.ts";
+import {
+  addChild,
+  basePlan,
+  plannedEpic,
+  replan,
+} from "./placement-fixtures.ts";
 import { fakeRuntime } from "./runtime-fixtures.ts";
 
 /** ENG-3 is closed as canceled (an approval row) and a stale blocker is removed (a row that applies on its own). */
@@ -233,5 +238,48 @@ describe("an approval answered after the epic moved", () => {
     });
     expect(r.code).toBe(EXIT.drift);
     expect(r.writes).toEqual([]);
+  });
+});
+
+describe("what the parked decision says the pass already did", () => {
+  const alreadyDone = async (t: MemoryTracker, p: Plan) => {
+    const [text] = await run(
+      t,
+      (f) => ["decision", "--snapshot", f.snapshot, "--plan", f.plan],
+      { plan: p },
+    );
+    return (JSON.parse(text as string) as ParkedDecision).alreadyDone;
+  };
+
+  it("names the rows that apply on their own and no section while the section is withheld", async () => {
+    const { t, plan: p } = await withClosure();
+    const text = await alreadyDone(t, p);
+    expect(text).toContain("edge-:ENG-9>ENG-3");
+    expect(text).not.toContain("render:");
+    expect(text).not.toContain("plan section");
+  });
+
+  it("names the provisional section when apply writes it", async () => {
+    const t = await plannedEpic();
+    addChild(t, "ENG-4", { priority: 4 });
+    const { plan: p } = await replan(t);
+    const text = await alreadyDone(t, p);
+    expect(text).toContain("render:");
+    expect(text).toContain(
+      "The plan section is written without the rows awaiting approval",
+    );
+  });
+
+  it("does not claim that nothing was written when no row applies on its own", async () => {
+    const t = await plannedEpic();
+    const p = plan({
+      ...basePlan,
+      lanes: [{ name: "core", issues: ["ENG-2"] }],
+      closures: [{ issue: "ENG-3", as: "canceled", reason: "not needed" }],
+    });
+    // The section is withheld and nothing else applies: the pass writes nothing of its own.
+    const text = await alreadyDone(t, p);
+    expect(text).toContain("No row applies on its own");
+    expect(text).not.toContain("nothing was written to the tracker");
   });
 });

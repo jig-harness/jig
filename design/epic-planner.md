@@ -409,12 +409,22 @@ and 7 of #309; both issues are children of item 56's epic.
    Until the row is approved or refused the child is held as a human gate,
    whatever its priority, and kept out of the applied plan. The row names
    the destination, the dependencies and plan entries the move touches, and
-   the record on the original epic. Apply writes that record (a comment
-   carrying the row's digest and the destination) first, then reparents, then
-   relates and updates the plan; a rerun finds the record and completes the
-   remaining writes against the same destination, never filing a second one,
-   and rechecks before each write that the child has not started (state,
-   claim, open pull request). The `plan_epic.scope` settings say how strictly
+   the record on the original epic. Every approved move's child is checked
+   (state, claim, open pull request) before the run's first write, so one
+   that has started stops the whole run. Apply then writes, per move: the
+   record on the original epic (a comment carrying the row's digest, the
+   destination and a token the move's runs share, worded as an approved move
+   being carried out); the follow-up epic, found if an earlier run filed it
+   and otherwise filed unassigned and without a priority, its key recorded on
+   the original epic in a second comment at once; the `related` links of the
+   follow-up epic and the child to the original epic; and the reparenting
+   last, after one more check that the child has not started (a refusal there
+   posts a marked retraction on the epic and a rerun treats the retracted
+   record as none). A rerun looks for the follow-up epic by the key the epic
+   recorded, then by the epic's `related` links, then by searching for the
+   token, and trusts only comments the planner's credential or a trusted
+   author wrote and issues that carry the epic label; it never files a second
+   one. An existing destination must be an epic, unassigned and not started. The `plan_epic.scope` settings say how strictly
    the planner proposes such moves; a person approves every one
    ([ADR-0031](../docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)). It works beside #1144, the dispatcher's need for an epic its plan
    does not cover.

@@ -21,8 +21,13 @@ import { recoverPlan } from "../scripts/lib/render.ts";
 import { fetchSnapshot } from "../scripts/lib/tracker-read.ts";
 import { main } from "../scripts/plan-epic.ts";
 import { ctx, descriptionOf, now } from "./apply-fixtures.ts";
-import type { MemoryTracker } from "./memory-tracker.ts";
-import { addChild, plannedEpic, replan } from "./placement-fixtures.ts";
+import { type MemoryTracker, memoryIssue } from "./memory-tracker.ts";
+import {
+  addChild,
+  basePlan,
+  plannedEpic,
+  replan,
+} from "./placement-fixtures.ts";
 import { fakeRuntime } from "./runtime-fixtures.ts";
 import type { Plan, Snapshot } from "../scripts/lib/model.ts";
 
@@ -370,5 +375,95 @@ describe("the report names each placed child", () => {
     expect(r.text).toContain("- ENG-4: not assessed");
     expect(r.text).toContain("1 row(s) await approval");
     expect(r.text).toContain("written without them");
+  });
+});
+
+describe("planning again after a provisional section", () => {
+  /** ENG-4 added, assessed, with an edge from ENG-2: its edge and priority wait, and a provisional section holds both ends. */
+  async function provisional() {
+    const t = await plannedEpic();
+    addChild(t, "ENG-4", { priority: 4 });
+    const edit = (p: Plan) => {
+      p.placed = [{ issue: "ENG-4", assessed: true }];
+      p.edges.push({
+        from: "ENG-2",
+        to: "ENG-4",
+        kind: "dependency",
+        reason: "needs the core",
+      });
+      p.criticalPathRationale = "The core controls delivery";
+      p.lanes = [{ name: "core", issues: ["ENG-2", "ENG-3", "ENG-4"] }];
+    };
+    const { plan } = await replan(t, edit);
+    await applyPlan(t, "ENG-1", plan, null, ctx, now);
+    return { t, edit };
+  }
+
+  it("places both held children again, so the hold and the pending edge are not lost", async () => {
+    const { t } = await provisional();
+    expect(stepOf(descriptionOf(t), "ENG-4")?.gate).toBe("human");
+    const again = await replan(t);
+    expect(again.plan.edges).toEqual([]);
+    expect(again.plan.gates ?? []).toEqual([]);
+    expect(again.plan.placed).toEqual([
+      { issue: "ENG-2", assessed: false },
+      { issue: "ENG-4", assessed: false },
+    ]);
+    expect(again.plan.notes.join("\n")).toContain(
+      "ENG-4 was held for a change awaiting approval",
+    );
+    // A mechanical run keeps both held: nothing became eligible unseen.
+    await applyPlan(t, "ENG-1", again.plan, null, ctx, now);
+    expect(stepOf(descriptionOf(t), "ENG-4")?.gate).toBe("human");
+    expect(stepOf(descriptionOf(t), "ENG-2")?.gate).toBe("human");
+  });
+
+  it("still asks for approval when the session gives the edge again", async () => {
+    const { t } = await provisional();
+    const { snap, plan } = await replan(t, (p) => {
+      p.edges.push({
+        from: "ENG-2",
+        to: "ENG-4",
+        kind: "dependency",
+        reason: "needs the core",
+      });
+      p.criticalPathRationale = "The core controls delivery";
+      for (const placed of p.placed ?? []) placed.assessed = true;
+    });
+    const edge = computeChangeset(snap, plan).rows.find(
+      (r) => r.key === "edge+:ENG-2>ENG-4",
+    );
+    expect(edge?.needsApproval).toBe(true);
+    await applyPlan(t, "ENG-1", plan, null, ctx, now);
+    expect(t.blocks).toEqual([]);
+  });
+
+  it("places a child whose move was pending again, with a note to propose it again", async () => {
+    const t = await plannedEpic();
+    t.add(memoryIssue("ENG-77"));
+    t.block("ENG-77", "ENG-3");
+    const moved = {
+      ...basePlan,
+      lanes: [{ name: "core", issues: ["ENG-2"] }],
+      moves: [
+        {
+          issue: "ENG-3",
+          sign: "outside-work" as const,
+          reason: "waits on outside work",
+          to: { newEpic: { title: "Follow-up" } },
+        },
+      ],
+    };
+    await applyPlan(t, "ENG-1", moved, null, ctx, now);
+    expect(stepOf(descriptionOf(t), "ENG-3")?.lane).toBe("Pending scope move");
+    const again = await replan(t);
+    expect(again.plan.placed).toContainEqual({
+      issue: "ENG-3",
+      assessed: false,
+    });
+    expect(again.plan.notes.join("\n")).toContain(
+      "ENG-3 had a move awaiting approval",
+    );
+    expect(again.plan.gates ?? []).toEqual([]);
   });
 });

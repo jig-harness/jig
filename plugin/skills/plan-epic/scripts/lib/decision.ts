@@ -18,7 +18,7 @@ import {
 } from "../../../../shared/decisions/park.ts";
 import { Defect } from "../../../../shared/errors.ts";
 import { describeRow, digest } from "./changeset.ts";
-import type { Changeset } from "./model.ts";
+import type { Changeset, Row } from "./model.ts";
 
 /** The class of a decision only a person can take. */
 export const DECISION_CLASS = "human-decision";
@@ -27,12 +27,14 @@ const MAX_ROWS_SHOWN = 12;
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** The rows that apply on their own, as the sentence `alreadyDone` ends with. */
-function alreadyDone(cs: Changeset): string {
-  const auto = cs.rows.filter((r) => !r.needsApproval);
-  return auto.length === 0
-    ? "No row applied on its own; nothing was written to the tracker."
-    : `The ${plural(auto.length, "row")} that apply on their own were applied: ${auto.map((r) => r.key).join(", ")}.`;
+/** What the pass writes before it parks, as the sentence `alreadyDone` is: the rows that apply on their own, and the section when apply writes it provisionally. */
+function alreadyDone(written: readonly Row[]): string {
+  if (written.length === 0)
+    return "No row applies on its own, so the pass wrote nothing of its own before parking.";
+  const section = written.some((r) => r.op.op === "renderPlan")
+    ? " The plan section is written without the rows awaiting approval, and each child they touch is held as a human gate."
+    : "";
+  return `Before parking, the pass applies the ${plural(written.length, "row")} that apply on their own: ${written.map((r) => r.key).join(", ")}.${section}`;
 }
 
 function rowLines(cs: Changeset, gated: Changeset["rows"]): string[] {
@@ -103,12 +105,14 @@ function secondAttempt(cs: Changeset): ParkedDecision["call"] {
 }
 
 /**
- * The parked decision for the changeset's approval rows; `null` when none
+ * The parked decision for the changeset's approval rows; `written` is what
+ * apply writes before it parks (`rowsToRun` over the changeset); `null` when none
  * awaits approval, so there is nothing to ask.
  */
 export function approvalDecision(
   cs: Changeset,
   attempt: 1 | 2,
+  written: readonly Row[],
 ): ParkedDecision | null {
   if (!cs.rows.some((r) => r.needsApproval)) return null;
   const decision: ParkedDecision = {
@@ -116,7 +120,7 @@ export function approvalDecision(
     class: DECISION_CLASS,
     call: attempt === 1 ? firstAttempt(cs) : secondAttempt(cs),
     steps: [],
-    alreadyDone: alreadyDone(cs),
+    alreadyDone: alreadyDone(written),
   };
   const problems = checkParkedDecision(decision, DECISION_CLASS);
   if (problems.length > 0)

@@ -99,7 +99,9 @@ in the order the relations and the block allow. The stage is described in
   (or the backlog) is always an approval row, never applied on a rule alone, and
   `apply` writes it only for a child that has still not started: it records the
   move on the epic, links the follow-up epic and the child with `related`, and
-  reparents last, so a rerun finishes it without filing a second epic.
+  reparents last, so a rerun finishes it without filing a second epic. A new
+  follow-up epic is filed unassigned and without a priority: a person sets its
+  priority and decides when it starts.
 
 A dispatched pass has nobody to approve: it applies the mechanical rows and parks
 the rest as one decision that names the digest (`decision` writes it). The answer
