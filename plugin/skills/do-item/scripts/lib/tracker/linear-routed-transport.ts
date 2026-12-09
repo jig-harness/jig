@@ -24,7 +24,8 @@
  *   application's path must never fail a read the personal key can make;
  * - the application answers `not-found`, or `FORBIDDEN` for the entity: an
  *   entity of a team it cannot see, reached from the configured one, is read
- *   as the personal key reads it.
+ *   as the personal key reads it. A `FORBIDDEN` is said once per process,
+ *   since an application refused on every read is a fault to know of.
  *
  * Only HTTP 401 or GraphQL `AUTHENTICATION_ERROR` is a refused token: a
  * `FORBIDDEN` on one entity neither obtains a new token nor holds the
@@ -237,7 +238,17 @@ export function routedTransport(options: RoutedOptions): LinearTransport {
       return await sendApp(query, variables, signal);
     } catch (err) {
       if (signal?.aborted === true) throw err;
-      if (unseen(err)) return { fallback: null, key: "unseen" };
+      if (unseen(err)) {
+        // An absent entity is ordinary; a refusal is said once, so an application that is
+        // refused on every read does not double the personal key's traffic unseen.
+        const forbidden = err instanceof LinearApiError && !err.notFound;
+        return {
+          fallback: forbidden
+            ? "Linear: the application is not allowed to read an entity it asked for (FORBIDDEN); such reads go on the personal key, and if every read is refused its access may have been revoked"
+            : null,
+          key: "unseen",
+        };
+      }
       if (localFault(err)) return tokenFallback(message(err));
       throw err;
     }

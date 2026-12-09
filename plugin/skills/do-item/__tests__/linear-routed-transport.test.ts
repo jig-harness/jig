@@ -371,6 +371,14 @@ describe("Linear calls with an application beside the personal key", () => {
     expect(notes.filter((n) => n.includes("cannot be used"))).toEqual([]);
   });
 
+  it("says a forbidden application read once, never on every read", async () => {
+    const linear = fakeLinear({ appForbidden: true });
+    const { transport, notes } = routed(linear);
+    await transport(ISSUE, { id: "OPS-1" });
+    await transport(ISSUE, { id: "OPS-2" });
+    expect(notes.filter((n) => n.includes("FORBIDDEN"))).toHaveLength(1);
+  });
+
   it("reads through the personal key when the application's path fails with something other than Linear's answer", async () => {
     const linear = fakeLinear();
     const { transport, notes } = routed(linear, {
