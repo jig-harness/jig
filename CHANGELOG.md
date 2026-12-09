@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.398.0] - 2026-12-09
+
+### Added
+
+- `jig dispatch` now reads pull request assignees (from the forge and the hub) and arms any open same-repository pull request with no drive ledger assigned to a served person's forge login (`serve[].forge` in `~/.jig/dispatch.yaml`), even when the pull request was opened outside `/jig:do-item`, by another author or bot, or outside `dispatch.adopt.within`, while still respecting `jig:hold` (read only with the dispatch labels on), `dispatch.labels.only_labeled`, and once-per-head arming ([CONFIGURATION.md](plugin/CONFIGURATION.md#the-machines-dispatch-file)).
+
 ## [0.397.3] - 2026-12-09
 
 ### Fixed
@@ -14381,7 +14387,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.397.3...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.398.0...HEAD
+[0.398.0]: https://github.com/jig-harness/jig/compare/v0.397.3...v0.398.0
 [0.397.3]: https://github.com/jig-harness/jig/compare/v0.397.2...v0.397.3
 [0.397.2]: https://github.com/jig-harness/jig/compare/v0.397.1...v0.397.2
 [0.397.1]: https://github.com/jig-harness/jig/compare/v0.397.0...v0.397.1
