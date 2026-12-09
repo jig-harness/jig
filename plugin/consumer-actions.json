@@ -2,7 +2,7 @@
   "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
   "schema": 1,
   "latestRelease": {
-    "version": "0.393.1",
+    "version": "0.394.0",
     "date": "2026-12-09"
   },
   "releases": [
@@ -697,6 +697,20 @@
           "levels": ["machine"],
           "description": "Shared-account quota reserves in `dispatch.yaml` and `dispatch.local.yaml`: accounts can declare `outside_consumers` and a per-window `reserve` (free percentage kept for outside consumers, such as `reserve: { weekly: 20 }`). Admission reads Codex rollout `rate_limits` dynamically from each account's configured `config_dir`, stops admitting new launches at or above `100% - reserve`, resumes once the window resets, and holds shared Codex accounts closed as unread when their usage telemetry cannot be read, may be incomplete, or lacks a reserved window.",
           "instruction": "On dispatcher hosts where a subscription login is shared with an outside consumer, declare `outside_consumers` and `reserve` on that account in `dispatch.local.yaml` and verify with `jig dispatch line --json`.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.394.0",
+      "actions": [
+        {
+          "id": "0.394.0#d9fd0fb2",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "The `plan-epic` skill. It reads an epic and its children through the tracker interface, finds what is wrong (cycles, stale or reversed blockers, missing sizes, a plan out of date), records each real dependency as the tracker's own `blocks` relation (a conflict between two children stays in the plan and its block, never a relation), derives priorities from one rule, and writes the epic's plan section with the `execution-plan-v1` block that `/jig:do-item` and the dispatcher read. Plans are parallel by default: an edge is written only for a real dependency or a severe overlap. Run again when the epic's shape moves, it applies the mechanical changes on its own and asks one approval, as a digest of the rows shown, for closures, priority changes and dropped blockers. `sweep` ranks every open epic of the tracker's scope by plan health without writing. See the [plan-epic README](plugin/skills/plan-epic/README.md).",
+          "instruction": "A repository that kept its own copy of the planner deletes it and points its instructions, and anything that reads the planner's exit codes, at `/jig:plan-epic`.",
           "hints": []
         }
       ],

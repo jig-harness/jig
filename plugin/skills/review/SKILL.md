@@ -1,6 +1,6 @@
 ---
 name: review
-description: "Review a diff, a plan or a pull request against the repository's standards in tiers (pattern checks, contract checks, semantic review); use before pushing, before opening a pull request, or to check a change against the repository's architecture decisions."
+description: "Review a diff, a plan or a pull request against the repository's standards in tiers (pattern checks, contract checks, semantic review); use before pushing, before opening a pull request, or to check a change against the repository's decisions."
 argument-hint: "[files...] [--tier=N] [--quick] [--skip-t3] [--lens=<id>] [--pr]"
 context: fork
 ---
