@@ -2,11 +2,13 @@
  * The Linear adapter's pool queries, filters and assignment reads: what a
  * pool reads of each issue, the filter a candidate pool reads with, every
  * open issue of the team, the issues
- * assigned to one user in the given states, and who made an issue's
- * current assignment, from the issue's
- * history, with the claim's reads and write (`linear-claim.ts`). `linear.ts`
- * hands in its pool query and parser, so the assignment reads return the
- * pool form the candidate pools do.
+ * assigned to one user in the given states, who made an issue's current
+ * assignment, from the issue's history, and whether that assigner may start
+ * work. `assignerReads` answers the last two in parts for a reader that keeps
+ * them: the standing is carried by the history read that named the person, or
+ * read with one `TrackerTeamMember` query. The claim's reads and write live in
+ * `linear-claim.ts`. `linear.ts` hands in its pool query and parser, so the
+ * assignment reads return the pool form the candidate pools do.
  *
  * A Linear user is named by email or display name, compared without regard
  * to case. An assigner is trusted when it is a non-guest member of the team.
@@ -372,10 +374,17 @@ export function assignerReads(
           signal,
         );
       } catch (err) {
+        // Linear answers `not-found` for an entity that does not exist or is
+        // not visible to this credential: either way the standing cannot be
+        // confirmed, so the answer is the fail-closed one.
         if (err instanceof LinearApiError && err.notFound) return false;
         throw err;
       }
-      const user = field(field(data, "data").user, `user ${person}`);
+      const answer = field(data, "data");
+      // A `null` user is the same "does not exist or is not visible" answer
+      // as the `not-found` error above.
+      if (answer.user === null) return false;
+      const user = field(answer.user, `user ${person}`);
       if (typeof user.id !== "string")
         throw new AssignmentError(`user ${person}: its id cannot be read`);
       field(user.teams, `user ${person}.teams`);

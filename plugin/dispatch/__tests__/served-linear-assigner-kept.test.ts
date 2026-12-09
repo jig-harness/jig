@@ -107,6 +107,38 @@ describe("a Linear assigner kept by the item's update time", () => {
     expect(whole.unplaced.find((u) => u.target === "ENG-9")).toEqual(row);
   });
 
+  it("keeps an item assigned by a guest out of wanted and reports who cannot write", async () => {
+    const fake = workspace();
+    fake.add({
+      identifier: "ENG-7",
+      assignee: FACTORY,
+      assigner: {
+        id: "u-guest",
+        name: "guest",
+        guest: true,
+        teams: { nodes: [{ key: "ENG" }] },
+      },
+    });
+    const tracker = fake.tracker();
+    const cache = memoryCache();
+    const first = await tick(tracker, cache, 0);
+    expect(first.wanted.map((w) => w.key)).not.toContain("ENG-7");
+    const row = first.unplaced.find((u) => u.target === "ENG-7");
+    expect(row?.cause).toBe("assigner-cannot-write");
+    expect(row?.reason).toContain("guest");
+    expect(row?.reason).toContain("cannot be verified as able to write");
+
+    // Once the history read's standing has expired, the person is read
+    // alone, and the item still does not start.
+    const mark = fake.count();
+    const later = await tick(tracker, cache, 16);
+    expect(later.wanted.map((w) => w.key)).not.toContain("ENG-7");
+    expect(later.unplaced.find((u) => u.target === "ENG-7")?.cause).toBe(
+      "assigner-cannot-write",
+    );
+    expect(fake.requests.slice(mark)).toContain("TrackerTeamMember");
+  });
+
   it("reads a failed history again when the whole queue is read again", async () => {
     const fake = workspace("fail");
     const tracker = fake.tracker();

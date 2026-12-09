@@ -134,6 +134,23 @@ describe("the Linear assigner read in two parts", () => {
     expect(await read.access("u-member")).toBe(false);
   });
 
+  it("answers a person Linear returns as null as one who may not start work", async () => {
+    const read = workspace(ACTORS.member ?? null, () => null);
+    expect(await read.access("u-member")).toBe(false);
+  });
+
+  it("reads the person once the carried standing is older than its window", async () => {
+    setSystemTime(new Date("2026-11-10T12:00:00.000Z"));
+    const read = workspace(ACTORS.member ?? null);
+    await read.actor("ENG-1", ASSIGNEE.email);
+    const mark = read.requests.length;
+    // Past the minute the history read carries the standing for, without a
+    // write-access call that would have consumed it while it still stood.
+    setSystemTime(new Date("2026-11-10T12:01:01.000Z"));
+    expect(await read.access("u-member")).toBe(true);
+    expect(read.requests.slice(mark)).toEqual(["TrackerTeamMember"]);
+  });
+
   it("throws a failed read of the person rather than answer it", async () => {
     for (const code of ["rate-limited", "unreachable"] as const) {
       const read = workspace(ACTORS.member ?? null, () => {

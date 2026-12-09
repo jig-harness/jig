@@ -19,12 +19,13 @@
  * Costs, on GitHub: nothing for an unchanged item; one `TrackerAssignedBy`
  * query (1 point) for an item whose update time moved; one
  * `TrackerCollaborator` query (1 point) per assigner and credential every
- * `WRITE_ACCESS_MS` at most. On Linear: nothing for an unchanged item; one
- * `TrackerAssignmentHistory` read (about 623 points a page) for an item
- * whose update time moved, which also carries its assigner's standing; one
- * `TrackerTeamMember` query (about 3 points by Linear's formula) per
- * assigner and credential every `WRITE_ACCESS_MS` at most, when no history
- * read just carried it.
+ * `WRITE_ACCESS_MS` at most. On Linear: nothing for an item whose update time
+ * has not moved; one `TrackerAssignmentHistory` read (estimated at about 623
+ * points a page by Linear's pricing formula, not measured) for an item whose
+ * update time moved, which also carries its assigner's standing; one
+ * `TrackerTeamMember` query (estimated at about 3 points by the same formula,
+ * not measured) per assigner and credential every `WRITE_ACCESS_MS` at most,
+ * when no history read just carried it.
  */
 import { cacheByVersion } from "../../../shared/outbound/cache.ts";
 import { coalesce } from "../../../shared/outbound/coalesce.ts";
