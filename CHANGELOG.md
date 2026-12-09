@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.397.1] - 2026-12-09
+
+### Fixed
+
+- Garbage collection sets aside the loose working files and directories agents write under `.context/` in a dispatched process-runtime worktree (gate output, message drafts, closing reports), so those files no longer keep a finished worktree on disk. A decision or explainer sheet's source under `.context/decide/` or `.context/explain/` now keeps the worktree in place, beside failed filings, facet-move records and unposted scout findings. Loose `.context/` files in a process worktree are removed with it, not copied to the one-time archive first; the pinned intent chain and a red-team run are kept like those records.
+
 ## [0.397.0] - 2026-12-09
 
 ### Added
@@ -14356,7 +14362,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.397.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.397.1...HEAD
+[0.397.1]: https://github.com/jig-harness/jig/compare/v0.397.0...v0.397.1
 [0.397.0]: https://github.com/jig-harness/jig/compare/v0.396.0...v0.397.0
 [0.396.0]: https://github.com/jig-harness/jig/compare/v0.395.1...v0.396.0
 [0.395.1]: https://github.com/jig-harness/jig/compare/v0.395.0...v0.395.1
