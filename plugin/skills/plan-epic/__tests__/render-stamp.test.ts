@@ -15,7 +15,14 @@ import {
   spliceSection,
 } from "../scripts/lib/render.ts";
 import { initPlan } from "../scripts/plan-epic.ts";
-import { block, child, plan, snapshot, stateBy } from "./fixtures.ts";
+import {
+  block,
+  child,
+  normalizeLikeLinear,
+  plan,
+  snapshot,
+  stateBy,
+} from "./fixtures.ts";
 import { createHash } from "node:crypto";
 
 const at = (iso: string) => parseMs(iso);
@@ -316,5 +323,126 @@ describe("render: the stamp, splicing and what a re-plan recovers", () => {
       `unrelated text ${stampLine} still unrelated`,
     ].join("\n");
     expect(recoverPlan(description)).toBeNull();
+  });
+
+  it("survives a tracker's Markdown normalisation (bullets, nested bullets, reflowed tables, blank lines, trailing spaces)", () => {
+    const s = snapshot([
+      child("ENG-2", { size: "large", priority: 2 }),
+      child("ENG-3", { priority: 2 }),
+      child("ENG-4", { priority: 3 }),
+    ]);
+    block(s, "ENG-2", "ENG-3");
+    const decision = plan({
+      edges: [
+        {
+          from: "ENG-2",
+          to: "ENG-3",
+          kind: "dependency",
+          reason: "needs the API",
+        },
+      ],
+      lanes: [
+        { name: "backend", issues: ["ENG-2", "ENG-3"] },
+        { name: "docs", issues: ["ENG-4"] },
+      ],
+      batches: [{ issues: ["ENG-3", "ENG-4"], reason: "same area" }],
+      notes: [
+        "Parent note\n  - nested follow-up item\n    - deeper nested detail",
+        "Second note",
+      ],
+    });
+    const rendered = renderPlan(s, decision, at("2026-09-28T10:40:00Z"));
+    const spliced = spliceSection(s.epic.description, rendered).description;
+    // Apply Linear's normalisation plus blank-line, loose-list and trailing-space drift.
+    const normalized = normalizeLikeLinear(spliced)
+      .replace(/\n\n/g, "\n\n\n")
+      .replace(/^(\* Second note)/m, "\n$1")
+      .replace(/^(\| Step .*)$/m, "$1   ")
+      .replace(/\n/g, "\r\n");
+
+    // Sanity check: the table actually was reflowed and bullets rewritten.
+    expect(normalized).toContain("* Parent note");
+    expect(normalized).toContain("  * nested follow-up item");
+    expect(normalized).toMatch(/\| 1a\s+\|/);
+    expect(normalized).toMatch(/\| ---- \| -+/);
+
+    const stamp = readStamp(normalized);
+    expect(stamp).not.toBeNull();
+    expect(liveRenderHash(normalized)).toBe(stamp?.render as string);
+
+    s.epic.description = normalized;
+    expect(
+      computeChangeset(s, decision).rows.some((r) => r.op.op === "renderPlan"),
+    ).toBe(false);
+    expect(lint(s).map((f) => f.code)).not.toContain("plan-stale");
+    const recovered = recoverPlan(normalized);
+    expect(recovered?.lanes).toEqual(decision.lanes);
+    expect(recovered?.edgeReasons.get("ENG-2>ENG-3")).toEqual({
+      kind: "dependency",
+      reason: "needs the API",
+    });
+  });
+
+  it("still flags a genuine hand edit inside a tracker-normalised section", () => {
+    const s = snapshot([
+      child("ENG-2", { size: "large", priority: 2 }),
+      child("ENG-3", { priority: 2 }),
+    ]);
+    block(s, "ENG-2", "ENG-3");
+    const decision = plan({
+      edges: [
+        {
+          from: "ENG-2",
+          to: "ENG-3",
+          kind: "dependency",
+          reason: "needs the API",
+        },
+      ],
+      lanes: [{ name: "backend", issues: ["ENG-2", "ENG-3"] }],
+    });
+    const normalized = normalizeLikeLinear(
+      spliceSection(
+        s.epic.description,
+        renderPlan(s, decision, at("2026-09-28T10:40:00Z")),
+      ).description,
+    );
+
+    // 1. A changed cell value inside the reflowed step table.
+    const editedCell = normalized.replace("needs the API", "needs the schema");
+    expect(liveRenderHash(editedCell)).not.toBe(readStamp(editedCell)?.render);
+    s.epic.description = editedCell;
+    expect(lint(s).map((f) => f.code)).toContain("plan-stale");
+    const cellRow = computeChangeset(s, decision).rows.find(
+      (r) => r.op.op === "renderPlan",
+    );
+    expect(cellRow?.needsApproval).toBe(true);
+
+    // 2. A changed sentence in the rendered prose.
+    const editedProse = normalized.replace(
+      "Parallel steps share a number",
+      "Steps run sequentially",
+    );
+    expect(liveRenderHash(editedProse)).not.toBe(
+      readStamp(editedProse)?.render,
+    );
+    s.epic.description = editedProse;
+    expect(lint(s).map((f) => f.code)).toContain("plan-stale");
+    const proseRow = computeChangeset(s, decision).rows.find(
+      (r) => r.op.op === "renderPlan",
+    );
+    expect(proseRow?.needsApproval).toBe(true);
+
+    // 3. A removed row from the reflowed step table.
+    const removedRow = normalized
+      .split("\n")
+      .filter((l) => !/^\| 2\s+\|/.test(l))
+      .join("\n");
+    expect(liveRenderHash(removedRow)).not.toBe(readStamp(removedRow)?.render);
+    s.epic.description = removedRow;
+    expect(lint(s).map((f) => f.code)).toContain("plan-stale");
+    const removedTableRow = computeChangeset(s, decision).rows.find(
+      (r) => r.op.op === "renderPlan",
+    );
+    expect(removedTableRow?.needsApproval).toBe(true);
   });
 });

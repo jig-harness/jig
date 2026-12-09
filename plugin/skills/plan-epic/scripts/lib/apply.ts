@@ -37,7 +37,7 @@ import {
   knownIdentifierStates,
 } from "./model.ts";
 import { checkPlan, PlanError } from "./plan.ts";
-import { spliceSection } from "./render.ts";
+import { liveRenderHash, readStamp, spliceSection } from "./render.ts";
 import {
   fetchSnapshot,
   type PlanTracker,
@@ -63,6 +63,39 @@ export interface ApplyResult {
 
 /** The approval, or the tracker, no longer matches what was proposed. */
 export class DriftError extends Error {}
+
+/**
+ * The epic's `## Execution Plan` section was written, and the tracker saved it
+ * in a form whose canonical render hash does not match the stamp just written.
+ * Stopping here prevents an infinite rewrite loop.
+ */
+export class RenderVerificationError extends Error {
+  readonly epic: string;
+  readonly expectedRender: string;
+  readonly actualRender: string | null;
+  readonly stampPresent: boolean;
+  constructor(opts: {
+    epic: string;
+    expectedRender: string;
+    actualRender: string | null;
+    stampPresent: boolean;
+  }) {
+    super(
+      `the Execution Plan section written to ${opts.epic} (render=${opts.expectedRender}) was changed by the tracker on save and read back as ${
+        opts.actualRender === null
+          ? "untrustworthy (stamp or section header missing/altered)"
+          : opts.actualRender === opts.expectedRender
+            ? "untrustworthy (stamp metadata altered)"
+            : `render=${opts.actualRender}`
+      }; stopping instead of retrying`,
+    );
+    this.name = "RenderVerificationError";
+    this.epic = opts.epic;
+    this.expectedRender = opts.expectedRender;
+    this.actualRender = opts.actualRender;
+    this.stampPresent = opts.stampPresent;
+  }
+}
 
 export class PartialApplyError extends Error {
   readonly applied: Row[];
@@ -448,10 +481,20 @@ async function resolveTargets(
   }
 }
 
+type Stamp = NonNullable<ReturnType<typeof readStamp>>;
+
+/** The description state captured when a `renderPlan` row is written. */
+interface WrittenRender {
+  row: Row;
+  beforeDescription: string;
+  expectedStamp: Stamp;
+}
+
 /** What `writeRows` got done: rows verified, rows written whose read-back failed, and what stopped it. */
 interface Written {
   applied: Row[];
   unverified: Row[];
+  writtenRender: WrittenRender | null;
   failure: { error: unknown } | null;
 }
 
@@ -465,8 +508,10 @@ async function writeRows(
 ): Promise<Written> {
   const applied: Row[] = [];
   const unverified: Row[] = [];
+  let writtenRender: WrittenRender | null = null;
   for (const row of toRun) {
     let written = false;
+    let beforeDescription = "";
     try {
       const keys = Revalidator.touched(row);
       await guard.verify(keys, "before the write");
@@ -474,24 +519,84 @@ async function writeRows(
         await guard.verifyEdges(snap, plan, applied);
         await guard.verifyEpic(snap);
       }
-      await runOp(tracker, snap, row, () => {
-        written = true;
-      });
+      await runOp(
+        tracker,
+        snap,
+        row,
+        () => {
+          written = true;
+        },
+        (desc) => {
+          beforeDescription = desc;
+        },
+      );
       written = true;
       guard.advance(row);
       await guard.verify(keys, "when read back after the write");
       applied.push(row);
+      if (row.op.op === "renderPlan") {
+        const expectedStamp = readStamp(row.op.markdown);
+        if (expectedStamp === null)
+          throw new Defect(
+            `renderPlan for ${snap.epic.identifier} produced no readable stamp`,
+          );
+        writtenRender = {
+          row,
+          beforeDescription,
+          expectedStamp,
+        };
+      }
     } catch (e) {
       // A write that returned but could not be read back landed: it is
       // reported as written, unverified, never dropped.
       if (written) unverified.push(row);
-      return { applied, unverified, failure: { error: e } };
+      return { applied, unverified, writtenRender, failure: { error: e } };
     }
   }
-  return { applied, unverified, failure: null };
+  return { applied, unverified, writtenRender, failure: null };
 }
 
-/** Read the epic again and list the rows that still differ. */
+function stampMatchesMetadata(
+  expected: Stamp,
+  afterStamp: ReturnType<typeof readStamp>,
+): boolean {
+  return (
+    afterStamp !== null &&
+    afterStamp.version === expected.version &&
+    afterStamp.planned === expected.planned &&
+    afterStamp.structure === expected.structure &&
+    afterStamp.render === expected.render
+  );
+}
+
+/**
+ * When a `renderPlan` row was written, confirm that what the tracker saved
+ * still hashes to the stamp just written. A tracker that silently dropped the
+ * write (leaving the pre-write description untouched) is left to the residue
+ * check; one that saved the section in a form canonicalization cannot
+ * reconcile stops here with a distinct failure so retries cannot loop.
+ */
+function renderVerificationFailure(
+  epic: string,
+  afterDescription: string,
+  written: WrittenRender,
+): RenderVerificationError | null {
+  const expected = written.expectedStamp;
+  const afterStamp = readStamp(afterDescription);
+  const afterHash = liveRenderHash(afterDescription);
+  const stampPresent = stampMatchesMetadata(expected, afterStamp);
+  if (stampPresent && afterHash === expected.render) return null;
+  if (!stampPresent && afterDescription === written.beforeDescription)
+    return null;
+  return new RenderVerificationError({
+    epic,
+    expectedRender: expected.render,
+    actualRender: afterHash,
+    stampPresent,
+  });
+}
+
+/** Read the epic again, verify any rendered section, and list the rows that still differ. */
 async function residueAfter(
   tracker: PlanTracker,
   epicKey: string,
@@ -499,17 +604,29 @@ async function residueAfter(
   ctx: ReadContext,
   now: () => number,
   hold: { approved: boolean; holding: boolean },
-): Promise<Row[]> {
-  const after: Changeset = computeChangeset(
-    await fetchSnapshot(tracker, epicKey, { ...ctx, nowMs: now() }),
-    plan,
-    now(),
-  );
-  return after.rows.filter(
-    (r) =>
-      hold.approved ||
-      (!r.needsApproval && !(hold.holding && r.op.op === "renderPlan")),
-  );
+  writtenRender: WrittenRender | null,
+): Promise<{ residue: Row[]; renderError: RenderVerificationError | null }> {
+  const afterSnap = await fetchSnapshot(tracker, epicKey, {
+    ...ctx,
+    nowMs: now(),
+  });
+  if (writtenRender !== null) {
+    const renderError = renderVerificationFailure(
+      epicKey,
+      afterSnap.epic.description,
+      writtenRender,
+    );
+    if (renderError !== null) return { residue: [], renderError };
+  }
+  const after: Changeset = computeChangeset(afterSnap, plan, now());
+  return {
+    residue: after.rows.filter(
+      (r) =>
+        hold.approved ||
+        (!r.needsApproval && !(hold.holding && r.op.op === "renderPlan")),
+    ),
+    renderError: null,
+  };
 }
 
 /** One row in the audit comment. */
@@ -547,7 +664,7 @@ function auditBody(
   ].join("\n");
 }
 
-/** The rows still differing after the run, or the error that kept them from being read. */
+/** The rows still differing after the run, or the error that kept them from being verified. */
 async function residueCheck(
   tracker: PlanTracker,
   epicKey: string,
@@ -555,14 +672,25 @@ async function residueCheck(
   ctx: ReadContext,
   now: () => number,
   hold: { approved: boolean; holding: boolean },
-): Promise<{ residue: Row[]; error: { error: unknown } | null }> {
+  writtenRender: WrittenRender | null,
+): Promise<{
+  residue: Row[];
+  renderError: RenderVerificationError | null;
+  error: { error: unknown } | null;
+}> {
   try {
-    return {
-      residue: await residueAfter(tracker, epicKey, plan, ctx, now, hold),
-      error: null,
-    };
+    const result = await residueAfter(
+      tracker,
+      epicKey,
+      plan,
+      ctx,
+      now,
+      hold,
+      writtenRender,
+    );
+    return { ...result, error: null };
   } catch (e) {
-    return { residue: [], error: { error: e } };
+    return { residue: [], renderError: null, error: { error: e } };
   }
 }
 
@@ -600,6 +728,41 @@ async function postAudit(
   }
 }
 
+/** Reconcile applied, unverified and stopping error after post-write checks. */
+function settleWriteOutcome(
+  written: Written,
+  check: {
+    residue: Row[];
+    renderError: RenderVerificationError | null;
+    error: { error: unknown } | null;
+  } | null,
+): {
+  applied: Row[];
+  unverified: Row[];
+  residue: Row[];
+  stopped: { error: unknown } | null;
+} {
+  const renderError = check?.renderError ?? null;
+  const renderRow =
+    renderError !== null ? (written.writtenRender?.row ?? null) : null;
+  const applied =
+    renderRow === null
+      ? written.applied
+      : written.applied.filter((r) => r !== renderRow);
+  const unverified =
+    renderRow === null
+      ? written.unverified
+      : [...written.unverified, renderRow];
+  const verificationError =
+    renderError !== null ? { error: renderError } : (check?.error ?? null);
+  return {
+    applied,
+    unverified,
+    residue: check?.residue ?? [],
+    stopped: written.failure ?? verificationError,
+  };
+}
+
 export async function applyPlan(
   tracker: PlanTracker,
   epicKey: string,
@@ -626,45 +789,41 @@ export async function applyPlan(
   const guard = new Revalidator(tracker, snap);
   await resolveTargets(guard, snap, toRun);
 
-  const { applied, unverified, failure } = await writeRows(
-    tracker,
-    snap,
-    plan,
-    guard,
-    toRun,
-  );
+  const written = await writeRows(tracker, snap, plan, guard, toRun);
   // Verify before claiming verification in the audit comment. A failed read
   // still needs an audit of rows that landed before the failure.
   const check =
-    failure === null
-      ? await residueCheck(tracker, epicKey, plan, ctx, now, {
-          approved,
-          holding: !approved && gated.length > 0,
-        })
+    written.failure === null
+      ? await residueCheck(
+          tracker,
+          epicKey,
+          plan,
+          ctx,
+          now,
+          { approved, holding: !approved && gated.length > 0 },
+          written.writtenRender,
+        )
       : null;
-  const residue = check?.residue ?? [];
-  const verificationError = check?.error ?? null;
+  const settled = settleWriteOutcome(written, check);
   const auditCommentError = await postAudit(tracker, snap, {
-    applied,
-    unverified,
-    verified:
-      failure === null && verificationError === null && residue.length === 0,
+    applied: settled.applied,
+    unverified: settled.unverified,
+    verified: settled.stopped === null && settled.residue.length === 0,
     approvedDigest: approved ? d : null,
     nowMs: now(),
   });
-  const stopped = failure ?? verificationError;
-  if (stopped !== null)
+  if (settled.stopped !== null)
     throw new PartialApplyError(
-      stopped.error,
-      applied,
+      settled.stopped.error,
+      settled.applied,
       d,
       auditCommentError,
-      unverified,
+      settled.unverified,
     );
   return {
-    applied,
+    applied: settled.applied,
     pendingApproval: approved ? [] : gated,
-    residue,
+    residue: settled.residue,
     digest: d,
     auditCommentError,
   };
@@ -723,16 +882,23 @@ async function runRender(
   tracker: PlanTracker,
   snap: Snapshot,
   o: Extract<Row["op"], { op: "renderPlan" }>,
+  onBeforeWrite: (beforeDescription: string) => void = () => undefined,
 ): Promise<void> {
+  if (readStamp(o.markdown) === null)
+    throw new Defect(
+      `renderPlan for ${snap.epic.identifier} produced no readable stamp`,
+    );
   const expected = spliceSection(snap.epic.description, o.markdown);
   const live = await tracker.getIssue(snap.epic.identifier);
   if (live === null)
     throw new DriftError(`${snap.epic.identifier} can no longer be read`);
-  const current = spliceSection(live.description ?? "", o.markdown);
+  const beforeDescription = live.description ?? "";
+  const current = spliceSection(beforeDescription, o.markdown);
   if (current.removed.trim() !== expected.removed.trim())
     throw new DriftError(
       "the Execution Plan section changed since this row was computed; re-propose to see the new text",
     );
+  onBeforeWrite(beforeDescription);
   await tracker.updateIssue(snap.epic.identifier, {
     description: current.description,
   });
@@ -743,6 +909,7 @@ async function runOp(
   snap: Snapshot,
   row: Row,
   landed: () => void = () => undefined,
+  onBeforeRender: (beforeDescription: string) => void = () => undefined,
 ): Promise<void> {
   const o = row.op;
   switch (o.op) {
@@ -758,7 +925,7 @@ async function runOp(
       await tracker.updateIssue(o.issue, { priority: o.to });
       return;
     case "renderPlan":
-      return runRender(tracker, snap, o);
+      return runRender(tracker, snap, o, onBeforeRender);
     default: {
       const never: never = o;
       throw new Defect(`unknown op ${JSON.stringify(never)}`);

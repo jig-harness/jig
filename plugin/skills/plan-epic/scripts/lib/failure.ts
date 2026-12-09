@@ -6,7 +6,11 @@
  */
 
 import { failureExit } from "../../../do-item/scripts/tracker.ts";
-import { DriftError, PartialApplyError } from "./apply.ts";
+import {
+  DriftError,
+  PartialApplyError,
+  RenderVerificationError,
+} from "./apply.ts";
 import { EXIT, isTrackerExit, UsageError } from "./exits.ts";
 import { PlanError } from "./plan.ts";
 
@@ -27,6 +31,12 @@ function partialFailure(err: PartialApplyError): {
   ];
   if (err.auditCommentError)
     lines.push(`WARNING: epic audit comment failed: ${err.auditCommentError}`);
+  if (err.cause instanceof RenderVerificationError) {
+    lines.push(
+      "The tracker changed the Execution Plan section on save; do not retry blindly — inspect the saved section before approving another write.",
+    );
+    return { code: EXIT.renderMismatch, lines };
+  }
   lines.push(
     "The failed row may have partial effects; read the tracker before retrying.",
   );
@@ -51,6 +61,8 @@ export function failure(err: unknown): { code: number; lines: string[] } {
   if (err instanceof PartialApplyError) return partialFailure(err);
   if (err instanceof DriftError)
     return { code: EXIT.drift, lines: [err.message] };
+  if (err instanceof RenderVerificationError)
+    return { code: EXIT.renderMismatch, lines: [err.message] };
   const { code, line } = failureExit(err);
   if (isTrackerExit(code)) return { code, lines: [line] };
   return {

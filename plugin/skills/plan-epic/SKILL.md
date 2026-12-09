@@ -253,9 +253,12 @@ also reads the epic itself and its children again and stops if either moved.
 A `--approve` digest
 that no longer matches (the epic or the plan moved) exits `3` and writes
 nothing. The section is written only once nothing awaits approval, and only
-over relations it has read back. Afterwards `apply` checks the result and exits
-`4` on residue; a run stopped halfway is safe to repeat, because every row is
-recomputed from the tracker. Each run that writes leaves one audit comment on
+over relations it has read back. Afterwards `apply` checks the result: if the
+tracker saved the rendered section in a form whose canonical hash does not match
+the stamp just written, `apply` stops with exit `15` (listing the section as
+written, unverified, and posting one audit comment) instead of leaving residue
+for a retry loop; any other residue exits `4`. A run stopped halfway is safe to
+repeat, because every row is recomputed from the tracker. Each run that writes leaves one audit comment on
 the epic, and each closure leaves its reason on the closed issue. If that
 comment fails to post, `apply` exits `14`: it will not be retried, so post the
 printed row list on the epic by hand.
@@ -318,6 +321,7 @@ label that does not exist refuses rather than ranking a partial population.
 | `5` to `12` | A failed call to the tracker, with the failure class passed through unchanged ([Tracker operations](../do-item/SKILL.md#tracker-operations); `12` is local contention, which the table there does not list) |
 | `13` | `lint` found a blocking (`error`) finding |
 | `14` | `apply`'s rows landed but the audit comment failed to post |
+| `15` | The tracker changed the rendered plan section on save so its read-back did not match what was written; do not retry blindly |
 
 A tracker failure (`5` to `12`) from `apply` may follow rows that already
 landed: the report lists the rows applied, and those written but not verified,

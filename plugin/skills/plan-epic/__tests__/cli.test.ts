@@ -10,7 +10,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { OutboundError } from "../../../shared/outbound/failure.ts";
-import { DriftError, PartialApplyError } from "../scripts/lib/apply.ts";
+import {
+  DriftError,
+  PartialApplyError,
+  RenderVerificationError,
+} from "../scripts/lib/apply.ts";
 import { EXIT, isTrackerExit, UsageError } from "../scripts/lib/exits.ts";
 import { failure } from "../scripts/lib/failure.ts";
 import type { Snapshot } from "../scripts/lib/model.ts";
@@ -259,6 +263,16 @@ describe("exit codes", () => {
     expect(failure(new PlanError("x")).code).toBe(EXIT.usage);
     expect(failure(new DriftError("x")).code).toBe(EXIT.drift);
     expect(failure(partial(new DriftError("moved"))).code).toBe(EXIT.drift);
+    const mismatch = new RenderVerificationError({
+      epic: "ENG-1",
+      expectedRender: "aaaaaaaaaaaa",
+      actualRender: "bbbbbbbbbbbb",
+      stampPresent: true,
+    });
+    expect(failure(mismatch).code).toBe(EXIT.renderMismatch);
+    const mismatchReport = failure(partial(mismatch));
+    expect(mismatchReport.code).toBe(EXIT.renderMismatch);
+    expect(mismatchReport.lines.join("\n")).toContain("do not retry blindly");
     expect(failure(partial(new Error("boom"))).code).toBe(EXIT.partial);
     expect(failure(new Error("boom")).code).toBe(EXIT.error);
     const report = failure(partial(new Error("boom"))).lines.join("\n");
