@@ -224,6 +224,12 @@ export function pendingReview(value: unknown): boolean {
   );
 }
 
+/**
+ * A review's state, author, the commit it was left on (`null` when the
+ * forge names none), when it was submitted and its text: a reader counts
+ * the distinct commits reviewed by them, and a drive pass judges its
+ * reviewer's review by them.
+ */
 export function reviewFact(value: unknown): FactWrite | null {
   const review = record(value);
   const id = itemKey(review?.id);
@@ -241,8 +247,6 @@ export function reviewFact(value: unknown): FactWrite | null {
     value: {
       state: review.state.toLowerCase(),
       author: text(record(review.user)?.login),
-      // What a drive pass judges a reviewer's review by: the commit it
-      // reviewed, when it was submitted, and its text.
       commit: text(review.commit_id),
       submittedAt: text(review.submitted_at),
       body: text(review.body),

@@ -408,6 +408,21 @@ export function initiatingBotReviews(
     .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt));
 }
 
+/**
+ * First-review time of each bot-reviewed head, in round order. Beside
+ * `initiatingBotReviews` so the two never drift on what a round is.
+ */
+export function roundTimes(sample: PrSample): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const r of initiatingBotReviews(sample.reviews)) {
+    if (seen.has(r.oid)) continue;
+    seen.add(r.oid);
+    out.push(r.submittedAt);
+  }
+  return out;
+}
+
 export function computeLoopMetrics(
   sample: PrSample,
   durableRounds: number | null,

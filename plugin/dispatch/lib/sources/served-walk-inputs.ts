@@ -1,4 +1,9 @@
 import { claimFromRefusal } from "../../../skills/do-item/scripts/lib/claim.ts";
+import {
+  releasable,
+  releasedByAncestry,
+} from "../../../skills/do-item/scripts/lib/epic-release.ts";
+import { servedParentHold } from "./served-parents.ts";
 import { ready, closed } from "./served-pull.ts";
 /** Queue facts expanded into the next nodes a served or factory walk visits. */
 import type { PoolIssue } from "../../../skills/do-item/scripts/lib/tracker/port.ts";
@@ -80,12 +85,18 @@ export function personView(
   return sharedView(options.views, tracker, identity, options, cache);
 }
 
-/** Use the claim's canonical state mapping, including per-type tracker states. */
+/**
+ * Use the claim's canonical state mapping, including per-type tracker states.
+ * A child its epic released (`epic-release.ts`) is not held to `claim_from`;
+ * the caller still requires it to be not started and outside `blocked`.
+ */
 export function servedStartRefusal(
   issue: PoolIssue,
   tracker: Pick<Tracker, "stateName">,
   policy: ServedPolicy,
+  released = false,
 ): string | null {
+  if (released && releasable(tracker, issue)) return null;
   return (
     claimFromRefusal(
       tracker,
@@ -102,6 +113,7 @@ export function readyForWalk(
   issue: PoolIssue,
   tracker: Pick<Tracker, "stateName">,
   options: ServedOptions,
+  released = false,
 ): boolean {
   const blocked = tracker.stateName("blocked", issue.nativeType ?? null);
   // Factory assignments are admitted by dispatch.states and rechecked by
@@ -109,7 +121,10 @@ export function readyForWalk(
   // direct factory root before its own admission path can inspect it.
   const factoryEligible =
     options.factory?.eligible?.has(issue.identifier) === true;
-  if (!factoryEligible && servedStartRefusal(issue, tracker, options) !== null)
+  if (
+    !factoryEligible &&
+    servedStartRefusal(issue, tracker, options, released) !== null
+  )
     return false;
   if (ready(issue, blocked)) return true;
   if (closed(issue) || isBlocked(issue, blocked)) return false;
@@ -121,4 +136,41 @@ function isBlocked(issue: PoolIssue, blocked: string | null): boolean {
     blocked !== null &&
     issue.state.name.trim().toLowerCase() === blocked.trim().toLowerCase()
   );
+}
+
+/** The parent hold of a pulled item, read with no cache of the tick's own. */
+export function freshParentHold(
+  tracker: Tracker,
+  issue: PoolIssue,
+  policy: ServedPolicy,
+): Promise<string | null> {
+  const none = { get: () => null, set: () => undefined };
+  return servedParentHold(
+    tracker,
+    issue,
+    none,
+    policy.executionPlanBlock,
+    undefined,
+    policy.mergeEvidence,
+    policy.personHold,
+  );
+}
+
+/** The start-state refusal at launch, unless the item's epics, read live up to `ancestor`, release it. */
+export async function freshStartRefusal(
+  tracker: Tracker,
+  issue: PoolIssue,
+  policy: ServedPolicy,
+  ancestor: string | undefined,
+): Promise<string | null> {
+  const refusal = servedStartRefusal(issue, tracker, policy);
+  if (refusal === null || ancestor === undefined || !releasable(tracker, issue))
+    return refusal;
+  const released = await releasedByAncestry(
+    tracker,
+    issue.identifier,
+    ancestor,
+    policy.claimFrom ?? null,
+  );
+  return released ? null : refusal;
 }

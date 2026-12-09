@@ -79,7 +79,7 @@ describe("servedClaimFindings", () => {
         id: "rule:dispatch.served.claim_from",
         severity: "warning",
         message:
-          "do_item.claim_from excludes nominal served states triage, backlog; native tracker mappings can change which assigned items this affects.",
+          "do_item.claim_from excludes nominal served states triage, backlog: an item assigned in one waits until a person moves it, while a not-started child of an epic in an allowed state or in progress is released; native tracker mappings can change which assigned items this affects.",
       },
     ]);
   });

@@ -176,3 +176,27 @@ test("an update time alone names no kind; beside another fact, that fact's kind"
   expect(movedKinds(["updatedAt"])).toEqual([]);
   expect(movedKinds(["updatedAt", "comment:5"])).toEqual(["comments"]);
 });
+
+test("a review keeps the commit it was left on, or null when the forge names none", () => {
+  const review = {
+    id: 9,
+    state: "APPROVED",
+    user: { login: "bot" },
+    submitted_at: at,
+    commit_id: "b".repeat(40),
+  };
+  expect(reviewFact(review)?.value).toEqual({
+    state: "approved",
+    author: "bot",
+    commit: "b".repeat(40),
+    submittedAt: at,
+    body: null,
+  });
+  expect(reviewFact({ ...review, commit_id: undefined })?.value).toEqual({
+    state: "approved",
+    author: "bot",
+    commit: null,
+    submittedAt: at,
+    body: null,
+  });
+});
