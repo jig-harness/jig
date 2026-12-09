@@ -122,6 +122,8 @@ strict:
   - issue_tracker.jira.resolutions
   - issue_tracker.jira.link_types
   - issue_tracker.jira.blocked_fields
+  - issue_tracker.linear
+  - issue_tracker.linear.app
   - docs.index
   - plan_epic
   - resolve_conflicts
@@ -1142,6 +1144,18 @@ fields:
     values_type: string
     read_by: [do-item, drive-pr, dispatch]
     since: 0.211.0
+  issue_tracker.linear.app.client_id:
+    type: string
+    pattern: "^[a-z][a-z0-9+.-]*://\\S+$"
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
+    user_only: true
+    since: 0.395.0
+  issue_tracker.linear.app.client_secret:
+    type: string
+    pattern: "^[a-z][a-z0-9+.-]*://\\S+$"
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
+    user_only: true
+    since: 0.395.0
   issue_tracker.labels.epic:
     type: string
     read_by: [do-item, resolve-review-comments, drive-pr, work-batch, file-issue, reflect, dispatch]
