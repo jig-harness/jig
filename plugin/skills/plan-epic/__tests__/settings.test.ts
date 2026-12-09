@@ -3,6 +3,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   DEFAULT_MAX_PLAN_AGE_DAYS,
+  DEFAULT_SCOPE,
   planEpicSettings,
 } from "../scripts/lib/settings.ts";
 
@@ -12,6 +13,7 @@ describe("planEpicSettings", () => {
       expect(planEpicSettings(values)).toEqual({
         opsCheckCommand: null,
         maxPlanAgeDays: 30,
+        scope: DEFAULT_SCOPE,
       });
     expect(DEFAULT_MAX_PLAN_AGE_DAYS).toBe(30);
   });
@@ -74,5 +76,64 @@ describe("planEpicSettings", () => {
     expect(() => planEpicSettings({ plan_epic: { ops_check: "x" } })).toThrow(
       /plan_epic\.ops_check is not a setting/,
     );
+  });
+
+  it("defaults the scope rule to the full practice", () => {
+    expect(DEFAULT_SCOPE).toEqual({
+      candidates: "propose",
+      destination: "follow_up_epic",
+      signs: "both",
+      followUpType: "chosen",
+    });
+    expect(planEpicSettings({ plan_epic: { scope: {} } }).scope).toEqual(
+      DEFAULT_SCOPE,
+    );
+  });
+
+  it("reads every plan_epic.scope value of the set", () => {
+    const scope = (values: Record<string, unknown>) =>
+      planEpicSettings({ plan_epic: { scope: values } }).scope;
+    expect(scope({ candidates: "report" }).candidates).toBe("report");
+    expect(scope({ destination: "backlog" }).destination).toBe("backlog");
+    for (const signs of [
+      "both",
+      "priority_rule",
+      "outside_work",
+      "none",
+    ] as const)
+      expect(scope({ signs }).signs).toBe(signs);
+    expect(scope({ follow_up_type: "chosen" }).followUpType).toBe("chosen");
+    expect(
+      scope({ follow_up_type: { Feature: "Chore", Bug: "Task" } }).followUpType,
+    ).toEqual({ Feature: "Chore", Bug: "Task" });
+  });
+
+  it("refuses every plan_epic.scope value outside its set, naming the field", () => {
+    const bad: Array<[string, unknown]> = [
+      ["candidates", "move"],
+      ["candidates", true],
+      ["destination", "elsewhere"],
+      ["destination", 3],
+      ["signs", "all"],
+      ["signs", ["both"]],
+      ["follow_up_type", "same"],
+      ["follow_up_type", { Feature: "" }],
+      ["follow_up_type", { Feature: 4 }],
+      ["follow_up_type", ["Chore"]],
+    ];
+    for (const [field, value] of bad)
+      expect(() =>
+        planEpicSettings({ plan_epic: { scope: { [field]: value } } }),
+      ).toThrow(new RegExp(`plan_epic\\.scope\\.${field}`));
+  });
+
+  it("refuses an unknown scope key, a scope that is not a mapping and any switch for approval", () => {
+    expect(() => planEpicSettings({ plan_epic: { scope: "x" } })).toThrow(
+      /plan_epic\.scope must be a mapping/,
+    );
+    for (const key of ["approval", "require_approval", "auto_move"])
+      expect(() =>
+        planEpicSettings({ plan_epic: { scope: { [key]: false } } }),
+      ).toThrow(new RegExp(`plan_epic\\.scope\\.${key} is not a setting`));
   });
 });

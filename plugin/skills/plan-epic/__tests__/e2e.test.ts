@@ -9,6 +9,7 @@ import { computeChangeset, digest } from "../scripts/lib/changeset.ts";
 import { lint } from "../scripts/lib/lint.ts";
 import type { Plan } from "../scripts/lib/model.ts";
 import { checkPlan } from "../scripts/lib/plan.ts";
+import { PLACED_HOLD_REASON } from "../scripts/lib/placement.ts";
 import { readStamp } from "../scripts/lib/render.ts";
 import { fetchSnapshot } from "../scripts/lib/tracker-read.ts";
 import { initPlan } from "../scripts/plan-epic.ts";
@@ -192,16 +193,15 @@ describe("a dozen-row epic, end to end", () => {
     );
     const next = initPlan(snap);
     expect(next.intent).toBe(p.intent);
-    // The recorded lanes come back in the order the step table lists them.
+    // The recorded lanes come back in the order the step table lists them;
+    // a new child nothing ties to a sibling stands in a lane of its own.
     expect(next.lanes.map((l) => l.name).sort()).toEqual([
-      "TODO — assign by conflict surface",
+      "ENG-20 — added after planning",
       "features",
       "foundation",
       "review",
     ]);
-    expect(next.lanes.find((l) => l.name.startsWith("TODO"))?.issues).toEqual([
-      "ENG-20",
-    ]);
+    expect(next.placed).toEqual([{ issue: "ENG-20", assessed: false }]);
     expect(next.edges.map((e) => `${e.from}>${e.to}`).sort()).toEqual(
       p.edges.map((e) => `${e.from}>${e.to}`).sort(),
     );
@@ -209,15 +209,23 @@ describe("a dozen-row epic, end to end", () => {
     expect(next.gates).toEqual(p.gates);
     expect(next.notes).toEqual(p.notes);
     expect(next.batches).toEqual(p.batches);
-    // The placeholder lane is refused until a person places the child.
-    expect(checkPlan(snap, next).join("\n")).toContain("still a placeholder");
-
-    next.lanes = next.lanes.filter((l) => !l.name.startsWith("TODO"));
-    next.lanes.find((l) => l.name === "features")?.issues.push("ENG-20");
+    // Nothing is left to fill in: the child is placed, with no edge.
     expect(checkPlan(snap, next)).toEqual([]);
     const cs = computeChangeset(snap, next);
     // The new child already sits where the rule puts it (one below the
-    // epic): only the section is rendered again.
+    // epic): only the section is rendered again, with the child held as a
+    // human gate until a session has assessed it.
     expect(cs.rows.map((r) => r.key.split(":")[0])).toEqual(["render"]);
+    const render = cs.rows[0]?.op;
+    expect(render?.op === "renderPlan" ? render.markdown : "").toContain(
+      `ENG-20 — human: ${PLACED_HOLD_REASON}`,
+    );
+
+    // Assessed, the child is an ordinary step.
+    next.placed = [{ issue: "ENG-20", assessed: true }];
+    const assessed = computeChangeset(snap, next).rows[0]?.op;
+    expect(
+      assessed?.op === "renderPlan" ? assessed.markdown : "",
+    ).not.toContain(PLACED_HOLD_REASON);
   });
 });
