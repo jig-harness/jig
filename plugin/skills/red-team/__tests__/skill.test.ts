@@ -17,7 +17,7 @@ describe("SKILL.md", () => {
       "Red-team a requirements or architecture document",
     );
     expect(description).toContain(
-      "Not for code, a diff or a plan (use review instead)",
+      "Not for code, a diff or a plan (use review)",
     );
     expect(description.length).toBeLessThanOrEqual(512);
   });
