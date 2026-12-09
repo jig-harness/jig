@@ -17,6 +17,7 @@
  * format.
  */
 
+import { Defect } from "../../../../shared/errors.ts";
 import { ANY_KEY_SOURCE } from "./tracker/keys.ts";
 
 export const DEFAULT_BLOCK = "execution-plan-v1";
@@ -62,12 +63,44 @@ const text = (v: unknown): v is string =>
 /** Rendered inline as prose, so a newline could open a block the plan never had. */
 const line = (v: unknown): v is string => text(v) && !/[\r\n]/.test(v);
 
-/** Render a plan as its fenced block (the writer's form). */
+/** Render a plan as its fenced block (the writer's form, unchecked: see `writeExecutionPlan`). */
 export function renderExecutionPlan(
   plan: ExecutionPlan,
   block = DEFAULT_BLOCK,
 ): string {
   return `\`\`\`${block}\n${JSON.stringify(plan, null, 2)}\n\`\`\``;
+}
+
+/**
+ * The block a planner writes: `renderExecutionPlan`'s text, accepted only
+ * after `readExecutionPlan` has read it back as the same plan. A plan the
+ * reader would refuse (an unknown field, a band that contradicts an edge, a
+ * line break in a reason) throws here, before anything is written to a
+ * tracker. The one module holds the reader and the writer, so the two cannot
+ * drift apart.
+ */
+export function writeExecutionPlan(
+  plan: ExecutionPlan,
+  block = DEFAULT_BLOCK,
+): string {
+  const text = renderExecutionPlan(plan, block);
+  const back = readExecutionPlan(`## Execution Plan\n\n${text}\n`, block);
+  if (JSON.stringify(back) !== JSON.stringify(JSON.parse(JSON.stringify(plan))))
+    throw new Defect(
+      `The ${block} block does not read back as the plan it was written from`,
+    );
+  return text;
+}
+
+/**
+ * Whether a description carries the stamp `/jig:plan-epic` ends its section
+ * with. A stamped plan is the planner's own: a relation a person removed is
+ * re-planned, not written back from the block.
+ */
+export function hasPlannerStamp(description: string): boolean {
+  return /^\s*`plan-epic:v[12](?: planned=\S+)? structure=[0-9a-f]{12} render=[0-9a-f]{12}`\s*$/m.test(
+    description,
+  );
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
