@@ -125,6 +125,7 @@ strict:
   - issue_tracker.linear
   - issue_tracker.linear.app
   - docs.index
+  - plan_epic
   - resolve_conflicts
   - review.lenses
   - reflection
@@ -1657,6 +1658,17 @@ fields:
   explain.figure_build_command:
     type: command
     read_by: [explain]
+
+  plan_epic.ops_check_command:
+    type: any
+    read_by: [plan-epic]
+    since: 0.394.0
+  plan_epic.max_plan_age_days:
+    type: number
+    min: 0
+    default: 30
+    read_by: [plan-epic]
+    since: 0.394.0
 
   reflection.enabled:
     type: boolean

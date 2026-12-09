@@ -65,6 +65,25 @@ criteria:
       - "every copy of the taxonomy's key sets (a configuration's type list, an issue template's flag table) is checked for exact equality with the taxonomy; a check over the configuration's copies alone counts for those copies only"
     since: 0.19.0
 
+  - id: epic-plan-kept-current
+    level: standard
+    requires: convention
+    since: 0.394.0
+    statement: >-
+      An epic's children run on an execution plan the tracker holds: each real
+      dependency between them is the tracker's own relation and the epic's
+      description carries the plan block the pickup and the dispatcher read,
+      and the plan is re-worked when the epic's shape moves — the mechanical
+      changes applied on their own and the changes that need judgment shown as
+      one approval — rather than an order living in prose a reader cannot
+      check.
+    observe:
+      - "a dependency between an epic's children is a native relation of the tracker; an order that lives only in prose, labels or a naming convention is not credited"
+      - "the epic's description carries its execution plan (the block the pickup and the dispatcher read, `execution-plan-v1` or the tracker's equivalent), ending with a stamp naming the tool that wrote it, so a reader can tell a plan a tool owns from one written by hand"
+      - "re-planning applies the mechanical changes on their own (a stale blocker removed, a done or canceled child dropped, the section re-rendered) and shows the changes that need judgment — closures, priority changes, dropped relations — as one approval a person sees, never writing them unasked"
+      - "a plan that no longer matches the tracker, or one past a declared age, is noticed: a lint or sweep lists it however well it renders"
+      - "with Jig's plugin: `/jig:plan-epic` writes and keeps the section; `plan_epic.max_plan_age_days` sets the age after which `lint` and `sweep` call a plan old, and `plan_epic.ops_check_command`, where a repository keeps operator steps outside the tracker, answers whether a child waiting on one is complete, and only its answer of complete with evidence lets the planner propose the child's closure"
+
   - id: epic-closure-requires-acceptance
     level: standard
     requires: convention

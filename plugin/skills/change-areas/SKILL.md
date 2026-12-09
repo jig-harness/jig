@@ -1,6 +1,6 @@
 ---
 name: change-areas
-description: "Resolve a change against the repository's change-area catalog: which areas a diff touches, which checks, reviews, labels and post-deploy actions it owes; check the catalog's invariants; add or edit an area. Use before hand-writing a path glob that classifies files, when editing the catalog, or when asked what a change must run or who must review it."
+description: "Resolve a change against the repository's change-area catalog: which areas a diff touches, which checks, reviews, labels and post-deploy actions it owes; check the catalog's invariants; add or edit an area. Use before hand-writing a path glob that classifies files, when editing the catalog, or to learn what a change must run or who reviews it."
 argument-hint: "[impact | validate | author | consume]"
 allowed-tools: "Read Bash(bun *) Bash(git *)"
 ---

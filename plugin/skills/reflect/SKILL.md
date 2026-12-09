@@ -1,6 +1,6 @@
 ---
 name: reflect
-description: "Record what this session learned about the repository's scaffolding (instructions, skills, gates, reviewer configuration): gather the worktree's journal, merge duplicates, name each finding's class, escalate a recurring class to one tracker issue, and contribute the rest to the shared reflection store. Use at a natural end: a converged drive, an addressed review, the end of a session, before a worktree is removed."
+description: "Record what this session learned about the repository's scaffolding (instructions, skills, gates, reviewer configuration): gather the worktree's journal, merge duplicates, class each finding, escalate a recurring class to one tracker issue, and contribute the rest to the shared reflection store. Use at a natural end: a converged drive, an addressed review, a session's end."
 argument-hint: "[--quick | --comprehensive]"
 allowed-tools: "Read Grep Glob Bash(bun *) Bash(git *)"
 ---

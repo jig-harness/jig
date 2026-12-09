@@ -120,7 +120,9 @@
  *
  * `sync-plan-blocks` writes the dependency edges of an epic's execution plan
  * as `blocks` relations the tracker lacks, so a dependency is stated in both
- * places; run it after the plan is written.
+ * places; run it after a plan the planner did not write. A plan that carries
+ * the stamp of `/jig:plan-epic` is skipped, with the reason in the report
+ * (`"stamped": true`) and nothing written: run `/jig:plan-epic` on that epic.
  *
  * Output: JSON on stdout. Exit codes: 0 done, 2 usage (usage text), 1 the
  * operation failed (reason on stderr), 3 refused (a well-formed request the

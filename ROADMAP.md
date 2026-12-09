@@ -59,14 +59,16 @@ with others through the same interface.
 
 ### 56. The epic planner: every epic planned, and its plan kept current
 
-An epic's children run side by side only when the epic carries an execution
-plan, and today nothing writes one. `/jig:plan-epic` reads an epic and its
-children on GitHub Issues, Linear or Jira. It records each real dependency
-as the tracker's own relation, and writes the plan the pickup and the
-dispatcher read. Run again, it keeps the plan current: mechanical changes
-apply on their own, and changes that need judgment wait for one approval.
-The feature delivery module gains an acceptance stage and the execution
-plan as a stated practice.
+`/jig:plan-epic` reads an epic and its children on GitHub Issues, Linear or
+Jira. It records each real dependency as the tracker's own relation, and
+writes the plan the pickup and the dispatcher read. Children start side by
+side where nothing orders them.
+
+Next, filing hands its epic to the planner, and the holds and order become
+data a view can show. After that come each step's expected paths and a plan
+kept current: mechanical changes apply on their own, and one approval covers
+the rest. The feature delivery module then gains an acceptance stage and the
+execution-plan practice.
 
 ### 50. What the line hands a person: each class of need settled at its source
 
