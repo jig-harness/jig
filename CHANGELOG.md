@@ -404,6 +404,26 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.393.0] - 2026-12-09
+
+### Changed
+
+- Dispatch: an epic assigned to a served person or to the factory identity
+  is released for work when its own state is one `do_item.claim_from`
+  allows, or `in_progress`. Its not-started children (triage, backlog or
+  unstarted) are then eligible as if they were in the epic's start state,
+  so moving the epic to an allowed state starts its children without moving
+  each one; a child epic released this way releases its own children. The
+  release only adds eligibility: a child in the `blocked` state or any
+  started or closed state, or in a status that maps to no canonical state
+  (a parking status, at any level of the ancestry), a person's hold, its
+  blockers, its repository label and the epic's execution plan apply as
+  before. The launch recheck
+  and the served claim (`claim --for`, `claim --factory-ancestor`) read the
+  live ancestry and apply the same rule; a child no released epic covers
+  keeps the `claim_from` refusal. `/jig:audit`'s served-states warning says
+  so.
+
 ## [0.392.5] - 2026-12-09
 
 ### Fixed
@@ -14187,7 +14207,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.392.5...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.393.0...HEAD
+[0.393.0]: https://github.com/jig-harness/jig/compare/v0.392.5...v0.393.0
 [0.392.5]: https://github.com/jig-harness/jig/compare/v0.392.4...v0.392.5
 [0.392.4]: https://github.com/jig-harness/jig/compare/v0.392.3...v0.392.4
 [0.392.3]: https://github.com/jig-harness/jig/compare/v0.392.2...v0.392.3
