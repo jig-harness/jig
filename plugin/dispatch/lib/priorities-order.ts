@@ -207,7 +207,7 @@ function withoutPaused(
   }
 
   const kept = [];
-  const removed = [];
+  const removed: string[] = [];
   for (const member of members) {
     const hold = blocked(member.key);
     if (hold === null) kept.push(member);
@@ -220,6 +220,12 @@ function withoutPaused(
     }
   }
   if (removed.length === 0) return action;
+  if (partsOf(action) !== null)
+    return regroup(
+      action,
+      membersOf(action).filter((k) => !removed.includes(k)),
+      `${removed.join(", ")} left out under the priorities policy`,
+    );
   const { batchItems: _, ...evidence } = action.evidence;
   return {
     ...action,

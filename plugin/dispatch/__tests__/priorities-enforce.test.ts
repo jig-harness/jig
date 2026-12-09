@@ -586,6 +586,58 @@ describe("a batch whose members stand apart in the enforced order", () => {
     expect(actions[2]).toBe(batch);
   });
 
+  it("splits two batches whose members alternate into a pickup each", () => {
+    const { ranking: out, classes } = ranking();
+    const { actions } = enforcePickupOrder(
+      [planned(["#101", "#102"]), planned(["#201", "#103"])],
+      out,
+      classes,
+    );
+    expect(shape(actions)).toEqual([["#101"], ["#201"], ["#102"], ["#103"]]);
+  });
+
+  it("splits off an unranked member that ranked work stands ahead of", () => {
+    const { ranking: out, classes } = ranking();
+    const { actions, order } = enforcePickupOrder(
+      [planned(["#101", "#900"]), own("#201")],
+      out,
+      classes,
+    );
+    expect(shape(actions)).toEqual([["#101"], ["#201"], ["#900"]]);
+    expect(order.starts.at(-1)?.unranked).toBe(true);
+  });
+
+  it("keeps every other action in its place, the pieces of a split batch following at the last pickup's", () => {
+    const { ranking: out, classes } = ranking();
+    const rearm: Action = { ...pickup("PR #7"), stage: "rearm" };
+    const { actions } = enforcePickupOrder(
+      [planned(["#101", "#102"]), rearm, own("#201")],
+      out,
+      classes,
+    );
+    expect(actions.map((a) => a.target)).toEqual([
+      "#101",
+      "PR #7",
+      "#201",
+      "#102",
+    ]);
+  });
+
+  it("drops a paused member's own pickup from the batch it leaves", () => {
+    const { ranking: out, classes } = ranking({ tactical: 0 });
+    const { actions, order } = enforcePickupOrder(
+      [planned(["#102", "#202", "#103"])],
+      out,
+      classes,
+    );
+    expect(shape(actions)).toEqual([["#102", "#103"]]);
+    expect(actions[0]?.batchParts?.map((p) => p.target)).toEqual([
+      "#102",
+      "#103",
+    ]);
+    expect(order.withheld.map((w) => w.target)).toEqual(["#202"]);
+  });
+
   it("lets a paused lead's members start without it, under one of their own", () => {
     const { ranking: out, classes } = ranking({ tactical: 0 });
     const { actions, order } = enforcePickupOrder(
