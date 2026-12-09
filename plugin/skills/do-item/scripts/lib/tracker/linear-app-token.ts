@@ -518,13 +518,13 @@ export function appTokenSource(options: AppTokenOptions): AppTokenSource {
         file,
         async () => {
           const cache = readCache(file);
+          const previous: AppToken | null = cache.token;
           if (usable(cache.token, refused)) return ok(cache.token);
           const got = await obtainOutsideLock(options, signal);
           if (got.ok) {
             // Team records belong to the application that was asked.
             const sameApp =
-              cache.token === null ||
-              cache.token.credential === got.value.credential;
+              previous === null || previous.credential === got.value.credential;
             saveCache(file, options.dir, {
               ...cache,
               teams: sameApp ? cache.teams : {},
