@@ -17,7 +17,7 @@ release: minor
   and renewed a day before it expires. A team the application cannot see (an
   application sees public teams only) is read through the personal key, and
   the process says so once. An issue of a team the application cannot see
-  is left out of a list the application reads (a queue, an issue's
+  is expected to be left out of a list (assumed, not yet confirmed live) the application reads (a queue, an issue's
   relations, parent or children), so a workspace whose issues relate across
   private and public teams should leave the setting unset. A token cache
   that cannot be written never fails a read: the read goes on the personal

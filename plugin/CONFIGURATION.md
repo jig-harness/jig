@@ -1079,6 +1079,11 @@ on the application only when the application can see it.
   next. A cache that cannot be written never fails a read. A spent application limit
   fails the read as a spent personal key does; its reads never move onto
   the person's limit.
+- **A changed application.** The cache is keyed by the reference to the
+  client id, so pointing that reference at another application's id leaves
+  the old token in use until it expires; the team records are dropped when
+  the next token comes from a different application. Clear
+  `$JIG_HOME/linear-app/` when changing the application.
 - **Private teams.** An application sees public teams only. Before its
   first read, the adapter asks on the application token whether it can see
   `issue_tracker.team`, keeps the answer in the cache and asks again after a
@@ -1089,9 +1094,10 @@ on the application only when the application can see it.
   "forbidden"), and that read is sent again on the personal key.
 - **Issues across private and public teams.** A read that lists issues
   (a team's queue, an issue's relations, its parent or children, the issues
-  that changed since the last tick) leaves out an issue of a team the
-  application cannot see, rather than reporting it: Linear answers the list
-  without it. So where issues of the configured team relate to issues of a
+  that changed since the last tick) is expected to leave out an issue of a team
+  the application cannot see, rather than report it (Linear answering the
+  list without it; this is assumed, not yet confirmed against a live
+  workspace). So where issues of the configured team relate to issues of a
   private team (a blocker, a parent, a sub-issue), the application's reads
   miss those links and the dispatcher may start work a private issue
   blocks. Such a workspace should leave `issue_tracker.linear.app` unset

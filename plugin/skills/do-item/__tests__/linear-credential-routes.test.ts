@@ -94,6 +94,22 @@ describe("the Linear credential map", () => {
     });
   });
 
+  it("reads every document a source opens, so a construction form the scan cannot read fails here", () => {
+    const unread: string[] = [];
+    for (const file of linearFiles) {
+      const text = readFileSync(file, "utf8");
+      // A template literal that opens a GraphQL document.
+      const opened = [
+        ...text.matchAll(/`\s*(?:query|mutation)\s+[^`\n]*[({]\s*$/gm),
+      ].length;
+      const named =
+        [...text.matchAll(/\b(?:query|mutation)\s+[A-Z]\w*\s*[({]/g)].length +
+        dynamicNames(text);
+      if (opened > named) unread.push(relative(PLUGIN, file));
+    }
+    expect(unread).toEqual([]);
+  });
+
   it("sends every mutation on the personal key", () => {
     const mutations = linearFiles.flatMap((file) =>
       [...readFileSync(file, "utf8").matchAll(/\bmutation\s+([A-Z]\w*)/g)].map(

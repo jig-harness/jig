@@ -148,7 +148,11 @@ export function routedTransport(options: RoutedOptions): LinearTransport {
     let refusal = "";
     for (let attempt = 0; attempt < 2; attempt++) {
       const token = await source.token(refused, signal);
-      if (!token.ok) return tokenFallback(token.failure.reason);
+      if (!token.ok) {
+        if (signal?.aborted === true)
+          throw signal.reason ?? new Error("aborted");
+        return tokenFallback(token.failure.reason);
+      }
       try {
         return {
           data: await appTransport(token.value)(query, variables, signal),
@@ -183,7 +187,7 @@ export function routedTransport(options: RoutedOptions): LinearTransport {
       return null;
     }
     const visible = teamNodes(answer.data) > 0;
-    const { change, written } = await source.recordTeam(key, visible);
+    const { change, written } = await source.recordTeam(key, visible, signal);
     const finding = visible
       ? `Linear: team ${key} is visible to the application; its reads go on the application token`
       : `Linear: team ${key} is not visible to the application (an application sees public teams only); its reads go on the personal key`;
@@ -200,8 +204,14 @@ export function routedTransport(options: RoutedOptions): LinearTransport {
     if (team === null) return Promise.resolve(false);
     const now = clock();
     if (visibility === null || now - visibility.at >= TEAM_RECHECK_MS) {
+      // A record read from the cache expires when it did, not a full interval later.
+      const known = source.team(team);
+      const at =
+        known !== null && now - known.checkedAt < TEAM_RECHECK_MS
+          ? known.checkedAt
+          : now;
       const visible = checkTeam(team, signal);
-      visibility = { at: now, visible };
+      visibility = { at, visible };
       // An unlearned or failed answer is asked again on the next call.
       visible.then(
         (v) => {
@@ -226,6 +236,7 @@ export function routedTransport(options: RoutedOptions): LinearTransport {
         return { fallback: null, key: "team" };
       return await sendApp(query, variables, signal);
     } catch (err) {
+      if (signal?.aborted === true) throw err;
       if (unseen(err)) return { fallback: null, key: "unseen" };
       if (localFault(err)) return tokenFallback(message(err));
       throw err;

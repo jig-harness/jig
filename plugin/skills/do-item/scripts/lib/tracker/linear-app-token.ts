@@ -133,7 +133,11 @@ export interface AppTokenSource {
   /** The team's record; `null` when there is none. */
   team(key: string): TeamRecord | null;
   /** Record whether the team is visible, and what that changed; never fails. */
-  recordTeam(key: string, visible: boolean): Promise<TeamWrite>;
+  recordTeam(
+    key: string,
+    visible: boolean,
+    signal?: AbortSignal,
+  ): Promise<TeamWrite>;
 }
 
 /** Resolves a credential reference to its value. */
@@ -435,6 +439,22 @@ const passing = (outcome: TokenOutcome): Renewal => ({
   holds: false,
 });
 
+/** `obtain`, whose own defects stay what they are: an exception from it is a failure of its own class, not a cache failure. */
+async function obtainOutsideLock(
+  options: AppTokenOptions,
+  signal: AbortSignal | undefined,
+): Promise<TokenOutcome> {
+  try {
+    return await obtain(options, signal);
+  } catch (error) {
+    if (cancelled(signal)) throw error;
+    const said = error instanceof Error ? error.message : String(error);
+    return tokenFailure("invalid", `the request could not be made (${said})`, {
+      cause: error,
+    });
+  }
+}
+
 /** What a throw from the lock or the cache means: the caller's cancellation (this call only), else a token failure that holds the application off. */
 function renewalThrew(
   error: unknown,
@@ -499,9 +519,18 @@ export function appTokenSource(options: AppTokenOptions): AppTokenSource {
         async () => {
           const cache = readCache(file);
           if (usable(cache.token, refused)) return ok(cache.token);
-          const got = await obtain(options, signal);
-          if (got.ok)
-            saveCache(file, options.dir, { ...cache, token: got.value });
+          const got = await obtainOutsideLock(options, signal);
+          if (got.ok) {
+            // Team records belong to the application that was asked.
+            const sameApp =
+              cache.token === null ||
+              cache.token.credential === got.value.credential;
+            saveCache(file, options.dir, {
+              ...cache,
+              teams: sameApp ? cache.teams : {},
+              token: got.value,
+            });
+          }
           return got;
         },
         { ...lock, ...(signal === undefined ? {} : { signal }) },
@@ -538,7 +567,7 @@ export function appTokenSource(options: AppTokenOptions): AppTokenSource {
     team(key) {
       return readCache(file).teams[key] ?? null;
     },
-    async recordTeam(key, visible) {
+    async recordTeam(key, visible, signal) {
       const known = readCache(file).teams[key];
       const change: TeamChange =
         known === undefined
@@ -556,7 +585,7 @@ export function appTokenSource(options: AppTokenOptions): AppTokenSource {
               teams: { ...cache.teams, [key]: { visible, checkedAt: clock() } },
             });
           },
-          lock,
+          { ...lock, ...(signal === undefined ? {} : { signal }) },
         );
         return { change, written: locked?.value === true };
       } catch (error) {

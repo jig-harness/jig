@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
+import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 import {
   chmodSync,
   mkdirSync,
@@ -386,7 +387,9 @@ describe("Linear calls with an application beside the personal key", () => {
     ]);
   });
 
-  const unprivileged = process.platform !== "win32" && process.getuid?.() !== 0;
+  const unprivileged =
+    !skipsOnWindows("file-system", "directory modes are POSIX") &&
+    process.getuid?.() !== 0;
 
   it.skipIf(!unprivileged)(
     "reads through the personal key when the token cache cannot be written",
@@ -545,7 +548,9 @@ describe("the transport a repository's configuration builds", () => {
     expect(dispatchCredential(transport)).toBe(PERSONAL_KEY);
   });
 
-  it.skipIf(process.platform === "win32")(
+  it.skipIf(
+    skipsOnWindows("file-system", "the fixture command is a POSIX script"),
+  )(
     "never runs a credential command found in the repository's checkout",
     async () => {
       const root = scratch();

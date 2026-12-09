@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
+import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 import {
   chmodSync,
   mkdirSync,
@@ -274,7 +275,10 @@ describe("a Linear application's token", () => {
     expect(statSync(appCacheFile(dir, SETTINGS)).mode & 0o777).toBe(0o600);
   });
 
-  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  it.skipIf(
+    skipsOnWindows("file-system", "directory modes are POSIX") ||
+      process.getuid?.() === 0,
+  )(
     "fails as a token failure, never a throw, when its cache cannot be written, and is not asked again for a while",
     async () => {
       const dir = scratch();
