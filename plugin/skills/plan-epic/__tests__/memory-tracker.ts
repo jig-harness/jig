@@ -19,6 +19,7 @@ import type {
 import type {
   Issue,
   IssuePatch,
+  NewIssue,
 } from "../../do-item/scripts/lib/tracker/port.ts";
 import type { PlanTracker } from "../scripts/lib/tracker-read.ts";
 
@@ -35,6 +36,8 @@ export interface MemIssue {
   assignee: string | null;
   parent: string | null;
   isEpic: boolean;
+  /** The type facet. */
+  type: string | null;
 }
 
 const STATES: Record<CanonicalState, { name: string; type: string }> = {
@@ -70,6 +73,7 @@ export function memoryIssue(
     assignee: null,
     parent: null,
     isEpic: false,
+    type: null,
     ...over,
   };
 }
@@ -84,6 +88,8 @@ export class MemoryTracker implements PlanTracker {
   duplicates: Array<[string, string]> = [];
   related: Array<[string, string]> = [];
   readonly comments = new Map<string, string[]>();
+  /** Comments another author wrote: no `self` flag and no association. */
+  readonly foreignComments = new Map<string, string[]>();
   /** Every write, in order, as `operation key …`. */
   readonly writes: string[] = [];
   /** Every read, in order. */
@@ -168,7 +174,7 @@ export class MemoryTracker implements PlanTracker {
       ),
       assignee: issue.assignee,
       project: null,
-      type: null,
+      type: issue.type,
       priority: issue.priority,
       size: issue.size,
     };
@@ -243,7 +249,10 @@ export class MemoryTracker implements PlanTracker {
 
   async listComments(key: string): Promise<IssueComment[]> {
     this.guard("listComments", key, false);
-    return this.commentsOn(key).map((body) => ({ body }));
+    return [
+      ...this.commentsOn(key).map((body) => ({ body, self: true })),
+      ...(this.foreignComments.get(key) ?? []).map((body) => ({ body })),
+    ];
   }
 
   async listRelations(key: string): Promise<IssueRelation[]> {
@@ -297,9 +306,41 @@ export class MemoryTracker implements PlanTracker {
     this.issue(key).state = STATES[state];
   }
 
+  async createIssue(
+    spec: NewIssue,
+  ): Promise<{ identifier: string; url: string | null }> {
+    this.guard("createIssue", spec.title, true);
+    const identifier = `ENG-${100 + this.issues.size}`;
+    this.add(
+      memoryIssue(identifier, {
+        title: spec.title,
+        description: spec.description,
+        labels: spec.labels,
+        isEpic: spec.labels.includes("epic"),
+        type: spec.type ?? null,
+        parent: spec.parent ?? null,
+        priority: spec.priority ?? 0,
+      }),
+    );
+    return { identifier, url: this.issue(identifier).url };
+  }
+
+  async searchIssues(text: string): Promise<IssueSummary[]> {
+    this.guard("searchIssues", text, false);
+    return [...this.issues.values()]
+      .filter((i) => `${i.title}\n${i.description}`.includes(text))
+      .map((c) => ({
+        identifier: c.identifier,
+        title: c.title,
+        state: c.state,
+        labels: c.labels,
+      }));
+  }
+
   async updateIssue(key: string, patch: IssuePatch): Promise<void> {
     this.guard("updateIssue", `${key} ${Object.keys(patch).join(",")}`, true);
     const issue = this.issue(key);
+    if (patch.parent !== undefined) issue.parent = patch.parent;
     if (patch.priority !== undefined) issue.priority = patch.priority;
     if (patch.description !== undefined)
       issue.description = this.rewriteMarkdown(patch.description);

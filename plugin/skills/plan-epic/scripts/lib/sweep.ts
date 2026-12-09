@@ -44,7 +44,7 @@ export function planStatusFromFindings(findings: Finding[]): PlanStatus {
 
 export function computeEpicHealth(
   snap: Snapshot,
-  options: { nowMs?: number; maxAgeDays?: number } = {},
+  options: Parameters<typeof lint>[1] = {},
 ): EpicHealth {
   const findings = lint(snap, options);
   const findingCounts = { error: 0, warn: 0, info: 0 };
