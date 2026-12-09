@@ -16,6 +16,7 @@
  * | `nudges` | session and waiting episode | one nudge per episode, its delivery marked once |
  * | `followup_outcomes` | repository and merged pull request | the latest attempt's outcome, with the question its pass stopped on and that question's routine class |
  * | `followup_releases` | repository and merged pull request | the one stale claim the tick released, pending until the forge deleted its marker |
+ * | `followup_terminal_waivers` | repository, merged pull request and workspace | a person's waiver of that workspace's unreportable terminals for the follow-up, written once by the answer that chose to start it |
  * | `idle` | repository and claimed item | the stall clock starts once |
  * | `pr_unread` | repository | the first unread open pull request listing in the current outage |
  * | `holds` | repository and pull request held behind another in a serialized area | the hold's start, written with its event row |
@@ -764,6 +765,18 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   { additive: true, sql: LAUNCH_IDENTITY_SCHEMA },
   { additive: true, sql: PICKUP_CLAIM_ATTEMPTS_SQL },
+  {
+    // A person's waiver of a workspace's unreportable terminals for one merged pull request's follow-up (`followup-waivers.ts`).
+    additive: true,
+    sql: `CREATE TABLE followup_terminal_waivers (
+      repo TEXT NOT NULL,
+      pr INTEGER NOT NULL,
+      workspace TEXT NOT NULL,
+      answered_by TEXT NOT NULL,
+      at TEXT NOT NULL,
+      PRIMARY KEY (repo, pr, workspace)
+    );`,
+  },
 ];
 
 /**

@@ -76,6 +76,7 @@ import { testLockNote } from "./test-lock-waits.ts";
 import { holds, type ReadRecord, targetOf } from "./launches.ts";
 import { followupFailedNotice, staleClaimNotice } from "./notices.ts";
 import { followupUnreportedNeed } from "./followup-unreported.ts";
+import { type TerminalWaivers, waivedFor } from "./followup-waivers.ts";
 import type { SessionsReport, Workspace } from "./runtime/port.ts";
 import { localRecoverySpent } from "./no-cause-stops.ts";
 import { RECOVERY_FACTS } from "./recovery-facts.ts";
@@ -125,6 +126,8 @@ export interface FollowupInput {
   rerunsHeld: string | null;
   /** The launch records of follow-ups whose spent pending arm the tick read again as settled (`arm-reread.ts`). */
   armsSettled?: ReadonlySet<string>;
+  /** The unreportable terminals a person waived, by pull request and workspace. */
+  terminalWaivers?: TerminalWaivers;
   nowMs: number;
 }
 
@@ -133,6 +136,7 @@ type Want = (
   action: Action,
   joined: (w: Workspace) => boolean,
   recover?: (workspace: string, reason: string) => Action,
+  settled?: (w: Workspace) => boolean,
 ) => void;
 
 function age(createdAt: string, nowMs: number): string {
@@ -773,6 +777,7 @@ function wantFollowup(
       false,
       action,
     ),
+    waivedFor(input.terminalWaivers, pr.number),
   );
 }
 

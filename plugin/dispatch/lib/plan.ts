@@ -122,6 +122,8 @@ export interface PlanInput {
   rerunsHeld?: string | null;
   /** The launch records of follow-ups whose spent pending arm the tick read again as settled (`arm-reread.ts`). */
   armsSettled?: ReadonlySet<string>;
+  /** The unreportable terminals a person waived for a merged pull request's follow-up, by pull request and workspace (`followup-waivers.ts`). */
+  terminalWaivers?: import("./followup-waivers.ts").TerminalWaivers;
   sessions: SessionsReport;
   /** Each pull request's creation time; a pickup's pull request is one created after its launch. */
   created?: ReadonlyMap<number, string>;
@@ -213,8 +215,9 @@ export function planTick(input: PlanInput): Plan {
     action: Action,
     joined: (w: Workspace) => boolean,
     recover?: Recover,
+    settled?: (w: Workspace) => boolean,
   ): void {
-    const held = holding(sessions, joined);
+    const held = holding(sessions, joined, settled);
     if (held.kind === "unknown") {
       const need = unreportedAction(action, held, recover);
       if (need !== null) {
@@ -287,6 +290,9 @@ export function planTick(input: PlanInput): Plan {
         owner: input.shared?.owner ?? true,
         retried: input.retried ?? new Set(),
         rerunsHeld: input.rerunsHeld ?? null,
+        ...(input.terminalWaivers === undefined
+          ? {}
+          : { terminalWaivers: input.terminalWaivers }),
         ...(input.armsSettled === undefined
           ? {}
           : { armsSettled: input.armsSettled }),

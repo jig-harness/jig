@@ -235,13 +235,15 @@ function needsPersonFacts(
   if (holder !== null && branch !== null)
     return { kind: "checkout", target, branch, path: holder };
   // A held drive moves once its hold is settled: re-arming it would be refused.
-  // A follow-up's need is no drive's: it moves once its workspace is settled.
-  if (
-    pr === null ||
-    text(evidence, "heldSince") !== null ||
-    text(evidence, "stage") === "followup"
-  )
-    return null;
+  // A follow-up's need is no drive's: it is framed by what holds it, its
+  // workspace's unreportable terminals.
+  if (text(evidence, "stage") === "followup") {
+    const workspace = text(evidence, "workspace");
+    return pr === null || workspace === null
+      ? null
+      : { kind: "followup-terminals", pr, workspace };
+  }
+  if (pr === null || text(evidence, "heldSince") !== null) return null;
   const exit = evidence.exit;
   const readReason = text(evidence, "probeReason");
   const readFailure =
@@ -271,7 +273,7 @@ function stationOf(
   action: Action,
   stage: string | null,
 ): AnswerStation {
-  if (key === "followup") return "followup";
+  if (key === "followup" || key === "terminals") return "followup";
   if (key === "pickup") return "pickup";
   if (key === "drive") return "drive";
   return (

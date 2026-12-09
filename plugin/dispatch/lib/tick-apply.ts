@@ -90,6 +90,7 @@ import { stationContextOf } from "./line-station.ts";
 import { releaseStationOn, settleReleaseHandoff } from "./release-handoff.ts";
 import { settleStationAnswers } from "./station-answers.ts";
 import { stationPorts } from "./station-ports.ts";
+import { readTerminalWaivers, waivedFor } from "./followup-waivers.ts";
 import type { ActionBook } from "./failures.ts";
 import type {
   ApplyStage,
@@ -580,6 +581,8 @@ async function applyStages(
             sessions: fresh,
             shared: inputs.shared,
             ...closeTabsOf(runtime, apply),
+            waived: (pr: number) =>
+              waivedFor(readTerminalWaivers(repo.slug, apply.root), pr),
             ...(labels === null
               ? {}
               : {

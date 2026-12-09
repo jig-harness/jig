@@ -6,6 +6,7 @@
  * | Step | Checks first | Does |
  * | --- | --- | --- |
  * | run a follow-up again | the `followup` stage is on; no hold label; the earliest trusted marker is still the one the need names, this host's tick's, not marked done; no session holds the pull request | deletes that marker, so a later tick starts the follow-up again |
+ * | start a follow-up despite a workspace's unreportable terminals | the `followup` stage is on; no hold label; no trusted marker carries an end | records the waiver for that pull request and workspace, so a later tick reads its unreportable terminals as settled and starts the follow-up under its usual checks |
  * | record a follow-up done | the same | marks that marker done where it stands, as a follow-up run by hand leaves it |
  * | release a pickup's claim | the `pickup` stage is on; the tracker reads; no session holds the item; the line knows of no open pull request that carries it | moves the item to the first state a pickup starts from |
  * | continue a whole-batch question | the `pickup` stage is on; the tracker reads; the item is the anchor of the ended batch's question that names no member, and an open pull request or its `pr_open` state carries it; a member is left that the pass never claimed, the record still holds, no session holds and the tracker reads unclaimed (no later pickup took it) | releases those members in the launch record, leaving the anchor claimed, for the next pickup of one of them to be handed the answer |
@@ -36,6 +37,7 @@ import { listCommentsKept } from "../../shared/records/comment-pages.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { stateRoot } from "../receipts.ts";
 import { readMarkers } from "./followup-marker.ts";
+import { recordTerminalWaiver } from "./followup-waivers.ts";
 import { openPullRequest, pullRequestLabels } from "./forge.ts";
 import { holding } from "./holding.ts";
 import { commandLabel, hasCommand } from "./labels.ts";
@@ -208,6 +210,43 @@ async function rerunFollowup(
         `deleted marker comment ${marker}; a later tick starts the follow-up of PR #${pr} again`,
       )
     : released;
+}
+
+/** The checks a waiver of a follow-up's unreportable terminals makes before it is recorded: the stage is on and no hold label stands. */
+async function startFollowup(
+  inputs: StationInputs,
+  pr: number,
+  workspace: string,
+  by: string,
+): Promise<Outcome<string, "refused">> {
+  const fault = stageOff(inputs, "followup") ?? (await heldBy(inputs, pr));
+  if (fault !== null) return refused(fault);
+  const claims = await inputs.shared.records.list(
+    { repo: inputs.repo.slug, pr },
+    "followup",
+  );
+  if (!claims.ok)
+    return refused(
+      `the follow-up markers of PR #${pr} do not read: ${claims.failure.reason}`,
+    );
+  if (
+    claims.value.some(
+      (c) => c.trusted && c.says.ok && c.says.value.end !== null,
+    )
+  )
+    return refused(`the follow-up of PR #${pr} has ended already`);
+  const recorded = recordTerminalWaiver(
+    inputs.repo.slug,
+    pr,
+    workspace,
+    by,
+    inputs.root,
+  );
+  return recorded.ok
+    ? ok(
+        `settled the terminals in ${workspace} for the follow-up of PR #${pr}; a later tick starts it under its usual checks`,
+      )
+    : refused(recorded.failure.reason);
 }
 
 async function doneFollowup(
@@ -851,6 +890,8 @@ export function stationPorts(inputs: StationInputs): StationPorts {
       recordReleasesTaken(inputs.repo.slug, tags, decision, inputs.root),
     rerunFollowup: (pr, marker) => rerunFollowup(inputs, pr, marker),
     doneFollowup: (pr, marker) => doneFollowup(inputs, pr, marker),
+    startFollowup: (pr, workspace, by) =>
+      startFollowup(inputs, pr, workspace, by),
     releasePickup: (item, record = null, unrecordedClaimAt = null) =>
       releasePickup(
         inputs,

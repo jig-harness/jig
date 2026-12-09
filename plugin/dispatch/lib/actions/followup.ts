@@ -80,6 +80,7 @@ import {
   type Dispatched,
   dispatched,
   type SessionsReport,
+  type Workspace,
 } from "../runtime/port.ts";
 import type { Outcome } from "../../../shared/outcome.ts";
 import { failureText } from "../text.ts";
@@ -131,6 +132,8 @@ export interface FollowupContext {
   shared: SharedContext;
   /** The runtime's closer of a subject's idle run tabs in one workspace, within the tick's time; absent where the runtime opens none (`followup-run-tabs.ts`). */
   closeTabs?: CloseTabs;
+  /** The workspaces of a pull request whose unreportable terminals a person waived (`followup-waivers.ts`); absent when none is. */
+  waived?: (pr: number) => ((w: Workspace) => boolean) | undefined;
   /** The repository's configuration as the tick read it, for the standard tier's model (`stage-model.ts`); none keeps the agent's own model. */
   values?: Record<string, unknown>;
 }
@@ -212,7 +215,7 @@ async function changed(
   } catch (error) {
     return `the runtime cannot be read again: ${failureText(error)}`;
   }
-  const held = holding(sessions, (w) => w.prs.includes(pr));
+  const held = holding(sessions, (w) => w.prs.includes(pr), ctx.waived?.(pr));
   if (held.kind === "unknown") return held.reason;
   return held.kind === "running"
     ? `a session started for it since the plan read it: ${held.workspaces.map((w) => w.path).join(", ")}`
@@ -634,14 +637,21 @@ async function sessionsFree(
   record: Marked,
   runTabs: string[],
 ): Promise<ReplaySafety> {
-  const read = await holdingAfterTabs(ctx.sessions, record.pr, ctx.closeTabs);
+  const settled = ctx.waived?.(record.pr);
+  const read = await holdingAfterTabs(
+    ctx.sessions,
+    record.pr,
+    ctx.closeTabs,
+    undefined,
+    settled,
+  );
   runTabs.push(...read.lines);
   const { sessions, held } = read;
   if (held.kind === "unknown")
     return held.workspace === undefined
       ? { wait: held.reason }
       : { wait: held.reason, workspace: held.workspace };
-  const unread = unreadTerminals(sessions, record.pr);
+  const unread = unreadTerminals(sessions, record.pr, settled);
   if (unread !== null) return unread;
   if (held.kind === "running")
     return {
@@ -668,10 +678,14 @@ async function sessionsFree(
 function unreadTerminals(
   sessions: Awaited<ReturnType<typeof holdingAfterTabs>>["sessions"],
   pr: number,
+  settled?: (w: Workspace) => boolean,
 ): ReplaySafety | null {
   const unread = sessions?.ok
     ? sessions.workspaces.find(
-        (w) => w.prs.includes(pr) && w.unverifiableTerminals > 0,
+        (w) =>
+          w.prs.includes(pr) &&
+          w.unverifiableTerminals > 0 &&
+          settled?.(w) !== true,
       )
     : undefined;
   if (unread === undefined) return null;
@@ -825,6 +839,7 @@ export async function applyFollowups(
     () => outOfTime(state),
     {
       standsDown: (pr) => standsDown(repo, ctx, pr),
+      ...(ctx.waived === undefined ? {} : { waived: ctx.waived }),
       need: (launch, workspace, reason) =>
         followupUnreportedNeed(
           repo.slug,

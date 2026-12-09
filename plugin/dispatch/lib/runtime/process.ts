@@ -36,6 +36,13 @@ import { failureText } from "../text.ts";
 import { verifyPullRequestWorkspace } from "./orca-pr-workspace.ts";
 import { orcaEndRun } from "./orca-end-run.ts";
 import { orcaCommandOrInstalled } from "../../../shared/orca.ts";
+import {
+  listingOnce,
+  orcaOwned,
+  orcaVerdict,
+  orcaWorktreeListing,
+  type OrcaListing,
+} from "./process-orca.ts";
 import { marksIn, type AgentSession, type SessionRuntime } from "./port.ts";
 import { retireProcessJob } from "./process-service.ts";
 import { branchTargets } from "./branch-targets.ts";
@@ -220,15 +227,27 @@ function carrierProbe(
  * under `HOOK_WORKTREE_ENV`, the dispatcher's own preparation of it. A
  * process with a terminal, or one that did not keep the environment it
  * started with, still counts. A listing that does not read counts as one.
+ *
+ * A process Orca's terminal host or chat-session host owns (`orcaOwned`) is
+ * judged by Orca's row for the tree instead, when Orca lists it whole: the
+ * row's terminal count stands in for those processes and its agents join the
+ * workspace's. With no usable row they count as any other process does.
  */
 async function unaccounted(
   run: CarrierProbe,
   scan: CwdScan,
   tree: string,
   known: Set<number>,
-): Promise<{ count: number; reason: string | null }> {
+  rows: ProcessRow[] | null,
+  orcaRead: () => Promise<Record<string, unknown> | string>,
+): Promise<{
+  count: number;
+  reason: string | null;
+  agents: AgentSession[];
+}> {
   const holders = holdersIn(scan, tree);
-  if ("unknown" in holders) return { count: 1, reason: holders.unknown };
+  if ("unknown" in holders)
+    return { count: 1, reason: holders.unknown, agents: [] };
   const unknown = holders.pids.filter((pid) => !known.has(Number(pid)));
   const prepared = await detachedCarriers(
     run,
@@ -236,9 +255,25 @@ async function unaccounted(
     `${HOOK_WORKTREE_ENV}=${realPath(tree)}`,
     preparationEndsAt(tree),
   );
+  const left = unknown.filter((pid) => !prepared.has(pid));
+  const carrierReason = run.unavailableReason();
+  const owned =
+    rows === null ? new Set<number>() : orcaOwned(rows, left.map(Number));
+  if (owned.size === 0)
+    return { count: left.length, reason: carrierReason, agents: [] };
+  const verdict = orcaVerdict(await orcaRead(), tree);
+  if (!verdict.ok)
+    return {
+      count: left.length,
+      reason: [carrierReason, verdict.reason]
+        .filter((value): value is string => value !== null)
+        .join("; "),
+      agents: [],
+    };
   return {
-    count: unknown.filter((pid) => !prepared.has(pid)).length,
-    reason: run.unavailableReason(),
+    count: left.length - owned.size + verdict.unverifiable,
+    reason: carrierReason,
+    agents: verdict.agents,
   };
 }
 
@@ -249,6 +284,7 @@ async function describeWorkspace(
   join: Parameters<SessionRuntime["sessions"]>[1],
   carriers: CarrierProbe,
   scan: CwdScan,
+  orcaRead: () => Promise<Record<string, unknown> | string>,
   signal: AbortSignal | undefined,
 ) {
   const inTree = records.filter(
@@ -257,7 +293,14 @@ async function describeWorkspace(
       resolve(record.workspace.path) === resolve(tree.path),
   );
   const act = activity(inTree, rows);
-  const unknown = await unaccounted(carriers, scan, tree.path, act.known);
+  const unknown = await unaccounted(
+    carriers,
+    scan,
+    tree.path,
+    act.known,
+    rows,
+    orcaRead,
+  );
   const branch = tree.branch ?? "";
   const targets = await branchTargets(branch, join, tree.path, signal);
   const comment = inTree
@@ -270,7 +313,7 @@ async function describeWorkspace(
     branch,
     prs: targets.prs,
     items: targets.items,
-    agents: act.agents,
+    agents: [...act.agents, ...unknown.agents],
     unverifiableTerminals:
       unknown.count +
       (act.uncertain ? 1 : 0) +
@@ -292,7 +335,7 @@ async function describeWorkspace(
 
 export { localProbe };
 
-/** `probe` is the process scan, replaceable where a test counts it. */
+/** `probe` is the process scan and `orcaListing` Orca's workspace listing, both replaceable where a test counts them. */
 export function processRuntime(
   machine: {
     process?: ProcessSettings;
@@ -303,6 +346,7 @@ export function processRuntime(
   probe: AsyncProbeRun = localProbe(
     Math.max(1, Math.ceil(machine.runtimeTimeoutMs / 1000)),
   ),
+  orcaListing: OrcaListing = orcaWorktreeListing,
 ): SessionRuntime {
   const timeoutSec = Math.max(1, Math.ceil(machine.runtimeTimeoutMs / 1000));
   return {
@@ -343,6 +387,7 @@ export function processRuntime(
           signal,
           deadlineMs: machine.runtimeTimeoutMs,
         });
+        const orcaRead = listingOnce(orcaListing, timeoutSec, signal);
         const workspaces = [];
         for (const tree of worktrees) {
           if (signal?.aborted) return no("the session listing was stopped");
@@ -353,6 +398,7 @@ export function processRuntime(
             join,
             carriers,
             scan,
+            orcaRead,
             signal,
           );
           if (signal?.aborted) return no("the session listing was stopped");

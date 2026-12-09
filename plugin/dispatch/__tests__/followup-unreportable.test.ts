@@ -94,8 +94,8 @@ describe("a merged pull request's follow-up beside unreportable terminals", () =
         reason: expect.stringContaining(REASON),
       }),
     ]);
-    // No drive's decision: re-arming a merged pull request's drive settles nothing here.
-    expect(line.needs[0]?.decisions).toEqual([]);
+    // No drive's decision: re-arming a merged pull request's drive settles nothing here; the need's own decision starts the follow-up or leaves it to a person.
+    expect(line.needs[0]?.decisions.map((d) => d.key)).toEqual(["terminals"]);
     expect(JSON.stringify(line.needs[0])).not.toContain("stopped drive");
   });
 

@@ -1477,6 +1477,13 @@ and an agent the runtime reports working hold the follow-up back, and
 the need stays, naming the tabs looked at and what the read after
 closing found (`plugin/dispatch/lib/followup-run-tabs.ts`). The plan
 reads no process table, so a report-only tick still shows the need.
+The follow-up's need carries a decision a person answers with `jig send`:
+**Ignore the terminals: start the follow-up** (recommended) records, for
+that pull request and workspace, that its unreportable terminals are
+settled (`plugin/dispatch/lib/followup-waivers.ts`), and the next tick
+starts the follow-up under its usual claim, hold and account checks; an
+agent the runtime reports working there, or a terminal in another
+workspace, still holds it back. **Leave it to me** hides the card.
 
 ### The tick reports by default and acts only with `--apply`
 
