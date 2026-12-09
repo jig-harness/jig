@@ -569,8 +569,8 @@ function replacedSection(
  * Refuse a repository layer that sets a field only the host may: whatever its
  * value, an empty list or a `null` included. A section above it that holds
  * something other than a mapping (an empty `issue_tracker:` included) is
- * refused only where the user file sets the field, since only there would it
- * cancel what the host chose; the environment layer sits above the
+ * refused only where the user file sets anything under that section, since
+ * only there would it cancel what the host chose; the environment layer sits above the
  * repository's, so nothing there is cancelled.
  */
 function refuseUserOnly(
@@ -588,7 +588,7 @@ function refuseUserOnly(
     if (
       section !== undefined &&
       user !== null &&
-      valueAt(user, field) !== undefined
+      valueAt(user, section) !== undefined
     )
       throw new ConfigFieldError(
         `${field} ${why}, and ${repositoryPath} holds ${section} as something other than a mapping, which would replace the host's whole section: remove ${section} or give it fields`,

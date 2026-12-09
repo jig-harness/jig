@@ -218,6 +218,21 @@ describe("the fields only the host sets", () => {
   );
 
   test.each([
+    ["drive:\n", "drive:\n  max_rounds: 4\n"],
+    ["drive: null\n", "drive:\n  reviews_drafts: true\n"],
+    ["issue_tracker:\n", "issue_tracker:\n  adapter: linear\n"],
+  ])(
+    "a repository's file with %j is refused when the host sets any field under that section",
+    (text, userText) => {
+      user(userText);
+      repository(text);
+      expect(() => loadLayeredConfig(repo, hostEnv())).toThrow(
+        "replace the host's whole section",
+      );
+    },
+  );
+
+  test.each([
     ["issue_tracker:\n"],
     ["issue_tracker: null\n"],
     ["issue_tracker:\n  linear: null\n"],
