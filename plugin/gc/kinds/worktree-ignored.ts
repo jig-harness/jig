@@ -509,6 +509,17 @@ function dependencyContent(
   return dependency.value ? ok({ ...empty(), rebuildable: [entry] }) : null;
 }
 
+/** A directory entry no ancestor mark covers: its own mark, else its contents. */
+function directoryContent(
+  scan: Scan,
+  entry: string,
+): Outcome<IgnoredContent, "timed-out"> {
+  const own = directoryMark(scan.root, entry.slice(0, -1));
+  if (own) return ok({ ...empty(), setAside: [{ path: entry, rule: own }] });
+  const listed = unmarkedDirectory(scan, entry);
+  return listed.ok ? ok(disposableContext(scan, entry, listed.value)) : listed;
+}
+
 /** One ignored entry, `/`-terminated when it is a directory. */
 function classifyEntry(
   scan: Scan,
@@ -538,14 +549,7 @@ function classifyEntry(
     : null;
   if (above)
     return ok({ ...empty(), setAside: [{ path: entry, rule: above }] });
-  if (entry.endsWith("/")) {
-    const own = directoryMark(scan.root, entry.slice(0, -1));
-    if (own) return ok({ ...empty(), setAside: [{ path: entry, rule: own }] });
-    const listed = unmarkedDirectory(scan, entry);
-    return listed.ok
-      ? ok(disposableContext(scan, entry, listed.value))
-      : listed;
-  }
+  if (entry.endsWith("/")) return directoryContent(scan, entry);
   const rule = fileRule(scan, entry);
   if (rule) return ok({ ...empty(), setAside: [{ path: entry, rule }] });
   return ok(disposableContext(scan, entry, { ...empty(), other: [entry] }));
