@@ -37,7 +37,7 @@ import { holdBack, type PlanInput, planTick } from "./plan.ts";
 import type { SessionsReport } from "./runtime/port.ts";
 import { allRecords, deadlineOf, type TickContext } from "./tick-context.ts";
 import type { RepoObservation } from "./tick-observe.ts";
-import type { RepoReport } from "./types.ts";
+import type { Action, RepoReport } from "./types.ts";
 import { judgesOrders, orderByStewardRecords } from "./steward-orders.ts";
 import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { bodyLinker } from "../../skills/do-item/scripts/lib/linked-pr.ts";
@@ -61,6 +61,7 @@ import { stewardReady } from "./actions/steward.ts";
 import { stateRoot } from "../receipts.ts";
 import { stationContextOf } from "./line-station.ts";
 import type { ServedStage } from "./account-stages.ts";
+import { assignPickupTiers } from "./pickup-tier.ts";
 
 /** Put the steward's recorded queue order on the tracked pickups, where this host owns the repository. */
 function orderTracked(
@@ -229,6 +230,17 @@ export async function planObserved(
   const onlyLabeled = observation.labels?.onlyLabeled === true;
   const input = observedInput(context, observation, onlyLabeled);
   planRepo(context, repo.slug, report, input);
+  await assignPickupTiers(
+    report.actions,
+    observation.tracked.pickups,
+    {
+      values: opened.values,
+      root: repo.path,
+      defaultBranch: repo.defaultBranch,
+      catalog: observation.overlap?.catalog ?? null,
+    },
+    allRecords(context),
+  );
   holdInvalidPolicyPickups(report, priorities.enforce === true);
   await planProviderNeed(context, observation);
   // The merges planned other than done stay in view past the look-back.
@@ -263,14 +275,20 @@ async function planProviderNeed(
   const { repo, section, report, stages } = observation.opened;
   const machine = context.options.machine;
   if (machine == null) return;
-  const ready = new Set<ServedStage>();
-  for (const { stage, release } of report.actions) {
+  const ready = new Map<
+    string,
+    ServedStage | { stage: ServedStage; tier: NonNullable<Action["tier"]> }
+  >();
+  for (const { stage, release, tier } of report.actions) {
     if (stage === "followup" && release !== undefined) continue;
     if (
       (stage === "pickup" || stage === "rearm" || stage === "followup") &&
       stages.has(stage)
-    )
-      ready.add(stage);
+    ) {
+      if (stage === "pickup" && tier !== undefined)
+        ready.set(`pickup:${tier}`, { stage, tier });
+      else ready.set(stage, stage);
+    }
   }
   if (
     context.apply === null &&
@@ -285,13 +303,13 @@ async function planProviderNeed(
       stationContextOf(repo.slug, context.lineInputs.get(report.path)),
     ))
   )
-    ready.add("steward");
+    ready.set("steward", "steward");
   addProviderNeed(
     report,
     machine.accounts,
     repo.slug,
     section.allowedProviders,
-    [...ready],
+    [...ready.values()],
   );
 }
 

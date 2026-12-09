@@ -385,6 +385,19 @@ is policy, not an override, and the reasons name the rule that fired.
   effort across its items, each item's reasons kept. An epic whose issue
   routes to more than two agents keeps its integrator on the session's
   model, and each delegate gets the route.
+- **The dispatcher's pickup admission** (`accounts[].tiers` in the machine
+  file `dispatch.yaml` and host-local `dispatch.local.yaml`) narrows which
+  complexity tiers (`simple`, `standard`, `complex`) an account may absorb
+  during `pickup`. Before reserving a slot, admission derives the
+  candidate's complexity tier using the same rules as `determine_route.ts`
+  (treating `work_batch` pickups as `standard` unless a member elevates to
+  `complex`, and failing closed to `complex` if routing settings or a
+  declared catalog cannot be read), and passes over any account whose
+  `tiers` list excludes that tier — recording `serves <tiers>, not <tier>`
+  in the launch wait reason — so lower-tier or flat-rate accounts can absorb
+  routine pickups while `complex` work waits for frontier accounts. Omitting
+  `tiers` admits every complexity tier, and non-pickup stages (`rearm`,
+  `followup`, `steward`) continue to gate only on `accounts[].stages`.
 - **`drive-pr`'s loop-cost report** (`loop-metrics.ts`,
   [M11](../modules/M11-process-observability/README.md)) adds the
   description to what it reads of a pull request, and prints the route

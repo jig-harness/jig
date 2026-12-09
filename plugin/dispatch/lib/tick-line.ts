@@ -223,6 +223,9 @@ export function accountsOf(
     ...(slots.account.stages === undefined
       ? {}
       : { stages: [...slots.account.stages] }),
+    ...(slots.account.tiers === undefined
+      ? {}
+      : { tiers: [...slots.account.tiers] }),
     ...(slots.account.outsideConsumers === undefined
       ? {}
       : { outsideConsumers: [...slots.account.outsideConsumers] }),

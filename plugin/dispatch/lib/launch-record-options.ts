@@ -1,5 +1,6 @@
 /** Backward-compatible validation of optional launch-record fields. */
 import { isMapping } from "../../shared/config-layers.ts";
+import { TIERS } from "./account-tiers.ts";
 import { isStandingAnswer } from "./routine-questions.ts";
 import { isCarriedAnswer } from "./station-answer-store.ts";
 import { HARNESS_VENDOR, type Harness } from "./provider-environment.ts";
@@ -99,6 +100,8 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
       (v) => v === undefined || v === null || typeof v === "number",
     ) &&
     batchShape(value.batchItems) &&
+    (value.tier === undefined ||
+      (TIERS as readonly unknown[]).includes(value.tier)) &&
     [undefined, "hold", "start"].includes(value.missingPriority as string) &&
     (value.stewardDecision === undefined ||
       Number.isSafeInteger(value.stewardDecision)) &&

@@ -434,6 +434,8 @@ export interface Action {
   redrive?: StaleCause;
   /** For a pickup: the stalled pickup it relaunches in that pickup's own tree, at the tree's head (`pickup-relaunch.ts`), rather than a fresh pickup. */
   relaunch?: PickupRelaunch;
+  /** For a pickup: its derived complexity tier (`simple`, `standard`, or `complex`), used for per-account tier admission (`account-tiers.ts`). */
+  tier?: import("./account-tiers.ts").Tier;
   /** For a notification: its cause. */
   cause?: NotifyCause;
   /** For a notification: the message, with the key that suppresses a repeat. */

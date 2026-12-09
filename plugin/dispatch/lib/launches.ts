@@ -229,6 +229,8 @@ export interface LaunchRecord extends RoutineFields {
   /** A pickup's route: the model and effort its implementer delegate is to run on (an interactive pickup's session itself ran on them); `null` when the route named none. */
   model: string | null;
   effort: string | null;
+  /** For a pickup: the derived complexity tier it was admitted under, preserved for relaunches and steward resumes. */
+  tier?: import("./account-tiers.ts").Tier;
   /** A pickup's ended record no longer holds its item: the item left the dispatch states since; `releasedItems` lists the batch members a person's answer released alone. */
   released: boolean;
   releasedItems?: string[];

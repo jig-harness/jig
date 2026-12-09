@@ -23,7 +23,7 @@ import {
   unrecordedDriverMatches,
   takeoverHostDriver,
 } from "../host-drivers.ts";
-import { serves } from "../account-stages.ts";
+import { servesLaunch } from "../account-tiers.ts";
 import {
   admission,
   type AccountAdmission,
@@ -643,7 +643,7 @@ async function preflightHolds(
     accounts.filter(
       (a) =>
         !never.has(a.name) &&
-        serves(a, action.stage) &&
+        servesLaunch(a, action.stage, action.tier) &&
         state.table.some(
           (s) => s.account.name === a.name && (s.weight.configured ?? 0) > 0,
         ),

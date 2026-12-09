@@ -236,6 +236,8 @@ export interface LineAccount {
   held: number;
   /** The launching stages it serves, when the machine file narrows them (`accounts[].stages`); absent, every one. */
   stages?: string[];
+  /** The pickup complexity tiers it serves, when the machine file narrows them (`accounts[].tiers`); absent, every one. */
+  tiers?: string[];
   /** Outside consumers declared as sharing this account (`accounts[].outside_consumers`); absent when unshared. */
   outsideConsumers?: string[];
   /** Declared free-percent reserve per usage window (`accounts[].reserve`); absent when none. */

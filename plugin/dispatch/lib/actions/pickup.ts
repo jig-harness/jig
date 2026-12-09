@@ -45,6 +45,8 @@ import {
   batchRecordFields,
 } from "../queue-batch.ts";
 import { admittedVendor, codexLaunchFields } from "../accounts.ts";
+import { tierRefusal } from "../account-tiers.ts";
+import { deriveBatchTier, derivePickupTier } from "../pickup-tier.ts";
 import { holding } from "../holding.ts";
 import { sessionIdFor } from "../session.ts";
 import { type LaunchRecord, newRecordId, newToken } from "../launches.ts";
@@ -108,6 +110,10 @@ export interface PickupContext {
   section: DispatchSection;
   /** Repository values read from the default branch. */
   values?: Record<string, unknown>;
+  /** Default-branch change-area catalog read during observe (`null` when absent or unreadable). */
+  catalog?:
+    | import("../../../skills/drive-pr/scripts/lib/change-areas-catalog.ts").ChangeAreaCatalog
+    | null;
   tracker: Tracker;
   keys: IssueKeys;
   /** `pull_requests.branch_name`. */
@@ -384,7 +390,10 @@ async function launchOne(
   // the red-base hold for every member's fresh checks.
   const before = await changed(state, repo, ctx, action.target, served);
   if ("why" in before) return waits(action, before.why);
-  const checkBatch = async () => {
+  const checkBatch = async (): Promise<
+    { issues: PoolIssue[] } | { why: string }
+  > => {
+    const issues: PoolIssue[] = [];
     for (const member of batch ?? []) {
       const fresh = await changed(state, repo, ctx, member.key, {
         servedPerson: member.person,
@@ -393,16 +402,27 @@ async function launchOne(
           : { ancestorEpic: member.ancestor }),
         redBasePriority: before.issue.priority,
       });
-      if ("why" in fresh) return `${member.key}: ${fresh.why}`;
+      if ("why" in fresh) return { why: `${member.key}: ${fresh.why}` };
+      issues.push(fresh.issue);
     }
-    return null;
+    return { issues };
   };
   const beforeBatch = await checkBatch();
-  if (beforeBatch !== null) return waits(action, beforeBatch);
+  if ("why" in beforeBatch) return waits(action, beforeBatch.why);
+  const tierOptions = {
+    values: ctx.values,
+    root: repo.path,
+    defaultBranch: repo.defaultBranch,
+    catalog: ctx.catalog,
+  };
+  const tier =
+    batch !== undefined && beforeBatch.issues.length > 0
+      ? await deriveBatchTier(beforeBatch.issues, tierOptions)
+      : await derivePickupTier(before.issue, tierOptions);
   const admitted = await admitAccount(
     state,
     repo.slug,
-    action,
+    { ...action, tier },
     deadlineSec(ctx),
   );
   if ("outcome" in admitted) return admitted.outcome;
@@ -431,7 +451,16 @@ async function launchOne(
   const after = await changed(state, repo, ctx, action.target, served);
   if ("why" in after) return waitsAfterOpen(after.why);
   const afterBatch = await checkBatch();
-  if (afterBatch !== null) return waitsAfterOpen(afterBatch);
+  if ("why" in afterBatch) return waitsAfterOpen(afterBatch.why);
+  const afterTier =
+    batch !== undefined && afterBatch.issues.length > 0
+      ? await deriveBatchTier(afterBatch.issues, tierOptions)
+      : await derivePickupTier(after.issue, tierOptions);
+  const tierBlock = tierRefusal(slots.account, afterTier);
+  if (tierBlock !== null)
+    return waitsAfterOpen(
+      `${slots.account.name} (${tierBlock}) after the item changed while the workspace opened`,
+    );
   const vendor = admittedVendor(slots.account);
   const route = await pickupLaunchRoute(
     state,
@@ -471,6 +500,7 @@ async function launchOne(
     agentId: null,
     model: route.model,
     effort: route.effort,
+    tier: afterTier,
     released: false,
     command: null,
     marker: null,

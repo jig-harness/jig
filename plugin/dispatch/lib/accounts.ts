@@ -105,7 +105,12 @@ import {
   type ProcessSettings,
 } from "./runtime/process-environment.ts";
 import type { MachineAccount } from "./machine-config.ts";
-import { serves, type ServedStage } from "./account-stages.ts";
+import type { ServedStage } from "./account-stages.ts";
+import {
+  launchEligibilityRefusal,
+  type Tier,
+  unservedReason,
+} from "./account-tiers.ts";
 import {
   evaluateReserve,
   formatWallBlock,
@@ -293,21 +298,13 @@ export type LaunchKind = { codex: CodexOptIn } & {
   kind: "pass";
   deadlineSec: number;
   stage?: ServedStage;
+  /** The pickup's derived complexity tier (`account-tiers.ts`); ignored for non-pickup stages. */
+  tier?: Tier;
   /** Whether the launch is an interactive session a person attaches to, which no provider account runs. */
   interactive?: boolean;
   /** The allow list of the repository the launch works on; absent where no repository is named (a report). */
   allowed?: AllowList;
 };
-
-/** Why an account is passed over for `launch`'s stage; `null` when it serves it or no stage is named. */
-function stageRefusal(
-  account: MachineAccount,
-  launch: LaunchKind,
-): string | null {
-  return launch.stage === undefined || serves(account, launch.stage)
-    ? null
-    : `serves ${(account.stages ?? []).join(", ")}, not ${launch.stage}`;
-}
 
 /**
  * Why an account of `vendor` is never admitted for `launch`, whatever its
@@ -607,7 +604,7 @@ function describeSlots(table: Slots[], launch: LaunchKind): string {
   if (table.length === 0) return "the machine file lists no accounts";
   return table
     .map((s) => {
-      const passed = stageRefusal(s.account, launch);
+      const passed = launchEligibilityRefusal(s.account, launch);
       if (passed !== null) return `${s.account.name} (${passed})`;
       const refused = accountRefusal(s.account, launch);
       const weight = `${s.account.name} weight ${s.weight.configured ?? "unreadable"} (effective ${effectiveAccountWeight(s, refused)})`;
@@ -673,7 +670,7 @@ export function replaySlotBlock(
 
 /** Why an account cannot take `launch` now; `null` when it can. */
 function closed(slots: Slots, launch: LaunchKind): string | null {
-  const passed = stageRefusal(slots.account, launch);
+  const passed = launchEligibilityRefusal(slots.account, launch);
   if (passed !== null) return passed;
   const refused = accountRefusal(slots.account, launch);
   if (refused !== null) return refused;
@@ -742,18 +739,15 @@ export function admitRearm(
     if (!excluded.has(slots.account.name) && closed(slots, launch) === null)
       return { admitted: slots };
   }
-  const stage = launch.stage;
-  const unserved =
-    stage !== undefined &&
-    table.length > 0 &&
-    table.every((s) => !serves(s.account, stage));
+  const unserved = unservedReason(table, launch);
   const disallowed = unallowed(table, launch, excluded);
   return {
-    waits: unserved
-      ? `no account serves the ${stage} stage: ${describeSlots(table, launch)}`
-      : disallowed !== null
-        ? `${disallowed}: ${describeSlots(table, launch)}`
-        : `${slotWait(table, launch, excluded)}: ${describeSlots(table, launch)}`,
+    waits:
+      unserved !== null
+        ? `${unserved}: ${describeSlots(table, launch)}`
+        : disallowed !== null
+          ? `${disallowed}: ${describeSlots(table, launch)}`
+          : `${slotWait(table, launch, excluded)}: ${describeSlots(table, launch)}`,
   };
 }
 
@@ -773,7 +767,7 @@ function slotWait(
     table.some(
       (s) =>
         !excluded.has(s.account.name) &&
-        stageRefusal(s.account, launch) === null &&
+        launchEligibilityRefusal(s.account, launch) === null &&
         providerRefusal(s.account, allowed) !== null,
     );
   if (refusedByList)
@@ -781,7 +775,7 @@ function slotWait(
   const capped = table.some(
     (s) =>
       !excluded.has(s.account.name) &&
-      stageRefusal(s.account, launch) === null &&
+      launchEligibilityRefusal(s.account, launch) === null &&
       capRefusal(s.spend) !== null,
   );
   return capped
@@ -803,7 +797,8 @@ function unallowed(
   if (allowed === undefined) return null;
   const candidates = table.filter(
     (s) =>
-      !excluded.has(s.account.name) && stageRefusal(s.account, launch) === null,
+      !excluded.has(s.account.name) &&
+      launchEligibilityRefusal(s.account, launch) === null,
   );
   if (
     candidates.length === 0 ||
@@ -884,7 +879,7 @@ export function admitHostDriverTakeover(
     ...(allowed === undefined ? {} : { allowed }),
   };
   const refusal =
-    stageRefusal(slots.account, launch) ??
+    launchEligibilityRefusal(slots.account, launch) ??
     accountRefusal(slots.account, launch) ??
     accountWeightBlock(slots);
   if (refusal !== null) return { waits: `${slots.account.name}: ${refusal}` };

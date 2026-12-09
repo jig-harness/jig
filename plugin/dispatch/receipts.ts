@@ -128,6 +128,8 @@ export interface TickReceipt {
     import("./lib/account-stages.ts").ServedStage,
     string[]
   >;
+  /** The accounts that serve `pickup` at each complexity tier; absent from older receipts and runs without a machine file. */
+  pickupTierAccounts?: Record<import("./lib/account-tiers.ts").Tier, string[]>;
   /** Launch records that do not read, left out of every count. */
   unreadableLaunches?: string[];
   /** Outcome rows that could not be written for records of repositories this tick did not read. */

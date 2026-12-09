@@ -24,6 +24,7 @@
  *     identity: me@example.com
  *     max_per_account: 2
  *     # stages: [pickup, followup] # the launching stages it serves; every one when left out
+ *     # tiers: [simple, standard]  # the pickup complexity tiers it serves; every one when left out
  *   - name: router           # a provider account: provider-account.ts has every key
  *     kind: provider
  *     harness: claude-code
@@ -147,6 +148,7 @@ import {
   machineStages,
   type ServedStage,
 } from "./account-stages.ts";
+import type { Tier } from "./account-tiers.ts";
 import {
   type PrioritiesSettings,
   prioritiesSettings,
@@ -186,6 +188,8 @@ export interface MachineAccount {
   maxPerAccountSource?: string;
   /** The launching stages it serves (`account-stages.ts`); absent, every one. */
   stages?: ServedStage[];
+  /** The pickup complexity tiers it serves (`account-tiers.ts`); absent, every one. */
+  tiers?: Tier[];
   /** Outside consumers that share this account (`accounts[].outside_consumers`); absent when unshared. */
   outsideConsumers?: string[];
   /** Reserved free share (percent) per usage window (`accounts[].reserve`); absent when none. */
