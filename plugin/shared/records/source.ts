@@ -10,6 +10,7 @@ import {
   resolve,
   sep,
 } from "node:path";
+import { swallow } from "../errors.ts";
 import { attempt, failed, ok, type Outcome } from "../outcome.ts";
 
 let operatorHome: string | undefined;
@@ -118,7 +119,8 @@ export function inSourceCheckout(moduleDir = import.meta.dir): boolean {
   let plugin: string;
   try {
     plugin = realpathSync.native(resolve(moduleDir, "../.."));
-  } catch {
+  } catch (error) {
+    swallow(error, "the plugin root could not be resolved");
     return false;
   }
   return (
