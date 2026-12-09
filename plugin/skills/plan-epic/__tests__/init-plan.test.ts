@@ -80,7 +80,10 @@ describe("initPlan recovers a rendered plan (re-plan starts from recorded judgme
       .description.replace(/^- /gm, "* ")
       .replace("|---|---|---|---|---|---|", "| -- | -- | -- | -- | -- | -- |")
       .replace(/\| \d+[a-z]? \|[^\n]+/g, (row) =>
-        row.replace(/([[\]])/g, "\\$1").replace(/<br>/g, "&#10;"),
+        row
+          .replace(/\\/g, "\\\\")
+          .replace(/([[\]])/g, "\\$1")
+          .replace(/<br>/g, "&#10;"),
       );
     expect(liveRenderHash(snap.epic.description) ?? undefined).toBe(
       readStamp(snap.epic.description)?.render,

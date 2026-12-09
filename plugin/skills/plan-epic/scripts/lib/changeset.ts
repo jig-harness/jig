@@ -481,7 +481,9 @@ export function formatChangeset(cs: Changeset): string {
   else {
     out.push("| # | Change |", "|---|---|");
     for (const [i, r] of gated.entries())
-      out.push(`| ${i + 1} | ${describe(r).replace(/\|/g, "\\|")} |`);
+      out.push(
+        `| ${i + 1} | ${describe(r).replace(/\\/g, "\\\\").replace(/\|/g, "\\|")} |`,
+      );
     out.push(
       "",
       `Approve all with \`--approve ${digest(cs)}\`; to decline a row, amend plan.json and propose again.`,
