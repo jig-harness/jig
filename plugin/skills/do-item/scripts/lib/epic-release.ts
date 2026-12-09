@@ -39,6 +39,20 @@ export function notStarted(tracker: StateNames, item: Stated): boolean {
   );
 }
 
+/**
+ * Whether a release can lift `claim_from` for this child: not started,
+ * outside `blocked`, and in a status that maps to some canonical state, so a
+ * side state with its own name (a parking status) is never started by
+ * accident.
+ */
+export function releasable(tracker: StateNames, child: Stated): boolean {
+  return (
+    notStarted(tracker, child) &&
+    canonicalStatesOf(tracker, child.state.name, child.nativeType ?? null)
+      .length > 0
+  );
+}
+
 /** Whether an epic's own state releases its not-started children. */
 export function releasesChildren(
   tracker: StateNames,

@@ -110,6 +110,58 @@ describe("an epic released for work", () => {
   });
 });
 
+describe("what a release does not reach", () => {
+  it("stops at a blocked child epic", async () => {
+    const w = named({
+      assigned: [epic("#1", "Todo")],
+      children: {
+        "#1": [epic("#2", "Blocked", null)],
+        "#2": [child("#3", "Backlog")],
+      },
+    });
+    expect((await w.read(policy)).wanted).toEqual([]);
+    expect(
+      await freshServedPickup(w.tracker, "#3", "alex", "#1", policy),
+    ).toContain("do_item.claim_from lets work start only from todo");
+  });
+
+  it("leaves a child in a side state that maps to no canonical state", async () => {
+    const parked: PoolIssue = {
+      ...issue("#2", [], null),
+      state: { id: "n", name: "Needs spec", type: "backlog" },
+    };
+    expect(
+      await wantedKeys({
+        assigned: [epic("#1", "Todo")],
+        children: { "#1": [parked] },
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("a blocker pulled for a released child", () => {
+  it("is wanted, and its launch recheck honours the child's release", async () => {
+    const w = named({
+      assigned: [epic("#1", "Todo")],
+      children: { "#1": [child("#2", "Backlog")] },
+      others: [child("#9", "Todo")],
+      waits: { "#2": ["#9"] },
+    });
+    const read = await w.read(policy);
+    expect(read.wanted.map((i) => i.key)).toEqual(["#9"]);
+    expect(read.wanted[0]).toMatchObject({ blockingFor: "#2" });
+    const fresh = await freshServedPickup(
+      w.tracker,
+      "#9",
+      "alex",
+      "#1",
+      policy,
+      "#2",
+    );
+    expect(fresh).toMatchObject({ identifier: "#9" });
+  });
+});
+
 describe("an epic's release only adds eligibility", () => {
   it("only adds eligibility: a Todo child of a Backlog epic stays wanted", async () => {
     expect(

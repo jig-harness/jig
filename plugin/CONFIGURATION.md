@@ -2257,7 +2257,8 @@ out of pickup selection. An epic can still lead to an eligible unassigned
 child. A pickup that records a start-state refusal is held quietly on the
 line. A person can move the item to an allowed state when it is ready.
 
-An epic assigned to a served person or to `identity` is **released** when
+An epic assigned to a served person or to `identity` is
+[released](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) when
 its own state is one `do_item.claim_from` allows, or `in_progress` (where
 the parent-status roll-up moves it once its first child starts). A
 not-started child of a released epic (triage, backlog or unstarted) is
@@ -2268,12 +2269,15 @@ only adds eligibility: a child in the tracker's `blocked` state or in any
 started or closed state, a person's hold on the child (`jig:hold`, `hitl`
 and its variants, `manual-ops`), its blockers, its repository label and the
 epic's execution plan apply as before, so a child the plan does not list
-still waits on the plan's need until the epic is planned again. A child
-someone moved to an allowed state under an unreleased epic stays eligible.
+still waits on the plan's need until the epic is planned again. A child in
+a status that maps to no canonical state (a parking status with its own
+name) is not released, and a child assigned to someone directly is judged
+on its own state, as any direct assignment is. A child someone moved to an
+allowed state under an unreleased epic stays eligible.
 The launch recheck and the served claim (`claim --for`,
 `claim --factory-ancestor`) read the epics again up to the assigned one and
-apply the same rule; a child no released epic covers keeps the `claim_from`
-refusal.
+apply the same rule, the claim again before each of its writes; a child no
+released epic covers keeps the `claim_from` refusal.
 
 A pull request merged
 in the follow-up window wants `followup_command` (`/jig:followup`

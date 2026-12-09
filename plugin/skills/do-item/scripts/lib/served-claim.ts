@@ -7,7 +7,7 @@ import {
   claimFromRefusal,
 } from "./claim.ts";
 import { blocksWithin } from "./blocker-chain.ts";
-import { notStarted, releasedByAncestry } from "./epic-release.ts";
+import { releasable, releasedByAncestry } from "./epic-release.ts";
 import { blockerHolds } from "./blocker-override.ts";
 import { servedParentHold } from "../../../../dispatch/lib/sources/served-parents.ts";
 import type {
@@ -46,6 +46,8 @@ export interface ServedClaim {
   executionPlanBlock?: string;
   /** `do_item.claim_from`; `null` or absent keeps the not-started states alone. */
   claimFrom?: readonly CanonicalState[] | null;
+  /** Set by the claim itself when the item's epics released it (`epic-release.ts`): each later `claim_from` check reads the release again. */
+  released?: boolean;
 }
 const only = (holders: TrackerUser[], user: TrackerUser) =>
   holders.length === 1 && holders[0]?.id === user.id;
@@ -378,7 +380,7 @@ export async function claimServedIssue(
   );
   if (outside === null) return claimServed(tracker, key, options);
   if (await releasedChild(tracker, key, start, options))
-    return claimServed(tracker, key, { ...options, claimFrom: null });
+    return claimServed(tracker, key, { ...options, released: true });
   return outside;
 }
 
@@ -390,7 +392,7 @@ async function releasedChild(
   options: ServedClaim,
 ): Promise<boolean> {
   if (!options.ancestor || options.blocking) return false;
-  if (!notStarted(tracker, { ...start, identifier: key })) return false;
+  if (!releasable(tracker, { ...start, identifier: key })) return false;
   return releasedByAncestry(
     tracker,
     key,
@@ -433,17 +435,28 @@ async function stateBeforeAssignment(
     };
   return (
     blockedStateRefusal(tracker, key, current.state.name, current) ??
-    (options.claimFrom
-      ? claimFromRefusal(
-          tracker,
-          key,
-          current.state.name,
-          options.claimFrom,
-          current,
-          current.updatedAt,
-        )
-      : null)
+    (await outsideClaimFrom(tracker, key, current, options))
   );
+}
+
+/** The `claim_from` refusal of the state just read, unless the epics that released the item still do. */
+async function outsideClaimFrom(
+  tracker: Tracker,
+  key: string,
+  issue: Issue,
+  options: ServedClaim,
+): Promise<ClaimResult | null> {
+  if (!options.claimFrom) return null;
+  const refusal = claimFromRefusal(
+    tracker,
+    key,
+    issue.state.name,
+    options.claimFrom,
+    issue,
+    issue.updatedAt,
+  );
+  if (refusal === null || !options.released) return refusal;
+  return (await releasedChild(tracker, key, issue, options)) ? null : refusal;
 }
 
 /**
@@ -452,12 +465,12 @@ async function stateBeforeAssignment(
  * refusal; an inherited one may already have written the assignment, so it
  * stands down.
  */
-function startStateRefusal(
+async function startStateRefusal(
   tracker: Tracker,
   key: string,
   issue: Issue,
   options: ServedClaim,
-): ClaimResult | null {
+): Promise<ClaimResult | null> {
   const blocked = blockedStateRefusal(tracker, key, issue.state.name, issue);
   if (blocked && (options.ancestor || options.blocking))
     return {
@@ -466,16 +479,7 @@ function startStateRefusal(
       reason: `${key} changed before it could be started: it is now blocked; queue must refresh`,
     };
   if (blocked) return blocked;
-  const outside = options.claimFrom
-    ? claimFromRefusal(
-        tracker,
-        key,
-        issue.state.name,
-        options.claimFrom,
-        issue,
-        issue.updatedAt,
-      )
-    : null;
+  const outside = await outsideClaimFrom(tracker, key, issue, options);
   if (!outside || !(options.ancestor || options.blocking)) return outside;
   return {
     outcome: "stood_down",
@@ -613,7 +617,7 @@ async function claimServed(
   // Before the waiting guard, so a readable state outside claim_from is a
   // refusal for a direct claim whatever its type.
   const outside = before
-    ? startStateRefusal(tracker, key, before, options)
+    ? await startStateRefusal(tracker, key, before, options)
     : null;
   if (outside) return outside;
   if (

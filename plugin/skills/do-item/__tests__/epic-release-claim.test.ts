@@ -121,10 +121,31 @@ describe("a served claim of a child its epic released", () => {
     });
   });
 
-  test("keeps a blocked child refused", async () => {
+  test("does not release a blocked child: it keeps today's claim_from refusal", async () => {
     const w = under("Todo", "Blocked");
     expect(await claimServedIssue(w.tracker, "#1", options)).toMatchObject({
       outcome: "refused",
+      why: "state",
+      reason: expect.stringContaining("#1 is in Blocked (blocked)"),
+    });
+    expect(w.writes).toEqual([]);
+  });
+
+  test("refuses before any write when the epic leaves its start state during the claim", async () => {
+    const w = under("Todo");
+    const read = w.tracker.poolIssue.bind(w.tracker);
+    let epicReads = 0;
+    w.tracker.poolIssue = async (key) => {
+      const item = await read(key);
+      if (key !== "#3" || item === null) return item;
+      epicReads += 1;
+      return epicReads > 1
+        ? { ...item, state: { id: "b", name: "Backlog", type: "backlog" } }
+        : item;
+    };
+    expect(await claimServedIssue(w.tracker, "#1", options)).toMatchObject({
+      outcome: "refused",
+      why: "state",
     });
     expect(w.writes).toEqual([]);
   });

@@ -3582,6 +3582,13 @@ make, use the entry's term instead.
   unassigned item under an epic assigned to them, is ranked and picked up
   beside the *factory identity*'s, and the pickup keeps them as the
   item's assignee ([served pickups](plugin/README.md#the-dispatcher)).
+- **Released epic** — an epic assigned to a *served person* or the
+  *factory identity* whose own state is one a claim may start from
+  (`do_item.claim_from`), or in progress. Its children that have not
+  started are picked up as if they were in that state, so a person who
+  moves the epic need not move each child; a child that is blocked, held,
+  or outside the epic's execution plan still waits
+  ([served queues](plugin/CONFIGURATION.md#dispatch)).
 - **Ready pool** — the tracker states a team leaves validated items in,
   unassigned, for whoever takes them first. A repository names them in
   `dispatch.pool.states`, and the *dispatcher* picks up an item there when

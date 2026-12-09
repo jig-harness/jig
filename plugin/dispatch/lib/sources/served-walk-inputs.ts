@@ -1,5 +1,8 @@
 import { claimFromRefusal } from "../../../skills/do-item/scripts/lib/claim.ts";
-import { releasedByAncestry } from "../../../skills/do-item/scripts/lib/epic-release.ts";
+import {
+  releasable,
+  releasedByAncestry,
+} from "../../../skills/do-item/scripts/lib/epic-release.ts";
 import { servedParentHold } from "./served-parents.ts";
 import { ready, closed } from "./served-pull.ts";
 /** Queue facts expanded into the next nodes a served or factory walk visits. */
@@ -93,7 +96,7 @@ export function servedStartRefusal(
   policy: ServedPolicy,
   released = false,
 ): string | null {
-  if (released) return null;
+  if (released && releasable(tracker, issue)) return null;
   return (
     claimFromRefusal(
       tracker,
@@ -161,7 +164,8 @@ export async function freshStartRefusal(
   ancestor: string | undefined,
 ): Promise<string | null> {
   const refusal = servedStartRefusal(issue, tracker, policy);
-  if (refusal === null || ancestor === undefined) return refusal;
+  if (refusal === null || ancestor === undefined || !releasable(tracker, issue))
+    return refusal;
   const released = await releasedByAncestry(
     tracker,
     issue.identifier,
