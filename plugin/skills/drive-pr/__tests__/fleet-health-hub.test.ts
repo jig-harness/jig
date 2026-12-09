@@ -8,12 +8,14 @@ import type { HubHeld } from "../../../dispatch/lib/hub-tick.ts";
 import { runFleetHealth } from "../scripts/fleet-health.ts";
 import {
   type HubReader,
+  heldFor,
   heldPull,
   readHeldPulls,
 } from "../scripts/lib/fleet-health-hub.ts";
 import { AT, listing, OPTS, runDeps } from "./fleet-health-run-fixtures.ts";
 
-const NEWER = Date.parse(AT) + 1_000;
+const NEWER = Date.parse(AT) + 6_000;
+const NOW = NEWER + 60_000;
 const sha = (c: string) => c.repeat(40);
 
 function copy(
@@ -51,7 +53,7 @@ function copy(
 }
 
 test("a whole copy confirmed after the last update serves its distinct reviewed commits and comments", () => {
-  const held = heldPull(copy(), listing(1));
+  const held = heldPull(copy(), listing(1), NOW);
   expect(held?.reviewedHeads).toBe(2);
   expect(held?.comments?.map((c) => c.id)).toEqual([5]);
 });
@@ -60,29 +62,31 @@ test("no review facts is zero reviewed commits", () => {
   const bare = copy();
   for (const name of ["review:1", "review:2", "review:3"])
     delete bare.facts[name];
-  expect(heldPull(bare, listing(1))?.reviewedHeads).toBe(0);
+  expect(heldPull(bare, listing(1), NOW)?.reviewedHeads).toBe(0);
 });
 
 test("a copy that is incomplete, unmarked or older than the pull request's last update is not held", () => {
   expect(
-    heldPull(copy({ pullReadIncomplete: "comments" }), listing(1)),
+    heldPull(copy({ pullReadIncomplete: "comments" }), listing(1), NOW),
   ).toBeNull();
   const unmarked = copy();
   delete unmarked.facts.pullReadIncomplete;
-  expect(heldPull(unmarked, listing(1))).toBeNull();
-  expect(heldPull(copy({}, Date.parse(AT) - 1), listing(1))).toBeNull();
-  expect(heldPull({ ...copy(), confirmedAt: null }, listing(1))).toBeNull();
+  expect(heldPull(unmarked, listing(1), NOW)).toBeNull();
+  expect(heldPull(copy({}, Date.parse(AT) - 1), listing(1), NOW)).toBeNull();
+  expect(
+    heldPull({ ...copy(), confirmedAt: null }, listing(1), NOW),
+  ).toBeNull();
 });
 
 test("reviews written before the copy kept the commit are not served, comments still are", () => {
   const old = copy({ "review:1": { state: "approved", author: "b" } });
-  const held = heldPull(old, listing(1));
+  const held = heldPull(old, listing(1), NOW);
   expect(held?.reviewedHeads).toBeNull();
   expect(held?.comments).not.toBeNull();
 });
 
 test("comments the copy does not hold whole are not served, reviews still are", () => {
-  const held = heldPull(copy({ commentsHeld: false }), listing(1));
+  const held = heldPull(copy({ commentsHeld: false }), listing(1), NOW);
   expect(held?.comments).toBeNull();
   expect(held?.reviewedHeads).toBe(2);
 });
@@ -122,6 +126,7 @@ test("pull requests are asked in batches of at most 25", async () => {
     listings,
     undefined,
     hub.call,
+    NOW,
   );
   expect(hub.asked.map((a) => a.length)).toEqual([25, 25, 10]);
   expect(held.size).toBe(60);
@@ -145,6 +150,7 @@ test("a deferred copy is asked once more; an oversized one, or one still deferre
     [1, 2, 3, 4].map((n) => listing(n)),
     undefined,
     hub.call,
+    NOW,
   );
   expect([...held.keys()]).toEqual([1]);
   expect(hub.asked).toEqual([
@@ -255,8 +261,72 @@ test("an unreachable hub is a caveat: every pull request is still read directly,
   const { report } = await runFleetHealth(OPTS, deps);
   expect(heads).toEqual([1, 2]);
   expect(report.caveats.join(" ")).toContain(
-    "the hub could not be read (unreachable: no route), so every pull request was read on GitHub",
+    "the hub could not be read (unreachable: no route), so the pull requests it did not answer were read on GitHub",
   );
   expect(report.gaps).toEqual(baseline.report.gaps);
   expect(report.prs).toEqual(baseline.report.prs);
+});
+
+test("a copy confirmed within the same second as the last update is not held; one a margin later is", () => {
+  const updated = Date.parse(AT);
+  expect(heldPull(copy({}, updated + 500), listing(1), NOW)).toBeNull();
+  expect(heldPull(copy({}, updated + 6_000), listing(1), NOW)).not.toBeNull();
+});
+
+test("an open pull request's copy confirmed 11 minutes ago is not held; a merged one confirmed long ago is", () => {
+  const confirmed = Date.parse(AT) + 6_000;
+  const now = confirmed + 11 * 60_000;
+  expect(heldPull(copy({}, confirmed), listing(1), now)).toBeNull();
+  const merged = { ...listing(1), state: "MERGED" as const };
+  expect(
+    heldPull(copy({}, confirmed), merged, now + 86_400_000),
+  ).not.toBeNull();
+});
+
+test("when a later batch fails, earlier answers are served and the caveat says only the unanswered were read on GitHub", async () => {
+  const first = Array.from({ length: 25 }, (_, i) => listing(i + 1));
+  const listings = [...first, listing(26)];
+  let calls = 0;
+  const call = (async (_t: unknown, _n: string, body: unknown) => {
+    calls += 1;
+    if (calls > 1)
+      return {
+        ok: false,
+        failure: { code: "unreachable", reason: "no route" },
+      };
+    const targets = (body as { targets: unknown[] }).targets;
+    return {
+      ok: true,
+      value: { body: { targets: targets.map(() => copy()) }, fingerprint: "f" },
+    };
+  }) as unknown as typeof import("../../../hub/host/client.ts").callHub;
+  const result = await readHeldPulls(READER, listings, undefined, call, NOW);
+  expect(result.held.size).toBe(25);
+  const caveats: string[] = [];
+  await heldFor(
+    { heldPulls: async () => result, reviewedHeads: async () => 0 },
+    listings,
+    false,
+    caveats,
+  );
+  expect(caveats).toEqual([
+    "the hub could not be read (unreachable: no route), so the pull requests it did not answer were read on GitHub",
+  ]);
+});
+
+test("no hub caveat is added once the run's deadline has passed", async () => {
+  const stop = new AbortController();
+  stop.abort();
+  const caveats: string[] = [];
+  await heldFor(
+    {
+      heldPulls: async () => ({ held: new Map(), unavailable: "x" }),
+      reviewedHeads: async () => 0,
+      signal: stop.signal,
+    },
+    [listing(1)],
+    false,
+    caveats,
+  );
+  expect(caveats).toEqual([]);
 });

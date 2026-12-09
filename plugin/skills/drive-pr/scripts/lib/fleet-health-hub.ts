@@ -20,12 +20,25 @@ import { PULL_READ_INCOMPLETE } from "../../../../hub/core/world-operations.ts";
 import { callHub, type HubTarget } from "../../../../hub/host/client.ts";
 import { readHubCredentials } from "../../../../hub/host/credentials.ts";
 import { isRecord } from "../../../../shared/guards.ts";
-import { parseMs } from "../../../../shared/time.ts";
+import { currentMs, parseMs } from "../../../../shared/time.ts";
 import type { PrListing } from "./fleet-health-sources.ts";
 
 /** Targets per call: well under the hub's per-call limit, to stay under its 1 MiB answer. */
 const BATCH = Math.min(25, HUB_READ_TARGETS);
-const CALL_TIMEOUT_MS = 5_000;
+/** `callHub` caps every call at this long whatever a caller asks for. */
+const CALL_TIMEOUT_MS = 2_000;
+/**
+ * A copy is trusted as current only when confirmed this long after the pull
+ * request's last update: GitHub's `updatedAt` is truncated to the second, and
+ * the hub's clock may differ from GitHub's.
+ */
+const MARGIN_MS = 5_000;
+/**
+ * A drive's ledger is edited in place, and an edit need not move the pull
+ * request's `updatedAt`, so an open pull request's copy must also have been
+ * confirmed this recently (the dispatcher keeps active ones fresher).
+ */
+const OPEN_BOUND_MS = 600_000;
 
 /** What the hub's copy of one pull request answers for fleet-health; `null` for a part it does not hold. */
 export interface HeldPull {
@@ -64,16 +77,19 @@ function reviewedHeadsOf(copy: HubHeld): number | null {
 
 /**
  * What the hub's `copy` serves for the pull request `listing` names, or
- * `null` when the copy is not whole and at least as new as the listing: a
- * copy confirmed at or after the pull request's last update holds every
- * review and comment it had.
+ * `null` when the copy is not whole and current: confirmed clear of the pull
+ * request's last update (`MARGIN_MS`) and, for an open one, within
+ * `OPEN_BOUND_MS`, it holds every review and comment the pull request had.
  */
-export function heldPull(copy: HubHeld, listing: PrListing): HeldPull | null {
+export function heldPull(
+  copy: HubHeld,
+  listing: PrListing,
+  nowMs: number = currentMs(),
+): HeldPull | null {
   if (copy.facts[PULL_READ_INCOMPLETE]?.value !== false) return null;
-  if (
-    copy.confirmedAt === null ||
-    copy.confirmedAt < parseMs(listing.updatedAt)
-  )
+  if (copy.confirmedAt === null) return null;
+  if (copy.confirmedAt < parseMs(listing.updatedAt) + MARGIN_MS) return null;
+  if (listing.state === "OPEN" && copy.confirmedAt < nowMs - OPEN_BOUND_MS)
     return null;
   return { reviewedHeads: reviewedHeadsOf(copy), comments: heldComments(copy) };
 }
@@ -100,6 +116,8 @@ export function hubReader(
       notice: `the hub credentials are unreadable (${credentials.failure.reason})`,
     };
   const held = credentials.value;
+  if (held !== null && held.expiresAt <= currentMs())
+    return { reader: null, notice: "the host's hub credential has expired" };
   if (
     held === null ||
     held.url !== hub.url ||
@@ -177,6 +195,7 @@ export async function readHeldPulls(
   listings: readonly PrListing[],
   signal?: AbortSignal,
   call: HubCall = callHub,
+  nowMs: number = currentMs(),
 ): Promise<HeldPulls> {
   const round: Round = { slots: new Map(), unavailable: null };
   await askAll(reader, listings, round, signal, call);
@@ -189,7 +208,7 @@ export async function readHeldPulls(
     const slot = round.slots.get(l.number);
     if (slot === undefined || slot === null || typeof slot === "string")
       continue;
-    const pull = heldPull(slot, l);
+    const pull = heldPull(slot, l, nowMs);
     if (pull !== null) held.set(l.number, pull);
   }
   return { held, unavailable: round.unavailable };
@@ -238,9 +257,9 @@ export async function heldFor(
     aborted || deps.heldPulls === undefined
       ? undefined
       : await deps.heldPulls(listings, deps.signal);
-  if (answer?.unavailable != null)
+  if (answer?.unavailable != null && deps.signal?.aborted !== true)
     caveats.push(
-      `the hub could not be read (${answer.unavailable}), so every pull request was read on GitHub`,
+      `the hub could not be read (${answer.unavailable}), so the pull requests it did not answer were read on GitHub`,
     );
   const held = answer?.held ?? new Map<number, HeldPull>();
   return {

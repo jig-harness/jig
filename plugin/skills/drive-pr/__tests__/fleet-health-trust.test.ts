@@ -6,8 +6,15 @@
 import { expect, spyOn, test } from "bun:test";
 import * as trusted from "../../../shared/trusted-authors.ts";
 import { forgeRearmReader } from "../scripts/lib/fleet-health-rearms.ts";
-import { LEDGER_MARKER } from "../scripts/lib/state/ledger.ts";
-import { heldLedgerSnapshot } from "../scripts/lib/state/ledger-forge.ts";
+import * as forge from "../scripts/lib/state/ledger-forge.ts";
+import {
+  ledgerFromState,
+  LEDGER_MARKER,
+  renderLedger,
+} from "../scripts/lib/state/ledger.ts";
+import { freshState } from "../scripts/lib/state/schema.ts";
+
+const { heldLedgerSnapshot } = forge;
 
 function comment(id: number, login: string, body: string) {
   return {
@@ -69,5 +76,46 @@ test("the re-arm reader builds one trust for the whole run and reads a held list
   } finally {
     login.mockRestore();
     build.mockRestore();
+  }
+});
+
+test("a held listing with a real drive ledger gives its re-arm times without listing the forge's comments", async () => {
+  const at = "2026-09-05T00:00:00Z";
+  const rendered = renderLedger(
+    ledgerFromState(
+      {
+        ...freshState(1),
+        events: [{ at, round: 1, kind: "rearm", cause: "answered" }],
+      },
+      {
+        generation: 1,
+        driver: {
+          actor: "worker",
+          clone: "clone-a",
+          heartbeat: at,
+          state: "running",
+        },
+        narrative: [],
+        claims: [],
+      },
+    ),
+  );
+  if ("error" in rendered) throw new Error(rendered.error);
+  const login = spyOn(trusted, "readGitHubRepositoryLogin").mockResolvedValue(
+    "maintainer",
+  );
+  const listed = spyOn(forge, "readLedgerSnapshot");
+  try {
+    const held = [
+      {
+        ...comment(1, "maintainer", rendered.body),
+        author_association: "MEMBER",
+      },
+    ];
+    expect(await forgeRearmReader("o/r")(7, undefined, held)).toEqual([at]);
+    expect(listed).not.toHaveBeenCalled();
+  } finally {
+    login.mockRestore();
+    listed.mockRestore();
   }
 });

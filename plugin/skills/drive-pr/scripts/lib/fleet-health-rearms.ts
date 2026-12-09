@@ -39,6 +39,11 @@ export type RearmReader = (
   held?: readonly unknown[],
 ) => Promise<string[] | string>;
 
+const DEADLINE = "the collector deadline passed";
+
+const withSignal = (signal: AbortSignal | undefined) =>
+  signal === undefined ? {} : { signal };
+
 export function forgeRearmReader(repo: string): RearmReader {
   let login: Promise<string | null> | undefined;
   let trust: RepositoryAuthorTrust | undefined;
@@ -56,11 +61,6 @@ export function forgeRearmReader(repo: string): RearmReader {
     );
   };
 }
-
-const DEADLINE = "the collector deadline passed";
-
-const withSignal = (signal: AbortSignal | undefined) =>
-  signal === undefined ? {} : { signal };
 
 /** Preserve an I/O dependency's diagnostic if it throws rather than returning one. */
 export async function readRearmsWithReason(

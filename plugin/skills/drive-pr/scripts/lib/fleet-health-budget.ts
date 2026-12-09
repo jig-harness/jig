@@ -39,6 +39,13 @@ export async function restBudget(
   ghCall: typeof realGhCall = realGhCall,
 ): Promise<RestBudget | null> {
   const r = await ghCall(["api", "rate_limit"], { stderr: "pipe" });
+  if (r.code !== 0 || r.timedOut || r.spawnFailed) {
+    swallow(
+      new Error(r.stderrTail || `exit ${r.code}`),
+      "the REST rate limit could not be read",
+    );
+    return null;
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(r.stdout);

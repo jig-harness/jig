@@ -32,6 +32,19 @@ test("restBudget reads the core allowance and its reset time", async () => {
   expect(b).toEqual({ remaining: 4200, resetAt: "2026-08-29T10:40:00.000Z" });
 });
 
+test("restBudget answers null, without parsing, when gh fails", async () => {
+  const failing: Gh = async () => ({
+    code: 1,
+    stdout: JSON.stringify({ resources: { core: { remaining: 9999 } } }),
+    stderr: "boom",
+    stderrTail: "boom",
+    timedOut: false,
+    bufferExceeded: false,
+    spawnFailed: false,
+  });
+  expect(await restBudget(failing)).toBeNull();
+});
+
 test("restBudget answers null when the answer is unreadable", async () => {
   expect(await restBudget(gh("nope"))).toBeNull();
   expect(await restBudget(gh(JSON.stringify({ resources: {} })))).toBeNull();
