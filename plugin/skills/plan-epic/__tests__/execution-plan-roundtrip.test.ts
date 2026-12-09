@@ -316,6 +316,17 @@ describe("the planner's stamp", () => {
     ).toBe(true);
   });
 
+  it("is not found outside the Execution Plan section or inside a fence", () => {
+    const stamp = "`plan-epic:v1 structure=0123456789ab render=0123456789ab`";
+    expect(hasPlannerStamp(`## Notes\n\n${stamp}\n`)).toBe(false);
+    expect(
+      hasPlannerStamp(`## Execution Plan\n\n\`\`\`\n${stamp}\n\`\`\`\n`),
+    ).toBe(false);
+    expect(
+      hasPlannerStamp(`## Execution Plan\n\n1. a\n\n## Notes\n\n${stamp}\n`),
+    ).toBe(false);
+  });
+
   it("is not found in a hand-written plan, or in prose that merely mentions one", () => {
     expect(hasPlannerStamp("")).toBe(false);
     expect(hasPlannerStamp("## Execution Plan\n\n1. do A\n2. do B\n")).toBe(

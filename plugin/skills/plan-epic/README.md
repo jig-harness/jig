@@ -97,5 +97,5 @@ The full reference is [CONFIGURATION.md](../../CONFIGURATION.md).
 `0` done · `1` failure · `2` usage or a plan that does not fit · `3` drift: the
 approval or the tracker moved, nothing further written · `4` apply stopped
 partway or left residue · `5` to `11` the tracker's failure classes, passed
-through · `13` lint found a blocking finding · `14` the audit comment failed to
+through · `12` local contention · `13` lint found a blocking finding · `14` the audit comment failed to
 post.

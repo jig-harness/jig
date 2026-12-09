@@ -123,6 +123,7 @@ strict:
   - issue_tracker.jira.link_types
   - issue_tracker.jira.blocked_fields
   - docs.index
+  - plan_epic
   - resolve_conflicts
   - review.lenses
   - reflection

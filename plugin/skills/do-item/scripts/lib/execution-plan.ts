@@ -92,17 +92,6 @@ export function writeExecutionPlan(
   return text;
 }
 
-/**
- * Whether a description carries the stamp `/jig:plan-epic` ends its section
- * with. A stamped plan is the planner's own: a relation a person removed is
- * re-planned, not written back from the block.
- */
-export function hasPlannerStamp(description: string): boolean {
-  return /^\s*`plan-epic:v[12](?: planned=\S+)? structure=[0-9a-f]{12} render=[0-9a-f]{12}`\s*$/m.test(
-    description,
-  );
-}
-
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const HEADING = /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
 
@@ -122,6 +111,39 @@ export function hasExecutionPlanHeading(description: string): boolean {
       continue;
     }
     if (HEADING.exec(current)?.[2] === "Execution Plan") return true;
+  }
+  return false;
+}
+
+const STAMP_LINE =
+  /^\s*`plan-epic:v[12](?: planned=\S+)? structure=[0-9a-f]{12} render=[0-9a-f]{12}`\s*$/;
+
+/**
+ * Whether a description's `Execution Plan` section carries the stamp
+ * `/jig:plan-epic` ends it with. A stamped plan is the planner's own: a
+ * relation a person removed is re-planned, not written back from the block.
+ * A stamp-shaped line in another section or inside a fenced example is not
+ * the planner's.
+ */
+export function hasPlannerStamp(description: string): boolean {
+  const lines = description.split(/\r?\n/);
+  let level = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const current = lines[i] ?? "";
+    const fence = FENCE.exec(current);
+    if (fence) {
+      const closing = closingFence(fence[1] ?? "```");
+      while (++i < lines.length && !closing.test(lines[i] ?? ""));
+      continue;
+    }
+    const heading = HEADING.exec(current);
+    if (heading) {
+      const depth = (heading[1] ?? "").length;
+      if (level > 0 && depth <= level) level = 0;
+      if (level === 0 && heading[2] === "Execution Plan") level = depth;
+      continue;
+    }
+    if (level > 0 && STAMP_LINE.test(current)) return true;
   }
   return false;
 }

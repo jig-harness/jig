@@ -117,12 +117,20 @@ class Revalidator {
   private readonly expected = new Map<string, Fingerprint>();
   /** Expected relations of a child, as sorted `type:key` words. Absent for an issue outside the epic. */
   private readonly relations = new Map<string, string[]>();
-  private readonly closed = new Set<string>();
+  private readonly closed = new Map<
+    string,
+    "done" | "canceled" | "duplicate"
+  >();
+  private readonly closeNames: Record<
+    "done" | "canceled" | "duplicate",
+    string
+  >;
   /** Issues this run wrote a priority or a state of: a label-kept facet or state moves their labels too. */
   private readonly rewritten = new Set<string>();
 
   constructor(tracker: PlanTracker, snap: Snapshot) {
     this.tracker = tracker;
+    this.closeNames = snap.settings.closeStates;
     const remember = (
       key: string,
       state: { name: string; type: string },
@@ -225,7 +233,7 @@ class Revalidator {
         return;
       }
       case "close":
-        this.closed.add(o.issue);
+        this.closed.set(o.issue, o.as);
         this.rewritten.add(o.issue);
         if (o.as === "duplicate" && o.duplicateOf !== undefined) {
           add(o.issue, `duplicate:${o.duplicateOf}`);
@@ -310,10 +318,16 @@ class Revalidator {
     issue: PoolIssue,
     expected: Fingerprint,
   ): string | null {
-    if (this.closed.has(key))
-      return isTerminal({ name: issue.state.name, type: issue.state.type })
+    const as = this.closed.get(key);
+    if (as !== undefined) {
+      const landed =
+        issue.state.name === this.closeNames[as] ||
+        issue.state.type === (as === "done" ? "completed" : as);
+      return isTerminal({ name: issue.state.name, type: issue.state.type }) &&
+        landed
         ? null
-        : `state (expected closed, found ${issue.state.name})`;
+        : `state (expected ${this.closeNames[as]}, found ${issue.state.name})`;
+    }
     return issue.state.name !== expected.stateName ||
       issue.state.type !== expected.stateType
       ? `state (expected ${expected.stateName}, found ${issue.state.name})`
@@ -459,7 +473,9 @@ async function writeRows(
         await guard.verifyEdges(snap, plan, applied);
         await guard.verifyEpic(snap);
       }
-      await runOp(tracker, snap, row);
+      await runOp(tracker, snap, row, () => {
+        written = true;
+      });
       written = true;
       guard.advance(row);
       await guard.verify(keys, "when read back after the write");
@@ -675,11 +691,13 @@ async function runClose(
   tracker: PlanTracker,
   snap: Snapshot,
   o: Extract<Row["op"], { op: "close" }>,
+  landed: () => void = () => {},
 ): Promise<void> {
   await tracker.postComment(
     o.issue,
     `Closed as **${snap.settings.closeStates[o.as]}** by \`/jig:plan-epic\` on ${snap.epic.identifier}: ${o.reason}`,
   );
+  landed();
   if (o.as === "duplicate" && o.duplicateOf !== undefined) {
     const already = snap.children
       .find((c) => c.identifier === o.issue)
@@ -723,11 +741,12 @@ async function runOp(
   tracker: PlanTracker,
   snap: Snapshot,
   row: Row,
+  landed: () => void = () => {},
 ): Promise<void> {
   const o = row.op;
   switch (o.op) {
     case "close":
-      return runClose(tracker, snap, o);
+      return runClose(tracker, snap, o, landed);
     case "removeRelation":
       await tracker.unrelate(o.from, "blocks", o.to);
       return;
