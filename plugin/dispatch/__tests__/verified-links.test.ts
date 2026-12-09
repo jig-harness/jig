@@ -121,26 +121,30 @@ it("keeps a link unverifiable when the clone's object store cannot be read", asy
   expect(result.unverifiableReason).toContain("git cat-file");
 });
 
-it("keeps a link unverifiable when part of the history cannot be read without an error", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "verified-links-"));
-  cleanup.push(dir);
-  git(dir, "init", "-q");
-  git(dir, "commit", "-q", "--allow-empty", "-m", "one");
-  const older = git(dir, "rev-parse", "HEAD");
-  git(dir, "repack", "-q", "-a", "-d");
-  const packs = join(dir, ".git", "objects", "pack");
-  const index = readdirSync(packs).find((f) => f.endsWith(".idx"));
-  expect(index).toBeDefined();
-  git(dir, "commit", "-q", "--allow-empty", "-m", "two");
-  git(dir, "repack", "-q", "-d");
-  // The older pack's index is unreadable: git finds none of its objects and says nothing.
-  chmodSync(join(packs, index as string), 0);
-  const join_ = {
-    keys: null,
-    branchPattern: "",
-    pullRequests: [{ number: 7, head: "b", merged: { headOid: older } }],
-  };
-  const result = await verifiedLinks([7], join_, dir);
-  expect(result.prs).toEqual([7]);
-  expect(result.unverifiableReason).toContain("git rev-list");
-});
+// Root reads a file whatever its mode, so the unreadable index needs another user.
+it.skipIf(process.getuid?.() === 0)(
+  "keeps a link unverifiable when part of the history cannot be read without an error",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "verified-links-"));
+    cleanup.push(dir);
+    git(dir, "init", "-q");
+    git(dir, "commit", "-q", "--allow-empty", "-m", "one");
+    const older = git(dir, "rev-parse", "HEAD");
+    git(dir, "repack", "-q", "-a", "-d");
+    const packs = join(dir, ".git", "objects", "pack");
+    const index = readdirSync(packs).find((f) => f.endsWith(".idx"));
+    expect(index).toBeDefined();
+    git(dir, "commit", "-q", "--allow-empty", "-m", "two");
+    git(dir, "repack", "-q", "-d");
+    // The older pack's index is unreadable: git finds none of its objects and says nothing.
+    chmodSync(join(packs, index as string), 0);
+    const join_ = {
+      keys: null,
+      branchPattern: "",
+      pullRequests: [{ number: 7, head: "b", merged: { headOid: older } }],
+    };
+    const result = await verifiedLinks([7], join_, dir);
+    expect(result.prs).toEqual([7]);
+    expect(result.unverifiableReason).toContain("git rev-list");
+  },
+);

@@ -79,6 +79,7 @@ async function absenceUnproven(
   // Some damage to the store is silent, so walk HEAD's history from the
   // commit objects themselves (not the commit-graph file, which can answer
   // without them): it reads whole only when every commit in it is readable.
+  // A history too long to walk within the read's deadline stays unverifiable.
   const walk = await git(
     path,
     ["-c", "core.commitGraph=false", "rev-list", "--count", "HEAD"],
