@@ -302,14 +302,16 @@ the risk and the question the author must answer, in one report.
 `design-brief-builder` assembles the brief bundle for an external design
 session from the repository's real schema and code, and audits it for
 prescriptions before it leaves. `review` checks each stage's plan or document
-against the repository's decisions.
+against the repository's decisions. `plan-epic` orders an epic's sub-issues on
+the tracker, as its own relations, and keeps that order current as the epic
+changes.
 
 - **Skills:** [`red-team`](plugin/skills/red-team/SKILL.md),
   [`design-brief-builder`](plugin/skills/design-brief-builder/SKILL.md),
-  [`review`](plugin/skills/review/SKILL.md)
+  [`review`](plugin/skills/review/SKILL.md),
+  [`plan-epic`](plugin/skills/plan-epic/README.md)
 - **Practice:** [M6](modules/M6-feature-delivery-pipeline/)
-- **On the roadmap:** the greenfield kickoff as skills (roadmap item 3); epic
-  planning on the tracker (Later)
+- **On the roadmap:** the greenfield kickoff as skills (roadmap item 3)
 
 ## Gates that ship with their tests, each on a named rung
 

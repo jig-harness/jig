@@ -1,0 +1,767 @@
+/**
+ * Execute a changeset against the tracker. Always recomputed from a FRESH
+ * snapshot, never from the file a human looked at, so a relation or state
+ * that moved in between is diffed again rather than written blind; the
+ * approval digest then refuses any approval whose rows no longer match.
+ *
+ * Order: relations (removals, then additions) → priorities → closures → the
+ * plan section. The plan section is written only once no approval row is
+ * outstanding, so the rendered plan never describes closures or priorities
+ * the tracker does not have yet, and it is written after the relations it
+ * mirrors: those relations are read back first, and a planned edge the
+ * tracker does not hold stops the run instead of being rendered.
+ *
+ * The tracker port offers no transaction, so between the read and the last
+ * write the guarantee covers what the epic held at the read. Before each
+ * write, `Revalidator` reads what the write touches again and compares it
+ * with the approved snapshot; each write the run completes advances that
+ * expected state by that mutation alone, and the target is read back and
+ * checked against it. A difference the mutation does not explain stops the
+ * run (exit 3 with what was written and what is left); it never becomes the
+ * new baseline. Timestamps are never compared: they move with every write
+ * and cannot tell this run's write from another's, so the check compares the
+ * fields the planner reads.
+ */
+
+import { byCode } from "./order.ts";
+import { Defect } from "../../../../shared/errors.ts";
+import { currentMs, isoFromMs } from "../../../../shared/time.ts";
+import type { PoolIssue } from "../../../do-item/scripts/lib/tracker/port.ts";
+import { computeChangeset, digest, liveEdges } from "./changeset.ts";
+import {
+  type Changeset,
+  type Plan,
+  type Row,
+  type Snapshot,
+  isTerminal,
+  knownIdentifierStates,
+} from "./model.ts";
+import { checkPlan, PlanError } from "./plan.ts";
+import { spliceSection } from "./render.ts";
+import {
+  fetchSnapshot,
+  type PlanTracker,
+  type ReadContext,
+} from "./tracker-read.ts";
+
+export interface ApplyResult {
+  applied: Row[];
+  pendingApproval: Row[];
+  residue: Row[];
+  digest: string;
+  /**
+   * Set when `applied` is non-empty but the epic-level audit comment itself
+   * failed to post. Unlike a row, a failed comment does not show up as
+   * residue: `computeChangeset` diffs the tracker's actual state, and by the
+   * time this fires every mutation in `applied` has already landed there, so
+   * a retry recomputes `toRun` as empty and this branch never runs again.
+   * `null` means the comment posted (or nothing was applied, so none was
+   * owed).
+   */
+  auditCommentError: string | null;
+}
+
+/** The approval, or the tracker, no longer matches what was proposed. */
+export class DriftError extends Error {}
+
+export class PartialApplyError extends Error {
+  readonly applied: Row[];
+  /** Rows whose write returned but whose read-back failed: written, not verified. */
+  readonly unverified: Row[];
+  readonly digest: string;
+  readonly auditCommentError: string | null;
+  constructor(
+    cause: unknown,
+    applied: Row[],
+    digestText: string,
+    auditCommentError: string | null,
+    unverified: Row[] = [],
+  ) {
+    super(
+      `apply stopped after ${applied.length} row(s): ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause },
+    );
+    this.applied = applied;
+    this.unverified = unverified;
+    this.digest = digestText;
+    this.auditCommentError = auditCommentError;
+  }
+}
+
+const ORDER: Record<Row["op"]["op"], number> = {
+  removeRelation: 0,
+  addBlocks: 1,
+  setPriority: 2,
+  close: 3,
+  renderPlan: 4,
+};
+
+/** What the planner reads of one issue. */
+interface Fingerprint {
+  stateName: string;
+  stateType: string;
+  priority: number;
+  /** `undefined` when the approved read did not carry a size (an issue outside the epic). */
+  size: string | null | undefined;
+  labels: string[];
+}
+
+const sameList = (a: string[], b: string[]) =>
+  a.length === b.length && a.every((x, i) => x === b[i]);
+
+/**
+ * The expected state of every issue a write touches, started from the
+ * approved snapshot and advanced by each write this run completes.
+ */
+class Revalidator {
+  private readonly tracker: PlanTracker;
+  private readonly expected = new Map<string, Fingerprint>();
+  /** Expected relations of a child, as sorted `type:key` words. Absent for an issue outside the epic. */
+  private readonly relations = new Map<string, string[]>();
+  private readonly closed = new Map<
+    string,
+    "done" | "canceled" | "duplicate"
+  >();
+  private readonly closeNames: Record<
+    "done" | "canceled" | "duplicate",
+    string
+  >;
+  /** Issues this run wrote a priority or a state of: a label-kept facet or state moves their labels too. */
+  private readonly rewritten = new Set<string>();
+
+  constructor(tracker: PlanTracker, snap: Snapshot) {
+    this.tracker = tracker;
+    this.closeNames = snap.settings.closeStates;
+    const remember = (
+      key: string,
+      state: { name: string; type: string },
+      priority: number,
+      labels: string[],
+      size: string | null | undefined,
+    ) =>
+      this.expected.set(key, {
+        stateName: state.name,
+        stateType: state.type,
+        priority,
+        size,
+        labels: [...labels].sort(byCode),
+      });
+    remember(
+      snap.epic.identifier,
+      snap.epic.state,
+      snap.epic.priority,
+      snap.epic.labels,
+      undefined,
+    );
+    for (const c of snap.children) {
+      remember(c.identifier, c.state, c.priority, c.labels, c.size);
+      this.relations.set(
+        c.identifier,
+        [
+          ...c.relations.map((r) => `${r.type}:${r.other.identifier}`),
+          ...c.inverseRelations.map((r) =>
+            r.type === "blocks"
+              ? `blocked_by:${r.other.identifier}`
+              : `duplicated_by:${r.other.identifier}`,
+          ),
+        ].sort(byCode),
+      );
+    }
+    for (const [key, state] of knownIdentifierStates(snap))
+      if (!this.expected.has(key)) {
+        const ref = snap.children
+          .flatMap((c) => [...c.relations, ...c.inverseRelations])
+          .find((r) => r.other.identifier === key)?.other;
+        remember(key, state, ref?.priority ?? 0, ref?.labels ?? [], undefined);
+      }
+  }
+
+  /** The state an issue had when it was read for the baseline. */
+  stateOf(key: string): { name: string; type: string } | undefined {
+    const e = this.expected.get(key);
+    return e === undefined
+      ? undefined
+      : { name: e.stateName, type: e.stateType };
+  }
+
+  /** Whether the relations of `key` are tracked (it is a child of the epic). */
+  tracks(key: string): boolean {
+    return this.relations.has(key);
+  }
+
+  /** An issue outside the snapshot, read once before the first write: its state is the baseline. */
+  async adopt(key: string): Promise<void> {
+    if (this.expected.has(key)) return;
+    const issue = await this.tracker.poolIssue(key);
+    if (issue === null) throw new PlanError(`${key}: no such issue`);
+    this.expected.set(key, {
+      stateName: issue.state.name,
+      stateType: issue.state.type,
+      priority: issue.priority,
+      size: undefined,
+      labels: [...issue.labels].sort(byCode),
+    });
+  }
+
+  advance(row: Row): void {
+    const o = row.op;
+    const add = (key: string, word: string) => {
+      const list = this.relations.get(key);
+      if (list !== undefined && !list.includes(word))
+        this.relations.set(key, [...list, word].sort(byCode));
+    };
+    const drop = (key: string, word: string) => {
+      const list = this.relations.get(key);
+      if (list !== undefined)
+        this.relations.set(
+          key,
+          list.filter((w) => w !== word),
+        );
+    };
+    switch (o.op) {
+      case "addBlocks":
+        add(o.from, `blocks:${o.to}`);
+        add(o.to, `blocked_by:${o.from}`);
+        return;
+      case "removeRelation":
+        drop(o.from, `blocks:${o.to}`);
+        drop(o.to, `blocked_by:${o.from}`);
+        return;
+      case "setPriority": {
+        this.rewritten.add(o.issue);
+        const e = this.expected.get(o.issue);
+        if (e !== undefined) e.priority = o.to;
+        return;
+      }
+      case "close":
+        this.closed.set(o.issue, o.as);
+        this.rewritten.add(o.issue);
+        if (o.as === "duplicate" && o.duplicateOf !== undefined) {
+          add(o.issue, `duplicate:${o.duplicateOf}`);
+          add(o.duplicateOf, `duplicated_by:${o.issue}`);
+        }
+        return;
+      case "renderPlan":
+        return;
+    }
+  }
+
+  /** The keys whose state a row's write touches, to be read before and after it. */
+  static touched(row: Row): string[] {
+    const o = row.op;
+    switch (o.op) {
+      case "addBlocks":
+      case "removeRelation":
+        return [o.from, o.to];
+      case "setPriority":
+        return [o.issue];
+      case "close":
+        return o.duplicateOf === undefined
+          ? [o.issue]
+          : [o.issue, o.duplicateOf];
+      case "renderPlan":
+        return [];
+    }
+  }
+
+  /** Read `keys` again and stop at the first difference from what is expected. */
+  async verify(keys: string[], when: string): Promise<void> {
+    for (const key of [...new Set(keys)]) await this.verifyOne(key, when);
+  }
+
+  private async verifyOne(key: string, when: string): Promise<void> {
+    const expected = this.expected.get(key);
+    if (expected === undefined) return;
+    const issue = await this.tracker.poolIssue(key);
+    if (issue === null)
+      throw new DriftError(`${key} can no longer be read (${when})`);
+    const differs = this.fieldDifferences(key, issue, expected);
+    const relations = this.relations.get(key);
+    if (relations !== undefined) {
+      const found = (await this.tracker.listRelations(key))
+        .map((r) => `${r.type}:${r.issue}`)
+        .sort(byCode);
+      if (!sameList(found, relations)) differs.push("relations");
+    }
+    if (differs.length > 0)
+      throw new DriftError(
+        `${key} differs from what the plan was proposed against, ${when}: ${differs.join(", ")}. Nothing further was written; propose again`,
+      );
+  }
+
+  /** What differs between a fresh read of `key` and what is expected of it, field by field. */
+  private fieldDifferences(
+    key: string,
+    issue: PoolIssue,
+    expected: Fingerprint,
+  ): string[] {
+    const differs: string[] = [];
+    const state = this.stateDifference(key, issue, expected);
+    if (state !== null) differs.push(state);
+    if (issue.priority !== expected.priority)
+      differs.push(
+        `priority (expected ${expected.priority}, found ${issue.priority})`,
+      );
+    if (expected.size !== undefined && issue.size !== expected.size)
+      differs.push(
+        `size (expected ${expected.size ?? "none"}, found ${issue.size ?? "none"})`,
+      );
+    if (
+      !this.rewritten.has(key) &&
+      !sameList([...issue.labels].sort(byCode), expected.labels)
+    )
+      differs.push("labels");
+    return differs;
+  }
+
+  private stateDifference(
+    key: string,
+    issue: PoolIssue,
+    expected: Fingerprint,
+  ): string | null {
+    const as = this.closed.get(key);
+    if (as !== undefined) {
+      const landed =
+        issue.state.name === this.closeNames[as] ||
+        issue.state.type === (as === "done" ? "completed" : as);
+      return isTerminal({ name: issue.state.name, type: issue.state.type }) &&
+        landed
+        ? null
+        : `state (expected ${this.closeNames[as]}, found ${issue.state.name})`;
+    }
+    return issue.state.name !== expected.stateName ||
+      issue.state.type !== expected.stateType
+      ? `state (expected ${expected.stateName}, found ${issue.state.name})`
+      : null;
+  }
+
+  /**
+   * Every edge the plan keeps wired, read back from the tracker before the
+   * plan section mirrors it: the relations held at the approved read, less
+   * the removals and plus the additions of this run. An edge the tracker does
+   * not hold stops the run.
+   */
+  async verifyEdges(snap: Snapshot, plan: Plan, rows: Row[]): Promise<void> {
+    for (const [holder, words] of this.wordsByHolder(snap, plan, rows)) {
+      const held = new Set(
+        (await this.tracker.listRelations(holder)).map(
+          (r) => `${r.type}:${r.issue}`,
+        ),
+      );
+      const missing = words.find((word) => !held.has(word));
+      if (missing !== undefined)
+        throw new DriftError(
+          `${holder} should hold ${missing} but the tracker does not have it when read back; the plan section is not rendered over it`,
+        );
+    }
+  }
+
+  /**
+   * The epic itself, read again before its description is written: its own
+   * fields as approved, and its set of children as the snapshot listed them.
+   * A child added or removed since the approved read stops the run like any
+   * other mismatch.
+   */
+  async verifyEpic(snap: Snapshot): Promise<void> {
+    const key = snap.epic.identifier;
+    await this.verify([key], "before the plan section is written");
+    const now = (await this.tracker.listChildren(key))
+      .map((c) => c.identifier)
+      .sort(byCode);
+    const approved = snap.children.map((c) => c.identifier).sort(byCode);
+    if (!sameList(now, approved))
+      throw new DriftError(
+        `the children of ${key} differ from what the plan was proposed against, before the plan section is written. Nothing further was written; propose again`,
+      );
+  }
+
+  /**
+   * The relation words each tracked child should hold for the edges still
+   * wired. A pair the plan holds as a conflict has no native relation, so
+   * none is expected of it.
+   */
+  private wordsByHolder(
+    snap: Snapshot,
+    plan: Plan,
+    rows: Row[],
+  ): Map<string, string[]> {
+    const conflicts = new Set(
+      plan.edges
+        .filter((e) => e.kind === "conflict")
+        .map((e) => `${e.from}>${e.to}`),
+    );
+    const wired = new Set(
+      liveEdges(snap)
+        .map((e) => `${e.from}>${e.to}`)
+        .filter((k) => !conflicts.has(k)),
+    );
+    for (const r of rows) {
+      if (r.op.op === "addBlocks") wired.add(`${r.op.from}>${r.op.to}`);
+      if (r.op.op === "removeRelation") wired.delete(`${r.op.from}>${r.op.to}`);
+    }
+    const byChild = new Map<string, string[]>();
+    for (const edge of wired) {
+      const [from, to] = edge.split(">") as [string, string];
+      const holder = this.tracks(from) ? from : to;
+      if (!this.tracks(holder)) continue;
+      const word = holder === from ? `blocks:${to}` : `blocked_by:${from}`;
+      byChild.set(holder, [...(byChild.get(holder) ?? []), word]);
+    }
+    return byChild;
+  }
+}
+
+/** The rows this run writes, in order: what needs no approval, plus the approved rest. */
+function rowsToRun(cs: Changeset, approved: boolean): Row[] {
+  const gated = cs.rows.filter((r) => r.needsApproval);
+  return cs.rows
+    .filter((r) => !r.needsApproval || approved)
+    .filter((r) => r.op.op !== "renderPlan" || approved || gated.length === 0)
+    .sort((a, b) => ORDER[a.op.op] - ORDER[b.op.op]);
+}
+
+/**
+ * Resolve every target BEFORE running any row: a mistyped key must fail
+ * here, before the batch starts, not partway through it. A new blocker never
+ * lands on a finished issue.
+ */
+async function resolveTargets(
+  guard: Revalidator,
+  snap: Snapshot,
+  toRun: Row[],
+): Promise<void> {
+  const states = knownIdentifierStates(snap);
+  const newBlockerEndpoints = new Set<string>();
+  for (const row of toRun)
+    if (row.op.op === "addBlocks") {
+      newBlockerEndpoints.add(row.op.from);
+      newBlockerEndpoints.add(row.op.to);
+    }
+  for (const row of toRun)
+    for (const key of Revalidator.touched(row)) await guard.adopt(key);
+  for (const key of newBlockerEndpoints) {
+    const state = states.get(key) ?? guard.stateOf(key);
+    if (state !== undefined && isTerminal(state))
+      throw new PlanError(
+        `${key}: cannot wire a blocker onto a finished issue (${state.name})`,
+      );
+  }
+}
+
+/** What `writeRows` got done: rows verified, rows written whose read-back failed, and what stopped it. */
+interface Written {
+  applied: Row[];
+  unverified: Row[];
+  failure: { error: unknown } | null;
+}
+
+/** Write the rows in order, each checked before and after; stops at the first failure. */
+async function writeRows(
+  tracker: PlanTracker,
+  snap: Snapshot,
+  plan: Plan,
+  guard: Revalidator,
+  toRun: Row[],
+): Promise<Written> {
+  const applied: Row[] = [];
+  const unverified: Row[] = [];
+  for (const row of toRun) {
+    let written = false;
+    try {
+      const keys = Revalidator.touched(row);
+      await guard.verify(keys, "before the write");
+      if (row.op.op === "renderPlan") {
+        await guard.verifyEdges(snap, plan, applied);
+        await guard.verifyEpic(snap);
+      }
+      await runOp(tracker, snap, row, () => {
+        written = true;
+      });
+      written = true;
+      guard.advance(row);
+      await guard.verify(keys, "when read back after the write");
+      applied.push(row);
+    } catch (e) {
+      // A write that returned but could not be read back landed: it is
+      // reported as written, unverified, never dropped.
+      if (written) unverified.push(row);
+      return { applied, unverified, failure: { error: e } };
+    }
+  }
+  return { applied, unverified, failure: null };
+}
+
+/** Read the epic again and list the rows that still differ. */
+async function residueAfter(
+  tracker: PlanTracker,
+  epicKey: string,
+  plan: Plan,
+  ctx: ReadContext,
+  now: () => number,
+  hold: { approved: boolean; holding: boolean },
+): Promise<Row[]> {
+  const after: Changeset = computeChangeset(
+    await fetchSnapshot(tracker, epicKey, { ...ctx, nowMs: now() }),
+    plan,
+    now(),
+  );
+  return after.rows.filter(
+    (r) =>
+      hold.approved ||
+      (!r.needsApproval && !(hold.holding && r.op.op === "renderPlan")),
+  );
+}
+
+/** One row in the audit comment. */
+function auditLine(r: Row): string {
+  return `- \`${r.key}\` — ${"reason" in r.op ? r.op.reason.split("\n")[0] : ""}`;
+}
+
+/** The audit comment's text. */
+function auditBody(
+  applied: Row[],
+  unverified: Row[],
+  verified: boolean,
+  approvedDigest: string | null,
+  nowMs: number,
+): string {
+  return [
+    "**/jig:plan-epic applied**",
+    "",
+    verified
+      ? `Last verified: ${isoFromMs(nowMs)}`
+      : `Applied at: ${isoFromMs(nowMs)} — verification incomplete`,
+    "",
+    ...applied.map(auditLine),
+    ...(unverified.length === 0
+      ? []
+      : [
+          "",
+          "Written, unverified (the read-back failed; check each in the tracker):",
+          "",
+          ...unverified.map(auditLine),
+        ]),
+    ...(approvedDigest === null
+      ? []
+      : ["", `Approval digest: \`${approvedDigest}\``]),
+  ].join("\n");
+}
+
+/** The rows still differing after the run, or the error that kept them from being read. */
+async function residueCheck(
+  tracker: PlanTracker,
+  epicKey: string,
+  plan: Plan,
+  ctx: ReadContext,
+  now: () => number,
+  hold: { approved: boolean; holding: boolean },
+): Promise<{ residue: Row[]; error: { error: unknown } | null }> {
+  try {
+    return {
+      residue: await residueAfter(tracker, epicKey, plan, ctx, now, hold),
+      error: null,
+    };
+  } catch (e) {
+    return { residue: [], error: { error: e } };
+  }
+}
+
+/**
+ * Post the audit comment for the rows that landed. A failure must not hide
+ * completed mutations: the caller still needs `applied` and the digest to
+ * know what landed, so it comes back as text.
+ */
+async function postAudit(
+  tracker: PlanTracker,
+  snap: Snapshot,
+  audit: {
+    applied: Row[];
+    unverified: Row[];
+    verified: boolean;
+    approvedDigest: string | null;
+    nowMs: number;
+  },
+): Promise<string | null> {
+  if (audit.applied.length === 0 && audit.unverified.length === 0) return null;
+  try {
+    await tracker.postComment(
+      snap.epic.identifier,
+      auditBody(
+        audit.applied,
+        audit.unverified,
+        audit.verified,
+        audit.approvedDigest,
+        audit.nowMs,
+      ),
+    );
+    return null;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
+export async function applyPlan(
+  tracker: PlanTracker,
+  epicKey: string,
+  plan: Plan,
+  approve: string | null,
+  ctx: ReadContext,
+  now: () => number = currentMs,
+): Promise<ApplyResult> {
+  const snap = await fetchSnapshot(tracker, epicKey, { ...ctx, nowMs: now() });
+  const problems = checkPlan(snap, plan);
+  if (problems.length > 0)
+    throw new PlanError(
+      `plan.json does not fit the live epic:\n- ${problems.join("\n- ")}`,
+    );
+  const cs = computeChangeset(snap, plan, now());
+  const d = digest(cs);
+  const gated = cs.rows.filter((r) => r.needsApproval);
+  if (approve !== null && approve !== d)
+    throw new DriftError(
+      `approval ${approve} does not match the current changeset (${d}): the epic or the plan moved since it was proposed; propose again`,
+    );
+  const approved = approve !== null;
+  const toRun = rowsToRun(cs, approved);
+  const guard = new Revalidator(tracker, snap);
+  await resolveTargets(guard, snap, toRun);
+
+  const { applied, unverified, failure } = await writeRows(
+    tracker,
+    snap,
+    plan,
+    guard,
+    toRun,
+  );
+  // Verify before claiming verification in the audit comment. A failed read
+  // still needs an audit of rows that landed before the failure.
+  const check =
+    failure === null
+      ? await residueCheck(tracker, epicKey, plan, ctx, now, {
+          approved,
+          holding: !approved && gated.length > 0,
+        })
+      : null;
+  const residue = check?.residue ?? [];
+  const verificationError = check?.error ?? null;
+  const auditCommentError = await postAudit(tracker, snap, {
+    applied,
+    unverified,
+    verified:
+      failure === null && verificationError === null && residue.length === 0,
+    approvedDigest: approved ? d : null,
+    nowMs: now(),
+  });
+  const stopped = failure ?? verificationError;
+  if (stopped !== null)
+    throw new PartialApplyError(
+      stopped.error,
+      applied,
+      d,
+      auditCommentError,
+      unverified,
+    );
+  return {
+    applied,
+    pendingApproval: approved ? [] : gated,
+    residue,
+    digest: d,
+    auditCommentError,
+  };
+}
+
+/**
+ * Three remote effects, none of them atomic together; a retry after a
+ * partial failure must not lose or double any of them:
+ *
+ * 1. The reason comment goes BEFORE the closure. State first, then comment,
+ *    would let the state update succeed and the comment fail, and the row
+ *    would vanish from every FUTURE changeset (`computeChangeset` skips a
+ *    closure once the child is terminal), permanently losing the promised
+ *    audit trail. Posting the comment first means the row keeps
+ *    regenerating, and the comment keeps being retried alongside it, until
+ *    the terminal state lands; the cost is at most one duplicate comment on
+ *    the rare retry.
+ * 2. The duplicate relation, unless the snapshot (read at the top of this
+ *    run, so a genuine retry sees whatever the earlier attempt already
+ *    created) shows it.
+ * 3. The state change LAST: it is what makes the row stop regenerating, so
+ *    nothing here may be skipped once it lands.
+ */
+async function runClose(
+  tracker: PlanTracker,
+  snap: Snapshot,
+  o: Extract<Row["op"], { op: "close" }>,
+  landed: () => void = () => undefined,
+): Promise<void> {
+  await tracker.postComment(
+    o.issue,
+    `Closed as **${snap.settings.closeStates[o.as]}** by \`/jig:plan-epic\` on ${snap.epic.identifier}: ${o.reason}`,
+  );
+  landed();
+  if (o.as === "duplicate" && o.duplicateOf !== undefined) {
+    const already = snap.children
+      .find((c) => c.identifier === o.issue)
+      ?.relations.some(
+        (r) => r.type === "duplicate" && r.other.identifier === o.duplicateOf,
+      );
+    if (!already) await tracker.relate(o.issue, "duplicate", o.duplicateOf);
+  }
+  await tracker.transition(o.issue, o.as);
+}
+
+/**
+ * Splice into the description as it is NOW, not as the snapshot saw it: a
+ * human edit OUTSIDE the section in between must survive. But the section
+ * this row's approval showed was read from `snap`, at the very top of the
+ * run; if a person edits the section ITSELF in that window, the live splice
+ * would overwrite what they just wrote with no further check. Recompute the
+ * same splice against `snap`'s own description and refuse when the live
+ * splice's `removed` text has since diverged.
+ */
+async function runRender(
+  tracker: PlanTracker,
+  snap: Snapshot,
+  o: Extract<Row["op"], { op: "renderPlan" }>,
+): Promise<void> {
+  const expected = spliceSection(snap.epic.description, o.markdown);
+  const live = await tracker.getIssue(snap.epic.identifier);
+  if (live === null)
+    throw new DriftError(`${snap.epic.identifier} can no longer be read`);
+  const current = spliceSection(live.description ?? "", o.markdown);
+  if (current.removed.trim() !== expected.removed.trim())
+    throw new DriftError(
+      "the Execution Plan section changed since this row was computed; re-propose to see the new text",
+    );
+  await tracker.updateIssue(snap.epic.identifier, {
+    description: current.description,
+  });
+}
+
+async function runOp(
+  tracker: PlanTracker,
+  snap: Snapshot,
+  row: Row,
+  landed: () => void = () => undefined,
+): Promise<void> {
+  const o = row.op;
+  switch (o.op) {
+    case "close":
+      return runClose(tracker, snap, o, landed);
+    case "removeRelation":
+      await tracker.unrelate(o.from, "blocks", o.to);
+      return;
+    case "addBlocks":
+      await tracker.relate(o.from, "blocks", o.to);
+      return;
+    case "setPriority":
+      await tracker.updateIssue(o.issue, { priority: o.to });
+      return;
+    case "renderPlan":
+      return runRender(tracker, snap, o);
+    default: {
+      const never: never = o;
+      throw new Defect(`unknown op ${JSON.stringify(never)}`);
+    }
+  }
+}

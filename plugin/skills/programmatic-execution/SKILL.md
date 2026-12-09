@@ -1,6 +1,6 @@
 ---
 name: programmatic-execution
-description: "Run bulk read-only analysis over many files (10 or more) as one script that prints a compact list of findings, instead of reading each file into context; use for cross-reference and link validation and other mechanical searches across a codebase."
+description: "Run bulk read-only analysis over many files (10 or more) as one script that prints a compact list of findings, instead of reading each file into context; use for cross-reference and link validation and other mechanical searches."
 user-invocable: false
 context: fork
 ---

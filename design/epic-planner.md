@@ -17,9 +17,9 @@ the plan current: the mechanical changes apply on their own, and the
 changes that need judgment wait for one approval from a person.
 
 This is the design of [plan.md](plan.md) item 56. Of the
-[build order](#build-order), only step 1 is built: the tracker interface
-removes a blocker (`unrelate`). Nothing of the planner itself is in Jig yet.
-The reader side is:
+[build order](#build-order), steps 1 and 2 are built: the tracker interface
+removes a blocker (`unrelate`), and the planner is the skill at
+`plugin/skills/plan-epic/`. Steps 3 to 7 are open. The reader side is:
 `plugin/skills/do-item/scripts/lib/execution-plan.ts` (the format
 contract, which refuses any field it does not know),
 `select_execution_issue.ts` (the pickup's choice of the next child),
@@ -30,12 +30,12 @@ native `blocks` relations
 
 ## Where the planner comes from
 
-A [consumer repository](../GLOSSARY.md) operates the planner as a skill: a
-command-line program with its library and tests, and the instructions for
-the session that runs it. It reads and writes one tracker, Linear, through
-its own client. Jig brings it in by moving it, not by writing a new one
-([AGENTS.md](../AGENTS.md), "move, never copy"): the files come with their
-tests, and the consumer's copy is deleted in the same rollout.
+The planner is a moved tool, not a rewrite
+([AGENTS.md](../AGENTS.md), "move, never copy"): a command-line program with
+its library and tests, and the instructions for the session that runs it,
+operated first in a [consumer repository](../GLOSSARY.md) against one tracker
+through its own client. Its history stays with that source; Jig holds the
+files and their tests, and the source's copy takes no change of its own.
 
 The planner splits its work strictly in two:
 
@@ -147,7 +147,7 @@ structure hash no longer matches the tracker.
 | The check that an operator's step after a merge is complete, read from the consumer's own ledger of out-of-tree work | Becomes an optional command the repository declares (`plan_epic.ops_check_command`), as #303 records; Jig keeps no such ledger ([LIFECYCLE.md](../docs/LIFECYCLE.md), ops drain). The command runs without a shell, gets the child's key as its one argument, has a bounded run time, and prints one JSON line `{"complete": true|false, "evidence": "<text>"}`; only `complete: true` with evidence lets the planner propose the closure, as an approval row. Any other result (`false`, an empty or malformed line, a non-zero exit, a timeout) keeps the child open and is reported. Without the command, a child waiting on an operator step is never closed by the planner |
 | The handoff from filing: comments that carry a filing's judgment before the children have keys | Moves as it is, read only; a later step has `/jig:file-issue` write it |
 | The batch candidates it records | Read from the plugin's own `work-batch` proposal |
-| Its exit codes | Renumbered so that none collides with the tracker's failure classes (exit 5 to 11, [do-item](../plugin/skills/do-item/SKILL.md#tracker-operations)), which pass through unchanged; the consumer's instructions that read them switch in the same rollout |
+| Its exit codes | Renumbered so that none collides with the tracker's failure classes (exit 5 to 12, 12 being local contention, [do-item](../plugin/skills/do-item/SKILL.md#tracker-operations)), which pass through unchanged; the consumer's instructions that read them switch in the same rollout |
 | The team it reads by default, its issue keys in comments, test names and test data, its own frontmatter and metadata | Removed: the team comes from `issue_tracker.team`, the examples become neutral, and the skill carries Jig's frontmatter |
 
 ### Through Jig's tracker interface
@@ -182,12 +182,18 @@ writes nothing and says which read failed.
 Each real dependency is a native `blocks` relation before it is anything
 else, and the plan keeps its edges and mirrors them, as
 [ADR-0015](../docs/adr/ADR-0015-relationships-live-in-the-tracker.md)
-decides. `apply` writes the relations first and renders the section after
-them, and the block's dependency edges are exactly the relations it has
-just written and read back. The block is thus derived on every run from the
-tracker's state and `plan.json`, and never edited by hand. `plan.json` adds
-what has no native form: conflict edges, lanes, human gates and each edge's
-reason.
+decides. Only a `dependency` edge is a relation. `apply` writes those
+relations first and renders the section after them, and the block's
+dependency edges are exactly the relations it has just written and read
+back. The block is thus derived on every run from the tracker's state and
+`plan.json`, and never edited by hand. `plan.json` adds what has no native
+form: conflict edges, lanes, human gates and each edge's reason, so a
+conflict edge is in the plan and its block and never a relation. A live
+`blocks` relation over a pair the plan holds as a conflict is a relation the
+plan does not hold as a dependency: `propose` lists its removal as an approval
+row, as for any live blocker the plan dropped, and a conflict edge a prior
+run rendered is recovered from the rendered section, since no relation
+carries it.
 
 A person who changes the relations by hand between runs makes the plan
 stale, and the next run treats the change as judgment. A `blocks` relation
@@ -325,8 +331,7 @@ naming the planner as the remedy (#1144).
 
 ### Its place in the delivery loop
 
-The "plan the epic" stage of [docs/LIFECYCLE.md](../docs/LIFECYCLE.md)
-names `/jig:file-issue` today. When the planner moves in, the row becomes:
+The "plan the epic" stage of [docs/LIFECYCLE.md](../docs/LIFECYCLE.md) reads:
 
 | Stage | Owner | Hands on | Detail |
 | --- | --- | --- | --- |
@@ -335,9 +340,7 @@ names `/jig:file-issue` today. When the planner moves in, the row becomes:
 Upstream, `/jig:file-issue` files the epic and its children. Downstream,
 `/jig:do-item`, `/jig:work-batch` and the dispatcher pick up children in
 the order the relations and the block allow. The epic closes on an
-[acceptance verdict](../GLOSSARY.md), as `/jig:do-item` checks today. The
-row changes in the pull request that moves the planner, not before, so that
-the lifecycle never names a skill that does not exist.
+[acceptance verdict](../GLOSSARY.md), as `/jig:do-item` checks.
 
 ### Configuration
 
@@ -369,11 +372,12 @@ and 7 of #309; both issues are children of item 56's epic.
    "blocks", target)` on the port, with a native removal on GitHub Issues,
    Linear and Jira, and a `tracker.ts unrelate` operation; tests per adapter.
    Nothing uses it yet.
-2. **The planner moves in.** `plugin/skills/plan-epic/` with its
+2. **The planner moves in** (built). `plugin/skills/plan-epic/` with its
    instructions, scripts, schema document and tests, reshaped as the table
    above says: every read and write through the port, the format writer
    joined with the reader, dependency edges written as native relations
-   first and mirrored into the block, plans parallel by default, the
+   first (conflict edges stay in the plan and its block) and mirrored into
+   the block, plans parallel by default, the
    `plan_epic` settings, the lifecycle row, and the audit's view of the new
    skill. `/jig:do-item`'s instruction to run `sync-plan-blocks` on a
    dependency the tracker lacks keeps to plans without the planner's stamp;

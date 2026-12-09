@@ -1,6 +1,6 @@
 ---
 name: red-team
-description: "Red-team a requirements or architecture document: personas each read it in fresh context and report findings (the passage, the risk, the question the author must answer) and a verdict, in one report; use before the document is accepted. Not for code, a diff or a plan (use review instead); it never edits the document."
+description: "Red-team a requirements or architecture document: personas each read it in fresh context and report findings (the passage, the risk, the question the author must answer) and a verdict, in one report; use before the document is accepted. Not for code, a diff or a plan (use review); it never edits the document."
 argument-hint: "<document> [--kind requirements|architecture] [--companion <document>] [--out <folder>]"
 ---
 
