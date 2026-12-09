@@ -353,12 +353,14 @@ describe("whole-comment answer forms", () => {
     );
     const parsedUpper = parseAnswerComment(upper, both, "conversation");
     expect(parsedUpper?.stale).toBeUndefined();
+    expect(parsedUpper?.digest).toBe("aaaaaaaaaaaa");
     expect(parsedUpper?.choice).toMatchObject({
       option: "Keep",
       digest: "aaaaaaaaaaaa",
     });
     const parsedLower = parseAnswerComment(lower, both, "conversation");
     expect(parsedLower?.stale).toBeUndefined();
+    expect(parsedLower?.digest).toBe("bbbbbbbbbbbb");
     expect(parsedLower?.choice).toMatchObject({
       option: "Don't release",
       digest: "bbbbbbbbbbbb",

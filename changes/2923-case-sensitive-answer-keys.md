@@ -12,3 +12,5 @@ release: patch
   only in letter case no longer collide and mark each other's answers stale,
   while the `answer`/`note` keyword, option names, free answer text and
   hexadecimal decision digests remain case-insensitive.
+  An answer line whose key differs from the parked key only in letter case no
+  longer settles that park, and `jig ask --thread` still lists it as an entry.

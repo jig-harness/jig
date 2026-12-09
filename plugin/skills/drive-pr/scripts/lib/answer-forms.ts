@@ -410,7 +410,7 @@ export function parseAnswerComment(
   if (item.at === undefined || !isAnswer(c, parseMs(item.at))) return null;
   const lines = answerLines(item, c.body);
   if (lines.length === 0) return null;
-  // Notes alone, or lines addressed solely to other keys, never answer this item.
+  // Notes alone, or non-empty lines addressed solely to other keys, never answer this item.
   if (
     lines.every((line) => {
       const keyed = addressedLine(line, item.key);

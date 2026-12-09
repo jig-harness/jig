@@ -275,7 +275,6 @@ describe("settleStationAnswers", () => {
     const digest = digestOf(failedFollowup());
     const records: SentFields[] = [
       { key: "pickup" },
-      { key: "Followup" },
       { login: "maintainer" },
       { host: "dashboard (browser)" },
     ];
@@ -288,6 +287,19 @@ describe("settleStationAnswers", () => {
       expect(report.actions[0]?.answered?.answers).toEqual([]);
       expect(report.actions[0]?.answered?.state).toBeUndefined();
     }
+  });
+
+  it("ignores the dispatcher's own comment whose record key differs from the decision's only in case", async () => {
+    const digest = digestOf(failedFollowup());
+    const body = sentAnswer("followup", digest, "Run it again", {
+      key: "Followup",
+    });
+    const p = ports([said(body, "drive-bot")]);
+    const report = reportOf({ actions: [failedFollowup()] });
+    await settle(report, p, root());
+    expect(p.steps).toEqual([]);
+    expect(report.actions[0]?.answered?.answers).toEqual([]);
+    expect(report.actions[0]?.answered?.state).toBeUndefined();
   });
 
   it("leaves the dispatcher's own answer stale when its record names no digest, another, an earlier framing or another choice", async () => {

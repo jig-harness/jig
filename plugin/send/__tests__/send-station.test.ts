@@ -683,6 +683,27 @@ describe("a hidden follow-up decision", () => {
     });
     expect(wrongCase).toBeUndefined();
 
+    const twin = { ...upper, digest: "cccccccccccc" };
+    const ambiguous = keyedDecision(
+      [{ need: { ...FAILED, decisions: [upper, twin] } }],
+      { verb: "answer", all: false, key: upper.key, form: { kind: "approve" } },
+    );
+    expect(typeof ambiguous).toBe("string");
+    expect(ambiguous).toContain(`multiple decisions keyed ${upper.key}`);
+    const byDigest = keyedDecision(
+      [{ need: { ...FAILED, decisions: [upper, twin] } }],
+      {
+        verb: "answer",
+        all: false,
+        key: upper.key,
+        decision: "cccccccccccc",
+        form: { kind: "approve" },
+      },
+    );
+    expect(typeof byDigest === "object" ? byDigest.decision.digest : null).toBe(
+      "cccccccccccc",
+    );
+
     const w = world();
     writeLine(line([pairNeed]), "{}", w.state);
     const dry = await w.send([
