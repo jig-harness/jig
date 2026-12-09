@@ -18,6 +18,7 @@ import { failure } from "../scripts/lib/failure.ts";
 import { lint } from "../scripts/lib/lint.ts";
 import type { Plan } from "../scripts/lib/model.ts";
 import { liveRenderHash, readStamp } from "../scripts/lib/render.ts";
+import { DEFAULT_SCOPE } from "../scripts/lib/settings.ts";
 import {
   fetchSnapshot,
   listOpenEpics,
@@ -376,7 +377,11 @@ describe("sweeping through the Jira adapter", () => {
       (line) => lines.push(line),
       {
         tracker: () => tracker,
-        settings: () => ({ opsCheckCommand: null, maxPlanAgeDays: 30 }),
+        settings: () => ({
+          opsCheckCommand: null,
+          maxPlanAgeDays: 30,
+          scope: DEFAULT_SCOPE,
+        }),
         normalizeKey: (k) => k,
         readContext: () => ctx,
         nowMs: NOW,

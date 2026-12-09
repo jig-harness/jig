@@ -3,7 +3,10 @@
  * commands' tests: no configuration file, no real tracker, a fixed clock.
  */
 import type { Runtime } from "../scripts/lib/runtime.ts";
-import { DEFAULT_MAX_PLAN_AGE_DAYS } from "../scripts/lib/settings.ts";
+import {
+  DEFAULT_MAX_PLAN_AGE_DAYS,
+  DEFAULT_SCOPE,
+} from "../scripts/lib/settings.ts";
 import { SETTINGS } from "./fixtures.ts";
 import type { MemoryTracker } from "./memory-tracker.ts";
 
@@ -18,6 +21,7 @@ export function fakeRuntime(
     settings: () => ({
       opsCheckCommand: null,
       maxPlanAgeDays: DEFAULT_MAX_PLAN_AGE_DAYS,
+      scope: DEFAULT_SCOPE,
     }),
     normalizeKey: (input) =>
       /^(?:[A-Z][A-Z0-9]*-\d+|#[1-9]\d*)$/.test(input.trim())

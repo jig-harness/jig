@@ -98,10 +98,26 @@ criteria:
       - "open children the epic was never scoped to finish (sign-offs, operator steps, review debt) are linked back, given a comment naming the epic, then unparented and moved to a standing destination before closure"
       - "new deferred findings enter the backlog with related links to their originating issue and epic, never as their children; existing parented follow-ups leave as tails at closure"
       - "person-only checks, including plain hitl and ops-pending, move to one standing person-checks list at closure; an epic's own operator step is filed there rather than keeping delivered scope open"
-      - "work found while an epic is under way joins it only through an act a person sees, and a child the epic's designed scope does not need moves, once a person approves, to a follow-up epic linked by a related relation with the move recorded on the original epic; the documented practice is credited, a planner that proposes the moves only once it exists"
+      - "work found while an epic is under way joins it only through an act a person sees, and a child the epic's designed scope does not need moves, once a person approves, to a follow-up epic linked by a related relation with the move recorded on the original epic (see epic-scope-kept)"
       - "the pull request finishing an epic's designed scope removes its active-plan and roadmap entries where listed"
       - "an on-demand sweep counts as mechanical when it proposes closure without writes, verifies scope and tail prerequisites, and records the person's accepting reply as the waiver before closing"
     since: 0.19.0
+
+  - id: epic-scope-kept
+    level: standard
+    requires: convention
+    since: next
+    statement: >-
+      An epic keeps only the work its designed scope needs: scope does not
+      grow silently, only work that has not started is ever moved out, a
+      person approves each move, and each move is recorded on the epic it
+      left.
+    observe:
+      - "scope does not grow silently: a child joins an epic under way only through an act a person sees (an explicit filing under the epic, a split by a planning session, or an approved plan change), and a review deferral never becomes a child"
+      - "only work not yet started is proposed for a move: a child counts as not started only when its tracker state is a not-started one, it has no open pull request and no live claim; the check is made again before the move is written, and a stale approval for a child that has since started moves nothing"
+      - "a person approves every move, in every setting: no configuration turns the approval off, and a rule alone never moves a child"
+      - "a move is recorded on the epic it left (a comment naming the child, the reason and the destination, written before the child is reparented), and the destination is a follow-up epic linked with a related relation and never the original epic's child, or the backlog with no parent"
+      - "with Jig's plugin: `/jig:plan-epic` proposes each move as an approval row and applies it only under the approved digest; `plan_epic.scope` sets how strictly it proposes (what it does with a candidate, where a child goes, which signs make a candidate, the type of a follow-up epic) and never the approval"
 
   - id: issues-prioritized-at-creation
     level: standard

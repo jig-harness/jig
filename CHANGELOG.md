@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.395.1] - 2026-12-09
+
+### Fixed
+
+- A follow-up no longer waits indefinitely on a workspace whose branch name or Orca link matches a merged pull request when the clone never fetched that pull request's commit: a clone with its whole history (not shallow, not partial) that lacks the commit rules the workspace out, so the follow-up opens its own. A shallow or partial clone, or a check that times out or cannot read the repository, still reads as unverifiable, and the report names which of these kept it so. Ruling a workspace out also needs every commit reachable from the workspace's HEAD to read, so damage to that history never passes for a missing commit. The clone-wide checks (shallow, partial, history walk) share an 8-second budget, each call getting at least one second, so a slow host can spend up to about ten seconds on a workspace; a history too long to walk in that time stays unverifiable.
+
 ## [0.395.0] - 2026-12-09
 
 ### Added
@@ -14262,7 +14268,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.395.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.395.1...HEAD
+[0.395.1]: https://github.com/jig-harness/jig/compare/v0.395.0...v0.395.1
 [0.395.0]: https://github.com/jig-harness/jig/compare/v0.394.0...v0.395.0
 [0.394.0]: https://github.com/jig-harness/jig/compare/v0.393.1...v0.394.0
 [0.393.1]: https://github.com/jig-harness/jig/compare/v0.393.0...v0.393.1
