@@ -396,7 +396,12 @@ and 7 of #309; both issues are children of item 56's epic.
 6. **Keeping a plan current.** The mechanical edits for a changed epic,
    new children placed in parallel, the `is not in the plan` finding, and a
    dispatched pass's approval rows framed as one parked decision with the
-   digest. It works beside #1144, the dispatcher's need for an epic its plan
+   digest. A not-started child the epic's designed scope may not need (added
+   after planning, ranked below the epic's priority rule, or waiting on work
+   outside the plan) becomes an approval row that moves it to a follow-up
+   epic, linked `related`. The `plan_epic.scope` settings say how strictly
+   the planner proposes such moves; a person approves every one
+   ([ADR-0031](../docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)). It works beside #1144, the dispatcher's need for an epic its plan
    does not cover.
 7. **The doctrine: acceptance, checked claims and the plan format.**
    [M6](../modules/M6-feature-delivery-pipeline/README.md) states an

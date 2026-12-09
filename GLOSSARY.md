@@ -1036,6 +1036,12 @@ make, use the entry's term instead.
   unparented and moved to the standing destination for its kind. New review
   deferrals go straight to the backlog with related links; they never become
   children merely because their origin belongs to the epic.
+- **Follow-up epic** — an *epic* that holds work found while another epic
+  was under way, which that epic's designed scope does not need. It is
+  linked to the original epic by a `related` relation, never as its child,
+  may have another type (quality work beside a feature, for example), and
+  starts only when its own priority ranks it
+  ([ADR-0031](docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
 - **Person-checks list** — one standing open issue that holds the checks only
   a person can perform after an epic's designed scope is delivered. At
   closure, person-only tails move there; an epic's own owed operator step is

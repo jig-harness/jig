@@ -130,6 +130,16 @@ close on a count that looks complete.
   type on every tracker: one open follow-up per key, with the highest
   priority and the union of its findings' areas as its category. A later
   finding for that key appends to the open issue.
+- Other work found while the epic is under way stays in it only when the
+  designed scope needs it. This covers a child added after planning, and a
+  planned child that turns out to be a refinement or waits on work outside
+  the plan. A child that is not needed, not yet started, moves to a
+  [follow-up epic](../../GLOSSARY.md) linked to the epic by a native
+  `related` relation. The planner proposes the move and a person approves it.
+  Scope never grows silently: a child joins an epic under way only through
+  an act a person sees. How strictly the planner proposes moves is each
+  repository's setting; the approval is not
+  ([ADR-0031](../../docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
 - At closure, the epic hands off its [tails](../../GLOSSARY.md): open
   children it was never scoped to finish, such as a legal sign-off, an
   operator step, review debt or a person-only check (plain `hitl` or
