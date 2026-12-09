@@ -137,9 +137,10 @@ close on a count that looks complete.
   [follow-up epic](../../GLOSSARY.md) linked to the epic by a native
   `related` relation. The move is recorded on the original epic with a
   comment naming the child and its destination, so the acceptance review
-  sees what left. Until the planner exists (a future step), the person who
-  adds the child, or the planning session that splits work into the epic,
-  proposes the move; the planner takes that over later. A person approves it.
+  sees what left. The planner proposes the move as a change that needs a
+  person's approval; without a planner, the person who adds the child, or
+  the planning session that splits work into the epic, proposes it. A
+  person approves it, and only a child that has not started is moved.
   Scope never grows silently: a child joins an epic under way only through
   an act a person sees. How strictly the planner proposes moves is each
   repository's setting; the approval is not

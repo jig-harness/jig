@@ -235,6 +235,9 @@ async function drive(ctx: DriveContext): Promise<number> {
   // re-arm or takeover command printed for a person — carries both.
   const pass = decidePass(options.agent, options.passModel, options.passArgs);
   const agent = pass.argv;
+  // The wrapper records it on the launch's exit (a dispatched drive): it is
+  // the model the pass command line names, which no launch-record field carries.
+  driverRuntime.passModel = pass.model;
 
   const maxRoundsN = resolveMaxRounds(maxRounds);
   const deadlineRetryBudget = resolvePassDeadlineRetries();

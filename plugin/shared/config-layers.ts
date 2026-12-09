@@ -202,6 +202,9 @@ export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
  */
 const HOST_TRUST = "is the host's choice of how far it trusts a drive's passes";
 
+/** A credential reference the host resolves; a repository's file names none. */
+const HOST_CREDENTIAL = "names a credential the host holds";
+
 /**
  * Fields only the user file (or one run) may set, and why; a repository's
  * file refuses them. They describe one person's machine, which a repository's
@@ -212,6 +215,8 @@ const USER_ONLY: Readonly<Record<string, string>> = {
   "drive.pass_args": HOST_TRUST,
   "drive.codex_pass_args": HOST_TRUST,
   "drive.codex_bypass": HOST_TRUST,
+  "issue_tracker.linear.app.client_id": HOST_CREDENTIAL,
+  "issue_tracker.linear.app.client_secret": HOST_CREDENTIAL,
 };
 
 /** The fields a repository's file refuses (`USER_ONLY`). */
@@ -562,12 +567,16 @@ function replacedSection(
 
 /**
  * Refuse a repository layer that sets a field only the host may: whatever its
- * value, an empty list or a `null` included, and through the section above
- * it, since either would cancel what the host chose.
+ * value, an empty list or a `null` included. A section above it that holds
+ * something other than a mapping (an empty `issue_tracker:` included) is
+ * refused only where the user file sets anything under that section, since
+ * only there would it cancel what the host chose; the environment layer sits above the
+ * repository's, so nothing there is cancelled.
  */
 function refuseUserOnly(
   repository: Record<string, unknown>,
   repositoryPath: string,
+  user: Record<string, unknown> | null,
   userPath: string,
 ): void {
   for (const [field, why] of Object.entries(USER_ONLY)) {
@@ -576,7 +585,11 @@ function refuseUserOnly(
         `${field} ${why}, so ${repositoryPath} cannot set it: set it in ${userPath}`,
       );
     const section = replacedSection(repository, field);
-    if (section !== undefined)
+    if (
+      section !== undefined &&
+      user !== null &&
+      valueAt(user, section) !== undefined
+    )
       throw new ConfigFieldError(
         `${field} ${why}, and ${repositoryPath} holds ${section} as something other than a mapping, which would replace the host's whole section: remove ${section} or give it fields`,
       );
@@ -731,7 +744,7 @@ export function loadLayeredConfig(
         ? null
         : parseConfigText(repositoryText, repositoryPath);
   if (repository !== null) {
-    refuseUserOnly(repository, repositoryPath, userPath);
+    refuseUserOnly(repository, repositoryPath, user, userPath);
     layers.push({
       name: "repository",
       source: repositoryPath,

@@ -22,9 +22,8 @@ driven to merge-ready while a person keeps every decision that is theirs.
 First what keeps an unattended pass from getting past a person, then what
 keeps the line from stranding work, then one place to see and steer it
 with the related work and its correspondence together,
-then what a dispatched run leaves behind and where it runs, then Orca, the
-dispatcher's first session runtime, then the accounts and agent programs a
-dispatched run may use.
+then Orca, the dispatcher's first session runtime, then the accounts and agent
+programs a dispatched run may use.
 
 ### 40. The pass trust boundary as mechanisms
 
@@ -180,8 +179,6 @@ order. What is still to build, one pull request per step:
   the planner.
 - **Footprints**: each step's expected paths, written where overlap-aware
   admission keeps them.
-- **Keeping a plan current**: a changed epic re-planned with the same split,
-  and a dispatched pass's approval asked as one parked decision.
 - **The doctrine**: M6 states an acceptance stage, a plan's claims checked
   against the code before building, and the execution plan as an
   invariant, with templates, the block's schema and audit criteria.

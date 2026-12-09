@@ -78,8 +78,36 @@ in the order the relations and the block allow. The stage is described in
 [M9, tasks and memory](https://github.com/jig-harness/jig/blob/main/modules/M9-tasks-memory/README.md), and the design is
 [design/epic-planner.md](https://github.com/jig-harness/jig/blob/main/design/epic-planner.md).
 
+## When the epic's shape changes
+
+- **A child added after the plan** is placed by `init-plan`: in a lane of its own
+  with no edge (plans are parallel by default), and held as a human gate until a
+  planning session has read it against its open siblings and marked it
+  assessed, so an open step with no blocking edge never becomes eligible
+  unexamined. Its rule priority, and any edge a session gives it, wait for the
+  approval. While they wait, `apply` still writes the rest and a section that
+  leaves them out, holding every child they touch; the approved run lifts the
+  hold. `propose` and `apply` name each placed child, so a person can give it an
+  edge.
+- **A child the plan leaves out** is reported by `lint` as `not-in-plan`: the
+  dispatcher holds it until the epic is planned again.
+- **Work the epic's scope does not need** ([ADR-0031](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
+  `lint` and `propose` list a not-started child that carries a mechanical sign
+  (its priority is below what the rule gives the epic's children, or it waits on
+  an unfinished issue outside the epic) as a scope candidate. Whether the epic's
+  goal is met without it is the session's judgment. A move to a follow-up epic
+  (or the backlog) is always an approval row, never applied on a rule alone, and
+  `apply` writes it only for a child that has still not started: it records the
+  move on the epic, links the follow-up epic and the child with `related`, and
+  reparents last, so a rerun finishes it without filing a second epic. A new
+  follow-up epic is filed unassigned and without a priority: a person sets its
+  priority and decides when it starts.
+
 A dispatched pass has nobody to approve: it applies the mechanical rows and parks
-the rest as one decision that names the digest.
+the rest as one decision that names the digest (`decision` writes it). The answer
+"approve as shown" runs `apply` with that digest, which writes nothing if the epic
+moved since; after two such mismatches the pass asks a person to run the planner
+instead.
 
 ## Configuration
 
@@ -87,10 +115,15 @@ the rest as one decision that names the digest.
 | --- | --- | --- |
 | `plan_epic.ops_check_command` | none | Checks that an operator's step after a merge is complete, for a child waiting on one. Runs without a shell, gets the child's key as its one argument, is stopped after 60 seconds, and prints one JSON line `{"complete": true, "evidence": "..."}`. Only `complete: true` with evidence lets the planner propose closing such a child; without the command it never closes one |
 | `plan_epic.max_plan_age_days` | 30 | Age after which `lint` calls a plan old |
+| `plan_epic.scope.candidates` | `propose` | `propose` accepts a `moves` entry for a child the scope does not need; `report` only lists candidates |
+| `plan_epic.scope.destination` | `follow_up_epic` | Where a moved child goes: a follow-up epic, or `backlog` with no parent |
+| `plan_epic.scope.signs` | `both` | Which mechanical signs make a child a candidate: `priority_rule`, `outside_work`, `both` or `none` |
+| `plan_epic.scope.follow_up_type` | `chosen` | The type of a new follow-up epic, or a mapping from the original epic's type |
 | `do_item.execution_plan_block` | `execution-plan-v1` | The block's name |
 | `issue_tracker.*` | | Tracker, team, states and the epic, human-in-the-loop and manual-operations labels |
 
-The full reference is [CONFIGURATION.md](../../CONFIGURATION.md).
+No setting turns off a person's approval of a move. The full reference is
+[CONFIGURATION.md](../../CONFIGURATION.md).
 
 ## Exit codes
 

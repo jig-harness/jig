@@ -123,6 +123,8 @@ export class LinearApiError extends OutboundError {
   // Declared fields, not parameter properties: the repository's TypeScript
   // settings allow erasable syntax only, and parameter properties generate code.
   readonly status: number | null;
+  /** Linear refused the credential itself (GraphQL `AUTHENTICATION_ERROR`), as against an entity it may not read (`FORBIDDEN`). */
+  readonly authentication: boolean;
   constructor(
     message: string,
     status: number | null,
@@ -133,10 +135,12 @@ export class LinearApiError extends OutboundError {
       sent?: boolean;
       retryAfterMs?: number | null;
       noCredential?: boolean;
+      authentication?: boolean;
     } = {},
   ) {
     super(code, message, extra);
     this.status = status;
+    this.authentication = extra.authentication === true;
   }
   get notFound(): boolean {
     return this.code === "not-found";
@@ -149,7 +153,9 @@ export function isMutation(query: string): boolean {
 }
 
 /** The credential from the environment, or `null`. */
-export function resolveLinearToken(env = process.env): string | null {
+export function resolveLinearToken(
+  env: Record<string, string | undefined> = process.env,
+): string | null {
   return env.LINEAR_API_KEY?.trim() || env.LINEAR_API_TOKEN?.trim() || null;
 }
 
@@ -205,7 +211,15 @@ export function unwrapResponse(
       `Linear API errors: ${JSON.stringify(body.errors).slice(0, 500)}`,
       status,
       errorsClass(body.errors, status),
-      { retryAfterMs: retryAfter },
+      {
+        retryAfterMs: retryAfter,
+        authentication: body.errors.some(
+          (e) =>
+            isRecord(e) &&
+            isRecord(e.extensions) &&
+            e.extensions.code === "AUTHENTICATION_ERROR",
+        ),
+      },
     );
   return body.data;
 }
@@ -279,24 +293,37 @@ export function linearAnswer(
 export const LINEAR_HOURLY_REQUESTS = 2_500;
 export const LINEAR_HOURLY_POINTS = 3_000_000;
 
+/** A credential's hourly allowances: requests, and complexity points. */
+export interface LinearAllowances {
+  readonly requests: number;
+  readonly points: number;
+}
+
+/** A personal key's allowances, which every key of one person shares. */
+export const PERSONAL_ALLOWANCES: LinearAllowances = {
+  requests: LINEAR_HOURLY_REQUESTS,
+  points: LINEAR_HOURLY_POINTS,
+};
+
 /**
  * The allowances a change probe's request spends against the probe share
  * ([design/outbound-calls.md](../../../../../../design/outbound-calls.md#probes-in-the-budget)).
  */
-const PROBE_ALLOWANCES = [
-  {
-    window: "requests",
-    label: "requests",
-    allowance: LINEAR_HOURLY_REQUESTS,
-    measure: "requests",
-  },
-  {
-    window: "complexity",
-    label: "complexity points",
-    allowance: LINEAR_HOURLY_POINTS,
-    measure: "cost",
-  },
-] as const;
+const probeAllowances = (allowances: LinearAllowances) =>
+  [
+    {
+      window: "requests",
+      label: "requests",
+      allowance: allowances.requests,
+      measure: "requests",
+    },
+    {
+      window: "complexity",
+      label: "complexity points",
+      allowance: allowances.points,
+      measure: "cost",
+    },
+  ] as const;
 
 /**
  * Admit a change probe's request against the probe share of `owner`'s
@@ -309,8 +336,9 @@ function admitProbe(
   owner: string,
   governed: Governed | null,
   sentAt: number | undefined,
+  allowances: LinearAllowances = PERSONAL_ALLOWANCES,
 ): void {
-  for (const limit of PROBE_ALLOWANCES) {
+  for (const limit of probeAllowances(allowances)) {
     const refusal = admitProbeRequest({ system: "Linear", owner, ...limit });
     if (refusal === null) continue;
     if (governed !== null && sentAt !== undefined)
@@ -372,19 +400,19 @@ function unreachable(err: unknown): LinearApiError {
 /** One request's answer over HTTPS: its data, or its failure as a value; a governed refusal throws `TrackerRateLimited`. */
 async function postOnce(
   fetchImpl: typeof fetch,
-  token: string,
+  auth: { header: string; allowances: LinearAllowances },
   governed: Governed | null,
   payload: { query: string; variables: Record<string, unknown> },
   signal: AbortSignal,
   observation: Attempt,
 ): Promise<Answer> {
   const sentAt = governed?.governor.admit("linear", governed.key);
-  admitProbe(observation.credential, governed, sentAt);
+  admitProbe(observation.credential, governed, sentAt, auth.allowances);
   observation.requests = 1;
   const began = currentMs();
   let res: Response;
   try {
-    res = await postGraphQL(fetchImpl, LINEAR_API, token, payload, {
+    res = await postGraphQL(fetchImpl, LINEAR_API, auth.header, payload, {
       timeoutMs: LINEAR_TIMEOUT_MS,
       signal,
     });
@@ -520,6 +548,18 @@ async function call(
   return answer.data;
 }
 
+/** How an HTTPS transport sends and accounts for its credential. */
+export interface HttpTransportOptions {
+  /** Where each attempt is recorded; the outbound ledger when absent. */
+  readonly record?: (event: CallRecord) => void;
+  /** The `Authorization` header's value; the token itself (a personal key) when absent. */
+  readonly authorization?: string;
+  /** The credential's key in the budget and the ledger; derived from the token when absent. */
+  readonly credential?: string;
+  /** The credential's hourly allowances, for the probe share; a personal key's when absent. */
+  readonly allowances?: LinearAllowances;
+}
+
 /**
  * HTTPS transport with an API key; each call is bounded by
  * `LINEAR_TIMEOUT_MS`. With `governor`, a call is refused locally while the
@@ -529,19 +569,22 @@ export function httpTransport(
   token: string,
   fetchImpl: typeof fetch = fetch,
   governor?: BudgetGovernor,
-  options?: { readonly record: (event: CallRecord) => void },
+  options: HttpTransportOptions = {},
 ): LinearTransport {
+  const key = options.credential ?? credentialKey(LINEAR, token);
+  const auth = {
+    header: options.authorization ?? token,
+    allowances: options.allowances ?? PERSONAL_ALLOWANCES,
+  };
   const governed: Governed | null =
-    governor === undefined
-      ? null
-      : { governor, key: credentialKey("linear", token) };
+    governor === undefined ? null : { governor, key };
   return dispatchTagged(
     (query, variables, signal) =>
       call(
         (bound) => {
           const observation: Attempt = {
             system: LINEAR,
-            credential: credentialKey(LINEAR, token),
+            credential: key,
             operation: operationName(query),
             requests: 0,
             cost: null,
@@ -553,20 +596,20 @@ export function httpTransport(
             () =>
               postOnce(
                 fetchImpl,
-                token,
+                auth,
                 governed,
                 { query, variables },
                 bound,
                 observation,
               ),
             (answer) => failureOfAnswer(answer)?.code ?? null,
-            options?.record,
+            options.record,
           );
         },
         query,
         signal,
       ),
-    credentialKey("linear", token),
+    key,
     true,
   );
 }
@@ -737,7 +780,7 @@ function cliAnswer(r: RunResult, governed: Governed | null): Answer {
 }
 
 /** A transport carrying the dispatch identity its snapshots are keyed by. */
-function dispatchTagged(
+export function dispatchTagged(
   transport: LinearTransport,
   dispatchCredential: string,
   dispatchPersistent: boolean,
@@ -816,13 +859,14 @@ export function cliTransport(
  * through the machine's request budget.
  */
 export function defaultTransport(
-  env = process.env,
+  env: Record<string, string | undefined> = process.env,
   governor: BudgetGovernor = defaultGovernor(),
+  fetchImpl: typeof fetch = fetch,
 ): LinearTransport {
   const token = resolveLinearToken(env);
   return token === null
     ? cliTransport("linear", governor)
-    : httpTransport(token, fetch, governor);
+    : httpTransport(token, fetchImpl, governor);
 }
 
 const transportKeys = new WeakMap<LinearTransport, string>();

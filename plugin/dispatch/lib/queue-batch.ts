@@ -150,7 +150,10 @@ function groupedActions(
             },
           ];
     });
+    // Each member's own pickup, kept before the lead becomes the batch, so an enforced order can split it again.
+    const parts = members.map((a) => ({ ...a, evidence: { ...a.evidence } }));
     first.evidence.batchItems = JSON.stringify(items);
+    first.batchParts = parts;
     first.reason += `; one work-batch pickup for ${items.map((i) => i.key).join(", ")}`;
     for (const action of members.slice(1)) removed.add(action);
   }

@@ -16,6 +16,10 @@ import {
 } from "../shared/outbound/missing-credential.ts";
 import { currentMs, isoFromMs } from "../shared/time.ts";
 import {
+  appTokenDir,
+  cachedAppCredentials,
+} from "../skills/do-item/scripts/lib/tracker/linear-app-token.ts";
+import {
   type ProviderAccountSpend,
   providerAccountSpend,
   providerLine,
@@ -29,6 +33,16 @@ import {
   optional,
   string,
 } from "../shared/vendor/optique.mjs";
+
+let applications: Set<string> | undefined;
+
+/** How a report names a credential: a client's own login, a Linear application's token, else `null` for a key's hashed identity. */
+function labelOf(system: string, credential: string): string | null {
+  const label = credentialLabel(system, credential);
+  if (label !== null || system !== "linear") return label;
+  applications ??= cachedAppCredentials(appTokenDir(process.env));
+  return applications.has(credential) ? "the Linear application's token" : null;
+}
 
 const budgetCommand = command(
   "budget",
@@ -109,8 +123,8 @@ function budgetGroups(
     .map((row) => ({
       system: row.system,
       credential: row.credential,
-      /** How the credential reads when it is not a hashed key: a client's own login. */
-      credentialLabel: credentialLabel(row.system, row.credential),
+      /** How the credential reads when it is not a hashed key: a client's own login, or a Linear application's token. */
+      credentialLabel: labelOf(row.system, row.credential),
       unit: row.unit,
       [group]: row[group],
       requests: row.requests,
@@ -203,7 +217,7 @@ function repositoryLine(row: RepositoryTotals[number]): string {
   const notModified = row.notModified
     ? ` (${row.notModified} answered 304 Not Modified)`
     : "";
-  return `  ${row.system} ${credentialLabel(row.system, row.credential) ?? row.credential} ${row.repository}: ${row.requests} requests${notModified}, ${row.cost} ${row.unit}${unknown}`;
+  return `  ${row.system} ${labelOf(row.system, row.credential) ?? row.credential} ${row.repository}: ${row.requests} requests${notModified}, ${row.cost} ${row.unit}${unknown}`;
 }
 
 function costLine(

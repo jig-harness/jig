@@ -24,10 +24,25 @@
  */
 
 import { byCode } from "./order.ts";
+import { DriftError } from "./drift.ts";
 import { Defect } from "../../../../shared/errors.ts";
 import { currentMs, isoFromMs } from "../../../../shared/time.ts";
 import type { PoolIssue } from "../../../do-item/scripts/lib/tracker/port.ts";
-import { computeChangeset, digest, liveEdges } from "./changeset.ts";
+import {
+  computeChangeset,
+  liveEdges,
+  type PlannedRun,
+  plannedRun,
+} from "./changeset.ts";
+import {
+  assertNotStarted,
+  MoveRefusedError,
+  openFollowUp,
+  type MoveRun,
+  runMove,
+} from "./move.ts";
+import { effectivePlan, type PlacedReport, placedReport } from "./placement.ts";
+import { DEFAULT_SCOPE, type PlanEpicScope } from "./settings.ts";
 import {
   type Changeset,
   type Plan,
@@ -59,10 +74,13 @@ export interface ApplyResult {
    * owed).
    */
   auditCommentError: string | null;
+  /** The children added after planning, each with whether it was assessed and whether it stands alone. */
+  placed: PlacedReport[];
+  /** Whether the section this run wrote leaves out the rows still awaiting approval. */
+  provisional: boolean;
 }
 
-/** The approval, or the tracker, no longer matches what was proposed. */
-export class DriftError extends Error {}
+export { DriftError, MoveRefusedError };
 
 /**
  * The epic's `## Execution Plan` section was written, and the tracker saved it
@@ -128,7 +146,8 @@ const ORDER: Record<Row["op"]["op"], number> = {
   addBlocks: 1,
   setPriority: 2,
   close: 3,
-  renderPlan: 4,
+  move: 4,
+  renderPlan: 5,
 };
 
 /** What the planner reads of one issue. */
@@ -150,6 +169,7 @@ const sameList = (a: string[], b: string[]) =>
  */
 class Revalidator {
   private readonly tracker: PlanTracker;
+  private readonly epic: string;
   private readonly expected = new Map<string, Fingerprint>();
   /** Expected relations of a child, as sorted `type:key` words. Absent for an issue outside the epic. */
   private readonly relations = new Map<string, string[]>();
@@ -163,9 +183,12 @@ class Revalidator {
   >;
   /** Issues this run wrote a priority or a state of: a label-kept facet or state moves their labels too. */
   private readonly rewritten = new Set<string>();
+  /** Children this run moved out of the epic. */
+  private readonly moved = new Set<string>();
 
   constructor(tracker: PlanTracker, snap: Snapshot) {
     this.tracker = tracker;
+    this.epic = snap.epic.identifier;
     this.closeNames = snap.settings.closeStates;
     const remember = (
       key: string,
@@ -238,29 +261,41 @@ class Revalidator {
     });
   }
 
+  private addRelation(key: string, word: string): void {
+    const list = this.relations.get(key);
+    if (list !== undefined && !list.includes(word))
+      this.relations.set(key, [...list, word].sort(byCode));
+  }
+
+  private dropRelation(key: string, word: string): void {
+    const list = this.relations.get(key);
+    if (list !== undefined)
+      this.relations.set(
+        key,
+        list.filter((w) => w !== word),
+      );
+  }
+
+  /** The state a close leaves: terminal, with a duplicate relation for a duplicate. */
+  private advanceClose(o: Extract<Row["op"], { op: "close" }>): void {
+    this.closed.set(o.issue, o.as);
+    this.rewritten.add(o.issue);
+    if (o.as === "duplicate" && o.duplicateOf !== undefined) {
+      this.addRelation(o.issue, `duplicate:${o.duplicateOf}`);
+      this.addRelation(o.duplicateOf, `duplicated_by:${o.issue}`);
+    }
+  }
+
   advance(row: Row): void {
     const o = row.op;
-    const add = (key: string, word: string) => {
-      const list = this.relations.get(key);
-      if (list !== undefined && !list.includes(word))
-        this.relations.set(key, [...list, word].sort(byCode));
-    };
-    const drop = (key: string, word: string) => {
-      const list = this.relations.get(key);
-      if (list !== undefined)
-        this.relations.set(
-          key,
-          list.filter((w) => w !== word),
-        );
-    };
     switch (o.op) {
       case "addBlocks":
-        add(o.from, `blocks:${o.to}`);
-        add(o.to, `blocked_by:${o.from}`);
+        this.addRelation(o.from, `blocks:${o.to}`);
+        this.addRelation(o.to, `blocked_by:${o.from}`);
         return;
       case "removeRelation":
-        drop(o.from, `blocks:${o.to}`);
-        drop(o.to, `blocked_by:${o.from}`);
+        this.dropRelation(o.from, `blocks:${o.to}`);
+        this.dropRelation(o.to, `blocked_by:${o.from}`);
         return;
       case "setPriority": {
         this.rewritten.add(o.issue);
@@ -269,12 +304,11 @@ class Revalidator {
         return;
       }
       case "close":
-        this.closed.set(o.issue, o.as);
-        this.rewritten.add(o.issue);
-        if (o.as === "duplicate" && o.duplicateOf !== undefined) {
-          add(o.issue, `duplicate:${o.duplicateOf}`);
-          add(o.duplicateOf, `duplicated_by:${o.issue}`);
-        }
+        this.advanceClose(o);
+        return;
+      case "move":
+        this.moved.add(o.issue);
+        this.addRelation(o.issue, `related:${this.epic}`);
         return;
       case "renderPlan":
         return;
@@ -294,6 +328,8 @@ class Revalidator {
         return o.duplicateOf === undefined
           ? [o.issue]
           : [o.issue, o.duplicateOf];
+      case "move":
+        return "epic" in o.to ? [o.issue, o.to.epic] : [o.issue];
       case "renderPlan":
         return [];
     }
@@ -403,7 +439,10 @@ class Revalidator {
     const now = (await this.tracker.listChildren(key))
       .map((c) => c.identifier)
       .sort(byCode);
-    const approved = snap.children.map((c) => c.identifier).sort(byCode);
+    const approved = snap.children
+      .map((c) => c.identifier)
+      .filter((c) => !this.moved.has(c))
+      .sort(byCode);
     if (!sameList(now, approved))
       throw new DriftError(
         `the children of ${key} differ from what the plan was proposed against, before the plan section is written. Nothing further was written; propose again`,
@@ -446,12 +485,26 @@ class Revalidator {
   }
 }
 
-/** The rows this run writes, in order: what needs no approval, plus the approved rest. */
-function rowsToRun(cs: Changeset, approved: boolean): Row[] {
+/**
+ * The rows this run writes, in order: what needs no approval, plus the
+ * approved rest. The section is written once nothing awaits approval, or
+ * provisionally (its render leaves the awaiting rows out).
+ */
+export function rowsToRun(
+  cs: Changeset,
+  approved: boolean,
+  provisional: boolean,
+): Row[] {
   const gated = cs.rows.filter((r) => r.needsApproval);
   return cs.rows
     .filter((r) => !r.needsApproval || approved)
-    .filter((r) => r.op.op !== "renderPlan" || approved || gated.length === 0)
+    .filter(
+      (r) =>
+        r.op.op !== "renderPlan" ||
+        approved ||
+        provisional ||
+        gated.length === 0,
+    )
     .sort((a, b) => ORDER[a.op.op] - ORDER[b.op.op]);
 }
 
@@ -460,10 +513,25 @@ function rowsToRun(cs: Changeset, approved: boolean): Row[] {
  * here, before the batch starts, not partway through it. A new blocker never
  * lands on a finished issue.
  */
+/** Every move's child is checked before the run's first write, so a child that has started stops the whole run, not just its own move. */
+async function assertMovesNotStarted(
+  tracker: PlanTracker,
+  toRun: Row[],
+  move: MoveRun,
+): Promise<void> {
+  for (const { op } of toRun) {
+    if (op.op !== "move") continue;
+    await assertNotStarted(tracker, op.issue, move);
+    if ("epic" in op.to) await openFollowUp(tracker, op.to.epic, op.issue);
+  }
+}
+
 async function resolveTargets(
+  tracker: PlanTracker,
   guard: Revalidator,
   snap: Snapshot,
   toRun: Row[],
+  move: MoveRun,
 ): Promise<void> {
   const states = knownIdentifierStates(snap);
   const newBlockerEndpoints = new Set<string>();
@@ -474,6 +542,7 @@ async function resolveTargets(
     }
   for (const row of toRun)
     for (const key of Revalidator.touched(row)) await guard.adopt(key);
+  await assertMovesNotStarted(tracker, toRun, move);
   for (const key of newBlockerEndpoints) {
     const state = states.get(key) ?? guard.stateOf(key);
     if (state !== undefined && isTerminal(state))
@@ -507,6 +576,7 @@ async function writeRows(
   plan: Plan,
   guard: Revalidator,
   toRun: Row[],
+  move: MoveRun,
 ): Promise<Written> {
   const applied: Row[] = [];
   const unverified: Row[] = [];
@@ -525,6 +595,7 @@ async function writeRows(
         tracker,
         snap,
         row,
+        move,
         () => {
           written = true;
         },
@@ -634,17 +705,22 @@ async function residueAfter(
     ...ctx,
     nowMs: now(),
   });
+  const after = (): Row[] =>
+    remainingRows(
+      computeChangeset(afterSnap, plan, now(), {
+        scope: ctx.scope ?? DEFAULT_SCOPE,
+      }),
+      hold,
+    );
   if (writtenRender !== null) {
     const renderError = renderVerificationFailure(
       epicKey,
       afterSnap.epic.description,
       writtenRender,
     );
-    const after: Changeset = computeChangeset(afterSnap, plan, now());
-    return { residue: remainingRows(after, hold), renderError };
+    return { residue: after(), renderError };
   }
-  const after: Changeset = computeChangeset(afterSnap, plan, now());
-  return { residue: remainingRows(after, hold), renderError: null };
+  return { residue: after(), renderError: null };
 }
 
 /** One row in the audit comment. */
@@ -781,6 +857,33 @@ function settleWriteOutcome(
   };
 }
 
+/** The changeset the plan makes against the live epic, once the plan fits it and the approval, if any, matches it. */
+function approvedChangeset(
+  snap: Snapshot,
+  plan: Plan,
+  approve: string | null,
+  scope: PlanEpicScope,
+  now: () => number,
+): PlannedRun {
+  const problems = checkPlan(snap, plan, scope);
+  if (problems.length > 0 && approve !== null)
+    // The approval followed a proposal the plan fitted: a plan that no longer
+    // fits means the epic moved since, which is drift, not a mistake in the plan.
+    throw new DriftError(
+      `approval ${approve}: the epic moved since it was proposed and plan.json no longer fits it; propose again:\n- ${problems.join("\n- ")}`,
+    );
+  if (problems.length > 0)
+    throw new PlanError(
+      `plan.json does not fit the live epic:\n- ${problems.join("\n- ")}`,
+    );
+  const planned = plannedRun(snap, plan, scope, now(), approve !== null);
+  if (approve !== null && approve !== planned.digest)
+    throw new DriftError(
+      `approval ${approve} does not match the current changeset (${planned.digest}): the epic or the plan moved since it was proposed; propose again`,
+    );
+  return planned;
+}
+
 export async function applyPlan(
   tracker: PlanTracker,
   epicKey: string,
@@ -790,24 +893,23 @@ export async function applyPlan(
   now: () => number = currentMs,
 ): Promise<ApplyResult> {
   const snap = await fetchSnapshot(tracker, epicKey, { ...ctx, nowMs: now() });
-  const problems = checkPlan(snap, plan);
-  if (problems.length > 0)
-    throw new PlanError(
-      `plan.json does not fit the live epic:\n- ${problems.join("\n- ")}`,
-    );
-  const cs = computeChangeset(snap, plan, now());
-  const d = digest(cs);
-  const gated = cs.rows.filter((r) => r.needsApproval);
-  if (approve !== null && approve !== d)
-    throw new DriftError(
-      `approval ${approve} does not match the current changeset (${d}): the epic or the plan moved since it was proposed; propose again`,
-    );
+  const scope = ctx.scope ?? DEFAULT_SCOPE;
+  const planned = approvedChangeset(snap, plan, approve, scope, now);
+  const { digest: d, gated, provisional, run } = planned;
   const approved = approve !== null;
-  const toRun = rowsToRun(cs, approved);
+  const toRun = rowsToRun(run, approved, provisional);
   const guard = new Revalidator(tracker, snap);
-  await resolveTargets(guard, snap, toRun);
+  const moveRun: MoveRun = { digest: d, startEvidence: ctx.startEvidence };
+  await resolveTargets(tracker, guard, snap, toRun, moveRun);
 
-  const written = await writeRows(tracker, snap, plan, guard, toRun);
+  const written = await writeRows(
+    tracker,
+    snap,
+    effectivePlan(snap, plan, provisional ? gated : []),
+    guard,
+    toRun,
+    moveRun,
+  );
   // Verify before claiming verification in the audit comment. A failed read
   // still needs an audit of rows that landed before the failure.
   const check =
@@ -844,6 +946,8 @@ export async function applyPlan(
     residue: settled.residue,
     digest: d,
     auditCommentError,
+    placed: placedReport(snap, plan),
+    provisional,
   };
 }
 
@@ -922,6 +1026,7 @@ async function runOp(
   tracker: PlanTracker,
   snap: Snapshot,
   row: Row,
+  move: MoveRun,
   landed: () => void = () => undefined,
   onBeforeRender: (beforeDescription: string) => void = () => undefined,
 ): Promise<void> {
@@ -938,6 +1043,8 @@ async function runOp(
     case "setPriority":
       await tracker.updateIssue(o.issue, { priority: o.to });
       return;
+    case "move":
+      return runMove(tracker, snap, o, move, landed);
     case "renderPlan":
       return runRender(tracker, snap, o, onBeforeRender);
     default: {

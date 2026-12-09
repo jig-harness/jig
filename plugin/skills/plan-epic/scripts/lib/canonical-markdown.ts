@@ -83,6 +83,29 @@ export function canonicalTableLine(line: string): string {
   return `| ${cells.map(canonicalTableCell).join(" | ")} |`;
 }
 
+/**
+ * A step-table row as the render hash reads it. The renderer writes entities
+ * (`&amp;`) and a tracker may save them decoded (`&`) or keep them, so both
+ * forms hash alike: `&`, `<` and `>` entities are decoded until the row stops
+ * changing, canonicalizing the row after each decode. The pipe entity stays
+ * encoded: a decoded pipe splits the row into extra columns that cannot be
+ * read back, so that form must read as a hand edit (`plan-stale`) rather than
+ * as current. The fixed point is deliberately looser than reading a row back,
+ * which decodes exactly once: an edit that only changes escaping (`&lt;`
+ * against `<`) is not detected as a hand edit. Used only for hashing.
+ */
+function hashTableLine(line: string): string {
+  let row = canonicalTableLine(line);
+  if (!/^\| \d+[a-z]* \|/.test(row)) return row;
+  for (;;) {
+    const next = canonicalTableLine(
+      row.replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&"),
+    );
+    if (next === row) return row;
+    row = next;
+  }
+}
+
 /** Visual indent width of leading whitespace (tabs count as two spaces). */
 function indentWidth(ws: string): number {
   let width = 0;
@@ -217,7 +240,7 @@ function stepBodyLine(s: RenderState, line: string): void {
     flushState(s);
     s.groupKind = kind;
   }
-  s.groupLines.push(kind === "table" ? canonicalTableLine(trimmed) : line);
+  s.groupLines.push(kind === "table" ? hashTableLine(trimmed) : line);
 }
 
 /**
@@ -228,8 +251,8 @@ function stepBodyLine(s: RenderState, line: string): void {
  * - Keeps fenced code blocks (`mermaid`, `execution-plan-v1`) line for line, apart from trailing whitespace, which is trimmed everywhere.
  * - Drops the first `Planned YYYY-MM-DD by /plan-epic` date line outside code
  *   fences so re-planning on another day keeps the same render hash.
- * - Canonicalizes pipe tables (padding, delimiter dashes, escaped brackets
- *   and `<br>` breaks) and bullet lists (top-level and nested `*`/`+`/`-`,
+ * - Canonicalizes pipe tables (padding, delimiter dashes, escaped brackets,
+ *   `<br>` breaks and, in step rows, the `&`, `<` and `>` entities) and bullet lists (top-level and nested `*`/`+`/`-`,
  *   tight or loose).
  * - Joins distinct Markdown blocks with a single blank line.
  */

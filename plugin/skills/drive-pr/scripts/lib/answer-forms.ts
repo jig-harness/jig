@@ -83,6 +83,17 @@ function indented(raw: string): boolean {
   return /^( {4}|\t)/.test(raw.replace(/^ {0,3}(?=\t)/, ""));
 }
 
+/** Match a `<keyword> <key>:` prefix with a case-insensitive keyword and exact key. */
+function matchesKeyedPrefix(line: string, prefix: string): boolean {
+  const space = prefix.indexOf(" ");
+  if (space < 1) return line.startsWith(prefix);
+  const keyword = prefix.slice(0, space + 1);
+  return (
+    line.slice(0, keyword.length).toLowerCase() === keyword.toLowerCase() &&
+    line.startsWith(prefix.slice(space + 1), keyword.length)
+  );
+}
+
 /** Kept for callers that read historical free-answer lines. */
 export function isAnswerLine(
   raw: string,
@@ -91,13 +102,13 @@ export function isAnswerLine(
 ): boolean {
   return (
     !indented(raw) &&
-    line.toLowerCase().startsWith(prefix) &&
+    matchesKeyedPrefix(line, prefix) &&
     line.slice(prefix.length).trim() !== ""
   );
 }
 
 export function answersKey(body: string, key: string): boolean {
-  const prefix = `answer ${key}:`.toLowerCase();
+  const prefix = `answer ${key}:`;
   return linesOutsideFences(body).some((raw) =>
     isAnswerLine(raw, raw.trim(), prefix),
   );
@@ -143,7 +154,7 @@ function companionLine(raw: string): Line | null {
 
   return {
     kind,
-    key: rest.slice(0, delimiter).toLowerCase(),
+    key: rest.slice(0, delimiter),
     text: rest.slice(textStart).trimStart(),
   };
 }
@@ -154,8 +165,7 @@ function addressedLine(raw: string, knownKey?: string): Line | null {
   if (m === null) return null;
   const rest = m[2] ?? "";
   const delimiter =
-    knownKey !== undefined &&
-    rest.toLowerCase().startsWith(`${knownKey}:`.toLowerCase())
+    knownKey !== undefined && rest.startsWith(`${knownKey}:`)
       ? knownKey.length
       : rest.indexOf(":");
   const key = rest.slice(0, delimiter);
@@ -164,7 +174,7 @@ function addressedLine(raw: string, knownKey?: string): Line | null {
     ? null
     : {
         kind: m[1]?.toLowerCase() as Line["kind"],
-        key: key.toLowerCase(),
+        key,
         text,
       };
 }
@@ -196,10 +206,10 @@ function answerLines(item: ParkedItem, body: string): string[] {
 
 /** Whether a line opens with this item's own answer or note key. */
 function hasKnownKey(raw: string, knownKey: string): boolean {
-  const text = raw.trim().toLowerCase();
+  const text = raw.trim();
   return (
-    text.startsWith(`answer ${knownKey}:`.toLowerCase()) ||
-    text.startsWith(`note ${knownKey}:`.toLowerCase())
+    matchesKeyedPrefix(text, `answer ${knownKey}:`) ||
+    matchesKeyedPrefix(text, `note ${knownKey}:`)
   );
 }
 
@@ -270,8 +280,7 @@ function bareThreadText(
   const first = lines[0] ?? "";
   const note = lines.length === 2 ? addressedLine(lines[1] ?? "", key) : null;
   if (
-    (lines.length !== 1 &&
-      (note?.kind !== "note" || note.key !== key.toLowerCase())) ||
+    (lines.length !== 1 && (note?.kind !== "note" || note.key !== key)) ||
     indented(first) ||
     addressedLine(first) !== null ||
     answerTextFault(first.trim()) !== null ||
@@ -291,13 +300,10 @@ function structuredText(
   const keyed = addressedAnswers(lines, key, place === "conversation");
   if (keyed === null) return null;
   const { answers, notes } = keyed;
-  if (
-    place === "thread" &&
-    (answers.size !== 1 || !answers.has(key.toLowerCase()))
-  )
+  if (place === "thread" && (answers.size !== 1 || !answers.has(key)))
     return null;
-  const text = answers.get(key.toLowerCase());
-  const note = notes.get(key.toLowerCase());
+  const text = answers.get(key);
+  const note = notes.get(key);
   return text === undefined
     ? null
     : { text, ...(note === undefined ? {} : { note }) };
@@ -404,8 +410,15 @@ export function parseAnswerComment(
   if (item.at === undefined || !isAnswer(c, parseMs(item.at))) return null;
   const lines = answerLines(item, c.body);
   if (lines.length === 0) return null;
-  // A note by itself is not an answer, including on a review thread.
-  if (lines.every((line) => addressedLine(line, item.key)?.kind === "note"))
+  // Notes alone, or non-empty lines addressed solely to other keys, never answer this item.
+  if (
+    lines.every((line) => {
+      const keyed = addressedLine(line, item.key);
+      return (
+        keyed !== null && (keyed.kind === "note" || keyed.key !== item.key)
+      );
+    })
+  )
     return null;
   if (
     place === "conversation" &&
@@ -419,7 +432,7 @@ export function parseAnswerComment(
     if (indented(raw)) return [];
     const keyed = addressedLine(raw, item.key);
     const text =
-      keyed?.kind === "answer" && keyed.key === item.key.toLowerCase()
+      keyed?.kind === "answer" && keyed.key === item.key
         ? keyed.text
         : place === "thread" && keyed === null
           ? raw.trim()
@@ -470,7 +483,7 @@ export function noteWithoutAnswer(
   if (lines.length !== 1) return null;
   const line = addressedLine(lines[0] ?? "", item.key);
   return line?.kind === "note" &&
-    line.key === item.key.toLowerCase() &&
+    line.key === item.key &&
     answerTextFault(line.text) === null
     ? line.text
     : null;

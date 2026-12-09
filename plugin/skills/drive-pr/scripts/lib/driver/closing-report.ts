@@ -430,6 +430,7 @@ export async function writeClosingReport(
         stall: driverRuntime.stallFinish,
       }),
       driverRuntime.passRound !== null && driverRuntime.incompletePasses === 0,
+      driverRuntime.passModel,
     );
   } catch (error) {
     console.error(

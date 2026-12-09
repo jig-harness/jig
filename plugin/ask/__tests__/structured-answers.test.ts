@@ -490,3 +490,97 @@ it("notifies a dispute immediately and gives edits a new notice identity", () =>
   answer.bodyHash = "ccc";
   expect(parkNotice(REPO, pr).key).not.toBe(first.key);
 });
+
+it("keeps a retained verdict whose key differs only in letter case from a currently parked item", async () => {
+  const world = setup();
+  const upperKey = "PRRT_kwDOExample01AbC4N";
+  const lowerKey = "PRRT_kwDOExample01AbC4n";
+  const ledger = parkedLedger(12);
+  const item = ledger.parked[0];
+  if (item === undefined) throw new Error("missing fixture park");
+  item.key = upperKey;
+  item.class = "scope";
+  item.decision = decision;
+  writeFileSync(
+    join(world.dir, `thread-${upperKey}.json`),
+    JSON.stringify({
+      data: {
+        node: {
+          repository: { nameWithOwner: REPO },
+          comments: { pageInfo: { hasNextPage: false }, nodes: [] },
+        },
+      },
+    }),
+  );
+  const otherUpperKey = "PRRT_kwDOExample01AbC4M";
+  const otherLowerKey = "PRRT_kwDOExample01AbC4m";
+  const both = {
+    ...comment(
+      702,
+      `answer ${lowerKey}: approve\nanswer ${otherUpperKey}: keep\nanswer ${otherLowerKey}: drop`,
+      "maintainer",
+      "MEMBER",
+      "2026-11-02T10:00:00Z",
+    ),
+    html_url: `https://github.com/${REPO}/pull/12#issuecomment-702`,
+  };
+  pullRequest(world, 12, [], [comment(701, ledgerBody(ledger)), both]);
+  const state = join(
+    world.home,
+    ".local",
+    "state",
+    "jig",
+    "drive-pr",
+    ledger.driver.clone,
+  );
+  mkdirSync(state, { recursive: true });
+  writeFileSync(
+    join(state, "drive-pr-12.answers.json"),
+    JSON.stringify([
+      {
+        kind: "thread",
+        key: lowerKey,
+        reason: "Keep?",
+        decision,
+        answers: [
+          {
+            author: "maintainer",
+            at: "2026-11-02T10:00:00Z",
+            url: both.html_url,
+            body: `answer ${lowerKey}: approve`,
+            choice: { option: "Keep", recommended: true, form: "approve" },
+          },
+        ],
+      },
+      {
+        kind: "thread",
+        key: otherUpperKey,
+        reason: "Keep?",
+        decision,
+        answers: [
+          {
+            author: "maintainer",
+            at: "2026-11-02T10:00:00Z",
+            url: both.html_url,
+            body: `answer ${otherUpperKey}: keep`,
+            choice: { option: "Keep", recommended: true, form: "approve" },
+          },
+        ],
+      },
+    ]),
+  );
+  const answer = await ask(world);
+  const answerTexts = (answer.thread ?? [])
+    .filter((e) => e.kind === "answer")
+    .map((e) => e.text);
+  expect(answerTexts.some((t) => t.startsWith(`${lowerKey}: structured`))).toBe(
+    true,
+  );
+  expect(answerTexts.some((t) => t.startsWith(`answer ${lowerKey}:`))).toBe(
+    false,
+  );
+  expect(
+    answerTexts.some((t) => t.startsWith(`${otherUpperKey}: structured`)),
+  ).toBe(true);
+  expect(answerTexts).toContain(`answer ${otherLowerKey}: drop`);
+});
