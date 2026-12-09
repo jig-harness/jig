@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -27,9 +28,12 @@ test("source copies refuse live state but allow explicitly isolated state", () =
   ).toBeNull();
 });
 
-test("this repository's plugin is a source checkout", () => {
-  expect(inSourceCheckout()).toBe(true);
-});
+test.skipIf(!existsSync(join(import.meta.dir, "../../../.git")))(
+  "this repository's plugin is a source checkout",
+  () => {
+    expect(inSourceCheckout()).toBe(true);
+  },
+);
 
 test("only plugin/ beside Git's entry is a source checkout, never a copy beside a stray one", () => {
   const module = (plugin: string) => join(plugin, "shared", "records");

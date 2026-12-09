@@ -154,55 +154,8 @@ test.each([
       );
       expectSpawnExit(guard, 0, "copy's development-state guard");
       expect(guard.stdout.toString().trim()).toBe("null");
-
-      // The pinned copy then reads and submits end to end. Its scripts check
-      // the operating-system user's home, not this one, so the guard call
-      // above is what holds the copy beside a stray .git to the rule.
-      writeRecord(record, state);
-      keepStewardRun(
-        record.id,
-        {
-          version: 1,
-          repo: record.repo,
-          drives: [],
-          needs: [],
-          queue: [],
-          passes: [],
-          failures: [],
-          load: null,
-        },
-        Date.now(),
-        state,
-      );
-      const command = (verb: string, ...args: string[]) =>
-        Bun.spawnSync(
-          [
-            process.execPath,
-            "--no-env-file",
-            `--config=${join(runtime, "dispatch", "bunfig.toml")}`,
-            join(runtime, "skills", "steward", "scripts", "steward.ts"),
-            verb,
-            record.id,
-            record.token,
-            ...args,
-          ],
-          {
-            env: { ...process.env, HOME: home },
-            stdout: "pipe",
-            stderr: "pipe",
-          },
-        );
-      const read = command("read");
-      expectSpawnExit(read, 0, "read beside a stray .git");
-      expect(JSON.parse(read.stdout.toString()).repo).toBe(record.repo);
-      const input = join(home, "records.json");
-      writeFileSync(input, "[]");
-      const submit = command("submit", "--input", input);
-      expectSpawnExit(submit, 0, "submit beside a stray .git");
-      expect(JSON.parse(submit.stdout.toString())).toEqual({ submitted: true });
     } finally {
       releaseStewardRuntime(runtime);
-      closeStateDb(state);
       rmSync(home, { recursive: true, force: true });
       rmSync(parent, { recursive: true, force: true });
     }

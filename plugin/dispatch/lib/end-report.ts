@@ -33,7 +33,9 @@ import { recordReportIfNone } from "./closing-report-store.ts";
 import { isDrive, type LaunchRecord } from "./launches.ts";
 import {
   reportsStewardInstallationFailure,
+  reportsSourceStateRefusal,
   reportsUsageLimit,
+  reportsVendorOverload,
 } from "./pass-output.ts";
 import { startupNext, type StartupFailure } from "./session-startup.ts";
 import { stateDb } from "./state.ts";
@@ -168,10 +170,16 @@ function stewardWrapperReport(
       stewardNext(false),
       "environment",
     );
+  const output = seen?.output ?? "";
   return report(
     `The steward pass ${howEnded(seen)} and left no closing report; it ${submitted ? "submitted its records" : "submitted no records"}.`,
     stewardNext(submitted),
-    reportsUsageLimit(seen?.output ?? "") ? "usage-limit" : "unknown",
+    reportsUsageLimit(output)
+      ? "usage-limit"
+      : !submitted &&
+          (reportsSourceStateRefusal(output) || reportsVendorOverload(output))
+        ? "environment"
+        : "unknown",
   );
 }
 

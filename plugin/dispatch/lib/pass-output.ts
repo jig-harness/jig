@@ -1,3 +1,4 @@
+import { SOURCE_STATE_REFUSAL } from "../../shared/records/source.ts";
 import { STEWARD_INSTALLATION_FAILURE } from "./steward-runtime.ts";
 import { maskCredentials } from "../../shared/credentials.ts";
 
@@ -43,9 +44,16 @@ export function reportsUsageLimit(output: string): boolean {
   );
 }
 
-/** Whether a pass's output carries its vendor's overload error. */
-function reportsVendorOverload(output: string): boolean {
-  return /\bAPI Error:\s*529\b|"type"\s*:\s*"overloaded_error"/i.test(output);
+/** Whether a pass's output carries its vendor's overload error on a line of its own. */
+export function reportsVendorOverload(output: string): boolean {
+  return /^\s*(?:API Error:\s*529\b|\{\s*"type"\s*:\s*"error"\s*,\s*"error"\s*:\s*\{\s*"type"\s*:\s*"overloaded_error")/im.test(
+    output,
+  );
+}
+
+/** Whether a pass's output carries a development-state refusal of the live state. */
+export function reportsSourceStateRefusal(output: string): boolean {
+  return output.includes(SOURCE_STATE_REFUSAL);
 }
 
 /** Closed descriptions keep untrusted output out of the outcome log's reason. */
@@ -56,17 +64,13 @@ export function stewardNoSubmitCause(output: string): string {
     )
   )
     return "output reports a refused skill invocation";
-  if (
-    output.includes(
-      "a development checkout cannot open the operator's live Jig state",
-    )
-  )
+  if (reportsSourceStateRefusal(output))
     return "output reports a development-state refusal of the live state";
   if (reportsUsageLimit(output)) return "output reports a vendor usage limit";
-  if (reportsVendorOverload(output))
-    return "output reports a vendor overload error";
   if (reportsStewardInstallationFailure(output))
     return "output reports missing installed runtime configuration";
+  if (reportsVendorOverload(output))
+    return "output reports a vendor overload error";
   return output.trim() === ""
     ? "unknown; no output was retained"
     : "unknown; inspect the retained output tail";

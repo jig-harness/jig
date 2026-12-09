@@ -99,17 +99,28 @@ function canonical(path: string, links = new Set<string>()): string {
     : `${canonical(parent, links)}${sep}${basename(absolute)}`;
 }
 
+/** The refusal text a development checkout gives for the operator's live state. */
+export const SOURCE_STATE_REFUSAL =
+  "a development checkout cannot open the operator's live Jig state";
+
 /**
  * Whether the plugin holding `moduleDir` (a directory two levels inside it)
  * is a source checkout: the repository's `plugin/` directory with Git's
- * directory or linked-worktree file beside it. Published artifacts and the
- * copies made of them are named after a version or a temporary directory,
- * never `plugin`, so a `.git` entry their parent happens to hold does not
- * make them one.
+ * directory or linked-worktree file beside it. The repository always keeps
+ * its plugin at `plugin/`, while the dispatcher's pinned copies are named
+ * after a temporary directory, so a `.git` entry their parent happens to
+ * hold does not make them one. An unpacked release that is itself named
+ * `plugin` beside a `.git` still counts as a checkout.
  */
 export function inSourceCheckout(moduleDir = import.meta.dir): boolean {
-  // The real path, so a link named otherwise cannot hide the checkout.
-  const plugin = realpathSync.native(resolve(moduleDir, "../.."));
+  // The real path, so a link named otherwise cannot hide the checkout; a
+  // root that cannot be resolved (removed mid-process) is no checkout.
+  let plugin: string;
+  try {
+    plugin = realpathSync.native(resolve(moduleDir, "../.."));
+  } catch {
+    return false;
+  }
   return (
     basename(plugin) === "plugin" && existsSync(join(dirname(plugin), ".git"))
   );
@@ -140,7 +151,7 @@ export function sourceDatabaseRefusal(
   ) {
     return failed(
       "source-state",
-      `${path}: a development checkout cannot open the operator's live Jig state; run an installed release, or give the development process an isolated home or database path`,
+      `${path}: ${SOURCE_STATE_REFUSAL}; run an installed release, or give the development process an isolated home or database path`,
     );
   }
   return null;

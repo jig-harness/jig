@@ -100,7 +100,11 @@ export function reclaimAbandonedRuntimes(
   }
 }
 
-/** Pin the dispatcher release outside the vendor's replaceable cache. */
+/**
+ * Pin the dispatcher release outside the vendor's replaceable cache. The copy
+ * goes in a new directory under `parent`, and abandoned copies older than a
+ * day in `parent` are deleted first, so pass only a directory meant for them.
+ */
 export function keepStewardRuntime(
   source = resolve(import.meta.dir, "../.."),
   parent = tmpdir(),

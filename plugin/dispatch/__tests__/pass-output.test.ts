@@ -54,6 +54,14 @@ describe("a steward end without submitting", () => {
       '{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
       "output reports a vendor overload error",
     ],
+    [
+      'the fixture says {"type":"error","error":{"type":"overloaded_error"}} here',
+      "unknown; inspect the retained output tail",
+    ],
+    [
+      "steward runtime installation failure: x missing\nAPI Error: 529",
+      "output reports missing installed runtime configuration",
+    ],
     ["normal final prose", "unknown; inspect the retained output tail"],
     ["", "unknown; no output was retained"],
   ])(
