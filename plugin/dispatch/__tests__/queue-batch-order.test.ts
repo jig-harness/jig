@@ -29,10 +29,12 @@ import { enforcePickupOrder } from "../lib/priorities-order.ts";
 import { batchPickups } from "../lib/queue-batch.ts";
 import {
   type BatchFootprintContext,
+  epicOf,
   inFlightBucket,
   siblingAffinity,
 } from "../lib/queue-batch-footprints.ts";
 import { preparePriorities, rankPriorities } from "../lib/tick-priorities.ts";
+import { batchesAfterRanking } from "../lib/tick-plan.ts";
 import type { QueueIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import type { Action, DispatchSection, WantedItem } from "../lib/types.ts";
 import { git, scratchDir } from "./git-fixtures.ts";
@@ -120,6 +122,7 @@ function wantedItem(
     priority?: number;
     labels?: string[];
     epic?: string;
+    parent?: string;
   } = {},
 ): WantedItem {
   const areaLabel = opts.area ?? "area:tools";
@@ -138,7 +141,14 @@ function wantedItem(
     hasOpenChildren: false,
     truncated: [],
     relations: [],
-    parent: null,
+    parent:
+      opts.parent === undefined
+        ? null
+        : {
+            issue: { ...queueIssueBase(), identifier: opts.parent },
+            description: "",
+            parent: null,
+          },
   };
   return {
     key,
@@ -150,6 +160,27 @@ function wantedItem(
     servedPerson: "alex",
     ...(opts.epic === undefined ? {} : { ancestorEpic: opts.epic }),
     queueIssue,
+  };
+}
+
+/** The issue fields a parent's `PoolIssue` needs; its identifier is replaced per parent. */
+function queueIssueBase(): QueueIssue {
+  return {
+    identifier: "",
+    title: "",
+    url: null,
+    priority: 2,
+    type: "task",
+    size: "small",
+    createdAt: "2026-01-01T00:00:00Z",
+    state: { id: "s", name: "Todo", type: "unstarted" },
+    assignee: { id: "a", name: "alex" },
+    labels: [],
+    isEpic: false,
+    hasOpenChildren: false,
+    truncated: [],
+    relations: [],
+    parent: null,
   };
 }
 
@@ -405,6 +436,13 @@ describe("post-ranking batching under priorities.enforce", () => {
     expect(host?.repos[0]?.members?.get("#2")).toBe(1);
   });
 
+  it("defers batching only for an owned repository with a prepared ranking under enforce", () => {
+    expect(batchesAfterRanking(true, {}, true)).toBe(true);
+    expect(batchesAfterRanking(false, {}, true)).toBe(false);
+    expect(batchesAfterRanking(true, null, true)).toBe(false);
+    expect(batchesAfterRanking(true, {}, false)).toBe(false);
+  });
+
   it("defers batching in planPickups when deferBatch is set", () => {
     const root = checkout();
     const pickups = [wantedItem("#1"), wantedItem("#2")];
@@ -574,6 +612,23 @@ describe("footprint-aware batching", () => {
       ["#1", ["#1", "#3"]],
       ["#2", null],
     ]);
+  });
+
+  it("reads the served epic before a non-epic direct parent", () => {
+    const lead = wantedItem("#1", { epic: "E-1", parent: "SUB-9" });
+    const sibling = wantedItem("#2", { epic: "E-1", parent: "SUB-8" });
+    expect(epicOf(lead)).toBe("E-1");
+    expect(epicOf(sibling)).toBe("E-1");
+    expect(
+      siblingAffinity(
+        fp(["src/a/x.ts"]),
+        epicOf(lead),
+        fp(["src/b/y.ts"]),
+        epicOf(sibling),
+        model(),
+      ),
+    ).toBe(2);
+    expect(epicOf(wantedItem("#3", { parent: "SUB-9" }))).toBe("SUB-9");
   });
 
   it("prefers directory locality and then same-epic affinity when no direct file matches", () => {

@@ -595,7 +595,7 @@ export function batchFootprintContext(
   const candidateKeys = new Set(
     actions
       .filter((a) => a.stage === "pickup" && a.relaunch === undefined)
-      .map((a) => a.target),
+      .flatMap((a) => membersOf(a)),
   );
   const inFlight: InFlight[] = [
     ...pullRequestsInFlight(observation, settings, nowMs),

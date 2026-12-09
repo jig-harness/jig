@@ -1,9 +1,14 @@
 /**
- * Small independent items sharing a configured change area use one pickup. A
- * size that needs a person's verdict to stay in a batch never joins one here,
+ * Small independent items sharing a configured change area use one pickup. The
+ * group key is the priority lane the batch must stay within, the item's
+ * in-flight compatibility bucket when footprints are read, and the area; the
+ * group's lead is the first item that fits the point budget, and the siblings
+ * after it are preferred by footprint affinity (`queue-batch-footprints.ts`).
+ * A size that needs a person's verdict to stay in a batch never joins one here,
  * where nobody is there to give it: that item is its own pickup. Nor does an
- * urgent item, or one with no priority, which `work-batch` holds back as a
- * labelling gap: a batch holding one would stop on a question for a person.
+ * urgent item, one with no priority, or a relaunch, which `work-batch` holds
+ * back as a labelling gap: a batch holding one would stop on a question for a
+ * person.
  */
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { matchOne } from "../../shared/rule-matcher.ts";
@@ -96,24 +101,44 @@ function isBatchableIssue(
   policy: WorkBatchSettings,
   ownPickup: readonly string[],
 ): boolean {
-  const issue = item?.queueIssue;
-  const size = issue?.size?.toLowerCase() ?? "";
+  if (item?.servedPerson === undefined || item.batchAllowed === false)
+    return false;
+  const issue = item.queueIssue;
+  if (issue === undefined) return false;
+  const size = issue.size?.toLowerCase() ?? "";
   if (
-    item?.servedPerson === undefined ||
-    item.batchAllowed === false ||
-    issue === undefined ||
     issue.priority <= 1 ||
     !Object.hasOwn(policy.sizePoints, size) ||
     ownPickup.includes(size)
   )
     return false;
+  return !soloFlagged(issue, policy);
+}
+
+/** Whether a solo-flag label keeps the issue out of a batch: each starts its own review or human step. */
+function soloFlagged(
+  issue: NonNullable<WantedItem["queueIssue"]>,
+  policy: WorkBatchSettings,
+): boolean {
   return (
     matchOne(
       "work_batch.solo_flags",
       { labels: [...BUILTIN_SOLO_FLAGS, ...policy.soloFlags] },
       { labels: issue.labels },
-    ) === null
+    ) !== null
   );
+}
+
+/** The single configured change area an item's labels name, or `null` when they name none or several. */
+function areaOf(
+  item: WantedItem | undefined,
+  routing: ReturnType<typeof parseAgentRouting>,
+): string | null {
+  const labels = item?.queueIssue?.labels ?? [];
+  const areas = [
+    ...new Set(labels.flatMap((l) => areaOfLabel(routing, l) ?? [])),
+  ];
+  return areas.length === 1 ? (areas[0] ?? null) : null;
 }
 
 function groupKeyOf(
@@ -123,23 +148,26 @@ function groupKeyOf(
 ): string | null {
   if (action.stage !== "pickup" || action.relaunch !== undefined) return null;
   if (!isBatchableIssue(item, ctx.policy, ctx.ownPickup)) return null;
-  const labels = item?.queueIssue?.labels ?? [];
-  const areas = [
-    ...new Set(labels.flatMap((l) => areaOfLabel(ctx.routing, l) ?? [])),
-  ];
-  if (areas.length !== 1) return null;
-  const area = areas[0];
-  if (area === undefined) return null;
+  const area = areaOf(item, ctx.routing);
+  if (area === null) return null;
   const scope =
     ctx.options?.groupKey === undefined
       ? ""
       : ctx.options.groupKey(action.target);
   if (scope === null) return null;
-  const bucket =
-    ctx.options?.footprints === undefined
-      ? ""
-      : inFlightBucket(action.target, ctx.options.footprints);
-  return `${scope}\0${bucket}\0${area}`;
+  return `${scope}\0${bucketOf(action.target, ctx.options)}\0${area}`;
+}
+
+/**
+ * The in-flight compatibility bucket, or an empty component when no footprint
+ * facts were read: candidates then group by scope and area alone, so footprint
+ * isolation is off for the whole tick. The tick always observes overlap facts,
+ * so that is the defensive and test path, not a planned degradation.
+ */
+function bucketOf(key: string, options: BatchOptions | undefined): string {
+  return options?.footprints === undefined
+    ? ""
+    : inFlightBucket(key, options.footprints);
 }
 
 /** Only launchable actions join: held, running and unreadable items never enter a batch. */
@@ -214,6 +242,7 @@ function groupedActions(
         ...first.evidence,
         batchItems: JSON.stringify(items),
       },
+      batchMembers: members,
     });
     for (const action of members.slice(1)) removed.add(action);
   }
@@ -314,38 +343,50 @@ function fittingMembers(
     ];
   const fpOf = (key: string) =>
     footprints?.footprints.get(key) ?? UNKNOWN_FOOTPRINT;
-  const leadIndex = group.findIndex((a) => {
-    const cost = costOf(a);
-    return cost !== undefined && cost <= policy.pointBudget;
-  });
-  const lead = leadIndex >= 0 ? group[leadIndex] : undefined;
-  const leadCost = lead === undefined ? undefined : costOf(lead);
-  if (lead === undefined || leadCost === undefined) return [];
-  let points = leadCost;
-  const members: Action[] = [lead];
-  let batchFp = fpOf(lead.target);
-  const leadEpic = epicOf(byKey.get(lead.target));
-  const pool = group.slice(leadIndex + 1);
+  const lead = leadOf(group, policy.pointBudget, costOf);
+  if (lead === null) return [];
+  let points = lead.cost;
+  const members: Action[] = [lead.action];
+  let batchFp = fpOf(lead.action.target);
+  const leadEpic = epicOf(byKey.get(lead.action.target));
+  const pool = group.slice(lead.index + 1);
   while (members.length < policy.maxItems && pool.length > 0) {
+    const affinity = (candidate: Action): number =>
+      siblingAffinity(
+        batchFp,
+        leadEpic,
+        fpOf(candidate.target),
+        epicOf(byKey.get(candidate.target)),
+        footprints?.model,
+      );
     const bestAt = bestFittingIndex(
       pool,
       policy.pointBudget - points,
       costOf,
-      (candidate) =>
-        siblingAffinity(
-          batchFp,
-          leadEpic,
-          fpOf(candidate.target),
-          epicOf(byKey.get(candidate.target)),
-          footprints?.model,
-        ),
+      affinity,
     );
-    if (bestAt < 0) break;
-    const chosen = pool.splice(bestAt, 1)[0];
+    const chosen = bestAt < 0 ? undefined : pool.splice(bestAt, 1)[0];
     if (chosen === undefined) break;
     points += costOf(chosen) ?? 0;
     members.push(chosen);
     batchFp = mergeFootprints(batchFp, fpOf(chosen.target));
   }
   return members;
+}
+
+/** The group's first item that fits the point budget, with its place and cost; `null` when none fits. */
+function leadOf(
+  group: readonly Action[],
+  pointBudget: number,
+  costOf: (action: Action) => number | undefined,
+): { index: number; action: Action; cost: number } | null {
+  const index = group.findIndex((action) => {
+    const cost = costOf(action);
+    return cost !== undefined && cost <= pointBudget;
+  });
+  const action = index < 0 ? undefined : group[index];
+  const cost = action === undefined ? undefined : costOf(action);
+  return action === undefined || cost === undefined
+    ? null
+    : { index, action, cost };
 }

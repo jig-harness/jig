@@ -74,6 +74,7 @@ import {
 } from "./priorities-order.ts";
 import type { HostRanking } from "./host-order.ts";
 import type { EpicsSource } from "./progress-review-epics.ts";
+import { attempt } from "../../shared/outcome.ts";
 import { failureText } from "./text.ts";
 import type { RepoReport, Unplaced, WantedItem } from "./types.ts";
 
@@ -268,8 +269,18 @@ function rankingFailure(
     holdNewPickups(p.report, why);
     return;
   }
-  if (enforce && p.batch !== undefined)
-    p.report.actions = p.batch(p.report.actions);
+  // The fallback batcher reads the state database and the checkout, the same
+  // things that can have failed the ranking. A failure here must not escape
+  // the catch as a defect: the plan's own order is the reported outcome.
+  const group = p.batch;
+  if (enforce && group !== undefined) {
+    const grouped = attempt(
+      "batch-failed",
+      "the fallback work-batch grouping",
+      () => group(p.report.actions),
+    );
+    if (grouped.ok) p.report.actions = grouped.value;
+  }
   p.report.priorities = failedPart(error, enforce);
 }
 

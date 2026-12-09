@@ -87,6 +87,21 @@ function orderTracked(
 /** What `planRepo` plans the observed repository from. */
 type ObservedInput = Parameters<typeof planRepo>[3];
 
+/**
+ * Whether work-batch grouping waits for the enforced order (`priorities.enforce`).
+ * Only a repository this host owns, with a prepared ranking, defers: its pickups
+ * are ranked first and grouped after. Without any of the three, `planPickups`
+ * groups before the ranking, as it always has, so a test can pin the condition
+ * without a whole observation.
+ */
+export function batchesAfterRanking(
+  owner: boolean,
+  prepared: object | null,
+  enforce: boolean,
+): boolean {
+  return owner && prepared !== null && enforce === true;
+}
+
 /** The parts of the plan's input an observation may lack: each present only where it was read. */
 function optionalInputs(
   context: TickContext,
@@ -240,8 +255,11 @@ export async function planObserved(
       : null;
   if (prepared !== null && priorities.enforce)
     await parkOffObjective(context, observation, prepared);
-  const deferBatch =
-    opened.owner && prepared !== null && priorities.enforce === true;
+  const deferBatch = batchesAfterRanking(
+    opened.owner,
+    prepared,
+    priorities.enforce === true,
+  );
   const onlyLabeled = observation.labels?.onlyLabeled === true;
   const input = observedInput(context, observation, onlyLabeled, deferBatch);
   planRepo(context, repo.slug, report, input);

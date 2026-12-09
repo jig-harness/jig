@@ -504,6 +504,78 @@ describe("a batch under the enforced order", () => {
       ["#301", "peripheral"],
     ]);
   });
+
+  it("keeps a split's extra pickup at its ranked slot, before the actions that follow the pickups", () => {
+    const { ranking: out, classes } = ranking({});
+    const notify: Action = {
+      stage: "notify",
+      target: "PR #9",
+      record: "runtime",
+      reason: "merged",
+      evidence: {},
+    };
+    const { actions } = enforcePickupOrder(
+      [batch("#101", ["#101", "#301"]), notify],
+      out,
+      classes,
+    );
+    expect(actions.map((a) => a.target)).toEqual(["#101", "#301", "PR #9"]);
+  });
+
+  it("keeps a promoted member's own evidence and reason", () => {
+    const { ranking: out, classes } = ranking({ peripheral: 0 });
+    const leadAction = pickup("#301");
+    const memberAction: Action = {
+      ...pickup("#101"),
+      reason: "assigned to alex by writer, in Todo, with no running session",
+      evidence: {
+        title: "task #101",
+        state: "Todo",
+        assignee: "alex",
+        assignedBy: "writer",
+        servedPerson: "alex",
+        blockingFor: "#900",
+      },
+    };
+    const batched: Action = {
+      ...leadAction,
+      reason: "assigned; one work-batch pickup for #301, #101",
+      evidence: {
+        batchItems: JSON.stringify([
+          { key: "#301", person: "p" },
+          { key: "#101", person: "p" },
+        ]),
+      },
+      batchMembers: [leadAction, memberAction],
+    };
+    const { actions } = enforcePickupOrder([batched], out, classes);
+    expect(actions.map((a) => a.target)).toEqual(["#101"]);
+    expect(actions[0]?.evidence).toMatchObject({
+      title: "task #101",
+      state: "Todo",
+      assignee: "alex",
+      assignedBy: "writer",
+      servedPerson: "alex",
+      blockingFor: "#900",
+    });
+    expect(actions[0]?.reason).toContain("assigned to alex by writer");
+    expect(actions[0]?.reason).toContain("promoted out of #301's batch");
+  });
+
+  it("withholds a batched target the member list omits when its own lane is paused", () => {
+    const { ranking: out, classes } = ranking({ peripheral: 0 });
+    const batched: Action = {
+      ...pickup("#301"),
+      evidence: {
+        batchItems: JSON.stringify([{ key: "#101", person: "p" }]),
+      },
+    };
+    const { actions, order } = enforcePickupOrder([batched], out, classes);
+    expect(actions.map((a) => a.target)).toEqual(["#101"]);
+    expect(order.withheld.map((w) => [w.target, w.lane])).toEqual([
+      ["#301", "peripheral"],
+    ]);
+  });
 });
 
 describe("no lane keeps a start free", () => {

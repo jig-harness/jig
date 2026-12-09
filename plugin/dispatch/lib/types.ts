@@ -434,6 +434,8 @@ export interface Action {
   redrive?: StaleCause;
   /** For a pickup: the stalled pickup it relaunches in that pickup's own tree, at the tree's head (`pickup-relaunch.ts`), rather than a fresh pickup. */
   relaunch?: PickupRelaunch;
+  /** For a batched pickup: each member's own action, whose evidence and reason a member promoted out of the batch keeps (`priorities-order.ts`). Never written to a launch record. */
+  batchMembers?: Action[];
   /** For a notification: its cause. */
   cause?: NotifyCause;
   /** For a notification: the message, with the key that suppresses a repeat. */

@@ -143,12 +143,24 @@ export function enforcePickupOrder(
     .sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1]);
   const queue = placed.map((p) => p.action);
   const out: Action[] = [];
+  const pickupSlots = actions.filter(
+    (action) => action.stage === "pickup" && action.relaunch === undefined,
+  ).length;
+  let remainingSlots = pickupSlots;
   for (const action of actions)
     if (action.stage !== "pickup" || action.relaunch !== undefined)
       out.push(action);
     else {
-      const next = queue.shift();
-      if (next !== undefined) out.push(next);
+      remainingSlots -= 1;
+      // Batches may split into more pickups than the input had slots. The
+      // extras keep the enforced order at the last pickup slot rather than
+      // following every notify or follow-up action, which would launch a
+      // promoted pickup last.
+      if (remainingSlots === 0) out.push(...queue.splice(0));
+      else {
+        const next = queue.shift();
+        if (next !== undefined) out.push(next);
+      }
     }
   out.push(...queue);
   return {
@@ -208,21 +220,60 @@ function admitted(
   withheld: Withheld[],
   laneBucket: (key: string) => string | null,
 ): Action[] {
+  const members = membersOfBatch(action);
+  if (members.length === 0) return admittedSingle(action, blocked, withheld);
+  const { kept, removed } = admittedMembers(action, members, blocked, withheld);
+  if (kept.length === 0) return [];
+  const byLane = partitionByLane(kept, laneBucket);
+  if (removed.length === 0 && byLane.length === 1) return [action];
+  return byLane.map((group) =>
+    actionForGroup(action, group, removed, byLane.length > 1),
+  );
+}
+
+/** A batched action's parsed members; empty when it carries none or its evidence does not read. */
+function membersOfBatch(action: Action): BatchItem[] {
   const batch = batchItemsOf(action.evidence.batchItems);
-  const members = batch.ok ? (batch.value ?? []) : [];
-  if (members.length === 0) {
-    const hold = blocked(action.target);
-    if (hold === null) return [action];
-    withheld.push(hold);
-    return [];
-  }
+  return batch.ok ? (batch.value ?? []) : [];
+}
+
+/** An unbatched action: started, or withheld whole when its own key is blocked. */
+function admittedSingle(
+  action: Action,
+  blocked: (key: string) => Withheld | null,
+  withheld: Withheld[],
+): Action[] {
+  const hold = blocked(action.target);
+  if (hold === null) return [action];
+  withheld.push(hold);
+  return [];
+}
+
+/**
+ * A batched action's members that survive their own blocks. A pre-batched
+ * action's member list may not name the action's own target, and `blocked`
+ * reads that lead from its own key, so it is checked explicitly rather than
+ * trusted to the list.
+ */
+function admittedMembers(
+  action: Action,
+  members: readonly BatchItem[],
+  blocked: (key: string) => Withheld | null,
+  withheld: Withheld[],
+): { kept: BatchItem[]; removed: string[] } {
   const kept: BatchItem[] = [];
   const removed: string[] = [];
+  if (!members.some((member) => member.key === action.target)) {
+    const omission = blocked(action.target);
+    if (omission !== null) {
+      removed.push(action.target);
+      withheld.push(omission);
+    }
+  }
   for (const member of members) {
     const hold = blocked(member.key);
     if (hold === null) kept.push(member);
-    else {
-      removed.push(member.key);
+    else
       withheld.push(
         member.key === action.target
           ? hold
@@ -231,29 +282,41 @@ function admitted(
               why: `${hold.why}; left out of ${action.target}'s batch`,
             },
       );
-    }
+    if (hold !== null) removed.push(member.key);
   }
-  if (kept.length === 0) return [];
-  const byLane = partitionByLane(kept, laneBucket);
-  if (removed.length === 0 && byLane.length === 1) return [action];
-  return byLane.map((group) => actionForGroup(action, group, removed));
+  return { kept, removed };
 }
 
 function actionForGroup(
   action: Action,
   group: readonly BatchItem[],
   removed: readonly string[],
+  split: boolean,
 ): Action {
   const lead = group[0] as BatchItem;
-  const suffix =
-    removed.length > 0
-      ? `; ${removed.join(", ")} left out under the priorities policy`
-      : `; split by priority lane from ${action.target}'s batch`;
+  const suffix = groupSuffix(action, lead, removed, split);
   if (lead.key === action.target) {
     const { batchItems: _, ...evidence } = action.evidence;
     return {
       ...action,
       reason: `${action.reason}${suffix}`,
+      evidence:
+        group.length < 2
+          ? evidence
+          : { ...evidence, batchItems: JSON.stringify(group) },
+    };
+  }
+  // A promoted member keeps its own action, so its evidence still carries the
+  // admission facts (`blockingFor`, `factoryAncestor`, `pooled`, the item's
+  // title/url/state and assignee) and its reason describes that item, not the
+  // batch's lead. A pre-batched action built before this field existed falls
+  // back to the member list's own fields.
+  const member = action.batchMembers?.find((m) => m.target === lead.key);
+  if (member !== undefined) {
+    const { batchItems: _, ...evidence } = member.evidence;
+    return {
+      ...member,
+      reason: `${member.reason}${suffix}`,
       evidence:
         group.length < 2
           ? evidence
@@ -274,6 +337,22 @@ function actionForGroup(
       ...(group.length < 2 ? {} : { batchItems: JSON.stringify(group) }),
     },
   };
+}
+
+/** Why a split group's action stands apart: its promotion, the members left out, or the lane split. */
+function groupSuffix(
+  action: Action,
+  lead: BatchItem | undefined,
+  removed: readonly string[],
+  split: boolean,
+): string {
+  const parts: string[] = [];
+  if (lead !== undefined && lead.key !== action.target)
+    parts.push(`promoted out of ${action.target}'s batch`);
+  else if (split) parts.push("split by priority lane");
+  if (removed.length > 0)
+    parts.push(`${removed.join(", ")} left out under the priorities policy`);
+  return parts.length === 0 ? "" : `; ${parts.join("; ")}`;
 }
 
 /** Where one pickup stands in the enforced order, and the charge and reason its start carries. */

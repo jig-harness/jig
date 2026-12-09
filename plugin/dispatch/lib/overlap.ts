@@ -111,12 +111,29 @@ type Element =
 
 const unique = (values: readonly string[]) => [...new Set(values)];
 
+/**
+ * Canonical footprints, by footprint and then by model. A tick weighs the same
+ * in-flight footprint once per candidate and once per candidate file (the
+ * batch bucket and the overlap walk each call `evaluate`), so without this the
+ * same canonicalisation is redone for every candidate-file pair. Footprints are
+ * fresh objects per tick and nothing mutates a canonical result, so the cache
+ * cannot outlive what it describes.
+ */
+const CANONICAL = new WeakMap<Footprint, WeakMap<OverlapModel, Footprint>>();
+
 /** The footprint as weighed: each path once, a generated or ignored file left out. */
 export function canonical(
   footprint: Footprint,
   model: OverlapModel,
 ): Footprint {
-  return {
+  let byModel = CANONICAL.get(footprint);
+  if (byModel === undefined) {
+    byModel = new WeakMap();
+    CANONICAL.set(footprint, byModel);
+  }
+  const cached = byModel.get(model);
+  if (cached !== undefined) return cached;
+  const result: Footprint = {
     known: footprint.known,
     ...(footprint.incomplete === true ? { incomplete: true } : {}),
     files: unique(footprint.files).filter(
@@ -128,6 +145,8 @@ export function canonical(
     ]).filter((d) => !model.ignored(`${bare(d)}/`)),
     areas: unique(footprint.areas),
   };
+  byModel.set(model, result);
+  return result;
 }
 
 function elements(footprint: Footprint): Element[] {

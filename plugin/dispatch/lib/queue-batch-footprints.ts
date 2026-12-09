@@ -9,8 +9,8 @@
  *   tier or exposes it to an unknown-footprint serialized hold.
  * - **Sibling affinity.** When an area holds more fitting items than fit in
  *   the point budget or item limit, candidates after the group's lead are
- *   preferred by direct shared file, then shared directory, then shared epic,
- *   breaking ties by the input's priority order.
+ *   preferred by direct shared file, then shared directory, then the lead's
+ *   epic, breaking ties by the input's priority order.
  */
 import type { QueueIssue } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import {
@@ -64,16 +64,16 @@ export function inFlightBucket(
   return ev.cost > 0 ? "overlap" : "clean";
 }
 
-/** The epic key a wanted item belongs to, if any. */
+/** The epic key a wanted item belongs to, if any: the epic the served walk recorded, else its direct parent. */
 export function epicOf(item: WantedItem | undefined): string | undefined {
-  const issue = item?.queueIssue as
-    | (NonNullable<WantedItem["queueIssue"]> &
-        Partial<Pick<QueueIssue, "parent">>)
-    | undefined;
+  // `WantedItem.queueIssue` is declared as the narrower `PoolIssue`, but the
+  // served walk stores the tracker's `QueueIssue` read there; only its `parent`
+  // is read here, and the value carries it.
+  const issue = item?.queueIssue as QueueIssue | undefined;
   return (
-    issue?.parent?.issue.identifier ??
     item?.ancestorEpic ??
-    item?.factoryAncestor
+    item?.factoryAncestor ??
+    issue?.parent?.issue.identifier
   );
 }
 
@@ -114,9 +114,11 @@ function sharesDirectory(a: Footprint, b: Footprint): boolean {
 }
 
 /**
- * Affinity between a batch's accumulated footprint/epic and a candidate sibling:
- * shared canonical file (6), shared directory (4), same epic (2, or +1 tie-breaker
- * on top of file/directory overlap), otherwise 0 (rank order decides).
+ * Affinity between a batch's accumulated footprint and the lead's epic, and a
+ * candidate sibling: shared canonical file (6), shared directory (4), same epic
+ * (2, or +1 tie-breaker on top of file/directory overlap), otherwise 0 (rank
+ * order decides). The footprint accumulates across the batch; the epic stays
+ * the lead's, so only a sibling sharing the lead's epic scores it.
  */
 export function siblingAffinity(
   batchFp: Footprint,
