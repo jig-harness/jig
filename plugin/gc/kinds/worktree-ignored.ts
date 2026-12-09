@@ -420,7 +420,8 @@ function fileRule(scan: Scan, entry: string): SetAsideRule | null {
  * filing whose tracker write failed, the record that restores moved
  * tracker fields, findings awaiting their tracker comment, and the
  * sources of decision and explainer sheets, the only copy when the tracker
- * could not hold the sheet.
+ * could not hold the sheet, the intent chain a pickup pinned, and a
+ * red-team run's plan and findings.
  */
 const RETAINED_CONTEXT = [
   "unfiled",
@@ -428,14 +429,14 @@ const RETAINED_CONTEXT = [
   "scout-findings.md",
   "decide",
   "explain",
+  "intent-chain",
+  "red-team",
 ] as const;
+const RETAINED_CONTEXT_SET: ReadonlySet<string> = new Set(RETAINED_CONTEXT);
 /** Whether an entry is, or lies under, a record a dispatched checkout keeps. */
 export function retainedContextPath(entry: string): boolean {
   const [directory, name] = entry.split("/");
-  return (
-    directory === ".context" &&
-    (RETAINED_CONTEXT as readonly string[]).includes(name ?? "")
-  );
+  return directory === ".context" && RETAINED_CONTEXT_SET.has(name ?? "");
 }
 
 /** Whether a dispatched context directory contains a record the collector must keep. */
@@ -464,7 +465,8 @@ function processContext(
     if (mark)
       return ok({ ...empty(), setAside: [{ path: entry, rule: mark }] });
   }
-  return unmarkedDirectory(scan, entry);
+  const listed = unmarkedDirectory(scan, entry);
+  return listed.ok ? ok(collapseContext(scan, entry, listed.value)) : listed;
 }
 
 /** Whether an entry is a dispatched checkout's working content under `.context/`. */
@@ -489,14 +491,37 @@ function disposableContext(
 ): IgnoredContent {
   if (!disposableContextEntry(scan, entry) || content.unreadable !== undefined)
     return content;
-  const loose =
-    content.other.length > 0 ||
-    content.setAside.some((part) => part.rule === "process-context");
-  if (!loose) return content;
+  if (content.other.length > 0 && content.other.some((p) => p !== entry))
+    return content;
+  if (content.other.length === 0 && !allProcessContext(content)) return content;
   return {
     ...empty(),
     setAside: [{ path: entry, rule: "process-context" }],
   };
+}
+
+/** Whether every part set aside in a listing is working content of a process. */
+function allProcessContext(content: IgnoredContent): boolean {
+  return (
+    content.setAside.length > 0 &&
+    content.rebuildable.length === 0 &&
+    content.setAside.every((part) => part.rule === "process-context")
+  );
+}
+
+/**
+ * Name the whole `.context/` directory once everything listed under it is
+ * working content, so one receipt line stands for the many loose files.
+ */
+function collapseContext(
+  scan: Scan,
+  entry: string,
+  content: IgnoredContent,
+): IgnoredContent {
+  if (content.unreadable !== undefined || content.other.length > 0)
+    return content;
+  if (!allProcessContext(content) || !scan.processOwned) return content;
+  return { ...empty(), setAside: [{ path: entry, rule: "process-context" }] };
 }
 
 /** Classify a dependency directory when rebuild inputs prove it can be restored. */

@@ -93,8 +93,10 @@ test.skipIf(
     mkdirSync(join(tree, ".context", "batch"), { recursive: true });
     writeFileSync(join(tree, ".context", "threads.json"), "[]");
     writeFileSync(join(tree, ".context", "batch", "notes"), "working notes");
-    await prove("dead");
-    for (const name of ["unfiled", "facet-move", "scout-findings.md", "decide", "explain"]) {
+    const looseProof = await prove("dead");
+    const setAside = looseProof.details?.setAside ?? [];
+    if (!setAside.length || !setAside.every((part) => part.rule === "process-context" && part.path.startsWith(".context/"))) throw Error("loose context not attributed to process-context: " + JSON.stringify(looseProof));
+    for (const name of ["unfiled", "facet-move", "scout-findings.md", "decide", "explain", "intent-chain", "red-team"]) {
       const kept = join(tree, ".context", name);
       mkdirSync(kept);
       writeFileSync(join(kept, "record"), "retained work");
