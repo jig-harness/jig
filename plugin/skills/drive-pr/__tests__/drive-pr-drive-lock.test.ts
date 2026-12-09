@@ -794,7 +794,10 @@ describe("drive.ts loop control", () => {
             DRIVE_PR_CI_REPAIR_ROUNDS: "2",
             // Far longer than this test ever runs — isolates the post-repair
             // refresh from the heartbeat's own, same as the sibling test above.
-            DRIVE_PR_LOCK_HEARTBEAT_REFRESH_MS: "60000",
+            // Ten minutes: the marker wait below is load-tolerant, and a
+            // one-minute heartbeat could fire inside it and refresh the very
+            // value this test reads as the post-pass one.
+            DRIVE_PR_LOCK_HEARTBEAT_REFRESH_MS: "600000",
           },
           stdout: "pipe",
           stderr: "pipe",
@@ -805,9 +808,11 @@ describe("drive.ts loop control", () => {
         // Generous relative to local timings (a few hundred ms per gate
         // round-trip): this fixture's CONVERGED path runs several subprocess
         // round-trips (a real `certifyFinalWorktree` git call, mark-ready.ts,
-        // a CI-verdict check) before EACH repair pass, remote-host load
-        // included.
-        const started = await pollUntil(() => existsSync(firstMarker), 800);
+        // a CI-verdict check) before EACH repair pass, and a shared CI runner
+        // runs several of this suite's files at once, so the first pass can
+        // start tens of seconds after the spawn. The heartbeat above is ten
+        // minutes, so this wait still cannot mistake a tick for the refresh.
+        const started = await pollUntil(() => existsSync(firstMarker), 2400);
         expect(started).toBe(true);
 
         // Change the file-backed identity while the first repair pass is
@@ -881,7 +886,7 @@ describe("drive.ts loop control", () => {
       // poll budget, can approach the suite's default per-test budget under
       // load, and a bare `bun test` invocation elsewhere defaults to bun's
       // own 5s, not this file's `--timeout 30000`.
-    }, 45000);
+    }, 120000);
 
     it("spawns the next pass anyway once every pre-spawn identity-rewrite retry is exhausted, warning about a possibly-stale display rather than blocking on a DISPLAY value", async () => {
       // This is deliberate (see the pre-spawn retry loop's own comment in
