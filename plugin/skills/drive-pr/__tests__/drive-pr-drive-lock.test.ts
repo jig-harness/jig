@@ -716,15 +716,15 @@ describe("drive.ts loop control", () => {
       // ever runs, so a refreshed claim here can only be the post-repair-pass
       // call.
       //
-      // Synchronized on the SECOND pass's own start marker rather than on
-      // polling the lock for the swapped value after the FIRST pass
-      // exits: `runRepairPass` returning is not the same instant as the
-      // driver's own subsequent lock release on exit, and polling after the
-      // fact can lose that race under load without the code being wrong.
-      // `runRepairPass` calls `refreshAccountIdentity` and returns
-      // SYNCHRONOUSLY before the caller ever re-gates and dispatches a second
-      // pass, so the second pass's own marker appearing is proof the refresh
-      // already landed — no polling race against process teardown required.
+      // Two observations, each catching the window it is best placed for: the
+      // swapped claim is polled from the instant the first pass's marker
+      // appears (see that poll's own comment), and the SECOND pass's own start
+      // marker — written at process start and never cleaned up by the stub —
+      // proves the CI-repair loop actually re-gated and dispatched a second
+      // pass (consuming the refreshed identity), however far the driver has
+      // since progressed. `runRepairPass` calls `refreshAccountIdentity` and
+      // returns SYNCHRONOUSLY before the caller re-gates and dispatches that
+      // second pass, so the marker appearing means the refresh already landed.
       const { dir, stateDir } = writeFixture(
         {
           threads: [],
@@ -808,11 +808,22 @@ describe("drive.ts loop control", () => {
         // Generous relative to local timings (a few hundred ms per gate
         // round-trip): this fixture's CONVERGED path runs several subprocess
         // round-trips (a real `certifyFinalWorktree` git call, mark-ready.ts,
-        // a CI-verdict check) before EACH repair pass, and a shared CI runner
-        // runs several of this suite's files at once, so the first pass can
-        // start tens of seconds after the spawn. The heartbeat above is ten
-        // minutes, so this wait still cannot mistake a tick for the refresh.
-        const started = await pollUntil(() => existsSync(firstMarker), 2400);
+        // a CI-verdict check, and a re-gate between the two repair passes)
+        // before EACH repair pass, and a shared CI runner runs several of this
+        // suite's files at once, so either pass can start tens of seconds
+        // after the previous one ends. Both marker waits share ONE deadline
+        // rather than each carrying its own fixed budget: the same load that
+        // stretches the first start stretches the re-gate before the second,
+        // and a pair of independent budgets would either be too short for the
+        // second or add up past the per-test one. The heartbeat above is ten
+        // minutes, so no wait can mistake a tick for the refresh.
+        const markerDeadline = Date.now() + 150_000;
+        const markerTries = () =>
+          Math.max(1, Math.ceil((markerDeadline - Date.now()) / 25));
+        const started = await pollUntil(
+          () => existsSync(firstMarker),
+          markerTries(),
+        );
         expect(started).toBe(true);
 
         // Change the file-backed identity while the first repair pass is
@@ -844,7 +855,7 @@ describe("drive.ts loop control", () => {
           const v = lockAccountEmail(worktree);
           seenValues.push(v);
           return v === "after@example.com";
-        }, 400);
+        }, markerTries());
         if (!refreshed) {
           console.error("DEBUG seenValues (unique):", [...new Set(seenValues)]);
           console.error("DEBUG worktree lock held:", lockHeld(worktree));
@@ -858,6 +869,11 @@ describe("drive.ts loop control", () => {
               }
             })(),
           );
+          // Stop the driver before draining stderr: a still-running driver
+          // holds the stream open, and this diagnostic must not turn a failed
+          // assertion into a wait for the pass deadline.
+          proc.kill();
+          await proc.exited;
           console.error(
             "DEBUG stderr:",
             await new Response(proc.stderr).text(),
@@ -873,8 +889,18 @@ describe("drive.ts loop control", () => {
         // rather than the fix being exercised by a path that never re-spawns.
         const secondStarted = await pollUntil(
           () => existsSync(secondMarker),
-          400,
+          markerTries(),
         );
+        if (!secondStarted) {
+          // Same as the `refreshed` diagnostic above: stop the driver first so
+          // draining its stderr cannot hang on an open stream.
+          proc.kill();
+          await proc.exited;
+          console.error(
+            "DEBUG stderr:",
+            await new Response(proc.stderr).text(),
+          );
+        }
         expect(secondStarted).toBe(true);
       } finally {
         proc.kill();
@@ -882,11 +908,11 @@ describe("drive.ts loop control", () => {
         account.cleanup();
       }
       // Explicit, matching the CI-repair block's own convention (e.g. line
-      // ~20765): two repair-pass round-trips, each with its own generous
-      // poll budget, can approach the suite's default per-test budget under
-      // load, and a bare `bun test` invocation elsewhere defaults to bun's
-      // own 5s, not this file's `--timeout 30000`.
-    }, 120000);
+      // ~20765): two repair-pass round-trips share one 150 s marker deadline,
+      // which must still fit inside this test's own budget alongside fixture
+      // setup and teardown. A bare `bun test` invocation elsewhere defaults
+      // to bun's own 5s, not this file's `--timeout 30000`.
+    }, 180000);
 
     it("spawns the next pass anyway once every pre-spawn identity-rewrite retry is exhausted, warning about a possibly-stale display rather than blocking on a DISPLAY value", async () => {
       // This is deliberate (see the pre-spawn retry loop's own comment in
