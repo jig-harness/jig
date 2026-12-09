@@ -1149,13 +1149,13 @@ fields:
     pattern: "^[a-z][a-z0-9+.-]*://\\S+$"
     read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
     user_only: true
-    since: next
+    since: 0.395.0
   issue_tracker.linear.app.client_secret:
     type: string
     pattern: "^[a-z][a-z0-9+.-]*://\\S+$"
     read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
     user_only: true
-    since: next
+    since: 0.395.0
   issue_tracker.labels.epic:
     type: string
     read_by: [do-item, resolve-review-comments, drive-pr, work-batch, file-issue, reflect, dispatch]
