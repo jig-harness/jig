@@ -8,11 +8,13 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { classify } from "../../shared/priorities/classify.ts";
 import { PRIORITIES_FILE } from "../../shared/priorities/record.ts";
-import { rank } from "../../shared/priorities/ranker.ts";
+import { rank, type RankerInput } from "../../shared/priorities/ranker.ts";
+import type { SnapshotItem } from "../../shared/priorities/snapshot.ts";
 import { dump } from "../../shared/yaml.ts";
 import {
   input,
   item,
+  labelRecord,
   objectiveWork,
 } from "../../shared/__tests__/priorities-fixtures.ts";
 import type { ItemClass } from "../lib/allocation-store.ts";
@@ -75,27 +77,7 @@ groups:
   if (withPriorities) {
     git(dir, "init", "-q", "-b", "main");
     mkdirSync(join(dir, ".config"), { recursive: true });
-    const objective = (id: string, cls: string) => ({
-      id,
-      class: cls,
-      purpose: `the ${id} purpose`,
-      endState: `the ${id} end state`,
-      owner: "maintainers",
-      epics: [{ scope: SLUG, labels: [id] }],
-    });
-    writeFileSync(
-      join(dir, PRIORITIES_FILE),
-      dump({
-        level: "repository",
-        scope: SLUG,
-        revision: 1,
-        objectives: [
-          objective("core-goal", "core"),
-          objective("tactical-goal", "tactical"),
-          objective("peripheral-goal", "peripheral"),
-        ],
-      }),
-    );
+    writeFileSync(join(dir, PRIORITIES_FILE), dump(labelRecord(SLUG)));
     git(dir, "add", PRIORITIES_FILE);
     git(dir, "commit", "-q", "-m", "record");
     git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
@@ -246,22 +228,63 @@ function inFlightPr(ref: string, files: string[]): InFlight {
   };
 }
 
+/** The ranking and lane classes the enforced ordering reads for `items`. */
+function ranked(items: SnapshotItem[], over: Partial<RankerInput> = {}) {
+  const base = input({
+    snapshot: { readAt: "now", items },
+    capacity: { starts: items.length },
+    ...over,
+  });
+  const ranking = rank(base);
+  const classes: Record<string, ItemClass> = {};
+  for (const c of classify(items, base.records, null, false))
+    classes[c.item.key] = {
+      lane: c.lane,
+      objective: c.placement?.objective ?? null,
+      owners: c.owners as Record<string, string>,
+    };
+  return { ranking, classes };
+}
+
+/** A tick's ranking over `keys`' lane-labelled pickups, batching them by lane under enforce. */
+function deferredBatching(
+  repo: string,
+  home: string,
+  stateRoot: string,
+  keys: string[],
+) {
+  const wanted = keys.map((key) => wantedItem(key, { labels: ["core-goal"] }));
+  const r = report({
+    path: repo,
+    slug: SLUG,
+    actions: wanted.map((w) => pickupAction(w.key)),
+  });
+  const prepared = preparePriorities(r, {
+    slug: SLUG,
+    path: repo,
+    defaultBranch: "main",
+    scope: SLUG,
+    pickups: wanted,
+    unplaced: [],
+    trackerComplete: true,
+    nowMs: NOW,
+    env: { JIG_HOME: join(home, ".jig") },
+    stateRoot,
+    enforce: true,
+  });
+  if (prepared !== null)
+    prepared.batch = (ordered, laneOf) =>
+      batchPickups(ordered, wanted, VALUES, repo, undefined, {
+        ...(laneOf === undefined ? {} : { groupKey: laneOf }),
+      });
+  return { r, prepared };
+}
+
 describe("post-ranking batching under priorities.enforce", () => {
   it("groups same-area items only within the same active lane and preserves memberLanes", () => {
     const root = checkout();
     const items = [...objectiveWork(2, ["core"]), item("#901"), item("#902")];
-    const base = input({
-      snapshot: { readAt: "now", items },
-      capacity: { starts: items.length },
-    });
-    const ranking = rank(base);
-    const classes: Record<string, ItemClass> = {};
-    for (const c of classify(items, base.records, null, false))
-      classes[c.item.key] = {
-        lane: c.lane,
-        objective: c.placement?.objective ?? null,
-        owners: c.owners as Record<string, string>,
-      };
+    const { ranking, classes } = ranked(items);
 
     const wanted = [
       wantedItem("#101"),
@@ -310,23 +333,13 @@ describe("post-ranking batching under priorities.enforce", () => {
   it("lets active core siblings batch when a higher-queued peripheral item is paused", () => {
     const root = checkout();
     const items = [...objectiveWork(2, ["core", "peripheral"])];
-    const base = input({
-      snapshot: { readAt: "now", items },
-      capacity: { starts: items.length },
+    const { ranking, classes } = ranked(items, {
       weights: {
         weights: { core: 50, tactical: 25, peripheral: 0, "bug-other": 15 },
         source: "file",
         problems: [],
       },
     });
-    const ranking = rank(base);
-    const classes: Record<string, ItemClass> = {};
-    for (const c of classify(items, base.records, null, false))
-      classes[c.item.key] = {
-        lane: c.lane,
-        objective: c.placement?.objective ?? null,
-        owners: c.owners as Record<string, string>,
-      };
     const wanted = [wantedItem("#301"), wantedItem("#101"), wantedItem("#102")];
     // Peripheral #301 arrives first in queue order, ahead of core #101 and #102.
     const { actions, order } = enforcePickupOrder(
@@ -351,18 +364,7 @@ describe("post-ranking batching under priorities.enforce", () => {
   it("keeps unranked items out of batches with ranked or unallocated work", () => {
     const root = checkout();
     const items = [...objectiveWork(1, ["core"])];
-    const base = input({
-      snapshot: { readAt: "now", items },
-      capacity: { starts: items.length },
-    });
-    const ranking = rank(base);
-    const classes: Record<string, ItemClass> = {};
-    for (const c of classify(items, base.records, null, false))
-      classes[c.item.key] = {
-        lane: c.lane,
-        objective: c.placement?.objective ?? null,
-        owners: c.owners as Record<string, string>,
-      };
+    const { ranking, classes } = ranked(items);
     const wanted = [wantedItem("#101"), wantedItem("#999")];
     const { actions } = enforcePickupOrder(
       ["#101", "#999"].map((k) => pickupAction(k)),
@@ -386,35 +388,13 @@ describe("post-ranking batching under priorities.enforce", () => {
     const home = scratch();
     const state = scratch();
     mkdirSync(join(home, ".jig"), { recursive: true });
-    const wanted = [
-      wantedItem("#1", { labels: ["core-goal"] }),
-      wantedItem("#2", { labels: ["core-goal"] }),
-      wantedItem("#3", { labels: ["core-goal"] }),
-    ];
-    const r = report({
-      path: repo,
-      slug: SLUG,
-      actions: wanted.map((w) => pickupAction(w.key)),
-    });
-    const prepared = preparePriorities(r, {
-      slug: SLUG,
-      path: repo,
-      defaultBranch: "main",
-      scope: SLUG,
-      pickups: wanted,
-      unplaced: [],
-      trackerComplete: true,
-      nowMs: NOW,
-      env: { JIG_HOME: join(home, ".jig") },
-      stateRoot: state,
-      enforce: true,
-    });
+    const { r, prepared } = deferredBatching(repo, home, state, [
+      "#1",
+      "#2",
+      "#3",
+    ]);
     expect(prepared).not.toBeNull();
     if (!prepared) return;
-    prepared.batch = (ordered, laneOf) =>
-      batchPickups(ordered, wanted, VALUES, repo, undefined, {
-        ...(laneOf === undefined ? {} : { groupKey: laneOf }),
-      });
     const host = rankPriorities([prepared], NOW, true, true);
     expect(r.actions.map((a) => [a.target, membersOfAction(a)])).toEqual([
       ["#1", ["#1", "#2", "#3"]],
@@ -693,34 +673,12 @@ describe("footprint-aware batching", () => {
     // Point stateRoot at an existing regular file so stateDb throws and exercises rankingFailure.
     const badState = join(scratch(), "not-a-dir");
     writeFileSync(badState, "x");
-    const wanted = [
-      wantedItem("#1", { labels: ["core-goal"] }),
-      wantedItem("#2", { labels: ["core-goal"] }),
-    ];
-    const r = report({
-      path: repo,
-      slug: SLUG,
-      actions: wanted.map((w) => pickupAction(w.key)),
-    });
-    const prepared = preparePriorities(r, {
-      slug: SLUG,
-      path: repo,
-      defaultBranch: "main",
-      scope: SLUG,
-      pickups: wanted,
-      unplaced: [],
-      trackerComplete: true,
-      nowMs: NOW,
-      env: { JIG_HOME: join(home, ".jig") },
-      stateRoot: badState,
-      enforce: true,
-    });
+    const { r, prepared } = deferredBatching(repo, home, badState, [
+      "#1",
+      "#2",
+    ]);
     expect(prepared).not.toBeNull();
     if (!prepared) return;
-    prepared.batch = (ordered, laneOf) =>
-      batchPickups(ordered, wanted, VALUES, repo, undefined, {
-        ...(laneOf === undefined ? {} : { groupKey: laneOf }),
-      });
     rankPriorities([prepared], NOW, true, true);
     expect(r.priorities && "failed" in r.priorities).toBe(true);
     expect(r.actions.map((a) => [a.target, membersOfAction(a)])).toEqual([

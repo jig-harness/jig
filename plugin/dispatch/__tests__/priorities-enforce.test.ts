@@ -22,6 +22,7 @@ import { dump } from "../../shared/yaml.ts";
 import {
   input,
   item,
+  labelRecord,
   objectiveWork,
 } from "../../shared/__tests__/priorities-fixtures.ts";
 import type { ItemClass } from "../lib/allocation-store.ts";
@@ -57,27 +58,7 @@ function checkout(): string {
   const dir = scratch();
   git(dir, "init", "-q", "-b", "main");
   mkdirSync(join(dir, ".config"));
-  const objective = (id: string, cls: string) => ({
-    id,
-    class: cls,
-    purpose: `the ${id} purpose`,
-    endState: `the ${id} end state`,
-    owner: "maintainers",
-    epics: [{ scope: SLUG, labels: [id] }],
-  });
-  writeFileSync(
-    join(dir, PRIORITIES_FILE),
-    dump({
-      level: "repository",
-      scope: SLUG,
-      revision: 1,
-      objectives: [
-        objective("core-goal", "core"),
-        objective("tactical-goal", "tactical"),
-        objective("peripheral-goal", "peripheral"),
-      ],
-    }),
-  );
+  writeFileSync(join(dir, PRIORITIES_FILE), dump(labelRecord(SLUG)));
   git(dir, "add", PRIORITIES_FILE);
   git(dir, "commit", "-q", "-m", "record");
   git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
