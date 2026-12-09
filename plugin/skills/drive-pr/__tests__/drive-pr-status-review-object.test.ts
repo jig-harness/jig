@@ -63,6 +63,17 @@ function threadReply(commit: string, id: number) {
   return review(commit, id, "2026-11-11T09:40:00Z", "");
 }
 
+/** A listed review with no `body` field at all: unreadable, not a reply. */
+function noBody(commit: string) {
+  return {
+    id: 9,
+    user: { login: LOGIN },
+    state: "COMMENTED",
+    commit_id: commit,
+    submitted_at: "2026-11-11T09:40:00Z",
+  };
+}
+
 /** A CodeRabbit review body (`fixtures/coderabbit/`) and its findings' keys. */
 function rabbitBody(name: string) {
   const body = readFileSync(
@@ -254,6 +265,11 @@ describe("a review-object reviewer (CodeRabbit's profile)", () => {
       reviews: [{ ...review(HEAD), body: 7 as unknown as string }],
     });
     expect(bodiless.state).toBe("INDETERMINATE");
+    const omitted = await gate({
+      checkRuns: [rabbit()],
+      reviews: [noBody(HEAD)],
+    });
+    expect(omitted.state).toBe("INDETERMINATE");
   });
 
   it("an explicit sticky evidence keeps the comment protocol", async () => {

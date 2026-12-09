@@ -95,6 +95,9 @@ function reviewOf(
   const { id, commit_id: commit, submitted_at: at } = raw;
   if (typeof id !== "number" || typeof commit !== "string") return "malformed";
   if (!/^[0-9a-f]{40}$/.test(commit)) return "malformed";
+  // A listed review that omits its body cannot be read; reading it as an
+  // explicitly empty one would make it a reply and drop it from the evidence.
+  if (!("body" in raw)) return "malformed";
   const body = raw.body ?? "";
   if (typeof body !== "string") return "malformed";
   if (raw.state === "COMMENTED" && body.trim() === "") return null;
