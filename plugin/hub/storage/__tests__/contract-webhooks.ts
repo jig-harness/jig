@@ -47,6 +47,8 @@ const DELIVERY_KEY =
   "webhook_deliveries USING INDEX sqlite_autoindex_webhook_deliveries_1 (partition=? AND source=? AND delivery_id=?)";
 const DELIVERY_KEY_OF_BODY =
   "webhook_bodies USING INDEX sqlite_autoindex_webhook_bodies_1 (partition=? AND source=? AND delivery_id=?)";
+const RATE_WINDOW =
+  "webhook_rates USING INDEX sqlite_autoindex_webhook_rates_1 (partition=? AND source=? AND second_at>? AND second_at<?)";
 const BODY_SIZES =
   "webhook_bodies USING INDEX webhook_bodies_pending_size (partition=? AND applied_at=?)";
 
@@ -122,13 +124,17 @@ function issueCopy(storage: StoragePort) {
   };
 }
 
+/** The limits of a slot taken: 3 in a second, 5 in a window of 4 seconds. */
+const SLOT_LIMITS = { burst: 3, windowSeconds: 4, windowCap: 5 } as const;
+
 /** One sample per webhook operation; an upsert or insert by its key shows no plan. */
 export const WEBHOOK_SAMPLES: Record<string, readonly WebhookSample[]> = {
   takeWebhookSlot: [
     {
       partition: DIRECTORY_PARTITION,
-      input: { source: "github", secondAt: T0, cap: 100 },
-      searches: [],
+      input: { source: "github", secondAt: T0, ...SLOT_LIMITS },
+      // The window's sum reads the key's index; the insert shows no plan.
+      searches: [RATE_WINDOW],
     },
   ],
   admitDelivery: [
@@ -235,25 +241,60 @@ function value<T>(
 /** Registers the webhook operations' behaviour against stores `store` opens. */
 export function webhookContract(store: () => { storage: StoragePort }): void {
   describe("webhook intake", () => {
-    test("a source's slots in one second stop at the cap; the next second starts again", async () => {
+    test("a source's slots in one second stop at the burst cap; the window's cap holds across seconds", async () => {
+      const { storage } = store();
+      const take = (secondAt: number, source = "github") =>
+        storage.run(context(), DIRECTORY_PARTITION, takeWebhookSlot, {
+          source,
+          secondAt,
+          ...SLOT_LIMITS,
+        });
+      const taken = [];
+      for (let i = 0; i < 4; i++) taken.push(value(await take(T0)).taken);
+      expect(taken).toEqual([true, true, true, false]);
+      // The window holds 3 of its 5; two more fit, in any second.
+      expect(value(await take(T0 + 1000)).taken).toBe(true);
+      expect(value(await take(T0 + 1000)).taken).toBe(true);
+      expect(value(await take(T0 + 2000)).taken).toBe(false);
+      // A refused delivery is not counted.
+      expect(value(await take(T0 + 3000)).taken).toBe(false);
+      // Another source holds its own counts.
+      expect(value(await take(T0, "linear")).taken).toBe(true);
+    });
+
+    test("seconds outside the window are not counted, and the window ends with the current second", async () => {
       const { storage } = store();
       const take = (secondAt: number) =>
         storage.run(context(), DIRECTORY_PARTITION, takeWebhookSlot, {
           source: "github",
           secondAt,
-          cap: 3,
+          ...SLOT_LIMITS,
         });
-      const taken = [];
-      for (let i = 0; i < 4; i++) taken.push(value(await take(T0)).taken);
-      expect(taken).toEqual([true, true, true, false]);
-      expect(value(await take(T0 + 1000)).taken).toBe(true);
-      const other = await storage.run(
-        context(),
-        DIRECTORY_PARTITION,
-        takeWebhookSlot,
-        { source: "linear", secondAt: T0, cap: 3 },
-      );
-      expect(value(other).taken).toBe(true);
+      for (let i = 0; i < 3; i++) await take(T0);
+      for (let i = 0; i < 2; i++) await take(T0 + 1000);
+      expect(value(await take(T0 + 2000)).taken).toBe(false);
+      // The window of 4 seconds ending at T0 + 4000 starts after T0.
+      expect(value(await take(T0 + 4000)).taken).toBe(true);
+      // A second before the window's end does not see later seconds.
+      expect(value(await take(T0 + 1000)).taken).toBe(false);
+    });
+
+    test("a slot with limits that are not whole numbers above 0 is refused", async () => {
+      const { storage } = store();
+      for (const limits of [
+        { ...SLOT_LIMITS, burst: 0 },
+        { ...SLOT_LIMITS, windowSeconds: 0 },
+        { ...SLOT_LIMITS, windowCap: 1.5 },
+        { ...SLOT_LIMITS, windowCap: -1 },
+      ]) {
+        const refused = await storage.run(
+          context(),
+          DIRECTORY_PARTITION,
+          takeWebhookSlot,
+          { source: "github", secondAt: T0, ...limits },
+        );
+        expect(refused.ok ? null : refused.failure.code).toBe("refused");
+      }
     });
 
     test("a delivery is admitted once by its id, and a body held under another id is not admitted", async () => {

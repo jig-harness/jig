@@ -474,9 +474,11 @@ fails:
 1. its body is at most 25 MiB (413 above it);
 2. its signature, an HMAC-SHA256 over the body with the source's secret,
    verifies, before anything in it is read (401 when it does not);
-3. its source has sent at most 100 deliveries in this second (429 above
-   it; GitHub's are asked for again by the redrive below, Linear resends
-   its own);
+3. its source has sent at most 500 deliveries in this second and at most
+   100 a second on average over the last 10 seconds (429 above either;
+   a CI run that fans out many deliveries at once fits the first limit,
+   a flood does not fit the second; GitHub's refused ones are asked for
+   again by the redrive below, Linear resends its own);
 4. a Linear delivery's own timestamp is within a minute of the hub's
    clock (401 when it is not);
 5. a Linear delivery is about an issue in a served team. One about no

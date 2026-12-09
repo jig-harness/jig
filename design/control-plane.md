@@ -315,8 +315,9 @@ The hub serves several kinds of caller, and only one of them is public:
   reachable from the internet, because those systems call from it. Every
   delivery's signature is checked before anything else is read
   ([The world view](#the-world-view-events-first-reconciled)). The listener
-  refuses a body over 25 MiB (GitHub's own cap on a payload) and admits at
-  most 100 deliveries a second per source, answering 429 above it; a
+  refuses a body over 25 MiB (GitHub's own cap on a payload) and admits, per
+  source, at most 500 deliveries in one second and at most 100 a second on
+  average over 10 seconds, answering 429 above either; a
   GitHub delivery refused that way is redriven from the delivery log
   ([The world view](#the-world-view-events-first-reconciled)).
 - **The host protocol, `/v1/`**, is reached by enrolled hosts only, with

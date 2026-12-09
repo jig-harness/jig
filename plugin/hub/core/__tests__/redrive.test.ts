@@ -30,7 +30,7 @@ import {
 import type { UnitContext } from "../unit.ts";
 import { context, entry, fakeGithub } from "./redrive-fakes.ts";
 import { SWEEP_MS } from "../world-sweep.ts";
-import { DELIVERIES_PER_SECOND } from "../webhooks.ts";
+import { WEBHOOK_BURST } from "../webhooks.ts";
 import {
   githubHeaders,
   type IntakeHarness,
@@ -139,7 +139,7 @@ test("the next redrive admits the deliveries refused in a same-second burst acro
     after: `sha-${guid}`,
     repository: { full_name: "acme/widgets" },
   });
-  const burst = DELIVERIES_PER_SECOND + 4;
+  const burst = WEBHOOK_BURST + 4;
   const at = harness.ports.clock.now();
   const deliveries = [];
   const refused = new Map<string, string>();
@@ -147,7 +147,7 @@ test("the next redrive admits the deliveries refused in a same-second burst acro
     const guid = `g-${n}`;
     const id = (3_800_000_000_000_000_001n + BigInt(n)).toString();
     const response = await harness.github(payload(guid), guid);
-    const limited = n >= DELIVERIES_PER_SECOND;
+    const limited = n >= WEBHOOK_BURST;
     expect(response.status).toBe(limited ? 429 : 202);
     if (limited) refused.set(id, guid);
     // The hub admitted g-1 even though GitHub saw the attempt fail.
@@ -618,7 +618,7 @@ test("an unauthorized redelivery request fails the step, and a later run with a 
     after: `sha-${n}`,
     repository: { full_name: "acme/widgets" },
   });
-  for (let n = 0; n < DELIVERIES_PER_SECOND; n++)
+  for (let n = 0; n < WEBHOOK_BURST; n++)
     expect((await harness.github(payload(n), `g-${n}`)).status).toBe(202);
   const refusedBody = new TextEncoder().encode(JSON.stringify(payload(999)));
   const refusedHeaders = await githubHeaders(

@@ -54,17 +54,33 @@ const isTime = (value: unknown): value is number => Number.isSafeInteger(value);
 const refuse = (op: string, reason: string) =>
   failed("refused", `${op}: ${reason}`);
 
+const isWhole = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) > 0;
+
 const takeWebhookSlotImpl = implement(
   takeWebhookSlot,
-  (db, partition, { source, secondAt, cap }) => {
-    if (!isTime(secondAt) || !Number.isSafeInteger(cap) || cap < 1)
+  (db, partition, { source, secondAt, burst, windowSeconds, windowCap }) => {
+    if (
+      !isTime(secondAt) ||
+      !isWhole(burst) ||
+      !isWhole(windowSeconds) ||
+      !isWhole(windowCap)
+    )
       return refuse(
         takeWebhookSlot.name,
-        "secondAt must be whole milliseconds and cap a whole number above 0",
+        "secondAt must be whole milliseconds, and burst, windowSeconds and windowCap whole numbers above 0",
       );
+    // One statement: the row is inserted only while the window's sum is
+    // below its cap, and an existing second's row is raised only while it
+    // is below the burst cap. The select has a WHERE, which SQLite needs
+    // to read the conflict clause that follows it.
+    const windowStart = secondAt - windowSeconds * 1000;
+    const inWindow = sql`(select coalesce(sum(${webhookRates.count}), 0) from ${webhookRates} where ${webhookRates.partition} = ${partition} and ${webhookRates.source} = ${source} and ${webhookRates.secondAt} > ${windowStart} and ${webhookRates.secondAt} <= ${secondAt})`;
     const take = db
       .insert(webhookRates)
-      .values({ partition, source, secondAt, count: 1 })
+      .select(
+        sql`select ${partition}, ${source}, ${secondAt}, 1 where ${inWindow} < ${windowCap}`,
+      )
       .onConflictDoUpdate({
         target: [
           webhookRates.partition,
@@ -72,7 +88,7 @@ const takeWebhookSlotImpl = implement(
           webhookRates.secondAt,
         ],
         set: { count: sql`${webhookRates.count} + 1` },
-        setWhere: lt(webhookRates.count, cap),
+        setWhere: lt(webhookRates.count, burst),
       })
       .returning({ count: webhookRates.count })
       .prepare();
