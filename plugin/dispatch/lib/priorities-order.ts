@@ -20,7 +20,7 @@ import {
 } from "../../shared/priorities/lanes.ts";
 import type { RankerOutput } from "../../shared/priorities/ranker.ts";
 import type { ItemClass } from "./allocation-store.ts";
-import { batchItemsOf } from "./queue-batch.ts";
+import { type BatchItem, batchItemsOf } from "./queue-batch.ts";
 import type { Action } from "./types.ts";
 import {
   policyReason,
@@ -75,12 +75,19 @@ interface Places {
   excluded: Map<string, string>;
 }
 
+/** Group ordered, active pickups into batches, bounded by one priority lane per batch. */
+export type PickupBatcher = (
+  ordered: Action[],
+  laneOf?: (key: string) => string | null,
+) => Action[];
+
 /**
  * Reorder `actions`' pickups by `ranking`, keeping every other action where
- * it stands. `classes` is each item's lane as the ranking classified it. A
- * batch member whose lane is out of rotation leaves the batch; a batch whose
- * lead is in such a lane is withheld whole, since its launch reads its items
- * through the lead.
+ * it stands. `classes` is each item's lane as the ranking classified it.
+ * Blocked items are withheld individually; active members of any pre-batched
+ * action are promoted and split by lane rather than waiting behind a paused
+ * lead or crossing lanes. When `batch` is provided, it runs on the ordered
+ * active pickups so batches follow the enforced order and stay within one lane.
  */
 export function enforcePickupOrder(
   actions: readonly Action[],
@@ -88,6 +95,7 @@ export function enforcePickupOrder(
   classes: Readonly<Record<string, ItemClass>>,
   policy: UnallocatedPolicy = "start",
   items: readonly SnapshotItem[] = [],
+  batch?: PickupBatcher,
 ): { actions: Action[]; order: EnforcedOrder } {
   const places = placesOf(ranking);
   const pausedLanes = new Set<WeightedLane>(
@@ -110,14 +118,29 @@ export function enforcePickupOrder(
         : policyReason(policy, item);
     return why === null ? null : { target, lane: "unallocated", why };
   };
-  const placed: Placed[] = [];
+  const laneBucket = (key: string): string | null => {
+    const cls = classes[key]?.lane;
+    if (cls === "excluded") return null;
+    if (cls !== undefined) return cls;
+    const pos = places.positions.get(key);
+    if (pos !== undefined) return pos.p.lane;
+    return places.unallocated.has(key) ? "unallocated" : null;
+  };
+  const surviving: Array<{ action: Action; index: number }> = [];
   const withheld: EnforcedOrder["withheld"] = [];
   actions.forEach((action, index) => {
     if (action.stage !== "pickup" || action.relaunch !== undefined) return;
-    const kept = withoutPaused(action, blocked, withheld, classes);
-    if (kept !== null) placed.push(place(kept, index, places, classes));
+    for (const kept of admitted(action, blocked, withheld, laneBucket))
+      surviving.push({ action: kept, index });
   });
-  placed.sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1]);
+  const initial = surviving
+    .map(({ action, index }) => place(action, index, places, classes))
+    .sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1]);
+  const ordered = initial.map((p) => p.action);
+  const batched = batch === undefined ? ordered : batch(ordered, laneBucket);
+  const placed = batched
+    .map((action, index) => place(action, index, places, classes))
+    .sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1]);
   const queue = placed.map((p) => p.action);
   const out: Action[] = [];
   for (const action of actions)
@@ -127,6 +150,7 @@ export function enforcePickupOrder(
       const next = queue.shift();
       if (next !== undefined) out.push(next);
     }
+  out.push(...queue);
   return {
     actions: out,
     order: { starts: placed.map((p) => p.start), withheld },
@@ -154,68 +178,102 @@ const PAUSED =
 
 type Withheld = EnforcedOrder["withheld"][number];
 
-/** Hold a blocked lead's entire batch, or remove only the blocked members. */
-function withoutPaused(
+function partitionByLane(
+  members: readonly BatchItem[],
+  laneBucket: (key: string) => string | null,
+): BatchItem[][] {
+  const byLane: BatchItem[][] = [];
+  const laneGroups = new Map<string, BatchItem[]>();
+  for (const member of members) {
+    const bucket = laneBucket(member.key);
+    if (bucket === null) {
+      byLane.push([member]);
+      continue;
+    }
+    const group = laneGroups.get(bucket);
+    if (group !== undefined) group.push(member);
+    else {
+      const created = [member];
+      laneGroups.set(bucket, created);
+      byLane.push(created);
+    }
+  }
+  return byLane;
+}
+
+/** Filter out blocked items and split any pre-batched action by lane, promoting active members when its lead was blocked. */
+function admitted(
   action: Action,
   blocked: (key: string) => Withheld | null,
   withheld: Withheld[],
-  classes: Readonly<Record<string, ItemClass>>,
-): Action | null {
-  const lead = blocked(action.target);
+  laneBucket: (key: string) => string | null,
+): Action[] {
   const batch = batchItemsOf(action.evidence.batchItems);
   const members = batch.ok ? (batch.value ?? []) : [];
-  if (lead !== null) {
-    withheld.push(
-      lead,
-      ...behindLead(
-        lead,
-        members.map((m) => m.key),
-        classes,
-      ),
-    );
-    return null;
+  if (members.length === 0) {
+    const hold = blocked(action.target);
+    if (hold === null) return [action];
+    withheld.push(hold);
+    return [];
   }
-
-  const kept = [];
-  const removed = [];
+  const kept: BatchItem[] = [];
+  const removed: string[] = [];
   for (const member of members) {
     const hold = blocked(member.key);
     if (hold === null) kept.push(member);
     else {
       removed.push(member.key);
-      withheld.push({
-        ...hold,
-        why: `${hold.why}; left out of ${action.target}'s batch`,
-      });
+      withheld.push(
+        member.key === action.target
+          ? hold
+          : {
+              ...hold,
+              why: `${hold.why}; left out of ${action.target}'s batch`,
+            },
+      );
     }
   }
-  if (removed.length === 0) return action;
-  const { batchItems: _, ...evidence } = action.evidence;
-  return {
-    ...action,
-    reason: `${action.reason}; ${removed.join(", ")} left out under the priorities policy`,
-    evidence:
-      kept.length < 2
-        ? evidence
-        : { ...evidence, batchItems: JSON.stringify(kept) },
-  };
+  if (kept.length === 0) return [];
+  const byLane = partitionByLane(kept, laneBucket);
+  if (removed.length === 0 && byLane.length === 1) return [action];
+  return byLane.map((group) => actionForGroup(action, group, removed));
 }
 
-function behindLead(
-  lead: Withheld,
-  keys: string[],
-  classes: Readonly<Record<string, ItemClass>>,
-): Withheld[] {
-  return keys
-    .filter((target) => target !== lead.target)
-    .map((target) => {
-      const lane = classes[target]?.lane;
-      return {
-        target,
-        lane: lane === undefined || lane === "excluded" ? lead.lane : lane,
-        why: `batched behind ${lead.target}: ${lead.why}`,
-      };
-    });
+function actionForGroup(
+  action: Action,
+  group: readonly BatchItem[],
+  removed: readonly string[],
+): Action {
+  const lead = group[0] as BatchItem;
+  const suffix =
+    removed.length > 0
+      ? `; ${removed.join(", ")} left out under the priorities policy`
+      : `; split by priority lane from ${action.target}'s batch`;
+  if (lead.key === action.target) {
+    const { batchItems: _, ...evidence } = action.evidence;
+    return {
+      ...action,
+      reason: `${action.reason}${suffix}`,
+      evidence:
+        group.length < 2
+          ? evidence
+          : { ...evidence, batchItems: JSON.stringify(group) },
+    };
+  }
+  return {
+    stage: action.stage,
+    target: lead.key,
+    record: action.record,
+    reason: `${action.reason}${suffix}`,
+    evidence: {
+      servedPerson: lead.person,
+      ...(lead.ancestor === undefined ? {} : { ancestorEpic: lead.ancestor }),
+      ...(lead.ancestors === undefined
+        ? {}
+        : { ancestors: JSON.stringify(lead.ancestors) }),
+      ...(group.length < 2 ? {} : { batchItems: JSON.stringify(group) }),
+    },
+  };
 }
 
 /** Where one pickup stands in the enforced order, and the charge and reason its start carries. */

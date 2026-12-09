@@ -70,6 +70,7 @@ import {
   type EnforcedOrder,
   enforcePickupOrder,
   membersOf,
+  type PickupBatcher,
 } from "./priorities-order.ts";
 import type { HostRanking } from "./host-order.ts";
 import type { EpicsSource } from "./progress-review-epics.ts";
@@ -141,6 +142,8 @@ export interface PreparedPriorities {
   local?: LocalPrioritiesPart;
   stateRoot?: string;
   epics?: EpicsSource | null;
+  /** Deferred work-batch grouping run after priority filtering and ranking under `priorities.enforce`. */
+  batch?: PickupBatcher;
 }
 
 /** Read one repository's ranking inputs; the prepared inputs, or `null` with why on its report. */
@@ -265,6 +268,8 @@ function rankingFailure(
     holdNewPickups(p.report, why);
     return;
   }
+  if (enforce && p.batch !== undefined)
+    p.report.actions = p.batch(p.report.actions);
   p.report.priorities = failedPart(error, enforce);
 }
 
@@ -390,6 +395,7 @@ function rankOne(
         classes,
         p.policy.unallocated,
         p.snapshot.items,
+        p.batch,
       )
     : null;
   const part: PrioritiesReport = {

@@ -450,22 +450,26 @@ describe("a batch under the enforced order", () => {
     expect(actions[0]?.target).toBe("#101");
   });
 
-  it("withholds the whole batch when its lead's lane is paused", () => {
+  it("promotes an active member when the batch lead's lane is paused", () => {
     const { ranking: out, classes } = ranking({ peripheral: 0 });
     const { actions, order } = enforcePickupOrder(
       [batch("#301", ["#301", "#101"])],
       out,
       classes,
     );
-    expect(actions).toEqual([]);
-    expect(order.withheld.map((w) => w.target)).toEqual(["#301", "#101"]);
-    // A member keeps its own lane; the paused lead's lane is only the reason.
-    expect(order.withheld.map((w) => w.lane)).toEqual(["peripheral", "core"]);
+    expect(actions.map((a) => a.target)).toEqual(["#101"]);
+    expect(actions[0]?.evidence.batchItems).toBeUndefined();
+    expect(order.starts.map((s) => [s.target, s.lane])).toEqual([
+      ["#101", "core"],
+    ]);
+    expect(order.withheld.map((w) => [w.target, w.lane])).toEqual([
+      ["#301", "peripheral"],
+    ]);
   });
 
-  it("reports a withheld member's own classification, a High bug or unallocated work included", () => {
+  it("splits active members across lanes when a paused lead leaves a batch, and reports each withheld member's own classification", () => {
     const { ranking: out, classes } = ranking({ peripheral: 0 });
-    const { order } = enforcePickupOrder(
+    const { actions, order } = enforcePickupOrder(
       [batch("#301", ["#301", "#101", "#102"])],
       out,
       {
@@ -473,11 +477,31 @@ describe("a batch under the enforced order", () => {
         "#101": { lane: "bug-high", objective: null, owners: {} },
         "#102": { lane: "unallocated", objective: null, owners: {} },
       },
+      "hold",
+      [item("#102")],
     );
+    expect(actions.map((a) => a.target)).toEqual(["#101"]);
+    expect(actions[0]?.evidence.batchItems).toBeUndefined();
     expect(order.withheld.map((w) => [w.target, w.lane])).toEqual([
       ["#301", "peripheral"],
-      ["#101", "bug-high"],
       ["#102", "unallocated"],
+    ]);
+  });
+
+  it("splits a pre-batched cross-lane action so one lane never pulls another ahead of intervening work", () => {
+    const { ranking: out, classes } = ranking({});
+    const { actions, order } = enforcePickupOrder(
+      [batch("#101", ["#101", "#301"])],
+      out,
+      classes,
+    );
+    expect(actions.map((a) => a.target)).toEqual(["#101", "#301"]);
+    expect(actions.every((a) => a.evidence.batchItems === undefined)).toBe(
+      true,
+    );
+    expect(order.starts.map((s) => [s.target, s.lane])).toEqual([
+      ["#101", "core"],
+      ["#301", "peripheral"],
     ]);
   });
 });

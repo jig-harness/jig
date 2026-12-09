@@ -23,12 +23,28 @@ import {
   facetsOf,
 } from "../../skills/do-item/scripts/lib/tracker/config.ts";
 import { facetValueOf } from "../../skills/do-item/scripts/lib/tracker/facets/config.ts";
+import { UNKNOWN_FOOTPRINT } from "./overlap.ts";
+import {
+  type BatchFootprintContext,
+  epicOf,
+  inFlightBucket,
+  mergeFootprints,
+  siblingAffinity,
+} from "./queue-batch-footprints.ts";
 import type {
   Action,
   DispatchSection,
   MissingPriority,
   WantedItem,
 } from "./types.ts";
+
+/** Optional grouping constraints and footprint facts for `batchPickups`. */
+export interface BatchOptions {
+  /** Additional grouping key (such as priority lane); `null` keeps the item out of batches. */
+  groupKey?: (key: string) => string | null;
+  /** Overlap facts for in-flight isolation and sibling affinity. */
+  footprints?: BatchFootprintContext;
+}
 
 export interface BatchItem {
   key: string;
@@ -61,6 +77,71 @@ function apart(actions: Action[], scoped?: ReadonlySet<string>): Action[] {
     : actions.filter((a) => !scoped.has(a.target));
 }
 
+const BUILTIN_SOLO_FLAGS = [
+  "security",
+  "has-migration",
+  "breaking",
+  "sensitive",
+] as const;
+
+interface EligibilityContext {
+  routing: ReturnType<typeof parseAgentRouting>;
+  policy: WorkBatchSettings;
+  ownPickup: string[];
+  options: BatchOptions | undefined;
+}
+
+function isBatchableIssue(
+  item: WantedItem | undefined,
+  policy: WorkBatchSettings,
+  ownPickup: readonly string[],
+): boolean {
+  const issue = item?.queueIssue;
+  const size = issue?.size?.toLowerCase() ?? "";
+  if (
+    item?.servedPerson === undefined ||
+    item.batchAllowed === false ||
+    issue === undefined ||
+    issue.priority <= 1 ||
+    !Object.hasOwn(policy.sizePoints, size) ||
+    ownPickup.includes(size)
+  )
+    return false;
+  return (
+    matchOne(
+      "work_batch.solo_flags",
+      { labels: [...BUILTIN_SOLO_FLAGS, ...policy.soloFlags] },
+      { labels: issue.labels },
+    ) === null
+  );
+}
+
+function groupKeyOf(
+  action: Action,
+  item: WantedItem | undefined,
+  ctx: EligibilityContext,
+): string | null {
+  if (action.stage !== "pickup" || action.relaunch !== undefined) return null;
+  if (!isBatchableIssue(item, ctx.policy, ctx.ownPickup)) return null;
+  const labels = item?.queueIssue?.labels ?? [];
+  const areas = [
+    ...new Set(labels.flatMap((l) => areaOfLabel(ctx.routing, l) ?? [])),
+  ];
+  if (areas.length !== 1) return null;
+  const area = areas[0];
+  if (area === undefined) return null;
+  const scope =
+    ctx.options?.groupKey === undefined
+      ? ""
+      : ctx.options.groupKey(action.target);
+  if (scope === null) return null;
+  const bucket =
+    ctx.options?.footprints === undefined
+      ? ""
+      : inFlightBucket(action.target, ctx.options.footprints);
+  return `${scope}\0${bucket}\0${area}`;
+}
+
 /** Only launchable actions join: held, running and unreadable items never enter a batch. */
 export function batchPickups(
   actions: Action[],
@@ -68,6 +149,7 @@ export function batchPickups(
   values: Record<string, unknown>,
   root: string,
   scoped?: ReadonlySet<string>,
+  options?: BatchOptions,
 ): Action[] {
   const routing = parseAgentRouting(values);
   const sizeOf = facetValueOf(facetsOf(parseTrackerConfig(values), root).size);
@@ -77,49 +159,22 @@ export function batchPickups(
     labels.batchSizes.map(sizeOf),
     sizeOf,
   );
-  const ownPickup = verdictSizes(policy);
+  const ctx: EligibilityContext = {
+    routing,
+    policy,
+    ownPickup: verdictSizes(policy),
+    options,
+  };
+  const byKey = new Map(wanted.map((i) => [i.key, i]));
   const groups = new Map<string, Action[]>();
   for (const action of apart(actions, scoped)) {
-    if (action.stage !== "pickup") continue;
-    const item = wanted.find((i) => i.key === action.target);
-    const issue = item?.queueIssue;
-    const size = issue?.size?.toLowerCase() ?? "";
-    if (
-      item?.servedPerson === undefined ||
-      item.batchAllowed === false ||
-      issue === undefined ||
-      issue.priority <= 1 ||
-      !Object.hasOwn(policy.sizePoints, size) ||
-      ownPickup.includes(size)
-    )
-      continue;
-    if (
-      matchOne(
-        "work_batch.solo_flags",
-        {
-          labels: [
-            "security",
-            "has-migration",
-            "breaking",
-            "sensitive",
-            ...policy.soloFlags,
-          ],
-        },
-        { labels: issue.labels },
-      ) !== null
-    )
-      continue;
-    const areas = [
-      ...new Set(issue.labels.flatMap((l) => areaOfLabel(routing, l) ?? [])),
-    ];
-    if (areas.length !== 1) continue;
-    const area = areas[0];
-    if (area === undefined) continue;
-    const group = groups.get(area) ?? [];
+    const key = groupKeyOf(action, byKey.get(action.target), ctx);
+    if (key === null) continue;
+    const group = groups.get(key) ?? [];
     group.push(action);
-    groups.set(area, group);
+    groups.set(key, group);
   }
-  return groupedActions(groups, actions, wanted, policy);
+  return groupedActions(groups, actions, wanted, policy, options?.footprints);
 }
 
 function groupedActions(
@@ -127,11 +182,13 @@ function groupedActions(
   actions: Action[],
   wanted: WantedItem[],
   policy: WorkBatchSettings,
+  footprints?: BatchFootprintContext,
 ): Action[] {
   const removed = new Set<Action>();
+  const replaced = new Map<Action, Action>();
   for (const group of groups.values()) {
     // The batch skill's normal upper bound; overflow stays a later independent launch.
-    const members = fittingMembers(group, wanted, policy);
+    const members = fittingMembers(group, wanted, policy, footprints);
     if (members.length < 2) continue;
     const first = members[0];
     if (first === undefined) continue;
@@ -150,11 +207,17 @@ function groupedActions(
             },
           ];
     });
-    first.evidence.batchItems = JSON.stringify(items);
-    first.reason += `; one work-batch pickup for ${items.map((i) => i.key).join(", ")}`;
+    replaced.set(first, {
+      ...first,
+      reason: `${first.reason}; one work-batch pickup for ${items.map((i) => i.key).join(", ")}`,
+      evidence: {
+        ...first.evidence,
+        batchItems: JSON.stringify(items),
+      },
+    });
     for (const action of members.slice(1)) removed.add(action);
   }
-  return actions.filter((a) => !removed.has(a));
+  return actions.flatMap((a) => (removed.has(a) ? [] : [replaced.get(a) ?? a]));
 }
 
 /** Whether a value is a list of item keys, such as an ancestor chain. */
@@ -215,27 +278,74 @@ export function batchItemsOf(
   return ok(items);
 }
 
+function bestFittingIndex(
+  pool: readonly Action[],
+  remaining: number,
+  costOf: (action: Action) => number | undefined,
+  scoreOf: (action: Action) => number,
+): number {
+  let bestAt = -1;
+  let bestScore = -1;
+  for (let i = 0; i < pool.length; i++) {
+    const candidate = pool[i];
+    if (candidate === undefined) continue;
+    const cost = costOf(candidate);
+    if (cost === undefined || cost > remaining) continue;
+    const score = scoreOf(candidate);
+    if (score > bestScore) {
+      bestScore = score;
+      bestAt = i;
+    }
+  }
+  return bestAt;
+}
+
 function fittingMembers(
   group: Action[],
   wanted: WantedItem[],
   policy: WorkBatchSettings,
+  footprints?: BatchFootprintContext,
 ): Action[] {
-  let points = 0;
-  const members: Action[] = [];
-  for (const action of group) {
-    const size =
-      wanted
-        .find((i) => i.key === action.target)
-        ?.queueIssue?.size?.toLowerCase() ?? "";
-    const cost = policy.sizePoints[size];
-    if (
-      cost === undefined ||
-      points + cost > policy.pointBudget ||
-      members.length >= policy.maxItems
-    )
-      continue;
-    points += cost;
-    members.push(action);
+  if (policy.maxItems < 1) return [];
+  const byKey = new Map(wanted.map((i) => [i.key, i]));
+  const costOf = (action: Action) =>
+    policy.sizePoints[
+      byKey.get(action.target)?.queueIssue?.size?.toLowerCase() ?? ""
+    ];
+  const fpOf = (key: string) =>
+    footprints?.footprints.get(key) ?? UNKNOWN_FOOTPRINT;
+  const leadIndex = group.findIndex((a) => {
+    const cost = costOf(a);
+    return cost !== undefined && cost <= policy.pointBudget;
+  });
+  const lead = leadIndex >= 0 ? group[leadIndex] : undefined;
+  const leadCost = lead === undefined ? undefined : costOf(lead);
+  if (lead === undefined || leadCost === undefined) return [];
+  let points = leadCost;
+  const members: Action[] = [lead];
+  let batchFp = fpOf(lead.target);
+  const leadEpic = epicOf(byKey.get(lead.target));
+  const pool = group.slice(leadIndex + 1);
+  while (members.length < policy.maxItems && pool.length > 0) {
+    const bestAt = bestFittingIndex(
+      pool,
+      policy.pointBudget - points,
+      costOf,
+      (candidate) =>
+        siblingAffinity(
+          batchFp,
+          leadEpic,
+          fpOf(candidate.target),
+          epicOf(byKey.get(candidate.target)),
+          footprints?.model,
+        ),
+    );
+    if (bestAt < 0) break;
+    const chosen = pool.splice(bestAt, 1)[0];
+    if (chosen === undefined) break;
+    points += costOf(chosen) ?? 0;
+    members.push(chosen);
+    batchFp = mergeFootprints(batchFp, fpOf(chosen.target));
   }
   return members;
 }

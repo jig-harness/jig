@@ -150,6 +150,12 @@ export interface PlanInput {
   conditionalHolds?: import("./person-pickup-holds.ts").PersonPickupHold[];
   /** Reads a stalled pickup's tree for the work it left (`pickup-relaunch.ts`). */
   trees?: TreeReader;
+  /** `false` defers batching until after `priorities.enforce`; a function supplies `batchPickups` options. */
+  batch?:
+    | false
+    | ((
+        actions: readonly Action[],
+      ) => import("./queue-batch.ts").BatchOptions | undefined);
   nowMs: number;
 }
 

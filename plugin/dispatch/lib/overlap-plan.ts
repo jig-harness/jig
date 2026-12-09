@@ -38,6 +38,7 @@ import {
 } from "./overlap-reasons.ts";
 import { countHotspots, readWaits, settleWaits } from "./overlap-waits.ts";
 import { membersOf } from "./priorities-order.ts";
+import type { BatchFootprintContext } from "./queue-batch-footprints.ts";
 import { branchPattern } from "./section.ts";
 import { allRecords, type TickContext } from "./tick-context.ts";
 import type { RepoObservation } from "./tick-observe.ts";
@@ -568,6 +569,39 @@ export async function planOverlap(
     notes,
   };
   report.overlap = overlap;
+}
+
+/** Build the footprint context for work-batch grouping from a repository's tick observation. */
+export function batchFootprintContext(
+  observation: RepoObservation,
+  records: readonly ReadRecord[],
+  nowMs: number,
+  actions: readonly Action[],
+): BatchFootprintContext | undefined {
+  const facts = observation.overlap;
+  if (facts === undefined) return undefined;
+  const { opened } = observation;
+  const settings = overlapOf(opened.section);
+  const rates = readConflictRates(
+    opened.repo.slug,
+    nowMs,
+    undefined,
+    settings.fileRate,
+  );
+  const model = overlapModel(settings, rates.rate, facts.catalog);
+  const footprints = new Map<string, Footprint>();
+  for (const [key, reading] of facts.readings)
+    footprints.set(key, footprintOf(reading));
+  const candidateKeys = new Set(
+    actions
+      .filter((a) => a.stage === "pickup" && a.relaunch === undefined)
+      .map((a) => a.target),
+  );
+  const inFlight: InFlight[] = [
+    ...pullRequestsInFlight(observation, settings, nowMs),
+    ...pickupsInFlight(observation, candidateKeys, records),
+  ];
+  return { footprints, inFlight, model };
 }
 
 /** Project overlap only when this tick cannot apply pickups through its turn scheduler. */
