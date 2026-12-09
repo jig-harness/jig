@@ -157,6 +157,14 @@ describe("a follow-up whose launch never ran after its marker was posted", () =>
     const w = fixture();
     const record = await stoppedBeforeTheAnswer(w);
     w.setWorkspaces([{ branch: "feature/9-done", path: join(w.root, "ws-9") }]);
+    // A partial clone may lack a commit its history holds, so an absent head proves nothing.
+    expectSpawnExit(
+      Bun.spawnSync(
+        ["git", "-C", w.repo, "config", "remote.origin.promisor", "true"],
+        { env: w.env, stdout: "pipe", stderr: "pipe" },
+      ),
+      0,
+    );
     // The branch name still matches, but the listed head is not in this checkout.
     w.setPrs("merged", [
       {
