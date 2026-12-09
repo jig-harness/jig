@@ -15,6 +15,7 @@ import {
 import { executionPlanBlock } from "../../../do-item/scripts/select_execution_issue.ts";
 import { runOpsCheck, type OpsRunner } from "./ops-check.ts";
 import type { OpsCheck } from "./model.ts";
+import { defaultStartEvidence, type StartEvidence } from "./start-evidence.ts";
 import { type PlanEpicSettings, planEpicSettings } from "./settings.ts";
 import {
   type PlanTracker,
@@ -35,7 +36,10 @@ export interface Runtime {
 
 const ANY_KEY = new RegExp(`^${ANY_KEY_SOURCE}$`);
 
-export function defaultRuntime(runner?: OpsRunner): Runtime {
+export function defaultRuntime(
+  runner?: OpsRunner,
+  startEvidence: StartEvidence = defaultStartEvidence(),
+): Runtime {
   return {
     tracker: () => openTracker(),
     settings: () => planEpicSettings(),
@@ -45,18 +49,26 @@ export function defaultRuntime(runner?: OpsRunner): Runtime {
       return ANY_KEY.test(input.trim()) ? input.trim() : null;
     },
     readContext: (tracker) =>
-      readContextOf(tracker, planEpicSettings(), runner),
+      readContextOf(
+        tracker,
+        planEpicSettings(),
+        runner,
+        undefined,
+        undefined,
+        startEvidence,
+      ),
     nowMs: currentMs,
   };
 }
 
-/** The read context for a tracker and the planner's settings, with the ops check wired in. */
+/** The read context for a tracker and the planner's settings, with the ops check and the check that a child has not started wired in. */
 export function readContextOf(
   tracker: PlanTracker,
   settings: PlanEpicSettings,
   runner?: OpsRunner,
   config: Pick<ReturnType<typeof trackerConfig>, "labels"> = trackerConfig(),
   block: string = executionPlanBlock(),
+  startEvidence?: StartEvidence,
 ): ReadContext {
   const command = settings.opsCheckCommand;
   const checkOps =
@@ -66,6 +78,8 @@ export function readContextOf(
   return {
     settings: snapshotSettings(tracker, config.labels, block),
     epicTypes: config.labels.epicTypes,
+    scope: settings.scope,
+    ...(startEvidence === undefined ? {} : { startEvidence }),
     ...(checkOps === undefined ? {} : { checkOps }),
   };
 }
