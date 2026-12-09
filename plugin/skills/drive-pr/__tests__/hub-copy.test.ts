@@ -18,6 +18,7 @@ import {
   READ_REST_MS,
   servedStop,
 } from "../scripts/lib/status/hub-copy.ts";
+import { reviewsBy } from "../scripts/lib/status/review-object.ts";
 import { reviewerStickyIn } from "../scripts/lib/status/reviewer-sticky.ts";
 
 const HEAD = "a".repeat(40);
@@ -332,7 +333,7 @@ describe("a family the copy does not hold whole", () => {
   });
 });
 
-describe("the copy's comments are trusted as the forge's are", () => {
+describe("the copy's comments and reviews are trusted as the forge's are", () => {
   test("by their author's login alone: the copy's association never makes another author the reviewer", () => {
     const copy = copyOf(
       whole({
@@ -357,6 +358,49 @@ describe("the copy's comments are trusted as the forge's are", () => {
     );
     // The reviewer's own stamp names the earlier head, whatever the other says.
     expect(sticky.sha).toBe(PREV);
+  });
+
+  test("a review from the copy is the reviewer's only by its login, as one the forge lists", async () => {
+    const run = reads([
+      ok(
+        held(
+          whole({
+            // Another author's approval of the head, which no reviewer gate counts.
+            "review:10": {
+              state: "approved",
+              author: "maintainer",
+              commit: HEAD,
+              submittedAt: "2026-12-09T11:00:00Z",
+              body: "",
+            },
+          }),
+        ),
+      ),
+    ]);
+    const report = { state: "" };
+    let reviewer: unknown = null;
+    await run.hub.evaluate(report, async () => {
+      // Served from the copy: the reader below sends nothing to the forge.
+      expect(
+        hubCopy()?.reviews("example-org", "example-repo", "999"),
+      ).toHaveLength(2);
+      reviewer = await reviewsBy(
+        "example-org",
+        "example-repo",
+        "999",
+        "coderabbitai[bot]",
+      );
+      report.state = "STALE_REVIEW";
+      return 4;
+    });
+    expect(reviewer).toEqual([
+      {
+        id: 9,
+        commit: PREV,
+        submittedAt: "2026-12-09T09:00:00Z",
+        body: "Actionable comments posted: 1",
+      },
+    ]);
   });
 });
 
