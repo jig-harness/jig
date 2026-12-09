@@ -99,6 +99,12 @@ export function adoptionOf(
  * The served forge login a pull request is assigned to, when eligible to arm
  * by assignment: same-repository, not held, and assigned to one of
  * `adoption.served`. `null` otherwise.
+ *
+ * `adoptionOf` returns an `Adoption` only when `dispatch.adopt.enabled` or
+ * `excludeTrusted` is set, so the tick reads (`tick-observe.ts`) turn the
+ * adoption rule on whenever the machine file serves a forge login; a section
+ * carrying `servedAuthors` with adoption off arms nothing. The hold is read
+ * only when `labels` is not `null` (`dispatch.labels.enabled`).
  */
 export function assignedToServed(
   pr: {

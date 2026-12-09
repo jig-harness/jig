@@ -3,7 +3,7 @@
  * is and its default branch, the dispatch configuration on that branch, and
  * every open pull request with its labels, its description, its head, its
  * mergeability, its checks' rollup, its unresolved review threads, the
- * issues it closes. The full query includes comments. Between full reads
+ * issues it closes, its assignees. The full query includes comments. Between full reads
  * the state query leaves them to conditional comment listings
  * (`tick-reads.ts`).
  *
@@ -172,7 +172,7 @@ export interface PageSizes {
   set(key: string, size: KeptSize): void;
 }
 
-// One pull request and 3 * ITEMS + CLOSING connection nodes.
+// One pull request and 3 * ITEMS + CLOSING + ASSIGNEES connection nodes.
 const ONE_OPEN_PULL = `query DispatchOpenPull($owner: String!, $name: String!, $number: Int!) {
   rateLimit { cost remaining }
   repository(owner: $owner, name: $name) {

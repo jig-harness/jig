@@ -3,7 +3,8 @@
  * with no drive ledger assigned to a served person's forge login
  * (`serve[].forge`) is armed like a `drive` label — regardless of author, age
  * (`dispatch.adopt.within`), bot/automation idleness, or
- * `dispatch.adopt.trusted_automation: false` — while respecting `jig:hold`,
+ * `dispatch.adopt.trusted_automation: false` — while respecting `jig:hold`
+ * (with the labels on),
  * `dispatch.labels.only_labeled`, same-repository checks, existing ledgers,
  * and once-per-head arming.
  */
@@ -182,7 +183,9 @@ describe("served pull-request assignment", () => {
   }, 60_000);
 
   it("does not arm an assigned PR when no serve entry names the assignee", async () => {
-    const w = fixture(LABELS_ON, undefined);
+    const w = fixture(LABELS_ON, [
+      { name: "Bea", forge: ["bea"], tracker: { github: "bea" } },
+    ]);
     w.setPrs("open", [
       pull(8, { author: "teammate", assignees: ["drive-bot"] }),
     ]);

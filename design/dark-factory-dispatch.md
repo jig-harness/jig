@@ -845,8 +845,8 @@ reason of its own, so the queue says why the epic is idle. Every repository's ti
 requests are adopted as `dispatch.adopt.authors` adopts a repository's own, and
 any open same-repository pull request with no drive ledger assigned to one of
 their forge logins is armed on first sight like a `drive` label (ignoring
-`dispatch.adopt.within` and automation idleness while respecting `jig:hold` and
-`dispatch.labels.only_labeled`).
+`dispatch.adopt.within` and automation idleness while respecting `jig:hold`, read only with
+`dispatch.labels.enabled`, and `dispatch.labels.only_labeled`).
 The tick ranks those items by rules as data, shows each item it holds out
 with its reason, and starts the next within the host's load factor; the
 session claims it with `claim --for <person>`, which keeps the served person
