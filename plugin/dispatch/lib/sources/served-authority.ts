@@ -1,6 +1,7 @@
 /** Whether an item's assignment still rests on a repository writer, checked again just before it starts. */
 import { isEpicPickup } from "../../../shared/epic-pickup.ts";
 import { blocksWithin } from "../../../skills/do-item/scripts/lib/blocker-chain.ts";
+import { releasedByAncestry } from "../../../skills/do-item/scripts/lib/epic-release.ts";
 import type {
   PoolIssue,
   Tracker,
@@ -95,7 +96,19 @@ export async function freshPulledAuthority(
   )
     return `${blockingFor}, which it blocks, is no longer open and not started`;
   const refused = servedStartRefusal(origin, tracker, policy);
-  if (refused !== null) return refused;
+  if (
+    refused !== null &&
+    !(
+      ancestor !== undefined &&
+      (await releasedByAncestry(
+        tracker,
+        blockingFor,
+        ancestor,
+        policy.claimFrom ?? null,
+      ))
+    )
+  )
+    return refused;
   if (queueHold({ issue: origin, blockers: [], unblocks: 0 }, policy) !== null)
     return `${blockingFor}, which it blocks, needs a person to start`;
   const originHold = await parentHold(origin);

@@ -7,6 +7,7 @@ import {
   claimFromRefusal,
 } from "./claim.ts";
 import { blocksWithin } from "./blocker-chain.ts";
+import { notStarted, releasedByAncestry } from "./epic-release.ts";
 import { blockerHolds } from "./blocker-override.ts";
 import { servedParentHold } from "../../../../dispatch/lib/sources/served-parents.ts";
 import type {
@@ -346,7 +347,9 @@ async function validateClaim(
 
 /**
  * A served claim: refused before any write when the item's state is
- * outside `claim_from`, else `claimServed`.
+ * outside `claim_from`, else `claimServed`. An inherited claim of a
+ * not-started child its epics release (`epic-release.ts`) is not held to
+ * `claim_from`; the claim's other checks still apply.
  */
 export async function claimServedIssue(
   tracker: Tracker,
@@ -365,15 +368,34 @@ export async function claimServedIssue(
       why: "state",
       reason: `${key} could not be read, so its state is not known to be in claim_from`,
     };
-  return (
-    claimFromRefusal(
-      tracker,
-      key,
-      start.state.name,
-      claimFrom,
-      start,
-      start.updatedAt,
-    ) ?? claimServed(tracker, key, options)
+  const outside = claimFromRefusal(
+    tracker,
+    key,
+    start.state.name,
+    claimFrom,
+    start,
+    start.updatedAt,
+  );
+  if (outside === null) return claimServed(tracker, key, options);
+  if (await releasedChild(tracker, key, start, options))
+    return claimServed(tracker, key, { ...options, claimFrom: null });
+  return outside;
+}
+
+/** An inherited, not-started child whose epics, read live up to the claim's ancestor, release it. */
+async function releasedChild(
+  tracker: Tracker,
+  key: string,
+  start: Issue,
+  options: ServedClaim,
+): Promise<boolean> {
+  if (!options.ancestor || options.blocking) return false;
+  if (!notStarted(tracker, { ...start, identifier: key })) return false;
+  return releasedByAncestry(
+    tracker,
+    key,
+    options.ancestor,
+    options.claimFrom ?? null,
   );
 }
 

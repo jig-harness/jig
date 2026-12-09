@@ -80,12 +80,18 @@ export function personView(
   return sharedView(options.views, tracker, identity, options, cache);
 }
 
-/** Use the claim's canonical state mapping, including per-type tracker states. */
+/**
+ * Use the claim's canonical state mapping, including per-type tracker states.
+ * A child its epic released (`epic-release.ts`) is not held to `claim_from`;
+ * the caller still requires it to be not started and outside `blocked`.
+ */
 export function servedStartRefusal(
   issue: PoolIssue,
   tracker: Pick<Tracker, "stateName">,
   policy: ServedPolicy,
+  released = false,
 ): string | null {
+  if (released) return null;
   return (
     claimFromRefusal(
       tracker,
@@ -102,6 +108,7 @@ export function readyForWalk(
   issue: PoolIssue,
   tracker: Pick<Tracker, "stateName">,
   options: ServedOptions,
+  released = false,
 ): boolean {
   const blocked = tracker.stateName("blocked", issue.nativeType ?? null);
   // Factory assignments are admitted by dispatch.states and rechecked by
@@ -109,7 +116,10 @@ export function readyForWalk(
   // direct factory root before its own admission path can inspect it.
   const factoryEligible =
     options.factory?.eligible?.has(issue.identifier) === true;
-  if (!factoryEligible && servedStartRefusal(issue, tracker, options) !== null)
+  if (
+    !factoryEligible &&
+    servedStartRefusal(issue, tracker, options, released) !== null
+  )
     return false;
   if (ready(issue, blocked)) return true;
   if (closed(issue) || isBlocked(issue, blocked)) return false;

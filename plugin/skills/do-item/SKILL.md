@@ -881,7 +881,9 @@ implementation. Skip this check for issues about the repository's own code.
    `"why": "epic"`. Work proceeds through its children. The claim also refuses an
    issue already `in_progress`, `pr_open` or `blocked`, or assigned to someone
    else; its state is not
-   one `do_item.claim_from` lets work start from (`"why": "state"`); a
+   one `do_item.claim_from` lets work start from (`"why": "state"`; an
+   inherited claim of a not-started child whose epic is in an allowed state
+   or in progress is not held to it); a
    claim in an interactive session (`JIG_LAUNCH` unset), without `--for`,
    `--factory-ancestor` or `--work-batch`, found an open `blocked_by`
    relation, or one whose blocker cannot be read (`"why": "blockers"`; a

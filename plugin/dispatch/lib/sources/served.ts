@@ -77,6 +77,10 @@ import {
 import { freshAuthority, freshPulledAuthority } from "./served-authority.ts";
 import { childMergeEvidence, planKeys, servedPlan } from "./served-plan.ts";
 import type { ServedView, ServedViews } from "./served-reads.ts";
+import {
+  releasedBelow,
+  releasedByAncestry,
+} from "../../../skills/do-item/scripts/lib/epic-release.ts";
 import type { LiveIssue } from "../../../skills/do-item/scripts/lib/execution-plan.ts";
 import type { ServedPerson } from "../serve-config.ts";
 import { pickupReads, type PickupReads } from "../pickup-reads.ts";
@@ -343,7 +347,20 @@ export async function freshServedPickup(
     )
       return "the served item is no longer open and not started";
     const refusal = servedStartRefusal(issue, tracker, policy);
-    if (refusal !== null) return refusal;
+    if (
+      refusal !== null &&
+      !(
+        ancestor !== undefined &&
+        blockingFor === undefined &&
+        (await releasedByAncestry(
+          tracker,
+          key,
+          ancestor,
+          policy.claimFrom ?? null,
+        ))
+      )
+    )
+      return refusal;
     if (isEpicPickup(issue)) return EPIC_PICKUP_REASON;
     if (policy.repoScope?.invalid !== undefined)
       return `the repository scope is invalid: ${policy.repoScope.invalid}`;
@@ -405,6 +422,8 @@ interface Pending {
   planNote?: (() => void) | undefined;
   /** Set for a blocker pulled forward: the item whose authority it is worked on. */
   pull?: PullOrigin | undefined;
+  /** The epic above released the item (`epic-release.ts`): `claim_from` does not hold it while it has not started. */
+  released?: boolean | undefined;
 }
 interface WalkContext extends EpicState {
   tracker: Tracker;
@@ -530,14 +549,20 @@ async function readChildren(
 
 async function enqueueChildren(
   ctx: WalkContext,
-  issue: PoolIssue,
-  ancestor: string | undefined,
-  ancestors: readonly string[],
+  node: Pending,
   meta: Metadata,
   candidate: Candidate,
   found: Found,
 ): Promise<void> {
   const { options, planNeeds } = ctx;
+  const { issue, ancestor } = node;
+  const ancestors = node.ancestors ?? [];
+  const released = releasedBelow(
+    ctx.tracker,
+    issue,
+    node.released === true,
+    options.claimFrom ?? null,
+  );
   const { children, unread } = await readChildren(ctx, meta, found);
   const planned = servedPlan(
     meta.description ?? "",
@@ -582,6 +607,7 @@ async function enqueueChildren(
         : undefined,
       planHold: childPlanHold(selection, child, issue),
       planNote: () => notePlanNeed(planNeeds, issue, selection, child),
+      released,
     });
   }
 }
@@ -592,15 +618,16 @@ async function enqueueChildren(
  * repository starts (an epic is still walked; its children carry labels).
  */
 function leavesNode(
-  issue: PoolIssue,
+  node: Pending,
   options: ServedOptions,
   seen: ReadonlySet<string>,
   tracker: Pick<Tracker, "stateName">,
 ): boolean {
+  const { issue } = node;
   const walkedEpic = issue.hasOpenChildren && !closed(issue);
   if (
     seenOrHeld(issue, options, seen) ||
-    (!readyForWalk(issue, tracker, options) && !walkedEpic)
+    (!readyForWalk(issue, tracker, options, node.released) && !walkedEpic)
   )
     return true;
   return (
@@ -628,7 +655,7 @@ async function visitNode(
 ): Promise<Found> {
   const { tracker, options, seen } = ctx;
   const { issue, ancestor } = node;
-  if (leavesNode(issue, options, seen, tracker)) return found;
+  if (leavesNode(node, options, seen, tracker)) return found;
   // A child assigned elsewhere is not inherited. A direct assignment is read in its owner's list.
   if (ancestor !== undefined && issue.assignee !== null) return found;
   seen.add(issue.identifier);
@@ -674,7 +701,7 @@ async function placeNode(
   found: Found,
 ): Promise<void> {
   const { tracker, identity, options, cache, view } = ctx;
-  const { issue, ancestor } = node;
+  const { issue } = node;
   const unplace = unplacer(issue, options.trackerNamespace, found);
   if (isEpicPickup(issue) && !issue.hasOpenChildren)
     return void unplace(EPIC_PICKUP_REASON);
@@ -701,22 +728,14 @@ async function placeNode(
   const held = await heldReason(ctx, node, candidate, open, found);
   if (held !== null) return void unplace(held);
   if (meta.children.length > 0)
-    return enqueueChildren(
-      ctx,
-      issue,
-      ancestor,
-      node.ancestors ?? [],
-      meta,
-      candidate,
-      found,
-    );
+    return enqueueChildren(ctx, node, meta, candidate, found);
   if (issue.hasOpenChildren) {
     itemFailed(found);
     return void unplace(
       "the epic reports open children but its children cannot be read",
     );
   }
-  await placeLeaf(ctx, candidate, found, unplace);
+  await placeLeaf(ctx, candidate, found, unplace, node.released);
 }
 
 type Unplace = (reason: string, cause?: "needs-repository-label") => void;
@@ -744,11 +763,12 @@ async function placeLeaf(
   candidate: Candidate,
   found: Found,
   unplace: Unplace,
+  released?: boolean,
 ): Promise<void> {
   const { tracker, options, cache, view } = ctx;
   const { issue } = candidate;
   if (
-    !readyForWalk(issue, tracker, options) ||
+    !readyForWalk(issue, tracker, options, released) ||
     otherRepoLabel(issue.labels, options.repoScope) !== null
   )
     return;

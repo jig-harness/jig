@@ -808,7 +808,15 @@ tracker identities; a repository's file cannot add to it), and wherever the
 not-started item a person with write access assigned to a
 [served person](../GLOSSARY.md), whatever its state, and each unassigned
 open item under an epic assigned to one, nested epics walked level by
-level, with `jig:hold` and `hitl` keeping an item waiting.
+level, with `jig:hold` and `hitl` keeping an item waiting. Where the
+repository limits the states a claim may start from (`do_item.claim_from`),
+an epic whose own state is one of them, or `in_progress`, is released: its
+not-started children are eligible as if they were in its start state, and a
+not-started child epic passes the release on to its own children. The
+release only adds eligibility; the child's `blocked`, started or closed
+state, its holds and blockers and the epic's execution plan still apply,
+and the launch recheck and the served claim apply the same rule to the
+live ancestry.
 
 A served item held only by open blockers does not wait on work nobody
 does. Each blocker that is open, not started, unassigned, free of the
