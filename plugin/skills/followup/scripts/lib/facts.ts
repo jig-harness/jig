@@ -440,8 +440,9 @@ function forgeClosingKeys(
   issueRepository: string | undefined,
   closing: readonly ForgeClosing[] | null | undefined,
 ): string[] | null | undefined {
-  if (issueRepository === undefined || closing === undefined) return undefined;
-  if (closing === null) return null;
+  if (closing === undefined) return undefined;
+  // Asked for with no repository to match against: unreadable, never absent.
+  if (issueRepository === undefined || closing === null) return null;
   return closing.flatMap((ref) => {
     if (ref.repository.toLowerCase() !== issueRepository.toLowerCase())
       return [];
@@ -537,12 +538,7 @@ export function itemOf(
       ? forgeClosingKeys(
           keys,
           qualifiedRepository ?? pullRequestRepository,
-          // Closing links asked for with no repository to match them
-          // against cannot be read: ambiguous, never silently absent.
-          (qualifiedRepository ?? pullRequestRepository) === undefined &&
-            inputs.forgeClosing !== undefined
-            ? null
-            : inputs.forgeClosing,
+          inputs.forgeClosing,
         )
       : undefined,
     epics,

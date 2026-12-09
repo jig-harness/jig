@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { referencingKeys } from "../../../dispatch/lib/work-links.ts";
+import { trackerConfigFrom } from "../../do-item/scripts/lib/tracker/config.ts";
+import { issueKeysOf } from "../../do-item/scripts/lib/tracker/keys.ts";
 import * as facts from "../scripts/lib/facts.ts";
 import * as itemStatus from "../scripts/lib/item-status.ts";
 import type { RunFile } from "../scripts/lib/run.ts";
@@ -275,5 +278,16 @@ describe("only a closing link moves an item the merge names", () => {
     const [referenced] = itemStatus.referencedItems(mergeFacts(read));
     expect(referenced?.comment).toContain("in its branch name");
     expect(referenced?.comment).not.toContain("references ABC-123");
+  });
+});
+
+describe("referencingKeys", () => {
+  test("names the keys after a referencing phrase and not a bare mention", () => {
+    const keys = issueKeysOf(trackerConfigFrom(linear()));
+    expect(keys).not.toBeNull();
+    if (keys === null) return;
+    expect(referencingKeys("Related to ABC-5, see also ABC-6", keys)).toEqual([
+      "ABC-5",
+    ]);
   });
 });
