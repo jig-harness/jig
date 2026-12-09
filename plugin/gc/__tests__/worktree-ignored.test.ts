@@ -167,6 +167,33 @@ describe("marked ignored content", () => {
     });
   });
 
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "an unreadable path under a process-owned context still vetoes",
+    () => {
+      const root = tree({ ".context/batch/locked/notes.md": "notes\n" });
+      const locked = join(root, ".context/batch/locked");
+      chmodSync(locked, 0o000);
+      try {
+        const result = classifyIgnored(
+          root,
+          [".context/"],
+          undefined,
+          undefined,
+          undefined,
+          true,
+        );
+        if (!result.ok) throw new Error(result.failure.reason);
+        expect(result.value.setAside).toEqual([]);
+        expect(result.value.other).toEqual([".context/batch/locked/"]);
+        expect(result.value.unreadable).toEqual([
+          ".context/batch/locked/: EACCES",
+        ]);
+      } finally {
+        chmodSync(locked, 0o700);
+      }
+    },
+  );
+
   test("loose context files outside a process-owned checkout still veto", () => {
     const root = tree({ ".context/gates.log": "gate output\n" });
     expect(classify(root, [".context/"])).toEqual({

@@ -418,14 +418,16 @@ function fileRule(scan: Scan, entry: string): SetAsideRule | null {
 /**
  * The records under `.context/` a dispatched checkout keeps in place: a
  * filing whose tracker write failed, the record that restores moved
- * tracker fields, findings awaiting their tracker comment, and a decision
- * sheet's source, the only copy when the tracker could not hold the sheet.
+ * tracker fields, findings awaiting their tracker comment, and the
+ * sources of decision and explainer sheets, the only copy when the tracker
+ * could not hold the sheet.
  */
 const RETAINED_CONTEXT = [
   "unfiled",
   "facet-move",
   "scout-findings.md",
   "decide",
+  "explain",
 ] as const;
 /** Whether an entry is, or lies under, a record a dispatched checkout keeps. */
 export function retainedContextPath(entry: string): boolean {

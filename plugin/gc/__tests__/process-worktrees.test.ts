@@ -94,7 +94,7 @@ test.skipIf(
     writeFileSync(join(tree, ".context", "threads.json"), "[]");
     writeFileSync(join(tree, ".context", "batch", "notes"), "working notes");
     await prove("dead");
-    for (const name of ["unfiled", "facet-move", "scout-findings.md", "decide"]) {
+    for (const name of ["unfiled", "facet-move", "scout-findings.md", "decide", "explain"]) {
       const kept = join(tree, ".context", name);
       mkdirSync(kept);
       writeFileSync(join(kept, "record"), "retained work");

@@ -131,8 +131,8 @@ writer left, or a repository declaration:
   mark needed. Retained paths are `.context/unfiled/` for failed tracker
   writes, `.context/facet-move/` for rollback records,
   `.context/scout-findings.md` for findings awaiting a tracker comment, and
-  `.context/decide/` for a decision sheet's source, the only copy when the
-  tracker could not hold the sheet. These paths keep a dispatched checkout
+  `.context/decide/` and `.context/explain/` for the sources of decision and
+  explainer sheets, the only copy when the tracker could not hold the sheet. These paths keep a dispatched checkout
   in place, including when a legacy archive would otherwise allow removal,
   and so does a path under `.context/` that cannot be read. The rule applies
   to the process runtime alone: in any other worktree, loose `.context/`
