@@ -68,7 +68,7 @@ criteria:
   - id: epic-plan-kept-current
     level: standard
     requires: convention
-    since: next
+    since: 0.394.0
     statement: >-
       An epic's children run on an execution plan the tracker holds: each real
       dependency between them is the tracker's own relation and the epic's
