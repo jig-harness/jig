@@ -61,7 +61,7 @@ export async function main(
   const age = maxAge ?? runtime.settings().maxPlanAgeDays;
   const nowMs = runtime.nowMs();
 
-  const identifiers = await listOpenEpics(tracker, ctx.settings);
+  const identifiers = await listOpenEpics(tracker, ctx.settings, ctx.epicTypes);
   const healths: EpicHealth[] = [];
   // One epic's read is bounded on its own, but summed over every open epic
   // that bound is not a sweep-wide one. Checked between iterations: this

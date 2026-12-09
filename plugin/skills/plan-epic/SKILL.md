@@ -105,13 +105,16 @@ Two children that touch some of the same files get **no edge**: the
 dispatcher weighs that overlap against waiting. A lane (a group of related
 children, named for the reader) orders nothing by itself.
 
-Every edge is first a native `blocks` relation in the tracker, written before
-anything is rendered; `apply` reads the relations back and the section's block
-mirrors exactly them
+Every `dependency` edge is first a native `blocks` relation in the tracker,
+written before anything is rendered; `apply` reads the relations back and the
+section's block carries exactly those dependency edges
 ([ADR-0015](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0015-relationships-live-in-the-tracker.md)).
-`plan.json` adds what has no native form: lanes, human gates and each edge's
-reason. A relation a person changed by hand makes the plan stale, and the next
-run treats that as judgment.
+A `conflict` edge has no native form: it is never written as a relation and
+lives in `plan.json` and the block only, as do lanes, human gates and each
+edge's reason. A relation a person changed by hand makes the plan stale, and
+the next run treats that as judgment; a live `blocks` over a pair the plan
+holds as a conflict is a relation the plan does not hold, so removing it is an
+approval row.
 
 ## Workflow
 
@@ -172,12 +175,13 @@ into `plan.json` and when `init-plan` must not run over them. Then edit
   give the tie-break in its reason ("smaller change first"). Include blockers
   **outside the epic** where one is real: another epic's contract, a shared
   migration, a decision. Every reason is concrete. Ordinary file overlap gets
-  no edge. For a conflict whose predecessor carries the manual-operations
-  label, record the complete `conflictSurfaceKinds` and, when repository files
-  are involved, the overlapping `conflictFiles`; a repository-file-only
-  conflict ends when the predecessor's pull request merges, so it stays in the
-  plan but is not written as a blocker (a predecessor outside the epic needs
-  `manualOpsPredecessor: true`, set only after checking its label).
+  no edge. A `conflict` is precedence in the plan and its block but never a
+  native relation. For a conflict whose predecessor carries the
+  manual-operations label, record the complete `conflictSurfaceKinds` and,
+  when repository files are involved, the overlapping `conflictFiles`; a
+  repository-file-only conflict ends when the predecessor's pull request
+  merges, not when its operator step finishes (a predecessor outside the epic
+  needs `manualOpsPredecessor: true`, set only after checking its label).
 - **Lanes.** One lane per conflict surface; every open child in exactly one.
   Membership alone wires nothing: serialize a pair inside a lane with a
   `conflict` edge only when it truly must not run concurrently.
@@ -208,12 +212,12 @@ It refuses a plan that does not fit the snapshot (an unlaned child, a cycle, an
 edge onto a closing issue, a leftover `TODO`) and lists every problem at once.
 Its output is the changeset, in two parts:
 
-- **Applies on its own**: writing a planned blocker (except a merge-only
-  repository conflict), removing a blocker whose source was canceled, and
-  rendering this skill's own plan section.
+- **Applies on its own**: writing a planned `dependency` edge as a `blocks`
+  relation, removing a blocker whose source was canceled, and rendering this
+  skill's own plan section.
 - **Needs approval**: every closure, every priority change, removing a live
-  blocker the plan dropped, and replacing a plan section this skill did not
-  write (its old text is shown).
+  blocker the plan dropped (or holds only as a conflict), and replacing a plan
+  section this skill did not write (its old text is shown).
 
 ### 5. Apply: mechanical now, the rest on one approval
 
@@ -242,7 +246,11 @@ would leave the section describing a state the tracker does not have.
 before each write reads what that write touches and compares it with the
 snapshot the approval was for; after it, it reads the target back. A
 difference its own write does not explain stops the run: nothing further is
-written, and it reports what it wrote and what is left. A `--approve` digest
+written, and it reports what it wrote and what is left; a row whose write
+landed but whose read-back failed is listed as written, unverified, in the
+report and the audit comment. Before the epic's description is written, `apply`
+also reads the epic itself and its children again and stops if either moved.
+A `--approve` digest
 that no longer matches (the epic or the plan moved) exits `3` and writes
 nothing. The section is written only once nothing awaits approval, and only
 over relations it has read back. Afterwards `apply` checks the result and exits
@@ -269,7 +277,9 @@ digest, with the options "approve as shown" and "amend". Write it with the
 `parked-decision/v1` shape the pass's prompt gives, never apply an approval row
 without a person's answer, and end with the `Question:` line the prompt
 describes. The pass started on the answer proposes once more: if the rows have
-changed, the digest no longer matches, so park again.
+changed, the digest no longer matches, so park again. After a second
+mismatch, report the epic as moving too fast to plan unattended and ask a
+person to run the planner.
 
 ## The ops check
 
@@ -302,12 +312,17 @@ label that does not exist refuses rather than ranking a partial population.
 | --- | --- |
 | `0` | Done |
 | `1` | Any other failure |
-| `2` | Usage, or a `plan.json` that is malformed or does not fit the epic |
-| `3` | Drift or refusal: the approval digest or the tracker no longer matches what was proposed; nothing further was written |
+| `2` | Usage, or a `plan.json` that is malformed, does not fit the epic, or would wire a blocker onto a finished issue |
+| `3` | Drift: the approval digest or the tracker no longer matches what was proposed; nothing further was written after the mismatch |
 | `4` | `apply` stopped partway, or left residue: the report says what was written and what is left |
 | `5` to `12` | A failed call to the tracker, with the failure class passed through unchanged ([Tracker operations](../do-item/SKILL.md#tracker-operations); `12` is local contention, which the table there does not list) |
 | `13` | `lint` found a blocking (`error`) finding |
 | `14` | `apply`'s rows landed but the audit comment failed to post |
+
+A tracker failure (`5` to `12`) from `apply` may follow rows that already
+landed: the report lists the rows applied, and those written but not verified,
+before the failure. Read the tracker, or run the planner again, before
+retrying.
 
 ## In the delivery loop
 

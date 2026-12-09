@@ -10,6 +10,34 @@ import { DriftError, PartialApplyError } from "./apply.ts";
 import { EXIT, isTrackerExit, UsageError } from "./exits.ts";
 import { PlanError } from "./plan.ts";
 
+/** The report of an apply that stopped partway: what landed, what was written but not verified, and where it stopped. */
+function partialFailure(err: PartialApplyError): {
+  code: number;
+  lines: string[];
+} {
+  const lines = [
+    err.message,
+    `Applied rows: ${err.applied.map((r) => r.key).join(", ") || "(none)"}`,
+    ...(err.unverified.length > 0
+      ? [
+          `Written, unverified (the read-back failed): ${err.unverified.map((r) => r.key).join(", ")}`,
+        ]
+      : []),
+    `Changeset digest: ${err.digest}`,
+  ];
+  if (err.auditCommentError)
+    lines.push(`WARNING: epic audit comment failed: ${err.auditCommentError}`);
+  lines.push(
+    "The failed row may have partial effects; read the tracker before retrying.",
+  );
+  if (err.cause instanceof DriftError) return { code: EXIT.drift, lines };
+  const { code, line } = failureExit(err.cause);
+  return {
+    code: isTrackerExit(code) ? code : EXIT.partial,
+    lines: [line, ...lines],
+  };
+}
+
 /** The exit code and report lines for an error that ended a command. */
 export function failure(err: unknown): { code: number; lines: string[] } {
   if (
@@ -20,26 +48,7 @@ export function failure(err: unknown): { code: number; lines: string[] } {
       String(err.code).startsWith("ERR_PARSE_ARGS"))
   )
     return { code: EXIT.usage, lines: [err.message] };
-  if (err instanceof PartialApplyError) {
-    const lines = [
-      err.message,
-      `Applied rows: ${err.applied.map((r) => r.key).join(", ") || "(none)"}`,
-      `Changeset digest: ${err.digest}`,
-    ];
-    if (err.auditCommentError)
-      lines.push(
-        `WARNING: epic audit comment failed: ${err.auditCommentError}`,
-      );
-    lines.push(
-      "The failed row may have partial effects; read the tracker before retrying.",
-    );
-    if (err.cause instanceof DriftError) return { code: EXIT.drift, lines };
-    const { code, line } = failureExit(err.cause);
-    return {
-      code: isTrackerExit(code) ? code : EXIT.partial,
-      lines: [line, ...lines],
-    };
-  }
+  if (err instanceof PartialApplyError) return partialFailure(err);
   if (err instanceof DriftError)
     return { code: EXIT.drift, lines: [err.message] };
   const { code, line } = failureExit(err);

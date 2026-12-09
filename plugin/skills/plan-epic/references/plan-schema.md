@@ -74,14 +74,16 @@ backtick, since it is rendered in bold.
   edge: the dispatcher weighs that overlap against waiting.
 - **Edges are precedence, whatever their kind.** A conflict has no natural
   direction, so its reason carries the tie-break, and the whole set must stay
-  acyclic (`propose` refuses a cycle). Most edges become native `blocks`
-  relations, written before the plan section is rendered and read back; the
-  block mirrors them
+  acyclic (`propose` refuses a cycle). A `dependency` edge becomes a native
+  `blocks` relation, written before the plan section is rendered and read back;
+  a `conflict` edge has no native form and is held by the plan and its block
+  only. The block carries both
   ([ADR-0015](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0015-relationships-live-in-the-tracker.md)).
   A conflict with a manual-operations predecessor and only `repository-files` in
   its surface set is recorded as merge-only precedence: `/jig:do-item` checks that
   the predecessor's pull request merged, and the successor need not wait for an
-  unrelated operator step. If any other surface is present, the relation stays.
+  unrelated operator step. If any other surface is present, the precedence waits
+  for the predecessor to finish.
 - **Batch opportunities are advisory.** `/jig:work-batch` derives a fresh
   proposal from live tracker state at pickup; its selected issues can differ
   from the groups recorded here.
@@ -95,7 +97,10 @@ backtick, since it is rendered in bold.
   tell a deliberate omission from drift. `init-plan` pre-fills every live one
   so dropping one is an explicit act, and an approval row. A relation a person
   added by hand comes back with a `TODO` reason that `propose` refuses until it
-  is confirmed, re-kinded or dropped.
+  is confirmed, re-kinded or dropped. A live relation over a pair the plan
+  holds as a `conflict` is one the plan does not hold as a dependency, so
+  `propose` lists its removal as an approval row; a conflict is never a native
+  relation.
 - **Relations between finished issues are history**, not plan, except a
   canceled child's outgoing blocker: that stale edge is removed even when its
   target is outside the epic.

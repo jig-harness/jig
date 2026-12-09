@@ -65,6 +65,7 @@ export function readContextOf(
       : (key: string): Promise<OpsCheck> => runOpsCheck(command, key, runner);
   return {
     settings: snapshotSettings(tracker, config.labels, block),
+    epicTypes: config.labels.epicTypes,
     ...(checkOps === undefined ? {} : { checkOps }),
   };
 }

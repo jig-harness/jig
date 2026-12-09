@@ -140,6 +140,27 @@ describe("runOpsCheck", () => {
     ).toEqual({ status: "unchecked", reason: "the ops check exited 2" });
   });
 
+  it("shows a bounded line of what the check said when it fails", async () => {
+    const failed = await check(
+      result({ code: 2, stderr: `\n  boom: ledger missing\nsecond line\n` }),
+    );
+    expect(failed).toEqual({
+      status: "unchecked",
+      reason: "the ops check exited 2 (boom: ledger missing)",
+    });
+    const long = await check(result({ code: 3, stderr: "x".repeat(500) }));
+    const reason = long.status === "unchecked" ? long.reason : "";
+    expect(reason).toBe(`the ops check exited 3 (${"x".repeat(200)}…)`);
+    expect(await check(said("done now"))).toEqual({
+      status: "unchecked",
+      reason: "the ops check's line is not JSON (done now)",
+    });
+    const many = await check(result({ stdout: "first\nsecond\n" }));
+    expect(many.status === "unchecked" ? many.reason : "").toBe(
+      "the ops check did not print exactly one line of JSON (first)",
+    );
+  });
+
   it("is unchecked after a timeout, a failed start, oversized output or a runner that throws", async () => {
     expect(await check(result({ timedOut: true, code: 124 }))).toEqual({
       status: "unchecked",

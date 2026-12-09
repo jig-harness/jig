@@ -117,7 +117,7 @@ export const ISSUE_IDENTIFIER_PATTERN = new RegExp(`^${ANY_KEY_SOURCE}$`);
 export const UNREVIEWED_EDGE_REASON =
   "existing tracker relation: confirm, re-kind or drop";
 
-/** `from` lands before `to`; merge-only repository conflicts remain unwired. */
+/** `from` lands before `to`; only a `dependency` edge is wired as a native `blocks` relation, a `conflict` edge lives in the plan only. */
 export interface PlanEdge {
   from: string;
   to: string;

@@ -1,9 +1,10 @@
 /**
  * snapshot + plan → changeset. The approval split is the one planner settled:
  *
- * - **applies on its own** — wiring a planned blocker, removing a blocker
- *   whose source was canceled, re-rendering this skill's own plan section
- *   (or adding one where none exists);
+ * - **applies on its own** — wiring a planned dependency edge as a `blocks`
+ *   relation (a conflict edge is never wired: it lives in the plan only),
+ *   removing a blocker whose source was canceled, re-rendering this skill's
+ *   own plan section (or adding one where none exists);
  * - **needs the one approval act** — every closure, every priority change,
  *   removing a live blocker the plan dropped, and replacing a plan section
  *   this skill did not write.
@@ -22,7 +23,6 @@ import {
   type Changeset,
   isAbandoned,
   isTerminal,
-  mergeOnlyEdge,
   type Plan,
   type PlanEdge,
   type Row,
@@ -123,11 +123,18 @@ function diffEdges(snap: Snapshot, plan: Plan): EdgeDiff {
   const live = liveEdges(snap).filter(
     (e) => touchesOpen(e) || (e.fromCanceled && canceledChildren.has(e.from)),
   );
+  // Only dependency edges are native `blocks` relations (ADR-0015): a
+  // conflict edge has no native form and stays in plan.json and the block, so
+  // a live relation over a pair the plan holds as a conflict is a relation
+  // the plan does not hold, like any other blocker it dropped.
   const planned = new Map(
     plan.edges
       .filter(touchesOpen)
-      .filter((e) => !mergeOnlyEdge(e, snap))
+      .filter((e) => e.kind === "dependency")
       .map((e) => [edgeKey(e), e]),
+  );
+  const conflictKeys = new Set(
+    plan.edges.filter((e) => e.kind === "conflict").map(edgeKey),
   );
   const liveKeys = new Set(live.map(edgeKey));
   const edgeRows: EdgeRow[] = [];
@@ -144,7 +151,9 @@ function diffEdges(snap: Snapshot, plan: Plan): EdgeDiff {
         to: e.to,
         reason: e.fromCanceled
           ? `${e.from} is canceled — a stale blocker`
-          : "not in the plan",
+          : conflictKeys.has(k)
+            ? "the plan holds this pair as a conflict, which has no native relation"
+            : "not in the plan",
       },
     });
   }

@@ -65,9 +65,10 @@ describe("computeChangeset", () => {
       ...(p.edges[0] as Plan["edges"][number]),
       conflictSurfaceKinds: ["repository-files", "shared-data"],
     };
+    // Whatever its surfaces, a conflict is never a native relation.
     expect(
       computeChangeset(snap, p).rows.some((r) => r.op.op === "addBlocks"),
-    ).toBe(true);
+    ).toBe(false);
   });
   it("uses a verified manual-ops assertion for an outside-epic predecessor", () => {
     const snap = snapshot([child("ENG-2"), child("ENG-3")]);
@@ -87,7 +88,7 @@ describe("computeChangeset", () => {
     });
     expect(
       computeChangeset(snap, base).rows.some((r) => r.op.op === "addBlocks"),
-    ).toBe(true);
+    ).toBe(false);
     const verified = plan({
       ...base,
       edges: [

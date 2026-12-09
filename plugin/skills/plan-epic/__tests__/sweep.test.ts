@@ -352,6 +352,21 @@ describe("sweep over an in-memory tracker", () => {
   });
 });
 
+describe("sweep on a tracker whose epics are a native type", () => {
+  it("reports an empty scope as empty, not refused, when epic_types is configured", async () => {
+    const t = new Memory([memoryIssue("ENG-5", { labels: [] })]);
+    const lines: string[] = [];
+    const typed = fakeRuntime(t, {
+      readContext: () => ({ settings: SETTINGS, epicTypes: ["Epic"] }),
+    });
+    expect(await sweepMain([], (s) => lines.push(s), typed)).toBe(0);
+    expect(lines).toEqual(["No open epics found."]);
+    await expect(sweepMain([], quiet, fakeRuntime(t))).rejects.toThrow(
+      "does not exist",
+    );
+  });
+});
+
 describe("sweep fails closed", () => {
   it("refuses a tracker scope that does not answer, writing nothing", async () => {
     const t = new Memory();

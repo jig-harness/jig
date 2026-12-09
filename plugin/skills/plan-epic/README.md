@@ -50,6 +50,9 @@ Each dependency is written as a native `blocks` relation first, read back, and
 only then mirrored in the section's block, so the tracker's board, the people who
 read it and the plan agree
 ([ADR-0015](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0015-relationships-live-in-the-tracker.md)).
+A conflict (two children that must not run at once) has no native relation, so
+it lives in the plan and its block only, with the lanes, the human gates and
+each edge's reason.
 
 ## The loop
 

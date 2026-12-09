@@ -32,27 +32,39 @@ const unchecked = (reason: string): OpsCheck => ({
   reason,
 });
 
+const EXCERPT_CHARS = 200;
+
+/** The first non-empty line of `text`, at most {@link EXCERPT_CHARS} characters, for a reason a person reads. */
+function excerpt(text: string): string {
+  const line =
+    text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l !== "") ?? "";
+  return line.length > EXCERPT_CHARS
+    ? `${line.slice(0, EXCERPT_CHARS)}…`
+    : line;
+}
+
+/** ` (<excerpt>)` when there is something to show, else nothing. */
+const detail = (text: string): string => {
+  const shown = excerpt(text);
+  return shown === "" ? "" : ` (${shown})`;
+};
+
 /** Why a finished run gave no usable answer; `null` when it ran to a clean exit. */
 function runFailure(result: RunResult): string | null {
   if (result.spawnFailed) return "the ops check could not be started";
   if (result.timedOut)
     return `the ops check did not finish within ${OPS_CHECK_TIMEOUT_SEC}s`;
   if (result.bufferExceeded) return "the ops check printed more than 64 KiB";
-  if (result.code !== 0) return `the ops check exited ${result.code}`;
+  if (result.code !== 0)
+    return `the ops check exited ${result.code}${detail(result.stderr)}`;
   return null;
 }
 
-/** The check's answer read from what it printed. */
-function answerOf(stdout: string): OpsCheck {
-  const lines = stdout.split(/\r?\n/).filter((line) => line.trim() !== "");
-  if (lines.length !== 1)
-    return unchecked("the ops check did not print exactly one line of JSON");
-  let answer: unknown;
-  try {
-    answer = JSON.parse(lines[0] as string);
-  } catch {
-    return unchecked("the ops check's line is not JSON");
-  }
+/** The check's answer from the JSON it printed: `complete` and its evidence. */
+function answerFrom(answer: unknown): OpsCheck {
   if (!isRecord(answer) || typeof answer.complete !== "boolean")
     return unchecked(
       'the ops check did not answer {"complete": true|false, "evidence": "..."}',
@@ -69,6 +81,24 @@ function answerOf(stdout: string): OpsCheck {
   if (evidence === "")
     return unchecked("the ops check said complete without evidence");
   return { status: "complete", evidence };
+}
+
+/** The check's answer read from what it printed. */
+function answerOf(stdout: string): OpsCheck {
+  const lines = stdout.split(/\r?\n/).filter((line) => line.trim() !== "");
+  if (lines.length !== 1)
+    return unchecked(
+      `the ops check did not print exactly one line of JSON${detail(stdout)}`,
+    );
+  let answer: unknown;
+  try {
+    answer = JSON.parse(lines[0] as string);
+  } catch {
+    return unchecked(
+      `the ops check's line is not JSON${detail(lines[0] as string)}`,
+    );
+  }
+  return answerFrom(answer);
 }
 
 /** The check's answer for one child; never throws. */

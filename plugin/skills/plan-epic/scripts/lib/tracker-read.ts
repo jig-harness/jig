@@ -92,6 +92,8 @@ export interface ReadContext {
   settings: SnapshotSettings;
   /** The repository's ops check for one child waiting on an operator step; absent when none is configured. */
   checkOps?: (key: string) => Promise<OpsCheck>;
+  /** The native issue types that read as epics (`issue_tracker.labels.epic_types`); none when unset. */
+  epicTypes?: readonly string[];
   nowMs?: number;
 }
 

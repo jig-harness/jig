@@ -185,17 +185,16 @@ describe.each(Object.entries(LINK_TYPES))(
       const { site, tracker, ctx } = project(linkType);
       const first = await applyPlan(tracker, "ENG-1", thePlan, null, ctx, NOW);
       // Without approval only the mechanical rows apply: the canceled
-      // issue's stale blocker goes, the outside blocker is wired.
+      // issue's stale blocker goes, the outside blocker is wired. The
+      // conflict edge ENG-2>ENG-5 is no link: it stays in the plan.
       expect(first.applied.map((r) => r.key)).toEqual([
         "edge-:ENG-9>ENG-3",
-        "edge+:ENG-2>ENG-5",
         "edge+:ENG-8>ENG-5",
       ]);
       expect(first.pendingApproval.length).toBeGreaterThan(0);
       expect(first.residue).toEqual([]);
       expect(site.writes).toEqual([
         expect.stringMatching(/^DELETE issueLink\/l\d+$/),
-        "POST issueLink",
         "POST issueLink",
         "POST issue/ENG-1/comment",
       ]);
@@ -225,7 +224,7 @@ describe.each(Object.entries(LINK_TYPES))(
           linkType.inverted ? `${l.to}>${l.from}` : `${l.from}>${l.to}`,
         )
         .sort();
-      expect(held).toEqual(["ENG-2>ENG-3", "ENG-2>ENG-5", "ENG-8>ENG-5"]);
+      expect(held).toEqual(["ENG-2>ENG-3", "ENG-8>ENG-5"]);
       // Priorities written as the site's names.
       expect(site.issue("ENG-2").priority).toBe("High");
       // ENG-5 joins the critical path through the conflict edge; ENG-3 stays off it.
@@ -249,7 +248,7 @@ describe.each(Object.entries(LINK_TYPES))(
       expect(reason).toContain("same scope");
 
       // Write order of the second run: relations, priorities, closure, description last.
-      const writes = site.writes.slice(4);
+      const writes = site.writes.slice(3);
       const at = (re: RegExp) => writes.findIndex((w) => re.test(w));
       expect(at(/^DELETE issueLink/)).toBe(0);
       expect(at(/^POST issueLink/)).toBe(1);

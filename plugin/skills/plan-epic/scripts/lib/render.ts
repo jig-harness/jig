@@ -170,7 +170,7 @@ export function liveStructureHash(snap: Snapshot): string {
   );
 }
 
-/** Structure the epic will have once the plan is applied. */
+/** Structure the epic will have once the plan is applied: the blockers it wires are its dependency edges only, since a conflict edge has no native relation. */
 export function plannedStructureHash(snap: Snapshot, plan: Plan): string {
   const open = new Set(projectedOpen(snap, plan));
   const kids = snap.children.filter((c) => open.has(c.identifier));
@@ -180,7 +180,7 @@ export function plannedStructureHash(snap: Snapshot, plan: Plan): string {
       size: c.size,
       human: humanByLabel(snap, c),
     })),
-    plan.edges.filter((e) => !mergeOnlyEdge(e, snap)),
+    plan.edges.filter((e) => e.kind === "dependency"),
   );
 }
 

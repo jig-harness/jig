@@ -121,8 +121,9 @@ describe("a dozen-row epic, end to end", () => {
     expect(checkPlan(snap, p)).toEqual([]);
     const cs = computeChangeset(snap, p);
     const kinds = cs.rows.map((r) => r.key.split(":")[0]);
-    expect(kinds.filter((k) => k === "edge+")).toHaveLength(4);
-    expect(cs.rows.length).toBeGreaterThanOrEqual(12);
+    // ENG-12>ENG-14 is a conflict: no relation is written for it.
+    expect(kinds.filter((k) => k === "edge+")).toHaveLength(3);
+    expect(cs.rows.length).toBeGreaterThanOrEqual(11);
     expect(cs.rows.some((r) => r.key === "edge-:ENG-17>ENG-80")).toBe(true);
     // Only the stale-blocker removal, the new blockers and a first render
     // apply on their own; closures and priorities wait.
@@ -142,9 +143,11 @@ describe("a dozen-row epic, end to end", () => {
       ["ENG-10", "ENG-11"],
       ["ENG-11", "ENG-12"],
       ["ENG-11", "ENG-13"],
-      ["ENG-12", "ENG-14"],
       ["ENG-80", "ENG-15"],
     ] as Array<[string, string]>);
+    expect(t.writes.filter((w) => w.startsWith("relate"))).not.toContain(
+      "relate ENG-12 blocks ENG-14",
+    );
     expect(t.issue("ENG-19").state).toEqual(memoryState("duplicate"));
     expect(t.duplicates).toEqual([["ENG-19", "ENG-13"]]);
     // The critical path takes the epic's priority, the rest sit one below,

@@ -65,6 +65,8 @@ export class DriftError extends Error {}
 
 export class PartialApplyError extends Error {
   readonly applied: Row[];
+  /** Rows whose write returned but whose read-back failed: written, not verified. */
+  readonly unverified: Row[];
   readonly digest: string;
   readonly auditCommentError: string | null;
   constructor(
@@ -72,12 +74,14 @@ export class PartialApplyError extends Error {
     applied: Row[],
     digestText: string,
     auditCommentError: string | null,
+    unverified: Row[] = [],
   ) {
     super(
       `apply stopped after ${applied.length} row(s): ${cause instanceof Error ? cause.message : String(cause)}`,
       { cause },
     );
     this.applied = applied;
+    this.unverified = unverified;
     this.digest = digestText;
     this.auditCommentError = auditCommentError;
   }
@@ -322,8 +326,8 @@ class Revalidator {
    * the removals and plus the additions of this run. An edge the tracker does
    * not hold stops the run.
    */
-  async verifyEdges(snap: Snapshot, rows: Row[]): Promise<void> {
-    for (const [holder, words] of this.wordsByHolder(snap, rows)) {
+  async verifyEdges(snap: Snapshot, plan: Plan, rows: Row[]): Promise<void> {
+    for (const [holder, words] of this.wordsByHolder(snap, plan, rows)) {
       const held = new Set(
         (await this.tracker.listRelations(holder)).map(
           (r) => `${r.type}:${r.issue}`,
@@ -337,9 +341,45 @@ class Revalidator {
     }
   }
 
-  /** The relation words each tracked child should hold for the edges still wired. */
-  private wordsByHolder(snap: Snapshot, rows: Row[]): Map<string, string[]> {
-    const wired = new Set(liveEdges(snap).map((e) => `${e.from}>${e.to}`));
+  /**
+   * The epic itself, read again before its description is written: its own
+   * fields as approved, and its set of children as the snapshot listed them.
+   * A child added or removed since the approved read stops the run like any
+   * other mismatch.
+   */
+  async verifyEpic(snap: Snapshot): Promise<void> {
+    const key = snap.epic.identifier;
+    await this.verify([key], "before the plan section is written");
+    const now = (await this.tracker.listChildren(key))
+      .map((c) => c.identifier)
+      .sort();
+    const approved = snap.children.map((c) => c.identifier).sort();
+    if (!sameList(now, approved))
+      throw new DriftError(
+        `the children of ${key} differ from what the plan was proposed against, before the plan section is written. Nothing further was written; propose again`,
+      );
+  }
+
+  /**
+   * The relation words each tracked child should hold for the edges still
+   * wired. A pair the plan holds as a conflict has no native relation, so
+   * none is expected of it.
+   */
+  private wordsByHolder(
+    snap: Snapshot,
+    plan: Plan,
+    rows: Row[],
+  ): Map<string, string[]> {
+    const conflicts = new Set(
+      plan.edges
+        .filter((e) => e.kind === "conflict")
+        .map((e) => `${e.from}>${e.to}`),
+    );
+    const wired = new Set(
+      liveEdges(snap)
+        .map((e) => `${e.from}>${e.to}`)
+        .filter((k) => !conflicts.has(k)),
+    );
     for (const r of rows) {
       if (r.op.op === "addBlocks") wired.add(`${r.op.from}>${r.op.to}`);
       if (r.op.op === "removeRelation") wired.delete(`${r.op.from}>${r.op.to}`);
@@ -393,28 +433,45 @@ async function resolveTargets(
   }
 }
 
+/** What `writeRows` got done: rows verified, rows written whose read-back failed, and what stopped it. */
+interface Written {
+  applied: Row[];
+  unverified: Row[];
+  failure: { error: unknown } | null;
+}
+
 /** Write the rows in order, each checked before and after; stops at the first failure. */
 async function writeRows(
   tracker: PlanTracker,
   snap: Snapshot,
+  plan: Plan,
   guard: Revalidator,
   toRun: Row[],
-): Promise<{ applied: Row[]; failure: { error: unknown } | null }> {
+): Promise<Written> {
   const applied: Row[] = [];
+  const unverified: Row[] = [];
   for (const row of toRun) {
+    let written = false;
     try {
       const keys = Revalidator.touched(row);
       await guard.verify(keys, "before the write");
-      if (row.op.op === "renderPlan") await guard.verifyEdges(snap, applied);
+      if (row.op.op === "renderPlan") {
+        await guard.verifyEdges(snap, plan, applied);
+        await guard.verifyEpic(snap);
+      }
       await runOp(tracker, snap, row);
+      written = true;
       guard.advance(row);
       await guard.verify(keys, "when read back after the write");
       applied.push(row);
     } catch (e) {
-      return { applied, failure: { error: e } };
+      // A write that returned but could not be read back landed: it is
+      // reported as written, unverified, never dropped.
+      if (written) unverified.push(row);
+      return { applied, unverified, failure: { error: e } };
     }
   }
-  return { applied, failure: null };
+  return { applied, unverified, failure: null };
 }
 
 /** Read the epic again and list the rows that still differ. */
@@ -438,9 +495,15 @@ async function residueAfter(
   );
 }
 
+/** One row in the audit comment. */
+function auditLine(r: Row): string {
+  return `- \`${r.key}\` — ${"reason" in r.op ? r.op.reason.split("\n")[0] : ""}`;
+}
+
 /** The audit comment's text. */
 function auditBody(
   applied: Row[],
+  unverified: Row[],
   verified: boolean,
   approvedDigest: string | null,
   nowMs: number,
@@ -452,10 +515,15 @@ function auditBody(
       ? `Last verified: ${isoFromMs(nowMs)}`
       : `Applied at: ${isoFromMs(nowMs)} — verification incomplete`,
     "",
-    ...applied.map(
-      (r) =>
-        `- \`${r.key}\` — ${"reason" in r.op ? r.op.reason.split("\n")[0] : ""}`,
-    ),
+    ...applied.map(auditLine),
+    ...(unverified.length === 0
+      ? []
+      : [
+          "",
+          "Written, unverified (the read-back failed; check each in the tracker):",
+          "",
+          ...unverified.map(auditLine),
+        ]),
     ...(approvedDigest === null
       ? []
       : ["", `Approval digest: \`${approvedDigest}\``]),
@@ -491,17 +559,19 @@ async function postAudit(
   snap: Snapshot,
   audit: {
     applied: Row[];
+    unverified: Row[];
     verified: boolean;
     approvedDigest: string | null;
     nowMs: number;
   },
 ): Promise<string | null> {
-  if (audit.applied.length === 0) return null;
+  if (audit.applied.length === 0 && audit.unverified.length === 0) return null;
   try {
     await tracker.postComment(
       snap.epic.identifier,
       auditBody(
         audit.applied,
+        audit.unverified,
         audit.verified,
         audit.approvedDigest,
         audit.nowMs,
@@ -539,7 +609,13 @@ export async function applyPlan(
   const guard = new Revalidator(tracker, snap);
   await resolveTargets(guard, snap, toRun);
 
-  const { applied, failure } = await writeRows(tracker, snap, guard, toRun);
+  const { applied, unverified, failure } = await writeRows(
+    tracker,
+    snap,
+    plan,
+    guard,
+    toRun,
+  );
   // Verify before claiming verification in the audit comment. A failed read
   // still needs an audit of rows that landed before the failure.
   const check =
@@ -553,6 +629,7 @@ export async function applyPlan(
   const verificationError = check?.error ?? null;
   const auditCommentError = await postAudit(tracker, snap, {
     applied,
+    unverified,
     verified:
       failure === null && verificationError === null && residue.length === 0,
     approvedDigest: approved ? d : null,
@@ -560,7 +637,13 @@ export async function applyPlan(
   });
   const stopped = failure ?? verificationError;
   if (stopped !== null)
-    throw new PartialApplyError(stopped.error, applied, d, auditCommentError);
+    throw new PartialApplyError(
+      stopped.error,
+      applied,
+      d,
+      auditCommentError,
+      unverified,
+    );
   return {
     applied,
     pendingApproval: approved ? [] : gated,

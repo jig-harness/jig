@@ -20,6 +20,7 @@ import {
   now,
   thePlan,
 } from "./apply-fixtures.ts";
+import { failure } from "../scripts/lib/failure.ts";
 import { plan } from "./fixtures.ts";
 import {
   type MemoryTracker,
@@ -114,11 +115,13 @@ describe("a write that fails", () => {
   it("is a partial apply when the read after the writes fails", async () => {
     const t = epicTracker();
     const digest = await proposed(t);
-    // The run's own reads succeed up to the plan section; the check after it
-    // is the last snapshot read, whose first listing fails.
+    // The run's own reads succeed up to the plan section (the approved
+    // snapshot's listing, then the epic's check before its description is
+    // written); the check after it is the last snapshot read, whose first
+    // listing fails.
     let listings = 0;
     t.failOn = (op) =>
-      op === "listChildren" && ++listings === 2
+      op === "listChildren" && ++listings === 3
         ? new Error("verification read failed")
         : undefined;
     const error = await stoppedWith(t, digest);
@@ -195,6 +198,50 @@ describe("a change made between the approved read and a write", () => {
     expect(error.cause).toBeInstanceOf(DriftError);
     expect(String(error.cause)).toContain("when read back after the write");
     expect(t.writes.some((w) => w.includes("description"))).toBe(false);
+    // The write returned, so the row is reported as written, unverified.
+    expect(error.unverified.map((r) => r.key)).toEqual(["edge+:ENG-2>ENG-3"]);
+    expect(error.applied.map((r) => r.key)).not.toContain("edge+:ENG-2>ENG-3");
+    const audit = t.commentsOn("ENG-1").at(-1) ?? "";
+    expect(audit).toContain("Written, unverified");
+    expect(audit).toContain("`edge+:ENG-2>ENG-3`");
+    expect(failure(error).lines.join("\n")).toContain(
+      "Written, unverified (the read-back failed): edge+:ENG-2>ENG-3",
+    );
+  });
+
+  it("stops before the plan section when a child was added to the epic after the approved read", async () => {
+    const t = epicTracker();
+    const digest = await proposed(t);
+    let added = false;
+    t.failOn = (op) => {
+      if (op === "transition" && !added) {
+        added = true;
+        t.add(memoryIssue("ENG-6", { parent: "ENG-1" }));
+      }
+      return undefined;
+    };
+    const error = await stoppedWith(t, digest);
+    expect(error.cause).toBeInstanceOf(DriftError);
+    expect(String(error.cause)).toContain("the children of ENG-1 differ");
+    expect(descriptionOf(t)).not.toContain("Execution Plan");
+  });
+
+  it("stops before the plan section when the epic itself moved after the approved read", async () => {
+    const t = epicTracker();
+    const digest = await proposed(t);
+    let moved = false;
+    t.failOn = (op) => {
+      if (op === "transition" && !moved) {
+        moved = true;
+        t.issue("ENG-1").priority = 1;
+      }
+      return undefined;
+    };
+    const error = await stoppedWith(t, digest);
+    expect(error.cause).toBeInstanceOf(DriftError);
+    expect(String(error.cause)).toContain("ENG-1 differs");
+    expect(String(error.cause)).toContain("priority");
+    expect(descriptionOf(t)).not.toContain("Execution Plan");
   });
 
   it("does not render the plan section over a planned edge the tracker no longer holds", async () => {

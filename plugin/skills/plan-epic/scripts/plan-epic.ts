@@ -51,6 +51,7 @@ function readJson(path: string): unknown {
   } catch (e) {
     throw new UsageError(
       `cannot read ${path}: ${e instanceof Error ? e.message : e}`,
+      { cause: e },
     );
   }
 }
@@ -91,7 +92,8 @@ function initLanes(open: string[], prior: Prior | null): Plan["lanes"] {
 /**
  * Every live blocker touching an open child, with the reason recorded for it
  * (or the unreviewed placeholder), and the recorded conflict edges that have
- * no relation yet.
+ * no relation: a conflict edge has no native form, so the rendered section is
+ * the only place that still holds it.
  */
 function initEdges(
   snap: Snapshot,
@@ -126,10 +128,7 @@ function initEdges(
     return state !== undefined && isTerminal(state);
   };
   for (const [key, e] of prior?.edgeReasons ?? []) {
-    if (
-      !e.conflictSurfaceKinds ||
-      edges.some((x) => `${x.from}>${x.to}` === key)
-    )
+    if (e.kind !== "conflict" || edges.some((x) => `${x.from}>${x.to}` === key))
       continue;
     const [from, to] = key.split(">") as [string, string];
     if (
