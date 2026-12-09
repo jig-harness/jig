@@ -108,7 +108,9 @@ describe("an epic released for work", () => {
     expect(reasons["#4"]).toBe(PERSON_HOLD);
     expect(reasons["#5"]).toBe(PERSON_HOLD);
   });
+});
 
+describe("an epic's release only adds eligibility", () => {
   it("only adds eligibility: a Todo child of a Backlog epic stays wanted", async () => {
     expect(
       await wantedKeys({
@@ -131,7 +133,9 @@ describe("an epic released for work", () => {
     expect(read.wanted[0]?.ancestorEpic).toBe("#1");
     expect(await wantedKeys(spec("Backlog"))).toEqual([]);
   });
+});
 
+describe("a released epic's plan and factory epics", () => {
   it("keeps the execution plan's order and holds a child the plan does not list", async () => {
     const description =
       "## Execution Plan\n" +

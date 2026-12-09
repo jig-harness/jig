@@ -330,6 +330,24 @@ function freshParentHold(
   );
 }
 
+/** The start-state refusal at launch, unless the item's epics, read live up to `ancestor`, release it. */
+async function freshStartRefusal(
+  tracker: Tracker,
+  issue: PoolIssue,
+  policy: ServedPolicy,
+  ancestor: string | undefined,
+): Promise<string | null> {
+  const refusal = servedStartRefusal(issue, tracker, policy);
+  if (refusal === null || ancestor === undefined) return refusal;
+  const released = await releasedByAncestry(
+    tracker,
+    issue.identifier,
+    ancestor,
+    policy.claimFrom ?? null,
+  );
+  return released ? null : refusal;
+}
+
 /** Launch-time revalidation; do-item's serialized claim repeats the ancestry and writer checks at the write. */
 export async function freshServedPickup(
   tracker: Tracker,
@@ -346,21 +364,13 @@ export async function freshServedPickup(
       !ready(issue, tracker.stateName("blocked", issue.nativeType ?? null))
     )
       return "the served item is no longer open and not started";
-    const refusal = servedStartRefusal(issue, tracker, policy);
-    if (
-      refusal !== null &&
-      !(
-        ancestor !== undefined &&
-        blockingFor === undefined &&
-        (await releasedByAncestry(
-          tracker,
-          key,
-          ancestor,
-          policy.claimFrom ?? null,
-        ))
-      )
-    )
-      return refusal;
+    const refusal = await freshStartRefusal(
+      tracker,
+      issue,
+      policy,
+      blockingFor === undefined ? ancestor : undefined,
+    );
+    if (refusal !== null) return refusal;
     if (isEpicPickup(issue)) return EPIC_PICKUP_REASON;
     if (policy.repoScope?.invalid !== undefined)
       return `the repository scope is invalid: ${policy.repoScope.invalid}`;
@@ -554,15 +564,8 @@ async function enqueueChildren(
   candidate: Candidate,
   found: Found,
 ): Promise<void> {
-  const { options, planNeeds } = ctx;
-  const { issue, ancestor } = node;
-  const ancestors = node.ancestors ?? [];
-  const released = releasedBelow(
-    ctx.tracker,
-    issue,
-    node.released === true,
-    options.claimFrom ?? null,
-  );
+  const { options } = ctx;
+  const { issue } = node;
   const { children, unread } = await readChildren(ctx, meta, found);
   const planned = servedPlan(
     meta.description ?? "",
@@ -596,20 +599,38 @@ async function enqueueChildren(
     ),
     parked: parked.map((c) => c.identifier),
   });
-  for (const child of children) {
-    found.pending.push({
-      issue: child,
-      ancestor: ancestor ?? issue.identifier,
-      ancestors: [...ancestors, issue.identifier],
-      by: candidate.by,
-      epicOrder: selection.present
-        ? selection.order.indexOf(child.identifier)
-        : undefined,
-      planHold: childPlanHold(selection, child, issue),
-      planNote: () => notePlanNeed(planNeeds, issue, selection, child),
-      released,
-    });
-  }
+  found.pending.push(
+    ...childNodes(ctx, node, children, selection, candidate.by),
+  );
+}
+
+/** The walk's next nodes under an epic: its children, with the epic's ancestry, plan and release. */
+function childNodes(
+  ctx: WalkContext,
+  node: Pending,
+  children: PoolIssue[],
+  selection: ReturnType<typeof servedPlan>,
+  by: string,
+): Pending[] {
+  const { issue, ancestor } = node;
+  const released = releasedBelow(
+    ctx.tracker,
+    issue,
+    node.released === true,
+    ctx.options.claimFrom ?? null,
+  );
+  return children.map((child) => ({
+    issue: child,
+    ancestor: ancestor ?? issue.identifier,
+    ancestors: [...(node.ancestors ?? []), issue.identifier],
+    by,
+    epicOrder: selection.present
+      ? selection.order.indexOf(child.identifier)
+      : undefined,
+    planHold: childPlanHold(selection, child, issue),
+    planNote: () => notePlanNeed(ctx.planNeeds, issue, selection, child),
+    released,
+  }));
 }
 
 /**
