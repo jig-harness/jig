@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import type { ParkedDecision } from "../../../shared/decisions/park.ts";
 import type { ParkedItem } from "../scripts/lib/state/schema.ts";
 import {
+  answersKey,
   latestAnswers,
   noteWithoutAnswer,
   parseAnswerComment,
@@ -320,6 +321,62 @@ describe("whole-comment answer forms", () => {
         "conversation",
       )?.choice?.option,
     ).toBe("Keep");
+  });
+
+  it("never matches an answer or note addressed to a key differing only in letter case", () => {
+    const upper: ParkedItem = {
+      ...item,
+      key: "PRRT_kwDOExample01AbC4N",
+      digest: "aaaaaaaaaaaa",
+    };
+    const toLower = comment(
+      "answer PRRT_kwDOExample01AbC4n: approve [bbbbbbbbbbbb]",
+    );
+    expect(answersKey(toLower.body, upper.key)).toBe(false);
+    expect(parseAnswerComment(upper, toLower, "conversation")).toBeNull();
+    expect(parseAnswerComment(upper, toLower, "thread")).toBeNull();
+    expect(
+      noteWithoutAnswer(
+        upper,
+        comment("note PRRT_kwDOExample01AbC4n: only later"),
+      ),
+    ).toBeNull();
+
+    // Combined conversation comment addressing both keys keeps both structured and non-stale.
+    const lower: ParkedItem = {
+      ...item,
+      key: "PRRT_kwDOExample01AbC4n",
+      digest: "bbbbbbbbbbbb",
+    };
+    const both = comment(
+      "answer PRRT_kwDOExample01AbC4N: approve [aaaaaaaaaaaa]\nanswer PRRT_kwDOExample01AbC4n: choose Don't release [bbbbbbbbbbbb]",
+    );
+    const parsedUpper = parseAnswerComment(upper, both, "conversation");
+    expect(parsedUpper?.stale).toBeUndefined();
+    expect(parsedUpper?.choice).toMatchObject({
+      option: "Keep",
+      digest: "aaaaaaaaaaaa",
+    });
+    const parsedLower = parseAnswerComment(lower, both, "conversation");
+    expect(parsedLower?.stale).toBeUndefined();
+    expect(parsedLower?.choice).toMatchObject({
+      option: "Don't release",
+      digest: "bbbbbbbbbbbb",
+    });
+
+    // Keyword, option text, and hex digest stay case-insensitive when the key matches exactly.
+    const exactKey = comment(
+      "ANSWER PRRT_kwDOExample01AbC4N: CHOOSE don't release [AAAAAAAAAAAA]\nNOTE PRRT_kwDOExample01AbC4N: only later",
+    );
+    const parsedExact = parseAnswerComment(upper, exactKey, "conversation");
+    expect(parsedExact?.stale).toBeUndefined();
+    expect(parsedExact?.choice).toEqual({
+      option: "Don't release",
+      recommended: false,
+      form: "choose",
+      digest: "aaaaaaaaaaaa",
+      note: "only later",
+    });
   });
 });
 

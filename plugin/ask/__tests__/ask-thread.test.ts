@@ -731,3 +731,33 @@ it("shows a typed park and its model-driven option details in the thread", async
   expect(question?.text).toContain("Extend coverage?");
   expect(question?.text).toContain("Obligation: Review the examples");
 });
+
+it("keeps answers to keys differing only in letter case distinct in thread entries and parked filtering", async () => {
+  const w = world();
+  const ledger = parked(7);
+  const park = ledger.parked[0];
+  if (park === undefined) throw new Error("fixture has no park");
+  park.key = "PRRT_kwDOExample01AbC4N";
+  w.api(`repos/${REPO}/pulls/7`, pullDoc(7));
+  w.api(`repos/${REPO}/issues/7/comments`, [
+    comment(701, ledgerBody(ledger)),
+    comment(
+      702,
+      "answer PRRT_kwDOExample01AbC4N: keep it\nanswer PRRT_kwDOExample01AbC4n: drop the other",
+      "maintainer",
+      "MEMBER",
+      "2026-11-02T10:00:00Z",
+    ),
+  ]);
+  w.api(`repos/${REPO}/issues/7/timeline`, []);
+  const answer = await thread(w, ["--thread"]);
+  const answerTexts = (answer.thread ?? [])
+    .filter((e) => e.kind === "answer")
+    .map((e) => e.text);
+  expect(
+    answerTexts.some((t) => t.startsWith("PRRT_kwDOExample01AbC4N: ")),
+  ).toBe(true);
+  expect(answerTexts).toContain(
+    "answer PRRT_kwDOExample01AbC4n: drop the other",
+  );
+});
