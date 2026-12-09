@@ -32,8 +32,9 @@
  * query's own first page.
  *
  * A merged pull request held at its limits is still served as the merged
- * listing gives it when the read that held it confirmed every fact that
- * listing reads: a held read keeps the pull request's header.
+ * listing gives it when the read that held it wrote every fact that listing
+ * reads: a held read keeps the pull request's header, and a fact whose value
+ * a later delivery replaced is not served as if that read confirmed it.
  *
  * A pull request's comments alone are listed on the forge when the copy
  * holds none of them (`commentsHeld` false), holds one without its link, or
@@ -477,19 +478,28 @@ const MERGE_FACTS = [
  * at its limits (`PULL_READ_INCOMPLETE`) that still wrote the pull request's
  * header, which carries every one of those facts. A held read keeps its
  * header, so each of those facts, its labels and description where
- * `withLabels`, must have been confirmed by the read that recorded the hold:
- * one an earlier read left behind is not served. Malformed for another
- * target.
+ * `withLabels`, must be the value that read wrote: one an earlier read left
+ * behind, or a later delivery replaced, is not served. The hold and the fact
+ * share `copiedAt` when one write wrote both, and `confirmedAt` rules out a
+ * fact a webhook replaced before the hold. Malformed for another target.
  */
 function mergedPull(held: HubHeld, withLabels: boolean): Held<number> {
   const number = pullNumber(held);
   const whole = wholePull(held);
   if (whole.ok || number === null) return whole;
-  const at = held.facts[PULL_READ_INCOMPLETE]?.confirmedAt ?? null;
+  const hold = held.facts[PULL_READ_INCOMPLETE];
+  const at = hold?.confirmedAt ?? null;
+  const written = hold?.copiedAt ?? null;
   const names = withLabels ? [...MERGE_FACTS, "labels", "body"] : MERGE_FACTS;
-  const confirmed = names.every(
-    (name) => at !== null && held.facts[name]?.confirmedAt === at,
-  );
+  const confirmed = names.every((name) => {
+    const one = held.facts[name];
+    return (
+      at !== null &&
+      written !== null &&
+      one?.confirmedAt === at &&
+      one?.copiedAt === written
+    );
+  });
   return confirmed ? ok(number) : whole;
 }
 

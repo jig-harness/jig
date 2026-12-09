@@ -6,7 +6,8 @@
  * which an earlier read left, are not served. A header fact the held read
  * could not replace, because the copy already holds a newer value a webhook
  * delivered, keeps its earlier confirmation, and the dispatcher does not
- * serve the merge.
+ * serve the merge; a fact a webhook replaces afterwards keeps that
+ * confirmation but is written later, and is not served either.
  */
 import { expect, test } from "bun:test";
 import {
@@ -65,17 +66,22 @@ const earlier = (at: number): TargetWrite => {
 
 /** The store, holding `writes` in turn, each with its read (null for a webhook's). */
 async function stored(
-  writes: ReadonlyArray<{ write: TargetWrite; readAt: number | null }>,
+  writes: ReadonlyArray<{
+    write: TargetWrite;
+    readAt: number | null;
+    /** When the write commits; its read's time when absent. */
+    at?: number;
+  }>,
 ): Promise<HubHeld> {
   const sqlite = openHubSqlite(":memory:");
   if (!sqlite.ok) throw new Error(sqlite.failure.reason);
   try {
     const storage = createStorage(sqlite.value.db, sqlite.value);
-    for (const { write, readAt } of writes) {
+    for (const { write, readAt, at } of writes) {
       const saved = await storage.run(context, partition, writeWorld, {
         writes: [write],
         read: readAt === null ? null : { at: readAt, swept: false },
-        now: readAt ?? now,
+        now: at ?? readAt ?? now,
         applied: [],
       });
       expect(saved.ok).toBe(true);
@@ -148,6 +154,38 @@ test("a header fact a newer webhook value kept from the capped read stays confir
   expect(copy.facts.title).toMatchObject({
     value: "Renamed",
     confirmedAt: now - 600_000,
+  });
+  expect(heldMerge(copy, true)).toEqual({
+    ok: false,
+    failure: expect.objectContaining({
+      code: "not-held",
+      reason:
+        "the copy of PR #7 is incomplete (the hub's pull request read exceeded its fact cap)",
+    }),
+  });
+});
+
+test("a header fact a webhook replaced after the capped read carries its value but not the read, and the merge is not served", async () => {
+  const renamed: TargetWrite = {
+    target: "pull:7",
+    kind: "pull",
+    facts: [
+      {
+        fact: "title",
+        value: "Renamed",
+        version: parseMs(merged.updated_at) + 60_000,
+      },
+    ],
+  };
+  const copy = await stored([
+    { write: earlier(now - 600_000), readAt: now - 600_000 },
+    { write: await cappedWrite(), readAt: now },
+    { write: renamed, readAt: null, at: now + 60_000 },
+  ]);
+  expect(copy.facts.title).toMatchObject({
+    value: "Renamed",
+    confirmedAt: now,
+    copiedAt: now + 60_000,
   });
   expect(heldMerge(copy, true)).toEqual({
     ok: false,

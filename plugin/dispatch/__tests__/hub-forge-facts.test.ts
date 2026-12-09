@@ -78,7 +78,7 @@ const queried = {
   },
 };
 
-const fact = (value: unknown) => ({ value, confirmedAt: 1 });
+const fact = (value: unknown) => ({ value, confirmedAt: 1, copiedAt: 1 });
 
 /** PR #7 as the hub's copy holds it, from GitHub's REST resources. */
 function held(
@@ -560,11 +560,20 @@ describe("a merged pull request from the hub's copy", () => {
 
   describe("held at the hub's fixed limits", () => {
     const capped = () => merge({ [PULL_READ_INCOMPLETE]: "fact cap" });
-    /** `copy` with `names` confirmed by an earlier read than the hold's. */
+    /** `copy` with `names` written by an earlier read than the hold's. */
     const earlier = (copy: HubHeld, names: readonly string[]) => {
       for (const name of names) {
         const one = copy.facts[name];
-        if (one !== undefined) copy.facts[name] = { ...one, confirmedAt: 0 };
+        if (one !== undefined)
+          copy.facts[name] = { ...one, confirmedAt: 0, copiedAt: 0 };
+      }
+      return copy;
+    };
+    /** `copy` with `names` values written by a webhook after the hold's read. */
+    const replaced = (copy: HubHeld, names: readonly string[]) => {
+      for (const name of names) {
+        const one = copy.facts[name];
+        if (one !== undefined) copy.facts[name] = { ...one, copiedAt: 2 };
       }
       return copy;
     };
@@ -608,6 +617,31 @@ describe("a merged pull request from the hub's copy", () => {
       };
       expect(code(unconfirmed)).toBe("not-held");
       expect(code(capped(), true)).toBe("served");
+    });
+
+    it("is not served when a fact the listing reads was written after the hold's read, even though an earlier read confirmed it", () => {
+      for (const name of [
+        "url",
+        "title",
+        "headRef",
+        "created",
+        "merged",
+        "mergedAt",
+        "mergeCommit",
+        "head",
+        "labels",
+        "body",
+      ])
+        expect(heldMerge(replaced(capped(), [name]), true)).toEqual({
+          ok: false,
+          failure: expect.objectContaining({
+            code: "not-held",
+            reason: "the copy of PR #7 is incomplete (fact cap)",
+          }),
+        });
+      expect(code(replaced(capped(), ["labels", "body"]), false)).toBe(
+        "served",
+      );
     });
 
     it("is not served when a fact it holds does not read, or it is missing, open or unmerged", () => {

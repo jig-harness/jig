@@ -35,9 +35,29 @@ test("a merged pull request past the fact cap keeps every fact the merged listin
     labels: ["area:dispatch", "drive"],
     body: "Closes #3",
   });
-  // One write carries the header and the hold, so one read confirms both.
-  expect([...facts.keys()].some((name) => name.startsWith("check:"))).toBe(
-    false,
+  // One write carries the header and the hold, so one read confirms both:
+  // no status, review, thread, comment or activity fact may ride along.
+  expect([...facts.keys()].sort()).toEqual(
+    [
+      "author",
+      "baseHead",
+      "baseRef",
+      "body",
+      "created",
+      "draft",
+      "head",
+      "headRef",
+      "headRepo",
+      "labels",
+      "mergeCommit",
+      "merged",
+      "mergedAt",
+      "pullReadIncomplete",
+      "state",
+      "title",
+      "updatedAt",
+      "url",
+    ].sort(),
   );
   expect(write?.replaces).toBeUndefined();
   expect(write?.open).toMatchObject({ value: false });

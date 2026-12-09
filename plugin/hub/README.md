@@ -97,9 +97,9 @@ answer of `304 Not Modified` costs no request of the primary rate limit):
 A pull request that exceeds the fact cap or either page cap keeps its header
 and a `pullReadIncomplete` reason. The dispatcher reads an open one on its
 own on the forge. It still serves a merged one from the copy for its
-follow-ups when the held read confirmed every header fact the merged listing
-reads, and lists that one's comments on the forge; otherwise it lists the
-repository's merges on the forge.
+follow-ups when the held read wrote every header fact the merged listing
+reads and no later delivery replaced one, and lists that one's comments on
+the forge; otherwise it lists the repository's merges on the forge.
 A delivery or head change that marks the pull request, or the hourly sweep,
 can clear the hold with a complete read. The cap is 100 requests per REST
 listing and 100 requests for review threads. Each REST request costs zero
@@ -170,8 +170,9 @@ whose follow-up the host has seen and still owes it lists on the forge.
 A window that starts earlier (the host's first tick after an upgrade
 looks back to the stage's start), a listing the copy does not hold, a
 partial listing (`mergesCapped`) that starts after the window, a
-merge it holds in part, outside its bound or whose read it held at its
-limits, or a merges page that fails or runs out of time sends the merges
+merge it holds in part, outside its bound, whose capped read did not write
+every header fact the merged listing reads, or one a later delivery
+replaced, or a merges page that fails or runs out of time sends the merges
 alone to the forge, leaving the open pull requests' copies, their later
 reads and the receipt's hub status alone. The merges go to the forge all
 together: the forge lists them in one listing whatever it names, so reading

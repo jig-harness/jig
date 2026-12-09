@@ -24,12 +24,13 @@ import {
 
 afterEach(closeFixture);
 
-/** Hold PR `pull`'s last read at the hub's fact cap, confirmed with the rest of its copy. */
+/** Hold PR `pull`'s last read at the hub's fact cap, written with the rest of its copy. */
 function capped(copy: Copy, pull: number): void {
   const target = pullOf(copy, pull);
   target.facts[PULL_READ_INCOMPLETE] = {
     value: "the hub's pull request read exceeded its fact cap",
     confirmedAt: target.confirmedAt,
+    copiedAt: target.confirmedAt,
   };
 }
 
