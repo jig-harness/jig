@@ -68,6 +68,10 @@ Nothing is configured per run; every value is read from the repository's
 | `do_item.execution_plan_block` | The block's name, `execution-plan-v1` by default |
 | `plan_epic.ops_check_command` | The optional ops check ([below](#the-ops-check)) |
 | `plan_epic.max_plan_age_days` | Days after which `lint` calls a plan old; 30 by default |
+| `plan_epic.scope.candidates` | `propose` (default) accepts a `moves` entry; `report` only lists candidates and refuses every move |
+| `plan_epic.scope.destination` | `follow_up_epic` (default) or `backlog`: where a moved child goes |
+| `plan_epic.scope.signs` | `both` (default), `priority_rule`, `outside_work` or `none`: which mechanical signs make a child a candidate |
+| `plan_epic.scope.follow_up_type` | `chosen` (default), or a mapping of the original epic's type to a new follow-up epic's type |
 
 The area label prefix and each area's tracker labels come from the
 [change-area catalog](../change-areas/SKILL.md), not from this skill. Sizes
@@ -157,7 +161,12 @@ rendered plan's intent, lanes, edge reasons, batches and notes:
 bun "${CLAUDE_SKILL_DIR}/scripts/plan-epic.ts" init-plan --snapshot ".context/plan-epic/ENG-12/snapshot.json" --out ".context/plan-epic/ENG-12/plan.json"
 ```
 
-It writes the skeleton to `plan.json`; edit that file.
+It writes the skeleton to `plan.json`; edit that file. When the last render was
+holding a child back for an edge, a priority or a move still awaiting approval,
+the skeleton cannot carry that change: a child added after planning is placed
+again (held), and `init-plan --out` prints a `NOTE:` line for each, so give the
+change again if it still applies. The notes are printed, never written into
+`plan.json`.
 
 For an epic filed but never planned, first read the filing handoff comments:
 [references/filing-handoff.md](references/filing-handoff.md) says how they map
@@ -201,6 +210,25 @@ into `plan.json` and when `init-plan` must not run over them. Then edit
   person before an agent starts it. Add a reasoned `gates[]` entry for an
   unlabelled child that needs a checkpoint; it cannot cancel the label. The
   graph draws gates as hexagons and `/jig:do-item` honours them at pickup.
+- **Children added after planning.** `init-plan` lists them in `placed` with
+  `assessed: false` and gives each one that no live blocker ties to a sibling a
+  lane of its own with no edge. The section holds an unassessed child as a human
+  gate, so read it (description and comments) against its open siblings: give it
+  an edge only for a real dependency or severe overlap, then set `assessed` to
+  `true`. An edge for a placed child and its rule priority wait for the
+  approval. Never write the hold into `gates`.
+- **Moves.** `lint` and `propose` list a not-started child that carries a
+  mechanical sign (its priority is below the rule's baseline, or it waits on an
+  unfinished issue outside the epic). A sign is evidence, never proof: move a
+  child only when the epic's stated goal and acceptance criteria are met without
+  it, and when a criterion still needs its deliverable, revise the criterion
+  with the person instead. Add a `moves` entry with the sign, a reason and
+  `to` ([schema](references/plan-schema.md#moving-work-out-moves)), and drop the
+  child from lanes, edges, overrides and batches. Never propose a child that has
+  started (state, claim or open pull request). A move is an approval row
+  whatever `plan_epic.scope` says. A new follow-up epic is filed unassigned and
+  without a priority: a person sets its priority and decides when it starts, since
+  ranking grants no authority to start.
 
 ### 4. Propose
 
@@ -215,9 +243,14 @@ Its output is the changeset, in two parts:
 - **Applies on its own**: writing a planned `dependency` edge as a `blocks`
   relation, removing a blocker whose source was canceled, and rendering this
   skill's own plan section.
-- **Needs approval**: every closure, every priority change, removing a live
+- **Needs approval**: every closure, every priority change, every move out of
+  the epic, an edge for a child added after planning, removing a live
   blocker the plan dropped (or holds only as a conflict), and replacing a plan
   section this skill did not write (its old text is shown).
+
+It also names each child added after planning (assessed or not, alone in its
+lane with no edge or not) and the scope candidates, in text and with
+`--format json`.
 
 ### 5. Apply: mechanical now, the rest on one approval
 
@@ -227,7 +260,11 @@ bun "${CLAUDE_SKILL_DIR}/scripts/plan-epic.ts" apply "ENG-12" --plan ".context/p
 ```
 
 The first writes the automatic rows only; the second runs after the person
-approves the digest `propose` printed.
+approves the digest `propose` printed. When every row awaiting approval is an
+edge or priority for a child added after planning, or a move, the first run also
+writes the section without those rows and holds every child they touch as a
+human gate; the approved run writes the full section. With any other row
+awaiting approval, no section is written before the approval.
 
 Show the person the **Needs approval** table and ask once, with
 `AskUserQuestion` under Claude Code where the session can use it: approve all,
@@ -255,7 +292,15 @@ that no longer matches (the epic or the plan moved) exits `3` and writes
 nothing. The section is written only once nothing awaits approval, and only
 over relations it has read back. Afterwards `apply` checks the result and exits
 `4` on residue; a run stopped halfway is safe to repeat, because every row is
-recomputed from the tracker. Each run that writes leaves one audit comment on
+recomputed from the tracker. An approved move is written in an order a rerun
+completes without filing twice: before the run's first write it checks every
+moved child has not started (state, claim, open pull request; an answer it
+cannot read refuses the run), then records the move on the epic, finds or files
+the follow-up epic and records its key, links `related`, and reparents last,
+after one more check (a refusal there withdraws the record with a marked
+comment). A move stopped partway is finished by running `propose` and `apply`
+again: apply reads the epic as it is, and an approval whose digest no longer
+matches writes nothing (exit `3`), so a fresh proposal and approval follow. Each run that writes leaves one audit comment on
 the epic, and each closure leaves its reason on the closed issue. If that
 comment fails to post, `apply` exits `14`: it will not be retried, so post the
 printed row list on the epic by hand.
@@ -264,7 +309,8 @@ printed row list on the epic by hand.
 
 State what changed (rows applied, by kind), what awaits approval, the notes you
 recorded, and any gap that needs `/jig:file-issue`. Name each child you placed
-in a lane of its own with no edge, so a person can give it one.
+in a lane of its own with no edge, with whether you assessed it, so a person can
+give it one, and each move you proposed with its sign.
 
 ## A dispatched pass
 
@@ -272,14 +318,22 @@ The dispatcher never starts this skill by itself; a person runs it, or a
 dispatched pickup of an issue whose work is planning an epic does. A dispatched
 pass stops on its approval rows as any dispatched pass stops on a decision
 ([Dispatched passes](../do-item/SKILL.md#dispatched-passes)): the rows that
-apply on their own are applied, the rest is one parked decision that names the
-digest, with the options "approve as shown" and "amend". Write it with the
-`parked-decision/v1` shape the pass's prompt gives, never apply an approval row
-without a person's answer, and end with the `Question:` line the prompt
-describes. The pass started on the answer proposes once more: if the rows have
-changed, the digest no longer matches, so park again. After a second
-mismatch, report the epic as moving too fast to plan unattended and ask a
-person to run the planner.
+apply on their own are applied, and the rest is one parked decision that names
+the digest, with the options "approve as shown" and "amend".
+
+```bash
+bun "${CLAUDE_SKILL_DIR}/scripts/plan-epic.ts" decision --snapshot ".context/plan-epic/ENG-12/snapshot.json" --plan ".context/plan-epic/ENG-12/plan.json" --out ".context/plan-epic/ENG-12/decision.json"
+```
+
+It writes the `parked-decision/v1` record (class `human-decision`; `--attempt 2`
+below) and exits `2` when no row needs approval. Give it to the pass's decision
+channel, never apply an approval row without a person's answer, and end with the
+`Question:` line the prompt describes. The pass started on an "approve" answer
+runs `apply --approve <digest>`, which writes nothing and exits `3` when the epic
+moved since. On that first mismatch, propose again and park the new rows (a new
+digest) the same way. On a second mismatch, park with `--attempt 2`: it frames
+the epic as moving too fast to plan unattended and asks a person to run the
+planner, or to hold it. Do not propose a third time.
 
 ## The ops check
 
@@ -313,7 +367,7 @@ label that does not exist refuses rather than ranking a partial population.
 | `0` | Done |
 | `1` | Any other failure |
 | `2` | Usage, or a `plan.json` that is malformed, does not fit the epic, or would wire a blocker onto a finished issue |
-| `3` | Drift: the approval digest or the tracker no longer matches what was proposed; nothing further was written after the mismatch |
+| `3` | Drift: the approval digest or the tracker no longer matches what was proposed (a child added, a priority changed, a child of a move has started); nothing further was written after the mismatch |
 | `4` | `apply` stopped partway, or left residue: the report says what was written and what is left |
 | `5` to `12` | A failed call to the tracker, with the failure class passed through unchanged ([Tracker operations](../do-item/SKILL.md#tracker-operations); `12` is local contention, which the table there does not list) |
 | `13` | `lint` found a blocking (`error`) finding |

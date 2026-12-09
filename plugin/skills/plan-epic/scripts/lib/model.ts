@@ -92,6 +92,8 @@ export interface Snapshot {
     description: string;
     state: StateRef;
     labels: string[];
+    /** The epic's type facet; absent in a snapshot read before the planner kept it. */
+    type?: string | null;
   };
   children: Child[];
   /** The ops check's answer for each child waiting on an operator step, by key. */
@@ -151,6 +153,29 @@ export function mergeOnlyEdge(edge: PlanEdge, snap: Snapshot): boolean {
   );
 }
 
+/** An open child added since the last rendered plan, and whether a planning session has read it against its siblings. */
+export interface PlacedChild {
+  issue: string;
+  assessed: boolean;
+}
+
+/** Why a child may leave the epic: its designed scope does not need it (`not-needed`), or a mechanical sign beside the judgment. */
+export type MoveSign = "not-needed" | "priority-rule" | "outside-work";
+
+/** Where a moved child goes: an open follow-up epic, a new one, or the backlog with no parent. */
+export type MoveTarget =
+  | { epic: string }
+  | { newEpic: { title: string; type?: string } }
+  | { backlog: true };
+
+/** A not-started child the plan moves out of the epic, once a person approves. */
+export interface PlanMove {
+  issue: string;
+  sign: MoveSign;
+  reason: string;
+  to: MoveTarget;
+}
+
 export interface Plan {
   epic: string;
   /** Set only to change the epic's own priority (an approval row). */
@@ -171,6 +196,10 @@ export interface Plan {
   notes: string[];
   /** Extra human checkpoints for children without the human-in-the-loop label. */
   gates?: Array<{ issue: string; gate: "human"; reason: string }>;
+  /** Open children added since the last rendered plan; each is held as a human gate until assessed. */
+  placed?: PlacedChild[];
+  /** Not-started children the plan moves out of the epic; each is an approval row. */
+  moves?: PlanMove[];
 }
 
 export type Severity = "error" | "warn" | "info";
@@ -198,6 +227,13 @@ export type Op =
       as: "done" | "canceled" | "duplicate";
       duplicateOf?: string;
       reason: string;
+    }
+  | {
+      op: "move";
+      issue: string;
+      sign: MoveSign;
+      reason: string;
+      to: MoveTarget;
     }
   | {
       op: "renderPlan";

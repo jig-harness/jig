@@ -73,7 +73,13 @@ export async function main(
         `sweep: reading past ${SWEEP_FETCH_DEADLINE_MS / 1000}s with ${healths.length}/${identifiers.length} epic(s) read; refusing to keep reading an unbounded sequence`,
       );
     const snap = await fetchSnapshot(tracker, identifier, { ...ctx, nowMs });
-    healths.push(computeEpicHealth(snap, { nowMs, maxAgeDays: age }));
+    healths.push(
+      computeEpicHealth(snap, {
+        nowMs,
+        maxAgeDays: age,
+        scope: runtime.settings().scope,
+      }),
+    );
   }
   const ranked = rankEpics(healths);
   out(json ? JSON.stringify(ranked, null, 2) : formatSweepTable(ranked));

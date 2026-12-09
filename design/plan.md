@@ -180,8 +180,6 @@ order. What is still to build, one pull request per step:
   the planner.
 - **Footprints**: each step's expected paths, written where overlap-aware
   admission keeps them.
-- **Keeping a plan current**: a changed epic re-planned with the same split,
-  and a dispatched pass's approval asked as one parked decision.
 - **The doctrine**: M6 states an acceptance stage, a plan's claims checked
   against the code before building, and the execution plan as an
   invariant, with templates, the block's schema and audit criteria.
