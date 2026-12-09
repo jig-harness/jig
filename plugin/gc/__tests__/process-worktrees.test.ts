@@ -95,7 +95,7 @@ test.skipIf(
     writeFileSync(join(tree, ".context", "batch", "notes"), "working notes");
     const looseProof = await prove("dead");
     const setAside = looseProof.details?.setAside ?? [];
-    if (!setAside.length || !setAside.every((part) => part.rule === "process-context" && part.path.startsWith(".context/"))) throw Error("loose context not attributed to process-context: " + JSON.stringify(looseProof));
+    if (setAside.length !== 1 || setAside[0].rule !== "process-context" || setAside[0].path !== ".context/") throw Error("loose context not attributed to process-context: " + JSON.stringify(looseProof));
     for (const name of ["unfiled", "facet-move", "scout-findings.md", "decide", "explain", "intent-chain", "red-team"]) {
       const kept = join(tree, ".context", name);
       mkdirSync(kept);
