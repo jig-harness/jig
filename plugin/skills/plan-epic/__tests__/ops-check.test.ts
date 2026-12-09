@@ -151,6 +151,16 @@ describe("runOpsCheck", () => {
     const long = await check(result({ code: 3, stderr: "x".repeat(500) }));
     const reason = long.status === "unchecked" ? long.reason : "";
     expect(reason).toBe(`the ops check exited 3 (${"x".repeat(200)}…)`);
+    const coloured = await check(
+      result({
+        code: 4,
+        stderr: "\u001b[31merror:\u001b[0m no\u0007 token\r\n",
+      }),
+    );
+    expect(coloured).toEqual({
+      status: "unchecked",
+      reason: "the ops check exited 4 (error: no token)",
+    });
     expect(await check(said("done now"))).toEqual({
       status: "unchecked",
       reason: "the ops check's line is not JSON (done now)",

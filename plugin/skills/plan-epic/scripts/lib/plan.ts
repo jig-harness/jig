@@ -427,7 +427,7 @@ function checkEdgeEndpoints(
       !(wiredLive && state.type !== "canceled")
     )
       problems.push(
-        `edges[${i}]: ${end} is already ${state.name} — drop the edge, it can never be wired`,
+        `edges[${i}]: ${end} is already ${state.name} — drop the edge, a finished issue orders nothing`,
       );
   }
 }

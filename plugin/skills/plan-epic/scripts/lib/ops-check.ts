@@ -34,12 +34,41 @@ const unchecked = (reason: string): OpsCheck => ({
 
 const EXCERPT_CHARS = 200;
 
+const ESC = 0x1b;
+
+/** A C0 or C1 control character, or DEL. */
+const isControl = (code: number): boolean =>
+  code < 0x20 || (code >= 0x7f && code <= 0x9f);
+
+/** The end of a terminal escape starting at `i`: past a CSI's final byte, else past the escape alone. */
+function escapeEnd(line: string, i: number): number {
+  if (line[i + 1] !== "[") return i + 1;
+  let j = i + 2;
+  while (j < line.length && !/[@-~]/.test(line[j] as string)) j++;
+  return j + 1;
+}
+
+/** `line` without terminal escapes (colour codes) and other control characters a check may print. */
+function stripControl(line: string): string {
+  let out = "";
+  let i = 0;
+  while (i < line.length) {
+    const code = line.charCodeAt(i);
+    if (code === ESC) i = escapeEnd(line, i);
+    else {
+      if (!isControl(code)) out += line[i];
+      i++;
+    }
+  }
+  return out;
+}
+
 /** The first non-empty line of `text`, at most {@link EXCERPT_CHARS} characters, for a reason a person reads. */
 function excerpt(text: string): string {
   const line =
     text
       .split(/\r?\n/)
-      .map((l) => l.trim())
+      .map((l) => stripControl(l).trim())
       .find((l) => l !== "") ?? "";
   return line.length > EXCERPT_CHARS
     ? `${line.slice(0, EXCERPT_CHARS)}…`

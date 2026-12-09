@@ -107,7 +107,7 @@ children, named for the reader) orders nothing by itself.
 
 Every `dependency` edge is first a native `blocks` relation in the tracker,
 written before anything is rendered; `apply` reads the relations back and the
-section's block carries exactly those dependency edges
+section's block carries those dependency edges and the plan's conflict edges
 ([ADR-0015](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0015-relationships-live-in-the-tracker.md)).
 A `conflict` edge has no native form: it is never written as a relation and
 lives in `plan.json` and the block only, as do lanes, human gates and each
