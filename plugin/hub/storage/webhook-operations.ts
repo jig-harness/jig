@@ -70,10 +70,12 @@ const takeWebhookSlotImpl = implement(
         takeWebhookSlot.name,
         "secondAt must be whole milliseconds, and burst, windowSeconds and windowCap whole numbers above 0",
       );
-    // One statement: the row is inserted only while the window's sum is
-    // below its cap, and an existing second's row is raised only while it
-    // is below the burst cap. The select has a WHERE, which SQLite needs
-    // to read the conflict clause that follows it.
+    // One statement: the select yields its row only while the window's sum
+    // is below its cap, and only a yielded row inserts the second's count
+    // or raises it, so the window holds on both paths; an existing
+    // second's count is raised only while it is below the burst cap. The
+    // select has a WHERE, which SQLite needs to read the conflict clause
+    // that follows it.
     const windowStart = secondAt - windowSeconds * 1000;
     const inWindow = sql`(select coalesce(sum(${webhookRates.count}), 0) from ${webhookRates} where ${webhookRates.partition} = ${partition} and ${webhookRates.source} = ${source} and ${webhookRates.secondAt} > ${windowStart} and ${webhookRates.secondAt} <= ${secondAt})`;
     const take = db
