@@ -27,15 +27,18 @@
  * not read. The caller then reads the forge itself. A copy the hub read
  * whole serves every check and thread it holds, however many: the hub pages
  * through them all and marks a read it held at its limits
- * (`PULL_READ_INCOMPLETE`), which is not served as open, so a copy past one page of
- * the query is more complete than the query's own first page. A merged one
- * held at its limits is still served as the merged listing gives it when
- * the read that held it confirmed every fact that listing reads, since that
- * read keeps the pull request's header, and its comments are then listed on
- * the forge. Its comments alone are
- * listed on the forge when the copy holds none of them (`commentsHeld`
- * false), one without its link, or its read was held at its limits
- * (`heldComments`). The caller checks any comment author
+ * (`PULL_READ_INCOMPLETE`). An open pull request held at its limits is not
+ * served, so a copy past one page of the query is more complete than the
+ * query's own first page.
+ *
+ * A merged pull request held at its limits is still served as the merged
+ * listing gives it when the read that held it confirmed every fact that
+ * listing reads: a held read keeps the pull request's header.
+ *
+ * A pull request's comments alone are listed on the forge when the copy
+ * holds none of them (`commentsHeld` false), holds one without its link, or
+ * holds a read held at its limits, whose comments an earlier read may have
+ * left (`heldComments`). The caller checks any comment author
  * permissions against GitHub under its own credential. The base branch's live tip
  * (`baseTipOid`) is not served either: the hub cannot read a branch, so a
  * reader that needs it reads it (`sources/pr-files.ts`), through the

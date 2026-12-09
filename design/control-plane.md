@@ -1631,9 +1631,9 @@ external monitor for the stopped-host notice.
    on their own on the forge and the rest from the copy; past that the
    repository's query reads the whole forge part. A merge whose read the
    hub held at its limits is still served from the copy when that read
-   confirmed the header facts the merged listing reads, its comments alone
-   listed on the forge. The receipt names each
-   part the hub did not serve and why (`hubNotServed`).
+   confirmed the header facts the merged listing reads, and only its
+   comments are listed on the forge. The receipt names each part the hub
+   did not serve and why (`hubNotServed`).
    The hub will serve Linear and board-less GitHub Issues queues when
    queue support lands. The enrolled dispatcher keeps GitHub Issues
    project-board queues, Jira queues pending a hub service account, and
