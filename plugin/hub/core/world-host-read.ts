@@ -1,8 +1,10 @@
 /**
  * A host's `read` of the hub's copy (`POST /v1/read`): each target's copy,
  * refreshed through to the forge inside the call when no read confirmed it
- * within the host's bound and the host's read-through allowance for the
- * minute has one left. A copy whose refresh does not happen inside the call
+ * within the host's bound and the caller's read-through allowance for the
+ * minute has one left. The host credential has the host's allowance; its
+ * drive passes, under the watch credential, read pull requests only and
+ * share an allowance of their own, so they cannot spend the host's. A copy whose refresh does not happen inside the call
  * is answered as it is held, with a `failures` entry whose `cause` says why:
  * `refresh-late` when no time was left to start it or it ran out of time,
  * `refresh-in-flight` when another read of it holds it, and
@@ -53,6 +55,12 @@ import { stepWorldInventory } from "./world-inventory.ts";
 
 const MINUTE_MS = 60_000;
 const READS_PER_MINUTE = 30;
+/**
+ * A host's drive passes' read-throughs a minute, all passes together: the
+ * hub's re-validation keeps an active pull request inside a pass's bound, so
+ * a pass reads through only past a late re-validation.
+ */
+const PASS_READS_PER_MINUTE = 10;
 const MAX_TARGETS = 50;
 const REFRESH_MS = 1_000;
 const REPLY_MARGIN_MS = 100;
@@ -66,6 +74,12 @@ interface ReadTarget {
 }
 
 type ReadPorts = Pick<HubPorts, "clock" | "storage" | "observability">;
+
+/** Who reads: the host itself, or one of its drive passes under the watch credential. */
+interface ReadCaller {
+  readonly host: string;
+  readonly pass: boolean;
+}
 
 function linearTargetOf(input: Record<string, unknown>): ReadTarget | null {
   const { id, queue } = input;
@@ -318,7 +332,7 @@ type TraceRest<T> = T extends [ReadTrace, ...infer Rest] ? Rest : never;
 function countServed(
   ports: ReadPorts,
   context: UnitContext,
-  host: string,
+  { host, pass }: ReadCaller,
   answer: Outcome<ReadResult>,
   trace: ReadTrace,
 ): void {
@@ -337,7 +351,7 @@ function countServed(
     name: METRIC.readTargets,
     value: 1,
     at: ports.clock.now(),
-    labels: { host, served },
+    labels: { host, caller: pass ? "pass" : "host", served },
   });
 }
 
@@ -394,7 +408,7 @@ export function hostWorldReader(
   async function readOne(
     trace: ReadTrace,
     context: UnitContext,
-    host: string,
+    caller: ReadCaller,
     target: ReadTarget,
     notOlderThan: number,
     activeNotOlderThan: number,
@@ -471,12 +485,12 @@ export function hostWorldReader(
       const at = ports.clock.now();
       const count = await ports.storage.run(
         unit,
-        hostPartition(host),
+        hostPartition(caller.host),
         takeWorldRate,
         {
-          key: "read-through",
+          key: caller.pass ? "read-through-pass" : "read-through",
           windowAt: Math.floor(at / MINUTE_MS) * MINUTE_MS,
-          cap: READS_PER_MINUTE,
+          cap: caller.pass ? PASS_READS_PER_MINUTE : READS_PER_MINUTE,
         },
       );
       if (!count.ok) return count;
@@ -617,6 +631,14 @@ export function hostWorldReader(
             "a requested target is outside the approved scope",
           ),
         );
+      if (auth.kind === "watch" && target.kind !== "pull")
+        return ok(
+          codedResponse(
+            403,
+            "outside-scope",
+            "the watch credential reads pull requests only",
+          ),
+        );
       parsed.push(target);
     }
     const refreshUntil = Math.min(
@@ -630,7 +652,7 @@ export function hostWorldReader(
           const loaded = await partitions.get(target.partition);
           return one(
             context,
-            auth.host,
+            { host: auth.host, pass: auth.kind === "watch" },
             target,
             notOlderThan,
             activeNotOlderThan,

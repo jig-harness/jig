@@ -1,9 +1,12 @@
 /**
  * The facts the hub keeps of a pull request beside its state, for the
- * dispatcher's readers: its link and update time, a mergeability GitHub is
- * still computing when the pull request itself was read, each check run's
- * link and suite, each status's and comment's link; and the update time,
- * which moves with whatever else changed, naming no kind of its own.
+ * dispatcher's and drive passes' readers: its link and update time, a
+ * mergeability GitHub is still computing when the pull request itself was
+ * read, with its merge state and the head and base it was computed for,
+ * each check run's link, suite, app, title and times, each review's
+ * commit, time and text, each status's link and description, each
+ * comment's link; and the update time, which moves with whatever else
+ * changed, naming no kind of its own.
  */
 import { expect, test } from "bun:test";
 import { movedKinds } from "../change-kinds.ts";
@@ -11,6 +14,7 @@ import {
   checkFact,
   commentFact,
   pullWrite,
+  reviewFact,
   statusFact,
 } from "../world-facts.ts";
 
@@ -73,6 +77,98 @@ test("a check run keeps its link and suite, a status and a comment their links",
     })?.value,
   ).toMatchObject({
     url: "https://github.com/owner/project/pull/7#issuecomment-5",
+  });
+});
+
+test("a mergeability keeps its merge state and the head and base it was computed for, from one document", () => {
+  const read = facts(
+    pullWrite(
+      "pull:7",
+      {
+        ...pull,
+        mergeable: true,
+        mergeable_state: "blocked",
+        base: { sha: "c".repeat(40), ref: "develop" },
+      },
+      true,
+    ),
+  );
+  expect(read).toMatchObject({
+    mergeable: true,
+    mergeStateStatus: "blocked",
+    mergeableHead: "a".repeat(40),
+    mergeableBase: "c".repeat(40),
+  });
+  // A document that names no merge state keeps none, not an earlier one.
+  expect(facts(pullWrite("pull:7", pull, true))).toHaveProperty(
+    "mergeStateStatus",
+    null,
+  );
+  // A delivery that carries no mergeability moves none of them.
+  const delivered = facts(
+    pullWrite("pull:7", { ...pull, mergeable_state: "unknown" }),
+  );
+  expect(delivered).not.toHaveProperty("mergeStateStatus");
+  expect(delivered).not.toHaveProperty("mergeableBase");
+});
+
+test("a check run keeps what a drive pass judges its reviewer by, a review its commit, time and text, a status its description", () => {
+  expect(
+    checkFact({
+      id: 9,
+      name: "AI review",
+      status: "completed",
+      conclusion: "neutral",
+      head_sha: "a".repeat(40),
+      started_at: "2026-11-30T09:55:00Z",
+      completed_at: at,
+      details_url: "https://ci.example/9",
+      check_suite: { id: 3 },
+      app: { slug: "example-review" },
+      output: { title: "Review completed" },
+    })?.value,
+  ).toEqual({
+    name: "AI review",
+    status: "completed",
+    conclusion: "neutral",
+    head: "a".repeat(40),
+    url: "https://ci.example/9",
+    suite: "3",
+    app: "example-review",
+    title: "Review completed",
+    startedAt: "2026-11-30T09:55:00Z",
+    completedAt: at,
+  });
+  expect(
+    reviewFact({
+      id: 4,
+      state: "COMMENTED",
+      user: { login: "reviewer[bot]" },
+      commit_id: "b".repeat(40),
+      submitted_at: at,
+      body: "Actionable comments posted: 1",
+    })?.value,
+  ).toEqual({
+    state: "commented",
+    author: "reviewer[bot]",
+    commit: "b".repeat(40),
+    submittedAt: at,
+    body: "Actionable comments posted: 1",
+  });
+  expect(
+    statusFact({
+      context: "ci/build",
+      state: "error",
+      sha: "a".repeat(40),
+      updated_at: at,
+      target_url: null,
+      description: "The build of this commit was aborted",
+    })?.value,
+  ).toEqual({
+    state: "error",
+    head: "a".repeat(40),
+    url: null,
+    description: "The build of this commit was aborted",
   });
 });
 

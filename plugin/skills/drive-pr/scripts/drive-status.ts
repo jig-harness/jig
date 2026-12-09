@@ -660,7 +660,7 @@ async function main(): Promise<number> {
   const deadline = currentMs() + timeout * 1000;
   let firstEvaluationDone = false;
   const ctx = {
-    ...definedFields({ waitingCache }),
+    ...definedFields({ waitingCache, hubReads: hubWait?.reads }),
     budgetLeftSec: (): number | undefined =>
       firstEvaluationDone
         ? Math.ceil((deadline - currentMs()) / 1000)
