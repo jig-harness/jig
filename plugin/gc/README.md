@@ -125,12 +125,23 @@ writer left, or a repository declaration:
 - **`jig-scratch`**: `.context/scratch/`, where Jig's procedures write the
   files they never need again.
 - **`process-context`**: ignored content under `.context/` in a checkout
-  owned by the dispatched process runtime. This covers loose working files
-  and directories. Retained paths are `.context/unfiled/` for failed tracker
-  writes, `.context/facet-move/` for rollback records, and
-  `.context/scout-findings.md` for findings awaiting a tracker comment. These
-  paths keep a dispatched checkout in place, including when a legacy
-  archive would otherwise allow removal.
+  owned by the dispatched process runtime, which no other rule accounts
+  for: the loose working files and directories its agents write there
+  (gate output, message drafts, thread lists, closing reports), with no
+  mark needed. Retained paths are `.context/unfiled/` for failed tracker
+  writes, `.context/facet-move/` for rollback records,
+  `.context/scout-findings.md` for findings awaiting a tracker comment,
+  `.context/decide/` and `.context/explain/` for the sources of decision
+  and explainer sheets, the only copy when the tracker could not hold the
+  sheet, `.context/intent-chain/` for the pinned intent chain and
+  `.context/red-team/` for a red-team run's plan and findings. These paths
+  keep a dispatched checkout in place, including when a legacy archive
+  would otherwise allow removal, and so does a path under `.context/` that
+  cannot be read. The set-aside files are removed with the worktree, not
+  archived, so a tree created before marking began loses its loose
+  `.context/` files instead of having them copied first. The rule applies
+  to the process runtime alone: in any other worktree, loose `.context/`
+  content still needs one of the rules above.
 - **`drive-handoff`**: a drive's handoff (`.context/pr-drive-<PR>.md`) that
   carries the machine block the drive writes in its first lines. Its
   narrative part is the drive's notes on rounds of a pull request that is
