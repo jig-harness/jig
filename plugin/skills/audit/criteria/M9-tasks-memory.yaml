@@ -106,7 +106,7 @@ criteria:
   - id: epic-scope-kept
     level: standard
     requires: convention
-    since: next
+    since: 0.396.0
     statement: >-
       An epic keeps only the work its designed scope needs: scope does not
       grow silently, only work that has not started is ever moved out, a
