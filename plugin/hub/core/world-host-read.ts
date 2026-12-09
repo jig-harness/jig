@@ -4,11 +4,12 @@
  * within the host's bound and the caller's read-through allowance for the
  * minute has one left. The host credential has the host's allowance; its
  * drive passes, under the watch credential, read pull requests only and
- * share an allowance of their own, so they cannot spend the host's. A copy whose refresh does not happen inside the call
- * is answered as it is held, with a `failures` entry whose `cause` says why:
+ * share an allowance of their own, so they cannot spend the host's. A copy
+ * whose refresh does not happen inside the call is answered as it is held,
+ * with a `failures` entry whose `cause` says why:
  * `refresh-late` when no time was left to start it or it ran out of time,
  * `refresh-in-flight` when another read of it holds it, and
- * `read-through-budget` when the host's allowance is spent. A late or
+ * `read-through-budget` when the caller's allowance is spent. A late or
  * unbudgeted pull request, GitHub issue or repository is marked to be read
  * in the background (`takeDueRead`), without the call's deadline, so the
  * host's next tick finds it confirmed; one being read is not marked again.

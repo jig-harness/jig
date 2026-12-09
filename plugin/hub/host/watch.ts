@@ -3,10 +3,12 @@
  * ([design/control-plane.md § The change feed](../../../design/control-plane.md#the-change-feed)).
  *
  * The pass calls `changes` with the host's watch credential, which can call
- * `changes` within the host's scope and nothing else. The answer names the
- * kinds of fact that moved, never the facts: the pass reads those from the
- * forge itself. A host with no `hub` in its machine file, or not enrolled
- * in the hub it names, has no watch, and its drive passes poll.
+ * `changes` and `read` (of pull requests only) within the host's scope and
+ * nothing else. The answer names the kinds of fact that moved, never the
+ * facts: the pass reads those through `read` (`pass-read.ts`) where the hub
+ * serves its copy, and from the forge itself where it does not. A host with
+ * no `hub` in its machine file, or not enrolled in the hub it names, has no
+ * watch, and its drive passes poll.
  */
 import { readMachineConfig } from "../../dispatch/lib/machine-config.ts";
 import { isMapping } from "../../shared/config-layers.ts";
