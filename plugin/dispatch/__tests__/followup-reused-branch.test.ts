@@ -28,6 +28,20 @@ function git(w: World, path: string, ...args: string[]): string {
   return result.stdout.toString().trim();
 }
 
+/** Runs one follow-up tick and returns the checkout the PR #9 launch recorded. */
+async function launchFollowup(w: World): Promise<string> {
+  machineFile(w, [account(w, "a", "a@example.com")], {}, ["followup"], {
+    followup_since: "2026-10-30T00:00:00Z",
+  });
+  const receipt = await applyTick(w, false);
+  const launch = receipt.repos[0]?.launches[0];
+  expect(launch).toMatchObject({ target: "PR #9", outcome: "launched" });
+  const checkout = readRecord(String(launch?.record), dispatchState(w))
+    ?.workspace?.path;
+  expect(checkout).toBeDefined();
+  return checkout as string;
+}
+
 it.each([
   {
     name: "reuses a checkout ahead of the merged head",
@@ -117,19 +131,10 @@ it.each([
     ),
   ]);
   w.setComments(9, []);
-  machineFile(w, [account(w, "a", "a@example.com")], {}, ["followup"], {
-    followup_since: "2026-10-30T00:00:00Z",
-  });
-
-  const receipt = await applyTick(w, false);
-  const launch = receipt.repos[0]?.launches[0];
-  expect(launch).toMatchObject({ target: "PR #9", outcome: "launched" });
-  const checkout = readRecord(String(launch?.record), dispatchState(w))
-    ?.workspace?.path;
-  expect(checkout).toBeDefined();
+  const checkout = await launchFollowup(w);
   expect(checkout === path).toBe(containsHead);
   expect(orcaCalls(w, "worktree", "create")).toHaveLength(containsHead ? 0 : 1);
-  git(w, checkout as string, "merge-base", "--is-ancestor", mergeOid, "HEAD");
+  git(w, checkout, "merge-base", "--is-ancestor", mergeOid, "HEAD");
   if (!containsHead) expect(git(w, path, "rev-parse", "HEAD")).toBe(old);
 });
 
@@ -176,19 +181,10 @@ it.each([
       { ...mergedPr(9, branch, "2026-10-31T12:00:00Z"), headRefOid: head },
     ]);
     w.setComments(9, []);
-    machineFile(w, [account(w, "a", "a@example.com")], {}, ["followup"], {
-      followup_since: "2026-10-30T00:00:00Z",
-    });
-
-    const receipt = await applyTick(w, false);
-    const launch = receipt.repos[0]?.launches[0];
-    expect(launch).toMatchObject({ target: "PR #9", outcome: "launched" });
-    const checkout = readRecord(String(launch?.record), dispatchState(w))
-      ?.workspace?.path;
-    expect(checkout).toBeDefined();
+    const checkout = await launchFollowup(w);
     expect(checkout).not.toBe(path);
     expect(orcaCalls(w, "worktree", "create")).toHaveLength(1);
-    git(w, checkout as string, "merge-base", "--is-ancestor", head, "HEAD");
+    git(w, checkout, "merge-base", "--is-ancestor", head, "HEAD");
     expect(git(w, path, "rev-parse", "HEAD")).toBe(old);
   },
 );
