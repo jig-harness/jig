@@ -158,6 +158,7 @@ it("reads a read as unanswered when any one of its failure marks is set", () => 
     code: 0,
     stdout: "",
     stderr: "",
+    stderrTail: "",
     timedOut: false,
     bufferExceeded: false,
     spawnFailed: false,
