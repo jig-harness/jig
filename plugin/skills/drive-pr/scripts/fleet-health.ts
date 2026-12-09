@@ -42,6 +42,16 @@ import {
   forgeRearmReader,
   readRearmsWithReason,
 } from "./lib/fleet-health-rearms.ts";
+import {
+  BudgetError,
+  budgetCaveats,
+  gateBudgets,
+  MIN_GRAPHQL_BUDGET,
+  readBudgets,
+  type BudgetSource,
+  restBudget,
+} from "./lib/fleet-health-budget.ts";
+import { type HeldSource, heldFor, hubDeps } from "./lib/fleet-health-hub.ts";
 import { calendarDate } from "./defect-escape.ts";
 import { fail, positiveIntArg, runMain } from "./lib/cli.ts";
 import {
@@ -84,7 +94,6 @@ import {
   fetchPrFiles,
   fetchReviewedHeads,
   fetchWindowIssues,
-  type GraphqlBudget,
   graphqlBudget,
   listCandidatePrs,
   makeClassifier,
@@ -101,11 +110,7 @@ import { currentMs, isoFromMs, parseMs } from "../../../shared/time.ts";
 const DAY_MS = 86_400_000;
 const DEFAULT_LIMIT = 600;
 const DEFAULT_CONCURRENCY = 4;
-/**
- * Below this many GraphQL points a sampling run is refused: the sampler spends
- * tens of points per PR against a budget every agent on this token shares.
- */
-export const MIN_GRAPHQL_BUDGET = 2500;
+export { BudgetError, MIN_GRAPHQL_BUDGET };
 /**
  * When the last this-many sample attempts ALL failed, the rest are not attempted:
  * an outage (a rate limit, a dead token) is not going to clear mid-run, and every
@@ -123,11 +128,9 @@ export interface RunOptions {
   concurrency: number;
 }
 
-export interface RunDeps {
+export interface RunDeps extends BudgetSource, HeldSource {
   cfg: FleetHealthConfig;
   nowMs(): number;
-  /** `null` = unreadable; the run proceeds and reports its own failures. */
-  budget(): Promise<GraphqlBudget | null>;
   listCandidates(win: WindowSpec, limit: number): Promise<Candidates>;
   /** Distinct reviewed commits, `null` when unreadable (the PR is then sampled to be safe). */
   reviewedHeads(pr: number): Promise<number | null>;
@@ -138,6 +141,7 @@ export interface RunDeps {
   driveRearms(
     pr: number,
     signal?: AbortSignal,
+    held?: readonly unknown[],
   ): Promise<string[] | string | null>;
   /** `null` + a reason when the catalog could not be loaded. */
   classifier: Classifier | null;
@@ -171,9 +175,6 @@ function usableRearms(
   }
   return rearms;
 }
-
-/** The run refused to start: its cost would not fit the shared GitHub budget. */
-export class BudgetError extends Error {}
 
 export interface RunResult {
   report: FleetHealthReport;
@@ -240,12 +241,8 @@ export async function runFleetHealth(
   const deadlineFired = (): boolean => deps.signal?.aborted === true;
   let aborted = deadlineFired();
   if (aborted) gaps.push("the collector deadline passed before any read began");
-  const budget = aborted ? null : await deps.budget();
-  if (budget !== null && budget.remaining < MIN_GRAPHQL_BUDGET) {
-    throw new BudgetError(
-      `GitHub's GraphQL budget is ${budget.remaining} (< ${MIN_GRAPHQL_BUDGET}) until ${budget.resetAt}; a run would starve every other agent on this token`,
-    );
-  }
+  const budgets = await readBudgets(deps, aborted);
+  gateBudgets(budgets);
   // The deadline can also fire while the budget read is pending; the captured
   // flag above cannot see that, so re-read the live signal before dispatching.
   if (!aborted && deadlineFired()) {
@@ -261,11 +258,8 @@ export async function runFleetHealth(
     );
   }
   const asOf = untilMs <= nowMs ? isoFromMs(untilMs) : undefined;
-  if (budget === null && !aborted) {
-    caveats.push(
-      "GitHub's GraphQL budget could not be read before the run, so it was not gated on.",
-    );
-  }
+  if (!aborted) caveats.push(...budgetCaveats(budgets));
+  const hub = await heldFor(deps, candidates.prs, aborted, caveats);
   const failed: number[] = [];
   const pastEndPrs: number[] = [];
   const failureReasons = new Set<string>();
@@ -290,7 +284,7 @@ export async function runFleetHealth(
           failed.push(l.number);
           return null;
         }
-        const heads = await deps.reviewedHeads(l.number);
+        const heads = await hub.reviewedHeads(l.number);
         // The deadline may have fired while `reviewedHeads` was pending; check
         // before either head-count branch retains this PR.
         if (deadlineFired()) {
@@ -302,6 +296,7 @@ export async function runFleetHealth(
           deps.driveRearms,
           l.number,
           deps.signal,
+          hub.comments(l.number),
         );
         const driveRearms = usableRearms(rearms, l.number, rearmGaps);
         // The ledger read is another outbound operation. Do not retain or
@@ -917,6 +912,8 @@ export async function realDeps(
     cfg,
     nowMs: () => currentMs(),
     budget: graphqlBudget,
+    restBudget,
+    ...hubDeps(`${repo.owner}/${repo.name}`, note),
     listCandidates: (w, limit) => listCandidatePrs(repo, w, limit),
     reviewedHeads: (n) => fetchReviewedHeads(repo, n),
     samplePr: (n, asOf) =>

@@ -1,6 +1,13 @@
 /** Forge-backed re-arm history; a missing ledger differs from an unreadable one. */
-import { readGitHubRepositoryLogin } from "../../../../shared/trusted-authors.ts";
-import { readLedgerSnapshot } from "./state/ledger-forge.ts";
+import {
+  type RepositoryAuthorTrust,
+  readGitHubRepositoryLogin,
+  repositoryAuthorTrust,
+} from "../../../../shared/trusted-authors.ts";
+import {
+  heldLedgerSnapshot,
+  readLedgerSnapshot,
+} from "./state/ledger-forge.ts";
 import type { LedgerSnapshot } from "./state/ledger.ts";
 
 export function rearmsFromSnapshot(
@@ -20,34 +27,57 @@ export function rearmsFromSnapshot(
     .map((e) => e.at);
 }
 
-export function forgeRearmReader(
-  repo: string,
-): (pr: number, signal?: AbortSignal) => Promise<string[] | string> {
+/**
+ * Reads one pull request's re-arms from its ledger. `held` is the comment
+ * listing the hub already holds; without it the forge's listing is read.
+ * One author trust serves the whole run, so a login whose permission was
+ * asked for one pull request is not asked again for the next.
+ */
+export type RearmReader = (
+  pr: number,
+  signal?: AbortSignal,
+  held?: readonly unknown[],
+) => Promise<string[] | string>;
+
+export function forgeRearmReader(repo: string): RearmReader {
   let login: Promise<string | null> | undefined;
-  return async (pr, signal) => {
-    if (signal?.aborted) return "the collector deadline passed";
-    login ??= readGitHubRepositoryLogin(
-      repo,
-      signal === undefined ? {} : { signal },
-    );
+  let trust: RepositoryAuthorTrust | undefined;
+  return async (pr, signal, held) => {
+    if (signal?.aborted) return DEADLINE;
+    login ??= readGitHubRepositoryLogin(repo, withSignal(signal));
     const selfLogin = await login;
-    if (signal?.aborted) return "the collector deadline passed";
+    if (signal?.aborted) return DEADLINE;
     if (selfLogin === null) return "the forge login could not be resolved";
+    trust ??= repositoryAuthorTrust(repo, withSignal(signal));
     return rearmsFromSnapshot(
-      await readLedgerSnapshot(String(pr), selfLogin, repo, signal),
+      held === undefined
+        ? await readLedgerSnapshot(String(pr), selfLogin, repo, signal, trust)
+        : await heldLedgerSnapshot(held, selfLogin, repo, trust, signal),
     );
   };
 }
 
+const DEADLINE = "the collector deadline passed";
+
+const withSignal = (signal: AbortSignal | undefined) =>
+  signal === undefined ? {} : { signal };
+
 /** Preserve an I/O dependency's diagnostic if it throws rather than returning one. */
 export async function readRearmsWithReason(
-  read: (pr: number, signal?: AbortSignal) => Promise<string[] | string | null>,
+  read: (
+    pr: number,
+    signal?: AbortSignal,
+    held?: readonly unknown[],
+  ) => Promise<string[] | string | null>,
   pr: number,
   signal?: AbortSignal,
+  held?: readonly unknown[],
 ): Promise<string[] | string> {
   try {
     return (
-      (await read(pr, signal)) ??
+      (await (held === undefined
+        ? read(pr, signal)
+        : read(pr, signal, held))) ??
       "the forge ledger history could not be established"
     );
   } catch (error) {
