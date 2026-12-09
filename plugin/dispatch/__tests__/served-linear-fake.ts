@@ -1,7 +1,7 @@
 /**
  * A fake Linear workspace behind a `LinearTransport`: it answers the
  * queries the served walk sends (the queue, the change probe, lookups by
- * key, one issue, an assignment's history) from an in-memory model of the
+ * key, one issue, an assignment's history, the team's lead) from an in-memory model of the
  * team's issues, and counts every request by operation name.
  */
 import { parseTrackerConfig } from "../../skills/do-item/scripts/lib/tracker/config.ts";
@@ -470,6 +470,19 @@ export class FakeLinear {
           },
         };
       }
+      case "TrackerTeamMember":
+        // Every assignment's actor is the team's lead.
+        return {
+          user:
+            variables.id === "lead"
+              ? {
+                  id: "lead",
+                  name: "lead",
+                  guest: false,
+                  teams: { nodes: [{ key: "ENG" }] },
+                }
+              : null,
+        };
       default:
         throw new Error(`the fake Linear does not answer ${op}`);
     }

@@ -28,7 +28,7 @@ import type {
   CoreTracker,
 } from "./facets/tracker.ts";
 import type { WithEstimate } from "./linear-facets.ts";
-import { poolQueries, poolFields } from "./linear-pool.ts";
+import { assignerReads, poolQueries, poolFields } from "./linear-pool.ts";
 import {
   dispatchCredential,
   dispatchPersistent,
@@ -434,6 +434,7 @@ export function queueOperations(opts: QueueOptions): QueueOperations {
   };
   return {
     dispatchSource: {
+      ...assignerReads({ team, transport, pageAll }),
       persistent: dispatchPersistent(transport),
       requirements,
       configure: (union) => demand.configure(union),

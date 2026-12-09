@@ -13,6 +13,9 @@
  */
 
 import { isRecord } from "../../../../../shared/guards.ts";
+import { currentMs } from "../../../../../shared/time.ts";
+import { readSignal, refuseStopped } from "./facets/bounds.ts";
+import { LinearApiError } from "./linear-transport.ts";
 import type { LinearTransport } from "./linear.ts";
 import { claimOperations } from "./linear-claim.ts";
 import {
@@ -24,6 +27,7 @@ import {
   type Assigner,
   type CanonicalState,
   CLOSED_STATE_TYPES,
+  type DispatchSource,
   type PoolQuery,
   type StateNames,
   TrackerRequestError,
@@ -263,6 +267,126 @@ function assigner(actor: unknown, key: string, team: string): Assigner {
   return teamMember(actor as Record<string, unknown> & { id: string }, team);
 }
 
+/**
+ * The actor of the newest history entry that assigned `key` to `assignee`
+ * (default: its current assignee), `null` when no user made it. Every gap
+ * throws, a definite absence as `AssignerUnknown`.
+ */
+async function latestAssigner(
+  opts: Pick<AssignedOptions, "team" | "transport" | "pageAll">,
+  key: string,
+  assignee: string | undefined,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  let current: unknown = null;
+  const nodes = await opts.pageAll(
+    opts.transport,
+    HISTORY_QUERY,
+    { id: key, team: opts.team },
+    (d) => {
+      const issue = field(d.issue, `issue ${key}`);
+      current = issue.assignee;
+      return issue.history;
+    },
+    `history of ${key}`,
+    signal,
+  );
+  if (current === null)
+    throw new AssignerUnknown(`issue ${key} is assigned to nobody`);
+  const user = field(current, `issue ${key} assignee`);
+  const who = assignee ?? user.id;
+  if (typeof who !== "string" || who === "" || !answers(user, who))
+    throw new AssignmentError(
+      `issue ${key}: its current assignee cannot be read`,
+    );
+  if (!names(user, who))
+    throw new AssignerUnknown(`issue ${key} is no longer assigned to ${who}`);
+  const latest = nodes
+    .map((n, i) => {
+      const node = field(n, `history of ${key}[${i}]`);
+      if (node.toAssignee !== null && !answers(node.toAssignee, who))
+        throw new AssignmentError(
+          `history of ${key}[${i}]: its assignment target cannot be read`,
+        );
+      return node;
+    })
+    .filter((n) => names(n.toAssignee, who))
+    .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
+    .at(-1);
+  if (latest === undefined)
+    throw new AssignerUnknown(
+      `issue ${key}: its history holds no assignment of ${who}; Linear omits property changes made in an issue's first three minutes, so once the issue is older than that, unassign it and assign it again to start a pickup`,
+    );
+  return latest.actor;
+}
+
+const MEMBER_QUERY = `
+query TrackerTeamMember($id: String!, $team: String!) {
+  user(id: $id) { ${ACTOR} }
+}`;
+
+/**
+ * How long a person's standing, as an assignment's history read carried
+ * it, answers `writeAccess` without a read of its own: the read that just
+ * named them as the assigner.
+ */
+const CARRIED_MS = 60_000;
+
+/**
+ * `assignedBy` in two parts, for a reader that keeps the assignment by the
+ * item's update time (`DispatchSource.assignmentActor`) and each person's
+ * standing for a while (`writeAccess`). The standing keeps its meaning: a
+ * non-guest member of the team. The history read carries it, so the
+ * `writeAccess` that follows it sends nothing; a later one reads the person
+ * alone (`TrackerTeamMember`).
+ */
+export function assignerReads(
+  opts: Pick<AssignedOptions, "team" | "transport" | "pageAll">,
+): Required<Pick<DispatchSource, "assignmentActor" | "writeAccess">> {
+  const carried = new Map<string, { at: number; trusted: boolean }>();
+  return {
+    async assignmentActor(key, assignee, options) {
+      const signal = readSignal(options);
+      refuseStopped(signal);
+      const actor = assigner(
+        await latestAssigner(opts, key, assignee, signal),
+        key,
+        opts.team,
+      );
+      carried.set(actor.id, { at: currentMs(), trusted: actor.trusted });
+      return { id: actor.id, name: actor.name };
+    },
+    async writeAccess(person, options) {
+      const signal = readSignal(options);
+      refuseStopped(signal);
+      const held = carried.get(person);
+      carried.delete(person);
+      const now = currentMs();
+      if (held !== undefined && held.at <= now && now - held.at < CARRIED_MS)
+        return held.trusted;
+      let data: unknown;
+      try {
+        data = await opts.transport(
+          MEMBER_QUERY,
+          { id: person, team: opts.team },
+          signal,
+        );
+      } catch (err) {
+        if (err instanceof LinearApiError && err.notFound) return false;
+        throw err;
+      }
+      const user = field(field(data, "data").user, `user ${person}`);
+      if (typeof user.id !== "string")
+        throw new AssignmentError(`user ${person}: its id cannot be read`);
+      field(user.teams, `user ${person}.teams`);
+      return teamMember(
+        user as Record<string, unknown> & { id: string },
+        opts.team,
+      ).trusted;
+    },
+  };
+}
+
 export function assignedOperations(
   opts: AssignedOptions,
 ): Pick<
@@ -379,49 +503,7 @@ export function assignedOperations(
       return ids.length;
     },
 
-    async assignedBy(key, assignee, signal) {
-      let current: unknown = null;
-      const nodes = await pageAll(
-        transport,
-        HISTORY_QUERY,
-        { id: key, team },
-        (d) => {
-          const issue = field(d.issue, `issue ${key}`);
-          current = issue.assignee;
-          return issue.history;
-        },
-        `history of ${key}`,
-        signal,
-      );
-      if (current === null)
-        throw new AssignerUnknown(`issue ${key} is assigned to nobody`);
-      const user = field(current, `issue ${key} assignee`);
-      const who = assignee ?? user.id;
-      if (typeof who !== "string" || who === "" || !answers(user, who))
-        throw new AssignmentError(
-          `issue ${key}: its current assignee cannot be read`,
-        );
-      if (!names(user, who))
-        throw new AssignerUnknown(
-          `issue ${key} is no longer assigned to ${who}`,
-        );
-      const latest = nodes
-        .map((n, i) => {
-          const node = field(n, `history of ${key}[${i}]`);
-          if (node.toAssignee !== null && !answers(node.toAssignee, who))
-            throw new AssignmentError(
-              `history of ${key}[${i}]: its assignment target cannot be read`,
-            );
-          return node;
-        })
-        .filter((n) => names(n.toAssignee, who))
-        .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
-        .at(-1);
-      if (latest === undefined)
-        throw new AssignerUnknown(
-          `issue ${key}: its history holds no assignment of ${who}; Linear omits property changes made in an issue's first three minutes, so once the issue is older than that, unassign it and assign it again to start a pickup`,
-        );
-      return assigner(latest.actor, key, team);
-    },
+    assignedBy: async (key, assignee, signal) =>
+      assigner(await latestAssigner(opts, key, assignee, signal), key, team),
   };
 }
