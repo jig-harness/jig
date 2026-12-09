@@ -125,12 +125,18 @@ writer left, or a repository declaration:
 - **`jig-scratch`**: `.context/scratch/`, where Jig's procedures write the
   files they never need again.
 - **`process-context`**: ignored content under `.context/` in a checkout
-  owned by the dispatched process runtime. This covers loose working files
-  and directories. Retained paths are `.context/unfiled/` for failed tracker
-  writes, `.context/facet-move/` for rollback records, and
-  `.context/scout-findings.md` for findings awaiting a tracker comment. These
-  paths keep a dispatched checkout in place, including when a legacy
-  archive would otherwise allow removal.
+  owned by the dispatched process runtime, which no other rule accounts
+  for: the loose working files and directories its agents write there
+  (gate output, message drafts, thread lists, closing reports), with no
+  mark needed. Retained paths are `.context/unfiled/` for failed tracker
+  writes, `.context/facet-move/` for rollback records,
+  `.context/scout-findings.md` for findings awaiting a tracker comment, and
+  `.context/decide/` for a decision sheet's source, the only copy when the
+  tracker could not hold the sheet. These paths keep a dispatched checkout
+  in place, including when a legacy archive would otherwise allow removal,
+  and so does a path under `.context/` that cannot be read. The rule applies
+  to the process runtime alone: in any other worktree, loose `.context/`
+  content still needs one of the rules above.
 - **`drive-handoff`**: a drive's handoff (`.context/pr-drive-<PR>.md`) that
   carries the machine block the drive writes in its first lines. Its
   narrative part is the drive's notes on rounds of a pull request that is

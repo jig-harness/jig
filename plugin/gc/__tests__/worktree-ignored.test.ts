@@ -83,9 +83,12 @@ describe("marked ignored content", () => {
     });
   });
 
-  test("a process-owned context still needs an independent preservation proof", () => {
+  test("a process-owned context's loose working files and directories are set aside", () => {
     const root = tree({
-      ".context/notes.md": "keep this\n",
+      ".context/gates.log": "gate output\n",
+      ".context/scratch-msg.txt": "commit message\n",
+      ".context/batch/notes.md": "working notes\n",
+      ".context/batch/nested/threads.json": "[]\n",
       ".context/scratch/reply.md": "discard this\n",
     });
     expect(
@@ -101,9 +104,75 @@ describe("marked ignored content", () => {
       ok: true,
       value: {
         rebuildable: [],
-        setAside: [{ path: ".context/scratch/", rule: "jig-scratch" }],
-        other: [".context/notes.md"],
+        setAside: [
+          { path: ".context/batch/", rule: "process-context" },
+          { path: ".context/gates.log", rule: "process-context" },
+          { path: ".context/scratch/", rule: "jig-scratch" },
+          { path: ".context/scratch-msg.txt", rule: "process-context" },
+        ],
+        other: [],
       },
+    });
+  });
+
+  test("loose context files listed one by one are set aside in a process-owned checkout", () => {
+    const root = tree({
+      ".context/err.txt": "error\n",
+      ".context/closing-report.json": "{}\n",
+    });
+    expect(
+      classifyIgnored(
+        root,
+        [".context/closing-report.json", ".context/err.txt"],
+        undefined,
+        undefined,
+        undefined,
+        true,
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        rebuildable: [],
+        setAside: [
+          { path: ".context/closing-report.json", rule: "process-context" },
+          { path: ".context/err.txt", rule: "process-context" },
+        ],
+        other: [],
+      },
+    });
+  });
+
+  test("a process-owned context keeps its retained records beside loose files", () => {
+    const root = tree({
+      ".context/gates.log": "gate output\n",
+      ".context/unfiled/pending.json": "{}\n",
+      ".context/decide/issue-7/decision.json": "{}\n",
+    });
+    expect(
+      classifyIgnored(
+        root,
+        [".context/"],
+        undefined,
+        undefined,
+        undefined,
+        true,
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        rebuildable: [],
+        setAside: [{ path: ".context/gates.log", rule: "process-context" }],
+        other: [".context/decide/", ".context/unfiled/"],
+      },
+    });
+  });
+
+  test("loose context files outside a process-owned checkout still veto", () => {
+    const root = tree({ ".context/gates.log": "gate output\n" });
+    expect(classify(root, [".context/"])).toEqual({
+      rebuildable: [],
+      setAside: [],
+      other: [".context/"],
     });
   });
 
@@ -153,9 +222,8 @@ describe("marked ignored content", () => {
       ok: true,
       value: {
         rebuildable: [],
-        setAside: [],
+        setAside: [{ path: ".context/CACHEDIR.TAG", rule: "process-context" }],
         other: [
-          ".context/CACHEDIR.TAG",
           ".context/facet-move/",
           ".context/scout-findings.md",
           ".context/unfiled/",

@@ -39,6 +39,9 @@ import { currentMs } from "../../shared/time.ts";
  * - `tracked-link`: a symbolic link whose target, resolved without leaving
  *   the worktree, is a path Git tracks at the worktree's HEAD; the link
  *   holds no data and its target comes back with a checkout;
+ * - `process-context`: under `.context/` in a checkout the dispatched
+ *   process runtime owns, where its agents write their working files, and
+ *   neither a retained record nor unreadable;
  * - `empty`: a directory with nothing in it.
  */
 export type SetAsideRule =
@@ -48,6 +51,7 @@ export type SetAsideRule =
   | "jig-scratch"
   | "drive-handoff"
   | "tracked-link"
+  | "process-context"
   | "empty";
 export interface SetAside {
   path: string;
@@ -411,20 +415,30 @@ function fileRule(scan: Scan, entry: string): SetAsideRule | null {
   if (trackedLink(scan, entry)) return "tracked-link";
   return null;
 }
-/** Records left for a later tracker write or to restore moved tracker fields. */
+/**
+ * The records under `.context/` a dispatched checkout keeps in place: a
+ * filing whose tracker write failed, the record that restores moved
+ * tracker fields, findings awaiting their tracker comment, and a decision
+ * sheet's source, the only copy when the tracker could not hold the sheet.
+ */
+const RETAINED_CONTEXT = [
+  "unfiled",
+  "facet-move",
+  "scout-findings.md",
+  "decide",
+] as const;
+/** Whether an entry is, or lies under, a record a dispatched checkout keeps. */
 export function retainedContextPath(entry: string): boolean {
   const [directory, name] = entry.split("/");
   return (
     directory === ".context" &&
-    (name === "unfiled" ||
-      name === "facet-move" ||
-      name === "scout-findings.md")
+    (RETAINED_CONTEXT as readonly string[]).includes(name ?? "")
   );
 }
 
 /** Whether a dispatched context directory contains a record the collector must keep. */
 function hasRetainedContextPath(scan: Scan): boolean {
-  for (const name of ["unfiled", "facet-move", "scout-findings.md"]) {
+  for (const name of RETAINED_CONTEXT) {
     try {
       lstatSync(join(scan.root, ".context", name));
       return true;
@@ -449,6 +463,38 @@ function processContext(
       return ok({ ...empty(), setAside: [{ path: entry, rule: mark }] });
   }
   return unmarkedDirectory(scan, entry);
+}
+
+/** Whether an entry is a dispatched checkout's working content under `.context/`. */
+function disposableContextEntry(scan: Scan, entry: string): boolean {
+  return (
+    scan.processOwned &&
+    entry.startsWith(".context/") &&
+    entry !== ".context/" &&
+    !retainedContextPath(entry)
+  );
+}
+/**
+ * In a dispatched checkout, set aside the working content under `.context/`
+ * no other rule accounted for: the agents' loose files and directories. A
+ * directory is set aside whole once it was read without an error; an
+ * unreadable path keeps its veto.
+ */
+function disposableContext(
+  scan: Scan,
+  entry: string,
+  content: IgnoredContent,
+): IgnoredContent {
+  if (!disposableContextEntry(scan, entry) || content.unreadable !== undefined)
+    return content;
+  const loose =
+    content.other.length > 0 ||
+    content.setAside.some((part) => part.rule === "process-context");
+  if (!loose) return content;
+  return {
+    ...empty(),
+    setAside: [{ path: entry, rule: "process-context" }],
+  };
 }
 
 /** Classify a dependency directory when rebuild inputs prove it can be restored. */
@@ -495,11 +541,14 @@ function classifyEntry(
   if (entry.endsWith("/")) {
     const own = directoryMark(scan.root, entry.slice(0, -1));
     if (own) return ok({ ...empty(), setAside: [{ path: entry, rule: own }] });
-    return unmarkedDirectory(scan, entry);
+    const listed = unmarkedDirectory(scan, entry);
+    return listed.ok
+      ? ok(disposableContext(scan, entry, listed.value))
+      : listed;
   }
   const rule = fileRule(scan, entry);
   if (rule) return ok({ ...empty(), setAside: [{ path: entry, rule }] });
-  return ok({ ...empty(), other: [entry] });
+  return ok(disposableContext(scan, entry, { ...empty(), other: [entry] }));
 }
 /**
  * Classify the ignored entries git lists for a worktree (`--directory`, so a
@@ -511,8 +560,10 @@ function classifyEntry(
  * only its literal path and descendants, without following links. A mark counts only as
  * the writer leaves it: a tool's cache by the tag it writes inside its
  * directory, never by its own `.gitignore`, and Jig's own working files
- * by `.context/scratch/`, a tag, or a handoff's machine block. A dispatched
- * process's `.context/` files need one of those independent proofs too. A link is
+ * by `.context/scratch/`, a tag, or a handoff's machine block. In a
+ * checkout the dispatched process runtime owns (`processOwned`), the rest
+ * of `.context/` is its agents' working content and is set aside too,
+ * except the retained records `retainedContextPath` names. A link is
  * never followed for a mark; it is resolved only to tell whether it points
  * at a path in `tracked`, the paths (files and directories, relative to
  * `root`) Git tracks at the worktree's HEAD. The walk fails `timed-out`
