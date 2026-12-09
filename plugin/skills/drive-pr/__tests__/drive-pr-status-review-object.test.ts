@@ -46,7 +46,7 @@ function review(
   commit: string,
   id = 1,
   at = "2026-11-11T09:04:00Z",
-  body = "",
+  body = "**Actionable comments posted: 0**",
 ) {
   return {
     id,
@@ -56,6 +56,11 @@ function review(
     submitted_at: at,
     body,
   };
+}
+
+/** The review the forge records for a reply in a thread: no body of its own. */
+function threadReply(commit: string, id: number) {
+  return review(commit, id, "2026-11-11T09:40:00Z", "");
 }
 
 /** A CodeRabbit review body (`fixtures/coderabbit/`) and its findings' keys. */
@@ -102,6 +107,35 @@ describe("a review-object reviewer (CodeRabbit's profile)", () => {
       "a posted review witnesses this head",
     );
     expect(reviewed.state).toBe("CONVERGED");
+  });
+
+  it("does not read a thread reply on the head as a review of it", async () => {
+    const failed = await gate({
+      checkRuns: [
+        rabbit({ conclusion: "neutral", title: "Review did not complete" }),
+      ],
+      reviews: [threadReply(HEAD, 1)],
+    });
+    expect(failed.state).toBe("REVIEWER_FAILED");
+    expectSpawnExit(failed, 7, "no review of this head");
+  });
+
+  it("does not let a thread reply on the head hide a later stale review", async () => {
+    const stale = await gate({
+      checkRuns: [rabbit()],
+      reviews: [review(PREV, 1, "2026-11-11T09:30:00Z"), threadReply(HEAD, 2)],
+    });
+    expect(stale.state).toBe("STALE_REVIEW");
+    expectSpawnExit(stale, 4);
+  });
+
+  it("reads an approval with no body as a review of the head", async () => {
+    const r = await gate({
+      checkRuns: [rabbit()],
+      reviews: [{ ...review(HEAD), state: "APPROVED", body: "" }],
+    });
+    expect(r.state).toBe("CONVERGED");
+    expect(r.reviewer.reviewedShaSource).toBe("review-object");
   });
 
   it("converges on a review object naming the head, with no sticky stamp", async () => {

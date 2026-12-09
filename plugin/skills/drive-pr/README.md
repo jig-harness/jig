@@ -212,7 +212,8 @@ reasons in one PR comment, with a marker for each finding.
 A reviewer that submits the forge's own pull-request reviews instead
 (`review.reviewer_evidence: review_object`) is read from two other
 witnesses: its check run on the head, and the commit its newest review names.
-A review naming the head is a review of it, and so is a run that completed on
+A `COMMENTED` review with no body, which is how a thread reply is recorded, is
+not counted. A review naming the head is a review of it, and so is a run that completed on
 the head with no later review, since such a reviewer posts nothing on a push
 it has nothing new to say about. A run titled `Review paused…` or `Review
 skipped…` stops the drive with [`REVIEW_SKIPPED`](../../protocol/drive-exits.md), naming which, except
