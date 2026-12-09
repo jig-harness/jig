@@ -247,7 +247,11 @@ async function followUpEpic(
     token,
     recordedDestination(markers),
   );
-  if (found !== null) return found;
+  if (found !== null) {
+    // A destination an earlier run found may have closed, been assigned or started since.
+    await openFollowUp(tracker, found, o.issue);
+    return found;
+  }
   const filed = await tracker.createIssue({
     title: o.to.newEpic.title,
     description: [
@@ -294,7 +298,7 @@ export async function runMove(
   await assertNotStarted(tracker, o.issue, run);
   const token = moveToken(epic, o.issue, o.to);
   const markers = movesMarkers(await tracker.listComments(epic), token);
-  if (!recordStands(markers))
+  if (!recordStands(markers, run.digest))
     await tracker.postComment(epic, recordBody(snap, o, run));
   landed();
   try {

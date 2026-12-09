@@ -18,6 +18,7 @@ import type { IssueComment } from "../../../do-item/scripts/lib/tracker/port.ts"
 export interface MoveMarker {
   token: string;
   issue?: string;
+  digest?: string;
   destination?: string;
   retracted?: true;
 }
@@ -67,12 +68,23 @@ export function movesMarkers(
     .filter((m): m is MoveMarker => m !== null && m.token === token);
 }
 
-/** Whether the record stands: the newest of the record and its retractions is a record. */
-export function recordStands(markers: readonly MoveMarker[]): boolean {
+/**
+ * Whether the record stands: the newest of the record and its retractions is a
+ * record, and, when `digest` is given, it is the record of that approval. A
+ * move approved again under another digest records the approval it executes.
+ */
+export function recordStands(
+  markers: readonly MoveMarker[],
+  digest?: string,
+): boolean {
   const last = markers.findLast(
     (m) => m.issue !== undefined || m.retracted === true,
   );
-  return last !== undefined && last.retracted !== true;
+  return (
+    last !== undefined &&
+    last.retracted !== true &&
+    (digest === undefined || last.digest === digest)
+  );
 }
 
 /** The follow-up epic an earlier run recorded, the newest. */

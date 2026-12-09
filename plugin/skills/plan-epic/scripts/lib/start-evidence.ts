@@ -22,7 +22,11 @@ import {
 } from "../../../do-item/scripts/lib/tracker/github/refs.ts";
 import { openTracker } from "../../../do-item/scripts/lib/tracker/index.ts";
 import { issueKeysOrNull } from "../../../do-item/scripts/lib/tracker/keys.ts";
-import type { Tracker } from "../../../do-item/scripts/lib/tracker/port.ts";
+import type {
+  IssueComment,
+  Tracker,
+} from "../../../do-item/scripts/lib/tracker/port.ts";
+import { trustedComment } from "./move-record.ts";
 import { forgeReads } from "../../../do-item/scripts/linked-pr.ts";
 
 /**
@@ -36,9 +40,12 @@ export type StartEvidence = (key: string) => Promise<string | null>;
  * recorded `claimed` or `unresolved`, or has no outcome yet, is live; only a
  * released one is over.
  */
-export function liveClaim(comments: ReadonlyArray<{ body: string }>): boolean {
+export function liveClaim(comments: readonly IssueComment[]): boolean {
   const released = new Set<string>();
   for (const c of comments) {
+    // Only the planner's credential or a trusted author can end a claim; a
+    // marker-shaped outcome from anyone else must not free a live one.
+    if (!trustedComment(c)) continue;
     const outcome = readClaimOutcome(c.body);
     if (outcome?.outcome === "released") released.add(outcome.attempt);
   }
@@ -85,11 +92,7 @@ export function defaultStartEvidence(
 ): StartEvidence {
   return async (key) => {
     const tracker = open();
-    if (
-      liveClaim(
-        (await tracker.listComments(key)).map((c) => ({ body: c.body })),
-      )
-    )
+    if (liveClaim(await tracker.listComments(key)))
       return "a live claim marker is on it";
     return linkedPullRequest(tracker, key);
   };
