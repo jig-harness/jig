@@ -26,6 +26,8 @@
  *       link_types: { blocks: [Blocks, { name: Depends, inverted: true }], related: Relates }
  *       field_labels: { Size: "size:" }
  *       pool_issue_types: [Task, Bug]
+ *     linear:                  # Linear only (`linear-settings.ts`)
+ *       app: { client_id: <reference>, client_secret: <reference> }  # user file only
  *
  * Every field is optional here; an operation that needs one it lacks fails
  * with a message naming the field.
@@ -51,6 +53,7 @@ import { type GitHubSettings, parseGitHubSettings } from "./github/settings.ts";
 import { gitHubModel } from "./github/model.ts";
 import { type JiraSettings, parseJiraSettings } from "./jira/settings.ts";
 import { jiraStateMaps } from "./jira/state-maps.ts";
+import { type LinearSettings, parseLinearSettings } from "./linear-settings.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
 import {
   entryLabels,
@@ -79,6 +82,8 @@ export interface TrackerConfig {
   github: GitHubSettings;
   /** The Jira adapter's settings, defaults filled in. */
   jira: JiraSettings;
+  /** The Linear adapter's settings; absent where a caller builds a configuration by hand. */
+  linear?: LinearSettings;
   /** `issue_tracker.facets`, checked against the adapter; a facet left out keeps its default. */
   facets: FacetEntries;
   /** `issue_tracker.types`: work type → the labels that mark it; `null` when unset. */
@@ -460,6 +465,7 @@ export function parseTrackerConfig(
     ...(personChecks === undefined ? {} : { personChecks }),
     github,
     jira,
+    linear: parseLinearSettings(section.linear),
     facets,
     types: typeLabelsOf(section.types),
     taxonomy: taxonomyOf(section.taxonomy),

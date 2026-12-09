@@ -168,6 +168,14 @@ describe("the fields only the host sets", () => {
     ["drive.codex_pass_args", "drive:\n  codex_pass_args: []\n"],
     ["drive.codex_bypass", "drive:\n  codex_bypass: true\n"],
     ["drive.codex_bypass", "drive:\n  codex_bypass: false\n"],
+    [
+      "issue_tracker.linear.app.client_id",
+      "issue_tracker:\n  linear:\n    app:\n      client_id: op://vault/app/id\n",
+    ],
+    [
+      "issue_tracker.linear.app.client_secret",
+      "issue_tracker:\n  linear:\n    app:\n      client_secret: op://vault/app/secret\n",
+    ],
   ])("a repository's file refuses %s: %j", (field, text) => {
     repository(text);
     expect(() => loadLayeredConfig(repo, hostEnv())).toThrow(field);

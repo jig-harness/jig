@@ -202,6 +202,9 @@ export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
  */
 const HOST_TRUST = "is the host's choice of how far it trusts a drive's passes";
 
+/** A credential reference the host resolves; a repository's file names none. */
+const HOST_CREDENTIAL = "names a credential the host holds";
+
 /**
  * Fields only the user file (or one run) may set, and why; a repository's
  * file refuses them. They describe one person's machine, which a repository's
@@ -212,6 +215,8 @@ const USER_ONLY: Readonly<Record<string, string>> = {
   "drive.pass_args": HOST_TRUST,
   "drive.codex_pass_args": HOST_TRUST,
   "drive.codex_bypass": HOST_TRUST,
+  "issue_tracker.linear.app.client_id": HOST_CREDENTIAL,
+  "issue_tracker.linear.app.client_secret": HOST_CREDENTIAL,
 };
 
 /** The fields a repository's file refuses (`USER_ONLY`). */

@@ -1,0 +1,126 @@
+import { describe, expect, it } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import {
+  credentialRoute,
+  LINEAR_CREDENTIAL_ROUTES,
+  TEAM_VISIBLE_OPERATION,
+} from "../scripts/lib/tracker/linear-credential-routes.ts";
+
+const PLUGIN = join(import.meta.dir, "..", "..", "..");
+const TRACKER = join(PLUGIN, "skills", "do-item", "scripts", "lib", "tracker");
+
+/** Every TypeScript source file under `dir`, tests and other trackers' adapters aside. */
+function sources(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (
+        ["__tests__", "node_modules", "github", "jira", "hub"].includes(
+          entry.name,
+        )
+      )
+        continue;
+      out.push(...sources(path));
+    } else if (entry.name.endsWith(".ts")) out.push(path);
+  }
+  return out;
+}
+
+/** The files that send Linear documents: the adapter's own, and any other that takes a Linear transport. */
+const linearFiles = sources(PLUGIN).filter((file) => {
+  const text = readFileSync(file, "utf8");
+  return (
+    (file.startsWith(TRACKER) && /[/\\]linear[^/\\]*\.ts$/.test(file)) ||
+    text.includes("LinearTransport")
+  );
+});
+
+/** The operation names a file's documents carry, literally or through the queue's name builder. */
+function operationsIn(text: string): string[] {
+  const names = [
+    ...text.matchAll(/\b(?:query|mutation)\s+([A-Z]\w*)\s*[({]/g),
+  ].map((m) => m[1] as string);
+  const built = [...text.matchAll(/queueQueryOf\(\s*"(\w+)"/g)].map(
+    (m) => m[1] as string,
+  );
+  return [...names, ...built];
+}
+
+/** A document whose name is not written out, which `operationsIn` cannot read. */
+function dynamicNames(text: string): number {
+  return [...text.matchAll(/\b(?:query|mutation)\s+\$\{/g)].length;
+}
+
+describe("the Linear credential map", () => {
+  it("names every Linear operation the source sends, so a new one must choose its credential", () => {
+    const found = new Set<string>();
+    for (const file of linearFiles)
+      for (const name of operationsIn(readFileSync(file, "utf8")))
+        found.add(name);
+    expect(found.size).toBeGreaterThan(40);
+    const missing = [...found].filter(
+      (name) => !Object.hasOwn(LINEAR_CREDENTIAL_ROUTES, name),
+    );
+    expect(missing).toEqual([]);
+  });
+
+  it("lists no operation the source no longer sends", () => {
+    const found = new Set<string>([TEAM_VISIBLE_OPERATION]);
+    for (const file of linearFiles)
+      for (const name of operationsIn(readFileSync(file, "utf8")))
+        found.add(name);
+    const stale = Object.keys(LINEAR_CREDENTIAL_ROUTES).filter(
+      (name) => !found.has(name),
+    );
+    expect(stale).toEqual([]);
+  });
+
+  it("knows every document whose name is built rather than written", () => {
+    const dynamic = Object.fromEntries(
+      linearFiles
+        .map((file) => [
+          relative(PLUGIN, file),
+          dynamicNames(readFileSync(file, "utf8")),
+        ])
+        .filter(([, n]) => n !== 0),
+    );
+    // The queue's builder (its names read by `queueQueryOf("…"`) and the
+    // application's team probe; a new builder must be taught to the scan.
+    expect(dynamic).toEqual({
+      "skills/do-item/scripts/lib/tracker/linear-queue.ts": 1,
+      "skills/do-item/scripts/lib/tracker/linear-routed-transport.ts": 1,
+    });
+  });
+
+  it("sends every mutation on the personal key", () => {
+    const mutations = linearFiles.flatMap((file) =>
+      [...readFileSync(file, "utf8").matchAll(/\bmutation\s+([A-Z]\w*)/g)].map(
+        (m) => m[1] as string,
+      ),
+    );
+    expect(mutations.length).toBeGreaterThan(5);
+    for (const name of mutations)
+      expect([name, LINEAR_CREDENTIAL_ROUTES[name]]).toEqual([
+        name,
+        "personal",
+      ]);
+  });
+
+  it("routes by the document: a listed read on the application, anything else on the personal key", () => {
+    expect(
+      credentialRoute("\nquery TrackerQueue($f: IssueFilter!) { x }"),
+    ).toBe("application");
+    expect(credentialRoute("query TrackerViewer { viewer { id } }")).toBe(
+      "personal",
+    );
+    // A mutation goes on the personal key whatever it is named.
+    expect(credentialRoute("mutation TrackerQueue { x }")).toBe("personal");
+    expect(credentialRoute("query { issue(id: 1) { id } }")).toBe("personal");
+    expect(credentialRoute("query SomethingNew { x }")).toBe("personal");
+    expect(
+      credentialRoute("# a note\nquery TrackerIssue($id: String!) { x }"),
+    ).toBe("application");
+  });
+});

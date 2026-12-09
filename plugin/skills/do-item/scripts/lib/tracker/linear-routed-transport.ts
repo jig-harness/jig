@@ -1,0 +1,316 @@
+/**
+ * The Linear transport of a host that configures a Linear application
+ * (`issue_tracker.linear.app`) beside its personal key: each call goes on
+ * the credential `linear-credential-routes.ts` names for its operation.
+ *
+ * A personal call goes through the personal transport unchanged. An
+ * application call goes through an HTTPS transport that sends the
+ * application's token (`linear-app-token.ts`) as `Bearer`, under the
+ * application's own ledger key and allowances, through the same budget,
+ * deadline, retry and hold as every Linear call. It falls back to the
+ * personal key, for that call only, when:
+ *
+ * - the configured team is not visible to the application (it sees public
+ *   teams only): checked once on the application token, recorded in the
+ *   cache with the time, and checked again after `TEAM_RECHECK_MS`; a new
+ *   or changed record prints one note, so the fallback is never silent and
+ *   is said once, not on every tick;
+ * - no token can be obtained, or Linear refuses a token obtained again after
+ *   it refused the first: one note per reason per process, never the secret,
+ *   and the application is not asked again for `FAILURE_HOLD_MS`;
+ * - the application answers `not-found`: an entity of a team it cannot see,
+ *   reached from the configured one, is read as the personal key reads it.
+ *
+ * A rate-limited application credential fails as any spent credential does
+ * (`TrackerRateLimited`): its reads never move onto the person's allowance.
+ * A transport built without a team keeps every call on the personal key.
+ */
+
+import { log } from "../../../../../shared/log.ts";
+import {
+  type BudgetGovernor,
+  defaultGovernor,
+} from "../../../../../shared/outbound/budget.ts";
+import type { CallRecord } from "../../../../../shared/outbound/ledger.ts";
+import { currentMs } from "../../../../../shared/time.ts";
+import {
+  APP_ALLOWANCES,
+  type AppToken,
+  type AppTokenSource,
+  appTokenDir,
+  appTokenSource,
+  FAILURE_HOLD_MS,
+  type ReferenceResolver,
+  TEAM_RECHECK_MS,
+} from "./linear-app-token.ts";
+import {
+  credentialRoute,
+  TEAM_VISIBLE_OPERATION,
+} from "./linear-credential-routes.ts";
+import type { LinearAppSettings } from "./linear-settings.ts";
+import {
+  defaultTransport,
+  dispatchCredential,
+  dispatchPersistent,
+  dispatchTagged,
+  httpTransport,
+  LinearApiError,
+  type LinearTransport,
+  resolveLinearToken,
+} from "./linear-transport.ts";
+
+/** Whether the application token can see a team: any node is a yes. */
+export const TEAM_VISIBLE_QUERY = `
+query ${TEAM_VISIBLE_OPERATION}($key: String!) {
+  teams(filter: { key: { eq: $key } }, first: 1) { nodes { id } }
+}`;
+
+export interface RoutedOptions {
+  /** The personal key's transport (or the command-line client's). */
+  readonly personal: LinearTransport;
+  readonly source: AppTokenSource;
+  /** The configured team; `null` keeps every call on the personal key. */
+  readonly team: string | null;
+  /** The transport that sends with an application token. */
+  readonly application: (token: AppToken) => LinearTransport;
+  /** Where a fallback is said; standard error when absent. */
+  readonly note?: (line: string) => void;
+  readonly clock?: () => number;
+}
+
+/** An application call's data, or why this call goes on the personal key (`null`: nothing to say). */
+type AppAnswer = { data: unknown } | { fallback: string | null; key: string };
+
+const refusedToken = (err: unknown): boolean =>
+  err instanceof LinearApiError &&
+  err.code === "unauthorized" &&
+  !err.noCredential;
+
+const notFound = (err: unknown): boolean =>
+  err instanceof LinearApiError && err.notFound;
+
+/** The transport that routes each call by its operation's credential. */
+export function routedTransport(options: RoutedOptions): LinearTransport {
+  const { personal, source, team } = options;
+  const clock = options.clock ?? currentMs;
+  const note = options.note ?? ((line: string) => log.warn(line));
+  const said = new Set<string>();
+  const say = (key: string, line: string | null) => {
+    if (line === null || said.has(key)) return;
+    said.add(key);
+    note(line);
+  };
+  const byToken = new Map<string, LinearTransport>();
+  const appTransport = (token: AppToken): LinearTransport => {
+    let transport = byToken.get(token.token);
+    if (transport === undefined) {
+      byToken.clear();
+      transport = options.application(token);
+      byToken.set(token.token, transport);
+    }
+    return transport;
+  };
+
+  // Tokens Linear keeps refusing are not obtained again for every call.
+  let refusedUntil = 0;
+  const tokenFallback = (reason: string): AppAnswer => ({
+    fallback: `Linear: the application token cannot be used (${reason}); its reads go on the personal key for now`,
+    key: `token:${reason}`,
+  });
+
+  /** Send on the application token; a refused token is obtained again once and the call sent once more. */
+  async function sendApp(
+    query: string,
+    variables: Record<string, unknown>,
+    signal: AbortSignal | undefined,
+  ): Promise<AppAnswer> {
+    let refused: string | undefined;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const token = await source.token(refused);
+      if (!token.ok) return tokenFallback(token.failure.reason);
+      try {
+        return {
+          data: await appTransport(token.value)(query, variables, signal),
+        };
+      } catch (err) {
+        if (!refusedToken(err)) throw err;
+        refused = token.value.token;
+      }
+    }
+    refusedUntil = clock() + FAILURE_HOLD_MS;
+    return tokenFallback("Linear refused a newly obtained token too");
+  }
+
+  let visibility: { at: number; visible: Promise<boolean | null> } | null =
+    null;
+
+  /** Whether the configured team is visible to the application; `null` when that could not be learned this time. */
+  async function checkTeam(
+    key: string,
+    signal: AbortSignal | undefined,
+  ): Promise<boolean | null> {
+    const known = source.team(key);
+    if (known !== null && clock() - known.checkedAt < TEAM_RECHECK_MS)
+      return known.visible;
+    const answer = await sendApp(TEAM_VISIBLE_QUERY, { key }, signal);
+    if (!("data" in answer)) {
+      say(answer.key, answer.fallback);
+      return null;
+    }
+    const visible = teamNodes(answer.data) > 0;
+    const change = await source.recordTeam(key, visible);
+    if (change !== "same")
+      note(
+        visible
+          ? `Linear: team ${key} is visible to the application; its reads go on the application token`
+          : `Linear: team ${key} is not visible to the application (an application sees public teams only); its reads go on the personal key`,
+      );
+    return visible;
+  }
+
+  function teamVisible(signal: AbortSignal | undefined) {
+    if (team === null) return Promise.resolve(false);
+    const now = clock();
+    if (visibility === null || now - visibility.at >= TEAM_RECHECK_MS) {
+      const visible = checkTeam(team, signal);
+      visibility = { at: now, visible };
+      // An unlearned or failed answer is asked again on the next call.
+      visible.then(
+        (v) => {
+          if (v === null) visibility = null;
+        },
+        () => {
+          visibility = null;
+        },
+      );
+    }
+    return visibility.visible;
+  }
+
+  const routed: LinearTransport = async (query, variables, signal) => {
+    if (credentialRoute(query) !== "application" || clock() < refusedUntil)
+      return personal(query, variables, signal);
+    if ((await teamVisible(signal)) !== true)
+      return personal(query, variables, signal);
+    const answer = await sendApp(query, variables, signal).catch(
+      (err: unknown): AppAnswer => {
+        if (!notFound(err)) throw err;
+        return { fallback: null, key: "not-found" };
+      },
+    );
+    if ("data" in answer) return answer.data;
+    say(answer.key, answer.fallback);
+    return personal(query, variables, signal);
+  };
+  return dispatchTagged(
+    routed,
+    dispatchCredential(personal),
+    dispatchPersistent(personal),
+  );
+}
+
+/** How many teams a visibility answer holds. */
+function teamNodes(data: unknown): number {
+  const teams =
+    typeof data === "object" && data !== null
+      ? (data as { teams?: { nodes?: unknown } }).teams
+      : undefined;
+  return Array.isArray(teams?.nodes) ? teams.nodes.length : 0;
+}
+
+/**
+ * Resolve a credential reference through the machine file's
+ * `credential_command`, as provider accounts' references are. Loaded only
+ * when a token must be obtained.
+ */
+export function machineResolver(
+  env: Record<string, string | undefined>,
+): ReferenceResolver {
+  return async (reference) => {
+    const [{ machineConfigPath, readMachineConfig }, provider, credentialEnv] =
+      await Promise.all([
+        import("../../../../../dispatch/lib/machine-config.ts"),
+        import("../../../../../dispatch/lib/provider-credential.ts"),
+        import("../../../../../dispatch/lib/credential-env.ts"),
+      ]);
+    const machine = readMachineConfig(machineConfigPath(env));
+    if (!machine.ok) return machine;
+    if (machine.value === null)
+      return {
+        ok: false,
+        failure: {
+          code: "credential-command",
+          reason: `no machine file (${machineConfigPath(env)}) names a credential_command`,
+        },
+      };
+    return provider.resolveCredential(
+      machine.value.credentials,
+      reference,
+      credentialEnv.credentialEnvOf(machine.value, env),
+    );
+  };
+}
+
+/** Whether the process has a personal Linear credential: a key, or the command-line client. */
+function hasPersonalCredential(env: Record<string, string | undefined>) {
+  return (
+    resolveLinearToken(env) !== null ||
+    Bun.which("linear", { PATH: env.PATH ?? "" }) !== null
+  );
+}
+
+export interface ConfiguredOptions {
+  readonly team: string | null;
+  readonly app: LinearAppSettings | null;
+  readonly env?: Record<string, string | undefined>;
+  readonly governor?: BudgetGovernor;
+  readonly fetchImpl?: typeof fetch;
+}
+
+/**
+ * The Linear transport a repository's configuration asks for: the
+ * environment's personal transport (`defaultTransport`), routed beside a
+ * Linear application when `app` is configured, a team is named and a
+ * personal credential exists; the personal transport alone otherwise.
+ */
+export function configuredTransport(
+  options: ConfiguredOptions,
+): LinearTransport {
+  const env = options.env ?? process.env;
+  const governor = options.governor ?? defaultGovernor();
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const personal = defaultTransport(env, governor, fetchImpl);
+  const { app, team } = options;
+  if (app === null || team === null || !hasPersonalCredential(env))
+    return personal;
+  return routedTransport({
+    personal,
+    team,
+    source: appTokenSource({
+      settings: app,
+      dir: appTokenDir(env),
+      resolve: machineResolver(env),
+      fetchImpl,
+    }),
+    application: applicationTransport(fetchImpl, governor),
+  });
+}
+
+/**
+ * The HTTPS transport an application token is sent with: as `Bearer`,
+ * under the application's ledger key and its own allowances, through
+ * `governor` as every Linear call is.
+ */
+export function applicationTransport(
+  fetchImpl: typeof fetch,
+  governor: BudgetGovernor | undefined,
+  record?: (event: CallRecord) => void,
+): (token: AppToken) => LinearTransport {
+  return (token) =>
+    httpTransport(token.token, fetchImpl, governor, {
+      authorization: `Bearer ${token.token}`,
+      credential: token.credential,
+      allowances: APP_ALLOWANCES,
+      ...(record === undefined ? {} : { record }),
+    });
+}

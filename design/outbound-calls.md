@@ -45,7 +45,7 @@ what a profile has to model.
 | GitHub, REST | Requests an hour (5,000 for a person's token); searches a minute | Whole, at the reset | `x-ratelimit-limit`, `-remaining`, `-reset` and `-resource` headers | 403 or 429 with no requests remaining |
 | GitHub, GraphQL | Points an hour, a query's points by the nodes it may return; about 10 seconds a query | Whole, at the reset | `rateLimit { cost remaining resetAt }` in the query | An error of type `RATE_LIMITED`; 502 or 504 for a query out of time |
 | GitHub, secondary limits | Requests at once, points a minute, content created a minute | Not stated | Not reported | 403 or 429, or a 200 with an error body; `retry-after` when the system sends it |
-| Linear | Requests an hour and complexity points an hour for a key (2,500 and 3,000,000 measured); 10,000 points for one query; a list with no page size is priced at 50 items | Continuously: the reset an answer names is a full refill away | `x-ratelimit-requests-*` and `x-ratelimit-complexity-*` headers, `x-complexity` for the query | 400 or 429 with the error code `RATELIMITED` |
+| Linear | Requests an hour and complexity points an hour for a key (2,500 and 3,000,000 measured), shared by all of one person's keys; an OAuth application's client-credentials token has its own (5,000 and 2,000,000); 10,000 points for one query; a list with no page size is priced at 50 items | Continuously: the reset an answer names is a full refill away | `x-ratelimit-requests-*` and `x-ratelimit-complexity-*` headers, `x-complexity` for the query | 400 or 429 with the error code `RATELIMITED` |
 | Jira Cloud | Request and cost limits that differ by authentication mode (OAuth or API token) and by endpoint | Not stated | Limit, remaining and reset headers and a reason header, where the system sends them; the profile lists which ones each authentication mode gets | 429 with `Retry-After`; the reason header tells an endpoint's throttle from a wider quota |
 | Notion | A budget per connection over a fixed 60-second window, sized by plan; a limit shared across the workspace; some endpoints with limits of their own | Whole, when the window ends | Not reported | 429 with `Retry-After`; the workspace limit refuses every connection at once |
 | Webhooks: ntfy, Slack, Discord | ntfy: requests and messages per visitor (a burst, then a steady rate, and a daily message count on the public server), a message's size (4,096 bytes before it becomes an attachment). Slack: about one message a second per incoming webhook, short bursts allowed. Discord: requests per webhook over a few seconds, and messages per channel a minute | Continuously (ntfy's and Discord's buckets), not stated (Slack) | Not reported (ntfy, Slack); Discord sends `x-ratelimit-*` headers, which the transport does not read | 429; Slack and Discord with `Retry-After` |
@@ -503,7 +503,9 @@ window is inferred from its unit and operation and marked as such.
   is kept under no credential, with no requests; `jig budget` lists such calls
   apart, under "no Linear key configured" with their callers, and labels a
   logged-in client's identity as that client's own login, so neither reads as
-  a key that keeps failing.
+  a key that keeps failing. A Linear application's token, which the Linear
+  adapter reads on beside the personal key, keeps its own rows under a key
+  derived from the application's client id, and `jig budget` names it.
 - A quota the last hour's spending would empty before it refills raises one
   [need](../GLOSSARY.md#need-class), a class of its own in the needs registry, naming
   the operations that spend it.
