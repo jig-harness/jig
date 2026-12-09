@@ -1,11 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
-import {
-  chmodSync,
-  mkdtempSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-} from "node:fs";
+import { mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -121,30 +115,63 @@ it("keeps a link unverifiable when the clone's object store cannot be read", asy
   expect(result.unverifiableReason).toContain("git cat-file");
 });
 
-// Root reads a file whatever its mode, so the unreadable index needs another user.
-it.skipIf(process.getuid?.() === 0)(
-  "keeps a link unverifiable when part of the history cannot be read without an error",
-  async () => {
-    const dir = mkdtempSync(join(tmpdir(), "verified-links-"));
-    cleanup.push(dir);
-    git(dir, "init", "-q");
-    git(dir, "commit", "-q", "--allow-empty", "-m", "one");
-    const older = git(dir, "rev-parse", "HEAD");
-    git(dir, "repack", "-q", "-a", "-d");
-    const packs = join(dir, ".git", "objects", "pack");
-    const index = readdirSync(packs).find((f) => f.endsWith(".idx"));
-    expect(index).toBeDefined();
-    git(dir, "commit", "-q", "--allow-empty", "-m", "two");
-    git(dir, "repack", "-q", "-d");
-    // The older pack's index is unreadable: git finds none of its objects and says nothing.
-    chmodSync(join(packs, index as string), 0);
-    const join_ = {
-      keys: null,
-      branchPattern: "",
-      pullRequests: [{ number: 7, head: "b", merged: { headOid: older } }],
-    };
-    const result = await verifiedLinks([7], join_, dir);
-    expect(result.prs).toEqual([7]);
-    expect(result.unverifiableReason).toContain("git rev-list");
-  },
-);
+it("keeps a link unverifiable when part of the history cannot be read without an error", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "verified-links-"));
+  cleanup.push(dir);
+  git(dir, "init", "-q");
+  git(dir, "commit", "-q", "--allow-empty", "-m", "one");
+  const older = git(dir, "rev-parse", "HEAD");
+  git(dir, "repack", "-q", "-a", "-d");
+  const packs = join(dir, ".git", "objects", "pack");
+  const index = readdirSync(packs).find((f) => f.endsWith(".idx"));
+  expect(index).toBeDefined();
+  git(dir, "commit", "-q", "--allow-empty", "-m", "two");
+  git(dir, "repack", "-q", "-d");
+  // The older pack has no index: git finds none of its objects and says nothing.
+  rmSync(join(packs, index as string));
+  const join_ = {
+    keys: null,
+    branchPattern: "",
+    pullRequests: [{ number: 7, head: "b", merged: { headOid: older } }],
+  };
+  const result = await verifiedLinks([7], join_, dir);
+  expect(result.prs).toEqual([7]);
+  expect(result.unverifiableReason).toContain("git rev-list");
+});
+
+it("keeps a link unverifiable when the read was cancelled", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "verified-links-"));
+  cleanup.push(dir);
+  git(dir, "init", "-q");
+  git(dir, "commit", "-q", "--allow-empty", "-m", "one");
+  const join_ = {
+    keys: null,
+    branchPattern: "",
+    pullRequests: [
+      { number: 7, head: "b", merged: { headOid: "d".repeat(40) } },
+    ],
+  };
+  const result = await verifiedLinks([7], join_, dir, AbortSignal.abort());
+  expect(result.prs).toEqual([7]);
+  expect(result.unverifiableReason).toContain("was cancelled");
+});
+
+it("keeps a link unverifiable when a promisor remote is enabled, and rules it out when disabled", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "verified-links-"));
+  cleanup.push(dir);
+  git(dir, "init", "-q");
+  git(dir, "commit", "-q", "--allow-empty", "-m", "one");
+  const join_ = {
+    keys: null,
+    branchPattern: "",
+    pullRequests: [
+      { number: 7, head: "b", merged: { headOid: "d".repeat(40) } },
+    ],
+  };
+  git(dir, "config", "remote.origin.promisor", "false");
+  expect((await verifiedLinks([7], join_, dir)).prs).toEqual([]);
+  git(dir, "config", "remote.origin.promisor", "true");
+  const partial = await verifiedLinks([7], join_, dir);
+  expect(partial.prs).toEqual([7]);
+  expect(partial.unverifiableReason).toContain("partial");
+});

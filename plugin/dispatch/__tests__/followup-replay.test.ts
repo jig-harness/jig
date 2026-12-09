@@ -177,7 +177,7 @@ describe("a follow-up whose launch never ran after its marker was posted", () =>
       expect.objectContaining({
         outcome: "waits",
         record: record.id,
-        detail: expect.stringContaining("git merge-base exited"),
+        detail: expect.stringContaining("the clone is partial"),
       }),
     );
     expect(claudeRuns(w)).toEqual([]);
