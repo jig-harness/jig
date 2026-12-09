@@ -15,11 +15,20 @@
  *   cache with the time, and checked again after `TEAM_RECHECK_MS`; a new
  *   or changed record prints one note, so the fallback is never silent and
  *   is said once, not on every tick;
- * - no token can be obtained, or Linear refuses a token obtained again after
- *   it refused the first: one note per reason per process, never the secret,
- *   and the application is not asked again for `FAILURE_HOLD_MS`;
- * - the application answers `not-found`: an entity of a team it cannot see,
- *   reached from the configured one, is read as the personal key reads it.
+ * - no token can be obtained (the request failed, a reference did not
+ *   resolve, the cache could not be locked or written), or Linear refuses a
+ *   token obtained again after it refused the first: one note per reason per
+ *   process, never the secret, and the application is not asked again for
+ *   `FAILURE_HOLD_MS`; any other error the application path throws that is
+ *   not Linear's answer falls back the same way, since a local fault of the
+ *   application's path must never fail a read the personal key can make;
+ * - the application answers `not-found`, or `FORBIDDEN` for the entity: an
+ *   entity of a team it cannot see, reached from the configured one, is read
+ *   as the personal key reads it.
+ *
+ * Only HTTP 401 or GraphQL `AUTHENTICATION_ERROR` is a refused token: a
+ * `FORBIDDEN` on one entity neither obtains a new token nor holds the
+ * application off.
  *
  * A rate-limited application credential fails as any spent credential does
  * (`TrackerRateLimited`): its reads never move onto the person's allowance.
@@ -30,6 +39,7 @@ import { log } from "../../../../../shared/log.ts";
 import {
   type BudgetGovernor,
   defaultGovernor,
+  TrackerRateLimited,
 } from "../../../../../shared/outbound/budget.ts";
 import type { CallRecord } from "../../../../../shared/outbound/ledger.ts";
 import { currentMs } from "../../../../../shared/time.ts";
@@ -81,13 +91,23 @@ export interface RoutedOptions {
 /** An application call's data, or why this call goes on the personal key (`null`: nothing to say). */
 type AppAnswer = { data: unknown } | { fallback: string | null; key: string };
 
-const refusedToken = (err: unknown): boolean =>
+/** Linear refused the token itself: HTTP 401, or GraphQL `AUTHENTICATION_ERROR`. */
+const refusedToken = (err: unknown): err is LinearApiError =>
   err instanceof LinearApiError &&
-  err.code === "unauthorized" &&
-  !err.noCredential;
+  !err.noCredential &&
+  (err.status === 401 || err.authentication);
 
-const notFound = (err: unknown): boolean =>
-  err instanceof LinearApiError && err.notFound;
+/** The application may not read what was asked (absent to it, or `FORBIDDEN`), while its token stands. */
+const unseen = (err: unknown): boolean =>
+  err instanceof LinearApiError &&
+  (err.notFound || (err.code === "unauthorized" && !refusedToken(err)));
+
+/** An error that is not Linear's answer (nor a spent allowance, which stays the application's own). */
+const localFault = (err: unknown): boolean =>
+  !(err instanceof LinearApiError) && !(err instanceof TrackerRateLimited);
+
+const message = (err: unknown): string =>
+  err instanceof Error ? err.message : String(err);
 
 /** The transport that routes each call by its operation's credential. */
 export function routedTransport(options: RoutedOptions): LinearTransport {
@@ -125,8 +145,9 @@ export function routedTransport(options: RoutedOptions): LinearTransport {
     signal: AbortSignal | undefined,
   ): Promise<AppAnswer> {
     let refused: string | undefined;
+    let refusal = "";
     for (let attempt = 0; attempt < 2; attempt++) {
-      const token = await source.token(refused);
+      const token = await source.token(refused, signal);
       if (!token.ok) return tokenFallback(token.failure.reason);
       try {
         return {
@@ -135,10 +156,14 @@ export function routedTransport(options: RoutedOptions): LinearTransport {
       } catch (err) {
         if (!refusedToken(err)) throw err;
         refused = token.value.token;
+        refusal = err.message;
       }
     }
     refusedUntil = clock() + FAILURE_HOLD_MS;
-    return tokenFallback("Linear refused a newly obtained token too");
+    return {
+      ...tokenFallback("Linear refused a newly obtained token too"),
+      fallback: `Linear: the application token cannot be used (Linear refused a newly obtained token too: ${refusal}); its reads go on the personal key for now`,
+    };
   }
 
   let visibility: { at: number; visible: Promise<boolean | null> } | null =
@@ -158,13 +183,16 @@ export function routedTransport(options: RoutedOptions): LinearTransport {
       return null;
     }
     const visible = teamNodes(answer.data) > 0;
-    const change = await source.recordTeam(key, visible);
-    if (change !== "same")
-      note(
-        visible
-          ? `Linear: team ${key} is visible to the application; its reads go on the application token`
-          : `Linear: team ${key} is not visible to the application (an application sees public teams only); its reads go on the personal key`,
+    const { change, written } = await source.recordTeam(key, visible);
+    const finding = visible
+      ? `Linear: team ${key} is visible to the application; its reads go on the application token`
+      : `Linear: team ${key} is not visible to the application (an application sees public teams only); its reads go on the personal key`;
+    if (!written)
+      say(
+        "team-unwritten",
+        `${finding} (the record could not be written to the application's cache, so the next process checks again)`,
       );
+    else if (change !== "same") note(finding);
     return visible;
   }
 
@@ -187,17 +215,27 @@ export function routedTransport(options: RoutedOptions): LinearTransport {
     return visibility.visible;
   }
 
+  /** The application path's answer; Linear's own failures thrown, a local fault a fallback. */
+  async function sendRouted(
+    query: string,
+    variables: Record<string, unknown>,
+    signal: AbortSignal | undefined,
+  ): Promise<AppAnswer> {
+    try {
+      if ((await teamVisible(signal)) !== true)
+        return { fallback: null, key: "team" };
+      return await sendApp(query, variables, signal);
+    } catch (err) {
+      if (unseen(err)) return { fallback: null, key: "unseen" };
+      if (localFault(err)) return tokenFallback(message(err));
+      throw err;
+    }
+  }
+
   const routed: LinearTransport = async (query, variables, signal) => {
     if (credentialRoute(query) !== "application" || clock() < refusedUntil)
       return personal(query, variables, signal);
-    if ((await teamVisible(signal)) !== true)
-      return personal(query, variables, signal);
-    const answer = await sendApp(query, variables, signal).catch(
-      (err: unknown): AppAnswer => {
-        if (!notFound(err)) throw err;
-        return { fallback: null, key: "not-found" };
-      },
-    );
+    const answer = await sendRouted(query, variables, signal);
     if ("data" in answer) return answer.data;
     say(answer.key, answer.fallback);
     return personal(query, variables, signal);
@@ -225,6 +263,7 @@ function teamNodes(data: unknown): number {
  */
 export function machineResolver(
   env: Record<string, string | undefined>,
+  root?: string,
 ): ReferenceResolver {
   return async (reference) => {
     const [{ machineConfigPath, readMachineConfig }, provider, credentialEnv] =
@@ -247,6 +286,8 @@ export function machineResolver(
       machine.value.credentials,
       reference,
       credentialEnv.credentialEnvOf(machine.value, env),
+      // The repository's checkout is untrusted: the command is not looked up in it.
+      root,
     );
   };
 }
@@ -261,6 +302,8 @@ function hasPersonalCredential(env: Record<string, string | undefined>) {
 
 export interface ConfiguredOptions {
   readonly team: string | null;
+  /** The repository's root, whose checkout the credential command is never looked up in; the working directory when absent. */
+  readonly root?: string;
   readonly app: LinearAppSettings | null;
   readonly env?: Record<string, string | undefined>;
   readonly governor?: BudgetGovernor;
@@ -289,7 +332,7 @@ export function configuredTransport(
     source: appTokenSource({
       settings: app,
       dir: appTokenDir(env),
-      resolve: machineResolver(env),
+      resolve: machineResolver(env, options.root),
       fetchImpl,
     }),
     application: applicationTransport(fetchImpl, governor),

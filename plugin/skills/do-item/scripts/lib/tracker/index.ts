@@ -101,11 +101,12 @@ function gitHub(
 }
 
 const ADAPTERS: Record<string, AdapterFactory> = {
-  linear: (config, _root, facets, signal) => {
+  linear: (config, root, facets, signal) => {
     const team = requireTeamKey(config);
     const transport = configuredTransport({
       team,
       app: config.linear?.app ?? null,
+      root,
     });
     return linearTracker({
       team,

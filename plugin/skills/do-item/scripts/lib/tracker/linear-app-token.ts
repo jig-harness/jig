@@ -19,12 +19,24 @@
  * reading the cache again once the lock is held, so processes that need a
  * token at once obtain it once.
  *
- * The token request is an outbound call: bounded by `TOKEN_TIMEOUT_MS`,
- * recorded in the outbound ledger under the application's credential as
- * `LinearAppToken`, and failing as one of the closed failure classes
- * (`shared/outbound/failure.ts`). The client id and secret are resolved only
- * when a token must be obtained. A process whose request failed answers
- * with that failure for `FAILURE_HOLD_MS` before it asks again.
+ * The token request is an outbound call: bounded by `TOKEN_TIMEOUT_MS` and
+ * the caller's signal, sent through the run's hold on Linear
+ * (`shared/outbound/hold.ts`), recorded in the outbound ledger under the
+ * application's credential as `LinearAppToken`, and failing as one of the
+ * closed failure classes (`shared/outbound/failure.ts`). It is not admitted
+ * by the request budget: Linear's OAuth endpoint is not counted in the
+ * GraphQL API's allowances the budget keeps, so admitting it would reserve
+ * a request it does not spend, and a held application credential would
+ * turn a renewal into a fallback onto the personal key. The client id and
+ * secret are resolved only when a token must be obtained.
+ *
+ * A process whose token could not be obtained (the request failed, a
+ * reference did not resolve, or the cache could not be locked or written)
+ * answers with that failure for `FAILURE_HOLD_MS` before it asks again. A
+ * wait for another process's lock that runs out, or a caller's cancellation,
+ * fails that call only: the lock's holder may be running a slow
+ * `credential_command`, so the waiter reads on the personal key and asks
+ * again on its next call.
  */
 
 import { createHash, randomUUID } from "node:crypto";
@@ -42,6 +54,7 @@ import { jigHome } from "../../../../../shared/config-layers.ts";
 import { rememberSecret } from "../../../../../shared/credentials.ts";
 import { swallow } from "../../../../../shared/errors.ts";
 import { withFileLock } from "../../../../../shared/file-lock.ts";
+import { guarded } from "../../../../../shared/outbound/hold.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
 import { credentialKey } from "../../../../../shared/outbound/budget.ts";
 import {
@@ -104,14 +117,23 @@ interface CacheFile {
 /** What a team record's write changed. */
 export type TeamChange = "new" | "changed" | "same";
 
+/** A team record's write: what it changed, and whether it reached the cache (a cache that cannot be locked or written keeps the old record). */
+export interface TeamWrite {
+  readonly change: TeamChange;
+  readonly written: boolean;
+}
+
 /** The application's token and team records, as the routed transport uses them. */
 export interface AppTokenSource {
-  /** A usable token: the held one while fresh, else a new one. `refused` names a token Linear refused, which is never handed out again. */
-  token(refused?: string): Promise<Outcome<AppToken, OutboundFailure["code"]>>;
+  /** A usable token: the held one while fresh, else a new one. `refused` names a token Linear refused, which is never handed out again; `signal` ends the wait and the request. */
+  token(
+    refused?: string,
+    signal?: AbortSignal,
+  ): Promise<Outcome<AppToken, OutboundFailure["code"]>>;
   /** The team's record; `null` when there is none. */
   team(key: string): TeamRecord | null;
-  /** Record whether the team is visible, and what that changed. */
-  recordTeam(key: string, visible: boolean): Promise<TeamChange>;
+  /** Record whether the team is visible, and what that changed; never fails. */
+  recordTeam(key: string, visible: boolean): Promise<TeamWrite>;
 }
 
 /** Resolves a credential reference to its value. */
@@ -211,12 +233,14 @@ function writeCache(file: string, dir: string, cache: CacheFile): void {
   }
 }
 
-/** Write the cache, or leave it as it was: a cache that cannot be written only means the next process asks for its own token. */
-function saveCache(file: string, dir: string, cache: CacheFile): void {
+/** Write the cache, or leave it as it was: a cache that cannot be written only means the next process asks for its own token. Whether it was written. */
+function saveCache(file: string, dir: string, cache: CacheFile): boolean {
   try {
     writeCache(file, dir, cache);
+    return true;
   } catch (error) {
     swallow(error, "an unwritten cache costs the next process a token request");
+    return false;
   }
 }
 
@@ -273,7 +297,7 @@ function grantOf(
 const tokenFailure = (
   code: OutboundFailure["code"],
   reason: string,
-  extra: { sent?: boolean } = {},
+  extra: { sent?: boolean; cause?: unknown } = {},
 ) => ({
   ok: false as const,
   failure: outboundFailure(code, `Linear's token request: ${reason}`, extra),
@@ -283,20 +307,26 @@ const tokenFailure = (
 async function requestToken(
   fetchImpl: typeof fetch,
   form: URLSearchParams,
+  signal: AbortSignal | undefined,
 ): Promise<
   Outcome<{ accessToken: string; lifetimeMs: number }, OutboundFailure["code"]>
 > {
+  const deadline = AbortSignal.timeout(TOKEN_TIMEOUT_MS);
   let res: Response;
   try {
     res = await fetchImpl(LINEAR_TOKEN_URL, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: form.toString(),
-      signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
+      signal:
+        signal === undefined ? deadline : AbortSignal.any([deadline, signal]),
     });
   } catch (error) {
     const said = error instanceof Error ? error.message : String(error);
-    return tokenFailure("unreachable", `no answer (${said})`, { sent: true });
+    return tokenFailure("unreachable", `no answer (${said})`, {
+      sent: true,
+      cause: error,
+    });
   }
   let body: unknown = null;
   try {
@@ -338,9 +368,10 @@ async function resolveClient(
   return ok({ clientId: id.value, clientSecret: secret.value });
 }
 
-/** Obtain a new token: resolve the client, ask Linear, record the call. */
+/** Obtain a new token: resolve the client, ask Linear through the run's hold, record the call. */
 async function obtain(
   options: AppTokenOptions,
+  signal: AbortSignal | undefined,
 ): Promise<Outcome<AppToken, OutboundFailure["code"]>> {
   const client = await resolveClient(options.settings, options.resolve);
   if (!client.ok) return client;
@@ -361,11 +392,20 @@ async function obtain(
     client_secret: client.value.clientSecret,
     scope: "read",
   });
-  const answer = await recordAttempt(
-    observation,
-    () => requestToken(options.fetchImpl ?? fetch, form),
-    (a) => (a.ok ? null : a.failure.code),
-    options.record,
+  const answer = await guarded(
+    "linear",
+    () =>
+      recordAttempt(
+        observation,
+        () => requestToken(options.fetchImpl ?? fetch, form, signal),
+        (a) => (a.ok ? null : a.failure.code),
+        options.record,
+      ),
+    (a) => (a.ok ? null : a.failure),
+    (failure) => ({ ok: false as const, failure }),
+    signal,
+    // A request the caller cancelled says nothing of whether Linear answers.
+    (a) => !a.ok && signal?.aborted === true,
   );
   if (!answer.ok) return answer;
   rememberSecret(answer.value.accessToken);
@@ -376,6 +416,56 @@ async function obtain(
     obtainedAt,
     expiresAt: obtainedAt + answer.value.lifetimeMs,
   });
+}
+
+type TokenOutcome = Outcome<AppToken, OutboundFailure["code"]>;
+
+/** A renewal's outcome, and whether its failure holds the application off for `FAILURE_HOLD_MS`. */
+interface Renewal {
+  readonly outcome: TokenOutcome;
+  readonly holds: boolean;
+}
+
+const cancelled = (signal: AbortSignal | undefined): boolean =>
+  signal?.aborted === true;
+
+/** A failure that ends one call only: it does not hold the application off. */
+const passing = (outcome: TokenOutcome): Renewal => ({
+  outcome,
+  holds: false,
+});
+
+/** What a throw from the lock or the cache means: the caller's cancellation (this call only), else a token failure that holds the application off. */
+function renewalThrew(
+  error: unknown,
+  dir: string,
+  signal: AbortSignal | undefined,
+): Renewal {
+  const said = error instanceof Error ? error.message : String(error);
+  if (cancelled(signal))
+    return passing(
+      tokenFailure("unreachable", `cancelled (${said})`, { cause: error }),
+    );
+  return {
+    outcome: tokenFailure(
+      "local-contention",
+      `the token cache in ${dir} could not be locked or written (${said})`,
+      { cause: error },
+    ),
+    holds: true,
+  };
+}
+
+/** A wait for the lock that ended before it was taken: fails this call only. */
+function lockNotTaken(signal: AbortSignal | undefined): Renewal {
+  return passing(
+    cancelled(signal)
+      ? failed("unreachable", "cancelled while waiting for the token lock")
+      : failed(
+          "local-contention",
+          "another process held the Linear application's token lock past its wait",
+        ),
+  );
 }
 
 /** The token-holding source for one application, backed by its cache file. */
@@ -389,37 +479,44 @@ export function appTokenSource(options: AppTokenOptions): AppTokenSource {
     at: number;
     outcome: { ok: false; failure: OutboundFailure };
   } | null = null;
-  let pending: Promise<Outcome<AppToken, OutboundFailure["code"]>> | null =
-    null;
+  let pending: Promise<Renewal> | null = null;
   const usable = (t: AppToken | null, refused?: string): t is AppToken =>
     t !== null && t.token !== refused && fresh(t, clock());
 
-  /** Under the lock: the cache's token if another process renewed it, else a new one written to the cache. */
-  async function renew(refused?: string) {
-    const locked = await withFileLock(
-      file,
-      async () => {
-        const cache = readCache(file);
-        if (usable(cache.token, refused)) return ok(cache.token);
-        const got = await obtain(options);
-        if (got.ok)
-          saveCache(file, options.dir, { ...cache, token: got.value });
-        return got;
-      },
-      lock,
-    );
-    if (locked !== null) return locked.value;
+  /**
+   * Under the lock: the cache's token if another process renewed it, else a
+   * new one written to the cache. A lock or cache that cannot be used fails
+   * as a token failure, never as a throw.
+   */
+  async function renew(
+    refused: string | undefined,
+    signal: AbortSignal | undefined,
+  ): Promise<Renewal> {
+    let locked: { value: TokenOutcome } | null;
+    try {
+      locked = await withFileLock(
+        file,
+        async () => {
+          const cache = readCache(file);
+          if (usable(cache.token, refused)) return ok(cache.token);
+          const got = await obtain(options, signal);
+          if (got.ok)
+            saveCache(file, options.dir, { ...cache, token: got.value });
+          return got;
+        },
+        { ...lock, ...(signal === undefined ? {} : { signal }) },
+      );
+    } catch (error) {
+      return renewalThrew(error, options.dir, signal);
+    }
+    if (locked !== null)
+      return { outcome: locked.value, holds: !cancelled(signal) };
     const after = readCache(file).token;
-    return usable(after, refused)
-      ? ok(after)
-      : failed(
-          "local-contention",
-          "another process held the Linear application's token lock past its wait",
-        );
+    return usable(after, refused) ? passing(ok(after)) : lockNotTaken(signal);
   }
 
   return {
-    async token(refused) {
+    async token(refused, signal) {
       if (usable(held, refused)) return ok(held);
       const cached = readCache(file).token;
       if (usable(cached, refused)) {
@@ -428,13 +525,15 @@ export function appTokenSource(options: AppTokenOptions): AppTokenSource {
       }
       if (lastFailure !== null && clock() - lastFailure.at < FAILURE_HOLD_MS)
         return lastFailure.outcome;
-      pending ??= renew(refused).finally(() => {
+      pending ??= renew(refused, signal).finally(() => {
         pending = null;
       });
-      const got = await pending;
-      if (got.ok) held = got.value;
-      lastFailure = got.ok ? null : { at: clock(), outcome: got };
-      return got;
+      const { outcome, holds } = await pending;
+      if (outcome.ok) {
+        held = outcome.value;
+        lastFailure = null;
+      } else if (holds) lastFailure = { at: clock(), outcome };
+      return outcome;
     },
     team(key) {
       return readCache(file).teams[key] ?? null;
@@ -447,18 +546,26 @@ export function appTokenSource(options: AppTokenOptions): AppTokenSource {
           : known.visible === visible
             ? "same"
             : "changed";
-      await withFileLock(
-        file,
-        async () => {
-          const cache = readCache(file);
-          saveCache(file, options.dir, {
-            ...cache,
-            teams: { ...cache.teams, [key]: { visible, checkedAt: clock() } },
-          });
-        },
-        lock,
-      );
-      return change;
+      try {
+        const locked = await withFileLock(
+          file,
+          async () => {
+            const cache = readCache(file);
+            return saveCache(file, options.dir, {
+              ...cache,
+              teams: { ...cache.teams, [key]: { visible, checkedAt: clock() } },
+            });
+          },
+          lock,
+        );
+        return { change, written: locked?.value === true };
+      } catch (error) {
+        swallow(
+          error,
+          "a team record that cannot be kept is checked again by the next process",
+        );
+        return { change, written: false };
+      }
     },
   };
 }

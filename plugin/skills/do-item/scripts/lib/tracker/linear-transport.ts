@@ -123,6 +123,8 @@ export class LinearApiError extends OutboundError {
   // Declared fields, not parameter properties: the repository's TypeScript
   // settings allow erasable syntax only, and parameter properties generate code.
   readonly status: number | null;
+  /** Linear refused the credential itself (GraphQL `AUTHENTICATION_ERROR`), as against an entity it may not read (`FORBIDDEN`). */
+  readonly authentication: boolean;
   constructor(
     message: string,
     status: number | null,
@@ -133,10 +135,12 @@ export class LinearApiError extends OutboundError {
       sent?: boolean;
       retryAfterMs?: number | null;
       noCredential?: boolean;
+      authentication?: boolean;
     } = {},
   ) {
     super(code, message, extra);
     this.status = status;
+    this.authentication = extra.authentication === true;
   }
   get notFound(): boolean {
     return this.code === "not-found";
@@ -207,7 +211,15 @@ export function unwrapResponse(
       `Linear API errors: ${JSON.stringify(body.errors).slice(0, 500)}`,
       status,
       errorsClass(body.errors, status),
-      { retryAfterMs: retryAfter },
+      {
+        retryAfterMs: retryAfter,
+        authentication: body.errors.some(
+          (e) =>
+            isRecord(e) &&
+            isRecord(e.extensions) &&
+            e.extensions.code === "AUTHENTICATION_ERROR",
+        ),
+      },
     );
   return body.data;
 }

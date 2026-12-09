@@ -16,7 +16,12 @@ release: minor
   the host under `$JIG_HOME/linear-app/`, readable by the host user alone,
   and renewed a day before it expires. A team the application cannot see (an
   application sees public teams only) is read through the personal key, and
-  the process says so once. The application's calls are recorded in the
+  the process says so once. An issue of a team the application cannot see
+  is left out of a list the application reads (a queue, an issue's
+  relations, parent or children), so a workspace whose issues relate across
+  private and public teams should leave the setting unset. A token cache
+  that cannot be written never fails a read: the read goes on the personal
+  key. The application's calls are recorded in the
   cost ledger under their own credential, and `jig budget` names them
   ([configuration](../plugin/CONFIGURATION.md#a-linear-application-beside-the-personal-key)).
   A host without the setting sends every call on the personal key as

@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -14,6 +20,7 @@ import {
 } from "../../../shared/outbound/ledger.ts";
 import { ok } from "../../../shared/outcome.ts";
 import {
+  type AppToken,
   appCredential,
   appTokenSource,
   LINEAR_TOKEN_URL,
@@ -33,6 +40,7 @@ import {
   defaultTransport,
   dispatchCredential,
   httpTransport,
+  type LinearTransport,
 } from "../scripts/lib/tracker/linear-transport.ts";
 
 const PERSONAL = "lin_api_personal_0123456789";
@@ -76,6 +84,8 @@ interface Behaviour {
   appNotFound?: boolean;
   /** The token endpoint refuses the client. */
   tokenRefused?: boolean;
+  /** The application may not read the entity a read names (GraphQL `FORBIDDEN`). */
+  appForbidden?: boolean;
 }
 
 const graphQLError = (message: string, code: string | null, status = 200) =>
@@ -104,6 +114,8 @@ function appAnswer(
     });
   if (behaviour.appNotFound === true)
     return graphQLError("Entity not found: Issue", null);
+  if (behaviour.appForbidden === true && operation === "TrackerIssue")
+    return graphQLError("Forbidden", "FORBIDDEN");
   return null;
 }
 
@@ -148,7 +160,12 @@ const resolve = async (reference: string) =>
 /** A routed transport over `linear`, its calls recorded and its notes kept. */
 function routed(
   linear: ReturnType<typeof fakeLinear>,
-  options: { dir?: string; clock?: () => number; team?: string | null } = {},
+  options: {
+    dir?: string;
+    clock?: () => number;
+    team?: string | null;
+    application?: (token: AppToken) => LinearTransport;
+  } = {},
 ) {
   const records: CallRecord[] = [];
   const notes: string[] = [];
@@ -164,7 +181,9 @@ function routed(
       ...(options.clock === undefined ? {} : { clock: options.clock }),
     }),
     team: options.team === undefined ? "ENG" : options.team,
-    application: applicationTransport(linear.fetchImpl, undefined, record),
+    application:
+      options.application ??
+      applicationTransport(linear.fetchImpl, undefined, record),
     note: (line) => notes.push(line),
     ...(options.clock === undefined ? {} : { clock: options.clock }),
   });
@@ -258,7 +277,7 @@ describe("Linear calls with an application beside the personal key", () => {
       operation: "TrackerQueue",
     });
     expect(notes).toEqual([
-      "Linear: the application token cannot be used (Linear refused a newly obtained token too); its reads go on the personal key for now",
+      'Linear: the application token cannot be used (Linear refused a newly obtained token too: Linear API errors: [{"message":"Authentication required","extensions":{"code":"AUTHENTICATION_ERROR"}}]); its reads go on the personal key for now',
     ]);
   });
 
@@ -334,6 +353,92 @@ describe("Linear calls with an application beside the personal key", () => {
       { auth: PERSONAL, operation: "TrackerIssue" },
     ]);
   });
+
+  it("reads an entity the application is forbidden through the personal key, without a new token or holding the application off", async () => {
+    const linear = fakeLinear({ appForbidden: true });
+    const { transport, notes } = routed(linear);
+    expect(await transport(ISSUE, { id: "OPS-1" })).toEqual({
+      ok: "TrackerIssue",
+    });
+    await transport(QUEUE, {});
+    expect(linear.minted.n).toBe(1);
+    expect(linear.sent.slice(1)).toEqual([
+      { auth: "Bearer app-token-1-abcdefgh", operation: "TrackerIssue" },
+      { auth: PERSONAL, operation: "TrackerIssue" },
+      { auth: "Bearer app-token-1-abcdefgh", operation: "TrackerQueue" },
+    ]);
+    expect(notes.filter((n) => n.includes("cannot be used"))).toEqual([]);
+  });
+
+  it("reads through the personal key when the application's path fails with something other than Linear's answer", async () => {
+    const linear = fakeLinear();
+    const { transport, notes } = routed(linear, {
+      application: () => async () => {
+        throw new TypeError("a local fault");
+      },
+    });
+    expect(await transport(QUEUE, {})).toEqual({ ok: "TrackerQueue" });
+    expect(linear.sent).toEqual([
+      { auth: PERSONAL, operation: "TrackerQueue" },
+    ]);
+    expect(notes).toEqual([
+      "Linear: the application token cannot be used (a local fault); its reads go on the personal key for now",
+    ]);
+  });
+
+  const unprivileged = process.platform !== "win32" && process.getuid?.() !== 0;
+
+  it.skipIf(!unprivileged)(
+    "reads through the personal key when the token cache cannot be written",
+    async () => {
+      const linear = fakeLinear();
+      const dir = join(scratch(), "linear-app");
+      mkdirSync(dir, { recursive: true });
+      chmodSync(dir, 0o500);
+      try {
+        const { transport, notes } = routed(linear, { dir });
+        expect(await transport(QUEUE, {})).toEqual({ ok: "TrackerQueue" });
+        await transport(ISSUE, { id: "ENG-1" });
+        expect(linear.sent).toEqual([
+          { auth: PERSONAL, operation: "TrackerQueue" },
+          { auth: PERSONAL, operation: "TrackerIssue" },
+        ]);
+        expect(linear.minted.n).toBe(0);
+        expect(notes).toHaveLength(1);
+        expect(notes[0]).toContain("could not be locked or written");
+      } finally {
+        chmodSync(dir, 0o700);
+      }
+    },
+  );
+
+  it.skipIf(!unprivileged)(
+    "keeps reading on the application when a team record cannot be written, and says it was not recorded",
+    async () => {
+      const linear = fakeLinear();
+      let now = Date.parse("2026-12-09T12:00:00Z");
+      const dir = join(scratch(), "linear-app");
+      await routed(linear, { dir, clock: () => now }).transport(QUEUE, {});
+      now += DAY;
+      chmodSync(dir, 0o500);
+      try {
+        const { transport, notes } = routed(linear, { dir, clock: () => now });
+        expect(await transport(QUEUE, {})).toEqual({ ok: "TrackerQueue" });
+        expect(linear.sent.slice(-2)).toEqual([
+          {
+            auth: "Bearer app-token-1-abcdefgh",
+            operation: TEAM_VISIBLE_OPERATION,
+          },
+          { auth: "Bearer app-token-1-abcdefgh", operation: "TrackerQueue" },
+        ]);
+        expect(notes).toEqual([
+          "Linear: team ENG is visible to the application; its reads go on the application token (the record could not be written to the application's cache, so the next process checks again)",
+        ]);
+      } finally {
+        chmodSync(dir, 0o700);
+      }
+    },
+  );
 
   it("keeps every call on the personal key when built without a team", async () => {
     const linear = fakeLinear();
@@ -439,4 +544,50 @@ describe("the transport a repository's configuration builds", () => {
     // The dispatcher's snapshots stay keyed by the personal credential, as today.
     expect(dispatchCredential(transport)).toBe(PERSONAL_KEY);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "never runs a credential command found in the repository's checkout",
+    async () => {
+      const root = scratch();
+      const bin = join(root, "bin");
+      mkdirSync(bin, { recursive: true });
+      const command = join(bin, "repo-credential");
+      writeFileSync(
+        command,
+        `#!/bin/sh\ncase "$1" in *client-id) printf %s ${CLIENT_ID} ;; *) printf %s ${SECRET} ;; esac\n`,
+        { mode: 0o755 },
+      );
+      const reads = async (repositoryRoot?: string) => {
+        // Each read has its own Jig home, so no token is cached from the other.
+        const home = scratch();
+        writeFileSync(
+          join(home, "dispatch.yaml"),
+          `credential_command: ["repo-credential"]\n`,
+        );
+        const linear = fakeLinear();
+        const transport = configuredTransport({
+          team: "ENG",
+          app: SETTINGS,
+          env: {
+            LINEAR_API_KEY: PERSONAL,
+            JIG_HOME: home,
+            PATH: `${bin}:${process.env.PATH ?? ""}`,
+          },
+          governor: governor(),
+          fetchImpl: linear.fetchImpl,
+          ...(repositoryRoot === undefined ? {} : { root: repositoryRoot }),
+        });
+        await withLedgerWriter(
+          () => undefined,
+          async () => {
+            await transport(QUEUE, {});
+          },
+        );
+        return linear.sent.map((s) => s.auth.startsWith("Bearer "));
+      };
+      // Outside the working directory the command is found; inside the repository's root it is not.
+      expect(await reads()).toEqual([true, true]);
+      expect(await reads(root)).toEqual([false]);
+    },
+  );
 });

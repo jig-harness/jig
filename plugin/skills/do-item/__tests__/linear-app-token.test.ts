@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import {
+  chmodSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -8,6 +10,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { withFileLock } from "../../../shared/file-lock.ts";
+import { outboundFailure } from "../../../shared/outbound/failure.ts";
+import {
+  guarded,
+  holdUnanswered,
+  stopHolding,
+} from "../../../shared/outbound/hold.ts";
 import type { CallRecord } from "../../../shared/outbound/ledger.ts";
 import { failed, ok } from "../../../shared/outcome.ts";
 import {
@@ -212,6 +221,8 @@ describe("a Linear application's token", () => {
         record: (event) => records.push(event),
       }).token();
       expect([code, got.ok ? null : got.failure.code]).toEqual([code, code]);
+      if (code === "unreachable")
+        expect(got.ok ? null : got.failure.cause).toBeInstanceOf(Error);
       expect(got.ok ? "" : got.failure.reason).not.toContain(SECRET);
       expect(
         records.map((r) => [r.operation, r.credential, r.failure]),
@@ -247,10 +258,112 @@ describe("a Linear application's token", () => {
         record: () => undefined,
       });
     expect(open().team("ENG")).toBeNull();
-    expect(await open().recordTeam("ENG", false)).toBe("new");
-    expect(await open().recordTeam("ENG", false)).toBe("same");
+    expect(await open().recordTeam("ENG", false)).toEqual({
+      change: "new",
+      written: true,
+    });
+    expect(await open().recordTeam("ENG", false)).toEqual({
+      change: "same",
+      written: true,
+    });
     expect(open().team("ENG")?.visible).toBe(false);
-    expect(await open().recordTeam("ENG", true)).toBe("changed");
+    expect(await open().recordTeam("ENG", true)).toEqual({
+      change: "changed",
+      written: true,
+    });
     expect(statSync(appCacheFile(dir, SETTINGS)).mode & 0o777).toBe(0o600);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "fails as a token failure, never a throw, when its cache cannot be written, and is not asked again for a while",
+    async () => {
+      const dir = scratch();
+      mkdirSync(dir, { recursive: true });
+      chmodSync(dir, 0o500);
+      try {
+        const { forms, fetchImpl } = tokenEndpoint();
+        const source = appTokenSource({
+          settings: SETTINGS,
+          dir,
+          resolve,
+          fetchImpl,
+          record: () => undefined,
+        });
+        const got = await source.token();
+        expect(got.ok ? null : got.failure.code).toBe("local-contention");
+        expect(got.ok ? "" : got.failure.reason).toContain(
+          "could not be locked or written",
+        );
+        expect((await source.token()).ok).toBe(false);
+        expect(forms).toHaveLength(0);
+        expect(await source.recordTeam("ENG", true)).toEqual({
+          change: "new",
+          written: false,
+        });
+      } finally {
+        chmodSync(dir, 0o700);
+      }
+    },
+  );
+
+  it("stops waiting for another process's lock when the caller cancels, without holding the application off", async () => {
+    const dir = scratch();
+    const { forms, fetchImpl } = tokenEndpoint();
+    const source = appTokenSource({
+      settings: SETTINGS,
+      dir,
+      resolve,
+      fetchImpl,
+      record: () => undefined,
+    });
+    const release = Promise.withResolvers<void>();
+    const taken = Promise.withResolvers<void>();
+    const holder = withFileLock(
+      appCacheFile(dir, SETTINGS),
+      async () => {
+        taken.resolve();
+        await release.promise;
+      },
+      { root: dir, name: "linear-app" },
+    );
+    await taken.promise;
+    const began = performance.now();
+    const waited = await source.token(undefined, AbortSignal.timeout(100));
+    expect(waited.ok ? null : waited.failure.reason).toContain("cancelled");
+    expect(performance.now() - began).toBeLessThan(5_000);
+    release.resolve();
+    await holder;
+    // The cancellation held nothing off: the next call obtains a token.
+    const next = await source.token();
+    expect(next.ok && next.value.token).toBe("token-1-abcdefgh");
+    expect(forms).toHaveLength(1);
+  });
+
+  it("is not requested while the run holds Linear, which did not answer", async () => {
+    const holds = join(scratch(), "..", "holds.json");
+    holdUnanswered(holds);
+    try {
+      await guarded(
+        "linear",
+        async () => "no answer",
+        () => outboundFailure("unreachable", "Linear did not answer"),
+        () => "refused",
+      );
+      const { forms, fetchImpl } = tokenEndpoint();
+      const got = await appTokenSource({
+        settings: SETTINGS,
+        dir: scratch(),
+        resolve,
+        fetchImpl,
+        record: () => undefined,
+      }).token();
+      expect(got.ok ? null : got.failure.code).toBe("unreachable");
+      expect(got.ok ? "" : got.failure.reason).toContain(
+        "not asked again before the next",
+      );
+      expect(forms).toHaveLength(0);
+    } finally {
+      stopHolding();
+    }
   });
 });

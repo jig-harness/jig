@@ -204,6 +204,37 @@ describe("the fields only the host sets", () => {
     },
   );
 
+  test.each([
+    ["an empty issue_tracker section", "issue_tracker:\n"],
+    ["a null linear section", "issue_tracker:\n  linear: null\n"],
+    ["an empty drive section", "drive:\n"],
+  ])(
+    "a repository's file with %s loads on a host that sets none of the fields under it",
+    (_, text) => {
+      user("review:\n  bots: [user-bot]\n");
+      repository(text);
+      expect(() => loadLayeredConfig(repo, hostEnv())).not.toThrow();
+    },
+  );
+
+  test.each([
+    ["issue_tracker:\n"],
+    ["issue_tracker: null\n"],
+    ["issue_tracker:\n  linear: null\n"],
+    ["issue_tracker:\n  linear:\n    app: []\n"],
+  ])(
+    "a repository's file that would replace the host's Linear application is refused: %j",
+    (text) => {
+      user(
+        "issue_tracker:\n  linear:\n    app:\n      client_id: op://vault/app/id\n",
+      );
+      repository(text);
+      expect(() => loadLayeredConfig(repo, hostEnv())).toThrow(
+        "issue_tracker.linear.app.client_id",
+      );
+    },
+  );
+
   test("the repository's text a caller supplies is refused as its file is", () => {
     expect(() =>
       loadLayeredConfig(repo, hostEnv(), "drive:\n  pass_args: []\n"),

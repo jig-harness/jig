@@ -149,12 +149,12 @@ Command-line flags, where a script has them, override all three.
   name a credential the host holds. A repository's file refuses these fields with an error
   naming the field, whatever it sets them to (an empty list and `null`
   included), and so does a file `JIG_OVERLAY` names, which is the repository's
-  layer. A `drive` section in that layer that is not a mapping (`drive: null`,
-  or `drive:` with nothing under it) is refused the same way, since it would
-  replace the host's whole section, and so is an `issue_tracker`,
-  `issue_tracker.linear` or `issue_tracker.linear.app` section that is not
-  one. An environment variable may still set them
-  for one run.
+  layer. A section above one of them in that layer that is not a mapping
+  (`drive: null`, `drive:` or `issue_tracker:` with nothing under it,
+  `issue_tracker.linear: null`) is refused the same way where the host's
+  user file sets a field under it, since it would replace the host's whole
+  section; on a host whose user file sets none, the repository's file loads.
+  An environment variable may still set them for one run.
 - **Adoption is the repository's file.** A user file alone does not make a
   repository look adopted: `resolve-review-comments` and the tracker scripts
   still refuse to run without `.config/jig.yaml`. The skills that run on
@@ -1043,14 +1043,18 @@ everything that acts for a person on the personal key:
 
 | Operation | Credential |
 |-----------|------------|
-| Queue and pool reads, the assigned lane, issues and their children, parents and relations, assignment and state history, comments and attachments read, labels, states, projects and fields | the application token |
-| The user the key acts as (`viewer`), a claim's read-back of its own assignment, a person looked up for an assignment, a person's standing in the team | the personal key |
+| Queue and pool reads, the assigned lane, issues and their children, parents and relations, assignment and state history (with the standing in the configured team of the person who made each change), comments and attachments read, labels, states, projects and fields | the application token |
+| The user the key acts as (`viewer`), a claim's read-back of its own assignment, a person looked up for an assignment, a person's standing in the team asked on its own | the personal key |
 | Every write: answers sent with `jig send`, claims, starts and assignment changes, comments, issues created or updated, relations, attachments | the personal key |
 
 Every operation the adapter sends is named in one map
 (`skills/do-item/scripts/lib/tracker/linear-credential-routes.ts`), which a
 test holds to the adapter's documents, so a new operation must choose its
-credential; one it does not name goes on the personal key.
+credential; one it does not name goes on the personal key. The history
+reads judge whether the person who assigned an issue or moved its state is a
+member or a guest of the configured team on the application token. That
+answer is the same on either credential, since the configured team is read
+on the application only when the application can see it.
 
 - **The token.** It is asked for with scope `read`, lasts about 30 days and
   comes with no refresh token. It is kept for the host in
@@ -1063,13 +1067,16 @@ credential; one it does not name goes on the personal key.
   than a day of its lifetime is left (a tenth of the lifetime when that is
   shorter), under a machine-local lock, so processes that need one at once
   ask Linear once.
-- **When the token cannot be used.** A token Linear refuses is replaced
-  once and the read sent once more. A token request that fails, a
-  reference the credential command cannot resolve, or a second refusal
-  sends that read on the personal key, and the process says so on standard
-  error once per reason, never naming the secret, and sends its
-  application reads on the personal key for five minutes before it asks
-  again. A spent application limit
+- **When the token cannot be used.** A token Linear refuses (HTTP 401, or
+  an authentication error) is replaced once and the read sent once more. A
+  token request that fails, a reference the credential command cannot
+  resolve, a `$JIG_HOME/linear-app/` that cannot be locked or written, or a
+  second refusal sends that read on the personal key, and the process says
+  so on standard error once per reason, never naming the secret, and sends
+  its application reads on the personal key for five minutes before it
+  asks again. A process that waits for another to obtain the token, past
+  its wait, sends that one read on the personal key and asks again on its
+  next. A cache that cannot be written never fails a read. A spent application limit
   fails the read as a spent personal key does; its reads never move onto
   the person's limit.
 - **Private teams.** An application sees public teams only. Before its
@@ -1077,9 +1084,18 @@ credential; one it does not name goes on the personal key.
   `issue_tracker.team`, keeps the answer in the cache and asks again after a
   day. A team it cannot see is read through the personal key, said once
   when the answer is new or changes, not on every tick: a private team
-  needs the personal key. An issue of a team the application cannot see,
-  reached from the configured one, answers it "not found", and that read
-  is sent again on the personal key.
+  needs the personal key. A read of one issue of a team the application
+  cannot see, reached from the configured one, answers it "not found" (or
+  "forbidden"), and that read is sent again on the personal key.
+- **Issues across private and public teams.** A read that lists issues
+  (a team's queue, an issue's relations, its parent or children, the issues
+  that changed since the last tick) leaves out an issue of a team the
+  application cannot see, rather than reporting it: Linear answers the list
+  without it. So where issues of the configured team relate to issues of a
+  private team (a blocker, a parent, a sub-issue), the application's reads
+  miss those links and the dispatcher may start work a private issue
+  blocks. Such a workspace should leave `issue_tracker.linear.app` unset
+  until those reads are sent on the personal key.
 - **Budget.** The application's calls go through the same governed
   transport as every Linear call, under the application's own credential
   in the machine's budget record and the [cost ledger](#outbound-cost-reports),
