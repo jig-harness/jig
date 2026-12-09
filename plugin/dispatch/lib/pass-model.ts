@@ -5,7 +5,7 @@
 import { harnessOrDefault } from "../../shared/agent-harness/index.ts";
 import type { AgentHarness } from "../../shared/agent-harness/port.ts";
 import { isDrive, isInteractive } from "./launch-kind.ts";
-import type { LaunchRecord } from "./launches.ts";
+import type { LaunchRecord, LaunchExit } from "./launches.ts";
 
 /** Model and effort of an admitted headless route. The account's default stands in for an absent route model or one on another provider; a malformed one stays on the command, where the pass's model resolution refuses it. */
 export function headlessRoute(
@@ -32,22 +32,50 @@ export function headlessRoute(
 
 /** What the outcome log's `model` field says about a launch. */
 export interface LaunchedModel {
-  /** The model the pass's command line names; `null` when it names none. */
+  /** The model the pass's command line names; `null` when it names none, or when it could not be measured. */
   model: string | null;
   /** `harness-default`: the command line names no model (the harness's own default, unless the host's `drive.pass_args` name one). Absent beside a model, and on a row written before this was recorded, where `null` means not recorded. */
   modelSource?: "harness-default";
 }
 
-/** The model a record's pass is launched on, whichever source chose it: its route, its stage tier or its provider account's own `model`. */
-export function launchedModel(record: LaunchRecord): LaunchedModel {
-  const harness = harnessOrDefault(record.vendor);
-  let model: string | null;
-  if (isDrive(record)) model = record.provider?.model ?? null;
-  else if (isInteractive(record)) model = record.model;
-  else {
-    const routed =
-      record.action === "pickup" ? record.batchStageRoute === true : true;
-    model = headlessRoute(record, routed, harness.parseProviderModel).model;
-  }
+/** A model the record or the launch's exit measured: a value, or the harness's own default. */
+function measured(model: string | null): LaunchedModel {
   return model === null ? { model, modelSource: "harness-default" } : { model };
+}
+
+/**
+ * The model a record's pass is launched on, whichever source chose it: the
+ * exit the wrapper recorded, a drive's own decision, a route, a stage tier or
+ * its provider account's own `model`. `exit` is that launch's recorded exit,
+ * where the wrapper wrote one (`launches.ts`); absent for a row from before
+ * the wrapper recorded it and for a launch whose model it could not measure.
+ */
+export function launchedModel(
+  record: LaunchRecord,
+  exit?: Pick<LaunchExit, "model"> | null,
+): LaunchedModel {
+  if (exit?.model !== undefined) return measured(exit.model);
+  if (isDrive(record)) {
+    // The driver decides a drive's pass model, and reports it in the closing
+    // report the wrapper records on the exit. Without that, the account's own
+    // model is one the wrapper itself puts on the command; when there is none,
+    // nothing measured the choice, so null means not recorded.
+    const own = record.provider?.model ?? null;
+    return own === null ? { model: null } : { model: own };
+  }
+  if (isInteractive(record)) return measured(record.model);
+  const harness = harnessOrDefault(record.vendor);
+  const routed =
+    record.action === "pickup" ? record.batchStageRoute === true : true;
+  const derived = headlessRoute(
+    record,
+    routed,
+    harness.parseProviderModel,
+  ).model;
+  if (derived !== null) return measured(derived);
+  // A registered harness may fill the command's model from a routing cell the
+  // record does not hold, so an absent route model is not its default there.
+  return harness.parseProviderModel === undefined
+    ? measured(null)
+    : { model: null };
 }

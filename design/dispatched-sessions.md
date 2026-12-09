@@ -55,10 +55,11 @@ reads a transcript only when a run ended without a report; a run's tab
 closes on every exit; the process runtime is chosen in the host's
 [machine file](../plugin/CONFIGURATION.md#the-machines-dispatch-file),
 never by a repository, and became the default after a proof week on a host
-that dispatches ([The proof for the default](#the-proof-for-the-default)); dispatched sessions send no phone notices, and the
+that dispatches ([The proof for the default](#the-proof-for-the-default));
+dispatched sessions send no phone notices, and the
 [dispatch dashboard](dispatch-dashboard.md) is the signal; and `jig gc`'s
-own fixes (#990, #991) land before any step here that changes how sessions
-behave.
+own fixes (#990, #991) landed before any step here that changed how
+sessions behave.
 
 ## How it works
 
@@ -629,7 +630,7 @@ it still explains the dependencies:
 
 ## Left out
 
-- **`jig gc`'s own fixes** (#990, #991), which come first.
+- **`jig gc`'s own fixes** (#990, #991), which came first.
 - **The closing report as a protocol chapter.** The Jig Protocol (#1016) may
   make the report's shape one of its chapters; this design defines the
   fields only.
