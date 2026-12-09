@@ -201,6 +201,10 @@ export function pendingReview(value: unknown): boolean {
   );
 }
 
+/**
+ * A review's state, author and the commit it was left on (`null` when the
+ * forge names none), so a reader can count the distinct commits reviewed.
+ */
 export function reviewFact(value: unknown): FactWrite | null {
   const review = record(value);
   const id = itemKey(review?.id);
@@ -219,6 +223,7 @@ export function reviewFact(value: unknown): FactWrite | null {
     value: {
       state: review.state.toLowerCase(),
       author: typeof login === "string" ? login : null,
+      commit: typeof review.commit_id === "string" ? review.commit_id : null,
     },
     version,
   };
