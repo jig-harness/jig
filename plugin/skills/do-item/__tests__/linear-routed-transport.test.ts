@@ -77,6 +77,8 @@ function scratch(): string {
 interface Behaviour {
   /** The configured team is private: the application sees no team. */
   privateTeam?: boolean;
+  /** The visibility answer carries no team list at all. */
+  noTeamList?: boolean;
   /** Application tokens Linear refuses. */
   refused?: (token: string) => boolean;
   /** The application's allowance is spent. */
@@ -107,6 +109,8 @@ function appAnswer(
     return graphQLError("Authentication required", "AUTHENTICATION_ERROR", 401);
   if (behaviour.appLimited === true)
     return graphQLError("Rate limited", "RATELIMITED", 429);
+  if (operation === TEAM_VISIBLE_OPERATION && behaviour.noTeamList === true)
+    return Response.json({ data: { teams: null } });
   if (operation === TEAM_VISIBLE_OPERATION)
     return Response.json({
       data: {
@@ -333,6 +337,20 @@ describe("Linear calls with an application beside the personal key", () => {
       linear.sent.filter((s) => s.operation === TEAM_VISIBLE_OPERATION),
     ).toHaveLength(2);
     expect(dayLater.notes).toEqual([]);
+  });
+
+  it("treats a visibility answer with no team list as unlearned, not as a private team", async () => {
+    const linear = fakeLinear({ noTeamList: true });
+    const dir = join(scratch(), "linear-app");
+    const tick = routed(linear, { dir });
+    await tick.transport(QUEUE, {});
+    expect(tick.notes).toEqual([
+      "Linear: the team visibility answer for ENG held no team list; its reads go on the personal key for now",
+    ]);
+    await tick.transport(QUEUE, {});
+    expect(
+      linear.sent.filter((s) => s.operation === TEAM_VISIBLE_OPERATION),
+    ).toHaveLength(2);
   });
 
   it("keeps a spent application allowance its own: the read fails rather than move onto the person's", async () => {

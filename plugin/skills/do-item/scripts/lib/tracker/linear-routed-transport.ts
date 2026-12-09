@@ -187,7 +187,16 @@ export function routedTransport(options: RoutedOptions): LinearTransport {
       say(answer.key, answer.fallback);
       return null;
     }
-    const visible = teamNodes(answer.data) > 0;
+    const count = teamNodes(answer.data);
+    // An answer holding no team list says nothing about visibility.
+    if (count === null) {
+      say(
+        "team-unreadable",
+        `Linear: the team visibility answer for ${key} held no team list; its reads go on the personal key for now`,
+      );
+      return null;
+    }
+    const visible = count > 0;
     const { change, written } = await source.recordTeam(key, visible, signal);
     const finding = visible
       ? `Linear: team ${key} is visible to the application; its reads go on the application token`
@@ -269,13 +278,13 @@ export function routedTransport(options: RoutedOptions): LinearTransport {
   );
 }
 
-/** How many teams a visibility answer holds. */
-function teamNodes(data: unknown): number {
+/** How many teams a visibility answer holds; `null` when it carries no team list. */
+function teamNodes(data: unknown): number | null {
   const teams =
     typeof data === "object" && data !== null
       ? (data as { teams?: { nodes?: unknown } }).teams
       : undefined;
-  return Array.isArray(teams?.nodes) ? teams.nodes.length : 0;
+  return Array.isArray(teams?.nodes) ? teams.nodes.length : null;
 }
 
 /**
