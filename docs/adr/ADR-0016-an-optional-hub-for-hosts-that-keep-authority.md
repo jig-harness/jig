@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "Jig adds an optional shared control plane, the hub: a portable core behind small ports, its state partitioned per repository and per host, run by a process adapter (Bun and SQLite, in a container under its own OS user on a machine that runs sessions) and then a Cloudflare adapter, fed by the forge's and the tracker's signed webhooks with coalesced reads, a re-validation of active targets and an hourly reconciliation sweep, the shared reader of the forge and the tracker for enrolled dispatchers, and a change feed that wakes dispatchers and drive passes instead of their polling; hosts confirm every fact that gates a write on the forge at use and pin the hub's identity at enrollment; building it waits on a week's measurement of what hosts spend; it puts claims with leases in front of the forge and tracker claims, notices a stopped host, serves one view of every host and may offer work; no level of use requires it, hosts keep authority and their own credentials, and a hub that is down returns its hosts to dispatching alone"
 lifecycle: permanent
-version: "1.7"
-last_updated: 2026-12-08
+version: "1.8"
+last_updated: 2026-12-09
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -156,13 +156,17 @@ units off the webhook listener's event loop.
 - A [change feed](../../GLOSSARY.md) keeps a growing version per target and
   the kinds of fact that moved. Dispatchers, and drive passes on an
   enrolled host, wait on it from a cursor, a long poll as the baseline
-  with server-sent events and WebSocket connections as options. A dispatcher
-  reads through the hub; a drive pass reads from the forge with its host's
-  credentials and conditional requests. The drive pass reads only for the
-  kinds that moved when its waiting cache can reuse the report it held;
-  otherwise it reads in full. It passes signals, not data;
-  without a hub they poll as they do today. Its value is mainly the
-  dispatchers', which use it from the first wave. Drive passes join it in
+  with server-sent events and WebSocket connections as options. It passes
+  signals, not data; without a hub they poll as they do today. A dispatcher
+  reads through the hub. A drive pass reads its own pull request through
+  the hub's `read`, under its host's watch credential, and from the forge
+  with its host's credentials and conditional requests where the hub cannot
+  serve a copy within the hub's active bound; a verdict that ends its wait,
+  and every read that guards a write, stay forge reads
+  ([2026-12-09](#2026-12-09--drive-passes-read-their-pull-request-through-the-hub-v18)).
+  On the forge, the drive pass reads only for the kinds that moved when its
+  waiting cache can reuse the report it held; otherwise it reads in full.
+  Its value is mainly the dispatchers', which use it from the first wave. Drive passes join it in
   the first wave too, whatever drive polling's share of the busiest shared
   credential's spend: the measurement before the first wave tracks that
   share, and each host reports the polls its drive passes did not make
@@ -199,8 +203,9 @@ units off the webhook listener's event loop.
 ### The rules it keeps
 
 - **No level of use requires it.** The skills run without it; an enrolled
-  drive may optionally use its watch-only change-feed call while it waits,
-  and falls back to polling when that call fails. The
+  drive may optionally use its watch credential's change-feed call while it
+  waits and its read of its own pull request, and falls back to polling
+  and to its own forge reads when either fails. The
   dispatcher runs without it, and a host whose hub does not answer reads
   and claims by itself, as it does without one. The one exception is an
   owner's duties (notices, labels, board writes, steward, reflection
@@ -418,6 +423,48 @@ implementation of the storage port. That no hub code path edits a host's record 
 host's session is review's to hold.
 
 ## Amendments
+
+### 2026-12-09 · Drive passes read their pull request through the hub (v1.8)
+
+Touches the Decision's change feed and the rules it keeps. A drive pass on
+an enrolled host reads its own pull request through the hub's `read`, and
+reads the forge as it would without a hub wherever the hub cannot serve:
+
+- **The watch credential reads pull requests.** Beside `changes`, it may
+  call `read` for pull requests within the host's scope, and for no other
+  target. It still cannot report, claim or renew, and the host credential
+  stays out of sessions.
+- **One read an evaluation, inside the active bound.** A polling
+  evaluation asks for its pull request confirmed within the hub's active
+  bound, 10 minutes, and takes from the copy each family it holds whole and
+  current: the header with its mergeability, the head's check runs and
+  statuses, the reviews and the conversation comments. A copy the hub held
+  at its limits, older than the bound or absent, and a hub that does not
+  answer or refuses, send the whole evaluation to the forge; a family the
+  copy holds only in part is read on the forge.
+- **Waits only.** An evaluation the copy serves answers only a wait the
+  change feed can end. Where it would enumerate the work or check the pull
+  request again before a terminal claim, the evaluation is gathered again
+  from the forge, so every verdict that ends a wait, and every read that
+  guards a write, rests on the forge. A comment or review from the copy is
+  trusted by its author's login, as one listed on the forge is; the copy's
+  author association is never read. A hub that lies can make a pass wait,
+  never end its wait.
+- **An allowance of its own.** A host's passes read through to the forge
+  within 10 read-throughs a minute among them, beside the host's 30, so
+  passes cannot spend the host's reads.
+- **The facts a pass judges by.** The hub keeps a check run's app, title
+  and times, a review's commit, time and text, a status's description, and
+  a mergeability's merge state and the base commit it was computed for. A
+  copy written before the hub kept a field is not served for its family
+  until the hub reads it again.
+
+Each evaluation is counted on the host's outbound ledger as served from the
+copy or read on the forge, with why, and the hub counts the targets it
+answers by caller. The drive-pr status probe's tests hold the reads against
+a fake hub that serves, goes stale, holds its read at its limits and does
+not answer
+([design/control-plane.md § The change feed](../../design/control-plane.md#the-change-feed)).
 
 ### 2026-12-08 · Routes of the reads outside the world view (v1.7)
 

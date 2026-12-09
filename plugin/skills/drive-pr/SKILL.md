@@ -2200,6 +2200,20 @@ asking the hub again. A rate limit defers the next poll and hub call until
 both the transport's fallback hold and any signed retry delay have elapsed.
 Other signed retry delays can extend the wait before asking the hub again.
 
+**There, each waiting evaluation reads the pull request from the hub's copy first.**
+One hub `read` under the watch credential, confirmed within 10 minutes,
+serves the header, the head's check runs and statuses, the reviews and the
+conversation comments wherever the copy holds them whole; every other read
+goes to GitHub. A served evaluation reports only `AWAITING_REVIEWER`,
+`STALE_REVIEW` or `HEAD_LAG`: any verdict that would end the wait, and every
+read that guards a write (`stillOnHead`, mark-ready, push, thread and
+ledger checks), is gathered again from GitHub. A copy that is stale, held at
+the hub's limits, absent or not answered sends the evaluation to GitHub as
+without a hub; a read the hub does not answer or refuses keeps the drive
+off the hub's `read` for a minute. `drive-status.ts` names the reason on
+stderr when it changes, and the outbound ledger counts each evaluation as
+`drive-status hub evaluation served` or `... direct (<why>)`.
+
 **Unchanged waiting polls use conditional REST detectors.**
 `evaluate()` reuses only an `AWAITING_REVIEWER` observation with a reviewer
 that has not completed. The final-CI loop skips its full status and `ci-hold`
