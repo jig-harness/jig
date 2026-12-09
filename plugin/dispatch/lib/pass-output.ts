@@ -44,7 +44,7 @@ export function reportsUsageLimit(output: string): boolean {
 }
 
 /** Whether a pass's output carries its vendor's overload error. */
-export function reportsVendorOverload(output: string): boolean {
+function reportsVendorOverload(output: string): boolean {
   return /\bAPI Error:\s*529\b|"type"\s*:\s*"overloaded_error"/i.test(output);
 }
 
