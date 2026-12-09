@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { areasFromPlan, itemOf } from "../scripts/lib/facts.ts";
+import { areasFromPlan, itemOf, parsePrView } from "../scripts/lib/facts.ts";
 
 describe("change-area plan facts", () => {
   test("refuses a parseable but incomplete plan", () => {
@@ -62,16 +62,16 @@ describe("the items a merge closes", () => {
       keys: ["ENG-12", "ENG-13"],
     },
     {
-      name: "does not treat reference prose as a transition target when the configured issue-link policy differs",
+      name: "does not treat reference prose or the branch's key as a transition target when the configured issue-link policy differs",
       link: "closes",
       body: "Refs ENG-99",
-      keys: ["ENG-12"],
+      keys: [],
     },
     {
-      name: "does not treat reference prose as a transition target when issue links are disabled",
+      name: "does not treat reference prose or the branch's key as a transition target when issue links are disabled",
       link: "none",
       body: "Refs ENG-99",
-      keys: ["ENG-12"],
+      keys: [],
     },
   ])("$name", ({ link, body, keys }) => {
     expect(keysOf(linear(link), body, "eng-12-batch")).toEqual([...keys]);
@@ -139,5 +139,33 @@ describe("the items a merge closes", () => {
         "code-org/application",
       ),
     ).toEqual(["#12", "#13"]);
+  });
+});
+
+describe("the forge's closing references", () => {
+  const view = (extra: Record<string, unknown>) =>
+    JSON.stringify({ number: 7, state: "MERGED", ...extra });
+
+  test("reads each closing reference with its repository", () => {
+    const read = parsePrView(
+      view({
+        closingIssuesReferences: [
+          {
+            number: 12,
+            repository: { name: "application", owner: { login: "code-org" } },
+          },
+        ],
+      }),
+    );
+    expect(read?.closing).toEqual([
+      { number: 12, repository: "code-org/application" },
+    ]);
+  });
+
+  test("an answer without them, or with one that does not read, is unreadable", () => {
+    expect(parsePrView(view({}))?.closing).toBeNull();
+    expect(
+      parsePrView(view({ closingIssuesReferences: [{ number: 12 }] }))?.closing,
+    ).toBeNull();
   });
 });

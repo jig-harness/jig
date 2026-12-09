@@ -24,7 +24,7 @@ desktop app to dispatch. The process runtime is the default on Linux and
 macOS. A host can opt into Orca through its machine file.
 
 This design covers what dispatched sessions leave and where they run. The
-[build order](#build-order) delivered the `closing-report/v1` check,
+[build order](#how-it-was-built) delivered the `closing-report/v1` check,
 `jig dispatch report`, the report on the launch record and the outcome
 log, and the prompts that ask for it; a drive's round reports, the report
 `drive.ts` writes at its stop, the per-round session ids on the launch
@@ -54,11 +54,12 @@ writes the report, and no second agent summarises transcripts; the steward
 reads a transcript only when a run ended without a report; a run's tab
 closes on every exit; the process runtime is chosen in the host's
 [machine file](../plugin/CONFIGURATION.md#the-machines-dispatch-file),
-never by a repository, and becomes the default once it has run on a host
-that dispatches; dispatched sessions send no phone notices, and the
+never by a repository, and became the default after a proof week on a host
+that dispatches ([The proof for the default](#the-proof-for-the-default));
+dispatched sessions send no phone notices, and the
 [dispatch dashboard](dispatch-dashboard.md) is the signal; and `jig gc`'s
-own fixes (#990, #991) land before any step here that changes how sessions
-behave.
+own fixes (#990, #991) landed before any step here that changed how
+sessions behave.
 
 ## How it works
 
@@ -567,12 +568,17 @@ a webhook cannot report whether a notice was read, so a tick that writes
 no card records no `notices_read` event, and a host on the process runtime
 is not part of the measure.
 
-### Proof before the default changes
+### The proof for the default
 
-The process runtime becomes the default for dispatched sessions once a host
-that dispatches has run it, with every stage it enables (pickups, re-arms
-and takeovers, follow-ups, the steward), for seven consecutive days and at
-least 20 launches, and that week's outcome log shows:
+The process runtime became the default for dispatched sessions on Linux and
+macOS after a proof week on a host that dispatches. This section keeps three
+things apart: what the design asked for, what the week's log showed, and what
+the operator approved without it.
+
+**The criteria the design asked for.** A host that dispatches runs the
+runtime with every stage it enables (pickups, re-arms and takeovers,
+follow-ups, the steward) for seven consecutive days and at least 20 launches,
+and that week's outcome log shows:
 
 - every run ended with a closing report, or with a cause the driver, the
   wrapper or the steward recorded, and none was still `by: none` after the
@@ -588,56 +594,43 @@ least 20 launches, and that week's outcome log shows:
 - a person attached to a running pass once, and took one over once, without
   Orca.
 
-The pull request that changes the default records that week's log export
-and adds the dated amendment to ADR-0011 that records the change.
+**The evidence collected.** The launch log from 2026-11-22 at 18:38 UTC
+through 2026-12-01 at 21:38 UTC shows 2,562 process launches across pickups,
+re-arms, takeovers, follow-ups and the steward. That meets the week and the
+launch count. It is the only evidence recorded.
 
-## Build order
+**The operator's approved exceptions.** The operator
+[approved the change](https://github.com/jig-harness/jig/issues/1063#issuecomment-7326600567)
+on 2026-12-01 on the launch log alone. The checks for closing reports or
+causes, outlived processes, account binding, pickup drives and worktree
+collection are not recorded as results, and the check that a person attached
+to a run and took one over without Orca was not separately confirmed. Each
+stays an open observation for the operator to record when it is run; none is
+claimed here. The change and its approval are in the
+[ADR-0011 amendment](../docs/adr/ADR-0011-the-dispatcher-targets-orca-first.md#2026-12-01--dispatched-sessions-default-to-the-process-runtime-v13).
 
-One pull request per step, each shippable alone, filed under item 51's
-epic after this design merges. None starts before #990 and #991, `jig gc`'s
-fixes, have merged.
+## How it was built
 
-1. **The closing report, recorded.** The `closing-report/v1` checker and its
-   redaction; `jig dispatch report`; the report on the launch record and its
-   fields on the outcome log's `ended` row, with the `cause` and `by`
-   columns; the prompts the tick composes asking for it.
-2. **The closing report from a drive.** `drive-pr`'s round reports; the
-   report `drive.ts` writes at its stop; the per-round session ids on the
-   launch record; the wrapper recording the report.
-3. **The closing report, shown.** The dashboard's run lines, the work's
-   page and *What needs you*; `jig ask`'s *Last run* line; the `notices_read`
-   event the `notify` stage's retirement measure reads.
-4. **The steward's `cause` record.** Runs without a report in the digest,
-   with their transcript excerpts; the `cause` record kind; the transcript
-   copy and its retention.
-5. **Tabs close on every exit.** The wrapper closes its run tab on every
-   exit; `endRun` in the interface, and the tick calling it for a record
-   that ended without its wrapper.
-6. **A worktree opener that shares admission.** The workspace rules moved
-   into a shared opener; plain git worktrees under the runs root with owner
-   records under `jig gc`'s shared admission; the collector collecting
-   `runtime: process` worktrees.
-7. **The process runtime.** `runtime` and `process` in the machine file;
-   `process.ts` with its methods; a run per service manager, its spool and
-   its recorded process identities; the environment built from a list;
-   `notify` refused on it; a pickup's first drive launched by the tick. It
-   binds a process to an account and decides what reaches the pass's
-   environment, so its issue carries the `security` flag.
-8. **Attaching to a run.** `jig dispatch attach`, watching and taking over.
-9. **The default changes.** After a person's proof week on a host
-   ([Proof before the default changes](#proof-before-the-default-changes)):
-   `process` becomes the default, the host's machine file can still name
-   `orca`, and ADR-0011 gains its amendment.
+The design shipped in steps that each stood alone. The order is kept because
+it still explains the dependencies:
 
-Steps 1 to 5 change Orca hosts only: the report comes first, and step 5
-waits on steps 1, 2 and 4, so that a tab closes only once a report or a
-recorded cause holds what it showed. Steps 6 to 8 add the process runtime
-without making it the default; step 7 waits on step 6, and step 8 on step
-7. Step 9 waits on all of them and on the proof week.
+- The closing report came first: its checker and redaction, `jig dispatch
+  report`, the report on the launch record and the outcome log, and the
+  prompts that ask for it. A drive's round reports, and the dashboard, `jig
+  ask` and steward readings of the report, followed it.
+- A run's tab closes on every exit only because the report or a recorded
+  cause holds what the tab showed, so that step waits on the report and the
+  steward's `cause` record.
+- The worktree opener with shared admission precedes the process runtime,
+  which needs its worktrees and owner records. `jig dispatch attach` needs
+  the runtime.
+- The process runtime binds a process to an account and decides what reaches
+  the pass's environment, so its change carries the `security` flag.
+- The default changed last, after the proof week above.
 
 ## Left out
 
-- **`jig gc`'s own fixes** (#990, #991), which come first.
+- **`jig gc`'s own fixes** (#990, #991), which came first.
 - **The closing report as a protocol chapter.** The Jig Protocol (#1016) may
   make the report's shape one of its chapters; this design defines the
   fields only.

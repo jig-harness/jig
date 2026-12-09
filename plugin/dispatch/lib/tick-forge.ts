@@ -150,13 +150,14 @@ function prefetch(
     (comments.prefetch ?? comments.read)(slug, p.number).catch(() => undefined);
 }
 
-/** Whether the listing asks where each head lives: for pickup arms, and for the adoption of a trusted bot's pull request. */
+/** Whether the listing asks where each head lives: for pickup arms, served assignment, and the adoption of a trusted bot's pull request. */
 export function readsHeadRepository(
   section: DispatchSection,
   pickupArms: PickupArms | undefined,
 ): boolean {
   return (
     (pickupArms?.size ?? 0) > 0 ||
+    (section.adopt.servedAuthors?.length ?? 0) > 0 ||
     (section.adopt.enabled && (section.adopt.trusted?.length ?? 0) > 0)
   );
 }

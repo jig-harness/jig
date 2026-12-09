@@ -53,7 +53,8 @@ pull request starts over):
 | `integrationBranch`, `baseBranch` | The repository's integration branch (`repository.base_branch`, else the remote's HEAD) and the pull request's base; a base that is neither it nor a `pull_requests.base_rules` base is refused, exit `3` |
 | `mergeSha`, `range` | The merge commit, and the range it brought in, from its parents: `squash` (one parent) or `merge-commit` (two; `branchHead` is the branch's own head), `base..head`; a preview's `open` range is the branch since it left its base |
 | `changedFiles`, `changeAreas` | The files the range changes, and the change areas they touch with their `postDeploy` actions (from `drive.validation_plan_command`, else the change-area catalog); `known: false` says why they could not be read |
-| `items`, `item`, `epics` | Every tracker item the merge closes (each `Closes <key>` in the description, so a batch lists them all, else the key the branch name carries); `item` is the first of them. The epics a `Part of <key>` names; an epic is never an item |
+| `links` | Every tracker item the pull request names, with how it links it (`kind`), the sources that close it (`closedBy`) and the ones that only name it (`namedBy`: `description`, `title`, `branch`, `forge`), and why (`reason`). `closes`: a closing keyword in the description, a `Refs <key>` line under `pull_requests.issue_link: refs`, a work-batch inventory row, a closing keyword in the title on Linear (after any Conventional Commits type, so `fix: ENG-12 …` closes nothing), or the forge's own closing link (GitHub Issues). `contributes`: named without a closing keyword (`References`, `Related to`, a bare mention; on GitHub Issues only after a referencing word, since a bare `#123` may be a pull request), or carried only by the branch name, which never closes an item. `ambiguous`: one source closes it while the description only references it, or, on GitHub Issues, the forge's closing links could not be read for an item no text closes. The tracker's own link is read on GitHub Issues only; on Linear and Jira the description, title and branch decide |
+| `items`, `item`, `epics` | Every tracker item the merge closes: the `links` of kind `closes`, so a batch lists them all; `item` is the first of them. A key only the branch name carries is never one. The epics a `Part of <key>` names; an epic is never an item |
 | `outOfTree` | The `## Out-of-tree follow-ups` section: whether it is `declared`, and each step with whether it is checked off |
 | `scaffolding` | Added lines that look like temporary scaffolding, as candidates |
 | `notes` | What a reader should know about how the facts were read |
@@ -148,9 +149,37 @@ it cannot be checked until a person clears the queue.
 When `itemRead` is false the tracker linkage could not be read: record the
 tracker arm `unread` with the reason in `notes`, never `not-owed`. Without an
 item in `items` and with `itemRead` true, skip the item steps and record that
-fact (no closing keyword and no key in the branch name); every `epics` entry
+fact (no closing link); every `epics` entry
 is still reconciled by step 4, and the deferred findings still apply. Record
-`not-owed` only when `epics` is empty too.
+`not-owed` only when `epics` is empty and the pull request names no item
+(`links` is empty) too.
+
+**Only a closing link moves an item.** An item the pull request names
+without closing it is never planned, moved or closed here. `references`
+lists each such item, with the comment to post on it:
+
+```bash
+bun "${CLAUDE_SKILL_DIR}/scripts/followup.ts" references
+```
+
+- Each item of kind `contributes` keeps its state. A `comment` and `marker`
+  of `null` (a preview of an open pull request) mean nothing is posted yet.
+  Otherwise read its comments
+  (`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/list_comments.ts" <KEY>`);
+  when none holds its `marker` line, an earlier run has not commented, so
+  write its `comment`, which names the pull request and its merge commit
+  and ends with that marker, to a file and post it with
+  `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" comment <KEY> --body-file <file>`.
+  On GitHub Issues a `#123` may name a pull request: when `get_issue.ts`
+  does not find it as an issue, post nothing on it. Report the item as
+  referenced, not delivered. With no item in `items`, record the tracker
+  arm `owed`, with the comments posted as its evidence and each referenced
+  item passed with `--item`.
+- Each item of kind `ambiguous` is left for a person: move nothing, post
+  nothing, and record the tracker arm `unread`, naming the item and its
+  `reason` (what disagreed). `settle` ends a run with an ambiguous item
+  `failed` whatever the arm recorded, and its report lists the item and
+  why.
 
 Steps 1, 3 and 4 run once for **each** entry of `items`, step 2 once for
 all of them, and step 5 for each item's epic: a batch's every closed item
@@ -516,7 +545,7 @@ Then end as `settle` says:
 |---|---|---|---|
 | done | every arm settled | `jig dispatch marker done <PR> --comment <marker>` | record done with the `jig dispatch result` command your prompt names |
 | wait | an arm is `pending` | report each pending arm and leave the marker open (it keeps the claim); once the arm can settle, run the follow-up again with the same marker instead of claiming a new one | report each pending arm, then record `waits --until <when to look again> --reason pending --arm "<arm>"` with the `jig dispatch result` command your prompt names (the time at most a day ahead; the arm as `settle` prints it, naming the release tag or the deploy run's link it waits for); the dispatcher starts the follow-up again after that time, and tells a person if the arm is still pending past `dispatch.followup_within` unless every release tag it names exists and every deploy run it links to has finished without being cancelled |
-| failed | an arm is `unread` | `jig dispatch marker failed <PR> --comment <marker>` | record failed |
+| failed | an arm is `unread`, or an item the merge names is `ambiguous` | `jig dispatch marker failed <PR> --comment <marker>` | record failed |
 | preview | an open pull request | nothing to mark | nothing to record |
 
 In a run by hand, mark the marker done as soon as the last act succeeds and

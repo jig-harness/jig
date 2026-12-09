@@ -750,6 +750,7 @@ function recordFinishedExit(
       ...(phrase === undefined ? {} : { signInPhrase: phrase }),
       ...(session === null ? {} : { session }),
       ...(startup === "sign-in" ? {} : saidOf(record, ran)),
+      ...(ran.model === undefined ? {} : { model: ran.model }),
       ...usageOf(record, ran),
     });
   } catch (error) {
@@ -813,10 +814,18 @@ async function publishEnd(
   // The wall first: once the exit is published the record no longer holds its
   // slot, and a tick in between would admit the walled account.
   const wall = await recordDriveWall(record, code);
-  const report =
-    isDrive(record) && record.provider !== undefined
-      ? readDriverReport(driverReportFile(id), id)
-      : null;
+  // Read for every drive: the closing report and the model the driver decided
+  // its passes run on both come from this file, which `recordAndSay` removes
+  // below. Any other stage's model is the wrapper's own (`stageCommand`).
+  const report = isDrive(record)
+    ? readDriverReport(driverReportFile(id), id)
+    : null;
+  if (
+    ran.model === undefined &&
+    report?.ok === true &&
+    report.value?.passModel !== undefined
+  )
+    ran.model = report.value.passModel;
   // Marked before the exit frees the account's slot, so no tick's idle sweep
   // can reach the database between the exit and the removal.
   const releaseRemoval = claimSessionRemoval(record);

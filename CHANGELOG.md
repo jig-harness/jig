@@ -404,6 +404,125 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.398.0] - 2026-12-09
+
+### Added
+
+- `jig dispatch` now reads pull request assignees (from the forge and the hub) and arms any open same-repository pull request with no drive ledger assigned to a served person's forge login (`serve[].forge` in `~/.jig/dispatch.yaml`), even when the pull request was opened outside `/jig:do-item`, by another author or bot, or outside `dispatch.adopt.within`, while still respecting `jig:hold` (read only with the dispatch labels on), `dispatch.labels.only_labeled`, and once-per-head arming ([CONFIGURATION.md](plugin/CONFIGURATION.md#the-machines-dispatch-file)).
+
+## [0.397.3] - 2026-12-09
+
+### Fixed
+
+- The dispatch outcome log's `ended` row now records the model the pass's
+  command line names, whichever source chose it and as its launch measured it:
+  a drive's `drive.pass_model` or stage routing cell, a pickup's, follow-up's
+  or steward's route, or a provider account's own `model`. A pass whose
+  command line names no model reports `modelSource: "harness-default"`, so a
+  report can tell the harness's own default from a model that was never
+  recorded: a row from an earlier release, or a drive whose exit recorded
+  none, with `model: null` and no `modelSource`.
+
+## [0.397.2] - 2026-12-09
+
+### Fixed
+
+- Under `priorities.enforce`, a batch of served items no longer starts work ahead of what the ranking put between its members. A batch took its best member's place in the order while each of its claims took a start, so a batch of two core items could start both ahead of the tactical item the ranking put between them. Now a batch whose members have other ready work between them is split into one pickup for each run of members that stand together, each in its own place. A batch whose first item's lane is out of rotation no longer waits whole: that item is withheld and the batch's other members start without it, when each carries its own pickup.
+
+## [0.397.1] - 2026-12-09
+
+### Fixed
+
+- Garbage collection sets aside the loose working files and directories agents write under `.context/` in a dispatched process-runtime worktree (gate output, message drafts, closing reports), so those files no longer keep a finished worktree on disk. A decision or explainer sheet's source under `.context/decide/` or `.context/explain/` now keeps the worktree in place, beside failed filings, facet-move records and unposted scout findings. Loose `.context/` files in a process worktree are removed with it, not copied to the one-time archive first; the pinned intent chain and a red-team run are kept like those records.
+
+## [0.397.0] - 2026-12-09
+
+### Added
+
+- The follow-up's merge facts carry `links`: every tracker item a merged pull
+  request names, with how it links it (`closes`, `contributes` or
+  `ambiguous`) and the sources that say so (description, title, branch name,
+  the forge's own closing link on GitHub Issues). A title's closing keyword
+  counts on Linear only, after any Conventional Commits type.
+  `followup.ts references` prints the items it names without closing them,
+  with the comment naming the merge that the tracker arm posts on each,
+  marked so that a run again does not post it twice.
+
+### Fixed
+
+- `/plan-epic` no longer reports a freshly rendered plan as hand-edited, and `apply` no longer ends with a residue, when a step-table lane name, child title or blocker reason contains `&`, `<` or `>`. The planner writes those characters as entities in the step table and a tracker may save them decoded, so the render hash now reads both forms alike. A real edit to the section is still detected, and so is a tracker saving a `|` decoded, which splits the row and cannot be read back.
+- `drive-pr`, `jig send`, `jig ask` and `dispatch`: compare decision keys and
+  parked review thread identifiers case-sensitively when reading `answer <key>:`
+  and `note <key>:` lines, selecting a station decision, deduplicating thread
+  entries, filtering retained answers and checking the dispatcher's own sent
+  answer record. Two parked review threads whose GitHub node identifiers differ
+  only in letter case no longer collide and mark each other's answers stale,
+  while the `answer`/`note` keyword, option names, free answer text and
+  hexadecimal decision digests remain case-insensitive.
+  An answer line whose key differs from the parked key only in letter case no
+  longer settles that park, and `jig ask --thread` still lists it as an entry.
+- A steward pass no longer ends without submitting when something leaves a
+  `.git` entry in the system's temporary directory. The records store took
+  the steward's pinned runtime copy there for a development checkout and
+  refused it the operator's live state; it now counts as a source checkout
+  only a directory named `plugin` with Git's entry beside it, so a pinned
+  copy keeps its access. A marketplace clone is still a source checkout.
+- When a steward pass ends without submitting, the outcome log now names a
+  development-state refusal of the live state and a vendor overload error
+  (`API Error: 529`) instead of `unknown`.
+  **Consumer action:** none.
+- The post-merge follow-up no longer moves an item to its post-merge state
+  only because the pull request's branch name carries its key, or because
+  the description references it without a closing keyword. Such an item
+  keeps its state and gets a comment naming the merged pull request and its
+  merge commit. An item whose links disagree (a closing title, or the
+  forge's closing link, beside a description that only references it) is
+  moved nowhere: the report names it and what disagreed, and the run ends
+  failed for a person. A repository with `pull_requests.issue_link: refs`
+  still moves the item its `Refs <KEY>` line names; under `closes` and
+  `none`, an item moves only when a closing link names it.
+
+## [0.396.0] - 2026-12-09
+
+`/jig:plan-epic` now keeps a plan current when the epic's shape changes, and
+moves work its epic does not need to a follow-up epic once a person approves.
+
+### Added
+
+- A child added after the plan is placed: `init-plan` puts it in a lane of its
+  own with no edge and records it in `plan.json`'s `placed`. The section and its
+  block hold it as a human gate until a planning session has read it against its
+  open siblings and set `assessed`. Its rule priority, and any edge a session
+  gives it, wait for the approval; while they wait, `apply` still writes the
+  rest and a section that leaves them out, holding every child they touch, and
+  the approved run lifts the hold. `propose` and `apply` name each placed child.
+- `lint` reports an open child the epic's execution plan block leaves out
+  (`not-in-plan`: the dispatcher holds it until the epic is planned again), a
+  block it cannot read (`plan-block-malformed`), and a not-started child the
+  epic's scope may not need (`scope-candidate`).
+- `plan.json`'s `moves` propose moving a not-started child to a follow-up epic
+  or the backlog
+  ([ADR-0031](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
+  A move is always an approval row. `apply` checks again that the child has
+  not started (state, claim, open pull request), records the move on the
+  original epic, files or finds the follow-up epic, links it and the child with
+  `related`, and reparents last; a rerun finishes a move and files nothing
+  twice.
+- New settings `plan_epic.scope.candidates`, `.destination`, `.signs` and
+  `.follow_up_type` set how strictly moves are proposed; none turns off the
+  approval ([CONFIGURATION.md](https://github.com/jig-harness/jig/blob/main/plugin/CONFIGURATION.md)).
+- `plan-epic.ts decision` writes a dispatched pass's approval rows as one
+  `parked-decision/v1` record that names the digest, so a person answers in a
+  word.
+- The audit scores a new M9 criterion, `epic-scope-kept`, for the rules
+  ADR-0031 asks every repository to keep.
+
+### Changed
+
+- `apply --approve <digest>` exits `3`, writing nothing, when the plan no longer
+  fits the epic because the epic moved since the proposal (it exited `2`
+  before).
+
 ## [0.395.1] - 2026-12-09
 
 ### Fixed
@@ -14268,7 +14387,13 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.395.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.398.0...HEAD
+[0.398.0]: https://github.com/jig-harness/jig/compare/v0.397.3...v0.398.0
+[0.397.3]: https://github.com/jig-harness/jig/compare/v0.397.2...v0.397.3
+[0.397.2]: https://github.com/jig-harness/jig/compare/v0.397.1...v0.397.2
+[0.397.1]: https://github.com/jig-harness/jig/compare/v0.397.0...v0.397.1
+[0.397.0]: https://github.com/jig-harness/jig/compare/v0.396.0...v0.397.0
+[0.396.0]: https://github.com/jig-harness/jig/compare/v0.395.1...v0.396.0
 [0.395.1]: https://github.com/jig-harness/jig/compare/v0.395.0...v0.395.1
 [0.395.0]: https://github.com/jig-harness/jig/compare/v0.394.0...v0.395.0
 [0.394.0]: https://github.com/jig-harness/jig/compare/v0.393.1...v0.394.0

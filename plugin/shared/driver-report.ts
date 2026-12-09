@@ -7,7 +7,9 @@
  * report it composed (`skills/drive-pr/scripts/lib/driver/closing-report.ts`),
  * stamped with its launch record; and the wrapper reads it once the drive
  * has ended, checks it again and records it under the record, written by
- * the driver (`dispatch/lib/run-report.ts`).
+ * the driver (`dispatch/lib/run-report.ts`). The file also carries the model
+ * the driver decided its passes run on, which the wrapper records on the
+ * launch's exit so the outcome log's `ended` row reports it.
  *
  * Only the wrapper sets the variable, and the driver hands it to none of its
  * passes, so a drive armed any other way writes no file, and a drive armed
@@ -71,6 +73,14 @@ interface DriverReportFile {
   report: ClosingReport;
   /** Present when all of the driver's model subprocesses completed. */
   drivePassesCompleted?: true;
+  /**
+   * The model the driver decided its passes run on (`drive.ts`'s
+   * `effectivePassAt`), which its pass command line names; `null` when that
+   * command owns the choice. The wrapper records it so the outcome log's
+   * `ended` row reports what the passes ran on, which no launch record field
+   * carries. Absent on a file written before this was recorded.
+   */
+  passModel?: string | null;
 }
 
 /** The file a dispatched drive writes its closing report to, or `null` when no wrapper named one. */
@@ -87,6 +97,7 @@ export function writeDriverReport(
   launch: string,
   report: ClosingReport,
   drivePassesCompleted: boolean,
+  passModel?: string | null,
 ): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const file: DriverReportFile = {
@@ -94,6 +105,7 @@ export function writeDriverReport(
     launch,
     report,
     ...(drivePassesCompleted ? { drivePassesCompleted: true } : {}),
+    ...(passModel === undefined ? {} : { passModel }),
   };
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(file)}\n`, { mode: 0o600 });
@@ -140,6 +152,9 @@ export function readDriverReport(
         report: checked.value,
         ...(value.drivePassesCompleted === true
           ? { drivePassesCompleted: true }
+          : {}),
+        ...(typeof value.passModel === "string" || value.passModel === null
+          ? { passModel: value.passModel }
           : {}),
       })
     : failed(

@@ -11,6 +11,7 @@
  * | --- | --- |
  * | `mergeable` | `true` `MERGEABLE`, `false` `CONFLICTING`, `null` (GitHub is computing it) `UNKNOWN` |
  * | `author` | its login, a bot's `name[bot]` as `app/name` |
+ * | `assignees` | its assignee logins |
  * | `isCrossRepository` | whether the head's repository is another one, or gone |
  * | `statusCheckRollup` | the head commit's latest check run of each name in each suite, and its statuses |
  * | `unresolvedThreads` | the unresolved threads of the thread inventory |
@@ -242,6 +243,7 @@ const FIELDS = {
   draft: (value: unknown): value is boolean => typeof value === "boolean",
   mergeable: (value: unknown): value is boolean | null => MERGEABLE.has(value),
   labels: isNames,
+  assignees: isNames,
   headRepo: (value: unknown): value is string | null =>
     value === null || isText(value),
 } as const;
@@ -540,6 +542,7 @@ export function heldOpenPull(
     isCrossRepository:
       f.headRepo === null || f.headRepo.toLowerCase() !== slug.toLowerCase(),
     ...author(fact(held, "author")),
+    assignees: f.assignees.map((login) => ({ login })),
     ...(checks === undefined ? {} : { statusCheckRollup: checks }),
     unresolvedThreads: threads.value,
     ...closes.value,

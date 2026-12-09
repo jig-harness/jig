@@ -70,6 +70,12 @@ interface DriverRuntime {
   /** Model subprocesses started by this driver without a clean exit, including those still running. */
   incompletePasses: number;
   /**
+   * The model this driver decided its passes run on (`effectivePassAt`),
+   * `null` when the pass command owns the choice; written into the closing
+   * report so the wrapper can record it on the outcome log's `ended` row.
+   */
+  passModel: string | null;
+  /**
    * Set when a held lock stops being this process's — named, so the refusal can
    * say which one. Written from the heartbeat timer, read by the round loop.
    */
@@ -148,6 +154,7 @@ export const driverRuntime: DriverRuntime = {
   passRound: null,
   passStartedAt: null,
   incompletePasses: 0,
+  passModel: null,
   compromised: "",
   activePass: null,
   quotaSleepAbort: null,

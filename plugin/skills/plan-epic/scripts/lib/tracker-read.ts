@@ -30,6 +30,8 @@ import {
   type SnapshotSettings,
   isOpsPending,
 } from "./model.ts";
+import type { PlanEpicScope } from "./settings.ts";
+import type { StartEvidence } from "./start-evidence.ts";
 
 /** The tracker operations the planner uses; a test supplies this much of a tracker. */
 export type PlanTracker = Pick<
@@ -51,6 +53,8 @@ export type PlanTracker = Pick<
   | "transition"
   | "updateIssue"
   | "postComment"
+  | "createIssue"
+  | "searchIssues"
 >;
 
 /** Pool reads per request when the adapter reads several keys at once. */
@@ -95,6 +99,10 @@ export interface ReadContext {
   checkOps?: (key: string) => Promise<OpsCheck>;
   /** The native issue types that read as epics (`issue_tracker.labels.epic_types`); none when unset. */
   epicTypes?: readonly string[];
+  /** `plan_epic.scope`: how strictly moves are proposed; the defaults when absent. */
+  scope?: PlanEpicScope;
+  /** Whether a child has started beyond its state (a claim, a pull request); a move is refused when absent. */
+  startEvidence?: StartEvidence;
   nowMs?: number;
 }
 
@@ -316,6 +324,7 @@ export async function fetchSnapshot(
       description: epic.description ?? "",
       state: { name: epic.state.name, type: epic.state.type },
       labels: epic.labels,
+      type: epic.type,
     },
     children,
     opsChecks: {},
