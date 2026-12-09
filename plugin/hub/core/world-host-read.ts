@@ -138,7 +138,14 @@ function targetOf(value: unknown): ReadTarget | null {
     : null;
 }
 
-/** Why `auth` may not read `target`; null when it may. The watch credential reads pull requests only. */
+/**
+ * Why `auth` may not read `target`; null when it may. The watch credential
+ * reads pull requests only. A `pending` credential — the host's own, which
+ * only `read` admits while its promotion cannot write (`host-routes.ts`,
+ * `pendingOnBusy`) — is judged like a host one on purpose: it is the host's
+ * session mid-promotion, not a lesser credential, so it may read any target
+ * in its scope, exactly as the same host reads once promoted.
+ */
 function refusal(target: ReadTarget, auth: Authorized): string | null {
   if (!scopeCovers(auth.scope, target.partition, target.queue))
     return "a requested target is outside the approved scope";

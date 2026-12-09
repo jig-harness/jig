@@ -10,7 +10,16 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { ledgerReport } from "../../../shared/outbound/ledger.ts";
 import { isoFromMs } from "../../../shared/time.ts";
-import { BASE, HEAD, PREV, useDrivePrSuite } from "./drive-pr-harness.ts";
+import { STALLED_MIN_AGE_SEC } from "../scripts/lib/status/evaluate.ts";
+import {
+  BASE,
+  DORMANT_ARM,
+  HEAD,
+  PREV,
+  REVIEWER_RUN,
+  stickyBody,
+  useDrivePrSuite,
+} from "./drive-pr-harness.ts";
 import {
   fakeHub,
   home,
@@ -282,10 +291,75 @@ describe("drive-status.ts reads its waits from the hub's copy", () => {
       forgeReads(drive.args).some((line) => line.includes("Caller: snapshot")),
     ).toBe(true);
     expect(
-      ledger(homeDir).get("drive-status hub evaluation direct (ends-wait)"),
+      ledger(homeDir).get("drive-status hub evaluation ends-wait"),
     ).toBeGreaterThanOrEqual(1);
     expect(ledger(homeDir).get("drive-status hub evaluation served")).toBe(
       undefined,
     );
+  }, 60_000);
+
+  it("gathers a verdict that ends the wait from the forge: a converged head the copy serves is enumerated and confirmed there, its snapshot and still-on-head reads on the forge", async () => {
+    // The copy holds a converged head whole: the reviewer's run completed
+    // with its stamp for this head, nothing left to enumerate. A served
+    // evaluation answers only a wait, so it stops where the work enumeration
+    // begins, and the verdict is gathered again from the forge — which must
+    // be observed reaching GitHub, the proof the design rests on.
+    const stickyAt = isoFromMs(Date.now() - STALLED_MIN_AGE_SEC * 2 * 1000);
+    const hub = fakeHub(() => ({
+      body: {
+        targets: [
+          copyOf({
+            ...HEADER,
+            "check:1": {
+              name: "AI review (shadow)",
+              status: "completed",
+              conclusion: "neutral",
+              head: HEAD,
+              url: null,
+              suite: "1",
+              app: "example-review",
+              title: "Review completed",
+              startedAt: isoFromMs(Date.now() - STALLED_MIN_AGE_SEC * 3 * 1000),
+              completedAt: stickyAt,
+            },
+            "comment:5165287731": {
+              author: "example-review[bot]",
+              association: "NONE",
+              body: stickyBody({ sha: HEAD, backlog: false }),
+              createdAt: stickyAt,
+              updatedAt: stickyAt,
+              url: "https://github.com/example-org/example-repo/pull/999#issuecomment-5165287731",
+            },
+          }),
+        ],
+      },
+    }));
+    const homeDir = home(hub);
+    const drive = waitingDrive(homeDir, ["--timeout", "4", "--interval", "1"], {
+      threads: [],
+      reviewedSha: HEAD,
+      checkRuns: [REVIEWER_RUN, DORMANT_ARM],
+    });
+    const r = await drive.run;
+    probeExit(r, 3);
+    expect(r.state).toBe("CONVERGED");
+    // The re-gather reached the forge: both the snapshot a verdict is built
+    // on and the still-on-head re-read a terminal claim rests on landed on
+    // `gh`, not the hub.
+    const forge = lines(drive.args);
+    expect(
+      forge.some((line) => line.includes("X-Drive-Pr-Caller: snapshot")),
+    ).toBe(true);
+    expect(
+      forge.some((line) => line.includes("X-Drive-Pr-Caller: still-on-head")),
+    ).toBe(true);
+    const counted = ledger(homeDir);
+    expect(
+      counted.get("drive-status hub evaluation ends-wait"),
+    ).toBeGreaterThanOrEqual(1);
+    expect(
+      counted.get("drive-status hub read served pull"),
+    ).toBeGreaterThanOrEqual(1);
+    expect(counted.get("drive-status hub evaluation served")).toBe(undefined);
   }, 60_000);
 });

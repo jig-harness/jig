@@ -8,8 +8,9 @@
  * The answer is the copy, confirmed no earlier than the pass's bound, or why
  * the pass reads the forge instead: the hub did not answer or refused, holds
  * no copy, holds one older than the bound, held its last read at its limits
- * (`pullReadIncomplete`), or the copy does not fit an answer. None of these
- * is a verdict about the pull request: each only sends the pass to the forge.
+ * (`pullReadIncomplete`), the copy does not fit an answer, or the answer does
+ * not read. None of these is a verdict about the pull request: each only
+ * sends the pass to the forge.
  */
 import { isMapping } from "../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
@@ -58,24 +59,44 @@ function refreshNote(body: Record<string, unknown>): string {
     : ` (${entry.code})`;
 }
 
-/** Why the answer `body` gives no copy of the target confirmed since `notOlderThan`. */
+/**
+ * Why the answer `body` gives no copy of the target confirmed since
+ * `notOlderThan`: absent when the hub names no copy, malformed when the slot
+ * it names does not read — a target, openness or fact map of the wrong shape
+ * is a broken answer whatever its age, not an absent or merely stale copy —
+ * and stale when a whole copy is confirmed older than the bound or by no
+ * read at all.
+ */
 function unheld(
   body: Record<string, unknown>,
   notOlderThan: number,
 ): Outcome<never, PassReadCode> {
   const slot = Array.isArray(body.targets) ? body.targets[0] : undefined;
   const note = refreshNote(body);
-  if (!isMapping(slot))
-    return failed("absent", `the hub holds no copy of it${note}`);
-  const confirmedAt = validRevision(slot.confirmedAt) ? slot.confirmedAt : null;
-  if (confirmedAt === null)
-    return failed("stale", `no read has confirmed the hub's copy${note}`);
-  return confirmedAt < notOlderThan
-    ? failed(
-        "stale",
-        `the hub's copy was confirmed ${Math.ceil((notOlderThan - confirmedAt) / 1000)}s before the pass's bound${note}`,
-      )
-    : failed("malformed", "the hub's copy of it does not read");
+  if (slot !== null && slot !== undefined) {
+    if (
+      !isMapping(slot) ||
+      typeof slot.target !== "string" ||
+      typeof slot.open !== "boolean" ||
+      !isMapping(slot.facts)
+    )
+      return failed(
+        "malformed",
+        `the hub's answer for it does not read${note}`,
+      );
+    const confirmedAt = validRevision(slot.confirmedAt)
+      ? slot.confirmedAt
+      : null;
+    if (confirmedAt === null)
+      return failed("stale", `no read has confirmed the hub's copy${note}`);
+    return confirmedAt < notOlderThan
+      ? failed(
+          "stale",
+          `the hub's copy was confirmed ${Math.ceil((notOlderThan - confirmedAt) / 1000)}s before the pass's bound${note}`,
+        )
+      : failed("malformed", "the hub's copy of it does not read");
+  }
+  return failed("absent", `the hub holds no copy of it${note}`);
 }
 
 /**
@@ -108,11 +129,12 @@ export async function readPassPull(
   const slots = readSlots(body, 1, call.notOlderThan);
   if (slots === null || !isMapping(body))
     return failed("malformed", "the hub's read answer is not one");
-  const [slot] = slots;
+  // `readSlots` answers exactly one slot per target, so the default is for
+  // the destructuring's type alone, which cannot know the array's length.
+  const [slot = null] = slots;
   if (slot === "deferred" || slot === "oversized")
     return failed("oversized", "the hub's copy does not fit one answer");
-  if (slot === null || slot === undefined)
-    return unheld(body, call.notOlderThan);
+  if (slot === null) return unheld(body, call.notOlderThan);
   if (slot.target !== `pull:${pull.pull}`)
     return failed("malformed", `the hub answered for ${slot.target}`);
   const hold = heldIncomplete(slot);

@@ -4176,11 +4176,14 @@ evaluation that reads the hub's copy of its pull request makes one more
 `hub` request (`read`) and records, under the hub's credential with no
 requests, `drive-status hub evaluation served` or
 `drive-status hub evaluation direct (<why>)` in the `evaluations` unit,
-`why` being `resting`, `unanswered`, `refused`, `absent`, `stale`,
-`incomplete`, `oversized`, `malformed`, `header` or `ends-wait`; a served
-one also records each family it read (`pull`, `checks`, `statuses`,
-`reviews`, `comments`) as `drive-status hub read served <family>` or
-`drive-status hub read direct <family> (<why>)` in the `reads` unit.
+`why` being `resting`, `budget`, `unanswered`, `refused`, `absent`, `stale`,
+`incomplete`, `oversized`, `malformed` or `header`; a served evaluation
+whose verdict was gathered again from the forge is counted apart as
+`drive-status hub evaluation ends-wait`. A served one and an ends-wait one
+also record each family the served attempt read (`pull`, `checks`,
+`statuses`, `reviews`, `comments`) as `drive-status hub read served
+<family>` or `drive-status hub read direct <family> (<why>)` in the `reads`
+unit.
 
 The dispatch receipt's outbound section shows the tick's own spending and
 costliest operations per system. Linear reports measured complexity points;

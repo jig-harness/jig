@@ -16,9 +16,11 @@ release: minor
   GitHub. A copy that is stale, held at the hub's limits or absent, and a
   hub that does not answer, send the evaluation to GitHub as without a
   hub. `jig budget` counts each evaluation as
-  `drive-status hub evaluation served` or
-  `drive-status hub evaluation direct (<why>)`, and the families a served
-  one read. **Consumer action:** advised at machine. Upgrade the hub before
+  `drive-status hub evaluation served`,
+  `drive-status hub evaluation direct (<why>)` or
+  `drive-status hub evaluation ends-wait` (a served one whose verdict was
+  gathered again from the forge), and the families a served one read.
+  **Consumer action:** advised at machine. Upgrade the hub before
   its hosts: an older hub refuses the watch credential's reads, and its
   hosts' drives then read GitHub as before.
 - The hub lets the watch credential call `read` for pull requests within

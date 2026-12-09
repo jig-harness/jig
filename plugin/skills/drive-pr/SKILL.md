@@ -2205,14 +2205,20 @@ One hub `read` under the watch credential, confirmed within 10 minutes,
 serves the header, the head's check runs and statuses, the reviews and the
 conversation comments wherever the copy holds them whole; every other read
 goes to GitHub. A served evaluation reports only `AWAITING_REVIEWER` or
-`STALE_REVIEW`: `HEAD_LAG`, any verdict that would end the wait, and every
-read that guards a write (`stillOnHead`, mark-ready, push, thread and
-ledger checks), is gathered again from GitHub. A copy that is stale, held at
+`STALE_REVIEW`: `HEAD_LAG` is GitHub's own to answer, and where the
+evaluation would enumerate the work or re-read the pull request before a
+terminal claim (`stillOnHead`, the closure re-check), the served run stops
+and the whole evaluation is gathered again from GitHub, outside the copy —
+so every verdict that ends the wait rests on the forge alone. A read that
+guards a write (mark-ready, push, thread and ledger checks) never consults
+the copy. A copy that is stale, held at
 the hub's limits, absent or not answered sends the evaluation to GitHub as
 without a hub; a read the hub does not answer or refuses keeps the drive
 off the hub's `read` for a minute. `drive-status.ts` names the reason on
 stderr when it changes, and the outbound ledger counts each evaluation as
-`drive-status hub evaluation served` or `... direct (<why>)`.
+`drive-status hub evaluation served`, `... direct (<why>)`, or
+`... ends-wait` for a served one whose verdict was gathered again from the
+forge.
 
 **Unchanged waiting polls use conditional REST detectors.**
 `evaluate()` reuses only an `AWAITING_REVIEWER` observation with a reviewer

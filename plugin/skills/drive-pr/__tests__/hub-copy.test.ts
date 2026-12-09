@@ -18,6 +18,7 @@ import {
   READ_REST_MS,
   servedStop,
 } from "../scripts/lib/status/hub-copy.ts";
+import { HubWait } from "../scripts/lib/status/hub-wait.ts";
 import { reviewsBy } from "../scripts/lib/status/review-object.ts";
 import { reviewerStickyIn } from "../scripts/lib/status/reviewer-sticky.ts";
 
@@ -282,6 +283,20 @@ describe("a family the copy does not hold whole", () => {
         "fields-missing",
       ],
       [
+        "a review whose submission time is not a string",
+        whole({
+          "review:9": {
+            state: "commented",
+            author: "coderabbitai[bot]",
+            commit: PREV,
+            submittedAt: 123,
+            body: "Actionable comments posted: 1",
+          },
+        }),
+        (copy) => copy.reviews("example-org", "example-repo", "999"),
+        "malformed",
+      ],
+      [
         "comments past what the copy holds",
         whole({ commentsHeld: false }),
         (copy) => copy.comments("example-org", "example-repo", "999"),
@@ -413,8 +428,7 @@ function reads(answers: Array<Outcome<HubHeld, PassReadCode>>) {
   const notes: string[] = [];
   const hub = new HubReads(REPOSITORY, "999", {
     now: () => now,
-    holds: (state) =>
-      ["AWAITING_REVIEWER", "STALE_REVIEW", "HEAD_LAG"].includes(state),
+    holds: HubWait.holds,
     read: async (notOlderThan, timeoutMs) => {
       asked.push(notOlderThan);
       deadlines.push(timeoutMs);
@@ -513,9 +527,31 @@ describe("an evaluation through the copy", () => {
         served: [true, false],
       });
       expect(run.records).toEqual([
-        "drive-status hub evaluation direct (ends-wait) [1 evaluations]",
+        "drive-status hub evaluation ends-wait [1 evaluations]",
+        "drive-status hub read served pull [1 reads]",
       ]);
     }
+  });
+
+  test("an evaluation the hub served but that ends a wait counts its families, never as a direct read", async () => {
+    const run = reads([ok(held(whole({ commentsHeld: false })))]);
+    const report = { state: "" };
+    const answer = await run.hub.evaluate(report, async () => {
+      // The served attempt reads the conversation from the copy's hold: the
+      // copy holds none of it, so that family reads the forge.
+      if (servedStop())
+        expect(
+          hubCopy()?.comments("example-org", "example-repo", "999"),
+        ).toBeNull();
+      report.state = "CONVERGED";
+      return 3;
+    });
+    expect(answer).toBe(3);
+    expect(run.records).toEqual([
+      "drive-status hub evaluation ends-wait [1 evaluations]",
+      "drive-status hub read served pull [1 reads]",
+      "drive-status hub read direct comments (comments-not-held) [1 reads]",
+    ]);
   });
 
   test("a copy the hub cannot serve sends the whole evaluation to the forge, and says why once", async () => {

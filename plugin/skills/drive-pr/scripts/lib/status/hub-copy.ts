@@ -13,7 +13,7 @@
  * | `pull` | the header: state, draft, head and base with their branches, mergeability and merge state | its mergeability is null (GitHub is computing it) or was read for another head or base, or a field is missing |
  * | `checks` | the head's check runs, the latest of each name in each suite, as the listing's default filter gives them | asked for another commit, a run lacks a field the copy keeps since this release, or two runs of one name have no suite |
  * | `statuses` | the head's commit statuses | asked for another commit, a status lacks its description or link, names no commit, or two contexts differ only in case |
- * | `reviews` | every submitted review with its author, commit, time and text | a review lacks a field the copy keeps since this release |
+ * | `reviews` | every submitted review with its author, commit, time and text | a review lacks a field the copy keeps since this release, or its state, commit, submission time or text is not a string |
  * | `comments` | every conversation comment with its author and text | the copy holds none of them (`commentsHeld` not true) or one without its link |
  *
  * The copy is used only when its header is held: every other family is
@@ -37,9 +37,11 @@
  * forge: the copy's author association is never read.
  *
  * Each evaluation is counted in the outbound ledger under the hub's
- * credential: `drive-status hub evaluation served`, or
- * `drive-status hub evaluation direct (<why>)`, and, for a served one, each
- * family it read as `drive-status hub read served <family>` or
+ * credential: `drive-status hub evaluation served`, `drive-status hub
+ * evaluation ends-wait` (a served one whose verdict was gathered again from
+ * the forge), or `drive-status hub evaluation direct (<why>)`; a served one
+ * and an ends-wait one also count each family the served attempt read as
+ * `drive-status hub read served <family>` or
  * `drive-status hub read direct <family> (<why>)` (`jig budget` lists them).
  */
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -60,17 +62,18 @@ import {
   readPassPull,
 } from "../../../../../hub/host/pass-read.ts";
 import type { HubWatch } from "../../../../../hub/host/watch.ts";
+import { ACTIVE_INTERVAL_MS } from "../../../../../hub/core/world-refresh.ts";
 import type { CheckRun } from "./commit-observations.ts";
 import type { PrSnapshot, PrSnapshotRead } from "./pr-snapshot.ts";
 
 /**
  * The oldest confirmation a pass takes: the hub re-validates an open pull
- * request with a drive every 10 minutes (`ACTIVE_INTERVAL_MS`,
- * `plugin/hub/core/world-refresh.ts`), and its events move the copy in
+ * request with a drive every `ACTIVE_INTERVAL_MS`
+ * (`plugin/hub/core/world-refresh.ts`), and its events move the copy in
  * between, so a copy inside this bound is as current as the hub's active
  * class promises.
  */
-export const PASS_BOUND_MS = 10 * 60_000;
+export const PASS_BOUND_MS = ACTIVE_INTERVAL_MS;
 
 /** How long a refused or unanswered read keeps the probe from asking the hub again. */
 export const READ_REST_MS = 60_000;
@@ -90,12 +93,7 @@ type FamilyWhy =
   | "malformed";
 
 /** Why a whole evaluation reads the forge. */
-type EvaluationWhy =
-  | PassReadCode
-  | "resting"
-  | "budget"
-  | "header"
-  | "ends-wait";
+type EvaluationWhy = PassReadCode | "resting" | "budget" | "header";
 
 const SHA = /^[0-9a-f]{40,64}$/;
 
@@ -259,7 +257,7 @@ function statuses(held: HubHeld, head: string): Held<CommitStatus[]> {
   return { ok: true, value: out };
 }
 
-/** Every review in the reviews listing's shape, oldest first; not held when one lacks a field this release keeps. */
+/** Every review in the reviews listing's shape, oldest first; not held when one lacks a field this release keeps, or one whose state, commit, submission time or text is not a string. */
 function reviews(held: HubHeld): Held<Record<string, unknown>[]> {
   const listed = heldFamily(held, "review:");
   if (listed === null) return notHeld("malformed");
@@ -269,7 +267,14 @@ function reviews(held: HubHeld): Held<Record<string, unknown>[]> {
       return notHeld("fields-missing");
     const number = Number(id);
     const state = text(review.state);
-    if (!Number.isSafeInteger(number) || state === null)
+    if (
+      !Number.isSafeInteger(number) ||
+      state === null ||
+      state === "" ||
+      !isText(review.commit) ||
+      !isText(review.submittedAt) ||
+      !isText(review.body)
+    )
       return notHeld("malformed");
     out.push({
       id: number,
@@ -465,7 +470,7 @@ export class HubReads {
       this.served(copy);
       return code;
     }
-    this.direct("ends-wait");
+    this.endsWait(copy);
     return evaluateFresh();
   }
 
@@ -485,6 +490,26 @@ export class HubReads {
   /** Count a served evaluation and each family it read. */
   private served(copy: HubCopy): void {
     this.deps.record("drive-status hub evaluation served", "evaluations", 1);
+    this.countFamilies(copy);
+    this.lastWhy = "served";
+  }
+
+  /**
+   * Count an evaluation the copy served whose published verdict was
+   * gathered again from the forge: the hub read and the families the served
+   * attempt took from the copy are real, so they are counted as served
+   * reads, while the evaluation gets its own row apart from both `served`
+   * and `direct` — the hub answered, and the verdict still came from the
+   * forge.
+   */
+  private endsWait(copy: HubCopy): void {
+    this.deps.record("drive-status hub evaluation ends-wait", "evaluations", 1);
+    this.countFamilies(copy);
+    this.lastWhy = "ends-wait";
+  }
+
+  /** Count each family a served attempt read: from the copy, or why not. */
+  private countFamilies(copy: HubCopy): void {
     for (const [family, read] of copy.families())
       this.deps.record(
         read === "served"
@@ -493,7 +518,6 @@ export class HubReads {
         "reads",
         1,
       );
-    this.lastWhy = "served";
   }
 }
 
