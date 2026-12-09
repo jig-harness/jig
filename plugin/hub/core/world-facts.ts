@@ -78,16 +78,7 @@ export function pullWrite(
   put("state", pull.state);
   put("head", record(pull.head)?.sha);
   put("draft", pull.draft);
-  if (
-    typeof pull.mergeable === "boolean" ||
-    (authoritative && pull.mergeable === null)
-  ) {
-    put("mergeable", pull.mergeable);
-    put("mergeStateStatus", text(pull.mergeable_state));
-    // The head and base it was computed for: a push or a base the copy takes later leaves them behind.
-    put("mergeableHead", record(pull.head)?.sha);
-    put("mergeableBase", text(record(pull.base)?.sha));
-  }
+  mergeability(pull, put, authoritative);
   put("merged", pull.merged);
   put("url", pull.html_url);
   put("updatedAt", pull.updated_at);
@@ -121,6 +112,25 @@ export function pullWrite(
       ? {}
       : { driveLabel: { value: labels.value.includes("drive"), version } }),
   };
+}
+
+/**
+ * A pull request's mergeability, as `pullWrite` keeps it: GitHub's value,
+ * its merge state and the head and base commit it was computed for, all
+ * from the one document, which a push or a base the copy takes later
+ * leaves behind; nothing when the document carries no mergeability.
+ */
+function mergeability(
+  pull: Record<string, unknown>,
+  put: (fact: string, value: unknown) => void,
+  authoritative: boolean,
+): void {
+  const computing = authoritative && pull.mergeable === null;
+  if (typeof pull.mergeable !== "boolean" && !computing) return;
+  put("mergeable", pull.mergeable);
+  put("mergeStateStatus", text(pull.mergeable_state));
+  put("mergeableHead", record(pull.head)?.sha);
+  put("mergeableBase", text(record(pull.base)?.sha));
 }
 
 export function labelFact(

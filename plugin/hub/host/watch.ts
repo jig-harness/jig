@@ -69,15 +69,11 @@ export interface WatchAnswer {
   readonly moved: readonly ChangeKind[];
 }
 
-export interface WatchCall {
+export interface WatchCall extends WatchSend {
   /** The cursor the previous answer gave; null for the first call. */
   readonly cursor: string | null;
   /** How long the hub may hold the call when nothing has moved. */
   readonly holdMs: number;
-  /** How long the call may take, its hold included. */
-  readonly timeoutMs: number;
-  readonly fetchImpl?: typeof fetch;
-  readonly governor?: BudgetGovernor;
 }
 
 /** The kinds `entry` names for `pull`, every kind for one this release does not know. */
@@ -124,26 +120,52 @@ export function readWatchAnswer(
   };
 }
 
+/** How one call under the watch credential is sent: its deadline, and a test's transport and budget. */
+export interface WatchSend {
+  readonly timeoutMs: number;
+  readonly fetchImpl?: typeof fetch;
+  readonly governor?: BudgetGovernor;
+}
+
+/** One `call` to the hub under the watch credential, for `pull` alone, with `body` beside its target: one request to the hub. */
+export function callAsWatch(
+  watch: HubWatch,
+  call: "changes" | "read",
+  pull: WatchedPull,
+  body: Record<string, unknown>,
+  send: WatchSend,
+) {
+  return callHub<unknown>(
+    watch.target,
+    call,
+    {
+      targets: [{ kind: "pull", repository: pull.repository, pull: pull.pull }],
+      ...body,
+    },
+    {
+      credential: watch.credential,
+      timeoutMs: Math.max(1, Math.floor(send.timeoutMs)),
+      ...(send.fetchImpl === undefined ? {} : { fetchImpl: send.fetchImpl }),
+      ...(send.governor === undefined ? {} : { governor: send.governor }),
+    },
+  );
+}
+
 /** One `changes` call for one pull request, under the watch credential; one request to the hub and none to the forge. */
 export async function watchPull(
   watch: HubWatch,
   pull: WatchedPull,
   call: WatchCall,
 ): Promise<Outcome<WatchAnswer>> {
-  const answer = await callHub<unknown>(
-    watch.target,
+  const answer = await callAsWatch(
+    watch,
     "changes",
+    pull,
     {
       ...(call.cursor === null ? {} : { cursor: call.cursor }),
-      targets: [{ kind: "pull", repository: pull.repository, pull: pull.pull }],
       holdMs: Math.max(0, Math.floor(call.holdMs)),
     },
-    {
-      credential: watch.credential,
-      timeoutMs: Math.max(1, Math.floor(call.timeoutMs)),
-      ...(call.fetchImpl === undefined ? {} : { fetchImpl: call.fetchImpl }),
-      ...(call.governor === undefined ? {} : { governor: call.governor }),
-    },
+    call,
   );
   if (!answer.ok)
     return answer.failure.protocolCode === undefined

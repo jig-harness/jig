@@ -13,16 +13,19 @@
  */
 import { isMapping } from "../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import type { BudgetGovernor } from "../../shared/outbound/budget.ts";
 import { failedBy } from "../../shared/outbound/failure.ts";
-import { callHub } from "./client.ts";
 import {
   heldIncomplete,
   type HubHeld,
   readSlots,
   validRevision,
 } from "./held.ts";
-import type { HubWatch, WatchedPull } from "./watch.ts";
+import {
+  callAsWatch,
+  type HubWatch,
+  type WatchedPull,
+  type WatchSend,
+} from "./watch.ts";
 
 /** Why a pass reads its pull request on the forge rather than from the hub's copy. */
 export type PassReadCode =
@@ -41,13 +44,9 @@ export type PassReadCode =
   /** The answer does not read as one. */
   | "malformed";
 
-export interface PassReadCall {
+export interface PassReadCall extends WatchSend {
   /** The oldest confirmation the pass takes, epoch milliseconds. */
   readonly notOlderThan: number;
-  /** How long the call may take. */
-  readonly timeoutMs: number;
-  readonly fetchImpl?: typeof fetch;
-  readonly governor?: BudgetGovernor;
 }
 
 /** What the answer's `failures` entry for the target says of its refresh, for the reason. */
@@ -88,20 +87,12 @@ export async function readPassPull(
   pull: WatchedPull,
   call: PassReadCall,
 ): Promise<Outcome<HubHeld, PassReadCode>> {
-  const answer = await callHub<unknown>(
-    watch.target,
+  const answer = await callAsWatch(
+    watch,
     "read",
-    {
-      targets: [{ kind: "pull", repository: pull.repository, pull: pull.pull }],
-      notOlderThan: call.notOlderThan,
-      activeNotOlderThan: call.notOlderThan,
-    },
-    {
-      credential: watch.credential,
-      timeoutMs: Math.max(1, Math.floor(call.timeoutMs)),
-      ...(call.fetchImpl === undefined ? {} : { fetchImpl: call.fetchImpl }),
-      ...(call.governor === undefined ? {} : { governor: call.governor }),
-    },
+    pull,
+    { notOlderThan: call.notOlderThan, activeNotOlderThan: call.notOlderThan },
+    call,
   );
   if (!answer.ok) {
     const { protocolCode } = answer.failure;

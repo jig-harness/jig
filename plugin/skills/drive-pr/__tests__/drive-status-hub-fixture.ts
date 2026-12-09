@@ -28,7 +28,7 @@ import {
   writeFixture,
 } from "./drive-pr-harness.ts";
 
-export const key = signingKey();
+const key = signingKey();
 export const REPOSITORY = "example-org/example-repo";
 export const WATCH_CREDENTIAL = "w".repeat(43);
 const homes: string[] = [];
@@ -52,7 +52,7 @@ export function useHubFixtures(): void {
 type Release = Record<string, unknown> | "fail";
 
 /** One request the fake hub received. */
-export interface HubRequest {
+interface HubRequest {
   at: number;
   path: string;
   authorization: string | null;

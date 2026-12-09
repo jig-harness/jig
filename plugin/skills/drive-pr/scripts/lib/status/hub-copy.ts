@@ -117,42 +117,52 @@ const MERGEABILITY = new Map<unknown, string>([
   [false, "CONFLICTING"],
 ]);
 
-/** The header as the pull document's snapshot reads it; not held unless every field the snapshot compares is there, at one head and base. */
+const isText = (value: unknown): value is string => typeof value === "string";
+const isFlag = (value: unknown): value is boolean => typeof value === "boolean";
+
+/**
+ * The header's facts the snapshot compares, each with what it must be. A
+ * null mergeability is GitHub still computing it, which only the forge's
+ * next answer settles, so it is not held: it is read there.
+ */
+const HEADER = {
+  state: (value: unknown) => value === "open" || value === "closed",
+  merged: isFlag,
+  draft: isFlag,
+  head: (value: unknown) => isText(value) && SHA.test(value),
+  headRef: isText,
+  baseHead: isText,
+  baseRef: isText,
+  mergeable: isFlag,
+  mergeStateStatus: (value: unknown) => value === null || isText(value),
+} as const;
+
+/** The header as the pull document's snapshot reads it; not held unless every field the snapshot compares is there, its mergeability read at the head and base it holds. */
 function header(held: HubHeld): Held<PrSnapshot> {
   const fact = (name: string) => heldFact(held, name);
-  const [state, merged, draft] = [fact("state"), fact("merged"), fact("draft")];
-  const head = text(fact("head"));
-  const base = text(fact("baseHead"));
-  const mergeable = MERGEABILITY.get(fact("mergeable"));
-  const mergeState = fact("mergeStateStatus");
+  const whole = Object.entries(HEADER).every(([name, reads]) =>
+    reads(fact(name)),
+  );
+  const head = String(fact("head"));
+  const base = String(fact("baseHead"));
   if (
-    (state !== "open" && state !== "closed") ||
-    typeof merged !== "boolean" ||
-    typeof draft !== "boolean" ||
-    head === null ||
-    !SHA.test(head) ||
-    base === null ||
-    text(fact("headRef")) === null ||
-    text(fact("baseRef")) === null ||
-    // A null mergeability is GitHub still computing it, which only the
-    // forge's next answer settles: it is read there.
-    mergeable === undefined ||
-    (mergeState !== null && typeof mergeState !== "string") ||
+    !whole ||
     fact("mergeableHead") !== head ||
     fact("mergeableBase") !== base
   )
     return notHeld("not-whole");
+  const open = fact("state") === "open";
   return {
     ok: true,
     value: {
-      state: merged ? "MERGED" : state === "open" ? "OPEN" : "CLOSED",
-      isDraft: draft,
+      state: fact("merged") === true ? "MERGED" : open ? "OPEN" : "CLOSED",
+      isDraft: fact("draft"),
       headRefOid: head,
-      headRefName: text(fact("headRef")) ?? "",
+      headRefName: String(fact("headRef")),
       baseRefOid: base,
-      baseRefName: text(fact("baseRef")) ?? "",
-      mergeable,
-      mergeStateStatus: (text(mergeState) ?? "").toUpperCase(),
+      baseRefName: String(fact("baseRef")),
+      mergeable: MERGEABILITY.get(fact("mergeable")) ?? "",
+      mergeStateStatus: (text(fact("mergeStateStatus")) ?? "").toUpperCase(),
     },
   };
 }
@@ -169,6 +179,34 @@ const CHECK_FIELDS = [
   "completedAt",
 ] as const;
 
+/** One held check run (`check:<id>`) as the listing reads it; why not, when it does not read. */
+function checkRunOf(
+  id: string,
+  check: Record<string, unknown>,
+): CheckRun | FamilyWhy {
+  if (!holds(check, CHECK_FIELDS)) return "fields-missing";
+  const number = Number(id);
+  const suite = check.suite === null ? null : Number(check.suite);
+  if (
+    !Number.isSafeInteger(number) ||
+    !isText(check.name) ||
+    !isText(check.status) ||
+    (suite !== null && !Number.isSafeInteger(suite))
+  )
+    return "malformed";
+  return {
+    name: check.name,
+    status: check.status,
+    conclusion: text(check.conclusion),
+    app: text(check.app) ?? "",
+    title: text(check.title) ?? "",
+    id: number,
+    started: text(check.startedAt),
+    completed: text(check.completedAt),
+    suiteId: suite,
+  };
+}
+
 /**
  * The check runs on `head`, the latest of each name in each suite (the
  * highest id, as GitHub numbers a re-run), which is what the forge's
@@ -182,33 +220,13 @@ function checkRuns(held: HubHeld, head: string): Held<CheckRun[]> {
   const latest = new Map<string, CheckRun>();
   for (const [id, check] of checks) {
     if (check.head !== head) continue;
-    if (!holds(check, CHECK_FIELDS)) return notHeld("fields-missing");
-    const number = Number(id);
-    const name = text(check.name);
-    const status = text(check.status);
-    const suite = check.suite === null ? null : Number(check.suite);
-    if (
-      !Number.isSafeInteger(number) ||
-      name === null ||
-      status === null ||
-      (suite !== null && !Number.isSafeInteger(suite))
-    )
-      return notHeld("malformed");
-    const key = JSON.stringify([suite, name]);
+    const run = checkRunOf(id, check);
+    if (typeof run === "string") return notHeld(run);
+    const key = JSON.stringify([run.suiteId, run.name]);
     const known = latest.get(key);
-    if (suite === null && known !== undefined) return notHeld("not-whole");
-    if (known !== undefined && known.id > number) continue;
-    latest.set(key, {
-      name,
-      status,
-      conclusion: text(check.conclusion),
-      app: text(check.app) ?? "",
-      title: text(check.title) ?? "",
-      id: number,
-      started: text(check.startedAt),
-      completed: text(check.completedAt),
-      suiteId: suite,
-    });
+    if (run.suiteId === null && known !== undefined)
+      return notHeld("not-whole");
+    if (known === undefined || known.id < run.id) latest.set(key, run);
   }
   return { ok: true, value: [...latest.values()].sort((a, b) => a.id - b.id) };
 }

@@ -81,6 +81,12 @@ interface ReadCaller {
   readonly pass: boolean;
 }
 
+/** The read-throughs `caller` may cause a minute: the host's own, or its passes' together. */
+const allowance = ({ pass }: ReadCaller) =>
+  pass
+    ? { key: "read-through-pass", cap: PASS_READS_PER_MINUTE }
+    : { key: "read-through", cap: READS_PER_MINUTE };
+
 function linearTargetOf(input: Record<string, unknown>): ReadTarget | null {
   const { id, queue } = input;
   const identifier = /^[a-zA-Z0-9_-]{1,128}$/u;
@@ -131,8 +137,13 @@ function targetOf(value: unknown): ReadTarget | null {
     : null;
 }
 
-function allowed(target: ReadTarget, auth: Authorized): boolean {
-  return scopeCovers(auth.scope, target.partition, target.queue);
+/** Why `auth` may not read `target`; null when it may. The watch credential reads pull requests only. */
+function refusal(target: ReadTarget, auth: Authorized): string | null {
+  if (!scopeCovers(auth.scope, target.partition, target.queue))
+    return "a requested target is outside the approved scope";
+  return auth.kind === "watch" && target.kind !== "pull"
+    ? "the watch credential reads pull requests only"
+    : null;
 }
 
 function visible(
@@ -488,9 +499,8 @@ export function hostWorldReader(
         hostPartition(caller.host),
         takeWorldRate,
         {
-          key: caller.pass ? "read-through-pass" : "read-through",
+          ...allowance(caller),
           windowAt: Math.floor(at / MINUTE_MS) * MINUTE_MS,
-          cap: caller.pass ? PASS_READS_PER_MINUTE : READS_PER_MINUTE,
         },
       );
       if (!count.ok) return count;
@@ -623,22 +633,9 @@ export function hostWorldReader(
             "read targets must name a repository, pull request, GitHub issue, Linear queue or Linear issue",
           ),
         );
-      if (!allowed(target, auth))
-        return ok(
-          codedResponse(
-            403,
-            "outside-scope",
-            "a requested target is outside the approved scope",
-          ),
-        );
-      if (auth.kind === "watch" && target.kind !== "pull")
-        return ok(
-          codedResponse(
-            403,
-            "outside-scope",
-            "the watch credential reads pull requests only",
-          ),
-        );
+      const refused = refusal(target, auth);
+      if (refused !== null)
+        return ok(codedResponse(403, "outside-scope", refused));
       parsed.push(target);
     }
     const refreshUntil = Math.min(
