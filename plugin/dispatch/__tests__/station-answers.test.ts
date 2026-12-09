@@ -275,16 +275,13 @@ describe("settleStationAnswers", () => {
     const digest = digestOf(failedFollowup());
     const records: SentFields[] = [
       { key: "pickup" },
+      { key: "Followup" },
       { login: "maintainer" },
       { host: "dashboard (browser)" },
     ];
     for (const record of records) {
-      const p = ports([
-        said(
-          sentAnswer("followup", digest, "Run it again", record),
-          "drive-bot",
-        ),
-      ]);
+      const body = sentAnswer("followup", digest, "Run it again", record);
+      const p = ports([said(body, "drive-bot")]);
       const report = reportOf({ actions: [failedFollowup()] });
       await settle(report, p, root());
       expect(p.steps).toEqual([]);

@@ -318,3 +318,110 @@ describe("render: the stamp, splicing and what a re-plan recovers", () => {
     expect(recoverPlan(description)).toBeNull();
   });
 });
+
+describe("a step table whose cells hold characters the planner writes as entities", () => {
+  const special = {
+    title: "Fix A & B <draft> | notes",
+    lane: "Gateway architecture & docs <v2> | split",
+    reason: "needs A & B <first> | then C",
+  };
+  const entityKeys = ["&amp;", "&lt;", "&gt;", "&#124;"];
+  const fresh = () => {
+    const s = snapshot([
+      child("ENG-2", { title: special.title }),
+      child("ENG-3"),
+    ]);
+    block(s, "ENG-2", "ENG-3");
+    const decision = plan({
+      edges: [
+        {
+          from: "ENG-2",
+          to: "ENG-3",
+          kind: "dependency",
+          reason: special.reason,
+        },
+      ],
+      lanes: [{ name: special.lane, issues: ["ENG-2", "ENG-3"] }],
+    });
+    return { s, decision };
+  };
+  /**
+   * What a tracker's Markdown round trip stores: the entities decoded on save.
+   * A decoded pipe would split its row into extra columns, so only the hash
+   * test decodes it (`withPipe`).
+   */
+  const decodeOnSave = (md: string, withPipe = false) =>
+    md
+      .split("\n")
+      .map((line) =>
+        /^\| \d+[a-z]* \|/.test(line)
+          ? line
+              .replace(/&#124;/g, withPipe ? "|" : "&#124;")
+              .replace(/&gt;/g, ">")
+              .replace(/&lt;/g, "<")
+              .replace(/&amp;/g, "&")
+          : line,
+      )
+      .join("\n");
+
+  it("renders entities in the step table, which is what the tracker then decodes", () => {
+    const { s, decision } = fresh();
+    const md = renderPlan(s, decision);
+    const row = md.split("\n").find((l) => l.startsWith("| 1 |")) as string;
+    expect(entityKeys.every((e) => row.includes(e))).toBe(true);
+    expect(row).toContain("Fix A &amp; B &lt;draft&gt; &#124; notes");
+    expect(decodeOnSave(md, true)).not.toBe(md);
+  });
+
+  it("reads the same hash before and after the tracker decodes the entities", () => {
+    const { s, decision } = fresh();
+    const md = renderPlan(s, decision);
+    expect(liveRenderHash(md)).toBe(readStamp(md)?.render as string);
+    expect(liveRenderHash(decodeOnSave(md))).toBe(
+      readStamp(md)?.render as string,
+    );
+  });
+
+  it("reads a tracker-decoded pipe as a hand edit, since its row cannot be read back", () => {
+    const { s, decision } = fresh();
+    const md = renderPlan(s, decision);
+    expect(liveRenderHash(decodeOnSave(md, true))).not.toBe(
+      readStamp(md)?.render as string,
+    );
+  });
+
+  it("is neither stale nor owed a render row once the tracker has decoded it", () => {
+    const { s, decision } = fresh();
+    s.epic.description = decodeOnSave(
+      spliceSection("## Outcome\n\nShip it.", renderPlan(s, decision))
+        .description,
+    );
+    expect(lint(s).map((f) => f.code)).not.toContain("plan-stale");
+    expect(
+      computeChangeset(s, decision).rows.filter((r) =>
+        r.key.startsWith("render:"),
+      ),
+    ).toEqual([]);
+  });
+
+  it("recovers the lane, title-bearing rows and edge reasons without drift", () => {
+    const { s, decision } = fresh();
+    const md = renderPlan(s, decision);
+    for (const description of [md, decodeOnSave(md)]) {
+      const recovered = recoverPlan(description);
+      expect(recovered?.lanes.map((l) => l.name)).toEqual([special.lane]);
+      expect(recovered?.edgeReasons.get("ENG-2>ENG-3")?.reason).toBe(
+        special.reason,
+      );
+    }
+  });
+
+  it("still reads a real hand edit of a row as stale", () => {
+    const { s, decision } = fresh();
+    s.epic.description = decodeOnSave(renderPlan(s, decision)).replace(
+      "Gateway architecture & docs",
+      "Gateway architecture and docs",
+    );
+    expect(lint(s).map((f) => f.code)).toContain("plan-stale");
+  });
+});

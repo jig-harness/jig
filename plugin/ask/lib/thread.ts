@@ -82,8 +82,8 @@ export function answerEntries(
     for (const line of linesOutsideFences(c.body)) {
       const m = ANSWER_LINE.exec(line);
       const key = m?.[1];
-      if (key === undefined || keys.has(key.toLowerCase())) continue;
-      keys.add(key.toLowerCase());
+      if (key === undefined || keys.has(key)) continue;
+      keys.add(key);
       const parsed = parseAnswerComment(
         {
           key,

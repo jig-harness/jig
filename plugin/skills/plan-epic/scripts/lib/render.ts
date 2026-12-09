@@ -76,6 +76,34 @@ function canonicalTableLine(line: string): string {
   return line.replace(/\\([[\]])/g, "$1").replace(/&#10;/g, "<br>");
 }
 
+/**
+ * A step-table row as the render hash reads it. `tableCell` writes entities
+ * (`&amp;`) and a tracker may save them decoded (`&`) or keep them, so both
+ * forms hash alike: `&`, `<` and `>` entities are decoded until the row stops
+ * changing, canonicalizing the row after each decode. The pipe entity stays
+ * encoded: a decoded pipe splits the row into extra columns that
+ * `readTableCell` cannot read back, so that form must read as a hand edit
+ * (`plan-stale`) rather than as current. The fixed point is deliberately
+ * looser than `readTableCell`, which decodes exactly once: an edit that only
+ * changes escaping (`&lt;` against `<`) is not detected as a hand edit.
+ * Used only for hashing.
+ */
+function hashLine(line: string): string {
+  let row = canonicalTableLine(line);
+  if (!/^\| \d+[a-z]* \|/.test(row)) return row;
+  for (;;) {
+    const next = canonicalTableLine(
+      row.replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&"),
+    );
+    if (next === row) return row;
+    row = next;
+  }
+}
+
+function hashBody(lines: string[]): string {
+  return lines.map(hashLine).join("\n");
+}
+
 function stepSuffix(index: number): string {
   let n = index + 1;
   let suffix = "";
@@ -244,10 +272,7 @@ export function liveRenderHash(description: string): string | null {
   // and must not be invisible to the render hash.
   if (section.slice(stampIdx + 1).some((line) => line.trim() !== ""))
     return null;
-  const body = section
-    .slice(0, stampIdx)
-    .map(canonicalTableLine)
-    .join("\n")
+  const body = hashBody(section.slice(0, stampIdx))
     .replace(/\s+$/, "")
     // a tracker rewrites a saved `- ` bullet to `* ` on its own (this module's
     // own header comment) — renderPlan only ever emits `- `, never `*`, so
@@ -561,7 +586,7 @@ export function renderPlan(
   // hash identically over identical content for `computeChangeset` to tell a
   // trustworthy stamp from a hand-edited one.
   const renderHash = h12(
-    body
+    hashBody(body.split("\n"))
       .replace(/\s+$/, "")
       .replace(/^Planned \d{4}-\d\d-\d\d by \/plan-epic\n\n/m, ""),
   );
