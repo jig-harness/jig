@@ -76,6 +76,26 @@ function canonicalTableLine(line: string): string {
   return line.replace(/\\([[\]])/g, "$1").replace(/&#10;/g, "<br>");
 }
 
+/**
+ * A step-table row as the render hash reads it. `tableCell` writes entities
+ * (`&amp;`) and a tracker may save them decoded (`&`) or keep them, so both
+ * forms must hash alike: entities are decoded until the row stops changing.
+ * Used only for hashing; reading a row back goes through `readTableCell`,
+ * which must decode exactly once.
+ */
+function hashLine(line: string): string {
+  const canonical = canonicalTableLine(line);
+  if (!/^\| \d+[a-z]* \|/.test(canonical)) return canonical;
+  let row = canonical;
+  for (let next = readTableCell(row); next !== row; next = readTableCell(row))
+    row = next;
+  return row;
+}
+
+function hashBody(lines: string[]): string {
+  return lines.map(hashLine).join("\n");
+}
+
 function stepSuffix(index: number): string {
   let n = index + 1;
   let suffix = "";
@@ -244,10 +264,7 @@ export function liveRenderHash(description: string): string | null {
   // and must not be invisible to the render hash.
   if (section.slice(stampIdx + 1).some((line) => line.trim() !== ""))
     return null;
-  const body = section
-    .slice(0, stampIdx)
-    .map(canonicalTableLine)
-    .join("\n")
+  const body = hashBody(section.slice(0, stampIdx))
     .replace(/\s+$/, "")
     // a tracker rewrites a saved `- ` bullet to `* ` on its own (this module's
     // own header comment) — renderPlan only ever emits `- `, never `*`, so
@@ -561,7 +578,7 @@ export function renderPlan(
   // hash identically over identical content for `computeChangeset` to tell a
   // trustworthy stamp from a hand-edited one.
   const renderHash = h12(
-    body
+    hashBody(body.split("\n"))
       .replace(/\s+$/, "")
       .replace(/^Planned \d{4}-\d\d-\d\d by \/plan-epic\n\n/m, ""),
   );
