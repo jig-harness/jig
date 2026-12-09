@@ -56,12 +56,15 @@ export function isTableLine(trimmed: string): boolean {
 }
 
 function canonicalTableCell(cell: string): string {
-  return cell
-    .trim()
-    .replace(/\\([\\[\]|])/g, (match, ch: string) =>
-      ch === "\\" ? match : ch === "|" ? "&#124;" : ch,
-    )
-    .replace(/&#10;|<br\s*\/?>/gi, "<br>");
+  return (
+    cell
+      .trim()
+      // A tracker may add or double the backslash before a bracket or pipe; any
+      // run of them reads the same, so authored and re-escaped forms agree.
+      .replace(/\\+([[\]|])/g, (_m, ch: string) => (ch === "|" ? "&#124;" : ch))
+      .replace(/\\\\/g, "\\")
+      .replace(/&#10;|<br\s*\/?>/gi, "<br>")
+  );
 }
 
 /**
@@ -222,7 +225,7 @@ function stepBodyLine(s: RenderState, line: string): void {
  * line). Applied identically in `renderPlan` and `liveRenderHash`.
  *
  * - Normalizes line endings (`\r\n` / `\r` → `\n`) and trims trailing spaces.
- * - Preserves fenced code blocks (`mermaid`, `execution-plan-v1`) verbatim.
+ * - Keeps fenced code blocks (`mermaid`, `execution-plan-v1`) line for line, apart from trailing whitespace, which is trimmed everywhere.
  * - Drops the first `Planned YYYY-MM-DD by /plan-epic` date line outside code
  *   fences so re-planning on another day keeps the same render hash.
  * - Canonicalizes pipe tables (padding, delimiter dashes, escaped brackets

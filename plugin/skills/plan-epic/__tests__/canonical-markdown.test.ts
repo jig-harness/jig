@@ -29,7 +29,8 @@ describe("canonicalTableLine and isTableLine", () => {
 
     const escapedBackslash = "| 1 | path\\\\[0\\\\] | small |";
     const onceEsc = canonicalTableLine(escapedBackslash);
-    expect(onceEsc).toBe("| 1 | path\\\\[0\\\\] | small |");
+    expect(onceEsc).toBe("| 1 | path[0] | small |");
+    expect(canonicalTableLine("| 1 | path\\[0\\] | small |")).toBe(onceEsc);
     expect(canonicalTableLine(onceEsc)).toBe(onceEsc);
   });
 

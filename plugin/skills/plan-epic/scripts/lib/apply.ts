@@ -83,7 +83,9 @@ export class RenderVerificationError extends Error {
     super(
       `the Execution Plan section written to ${opts.epic} (render=${opts.expectedRender}) was changed by the tracker on save and read back as ${
         opts.actualRender === null
-          ? "untrustworthy (stamp or section header missing/altered)"
+          ? opts.stampPresent
+            ? "untrustworthy (text after the stamp, or the Planned line, was altered)"
+            : "untrustworthy (stamp or section header missing/altered)"
           : opts.actualRender === opts.expectedRender
             ? "untrustworthy (stamp metadata altered)"
             : `render=${opts.actualRender}`
@@ -533,19 +535,15 @@ async function writeRows(
       written = true;
       guard.advance(row);
       await guard.verify(keys, "when read back after the write");
+      const expectedStamp =
+        row.op.op === "renderPlan" ? readStamp(row.op.markdown) : null;
+      if (row.op.op === "renderPlan" && expectedStamp === null)
+        throw new Defect(
+          `renderPlan for ${snap.epic.identifier} produced no readable stamp`,
+        );
       applied.push(row);
-      if (row.op.op === "renderPlan") {
-        const expectedStamp = readStamp(row.op.markdown);
-        if (expectedStamp === null)
-          throw new Defect(
-            `renderPlan for ${snap.epic.identifier} produced no readable stamp`,
-          );
-        writtenRender = {
-          row,
-          beforeDescription,
-          expectedStamp,
-        };
-      }
+      if (expectedStamp !== null)
+        writtenRender = { row, beforeDescription, expectedStamp };
     } catch (e) {
       // A write that returned but could not be read back landed: it is
       // reported as written, unverified, never dropped.
@@ -570,6 +568,18 @@ function stampMatchesMetadata(
 }
 
 /**
+ * Whether the tracker dropped the write: the plan section still carries the
+ * stamp it had before (other parts of the description may have been
+ * normalised), or, with no stamp to compare, the whole text is unchanged.
+ */
+function droppedWrite(before: string, after: string): boolean {
+  const b = readStamp(before);
+  const a = readStamp(after);
+  if (b === null || a === null) return before === after;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
  * When a `renderPlan` row was written, confirm that what the tracker saved
  * still hashes to the stamp just written. A tracker that silently dropped the
  * write (leaving the pre-write description untouched) is left to the residue
@@ -586,7 +596,10 @@ function renderVerificationFailure(
   const afterHash = liveRenderHash(afterDescription);
   const stampPresent = stampMatchesMetadata(expected, afterStamp);
   if (stampPresent && afterHash === expected.render) return null;
-  if (!stampPresent && afterDescription === written.beforeDescription)
+  if (
+    !stampPresent &&
+    droppedWrite(written.beforeDescription, afterDescription)
+  )
     return null;
   return new RenderVerificationError({
     epic,
@@ -594,6 +607,17 @@ function renderVerificationFailure(
     actualRender: afterHash,
     stampPresent,
   });
+}
+
+function remainingRows(
+  after: Changeset,
+  hold: { approved: boolean; holding: boolean },
+): Row[] {
+  return after.rows.filter(
+    (r) =>
+      hold.approved ||
+      (!r.needsApproval && !(hold.holding && r.op.op === "renderPlan")),
+  );
 }
 
 /** Read the epic again, verify any rendered section, and list the rows that still differ. */
@@ -616,17 +640,11 @@ async function residueAfter(
       afterSnap.epic.description,
       writtenRender,
     );
-    if (renderError !== null) return { residue: [], renderError };
+    const after: Changeset = computeChangeset(afterSnap, plan, now());
+    return { residue: remainingRows(after, hold), renderError };
   }
   const after: Changeset = computeChangeset(afterSnap, plan, now());
-  return {
-    residue: after.rows.filter(
-      (r) =>
-        hold.approved ||
-        (!r.needsApproval && !(hold.holding && r.op.op === "renderPlan")),
-    ),
-    renderError: null,
-  };
+  return { residue: remainingRows(after, hold), renderError: null };
 }
 
 /** One row in the audit comment. */
@@ -654,7 +672,7 @@ function auditBody(
       ? []
       : [
           "",
-          "Written, unverified (the read-back failed; check each in the tracker):",
+          "Written, unverified (the read-back failed or did not match what was written; check each in the tracker):",
           "",
           ...unverified.map(auditLine),
         ]),
@@ -884,10 +902,6 @@ async function runRender(
   o: Extract<Row["op"], { op: "renderPlan" }>,
   onBeforeWrite: (beforeDescription: string) => void = () => undefined,
 ): Promise<void> {
-  if (readStamp(o.markdown) === null)
-    throw new Defect(
-      `renderPlan for ${snap.epic.identifier} produced no readable stamp`,
-    );
   const expected = spliceSection(snap.epic.description, o.markdown);
   const live = await tracker.getIssue(snap.epic.identifier);
   if (live === null)
