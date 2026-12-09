@@ -32,7 +32,7 @@ export function headlessRoute(
 
 /** What the outcome log's `model` field says about a launch. */
 export interface LaunchedModel {
-  /** The model the pass's command line names; `null` when it names none, or when it could not be measured. */
+  /** The model the pass's command line names, as that launch measured it; `null` when it names none, or when nothing measured it. A drive's model is the driver's own decision, so a drive whose exit recorded none reports `null` — not recorded — never a guess from its account. */
   model: string | null;
   /** `harness-default`: the command line names no model (the harness's own default, unless the host's `drive.pass_args` name one). Absent beside a model, and on a row written before this was recorded, where `null` means not recorded. */
   modelSource?: "harness-default";
@@ -45,10 +45,13 @@ function measured(model: string | null): LaunchedModel {
 
 /**
  * The model a record's pass is launched on, whichever source chose it: the
- * exit the wrapper recorded, a drive's own decision, a route, a stage tier or
- * its provider account's own `model`. `exit` is that launch's recorded exit,
- * where the wrapper wrote one (`launches.ts`); absent for a row from before
- * the wrapper recorded it and for a launch whose model it could not measure.
+ * exit the wrapper recorded, a route, or a stage tier. A drive's model is the
+ * driver's own decision, which only its closing report — recorded on that
+ * exit — can say; without one nothing measured it, so the drive reports
+ * `null` for "not recorded" rather than the account's model. `exit` is that
+ * launch's recorded exit, where the wrapper wrote one (`launches.ts`); absent
+ * for a row from before the wrapper recorded it and for a launch whose model
+ * it could not measure.
  */
 export function launchedModel(
   record: LaunchRecord,
@@ -56,12 +59,11 @@ export function launchedModel(
 ): LaunchedModel {
   if (exit?.model !== undefined) return measured(exit.model);
   if (isDrive(record)) {
-    // The driver decides a drive's pass model, and reports it in the closing
-    // report the wrapper records on the exit. Without that, the account's own
-    // model is one the wrapper itself puts on the command; when there is none,
-    // nothing measured the choice, so null means not recorded.
-    const own = record.provider?.model ?? null;
-    return own === null ? { model: null } : { model: own };
+    // The driver decides a drive's pass model and reports it in the closing
+    // report the wrapper records on the exit. The record's own account model
+    // does not say what the pass ran on, so without that report nothing
+    // measured the choice: `null` means not recorded.
+    return { model: null };
   }
   if (isInteractive(record)) return measured(record.model);
   const harness = harnessOrDefault(record.vendor);

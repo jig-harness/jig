@@ -20,7 +20,7 @@ const AT = "2026-11-03T16:30:00.000Z";
 
 const ACCOUNT = {
   provider: "acme",
-  harness: "opencode",
+  harness: "opencode" as const,
   baseUrl: null,
   identity: "x",
   model: "acme/big-model",
@@ -58,10 +58,22 @@ describe("launchedModel", () => {
     );
   });
 
-  it("reports a provider account's own model for a re-arm with no measured exit", () => {
+  it("does not guess a drive's model from its account when nothing measured it", () => {
+    // A drive's model is the driver's own decision, which only its reported
+    // exit can say. The account's model is not what the pass necessarily runs
+    // on, so a launch with no measured exit reports "not recorded".
     expect(
       launchedModel(
         launch({ action: "rearm", vendor: "opencode", provider: ACCOUNT }),
+      ),
+    ).toEqual({ model: null });
+  });
+
+  it("reports the account's model when a drive's exit measured it", () => {
+    expect(
+      launchedModel(
+        launch({ action: "rearm", vendor: "opencode", provider: ACCOUNT }),
+        { model: "acme/big-model" },
       ),
     ).toEqual({ model: "acme/big-model" });
   });
@@ -155,6 +167,29 @@ describe("the ended row's model", () => {
     ended.result = "done";
     const row = endedRow(ended, AT, { takenOver: false, merged: null }, null);
     expect(row.model).toBe("acme/big-model");
+    expect(row.modelSource).toBeUndefined();
+  });
+
+  it("does not claim a drive's account model on a row whose exit recorded none", () => {
+    // A drive that died without publishing an exit never measured its pass
+    // model: the row says "not recorded", as a drive with no account model does.
+    const died = record(
+      { action: "rearm", vendor: "opencode", provider: ACCOUNT },
+      {
+        kind: "died",
+        reason: "it stopped",
+        process: {
+          hostId: "",
+          host: "h",
+          bootId: "b",
+          pid: 1,
+          start: "s",
+          claimedAt: AT,
+        },
+      },
+    );
+    const row = endedRow(died, AT, { takenOver: false, merged: null }, 1);
+    expect(row.model).toBeNull();
     expect(row.modelSource).toBeUndefined();
   });
 });
