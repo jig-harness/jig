@@ -79,6 +79,7 @@ criteria:
       - "open children the epic was never scoped to finish (sign-offs, operator steps, review debt) are linked back, given a comment naming the epic, then unparented and moved to a standing destination before closure"
       - "new deferred findings enter the backlog with related links to their originating issue and epic, never as their children; existing parented follow-ups leave as tails at closure"
       - "person-only checks, including plain hitl and ops-pending, move to one standing person-checks list at closure; an epic's own operator step is filed there rather than keeping delivered scope open"
+      - "work found while an epic is under way joins it only through an act a person sees, and a child the epic's designed scope does not need moves, once a person approves, to a follow-up epic linked by a related relation with the move recorded on the original epic; the documented practice is credited, a planner that proposes the moves only once it exists"
       - "the pull request finishing an epic's designed scope removes its active-plan and roadmap entries where listed"
       - "an on-demand sweep counts as mechanical when it proposes closure without writes, verifies scope and tail prerequisites, and records the person's accepting reply as the waiver before closing"
     since: 0.19.0
