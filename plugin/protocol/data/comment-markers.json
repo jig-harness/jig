@@ -395,6 +395,19 @@
     },
     {
       "kind": "active",
+      "name": "followup-reference-comment",
+      "part": "marker",
+      "marker": "jig:followup-reference",
+      "fieldType": null,
+      "fieldRequired": null,
+      "medium": "tracker",
+      "version": 0,
+      "key": null,
+      "writtenBy": "the session following the followup skill",
+      "meaning": "Names the merged pull request and its merge commit on an item it only references, so a run of the follow-up again finds the comment and does not post it twice."
+    },
+    {
+      "kind": "active",
       "name": "tracker-claim-marker",
       "part": "marker",
       "marker": "jig-claim",
