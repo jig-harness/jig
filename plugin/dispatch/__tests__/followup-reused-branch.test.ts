@@ -166,11 +166,12 @@ it.each([
       "Unfetched sync",
     );
     git(w, origin, "update-ref", "refs/pull/9/head", head);
-    const absent = Bun.spawnSync(
-      ["git", "-C", path, "cat-file", "-e", `${head}^{commit}`],
-      { env: w.env, stdout: "pipe", stderr: "pipe" },
-    );
-    expect(absent.exitCode).not.toBe(0);
+    const absent = Bun.spawnSync(["git", "-C", path, "cat-file", "-e", head], {
+      env: w.env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expectSpawnExit(absent, 1);
     w.setPrs("merged", [
       { ...mergedPr(9, branch, "2026-10-31T12:00:00Z"), headRefOid: head },
     ]);
