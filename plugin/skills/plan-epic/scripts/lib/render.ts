@@ -14,6 +14,7 @@
  * backticks so a tracker's Markdown round-trip leaves it intact.
  */
 
+import { byCode } from "./order.ts";
 import { createHash } from "node:crypto";
 import { swallow } from "../../../../shared/errors.ts";
 import { currentMs, isoFromMs, parseMs } from "../../../../shared/time.ts";
@@ -131,8 +132,8 @@ export function structureHash(
     JSON.stringify({
       open: open
         .map((o) => `${o.id}:${o.size ?? "-"}:${o.human ? "human" : "agent"}`)
-        .sort(),
-      edges: [...new Set(touching)].sort(),
+        .sort(byCode),
+      edges: [...new Set(touching)].sort(byCode),
     }),
   );
 }
@@ -332,7 +333,7 @@ function renderMermaid(
   const { plan, byId, openSet } = view;
   const lines = ["### Execution graph", "", "```mermaid", "flowchart LR"];
   for (const [i, lane] of plan.lanes.entries()) {
-    const items = lane.issues.filter((id) => openSet.has(id)).sort();
+    const items = lane.issues.filter((id) => openSet.has(id)).sort(byCode);
     if (items.length === 0) continue;
     lines.push(`  subgraph lane_${i}["${mermaidText(lane.name)}"]`);
     for (const id of items) lines.push(`    ${mermaidNode(view, id)}`);
@@ -347,7 +348,7 @@ function renderMermaid(
     ...new Set(
       graphEdges.flatMap((e) => [e.from, e.to]).filter((id) => !byId.has(id)),
     ),
-  ].sort();
+  ].sort(byCode);
   if (outside.length) {
     lines.push('  subgraph outside["Outside the epic"]');
     for (const id of outside) lines.push(`    ${mermaidNode(view, id)}`);

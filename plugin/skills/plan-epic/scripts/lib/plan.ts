@@ -282,7 +282,7 @@ export function parsePlan(raw: unknown): Plan {
   if (!isRecord(raw)) fail("expected an object");
   for (const k of Object.keys(raw))
     if (!PLAN_KEYS.has(k)) fail(`unknown key "${k}"`);
-  const edges = arr(raw.edges, "edges").map(parseEdge);
+  const edges = arr(raw.edges, "edges").map((x, i) => parseEdge(x, i));
   const plan: Plan = {
     epic: id(raw.epic, "epic"),
     intent: s(raw.intent, "intent"),
@@ -295,16 +295,16 @@ export function parsePlan(raw: unknown): Plan {
           ),
         }),
     edges,
-    lanes: arr(raw.lanes, "lanes").map(parseLane),
-    closures: arr(raw.closures, "closures").map(parseClosure),
+    lanes: arr(raw.lanes, "lanes").map((x, i) => parseLane(x, i)),
+    closures: arr(raw.closures, "closures").map((x, i) => parseClosure(x, i)),
     priorityOverrides: arr(raw.priorityOverrides, "priorityOverrides").map(
-      parseOverride,
+      (x, i) => parseOverride(x, i),
     ),
-    batches: arr(raw.batches, "batches").map(parseBatch),
+    batches: arr(raw.batches, "batches").map((x, i) => parseBatch(x, i)),
     notes: arr(raw.notes, "notes").map((n, i) => s(n, `notes[${i}]`)),
     ...(raw.gates === undefined
       ? {}
-      : { gates: arr(raw.gates, "gates").map(parseGate) }),
+      : { gates: arr(raw.gates, "gates").map((x, i) => parseGate(x, i)) }),
   };
   if (raw.epicPriority !== undefined)
     plan.epicPriority = prio(raw.epicPriority, "epicPriority");

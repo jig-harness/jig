@@ -12,6 +12,7 @@
  * is what this skill exists to wire.
  */
 
+import { byCode } from "./order.ts";
 import { currentMs, isoFromMs } from "../../../../shared/time.ts";
 import type { TrackerLabels } from "../../../../shared/tracker-labels.ts";
 import type {
@@ -203,7 +204,7 @@ async function readOutsideRefs(
         .map((r) => r.issue)
         .filter((k) => !known(k)),
     ),
-  ].sort();
+  ].sort(byCode);
   const outsideRefs = new Map<string, IssueRef>();
   for (const [key, issue] of await poolRead(tracker, outside, tick))
     outsideRefs.set(

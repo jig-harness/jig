@@ -13,6 +13,7 @@
  * output; an epic without a priority is an error the caller must resolve).
  */
 
+import { byCode } from "./order.ts";
 import { Defect } from "../../../../shared/errors.ts";
 import { bands, criticalPath, type Edge, restrict } from "./graph.ts";
 import { PRIORITY_NAMES } from "./model.ts";
@@ -79,7 +80,7 @@ function propagate(
   for (const band of bands(nodes, edges).reverse()) {
     for (const n of band) {
       let cur = out.get(n) as Derived;
-      for (const s of (succ.get(n) ?? []).slice().sort()) {
+      for (const s of (succ.get(n) ?? []).slice().sort(byCode)) {
         const sp = (out.get(s) as Derived).priority;
         if (sp < cur.priority) {
           cur = {

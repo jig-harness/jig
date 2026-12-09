@@ -23,6 +23,7 @@
  * fields the planner reads.
  */
 
+import { byCode } from "./order.ts";
 import { Defect } from "../../../../shared/errors.ts";
 import { currentMs, isoFromMs } from "../../../../shared/time.ts";
 import type { PoolIssue } from "../../../do-item/scripts/lib/tracker/port.ts";
@@ -143,7 +144,7 @@ class Revalidator {
         stateType: state.type,
         priority,
         size,
-        labels: [...labels].sort(),
+        labels: [...labels].sort(byCode),
       });
     remember(
       snap.epic.identifier,
@@ -163,7 +164,7 @@ class Revalidator {
               ? `blocked_by:${r.other.identifier}`
               : `duplicated_by:${r.other.identifier}`,
           ),
-        ].sort(),
+        ].sort(byCode),
       );
     }
     for (const [key, state] of knownIdentifierStates(snap))
@@ -198,7 +199,7 @@ class Revalidator {
       stateType: issue.state.type,
       priority: issue.priority,
       size: undefined,
-      labels: [...issue.labels].sort(),
+      labels: [...issue.labels].sort(byCode),
     });
   }
 
@@ -207,7 +208,7 @@ class Revalidator {
     const add = (key: string, word: string) => {
       const list = this.relations.get(key);
       if (list !== undefined && !list.includes(word))
-        this.relations.set(key, [...list, word].sort());
+        this.relations.set(key, [...list, word].sort(byCode));
     };
     const drop = (key: string, word: string) => {
       const list = this.relations.get(key);
@@ -279,7 +280,7 @@ class Revalidator {
     if (relations !== undefined) {
       const found = (await this.tracker.listRelations(key))
         .map((r) => `${r.type}:${r.issue}`)
-        .sort();
+        .sort(byCode);
       if (!sameList(found, relations)) differs.push("relations");
     }
     if (differs.length > 0)
@@ -307,7 +308,7 @@ class Revalidator {
       );
     if (
       !this.rewritten.has(key) &&
-      !sameList([...issue.labels].sort(), expected.labels)
+      !sameList([...issue.labels].sort(byCode), expected.labels)
     )
       differs.push("labels");
     return differs;
@@ -366,8 +367,8 @@ class Revalidator {
     await this.verify([key], "before the plan section is written");
     const now = (await this.tracker.listChildren(key))
       .map((c) => c.identifier)
-      .sort();
-    const approved = snap.children.map((c) => c.identifier).sort();
+      .sort(byCode);
+    const approved = snap.children.map((c) => c.identifier).sort(byCode);
     if (!sameList(now, approved))
       throw new DriftError(
         `the children of ${key} differ from what the plan was proposed against, before the plan section is written. Nothing further was written; propose again`,
@@ -691,7 +692,7 @@ async function runClose(
   tracker: PlanTracker,
   snap: Snapshot,
   o: Extract<Row["op"], { op: "close" }>,
-  landed: () => void = () => {},
+  landed: () => void = () => undefined,
 ): Promise<void> {
   await tracker.postComment(
     o.issue,
@@ -741,7 +742,7 @@ async function runOp(
   tracker: PlanTracker,
   snap: Snapshot,
   row: Row,
-  landed: () => void = () => {},
+  landed: () => void = () => undefined,
 ): Promise<void> {
   const o = row.op;
   switch (o.op) {

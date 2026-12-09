@@ -99,15 +99,24 @@ function closingFence(open: string): RegExp {
   return new RegExp(`^ {0,3}${open.charAt(0)}{${open.length},}\\s*$`);
 }
 
+/** The index of the line that closes the fence opening at `i`; `i` when none opens there. */
+function fenceEnd(lines: string[], i: number): number {
+  const fence = FENCE.exec(lines[i] ?? "");
+  if (!fence) return i;
+  const closing = closingFence(fence[1] ?? "```");
+  let j = i + 1;
+  while (j < lines.length && !closing.test(lines[j] ?? "")) j++;
+  return j;
+}
+
 /** Fence-aware: is there a real (non-example) `Execution Plan` heading? */
 export function hasExecutionPlanHeading(description: string): boolean {
   const lines = description.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const current = lines[i] ?? "";
-    const fence = FENCE.exec(current);
-    if (fence) {
-      const closing = closingFence(fence[1] ?? "```");
-      while (++i < lines.length && !closing.test(lines[i] ?? ""));
+    const end = fenceEnd(lines, i);
+    if (end !== i) {
+      i = end;
       continue;
     }
     if (HEADING.exec(current)?.[2] === "Execution Plan") return true;
@@ -130,22 +139,26 @@ export function hasPlannerStamp(description: string): boolean {
   let level = 0;
   for (let i = 0; i < lines.length; i++) {
     const current = lines[i] ?? "";
-    const fence = FENCE.exec(current);
-    if (fence) {
-      const closing = closingFence(fence[1] ?? "```");
-      while (++i < lines.length && !closing.test(lines[i] ?? ""));
+    const end = fenceEnd(lines, i);
+    if (end !== i) {
+      i = end;
       continue;
     }
     const heading = HEADING.exec(current);
     if (heading) {
-      const depth = (heading[1] ?? "").length;
-      if (level > 0 && depth <= level) level = 0;
-      if (level === 0 && heading[2] === "Execution Plan") level = depth;
+      level = nextSectionLevel(level, heading);
       continue;
     }
     if (level > 0 && STAMP_LINE.test(current)) return true;
   }
   return false;
+}
+
+/** The `Execution Plan` section's heading depth after `heading`; 0 outside it. */
+function nextSectionLevel(level: number, heading: RegExpExecArray): number {
+  const depth = (heading[1] ?? "").length;
+  const open = level > 0 && depth <= level ? 0 : level;
+  return open === 0 && heading[2] === "Execution Plan" ? depth : open;
 }
 
 function validateEdge(e: Record<string, unknown>): void {
