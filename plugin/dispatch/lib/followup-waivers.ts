@@ -6,6 +6,7 @@
  * checks. A waiver covers one workspace of one pull request only, and never
  * an agent the runtime reports working there.
  */
+import { swallow } from "../../shared/errors.ts";
 import { attempt, type Outcome } from "../../shared/outcome.ts";
 import { currentIso } from "../../shared/time.ts";
 import { stateRoot } from "../receipts.ts";
@@ -48,6 +49,11 @@ export function readTerminalWaivers(
         .all(repo) as { pr: number; workspace: string }[]
     ).map((row) => keyOf(row.pr, row.workspace)),
   );
+  if (!read.ok)
+    swallow(
+      read.failure,
+      `${read.failure.reason}: no waiver applies, and the follow-ups they would start stay held`,
+    );
   return new Set(read.ok ? read.value : []);
 }
 

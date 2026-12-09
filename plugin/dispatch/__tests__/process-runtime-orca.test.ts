@@ -57,9 +57,22 @@ it("finds the processes that are, or descend from, an Orca host", () => {
     row(40, 41, "loop a"),
     row(41, 40, "loop b"),
   ];
-  expect(orcaOwned(rows, [10, 11, 12, 22, 30, 40, 99])).toEqual(
+  const inTree = new Set([10, 11, 12, 21, 22, 30, 40]);
+  expect(orcaOwned(rows, [10, 11, 12, 22, 30, 40, 99], inTree)).toEqual(
     new Set([10, 11, 12, 22]),
   );
+});
+
+it("leaves a process an Orca session of another workspace started here to the scan", () => {
+  const rows = [
+    row(1, 0, "/sbin/init"),
+    row(20, 1, PROVIDER),
+    row(21, 20, "/home/u/bin/claude"),
+    row(22, 21, "bun run gates"),
+  ];
+  // The session's provider and agent work in another tree; only its child is here.
+  expect(orcaOwned(rows, [22], new Set([22]))).toEqual(new Set());
+  expect(orcaOwned(rows, [22], new Set([21, 22]))).toEqual(new Set([22]));
 });
 
 const FIXTURE = (root: string, tree: string, repo: string) => `

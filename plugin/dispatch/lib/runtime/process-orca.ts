@@ -63,29 +63,54 @@ export function isOrcaHost(args: string): boolean {
   );
 }
 
-/** The members of `pids` that are an Orca host or descend from one in `rows`. */
-export function orcaOwned(rows: ProcessRow[], pids: number[]): Set<number> {
+/**
+ * The members of `pids` that are an Orca host or descend from one in `rows`,
+ * through a terminal or session of this tree: the process just below the
+ * host (the terminal's shell, the session's provider) must be one of
+ * `inTree`, the processes working in the tree. A process an Orca session of
+ * another workspace started here is that workspace's, which this tree's row
+ * does not report, so it counts as any other process does.
+ */
+export function orcaOwned(
+  rows: ProcessRow[],
+  pids: number[],
+  inTree: ReadonlySet<number>,
+): Set<number> {
   const byPid = new Map(rows.map((row) => [row.pid, row]));
   const hosts = new Map<number, boolean>();
+  const isHost = (row: ProcessRow): boolean => {
+    let host = hosts.get(row.pid);
+    if (host === undefined) {
+      host = isOrcaHost(row.args);
+      hosts.set(row.pid, host);
+    }
+    return host;
+  };
   const owned = new Set<number>();
   for (const pid of pids) {
-    const seen = new Set<number>();
-    let at = byPid.get(pid);
-    while (at !== undefined && at.pid > 1 && !seen.has(at.pid)) {
-      seen.add(at.pid);
-      let host = hosts.get(at.pid);
-      if (host === undefined) {
-        host = isOrcaHost(at.args);
-        hosts.set(at.pid, host);
-      }
-      if (host) {
-        owned.add(pid);
-        break;
-      }
-      at = byPid.get(at.ppid);
-    }
+    const root = paneRoot(byPid, byPid.get(pid), isHost);
+    if (root !== undefined && (root === pid || inTree.has(root)))
+      owned.add(pid);
   }
   return owned;
+}
+
+/** The process just below the first Orca host above `start` (the host itself when `start` is one); `undefined` when no host is above it. */
+function paneRoot(
+  byPid: ReadonlyMap<number, ProcessRow>,
+  start: ProcessRow | undefined,
+  isHost: (row: ProcessRow) => boolean,
+): number | undefined {
+  const seen = new Set<number>();
+  let below: number | undefined;
+  let at = start;
+  while (at !== undefined && at.pid > 1 && !seen.has(at.pid)) {
+    seen.add(at.pid);
+    if (isHost(at)) return below ?? at.pid;
+    below = at.pid;
+    at = byPid.get(at.ppid);
+  }
+  return undefined;
 }
 
 /** What Orca's row for a workspace says: its terminal count and agents, or why it says nothing usable. */
@@ -101,18 +126,24 @@ export function orcaVerdict(
   const cut = partial(listing);
   if (cut !== null) return { ok: false, reason: cut };
   const path = realPath(tree);
-  const row = (listing.worktrees as unknown[])
+  const matched = (listing.worktrees as unknown[])
     .filter(isRecord)
-    .find(
+    .filter(
       (w) =>
         w.isArchived !== true &&
         typeof w.path === "string" &&
         realPath(w.path) === path,
     );
+  const [row] = matched;
   if (row === undefined)
     return {
       ok: false,
       reason: "orca worktree ps has no row for the workspace",
+    };
+  if (matched.length > 1)
+    return {
+      ok: false,
+      reason: `orca worktree ps has ${matched.length} rows for the workspace`,
     };
   const listed = agents(row);
   const count = terminalCount(row);

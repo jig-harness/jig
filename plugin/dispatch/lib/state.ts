@@ -768,14 +768,7 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     // A person's waiver of a workspace's unreportable terminals for one merged pull request's follow-up (`followup-waivers.ts`).
     additive: true,
-    sql: `CREATE TABLE followup_terminal_waivers (
-      repo TEXT NOT NULL,
-      pr INTEGER NOT NULL,
-      workspace TEXT NOT NULL,
-      answered_by TEXT NOT NULL,
-      at TEXT NOT NULL,
-      PRIMARY KEY (repo, pr, workspace)
-    );`,
+    sql: "CREATE TABLE followup_terminal_waivers (repo TEXT NOT NULL, pr INTEGER NOT NULL, workspace TEXT NOT NULL, answered_by TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (repo, pr, workspace));",
   },
 ];
 

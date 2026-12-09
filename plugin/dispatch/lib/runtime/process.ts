@@ -258,7 +258,9 @@ async function unaccounted(
   const left = unknown.filter((pid) => !prepared.has(pid));
   const carrierReason = run.unavailableReason();
   const owned =
-    rows === null ? new Set<number>() : orcaOwned(rows, left.map(Number));
+    rows === null
+      ? new Set<number>()
+      : orcaOwned(rows, left.map(Number), new Set(holders.pids.map(Number)));
   if (owned.size === 0)
     return { count: left.length, reason: carrierReason, agents: [] };
   const verdict = orcaVerdict(await orcaRead(), tree);
