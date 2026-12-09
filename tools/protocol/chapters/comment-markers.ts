@@ -127,6 +127,8 @@ export const NON_JSON_MARKERS: Readonly<Record<string, string>> = {
   "tracker-related": "Relation keys on marker lines.",
   "tracker-blocked": "A prose state-transition marker.",
   "tracker-blocker-override": "An attempt id on a marker line.",
+  "followup-reference-comment":
+    "A marker line naming the merged pull request and its merge commit, with no JSON body.",
   "tracker-steward-settle": "An audit marker on a steward settlement comment.",
   "issue-fields-sweep": "A prose facet-sweep marker.",
   "fleet-health-suspicion": "A prose suspicion marker.",
