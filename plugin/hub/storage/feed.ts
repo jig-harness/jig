@@ -93,14 +93,16 @@ function decodeStoredGrant(
   encoded: string,
 ): ViewerGrant | null {
   const parsed = parseGrantRepositories(encoded);
-  if (parsed === null) {
+  if (!parsed.ok) {
     dropped(
-      new Defect(`stored viewer grant for ${viewer} is malformed`),
+      new Defect(`stored viewer grant for ${viewer} is malformed`, {
+        cause: parsed.failure.cause ?? parsed.failure,
+      }),
       "a malformed viewer grant row grants nothing; the other viewers keep theirs",
     );
     return null;
   }
-  return { viewer, repositories: parsed };
+  return { viewer, repositories: parsed.value };
 }
 
 const syncViewerGrantsImpl = implement(
@@ -460,7 +462,7 @@ const readHostChangesImpl = implement(
 
 const readHostOutcomesImpl = implement(
   readHostOutcomes,
-  (db, partition, { fromMs, toMs, limit }) => {
+  (db, partition, { fromMs, toMs, limit, repositories }) => {
     if (
       !isTime(fromMs) ||
       !isTime(toMs) ||
@@ -486,6 +488,9 @@ const readHostOutcomesImpl = implement(
           gte(hubReports.reportedAt, fromMs),
           lte(hubReports.reportedAt, toMs),
           isNotNull(hubReports.body),
+          repositories === undefined
+            ? undefined
+            : inArray(hubReports.repository, [...repositories]),
         ),
       )
       .orderBy(REPORTED_AT_DESC)

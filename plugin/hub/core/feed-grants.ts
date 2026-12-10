@@ -8,7 +8,7 @@
  * hub's settings is diffed against `hub_viewer_grants` at startup and
  * recorded in `hub_enrollment_audit`.
  */
-import { attempt } from "../../shared/outcome.ts";
+import { attempt, failed, type Outcome, ok } from "../../shared/outcome.ts";
 import { repoSlug } from "./host-wire.ts";
 
 /** What repositories a viewer identity may read through `/feed`. */
@@ -43,23 +43,25 @@ export function serializeGrantRepositories(
   return normalized === "all" ? "all" : JSON.stringify(normalized);
 }
 
-/** Parses `hub_viewer_grants.repositories`; null when malformed. */
+/** Parses `hub_viewer_grants.repositories`; a malformed value fails with what led to it. */
 export function parseGrantRepositories(
   encoded: string,
-): ViewerRepositories | null {
-  if (encoded === "all") return "all";
+): Outcome<ViewerRepositories> {
+  if (encoded === "all") return ok("all");
   const parsed = attempt("invalid", "stored grant is not JSON", (): unknown =>
     JSON.parse(encoded),
   );
-  if (!parsed.ok || !Array.isArray(parsed.value)) return null;
+  if (!parsed.ok) return parsed;
+  const malformed = "stored grant is not a list of repository slugs";
+  if (!Array.isArray(parsed.value)) return failed("invalid", malformed);
   const slugs: string[] = [];
   for (const item of parsed.value) {
-    if (typeof item !== "string") return null;
+    if (typeof item !== "string") return failed("invalid", malformed);
     const slug = repoSlug(item);
-    if (slug === null) return null;
+    if (slug === null) return failed("invalid", malformed);
     slugs.push(slug);
   }
-  return [...new Set(slugs)].sort((a, b) => a.localeCompare(b));
+  return ok([...new Set(slugs)].sort((a, b) => a.localeCompare(b)));
 }
 
 /** Whether `grant` permits reading facts for `repository`. */

@@ -580,11 +580,24 @@ async function collectOutcomesForHost(
     readonly repoFilter: string | null;
   },
 ): Promise<Outcome<CollectedOutcome[]>> {
+  // The read narrows to what the viewer may see before its limit applies, so
+  // other repositories' rows never push these out of the page unreported.
+  const repositories =
+    query.repoFilter !== null
+      ? [query.repoFilter]
+      : grant.repositories === "all"
+        ? null
+        : grant.repositories;
   const rows = await options.ports.storage.run(
     context,
     hostPartition(host.enrollment.host),
     readHostOutcomes,
-    { fromMs: query.fromMs, toMs: query.toMs, limit: query.limit + 1 },
+    {
+      fromMs: query.fromMs,
+      toMs: query.toMs,
+      limit: query.limit + 1,
+      ...(repositories === null ? {} : { repositories }),
+    },
   );
   if (!rows.ok) return rows;
   const out: CollectedOutcome[] = [];

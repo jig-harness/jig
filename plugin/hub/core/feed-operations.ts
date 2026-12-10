@@ -80,12 +80,17 @@ export interface HostOutcomeRow {
   readonly body: string;
 }
 
-/** Reads reported `outcome` rows for one host partition in `[fromMs, toMs]`. */
+/**
+ * Reads reported `outcome` rows for one host partition in `[fromMs, toMs]`,
+ * newest first. `repositories` narrows them before `limit` applies, so a
+ * full answer means more rows may exist.
+ */
 export const readHostOutcomes = operation<
   {
     readonly fromMs: number;
     readonly toMs: number;
     readonly limit: number;
+    readonly repositories?: readonly string[];
   },
   readonly HostOutcomeRow[]
 >("readHostOutcomes", "read");

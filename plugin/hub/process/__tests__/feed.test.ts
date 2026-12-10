@@ -503,6 +503,18 @@ describe("hub source feed (/feed), projections, grants and performance", () => {
             },
           ],
         });
+        await storage.run(ctx, hostPartition(hostA), writeReport, {
+          incarnation: "inc-a",
+          now: now + 1,
+          records: ["out-s2", "out-s3"].map((key, index) => ({
+            repository: "acme/secret",
+            kind: "outcome",
+            key,
+            generation: 0,
+            revision: 8 + index,
+            body: { kind: "ended", repo: "acme/secret", reason: "secret" },
+          })),
+        });
         return storage.run(ctx, hostPartition(hostB), writeReport, {
           incarnation: "inc-b",
           now,
@@ -652,6 +664,18 @@ describe("hub source feed (/feed), projections, grants and performance", () => {
     expect(bobRows.map((r) => `${r.hostName}:${r.repo}`)).toEqual([
       "alpha-host:acme/alpha",
     ]);
+
+    // Newer rows of a repository Bob cannot read leave his page whole.
+    const newestForBob = await callFeed(
+      "log.rows",
+      { fromMs: now - 60_000, toMs: now + 60_000, limit: 1 },
+      { [VIEWER_HEADER]: "bob@example.com" },
+    );
+    expect(newestForBob.body.value).toMatchObject({
+      rows: [{ repo: "acme/alpha" }],
+      total: 1,
+      truncated: false,
+    });
 
     const bobReceipt = await callFeed(
       "receipt.get",

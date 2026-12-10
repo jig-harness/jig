@@ -265,7 +265,7 @@ async function report({
     if (!rebuilt.ok)
       dropped(
         rebuilt.failure.cause ?? rebuilt.failure,
-        `hub feed projection refresh skipped after report (${rebuilt.failure.code})`,
+        `hub feed projection refresh skipped after report (${rebuilt.failure.code}: ${rebuilt.failure.reason})`,
       );
   }
   // A host stages a refused generation's line again; an older one ignores the list.
