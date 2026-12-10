@@ -122,7 +122,8 @@ function linkEnvironment(dir: string, entry: string): "pass" | "free" | null {
  * so a different cgroup on the candidate is not proof until this walk finds
  * no such ancestor. An unreadable environment hides the token, and a chain
  * that changes under the read can hide it too; neither is positive evidence,
- * so only what the walk actually read counts as "no".
+ * so only what the walk actually read counts as "no", and a walk that stops
+ * at its bound read nothing about the links past it.
  */
 function ancestryShowsPass(
   root: string,
@@ -141,6 +142,9 @@ function ancestryShowsPass(
     if (linkEnvironment(dir, pass.entry) === "pass") return true;
     child = stat;
   }
+  // An unfinished walk is not evidence either: the link that would show the
+  // pass can be the one past the bound.
+  if (child.ppid > 1) return true;
   // A chain that changed under the read may have dropped the pass from it.
   return !links.every((link) => sameLink(link.stat, readStat(link.dir)));
 }
@@ -151,13 +155,27 @@ function ancestryShowsPass(
  * cgroup; another actor — a container runtime placing an image process — is
  * what puts it elsewhere, and adoption never moves it. A helper the pass
  * starts can still move itself or its child between cgroups, so this alone
- * never rules out a descendant: the ancestry must first show no pass.
- * A cgroup that cannot be read proves nothing.
+ * never rules out a descendant: the process must also have been created
+ * inside a nested PID namespace, which no move can produce, and its ancestry
+ * must show no pass. A cgroup that cannot be read proves nothing.
  */
 function outsideCgroup(dir: string, pass: PassEvidence): boolean {
   if (pass.cgroup === undefined) return false;
   const cgroup = cgroupOf(dir);
   return cgroup !== undefined && cgroup !== pass.cgroup;
+}
+
+/**
+ * Whether `dir` was created inside a PID namespace below the one this scan
+ * reads `/proc` from — the shape a container runtime gives an image's
+ * processes. A running process cannot join another PID namespace: `setns`
+ * affects only the children it creates afterwards, and those are new
+ * processes. So neither a move into another cgroup nor a new process group
+ * can produce this, and `status` stays readable when `environ` does not.
+ */
+function nestedNamespace(dir: string): boolean {
+  const names = /^NSpid:\s+(.+)$/m.exec(procFile(dir, "status") ?? "")?.[1];
+  return names !== undefined && names.trim().split(/\s+/).length > 1;
 }
 
 /**
@@ -246,22 +264,24 @@ function nextAncestor(
  * reparents an orphan only to a living ancestor it was born under, so every
  * current ancestor of a pass descendant is a pass process, the driver or one
  * of the driver's recorded ancestors. Only evidence adoption cannot produce
- * may clear the candidate: its own cgroup, when it is readable and is not the
- * pass's and no live ancestor still shows the pass (a helper the pass starts
- * can move itself or its child into another cgroup, so the cgroup alone is
- * not proof); a live ancestor older than the pass (the driver's own chain,
- * which is where a pass descendant would be adopted, is recorded and stops
- * the walk first); or an ancestor outside the pass's group and cgroup with a
- * well-formed environment that lacks the token.
+ * may clear the candidate: it was created inside a PID namespace below this
+ * scan's, its own cgroup is readable and is not the pass's, and no live
+ * ancestor still shows the pass (a helper the pass starts can move itself or
+ * its child into another cgroup, so the cgroup alone is not proof, while a
+ * move can never put a process into another PID namespace); a live ancestor
+ * older than the pass (the driver's own chain, which is where a pass
+ * descendant would be adopted, is recorded and stops the walk first); or an
+ * ancestor outside the pass's group and cgroup with a well-formed
+ * environment that lacks the token.
  *
  * A different real UID is not that evidence: a command the pass ran with
  * elevated privileges has one too, so the walk goes on above it rather than
  * clearing the candidate. Nor is a chain that ends at the init process, even
  * with a foreign UID above it: when a pass or intermediate process exits,
  * Linux reparents its surviving descendants to init, so init is exactly one
- * of the adopters a chain can reach. The links are re-read at the end so a
- * recycled PID, a reparent or an exited link during the walk cannot supply
- * the proof.
+ * of the adopters a chain can reach, and a walk that stopped early says
+ * nothing at all. The links are re-read at the end so a recycled PID, a
+ * reparent or an exited link during the walk cannot supply the proof.
  */
 export function rootedOutsidePass(
   root: string,
@@ -269,7 +289,11 @@ export function rootedOutsidePass(
   candidate: ProcStat,
   pass: PassEvidence,
 ): boolean {
-  if (outsideCgroup(dir, pass) && !ancestryShowsPass(root, candidate, pass))
+  if (
+    outsideCgroup(dir, pass) &&
+    nestedNamespace(dir) &&
+    !ancestryShowsPass(root, candidate, pass)
+  )
     return true;
   const links: Link[] = [{ dir, stat: candidate }];
   let child = candidate;

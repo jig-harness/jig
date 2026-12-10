@@ -1617,8 +1617,11 @@ process inherits its cgroup at fork, so nothing the pass starts is born in
 another one, but a helper the pass starts can move itself or its child into
 another cgroup, and adoption never moves a cgroup. So the ancestry is walked
 first for a live process that carries the pass token or is in the pass's
-process group; only when it finds none does the cgroup rule a candidate out. A
-live, older ancestor outside the driver's pre-pass parent
+process group; only when it finds none does the cgroup rule a candidate out,
+and only for a candidate that also lives in a PID namespace below the one the
+scan reads `/proc` from — the layer a container runtime creates for the
+processes it starts, which no move of a live process can produce. A live,
+older ancestor outside the driver's pre-pass parent
 chain can rule out a candidate, and so can a younger ancestor reached
 before any of the driver's ancestors, outside the pass's known process
 group and cgroup. That younger ancestor must have a well-formed environment
@@ -1628,7 +1631,8 @@ out on its own: a different real user ID on such an ancestor is only a lead,
 since a command the pass ran with elevated privileges has one too. Nor does
 a chain that ends at the init process, even with such an ancestor below it:
 when a pass or intermediate process exits, Linux reparents its surviving
-descendants to init. The original clone repeats the same check when re-arming a retained pass. If the scan still cannot answer, the driver
+descendants to init. Nor does a walk that stops at its depth bound: it read
+nothing about the links past it, so it cannot rule anything out. The original clone repeats the same check when re-arming a retained pass. If the scan still cannot answer, the driver
 retains both locks, records the program names and read errors in its stop,
 and reports `LIVENESS_READ_FAILED`. Re-arm from the original clone once its
 scan shows no remaining pass processes. Another clone cannot clear that

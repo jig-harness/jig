@@ -13,7 +13,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
@@ -147,7 +147,8 @@ const SERVICE_GROUP = 77;
  * A service started after the pass below an ancestor shared with the
  * driver, or below an older manager when one is given: a readable root
  * whose environment is `token`, then two unreadable helpers, the last the
- * fixture's candidate.
+ * fixture's candidate. `nested` gives the candidate the PID-namespace layer
+ * a container runtime creates for the processes it starts.
  */
 function serviceBranch(
   root: string,
@@ -156,6 +157,7 @@ function serviceBranch(
   passParent?: number,
   manager?: number,
   candidateCgroup?: string,
+  nested = false,
 ): void {
   const service = SERVICE_PID;
   const helper = UNREADABLE_PID - 1;
@@ -182,7 +184,7 @@ function serviceBranch(
   if (uid !== undefined)
     writeFileSync(
       join(serviceDir, "status"),
-      `Uid:\t${uid}\t${uid}\t${uid}\t${uid}\n`,
+      `Uid:\t${uid}\t${uid}\t${uid}\t${uid}\n${nested ? `NSpid:\t${service} 1\n` : ""}`,
     );
   if (token !== null) writeFileSync(join(serviceDir, "environ"), token);
   else if (process.getuid?.() === 0) mkdirSync(join(serviceDir, "environ"));
@@ -215,6 +217,63 @@ function serviceBranch(
   }
   if (candidateCgroup !== undefined)
     writeFileSync(join(candidateDir, "cgroup"), `0::${candidateCgroup}\n`);
+  if (nested) {
+    const ours = process.getuid?.() ?? 0;
+    writeFileSync(
+      join(candidateDir, "status"),
+      `Uid:\t${ours}\t${ours}\t${ours}\t${ours}\nNSpid:\t${UNREADABLE_PID} 1\n`,
+    );
+  }
+}
+
+/**
+ * A candidate in a container cgroup and a nested PID namespace whose chain of
+ * unreadable ancestors runs past the ancestry walk's depth bound.
+ */
+const DEEP_PIDS = 900_000;
+function deepBranch(root: string, depth = 70): void {
+  let parent = 1;
+  for (let i = depth; i >= 1; i -= 1) {
+    const dir = join(root, String(DEEP_PIDS + i));
+    writeProcStat(dir, String(DEEP_PIDS + i), 10 + i, parent);
+    const environ = join(dir, "environ");
+    if (process.getuid?.() === 0) mkdirSync(environ);
+    else writeFileSync(environ, "", { mode: 0 });
+    parent = DEEP_PIDS + i;
+  }
+  const candidate = join(root, String(UNREADABLE_PID));
+  writeProcStat(
+    candidate,
+    String(UNREADABLE_PID),
+    Number.MAX_SAFE_INTEGER,
+    parent,
+  );
+  writeFileSync(join(candidate, "cgroup"), "0::/container\n");
+  const real = process.getuid?.() ?? 0;
+  writeFileSync(
+    join(candidate, "status"),
+    `Uid:\t${real}\t${real}\t${real}\t${real}\nNSpid:\t${UNREADABLE_PID} 1\n`,
+  );
+}
+
+/** What the scan reports over a fixture `/proc`: its tasks, or its reason. */
+function scan(root: string, pass: object): Record<string, unknown> {
+  const script = join(tmpRoot, `${basename(root)}-scan.ts`);
+  const scanner = pathToFileURL(
+    join(SCRIPTS, "lib/driver/pass-processes.ts"),
+  ).href;
+  writeFileSync(
+    script,
+    `import { pendingTasks } from ${JSON.stringify(scanner)}; console.log(JSON.stringify(await pendingTasks(${JSON.stringify(pass)})));`,
+  );
+  const probe = Bun.spawnSync([process.execPath, script], {
+    env: { ...process.env, DRIVE_PR_PROC_ROOT: root },
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: 10_000,
+  });
+  expectSpawnExit(probe, 0);
+  return JSON.parse(probe.stdout.toString());
 }
 
 /** Whether the background `sleep` of run `run` is gone. */
@@ -285,7 +344,8 @@ describe("a successful pass that left a background task running", () => {
   // Each scenario: the service root's environment, the pass's process
   // group, the driver's recorded ancestors, the optional path from the root
   // to the pass or to an older manager, the candidate's own cgroup when it
-  // has one, and whether the scan clears the unreadable helpers below it.
+  // has one, the namespace layer a container runtime would have created for
+  // it, and whether the scan clears the unreadable helpers below it.
   const foreignUid = process.getuid?.() === 0 ? 1000 : 0;
   for (const [
     scenario,
@@ -298,6 +358,7 @@ describe("a successful pass that left a background task running", () => {
     passParent,
     manager,
     candidateCgroup,
+    nested = false,
   ] of [
     ["token-free root", "OTHER=value\0", 42, [], true],
     ["root carries the token", "JIG_DRIVE_PASS_TOKEN=fixture\0", 42, [], false],
@@ -345,6 +406,7 @@ describe("a successful pass that left a background task running", () => {
       undefined,
       undefined,
       "/container",
+      true,
     ],
     [
       "container candidate below a same-UID root",
@@ -357,6 +419,32 @@ describe("a successful pass that left a background task running", () => {
       undefined,
       undefined,
       "/container",
+      true,
+    ],
+    [
+      "different cgroup outside a nested namespace",
+      null,
+      42,
+      [],
+      false,
+      "/pass",
+      foreignUid,
+      undefined,
+      undefined,
+      "/container",
+    ],
+    [
+      "nested namespace in the pass's cgroup",
+      null,
+      42,
+      [],
+      false,
+      "/pass",
+      foreignUid,
+      undefined,
+      undefined,
+      "/pass",
+      true,
     ],
     [
       "container candidate below a live pass process",
@@ -369,6 +457,7 @@ describe("a successful pass that left a background task running", () => {
       SERVICE_PID - 1,
       undefined,
       "/container",
+      true,
     ],
     [
       "container candidate below a pass-token root",
@@ -381,6 +470,7 @@ describe("a successful pass that left a background task running", () => {
       undefined,
       undefined,
       "/container",
+      true,
     ],
     [
       "unreadable root whose candidate shares the pass cgroup",
@@ -451,17 +541,22 @@ describe("a successful pass that left a background task running", () => {
     number?,
     number?,
     string?,
+    boolean?,
   ])[])
     it.skipIf(process.platform !== "linux")(
       `checks a young service branch: ${scenario}`,
       async () => {
         const name = `service-branch-${scenario.replaceAll(/\W+/g, "-")}`;
         const root = unreadableProc(name, Number.MAX_SAFE_INTEGER);
-        serviceBranch(root, environ, uid, passParent, manager, candidateCgroup);
-        const script = join(tmpRoot, `${name}.ts`);
-        const scanner = pathToFileURL(
-          join(SCRIPTS, "lib/driver/pass-processes.ts"),
-        ).href;
+        serviceBranch(
+          root,
+          environ,
+          uid,
+          passParent,
+          manager,
+          candidateCgroup,
+          nested,
+        );
         const pass = {
           token: "fixture",
           pgid,
@@ -470,22 +565,29 @@ describe("a successful pass that left a background task running", () => {
           cgroup: passCgroup,
           cgroupNamespace: readlinkSync("/proc/self/ns/cgroup"),
         };
-        writeFileSync(
-          script,
-          `import { pendingTasks } from ${JSON.stringify(scanner)}; console.log(JSON.stringify(await pendingTasks(${JSON.stringify(pass)})));`,
-        );
-        const probe = Bun.spawnSync([process.execPath, script], {
-          env: { ...process.env, DRIVE_PR_PROC_ROOT: root },
-          stdout: "pipe",
-          stderr: "pipe",
-          timeout: 10_000,
-        });
-        expectSpawnExit(probe, 0);
-        const result = JSON.parse(probe.stdout.toString());
+        const result = scan(root, pass);
         if (clears) expect(result).toEqual({ tasks: [] });
         else expect(result.unknown).toContain(`pid ${UNREADABLE_PID}`);
       },
     );
+
+  it.skipIf(process.platform !== "linux")(
+    "keeps a candidate unknown when its ancestry walk reaches the depth bound",
+    () => {
+      const name = "deep-ancestry";
+      const root = unreadableProc(name, Number.MAX_SAFE_INTEGER);
+      deepBranch(root);
+      const result = scan(root, {
+        token: "fixture",
+        pgid: 42,
+        start: 2,
+        ancestors: [process.pid],
+        cgroup: "/pass",
+        cgroupNamespace: readlinkSync("/proc/self/ns/cgroup"),
+      });
+      expect(result.unknown).toContain(`pid ${UNREADABLE_PID}`);
+    },
+  );
 
   it.skipIf(process.platform !== "linux")(
     "re-arms while an unreadable service below a token-free root still runs",
