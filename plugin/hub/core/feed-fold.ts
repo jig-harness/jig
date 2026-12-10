@@ -7,7 +7,8 @@
  * A per-host-partition, per-repository projection (`HostRepoProjection`) is
  * a pure cache of the fold over `hub_reports`: recomputed for the
  * repositories a report changed and rebuilt whenever `FOLD_VERSION`
- * advances. It holds no state of its own.
+ * advances. It holds no state of its own, and it holds the newest rows of
+ * each kind (`PROJECTION_ROW_LIMITS`), not the whole retained history.
  *
  * `foldHubSnapshot()` combines every visible host's projections and the
  * hub's health into one `LineSnapshot` with every fact stamped with its
@@ -40,7 +41,21 @@ import { asObject, LINE_PART_KIND } from "./host-wire.ts";
  * or its derivation changes so stored projections rebuild automatically
  * from `hub_reports`.
  */
-export const FOLD_VERSION = 1;
+export const FOLD_VERSION = 2;
+
+/**
+ * How many of the newest rows (by `revision`) a projection keeps for each
+ * kind that is not part of the line. A projection holds the newest rows of
+ * each kind, so its size and the cost of rebuilding it do not grow with the
+ * days of report history the hub keeps. The line kinds (`line` and
+ * `LINE_PART_KIND`) are not counted: assembling the line needs every part,
+ * and staging already bounds them.
+ */
+export const PROJECTION_ROW_LIMITS = {
+  "drive-ledger": 500,
+  "pickup-progress": 500,
+  launch: 200,
+} as const;
 
 /** Report kinds that feed a host-partition projection. */
 export const PROJECTION_KINDS: ReadonlySet<string> = new Set([

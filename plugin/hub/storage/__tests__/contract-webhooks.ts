@@ -750,7 +750,7 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
       ).toEqual({ admission: "admitted", reread: false, heldBodyBytes: 7 });
     });
 
-    test("a delivery applied after its row's seven days keeps its row as long as its body", async () => {
+    test("a delivery applied after its row's seven days has its body cleared, and its rows trimmed", async () => {
       const { storage } = store();
       value(await storage.run(context(), P, admitDelivery, DELIVERY));
       const appliedAt = T0 + 8 * 24 * 60 * 60 * 1000;
@@ -766,10 +766,7 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
         storage
           .run(context(), P, trimExpired, { table, column, before, limit: 10 })
           .then(value);
-      // Past its seven days, but its body is kept a day after it was applied.
-      expect(
-        await trim("webhook_deliveries", "received_at", appliedAt - 1),
-      ).toEqual({ deleted: 0 });
+      // The applied delivery is still recognized by its row.
       expect(
         value(await storage.run(context(), P, admitDelivery, DELIVERY)),
       ).toEqual({
@@ -777,12 +774,14 @@ export function webhookContract(store: () => { storage: StoragePort }): void {
         reread: false,
         heldBodyBytes: null,
       });
-      expect(await trim("webhook_bodies", "applied_at", appliedAt + 1)).toEqual(
-        { deleted: 1 },
-      );
+      // The applied body is gone, so nothing keeps the row past its seven days.
       expect(
         await trim("webhook_deliveries", "received_at", appliedAt - 1),
       ).toEqual({ deleted: 1 });
+      // The bodiless row ages out a day after it was applied.
+      expect(await trim("webhook_bodies", "applied_at", appliedAt + 1)).toEqual(
+        { deleted: 1 },
+      );
     });
 
     test("a row that holds no body is trimmed by its arrival once nothing is owed", async () => {

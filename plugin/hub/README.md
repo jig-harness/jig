@@ -572,8 +572,8 @@ acknowledged at once; a delivery whose id, or whose exact body, the hub
 already holds is acknowledged and changes nothing. GitHub's `ping` is
 acknowledged and not kept.
 
-The hub keeps a delivery's body until 24 hours after it is applied, and
-its id for 7 days and as long as it keeps the body. Each repository and
+The hub keeps a delivery's body until it is applied and clears it then,
+and its id for 7 days and as long as it keeps the body. Each repository and
 the directory that takes Linear's deliveries each have a 100 MiB budget for
 bodies awaiting application. A delivery whose body would exceed that
 budget is admitted by id and counted as `admitted-reread`. Applying it

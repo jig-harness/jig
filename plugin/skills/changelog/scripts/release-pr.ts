@@ -51,7 +51,7 @@ import {
   gitEnv,
   isNoteFile,
   workingTree,
-  GIT_MAX_BUFFER,
+  MAX_GIT_OUTPUT_BYTES,
 } from "./notes-dir.ts";
 import { isCalendarDay, releaseWithoutAfterVersion } from "./release.ts";
 import type { VersionSource } from "./versions.ts";
@@ -69,7 +69,7 @@ const SHOWN_LINES = 3;
 function git(dir: string, args: string[]): string | null {
   const result = spawnSync("git", ["-C", dir, ...args], {
     env: gitEnv(),
-    maxBuffer: GIT_MAX_BUFFER,
+    maxBuffer: MAX_GIT_OUTPUT_BYTES,
     timeout: GIT_TIMEOUT_MS,
   });
   return result.status === 0 && !result.error ? result.stdout : null;

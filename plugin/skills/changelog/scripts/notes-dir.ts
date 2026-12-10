@@ -179,10 +179,13 @@ export function gitEnv(
 }
 
 /**
- * The most output a git call may return. A changelog is read whole through
- * `git show` and passes the 1 MiB a synchronous child buffers by default.
+ * The most git output one read accepts. `spawnSync` stops reading at 1 MiB
+ * by default, and a read that stops there reports the file as missing, so
+ * this is sized for the whole files callers read out of a revision: a base
+ * changelog a repository keeps growing, or one `git status` listing of a
+ * large worktree.
  */
-export const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+export const MAX_GIT_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 /**
  * git's output, or null when git fails (no repository, an unknown revision)
@@ -191,7 +194,7 @@ export const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 export function tryGit(root: string, args: string[]): string | null {
   const result = spawnSync("git", ["-C", root, ...args], {
     env: gitEnv(),
-    maxBuffer: GIT_MAX_BUFFER,
+    maxBuffer: MAX_GIT_OUTPUT_BYTES,
   });
   return result.status === 0 && !result.error ? result.stdout : null;
 }
