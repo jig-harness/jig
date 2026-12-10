@@ -515,6 +515,7 @@ export function signedHub(
   repositories = [SLUG],
   report?: (page: unknown) => { status: number; body: unknown },
   capabilities: readonly string[] = ["report-v1", "read-v1"],
+  queues: readonly string[] = [],
 ) {
   const identity = generateKeyPairSync("ed25519");
   const key = identity.publicKey.export({ type: "spki", format: "der" });
@@ -550,6 +551,7 @@ export function signedHub(
           200,
           JSON.stringify({
             repositories,
+            queues: [...queues],
             capabilities: [...capabilities],
             knownIncarnation: false,
             acknowledgement: 0,

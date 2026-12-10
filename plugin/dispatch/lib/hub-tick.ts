@@ -4,6 +4,7 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { BUDGET_COUNTS_CAPABILITY } from "../../hub/core/budget-counts.ts";
 import {
   LINEAR_QUEUES_CAPABILITY,
+  linearTeams,
   REPORT_BUSY_CODE,
 } from "../../hub/core/host-wire.ts";
 import { callHub } from "../../hub/host/client.ts";
@@ -65,6 +66,7 @@ interface Hello {
   knownIncarnation: boolean;
   acknowledgement: number;
   repositories: string[];
+  queues: string[];
   /** What the hub serves beside reports, including `read-v1` for world-view reads. */
   capabilities: string[];
   /** How many enrolled hosts share each service's budget; `null` from a hub that does not count them. */
@@ -378,6 +380,7 @@ function readHello(body: unknown): Hello | null {
     expiresAt,
   } = body;
   const capabilities = capabilitiesOf(body.capabilities);
+  const queues = capabilitiesOf(body.queues);
   const budgets = capabilities.includes(BUDGET_COUNTS_CAPABILITY)
     ? helloFallbackCounts(body.budgets)
     : null;
@@ -386,6 +389,7 @@ function readHello(body: unknown): Hello | null {
       knownIncarnation,
       acknowledgement,
       repositories,
+      queues,
       capabilities,
       budgets,
     };
@@ -400,6 +404,7 @@ function readHello(body: unknown): Hello | null {
     knownIncarnation,
     acknowledgement,
     repositories,
+    queues,
     capabilities,
     budgets,
     credential,
@@ -668,6 +673,18 @@ export async function beginHubTick(
     readDeadlines.set(deadlineKey, deadline);
     return Math.floor(deadline - began);
   }
+  const queueBatchAllowed = (targets: readonly HubReadTarget[]): boolean => {
+    if (!hello.capabilities.includes(LINEAR_QUEUES_CAPABILITY)) return false;
+    const approvedTeams = linearTeams({ queues: hello.queues });
+    return (
+      approvedTeams.length > 0 &&
+      targets.every(
+        (target) =>
+          target.kind !== "queue-rows" ||
+          approvedTeams.includes(target.queue.toUpperCase()),
+      )
+    );
+  };
   async function read(
     targets: readonly HubReadTarget[],
     notOlderThan: number,
@@ -686,7 +703,7 @@ export async function beginHubTick(
     if (
       batch.kind === "repo"
         ? !hello.repositories.includes(batch.key)
-        : !hello.capabilities.includes(LINEAR_QUEUES_CAPABILITY)
+        : !queueBatchAllowed(targets)
     )
       return targets.map(() => null);
     const began = performance.now();

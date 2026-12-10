@@ -85,6 +85,7 @@ interface Answer {
   readonly status: number;
   readonly body: {
     cursor?: string;
+    queues?: string[];
     changes?: ({ version: number; kinds: string[] } & Record<
       string,
       unknown
@@ -982,4 +983,18 @@ test("a host approved for a linear:<team> namespace receives scope bumps for tha
       kinds: ["state"],
     }),
   ]);
+});
+
+test("hello matches a requested linear:<team> queue against an approved bare team key", async () => {
+  const { call } = await feed(store(), undefined, undefined, ["ENG"]);
+  const answer = await call("hello", {
+    incarnation: "11111111-1111-4111-8111-111111111111",
+    version: "0.0.0",
+    releaseAt: START,
+    repositories: [REPOSITORY],
+    queues: ["linear:eng", "linear:ops"],
+    capabilities: [],
+  });
+  expect(answer.status).toBe(200);
+  expect(answer.body.queues).toEqual(["linear:eng"]);
 });

@@ -656,9 +656,18 @@ describe("the hub's world view", () => {
       );
     const hubTick = resolve(import.meta.dir, "../lib/hub-tick.ts");
     const machineConfig = resolve(import.meta.dir, "../lib/machine-config.ts");
-    const probe = async (capabilities: readonly string[]) => {
+    const probe = async (
+      capabilities: readonly string[],
+      queues: readonly string[] = ["linear:eng"],
+    ) => {
       const w = fixture();
-      const hub = signedHub(answerTargets, [SLUG], undefined, capabilities);
+      const hub = signedHub(
+        answerTargets,
+        [SLUG],
+        undefined,
+        capabilities,
+        queues,
+      );
       const entry = join(w.root, "linear-cap.ts");
       writeFileSync(
         entry,
@@ -695,6 +704,15 @@ console.log(JSON.stringify({ teams, rows, status: tick.status() }));
     expect(without.out.teams).toEqual([null]);
     expect(without.out.rows).toEqual([null]);
     expect(without.requests).not.toContain("/v1/read");
+
+    const unapproved = await probe(
+      ["report-v1", "read-v1", "read-linear-queues-v1"],
+      [],
+    );
+    expect(unapproved.out.status).toBeUndefined();
+    expect(unapproved.out.teams).toEqual([null]);
+    expect(unapproved.out.rows).toEqual([null]);
+    expect(unapproved.requests).not.toContain("/v1/read");
 
     const withCap = await probe([
       "report-v1",

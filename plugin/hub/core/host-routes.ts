@@ -31,6 +31,8 @@ import {
   DRIVE_POLLS_KIND,
   LINE_PART_CAPABILITY,
   LINEAR_QUEUES_CAPABILITY,
+  linearTeamOf,
+  linearTeams,
   readHello,
   readReport,
   type ReportRecord,
@@ -171,13 +173,18 @@ async function hello({
   );
   if (!checkpoint.ok) return checkpoint;
   const budgets = await budgetsFor(ports, context, auth, request.receivedAt);
+  const approvedTeams = new Set(linearTeams(auth.scope));
   const result = {
     host: auth.host,
     capabilities: capabilitiesOf(budgets, readWorld, linearQueues, changes),
     repositories: value.repositories.filter((repo) =>
       auth.scope.repositories.includes(repo),
     ),
-    queues: value.queues.filter((queue) => auth.scope.queues.includes(queue)),
+    queues: value.queues.filter((queue) => {
+      if (auth.scope.queues.includes(queue)) return true;
+      const team = linearTeamOf(queue);
+      return team !== null && approvedTeams.has(team);
+    }),
     knownIncarnation: checkpoint.value !== null,
     acknowledgement: checkpoint.value ?? 0,
     ...(budgets ? { budgets } : {}),

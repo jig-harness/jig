@@ -159,7 +159,11 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
   ),
   readQueueRows: sample(
     { scope: "ENG", assignees: ["u1"], states: ["Todo"], limit: 250 },
-    [...times(3, FACT_KEY), ...times(2, SCOPE_KEY)],
+    [
+      ...times(3, FACT_KEY),
+      ...times(2, SCOPE_KEY),
+      "world_targets USING INDEX world_targets_due (partition=? AND read_due_at>?)",
+    ],
   ),
   // The Linear issues of the directory, each one's key read from its facts.
   readEmbeddedIssues: sample({ keys: ["ENG-1"] }, [

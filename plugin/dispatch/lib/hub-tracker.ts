@@ -51,7 +51,7 @@
  * pickup's fresh read of its item) stays the host's own read.
  */
 import { inQueueOrder } from "../../shared/linear-queue-selection.ts";
-import { swallow } from "../../shared/errors.ts";
+import { failureFields, swallow } from "../../shared/errors.ts";
 import { coalesce } from "../../shared/outbound/coalesce.ts";
 import { clearsByWaiting } from "../../shared/outbound/failure.ts";
 import { log } from "../../shared/log.ts";
@@ -86,12 +86,18 @@ function readDirectly(
   team: string,
   gap: Gap,
   onNotServed?: NoteNotServed,
+  error?: unknown,
 ): void {
   onNotServed?.(gap);
   const message =
     "the hub's copy did not serve the Linear queue, so it is read on Linear";
-  if (gap.code === "malformed") log.warn(message, { team, reason: gap.reason });
-  else log.debug(message, { team, reason: gap.reason });
+  const fields = {
+    team,
+    reason: gap.reason,
+    ...(error === undefined ? {} : failureFields(error)),
+  };
+  if (gap.code === "malformed") log.warn(message, fields);
+  else log.debug(message, fields);
 }
 
 /** A value read once a day: kept under `key` with its time, read again past `KEPT_MS`; null when the read fails. */
@@ -126,6 +132,7 @@ async function keptDaily<T>(
     note("a Linear read the hub's queue is compared with failed", {
       key,
       reason: failureText(error),
+      ...failureFields(error),
     });
     return null;
   }
@@ -342,6 +349,7 @@ export function linearHub(
             team,
             { code: "malformed", reason: failureText(error) },
             onNotServed,
+            error,
           );
           return null;
         }
@@ -449,10 +457,13 @@ async function ownTeams(
   bound: FacetBound | undefined,
   nowMs: number,
 ): Promise<{ credential: string; teams: string[] } | string> {
-  const credential = await source.credential(bound).catch((error) => {
+  let credential: string | null;
+  try {
+    credential = await source.credential(bound);
+  } catch (error) {
     swallow(error, "a key whose fingerprint does not read reads directly");
-    return null;
-  });
+    credential = null;
+  }
   if (credential === null) return "the key's fingerprint does not read";
   const own = await keptDaily(
     kept,
@@ -535,6 +546,19 @@ function trackerNotServed() {
   };
 }
 
+function openLinearTracker(repo: OpenedRepo): Tracker | null {
+  try {
+    const tracker = trackerFor(repo);
+    return tracker.adapter === "linear" ? tracker : null;
+  } catch (error) {
+    swallow(
+      error,
+      "the repository's own tracker read reports a configuration it cannot open",
+    );
+    return null;
+  }
+}
+
 /**
  * Serve through `hub` the Linear queue of each opened repository the hub
  * may serve, before the tick gathers its queues: its tracker is replaced
@@ -560,20 +584,16 @@ export async function serveLinearQueues(
   });
   for (const repo of opened) {
     if (!readsQueue(repo, context)) continue;
-    let tracker: Tracker;
-    try {
-      tracker = trackerFor(repo);
-    } catch (error) {
-      swallow(
-        error,
-        "the repository's own tracker read reports a configuration it cannot open",
-      );
-      continue;
-    }
+    const tracker = openLinearTracker(repo);
+    if (tracker === null) continue;
     const notes = trackerNotServed();
     const served = await linear.serve(tracker, notes.record);
     if (served !== null) repo.tracker = served;
-    if (repo.repo?.path !== undefined) sessions.set(repo.repo.path, notes.list);
+    if (
+      repo.repo?.path !== undefined &&
+      (served !== null || notes.list().length > 0)
+    )
+      sessions.set(repo.repo.path, notes.list);
   }
   return sessions;
 }

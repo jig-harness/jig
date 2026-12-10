@@ -257,6 +257,63 @@ export interface QueueRowsAnswer {
  * team outside the host's scope leaves the hub, and the host reads that
  * queue on Linear itself.
  */
+function rowsAnswer(
+  team: string,
+  confirmedAt: number | null,
+  fields: {
+    rows: JsonValue[];
+    capped: boolean;
+    behind: boolean;
+    closedStates: string[] | null;
+    foreign: boolean;
+  },
+): QueueRowsAnswer {
+  const fact = (value: JsonValue) => ({ value, confirmedAt });
+  return {
+    target: team,
+    open: true,
+    confirmedAt,
+    facts: {
+      rows: fact(fields.rows),
+      capped: fact(fields.capped),
+      behind: fact(fields.behind),
+      closedStates: fact(fields.closedStates),
+      foreign: fact(fields.foreign),
+    },
+  };
+}
+
+function closedStatesOf(
+  states: Record<string, unknown> | null,
+  selected: readonly string[],
+): string[] | null {
+  if (states === null) return null;
+  return selected.filter((name) => {
+    const type = states[name];
+    return typeof type === "string" && !OPEN_TYPES.has(type);
+  });
+}
+
+function hasForeign(
+  rows: readonly JsonValue[],
+  visible: readonly string[],
+): boolean {
+  return rows.some((row) =>
+    embeddedKeys(row).some(
+      (key) =>
+        !visible.includes(key.slice(0, key.lastIndexOf("-")).toUpperCase()),
+    ),
+  );
+}
+
+function rowsCapped(rows: readonly JsonValue[]): boolean {
+  if (rows.length > QUEUE_ROWS_CAP) return true;
+  return (
+    rows.some((row) => record(row)?.tooLarge === true) ||
+    utf8Encoder.encode(JSON.stringify(rows)).byteLength > ANSWER_BYTES
+  );
+}
+
 export async function queueRowsAnswer(
   ports: Pick<HubPorts, "storage">,
   context: UnitContext,
@@ -264,6 +321,16 @@ export async function queueRowsAnswer(
   visible: readonly string[],
 ): Promise<Outcome<QueueRowsAnswer>> {
   const team = rowsTarget(request.queue);
+  if (!visible.includes(request.queue))
+    return ok(
+      rowsAnswer(team, null, {
+        rows: [],
+        capped: false,
+        behind: true,
+        closedStates: null,
+        foreign: true,
+      }),
+    );
   const held = await ports.storage.run(
     context,
     DIRECTORY_PARTITION,
@@ -291,21 +358,12 @@ export async function queueRowsAnswer(
   );
   if (!waiting.ok) return waiting;
   const confirmedAt = held.value[0]?.confirmedAt ?? null;
-  const states = record(held.value[0]?.facts.states?.value);
   const rows = inQueueOrder(read.value.rows);
-  const closedStates =
-    states === null
-      ? null
-      : request.states.filter((name) => {
-          const type = states[name];
-          return typeof type === "string" && !OPEN_TYPES.has(type);
-        });
-  const foreign = rows.some((row) =>
-    embeddedKeys(row).some(
-      (key) =>
-        !visible.includes(key.slice(0, key.lastIndexOf("-")).toUpperCase()),
-    ),
+  const closedStates = closedStatesOf(
+    record(held.value[0]?.facts.states?.value),
+    request.states,
   );
+  const foreign = hasForeign(rows, visible);
   const named = foreign ? ok(true) : await namedBehind(ports, context, rows);
   if (!named.ok) return named;
   const stale = held.value[0]?.facts[ROWS_STALE]?.value;
@@ -314,24 +372,16 @@ export async function queueRowsAnswer(
     waiting.value.length > 0 ||
     named.value ||
     (typeof stale === "number" && stale >= (confirmedAt ?? 0));
-  const kept = rows.slice(0, QUEUE_ROWS_CAP);
-  const capped =
-    rows.length > QUEUE_ROWS_CAP ||
-    kept.some((row) => record(row)?.tooLarge === true) ||
-    utf8Encoder.encode(JSON.stringify(kept)).byteLength > ANSWER_BYTES;
-  const fact = (value: JsonValue) => ({ value, confirmedAt });
-  return ok({
-    target: team,
-    open: true,
-    confirmedAt,
-    facts: {
-      rows: fact(foreign || capped ? [] : kept),
-      capped: fact(capped),
-      behind: fact(behind),
-      closedStates: fact(closedStates),
-      foreign: fact(foreign),
-    },
-  });
+  const capped = rowsCapped(rows);
+  return ok(
+    rowsAnswer(team, confirmedAt, {
+      rows: foreign || capped ? [] : rows,
+      capped,
+      behind,
+      closedStates,
+      foreign,
+    }),
+  );
 }
 
 /**

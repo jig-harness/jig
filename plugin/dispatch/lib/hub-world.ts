@@ -428,8 +428,13 @@ export function hubWorldView(
           undefined,
           own.bound,
         );
-        for (const [path, notes] of linearNotes)
-          trackerSessions.set(path, notes);
+        for (const [path, notes] of linearNotes) {
+          const prior = trackerSessions.get(path);
+          trackerSessions.set(
+            path,
+            prior === undefined ? notes : () => [...prior(), ...notes()],
+          );
+        }
       }
       // Only repositories that made it through open and locking need their pulls.
       await Promise.all([

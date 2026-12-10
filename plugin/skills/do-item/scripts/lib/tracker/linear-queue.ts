@@ -179,8 +179,9 @@ function queueByKeyQuery(extra: string): string {
 /**
  * Queue issues read in pages of `QUEUE_PAGE`: each node as
  * `shared/linear-queue-selection.ts` selects it, the selection the hub's
- * copy of a queue holds too. An issue with more than `RELATION_PAGE`
- * relations either way is read with `listRelations` instead.
+ * copy of a queue holds too. An issue with more than 20
+ * relations either way (`shared/linear-queue-selection.ts`'s relation page)
+ * is read with `listRelations` instead.
  */
 function queueQueryOf(name: string, extra: string, args: string): string {
   return `

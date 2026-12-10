@@ -2,269 +2,29 @@
 import { expect, test } from "bun:test";
 import { ok } from "../../../shared/outcome.ts";
 import { outboundFailure } from "../../../shared/outbound/failure.ts";
-import { fakePorts } from "../../core/__tests__/fake-ports.ts";
-import type { Authorized } from "../../core/host-operations.ts";
-import type {
-  OutboundAnswer,
-  OutboundOutcome,
-  OutboundRequest,
-} from "../../core/outbound.ts";
-import { DIRECTORY_PARTITION } from "../../core/partitions.ts";
-import type { UnitContext } from "../../core/unit.ts";
 import { hostWorldReader } from "../../core/world-host-read.ts";
 import {
   issueTarget,
-  readWorldTargets,
   ROW_FACT,
   type TargetWrite,
-  writeWorld,
 } from "../../core/world-operations.ts";
-import { worldReader } from "../../core/world-reader.ts";
 import { MARKED_JOB, markedHandler } from "../../core/world-marked.ts";
+import { QUEUE_ROWS_CAP, refreshLinearTeams } from "../../core/world-rows.ts";
 import {
-  QUEUE_ROWS_CAP,
-  refreshLinearTeams,
-  stepRowsInventory,
-} from "../../core/world-rows.ts";
-import { openHubSqlite } from "../../process/sqlite.ts";
-import { createStorage } from "../storage.ts";
-
-const START = 1_800_000_000_000;
-const iso = (at: number) => new Date(at).toISOString();
-const uuid = (n: number) =>
-  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const conn = (
-  nodes: unknown[],
-  more = false,
-  endCursor: string | null = null,
-) => ({
-  pageInfo: { hasNextPage: more, endCursor },
-  nodes,
-});
-
-interface Shape {
-  state?: string;
-  type?: string;
-  assignee?: string | null;
-  createdAt?: number;
-  updatedAt?: number;
-  blockedBy?: { key: string; type: string }[];
-  parent?: string | null;
-}
-
-/** The value of a held answer's fact `name`; undefined when it holds none. */
-function factOf(
-  answer:
-    | { facts: Record<string, { value: unknown } | undefined> }
-    | null
-    | undefined,
-  name: string,
-): unknown {
-  return answer?.facts[name]?.value;
-}
-
-function node(n: number, shape: Shape = {}): Record<string, unknown> {
-  const {
-    state = "Todo",
-    type = "unstarted",
-    createdAt = START - n * 1000,
-    updatedAt = START - 1,
-    blockedBy = [],
-  } = shape;
-  const assignee =
-    shape.assignee === null
-      ? null
-      : { id: shape.assignee ?? "u1", name: shape.assignee ?? "u1" };
-  return {
-    id: uuid(n),
-    identifier: `ENG-${n}`,
-    title: `ENG-${n}`,
-    url: null,
-    priority: 2,
-    estimate: null,
-    createdAt: iso(createdAt),
-    updatedAt: iso(updatedAt),
-    archivedAt: null,
-    state: { id: `s-${state}`, name: state, type },
-    assignee,
-    team: { key: "ENG" },
-    labels: conn([]),
-    allChildren: { nodes: [] },
-    children: conn([]),
-    relations: conn([]),
-    inverseRelations: conn(
-      blockedBy.map(({ key, type }) => ({
-        type: "blocks",
-        issue: { identifier: key, state: { type } },
-      })),
-    ),
-    parent:
-      shape.parent == null
-        ? null
-        : {
-            identifier: shape.parent,
-            title: shape.parent,
-            description: "",
-            parent: null,
-          },
-  };
-}
-
-const STATES = { Todo: "unstarted", Doing: "started", Done: "completed" };
-
-type Answer = (
-  operation: string,
-  variables: Record<string, unknown>,
-) => OutboundOutcome<OutboundAnswer>;
-
-const body = (value: unknown): OutboundOutcome<OutboundAnswer> =>
-  ok({ status: 200, body: value, notModified: false });
-
-function fixture(answer: Answer, served = ["ENG"]) {
-  const sqlite = openHubSqlite(":memory:");
-  if (!sqlite.ok) throw new Error(sqlite.failure.reason);
-  const base = fakePorts(START);
-  const calls: string[] = [];
-  const ports = {
-    ...base,
-    storage: createStorage(sqlite.value.db, sqlite.value),
-  };
-  const outbound = {
-    call: async (_context: UnitContext, request: OutboundRequest) => {
-      const { query, variables } = request.body as {
-        query: string;
-        variables: Record<string, unknown>;
-      };
-      const operation = /query (\w+)/.exec(query)?.[1] ?? "";
-      calls.push(operation);
-      return answer(operation, variables);
-    },
-  };
-  const reader = worldReader({ clock: base.clock, outbound }, served);
-  const context = (): UnitContext => ({
-    unit: "test",
-    signal: new AbortController().signal,
-    deadlineAt: base.clock.now() + 60_000,
-  });
-  const inventory = async () => {
-    for (let step = 0; step < 50; step++) {
-      const page = await stepRowsInventory(
-        ports,
-        reader,
-        context(),
-        "ENG",
-        base.clock.now(),
-      );
-      if (!page.ok || page.value.done) return page;
-    }
-    throw new Error("the rows inventory did not finish");
-  };
-  const hostRead = hostWorldReader(ports, reader, undefined, served);
-  const read = async (
-    target: Record<string, unknown>,
-    queues = ["linear:eng"],
-  ) => {
-    const answered = await hostRead(context(), host(queues), {
-      targets: [target],
-      notOlderThan: 0,
-    });
-    if (!answered.ok) throw new Error(answered.failure.reason);
-    return {
-      status: answered.value.status,
-      body: JSON.parse(answered.value.body) as {
-        targets: Array<{
-          confirmedAt: number | null;
-          facts: Record<string, { value: unknown }>;
-        } | null>;
-      },
-    };
-  };
-  const put = (writes: TargetWrite[], at: number | null = null) =>
-    ports.storage.run(context(), DIRECTORY_PARTITION, writeWorld, {
-      writes,
-      applied: [],
-      now: base.clock.now(),
-      read: at === null ? null : { at, swept: false },
-    });
-  const held = async (target: string) => {
-    const read = await ports.storage.run(
-      context(),
-      DIRECTORY_PARTITION,
-      readWorldTargets,
-      { targets: [target] },
-    );
-    if (!read.ok) throw new Error(read.failure.reason);
-    return read.value[0];
-  };
-  return {
-    ports,
-    base,
-    calls,
-    reader,
-    context,
-    inventory,
-    read,
-    put,
-    held,
-    close: () => sqlite.value.close(),
-  };
-}
-
-function host(queues: string[]): Authorized {
-  return {
-    host: "a",
-    request: {
-      name: "a",
-      user: "example",
-      machineId: "a",
-      publicKey: "test",
-      releaseAt: 0,
-      version: "0.0.0",
-      repositories: [],
-      queues,
-    },
-    scope: { repositories: [], queues },
-    kind: "host",
-    nextExpiresAt: null,
-    revokedAt: null,
-    enrolledAt: 0,
-    expiresAt: Number.MAX_SAFE_INTEGER,
-  };
-}
-
-const rowsOf =
-  (issues: Record<string, unknown>[], size = 2): Answer =>
-  (operation, variables) => {
-    if (operation === "HubWorldStates")
-      return body({
-        workflowStates: conn(
-          Object.entries(STATES).map(([name, type]) => ({ name, type })),
-        ),
-      });
-    if (operation === "HubWorldRows") {
-      const from = Number(variables.after ?? 0);
-      const more = from + size < issues.length;
-      return body({
-        issues: conn(
-          issues.slice(from, from + size),
-          more,
-          more ? String(from + size) : null,
-        ),
-      });
-    }
-    if (operation === "HubWorldIssue")
-      return body({
-        issue: issues.find((issue) => issue.id === variables.id) ?? null,
-      });
-    throw new Error(`unexpected ${operation}`);
-  };
-
-const queueRows = (assignees = ["u1"], states = ["Todo", "Doing"]) => ({
-  kind: "queue-rows",
-  queue: "ENG",
-  assignees,
-  states,
-});
+  type Answer,
+  body,
+  conn,
+  factOf,
+  fixture,
+  host,
+  iso,
+  node,
+  queueRows,
+  rowsOf,
+  type Shape,
+  START,
+  uuid,
+} from "./world-rows-fixture.ts";
 
 test("the teams the application sees are kept whole, and as unknown past their page cap or after a failed read", async () => {
   let teams: Answer = (_operation, variables) =>
@@ -862,6 +622,152 @@ test("the watch credential is refused for teams and queue-rows reads", async () 
         },
       });
     }
+  } finally {
+    world.close();
+  }
+});
+
+test("an unplaced or departed marked Linear issue makes a team's queue read as behind", async () => {
+  for (const placement of [
+    undefined,
+    { scope: "ENG", departed: true, version: START },
+  ] as const) {
+    const world = fixture(rowsOf([node(1)]));
+    try {
+      expect(await world.inventory()).toEqual(ok({ done: true }));
+      expect(
+        factOf(
+          (await world.read(queueRows(["u1"], ["Todo"]))).body.targets[0],
+          "behind",
+        ),
+      ).toBe(false);
+      // A reread-without-body or non-Issue delivery marks an unplaced or departed Linear target.
+      expect(
+        (
+          await world.put([
+            {
+              target: issueTarget(uuid(99)),
+              kind: "linear",
+              facts: [],
+              mark: true,
+              ...(placement === undefined ? {} : { placement }),
+            },
+          ])
+        ).ok,
+      ).toBe(true);
+      expect(
+        factOf(
+          (await world.read(queueRows(["u1"], ["Todo"]))).body.targets[0],
+          "behind",
+        ),
+      ).toBe(true);
+    } finally {
+      world.close();
+    }
+  }
+});
+
+test("a moved issue whose webhook already updated its issue identifier still marks rows that named its old row identifier", async () => {
+  const moved = {
+    ...node(4, { updatedAt: START + 60_000 }),
+    identifier: "ENG-9",
+    team: { key: "ENG" },
+  };
+  const dependent = {
+    ...node(5, { blockedBy: [{ key: "OPS-4", type: "started" }] }),
+    identifier: "OPS-5",
+    team: { key: "OPS" },
+  };
+  const world = fixture(rowsOf([moved, dependent]), ["ENG", "OPS"]);
+  try {
+    expect(
+      (
+        await world.put(
+          [
+            heldIssue(4, "OPS-4", "OPS"),
+            heldIssue(5, "OPS-5", "OPS", {
+              blockedBy: [{ key: "OPS-4", type: "started" }],
+            }),
+          ],
+          START - 1,
+        )
+      ).ok,
+    ).toBe(true);
+    // Simulate applyLinear updating facts.issue.identifier to ENG-9 while facts.row still holds OPS-4.
+    world.base.advance(60_000);
+    expect(
+      (
+        await world.put([
+          {
+            target: issueTarget(uuid(4)),
+            kind: "linear",
+            placement: {
+              scope: "ENG",
+              departed: false,
+              version: START + 60_000,
+            },
+            facts: [
+              {
+                fact: "issue",
+                value: { identifier: "ENG-9" },
+                version: START + 60_000,
+              },
+            ],
+            mark: true,
+          },
+        ])
+      ).ok,
+    ).toBe(true);
+    world.base.advance(11_000);
+    const marked = markedHandler(world.ports, world.reader, () => ok([]));
+    expect(
+      await marked(world.context(), {
+        job: MARKED_JOB,
+        dueAt: world.base.clock.now(),
+      }),
+    ).toEqual(ok(undefined));
+    expect(world.calls.filter((call) => call === "HubWorldIssue")).toHaveLength(
+      1,
+    );
+    // OPS-5 was marked by OPS-4's read even though facts.issue already held ENG-9, so the next marked pass reads it.
+    world.base.advance(11_000);
+    expect(
+      await marked(world.context(), {
+        job: MARKED_JOB,
+        dueAt: world.base.clock.now(),
+      }),
+    ).toEqual(ok(undefined));
+    expect(world.calls.filter((call) => call === "HubWorldIssue")).toHaveLength(
+      2,
+    );
+  } finally {
+    world.close();
+  }
+});
+
+test("a team removed from the hub's served queues is withheld even while a host's scope still names it", async () => {
+  const world = fixture(rowsOf([node(1)]), ["ENG"]);
+  try {
+    expect(await world.inventory()).toEqual(ok({ done: true }));
+    // Restarted hub no longer serves ENG, though the host's scope still contains linear:eng.
+    const read = hostWorldReader(world.ports, world.reader, undefined, ["OPS"]);
+    const answered = await read(world.context(), host(["linear:eng"]), {
+      targets: [queueRows(["u1"], ["Todo"])],
+      notOlderThan: 0,
+    });
+    expect(answered.ok && answered.value.status).toBe(200);
+    const parsed = answered.ok
+      ? (JSON.parse(answered.value.body) as {
+          targets: ({
+            confirmedAt: number | null;
+            facts: Record<string, { value: unknown } | undefined>;
+          } | null)[];
+        })
+      : null;
+    expect(parsed?.targets[0]?.confirmedAt).toBeNull();
+    expect(factOf(parsed?.targets[0], "rows")).toEqual([]);
+    expect(factOf(parsed?.targets[0], "behind")).toBe(true);
+    expect(factOf(parsed?.targets[0], "foreign")).toBe(true);
   } finally {
     world.close();
   }

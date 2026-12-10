@@ -1671,8 +1671,9 @@ external monitor for the stopped-host notice.
    equal to what the host's own key reads: the hourly sweep keeps each open
    issue of a served team as the native queue read selects it from one
    shared selection (measured at 1 request and 203 Linear complexity points
-   per 25-issue page of `HubWorldRows`, plus 1 request for workflow states
-   and 1 per 50 teams for the teams the application sees), and each issue
+   per 25-issue page of `HubWorldRows`, plus 1 request (~121 points by shape)
+   for workflow states (`HubWorldStates`) and 1 per 50 teams (~56 points by
+   shape) for the teams the application sees (`HubWorldTeams`)), and each issue
    webhook marks its issue to be read (about 200 points) and refreshes up
    to 100 dependent rows (past that, marking the team's rows stale until
    the next hourly inventory). Because Linear grants access by team, an

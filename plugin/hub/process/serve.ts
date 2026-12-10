@@ -298,7 +298,7 @@ export async function startHub(
   if (!opened.ok) return opened;
   const sqlite = opened.value;
   const jobs = options.jobs ?? { module: HUB_JOBS, names: JOB_NAMES };
-  const linear = settings.webhookSources.linear;
+  const linearQueues = settings.webhookSources.linear?.queues ?? [];
   const outboundSetup = outboundSettings(settings, options.identity.uid);
   const hubVersionText = version.ok ? version.value.version : "unknown";
   const observer = hubObserver({
@@ -317,7 +317,7 @@ export async function startHub(
     jobs.module,
     {
       ...outboundSetup,
-      linearQueues: linear?.queues ?? [],
+      linearQueues,
     },
     undefined,
     receiveTelemetry(observability),
@@ -397,17 +397,14 @@ export async function startHub(
         releaseAt: version.ok ? version.value.releaseAt : 0,
         readWorld: hostWorldReader(
           { ...ports, ...hostBase },
-          worldReader(
-            { ...ports, ...hostBase },
-            settings.webhookSources.linear?.queues ?? [],
-          ),
+          worldReader({ ...ports, ...hostBase }, linearQueues),
           (thrown) => {
             const code = sqlite.classify(thrown);
             return code === "busy" || code === "unavailable" ? code : null;
           },
-          settings.webhookSources.linear?.queues ?? [],
+          linearQueues,
         ),
-        linearQueues: (settings.webhookSources.linear?.queues.length ?? 0) > 0,
+        linearQueues: linearQueues.length > 0,
         changes: hostChanges({ ports: hostBase, identity: identity.value }),
         health: observer.hostHealth,
       }),

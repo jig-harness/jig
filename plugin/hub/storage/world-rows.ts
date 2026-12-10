@@ -230,15 +230,31 @@ export const readQueueRowsImpl = implement(
       )
       .limit(1)
       .prepare();
+    const marked = db
+      .select({ target: worldTargets.target })
+      .from(worldTargets)
+      .where(
+        and(
+          eq(worldTargets.partition, partition),
+          isNotNull(worldTargets.readDueAt),
+          // Unary `+` keeps SQLite on the partial `world_targets_due` index (typically empty)
+          // instead of scanning every Linear target via `world_targets_scope`.
+          sql`+${worldTargets.kind} = 'linear'`,
+          sql`(${worldTargets.scope} is null or ${worldTargets.scope} = ${scope})`,
+          sql`${worldTargets.target} like 'linear:%'`,
+        ),
+      )
+      .limit(1)
+      .prepare();
     return ok({
-      statements: [rows, behind],
+      statements: [rows, behind, marked],
       run: () => ({
         rows: rows
           .all()
           .flatMap((row) =>
             row.value === null ? [] : [JSON.parse(row.value)],
           ),
-        behind: behind.all().length > 0,
+        behind: behind.all().length > 0 || marked.all().length > 0,
       }),
     });
   },

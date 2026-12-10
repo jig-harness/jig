@@ -505,6 +505,44 @@ describe("an enrolled tick's gathering of its queues", () => {
       },
     ]);
   });
+
+  it("skips non-Linear repositories so their GitHub tracker hubNotServed notes are not overwritten", async () => {
+    const copy = workspace();
+    const githubTracker = {
+      adapter: "github",
+      team: "owner/gh-repo",
+    } as unknown as Tracker;
+    const ghRepo = {
+      repo: { path: "/gh", slug: "owner/gh-repo", defaultBranch: "main" },
+      stages: new Set(["pickup"]),
+      section: { identity: null },
+      tracker: githubTracker,
+    } as unknown as OpenedRepo;
+    const linearRepo = {
+      repo: { path: "/lin", slug: "owner/lin-repo", defaultBranch: "main" },
+      stages: new Set(["pickup"]),
+      section: { identity: null },
+      tracker: copy.tracker(),
+    } as unknown as OpenedRepo;
+    const context = {
+      bound: {
+        deadline: currentMs() + 60_000,
+        signal: new AbortController().signal,
+      },
+      options: {
+        machine: { serveDefaults: { "linear:eng": "/lin" }, serve: people },
+      },
+    } as unknown as TickContext;
+    const sessions = await serveLinearQueues(
+      hubOver(copy),
+      [ghRepo, linearRepo],
+      context,
+      memory(),
+    );
+    expect(ghRepo.tracker).toBe(githubTracker);
+    expect(sessions.has("/gh")).toBe(false);
+    expect(sessions.has("/lin")).toBe(true);
+  });
 });
 
 describe("the Linear teams of a host's hub scope", () => {

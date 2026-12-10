@@ -137,16 +137,18 @@ function textOf(
   name: string,
   path: readonly string[],
 ): string | null {
-  let value: unknown = facts.find((fact) => fact.fact === name)?.value;
-  for (const field of path) value = record(value)?.[field];
-  return typeof value === "string" ? value : null;
+  return textAt(facts.find((fact) => fact.fact === name)?.value, path);
 }
 
-/** A Linear issue's key and its row's parent's key, as the copy holds them; null for another target. */
+/** A Linear issue's keys (from `issue` and `row`) and its row's parent's key, as the copy holds them; null for another target. */
 interface IssueKeys {
-  readonly key: string | null;
+  readonly keys: readonly string[];
   readonly parent: string | null;
 }
+
+const knownStrings = (values: readonly (string | null)[]): string[] => [
+  ...new Set(values.filter((value): value is string => value !== null)),
+];
 
 /** The keys issue `target` holds before a read writes it: so a moved key or parent marks the rows that named the old one. */
 async function heldKeys(
@@ -163,7 +165,10 @@ async function heldKeys(
   if (!held.ok) return held;
   const facts = held.value[0]?.facts ?? {};
   return ok({
-    key: textAt(facts.issue?.value, ["identifier"]),
+    keys: knownStrings([
+      textAt(facts.issue?.value, ["identifier"]),
+      textAt(facts[ROW_FACT]?.value, ["identifier"]),
+    ]),
     parent: textAt(facts[ROW_FACT]?.value, ["parent", "identifier"]),
   });
 }
@@ -187,20 +192,21 @@ function movedKeys(
   const facts = write?.facts ?? [];
   const key = textOf(facts, "issue", ["identifier"]);
   const parent = textOf(facts, ROW_FACT, ["parent", "identifier"]);
+  const keyChanged =
+    key === null
+      ? before.keys.length > 0
+      : before.keys.length !== 1 || before.keys[0] !== key;
   const moved =
     changed.some(
       (one) => one.target === target && one.facts.includes(ROW_FACT),
     ) ||
     write?.placement?.departed === true ||
-    key !== before.key ||
+    keyChanged ||
     parent !== before.parent;
   if (!moved) return null;
-  const known = (values: (string | null)[]) => [
-    ...new Set(values.filter((value): value is string => value !== null)),
-  ];
   return {
-    keys: known([before.key, key]),
-    parents: known([before.parent, parent]),
+    keys: knownStrings([...before.keys, key]),
+    parents: knownStrings([before.parent, parent]),
   };
 }
 

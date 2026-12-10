@@ -108,19 +108,33 @@ export function scopeCovers(
 }
 
 /**
+ * The Linear team key a queue entry names, in upper case: a bare team key
+ * (`ENG`) or a tracker namespace (`linear:eng`). Another tracker's namespace
+ * or an empty key returns null.
+ */
+export function linearTeamOf(name: string): string | null {
+  const team = name.toLowerCase().startsWith("linear:")
+    ? name.slice("linear:".length)
+    : name.includes(":")
+      ? ""
+      : name;
+  return team === "" ? null : team.toUpperCase();
+}
+
+/**
  * The Linear teams a scope's queues name, by key in upper case: a queue
  * is a team key (`ENG`) or, as a host's `serve_defaults` names it, a
  * tracker namespace (`linear:eng`); another tracker's namespace names none.
  */
-export function linearTeams(scope: HostScope): string[] {
-  return scope.queues.flatMap((name) => {
-    const team = name.toLowerCase().startsWith("linear:")
-      ? name.slice("linear:".length)
-      : name.includes(":")
-        ? ""
-        : name;
-    return team === "" ? [] : [team.toUpperCase()];
-  });
+export function linearTeams(scope: Pick<HostScope, "queues">): string[] {
+  return [
+    ...new Set(
+      scope.queues.flatMap((name) => {
+        const team = linearTeamOf(name);
+        return team === null ? [] : [team];
+      }),
+    ),
+  ];
 }
 
 export function readScope(input: Record<string, unknown>): HostScope | null {
