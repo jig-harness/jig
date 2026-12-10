@@ -404,6 +404,21 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.402.0] - 2026-12-10
+
+### Added
+
+- `accounts[].tiers` in `dispatch.yaml` (and `dispatch.local.yaml` overrides)
+  lets a dispatch host narrow which pickup complexity tiers (`simple`,
+  `standard`, `complex`) an account serves, beside `accounts[].stages`.
+  Pickup admission derives each candidate's complexity tier using `do-item`'s
+  routing rules (with `work_batch` pickups treated as `standard` unless a
+  member elevates to `complex`) before reserving a slot, passes over accounts
+  whose `tiers` list excludes that tier with an explicit refusal reason
+  (`serves simple, standard, not complex`), and exposes configured `tiers` in
+  tick receipts, `jig dispatch line --json`, and the dashboard account view.
+  **Consumer action:** none.
+
 ## [0.401.0] - 2026-12-10
 
 ### Added
@@ -14453,7 +14468,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.401.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.402.0...HEAD
+[0.402.0]: https://github.com/jig-harness/jig/compare/v0.401.0...v0.402.0
 [0.401.0]: https://github.com/jig-harness/jig/compare/v0.400.0...v0.401.0
 [0.400.0]: https://github.com/jig-harness/jig/compare/v0.399.1...v0.400.0
 [0.399.1]: https://github.com/jig-harness/jig/compare/v0.399.0...v0.399.1
