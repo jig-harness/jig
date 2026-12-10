@@ -38,8 +38,13 @@ An enrolled host can send `POST /v1/read` when `hello` advertises
 and up to 50 entries in `targets`. Use `{kind: "repo", repository}` for
 a repository, `{kind: "pull", repository, pull}` for a pull request,
 `{kind: "issue", repository, issue}` for a GitHub issue,
-`{kind: "queue", queue}` for a Linear team, and
-`{kind: "linear", id, queue}` for a Linear issue. Repository names use
+`{kind: "queue", queue}` for a Linear team,
+`{kind: "linear", id, queue}` for a Linear issue, and — when `hello` also
+advertises `read-linear-queues-v1` — `{kind: "teams"}` for the teams the
+hub's Linear application sees and
+`{kind: "queue-rows", queue, assignees, states}` for a team's cached queue
+rows (up to 100 assignee user ids and 100 state names, answered from the
+copy alone; the watch credential is refused for both). Repository names use
 `owner/name`, `pull` and `issue` are numbers, `queue` is a team key, and a
 Linear issue `id` is its universally unique identifier (UUID).
 An optional `activeNotOlderThan` sets a stricter confirmation time for
@@ -93,6 +98,16 @@ answer of `304 Not Modified` costs no request of the primary rate limit):
 | Repository | `slug` and `defaultBranch`; `openPulls`; `openIssues`, its open GitHub issues, pull requests left out (null when its open issues and open pull requests together pass 300, since GitHub's issue listing counts both); `assignedIssues` and `assignedLogins`, every open assigned GitHub issue indexed by lowercase login (null when the repository has more than 500 assigned open issues or an issue has truncated assignees, or when the GraphQL read fails for a non-fatal reason), with `issueStores` (`issueTypes` and `issueFields`, complete flag), and each listed issue's confirmed `dispatchRow` written ahead of `repo` so hosts read it without a read-through (skipped on a non-sweep `304 Not Modified` within 5 minutes; the hourly sweep always refreshes it); `recentMerges`, every one merged in the closed-work retention (7 days), from the closed pull requests updated last, with `mergesSince`, the earliest merge time the listing covers (the retention's start, or the start an earlier read held when that read came inside the retention and listed the same merges at the same times, so an unchanged repository's start stays put), `recentMergeTimes`, each listed merge's time, and `mergesCapped` (all null with it); past 1,000 closed pull requests updated within the retention the listing keeps the first 1,000, `mergesCapped` is true and `mergesSince` is just after the last one's update time, since every pull request merged later was updated later too; either listing is null when its listing fails for a reason other than a rate limit or a refused credential, and the rest of the read stands | 1 for the repository, 1 per 100 open pull requests, 1 per 100 open issues and pull requests together (at most 3), 1 per 100 closed pull requests updated within the retention (at most 10), plus 1 GraphQL request per 50 assigned open issues (at most 10, skipped on a non-sweep `304` within 5 minutes) and 1 GraphQL request per 100 extra field values for an issue with more than 25 | 3 GraphQL points per 50-issue page of `HubWorldAssignedIssues` (page 1 includes `issueTypes` and `issueFields`), plus 1 GraphQL point per 100 extra field values of `HubWorldIssueFieldValues` when an issue has more than 25; a skipped read spends 0 points |
 | Pull request | Its header (title, state, head, draft, mergeability, null while GitHub computes it, with its merge state and the head and base commit it was computed for, merge and its time, creation and update time, link, author, body, base branch and head, head branch and repository), `labels`, `assignees`, each check run (with its link, suite, app, title, and start and end times), status (with its link and description) and review (with its author, the commit it reviewed, when it was submitted, and its text), each conversation comment (`comment:<id>`: author, the author's association, body, times, link), which carry the drive ledgers and follow-up markers, and its details: each review thread with whether it is resolved, its thread inventory, and the issues it closes (`closing`); for an open one, the files it changes as the forge lists them at its head (`files`, with that head, the base branch and commit, and whether the listing is whole: the forge lists at most 3,000; a listing that could not be read, or during which the pull request's head or base moved, is kept as not whole, and the rest of the pull request's read stands); `commentsHeld` is false for one with more comments than its 500 facts hold, and then none are kept, not even from a comment's webhook | 1 for the header, 1 per 100 of each of check runs, labels, statuses, reviews and conversation comments; for an open one also 1 per 100 changed files and 1 for the header again after them; for an active one also 1 per 100 review comments | 1 per 50 review threads for its details, read on every read of an active one, and of another one when the copy holds no thread inventory yet or a REST resource moved (what the header embeds of its repositories beyond their id and name, such as `pushed_at`, `open_issues_count` and `size`, is left out), or its details were last read 6 hours or longer ago, since resolving a thread or linking an issue from the issue's side moves no REST resource; 0 otherwise |
 | GitHub issue | Title, state, body, creation time, `labels`, `assignees`, and `dispatchRow` (issue type, issue field values, parent, sub-issues, `blockedBy`, `blocking`, milestone); a transferred or missing one is marked closed | 1 GraphQL request (`HubWorldGitHubIssue`), plus 1 per 100 extra field values when an issue has more than 25 | 1 per issue, plus 1 per 100 extra field values when an issue has more than 25 |
+
+What each Linear copy holds, and what reading it costs the hub's Linear
+application (Linear has no conditional request, so the hourly sweep and each
+marked issue delivery spend from the application's own quota):
+
+| Target | Facts | Requests | Linear points |
+| --- | --- | --- | --- |
+| Linear team rows (`rows:<team>`) | Each open issue's `row` (the shared native queue selection: pool fields, labels, open-children flag, up to 20 relations each way with the other issue's state, and parent with description and parent key; a row past 32 KiB is kept as a stand-in so queues holding it read as capped), plus the team's workflow `states` (`name` → `type`); capped at 40 pages (1,000 open issues per team) and 250 rows / ~1 MiB per answer | 1 GraphQL request per 25 open issues (`HubWorldRows`), plus 1 for workflow states (`HubWorldStates`) | 203 points per 25-issue page measured for `HubWorldRows`, plus ~121 points by shape for `HubWorldStates` (`first: 100`, 2 scalar fields; both well under Linear's 10,000-point single-query ceiling) |
+| Linear issue (`linear:<id>`) | Core issue facts (`issue`) plus its queue `row` (null when closed or archived); each issue webhook marks its issue to be read, and a change marks up to 100 dependent rows (past that, marks `rowsStale` until the next hourly rows inventory) | 1 GraphQL request (`HubWorldIssue`) | ~200 points measured |
+| Linear application teams (`linear-teams`) | Sorted list of team ids the hub's Linear application sees (null past 20 pages or on failure) | 1 GraphQL request per 50 teams (`HubWorldTeams`) | ~56 points per 50-team page by shape (`first: 50`, 1 scalar field; bounded to 20 pages) |
 
 A pull request that exceeds the fact cap or either page cap keeps its header
 and a `pullReadIncomplete` reason. The dispatcher reads an open one on its
@@ -202,8 +217,51 @@ continuation window, and `tracker` entries under `hubNotServed` when a copy is
 missing, stale, oversized, malformed, or lagged by a later webhook), falling
 back to the tracker directly whenever the copy cannot serve; launch-time checks
 at use, including a live open-blocker re-check before pickup, always run
-directly against GitHub. GitHub Issues queues that name a project board, Linear
-queues and Jira queues stay on the tracker directly.
+directly against GitHub.
+
+A Linear queue of a team its scope names it reads from the copy when, and
+only when, the hub can show it whole and equal to what the host's own key
+would read. Linear grants access by team, so the host compares the teams
+the hub's application sees (`teams`, within the 75-minute bound and known
+whole) with the teams its own key sees, read once per successful lookup per
+day and kept under the key's local fingerprint, which never leaves the host;
+each lookup uses one request per page of 50 teams. The queue is served
+only when the two sets are equal. The host resolves each email identity it
+serves to the user ids the queue read's assignee clause matches (by email
+or display name, deactivated users included), also once a day, and asks
+`queue-rows` with them and the queue's state names. A display-name
+identity, which another user may come to match within that day, reads its
+queue directly. Rows that are capped, behind a delivery or owed read, in a
+finished state, from a team whose states the copy does not hold, foreign
+(carrying an issue of a team outside the host's approved scope, whose rows
+the hub withholds), or that do not parse with the tracker adapter's own
+parser, and a hub that does not answer, send that queue to Linear for that
+tick and record a `tracker` entry under `hubNotServed`. Eligibility lookups
+may add their own requests on a cold cache. A served queue's
+change probe answers from the copy: where the copy holds the queue whole
+the tick takes it whole from there, with no request to Linear, and
+otherwise the probe goes to Linear as without a hub, so a queue the copy
+cannot serve costs what it cost before. Its other tracker reads (issues by
+key, children, who made an assignment and whether they may, a dependency's
+state, the claim and its read-back, and launch-time checks at use including
+a pickup's live open-blocker re-check) stay direct, as do a queue read
+through the Linear command-line client, whose key cannot be fingerprinted,
+GitHub Issues queues that name a project board, and Jira queues. An
+enrolled host reads one request per page of 50 teams (about 120 points per
+page) and one successful lookup a day for each email identity (about 65
+points), and no queue read or
+kept-reading probe of a queue the copy serves; the dispatcher's wake-up
+probe between ticks still asks Linear.
+
+What the Linear copy may lag: Linear documents no webhook for a relation
+added or removed, so hourly reconciliation is the expected path for such a
+change; the 75-minute bound is the dispatcher's acceptance limit, not a
+delivery guarantee. A blocker the copy misses never
+starts work, since a pickup's fresh read re-reads the item's relations and
+each blocker's state on Linear; a removed blocker can hold the item back
+that long. An epic's children flags carry child ids only, so a change in
+the teams the host's key sees shows in them once the host's daily teams
+read sees it.
 
 An enrolled host can wait for something to move with `POST /v1/changes`
 when `hello` advertises `changes-v1`: the
@@ -226,8 +284,9 @@ under that one. A target outside the approved scope is refused with
 The answer names what moved and never the facts themselves: `changes` lists
 each move after the request's `cursor`, in order for each repository and for
 the Linear issues, with no gap, as the target, its new `version` and the
-`kinds` that moved. A Linear issue only ever moves `state`: the hub keeps no
-labels or comments for it. An issue moved from one served team to another
+`kinds` that moved. A Linear issue only ever moves `state`: the feed names
+no other kind for it, though its copy holds its queue row, labels included,
+and the hub keeps no comments for it. An issue moved from one served team to another
 shows as a move to the hosts of both teams. Read the facts with `read`, or
 from the forge. Send the answer's `cursor` with the next call. The cursor is
 opaque. It is good for 24 hours, the time the hub keeps its change log, and
@@ -627,7 +686,12 @@ concern an issue: issues, comments, attachments and reactions. One
 webhook serves every served team, since Linear gives each webhook its own
 signing secret and the hub holds at most two per source, the second only
 while one replaces the other; the queue filter drops the deliveries of
-the teams the hub does not serve. List each served team's key in
+the teams the hub does not serve. Linear's documentation does not say that
+a webhook for all public teams receives a private team's events, and the
+hub takes one webhook's secret per source, so a private team the hub
+serves may send it no deliveries: its copy then moves only with the hourly
+inventories, within the 75-minute bound, and the rows a delivery would
+have marked are not read sooner. List each served team's key in
 `webhooks.linear.queues`. Put the application's read-only OAuth access
 token in a file under `~/.jig/hub/secrets`, owned by the hub user with
 mode 0600. Set `webhooks.linear.token_file` to that path. The hub reads the

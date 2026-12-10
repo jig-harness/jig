@@ -123,6 +123,24 @@ export interface DispatchSource {
     identity: string,
     options?: FacetReadOptions,
   ): Promise<DispatchRawIssue[]>;
+  /**
+   * One queue row from a node as `queue` reads it
+   * (`shared/linear-queue-selection.ts`), parsed as `queue` parses its own;
+   * throws on a node that does not read. Where it is present, so are
+   * `teams` and `assignees`, and a copy of the queue held elsewhere (the
+   * hub's) can be taken apart with it.
+   */
+  rawRow?(node: unknown): DispatchRawIssue;
+  /** The ids of every team the credential sees, sorted; throws when they do not read whole. */
+  teams?(options?: FacetReadOptions): Promise<string[]>;
+  /**
+   * The user ids `queue`'s assignee clause matches for `identity`, sorted;
+   * null when more match than one page holds.
+   */
+  assignees?(
+    identity: string,
+    options?: FacetReadOptions,
+  ): Promise<string[] | null>;
   issue(
     key: string,
     options?: FacetReadOptions,

@@ -11,7 +11,7 @@
  */
 import { CHANGE_KINDS, type ChangeKind, isChangeKind } from "./change-kinds.ts";
 import type { Authorized } from "./host-operations.ts";
-import { asObject, scopeCovers } from "./host-wire.ts";
+import { asObject, linearTeams, scopeCovers } from "./host-wire.ts";
 import {
   DIRECTORY_PARTITION,
   parsePartition,
@@ -204,8 +204,8 @@ export function readChangesRequest(
   };
 }
 
-const upper = (queues: readonly string[]) =>
-  [...new Set(queues.map((queue) => queue.toUpperCase()))].sort((left, right) =>
+const sortedTeams = (auth: Authorized) =>
+  [...new Set(linearTeams(auth.scope))].sort((left, right) =>
     left.localeCompare(right),
   );
 
@@ -250,7 +250,7 @@ export function planPartitions(
     plans.set(partition, held);
     return held;
   };
-  const queues = upper(auth.scope.queues);
+  const queues = sortedTeams(auth);
   if (request.scope) {
     for (const repository of auth.scope.repositories)
       plan(repositoryPartition(repository), repository).scope = true;

@@ -2,7 +2,11 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { BUDGET_COUNTS_CAPABILITY } from "../../hub/core/budget-counts.ts";
-import { REPORT_BUSY_CODE } from "../../hub/core/host-wire.ts";
+import {
+  LINEAR_QUEUES_CAPABILITY,
+  linearTeams,
+  REPORT_BUSY_CODE,
+} from "../../hub/core/host-wire.ts";
 import { callHub } from "../../hub/host/client.ts";
 import {
   readHubCredentials,
@@ -62,6 +66,7 @@ interface Hello {
   knownIncarnation: boolean;
   acknowledgement: number;
   repositories: string[];
+  queues: string[];
   /** What the hub serves beside reports, including `read-v1` for world-view reads. */
   capabilities: string[];
   /** How many enrolled hosts share each service's budget; `null` from a hub that does not count them. */
@@ -73,11 +78,31 @@ interface Hello {
 /** The most targets one `read` names (`plugin/hub/core/world-host-read.ts`). */
 export const HUB_READ_TARGETS = 50;
 
+/**
+ * A read of the hub's copy of a Linear queue (`hub-tracker.ts`): the teams
+ * its application sees, or one team's rows assigned to `assignees` (user
+ * ids) in `states` (state names). Asked only of a hub whose `hello` names
+ * `LINEAR_QUEUES_CAPABILITY`.
+ */
+export type HubQueueTarget =
+  | { kind: "teams" }
+  | {
+      kind: "queue-rows";
+      queue: string;
+      assignees: readonly string[];
+      states: readonly string[];
+    };
+
 /** One target a host's `read` names (`plugin/hub/core/world-host-read.ts`). */
 export type HubReadTarget =
   | { kind: "repo"; repository: string }
   | { kind: "pull"; repository: string; pull: number }
-  | { kind: "issue"; repository: string; issue: number };
+  | { kind: "issue"; repository: string; issue: number }
+  | HubQueueTarget;
+
+function isQueueTarget(target: HubReadTarget): target is HubQueueTarget {
+  return target.kind === "teams" || target.kind === "queue-rows";
+}
 
 export type {
   HubHeld,
@@ -141,8 +166,42 @@ function targetNames(targets: readonly HubReadTarget[]): string[] {
   return targets.map((one) =>
     one.kind === "repo"
       ? one.kind
-      : `${one.kind}:${one.kind === "pull" ? one.pull : one.issue}`,
+      : one.kind === "teams"
+        ? "linear-teams"
+        : one.kind === "queue-rows"
+          ? `rows:${one.queue.toUpperCase()}`
+          : `${one.kind}:${one.kind === "pull" ? one.pull : one.issue}`,
   );
+}
+
+/**
+ * The shared scope key of a homogeneous `targets` batch, or null when empty
+ * or mixed across repositories or target families.
+ */
+function batchScope(
+  targets: readonly HubReadTarget[],
+): { readonly kind: "repo" | "queue"; readonly key: string } | null {
+  const first = targets[0];
+  if (first === undefined) return null;
+  if (isQueueTarget(first)) {
+    if (!targets.every(isQueueTarget)) return null;
+    if (first.kind === "teams")
+      return targets.every((one) => one.kind === "teams")
+        ? { kind: "queue", key: "linear:teams" }
+        : null;
+    const queue = first.queue.toUpperCase();
+    return targets.every(
+      (one) => one.kind === "queue-rows" && one.queue.toUpperCase() === queue,
+    )
+      ? { kind: "queue", key: `linear:${queue}` }
+      : null;
+  }
+  const repository = first.repository;
+  return targets.every(
+    (one) => !isQueueTarget(one) && one.repository === repository,
+  )
+    ? { kind: "repo", key: repository }
+    : null;
 }
 
 /** What a hub answer's `failures` entry's `cause` says of the copy's refresh. */
@@ -321,6 +380,7 @@ function readHello(body: unknown): Hello | null {
     expiresAt,
   } = body;
   const capabilities = capabilitiesOf(body.capabilities);
+  const queues = capabilitiesOf(body.queues);
   const budgets = capabilities.includes(BUDGET_COUNTS_CAPABILITY)
     ? helloFallbackCounts(body.budgets)
     : null;
@@ -329,6 +389,7 @@ function readHello(body: unknown): Hello | null {
       knownIncarnation,
       acknowledgement,
       repositories,
+      queues,
       capabilities,
       budgets,
     };
@@ -343,6 +404,7 @@ function readHello(body: unknown): Hello | null {
     knownIncarnation,
     acknowledgement,
     repositories,
+    queues,
     capabilities,
     budgets,
     credential,
@@ -590,24 +652,39 @@ export async function beginHubTick(
   /** What is left at `began` of the deadline `targets`' round shares for their repository. */
   function roundTimeLeft(
     targets: readonly HubReadTarget[],
-    repository: string,
+    scopeKey: string,
     began: number,
     continuation: boolean | undefined,
   ): number {
+    const first = targets[0]?.kind;
     const round =
-      targets[0]?.kind === "repo"
+      first === "repo"
         ? "repository"
-        : targets[0]?.kind === "issue"
+        : first === "issue"
           ? "issues"
-          : "pulls";
-    // A repository's slow read must not spend another repository's allowance.
-    const deadlineKey = `${continuation ? `continuation:${round}` : round}:${repository}`;
+          : first === "teams" || first === "queue-rows"
+            ? first
+            : "pulls";
+    // A repository's or queue's slow read must not spend another's allowance.
+    const deadlineKey = `${continuation ? `continuation:${round}` : round}:${scopeKey}`;
     const deadline =
       readDeadlines.get(deadlineKey) ??
       began + (continuation ? CONTINUATION_MS : CALL_MS);
     readDeadlines.set(deadlineKey, deadline);
     return Math.floor(deadline - began);
   }
+  const queueBatchAllowed = (targets: readonly HubReadTarget[]): boolean => {
+    if (!hello.capabilities.includes(LINEAR_QUEUES_CAPABILITY)) return false;
+    const approvedTeams = linearTeams({ queues: hello.queues });
+    return (
+      approvedTeams.length > 0 &&
+      targets.every(
+        (target) =>
+          target.kind !== "queue-rows" ||
+          approvedTeams.includes(target.queue.toUpperCase()),
+      )
+    );
+  };
   async function read(
     targets: readonly HubReadTarget[],
     notOlderThan: number,
@@ -616,15 +693,18 @@ export async function beginHubTick(
     bound?: TickBound,
     continuation?: boolean,
   ): Promise<HubReadSlot[] | null> {
-    const repository = targets[0]?.repository;
+    const batch = batchScope(targets);
     if (
-      repository === undefined ||
+      batch === null ||
       targets.length > HUB_READ_TARGETS ||
-      targets.some((one) => one.repository !== repository) ||
       !hello.capabilities.includes("read-v1")
     )
       return null;
-    if (!hello.repositories.includes(repository))
+    if (
+      batch.kind === "repo"
+        ? !hello.repositories.includes(batch.key)
+        : !queueBatchAllowed(targets)
+    )
       return targets.map(() => null);
     const began = performance.now();
     // Merge pages queue behind the merges' pool (`hub-forge.ts`), so a page's
@@ -636,7 +716,7 @@ export async function beginHubTick(
         ? continuation
           ? CONTINUATION_MS
           : CALL_MS
-        : roundTimeLeft(targets, repository, began, continuation),
+        : roundTimeLeft(targets, batch.key, began, continuation),
       bound === undefined
         ? Number.POSITIVE_INFINITY
         : Math.floor(bound.deadline - currentMs()),
@@ -656,13 +736,12 @@ export async function beginHubTick(
         timeoutMs,
         ...(bound === undefined ? {} : { signal: bound.signal }),
         // The merges' failures hold only the merges' later reads.
-        readRepository:
-          part === undefined ? repository : `${repository}#${part}`,
+        readRepository: part === undefined ? batch.key : `${batch.key}#${part}`,
       },
     );
     if (!answer.ok)
-      return noteReadFailure(repository, targets, began, answer.failure, part);
-    unheld.remember(repository, targets, answer.value.body, notOlderThan, part);
+      return noteReadFailure(batch.key, targets, began, answer.failure, part);
+    unheld.remember(batch.key, targets, answer.value.body, notOlderThan, part);
     return recordSlots(
       readSlots(answer.value.body, targets.length, notOlderThan),
       part,
