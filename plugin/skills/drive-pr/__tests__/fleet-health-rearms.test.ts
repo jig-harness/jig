@@ -318,9 +318,10 @@ const refusingGate = (): RestSpendGate => ({
     "spending 1 more REST request(s) would take the shared budget below the 1500 floor reserved for every other agent on the token",
 });
 
-/** The run result a successful `gh` call reports. */
 /** A `gh api -i` answer: the status line, an ETag, and the body. */
 const http = (body: string) => `HTTP/2.0 200 OK\r\nEtag: "e"\r\n\r\n${body}`;
+
+/** The run result a successful `gh` call reports. */
 const runOk = (stdout: string) => ({
   code: 0,
   stdout,

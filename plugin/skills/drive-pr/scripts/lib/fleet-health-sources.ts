@@ -432,10 +432,11 @@ function fileRow(pr: number, row: unknown): PrFileStat {
  * A merged PR's changed files with their line counts. Read a page at a time
  * (`gh api --paginate` would spend unbounded pages one charge cannot see):
  * each page is charged against the run's spend reserve before it is asked
- * for, and sent as a conditional request (`fleet-health-reads.ts`). GitHub stops listing a PR's files at `GITHUB_FILE_CAP`, silently; a PR
- * at the cap is a prefix, and the largest PRs are exactly the ones that move
- * the delivery-system share — so it is a failure (reported as a gap), never
- * a figure.
+ * for, and sent as a conditional request (`fleet-health-reads.ts`). GitHub
+ * stops listing a PR's files at `GITHUB_FILE_CAP`, silently; a PR at the cap
+ * is a prefix, and the largest PRs are exactly the ones that move the
+ * delivery-system share — so it is a failure (reported as a gap), never a
+ * figure.
  */
 export async function fetchPrFiles(
   repo: Repo,

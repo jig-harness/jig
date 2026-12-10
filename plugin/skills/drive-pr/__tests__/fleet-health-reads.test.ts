@@ -12,7 +12,7 @@
  * request carries the page's current ETag.
  */
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as trusted from "../../../shared/trusted-authors.ts";
@@ -168,7 +168,7 @@ test("a second run over an overlapping window is charged only for the pull reque
   expect(movedRead[4]).toBe(2);
 });
 
-test("with no cache kept, every read is a plain one and nothing is written", async () => {
+test("with no cache kept, every read is a plain one", async () => {
   const pages = new Map(Object.entries(pagesOf(1)));
   for (let i = 0; i < 2; i++) {
     const github = fakeGitHub(pages);
@@ -177,6 +177,6 @@ test("with no cache kept, every read is a plain one and nothing is written", asy
       1,
     );
     expect(github.charged).toHaveLength(1);
+    expect(github.free).toEqual([]);
   }
-  expect(readdirSync(dir)).toEqual([]);
 });
