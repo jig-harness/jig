@@ -404,6 +404,13 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.405.6] - 2026-12-10
+
+### Fixed
+
+- Read large changelogs in the branch check, release tag planner and status report, and report Git read failures with their diagnostics.
+- Clear the caller's pathspec settings (`GIT_LITERAL_PATHSPECS` and its kin) around the revision lookups, so an environment that exports them no longer reads the base's changelog configuration as missing.
+
 ## [0.405.5] - 2026-12-10
 
 Fixes the release tag planner and the release pull request check for a changelog larger than 1 MiB.
@@ -14651,7 +14658,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.405.5...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.405.6...HEAD
+[0.405.6]: https://github.com/jig-harness/jig/compare/v0.405.5...v0.405.6
 [0.405.5]: https://github.com/jig-harness/jig/compare/v0.405.4...v0.405.5
 [0.405.4]: https://github.com/jig-harness/jig/compare/v0.405.3...v0.405.4
 [0.405.3]: https://github.com/jig-harness/jig/compare/v0.405.2...v0.405.3
