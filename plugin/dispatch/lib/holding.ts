@@ -26,9 +26,15 @@ export type Holding =
       workspace?: string;
     };
 
+/**
+ * `settled` names the joined workspaces whose unreportable terminals a person
+ * waived (`followup-waivers.ts`): they are read as having none, and the agents
+ * the runtime reports there still count.
+ */
 export function holding(
   sessions: SessionsReport,
   joined: (w: Workspace) => boolean,
+  settled?: (w: Workspace) => boolean,
 ): Holding {
   if (!sessions.ok) return { kind: "unknown", reason: sessions.reason };
   const mine = sessions.workspaces.filter(joined);
@@ -38,7 +44,9 @@ export function holding(
     w.agents.some((a) => RUNNING_STATES.has(a.state)),
   );
   if (live.length > 0) return { kind: "running", workspaces: live };
-  const unreadable = mine.find((w) => w.unverifiableTerminals > 0);
+  const unreadable = mine.find(
+    (w) => w.unverifiableTerminals > 0 && settled?.(w) !== true,
+  );
   if (unreadable !== undefined)
     return {
       kind: "unknown",
@@ -63,10 +71,11 @@ export function holding(
 export async function holdingAgain(
   read: () => Promise<SessionsReport>,
   joined: (w: Workspace) => boolean,
+  settled?: (w: Workspace) => boolean,
 ): Promise<{ sessions: SessionsReport | null; held: Holding }> {
   try {
     const sessions = await read();
-    return { sessions, held: holding(sessions, joined) };
+    return { sessions, held: holding(sessions, joined, settled) };
   } catch (error) {
     return {
       sessions: null,

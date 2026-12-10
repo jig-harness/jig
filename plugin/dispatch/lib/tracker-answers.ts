@@ -186,6 +186,7 @@ export async function readTrackerAnswers(
   tracker: Tracker | null,
   item: string,
   self: (tracker: Tracker, signal: AbortSignal) => Promise<TrackerUser>,
+  view?: import("./sources/served-reads.ts").ServedView,
 ): Promise<Outcome<TrackerConversation, "unreadable">> {
   if (tracker === null)
     return failed(
@@ -202,10 +203,10 @@ export async function readTrackerAnswers(
     "the user the tracker's credential acts as",
   );
   if (!me.ok) return me;
-  const read = await bounded(
-    (signal) => tracker.issueComments(item, signal),
-    `the comments of ${item}`,
-  );
+  const read = await bounded((signal) => {
+    const read = () => tracker.issueComments(item, signal);
+    return view?.itemFact?.(item, "need-comments", read) ?? read();
+  }, `the comments of ${item}`);
   return read.ok
     ? ok(trackerConversation(item, read.value.comments, me.value))
     : read;

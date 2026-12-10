@@ -47,6 +47,7 @@ import {
   LIMITED_REASON,
   limitedRow,
 } from "./served-failures.ts";
+import { openBlockers } from "./served-pull.ts";
 import {
   readServedPickups,
   freshServedPickup,
@@ -99,7 +100,7 @@ import { currentMs } from "../../../shared/time.ts";
 export interface TrackerReading {
   /** Full started epic rows retained from the existing claimed read. */
   epicRoots?: PoolIssue[];
-  factoryView?: ServedView;
+  factoryView?: ServedView | undefined;
   read: RecordRead;
   wanted: WantedItem[];
   unplaced: Unplaced[];
@@ -626,6 +627,19 @@ export async function freshPickup(
   } catch (error) {
     return `who assigned it cannot be read again: ${failureText(error)}`;
   }
+  // The launch's live blocker re-check runs for every direct factory pickup,
+  // not only those whose served policy was read: a `blockedBy` relation added
+  // after the observe phase emits no webhook, and this is where it is caught.
+  try {
+    const blockers = await openBlockers(
+      (blockerKey) => tracker.poolIssue(blockerKey),
+      await tracker.listRelations(key),
+    );
+    if (blockers.length > 0)
+      return `blocked by ${blockers.map((b) => b.key).join(", ")}`;
+  } catch (error) {
+    return `its blockers cannot be read again: ${failureText(error)}`;
+  }
   return issue;
 }
 
@@ -695,7 +709,13 @@ export async function readPickups(
     factoryReading,
     factoryReading.claimed === null
       ? null
-      : await readPool(once, section, served, facets?.bound()),
+      : await readPool(
+          once,
+          section,
+          served,
+          facets?.bound(),
+          factoryReading.factoryView,
+        ),
     once,
   );
   // A failed shared native scope is a wall for every lane. A factory-only
@@ -733,6 +753,7 @@ export async function readPickups(
   const rejected = new Set(extra.unplaced.map((i) => i.target));
   return {
     read: servedRead(factory.read, extra),
+    factoryView: factory.factoryView,
     wanted: [
       ...extra.wanted,
       ...factory.wanted.filter(
@@ -843,6 +864,7 @@ async function readPool(
   section: DispatchSection,
   served: (ServedPolicy & { cache?: PickupReads }) | undefined,
   bound?: FacetBound,
+  view?: ServedView,
 ): Promise<Awaited<ReturnType<typeof readPoolPickups>> | null> {
   if (section.pool === undefined || section.identity === null) return null;
   return readPoolPickups(
@@ -851,6 +873,7 @@ async function readPool(
     served,
     served === undefined ? undefined : (served.cache ?? pickupReads),
     bound,
+    view,
   );
 }
 

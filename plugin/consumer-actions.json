@@ -2,8 +2,8 @@
   "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
   "schema": 1,
   "latestRelease": {
-    "version": "0.399.0",
-    "date": "2026-12-09"
+    "version": "0.402.1",
+    "date": "2026-12-10"
   },
   "releases": [
     {
@@ -726,6 +726,25 @@
           "description": "On a host enrolled in a [hub](plugin/hub/README.md), a drive pass that waits for its reviewer or for GitHub to show a push reads its pull request from the hub's copy. Each waiting status evaluation makes one hub `read` under the host's watch credential, where it made about four GitHub requests, and takes the pull request's header, its head's check runs and statuses, its reviews and its comments from the copy wherever the hub holds them whole and confirmed within 10 minutes. Everything else, every verdict that ends the wait, and every read before the drive acts (marking ready, pushing, resolving threads, reading its ledger) still come from GitHub. A copy that is stale, held at the hub's limits or absent, and a hub that does not answer, send the evaluation to GitHub as without a hub. `jig budget` counts each evaluation as `drive-status hub evaluation served`, `drive-status hub evaluation direct (<why>)` or `drive-status hub evaluation ends-wait` (a served one whose verdict was gathered again from the forge), and the families a served one read.",
           "instruction": "Upgrade the hub before its hosts: an older hub refuses the watch credential's reads, and its hosts' drives then read GitHub as before.",
           "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.399.1",
+      "actions": [
+        {
+          "id": "0.399.1#9bdf9b07",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "When a tracker rewrites a freshly written `## Execution Plan` section into a form the canonical hash still cannot reconcile, `apply` now stops with a distinct explained failure (exit `15`, listing the section as written and unverified in one audit comment) instead of leaving a `renderPlan` residue that subsequent runs rewrite in a loop.",
+          "instruction": "Where your runbooks describe `/jig:plan-epic apply` as safe to repeat after exit `4`, add that exit `15` means the tracker rewrote the section and the saved text should be inspected first.",
+          "hints": [
+            {
+              "kind": "text",
+              "value": "plan-epic"
+            }
+          ]
         }
       ],
       "retracts": []

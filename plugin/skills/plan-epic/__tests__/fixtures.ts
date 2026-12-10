@@ -112,3 +112,69 @@ export function plan(over: Partial<Plan> = {}): Plan {
     ...over,
   };
 }
+
+const isPipeTableRow = (line: string): boolean => {
+  const t = line.trim();
+  return t.length >= 2 && t.startsWith("|") && t.endsWith("|");
+};
+
+function reflowPipeTable(rawRows: string[]): string[] {
+  const rows = rawRows.map((l) =>
+    l
+      .trim()
+      .slice(1, -1)
+      .split(/(?<!\\)\|/)
+      .map((c) => c.trim()),
+  );
+  const isDelim = (r: string[]) => r.every((c) => /^:?-{1,}:?$/.test(c));
+  const widths: number[] = [];
+  for (const r of rows) {
+    if (isDelim(r)) continue;
+    r.forEach((c, idx) => {
+      widths[idx] = Math.max(widths[idx] ?? 2, c.length);
+    });
+  }
+  return rows.map((r) =>
+    isDelim(r)
+      ? `| ${r.map((_, idx) => "-".repeat(widths[idx] ?? 2)).join(" | ")} |`
+      : `| ${r.map((c, idx) => c.padEnd(widths[idx] ?? 2, " ")).join(" | ")} |`,
+  );
+}
+
+/**
+ * Simulate Linear's Markdown normalisation on save: outside fenced code
+ * blocks, rewrite top-level and nested `-` bullets as `*`, and reflow every
+ * pipe table by trimming each cell, padding it to its column's widest cell,
+ * and redrawing the delimiter row as dashes of that width.
+ */
+export function normalizeLikeLinear(markdown: string): string {
+  const lines = markdown.split("\n");
+  const out: string[] = [];
+  let fence: string | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] as string;
+    if (fence !== null) {
+      if (new RegExp(`^ {0,3}${fence}{3,}\\s*$`).test(line)) fence = null;
+      out.push(line);
+      continue;
+    }
+    const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (open) {
+      fence = (open[1] as string)[0] as string;
+      out.push(line);
+      continue;
+    }
+    if (isPipeTableRow(line)) {
+      const tableLines: string[] = [];
+      while (i < lines.length && isPipeTableRow(lines[i] as string)) {
+        tableLines.push(lines[i] as string);
+        i++;
+      }
+      i--;
+      out.push(...reflowPipeTable(tableLines));
+      continue;
+    }
+    out.push(line.replace(/^([ \t]*)- /, "$1* "));
+  }
+  return out.join("\n");
+}

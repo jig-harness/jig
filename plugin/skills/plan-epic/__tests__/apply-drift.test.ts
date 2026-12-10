@@ -323,6 +323,171 @@ describe("a change made between the approved read and a write", () => {
     expect(descriptionOf(t)).toContain("added meanwhile");
     expect(descriptionOf(t)).toContain("## Execution Plan");
   });
+
+  it("stops with an explained failure instead of a residue loop when the tracker alters the saved section beyond canonicalisation", async () => {
+    const t = epicTracker();
+    // Simulate a tracker that mutates prose inside the saved section in a way
+    // the canonical form cannot reconcile.
+    t.rewriteMarkdown = (text) =>
+      text.replace("Parallel steps share a number", "Steps mutated by tracker");
+    const proposal = await applyPlan(t, "ENG-1", thePlan, null, ctx, now);
+    const commentsBefore = t.commentsOn("ENG-1").length;
+
+    const error = await stoppedWith(t, proposal.digest);
+    expect(error.cause).toBeInstanceOf(Error);
+    expect((error.cause as Error).name).toBe("RenderVerificationError");
+    expect(error.message).toMatch(/tracker.*changed|changed.*on save/i);
+    expect(error.unverified.map((r) => r.key)).toEqual([
+      expect.stringMatching(/^render:/),
+    ]);
+    expect(error.applied.map((r) => r.key)).not.toContain(
+      error.unverified[0]?.key,
+    );
+    // At most one audit comment for that write, recording the unverified render.
+    expect(t.commentsOn("ENG-1")).toHaveLength(commentsBefore + 1);
+    expect(t.commentsOn("ENG-1").at(-1)).toContain("Written, unverified");
+    expect(failure(error).code).toBe(15);
+
+    // A second run without a person's approval must not rewrite the section or
+    // post a second audit comment.
+    const writesAfterFirst = t.writes.length;
+    const commentsAfterFirst = t.commentsOn("ENG-1").length;
+    const retry = await applyPlan(t, "ENG-1", thePlan, null, ctx, now);
+    expect(retry.applied).toEqual([]);
+    expect(retry.residue).toEqual([]);
+    expect(retry.pendingApproval.map((r) => r.op.op)).toEqual(["renderPlan"]);
+    expect(t.writes.length).toBe(writesAfterFirst);
+    expect(t.commentsOn("ENG-1")).toHaveLength(commentsAfterFirst);
+
+    // Re-running with the stale digest from the first run is refused as drift
+    // without rewriting or commenting.
+    await expect(
+      applyPlan(t, "ENG-1", thePlan, proposal.digest, ctx, now),
+    ).rejects.toBeInstanceOf(DriftError);
+    expect(t.writes.length).toBe(writesAfterFirst);
+    expect(t.commentsOn("ENG-1")).toHaveLength(commentsAfterFirst);
+  });
+
+  it("also stops with RenderVerificationError on a mechanical render when the tracker alters the saved section", async () => {
+    const t = epicTracker();
+    // Set up an epic with no approval rows so renderPlan runs mechanically.
+    t.blocks = [];
+    t.issue("ENG-2").priority = 2;
+    t.issue("ENG-3").priority = 2;
+    t.issue("ENG-4").state = memoryState("done");
+    const mechPlan = plan({
+      edges: [
+        { from: "ENG-2", to: "ENG-3", kind: "dependency", reason: "needs API" },
+      ],
+      lanes: [{ name: "backend", issues: ["ENG-2", "ENG-3"] }],
+    });
+    t.rewriteMarkdown = (text) =>
+      text.replace("Parallel steps share a number", "Steps mutated by tracker");
+
+    const error = await applyPlan(t, "ENG-1", mechPlan, null, ctx, now).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(PartialApplyError);
+    const partial = error as PartialApplyError;
+    expect((partial.cause as Error).name).toBe("RenderVerificationError");
+    expect(partial.applied.map((r) => r.key)).toEqual(["edge+:ENG-2>ENG-3"]);
+    expect(partial.unverified.map((r) => r.key)).toEqual([
+      expect.stringMatching(/^render:/),
+    ]);
+    expect(t.commentsOn("ENG-1")).toHaveLength(1);
+
+    // A second mechanical run neither rewrites the section nor posts a second comment.
+    const writesAfterFirst = t.writes.length;
+    const retry = await applyPlan(t, "ENG-1", mechPlan, null, ctx, now);
+    expect(retry.applied).toEqual([]);
+    expect(retry.residue).toEqual([]);
+    expect(retry.pendingApproval.map((r) => r.op.op)).toEqual(["renderPlan"]);
+    expect(t.writes.length).toBe(writesAfterFirst);
+    expect(t.commentsOn("ENG-1")).toHaveLength(1);
+  });
+
+  it("stops with RenderVerificationError when the tracker strips or corrupts the stamp line on save", async () => {
+    const t = epicTracker();
+    t.rewriteMarkdown = (text) =>
+      text.replace(/`plan-epic:v2[^`]*`/, "plan-epic:v2 corrupted");
+    const proposal = await applyPlan(t, "ENG-1", thePlan, null, ctx, now);
+    const commentsBefore = t.commentsOn("ENG-1").length;
+
+    const error = await stoppedWith(t, proposal.digest);
+    expect((error.cause as Error).name).toBe("RenderVerificationError");
+    expect(error.message).toContain("untrustworthy");
+    expect(error.unverified.map((r) => r.key)).toEqual([
+      expect.stringMatching(/^render:/),
+    ]);
+    expect(t.commentsOn("ENG-1")).toHaveLength(commentsBefore + 1);
+    expect(failure(error).code).toBe(15);
+
+    // Without approval, a second run does not rewrite or post another comment.
+    const writesAfterFirst = t.writes.length;
+    const retry = await applyPlan(t, "ENG-1", thePlan, null, ctx, now);
+    expect(retry.applied).toEqual([]);
+    expect(retry.pendingApproval.map((r) => r.op.op)).toEqual(["renderPlan"]);
+    expect(t.writes.length).toBe(writesAfterFirst);
+    expect(t.commentsOn("ENG-1")).toHaveLength(commentsBefore + 1);
+  });
+
+  it("leaves a dropped structure-only stamp refresh as residue rather than misclassifying it as a tracker rewrite", async () => {
+    const t = epicTracker();
+    const proposal = await applyPlan(t, "ENG-1", thePlan, null, ctx, now);
+    await applyPlan(t, "ENG-1", thePlan, proposal.digest, ctx, now);
+    // Simulate a stale structure hash with the same render hash, so apply owes
+    // a mechanical structure-only refresh.
+    t.issue("ENG-1").description = t
+      .issue("ENG-1")
+      .description.replace(/structure=[0-9a-f]{12}/, "structure=000000000000");
+    // The tracker silently drops the description update.
+    t.updateIssue = async (key, patch) => {
+      t.writes.push(`updateIssue ${key} ${Object.keys(patch).join(",")}`);
+    };
+
+    const result = await applyPlan(t, "ENG-1", thePlan, null, ctx, now);
+    expect(result.residue.map((r) => r.op.op)).toEqual(["renderPlan"]);
+  });
+
+  it("explains when the tracker alters only the stamp's structure field on save", async () => {
+    const t = epicTracker();
+    t.rewriteMarkdown = (text) =>
+      text.replace(/structure=[0-9a-f]{12}/, "structure=ffffffffffff");
+    const proposal = await applyPlan(t, "ENG-1", thePlan, null, ctx, now);
+
+    const error = await stoppedWith(t, proposal.digest);
+    expect((error.cause as Error).name).toBe("RenderVerificationError");
+    expect(error.message).toContain("stamp metadata altered");
+    expect(failure(error).code).toBe(15);
+  });
+
+  it("leaves a dropped overwrite of a hand-edited section at a later minute as residue", async () => {
+    const t = epicTracker();
+    const proposal = await applyPlan(t, "ENG-1", thePlan, null, ctx, now);
+    await applyPlan(t, "ENG-1", thePlan, proposal.digest, ctx, now);
+    // A person hand-edits the body while leaving the original stamp untouched.
+    t.issue("ENG-1").description = t
+      .issue("ENG-1")
+      .description.replace("**Intent:** A before B", "**Intent:** hand edit");
+    const later = () => now() + 40 * 60 * 1000;
+    const repropose = await applyPlan(t, "ENG-1", thePlan, null, ctx, later);
+    expect(repropose.pendingApproval.map((r) => r.op.op)).toEqual([
+      "renderPlan",
+    ]);
+    // The tracker silently drops the description update at the later timestamp.
+    t.updateIssue = async (key, patch) => {
+      t.writes.push(`updateIssue ${key} ${Object.keys(patch).join(",")}`);
+    };
+    const result = await applyPlan(
+      t,
+      "ENG-1",
+      thePlan,
+      repropose.digest,
+      ctx,
+      later,
+    );
+    expect(result.residue.map((r) => r.op.op)).toEqual(["renderPlan"]);
+  });
 });
 
 describe("a child waiting on an operator step", () => {

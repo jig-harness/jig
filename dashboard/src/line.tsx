@@ -200,6 +200,9 @@ export function LinePanel({
                 {account.stagesText === null ? null : (
                   <div className="m sm">{account.stagesText}</div>
                 )}
+                {account.tiersText === null ? null : (
+                  <div className="m sm">{account.tiersText}</div>
+                )}
                 {account.wall === null ? null : (
                   <div className="wallLine m">{account.wall}</div>
                 )}

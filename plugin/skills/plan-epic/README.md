@@ -131,4 +131,4 @@ No setting turns off a person's approval of a move. The full reference is
 approval or the tracker moved, nothing further written · `4` apply stopped
 partway or left residue · `5` to `11` the tracker's failure classes, passed
 through · `12` local contention · `13` lint found a blocking finding · `14` the audit comment failed to
-post.
+post · `15` the tracker changed the rendered plan section on save so its read-back did not match.

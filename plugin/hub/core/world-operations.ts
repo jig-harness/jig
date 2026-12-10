@@ -81,6 +81,12 @@ export interface TargetWrite {
    * on the pull request, whose text the hub keeps no copy of.
    */
   readonly moved?: readonly ChangeKind[];
+  /**
+   * Confirm this target with the enclosing authoritative read's timestamp
+   * even when it is not the read's primary target (for example an issue read
+   * whole by a repository's bulk GraphQL listing).
+   */
+  readonly confirmed?: boolean;
 }
 
 /** One delivery's body row, applied or not. */

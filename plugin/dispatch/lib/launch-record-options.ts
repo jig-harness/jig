@@ -1,5 +1,6 @@
 /** Backward-compatible validation of optional launch-record fields. */
 import { isMapping } from "../../shared/config-layers.ts";
+import { TIERS } from "./account-tiers.ts";
 import { isStandingAnswer } from "./routine-questions.ts";
 import { isCarriedAnswer } from "./station-answer-store.ts";
 import { HARNESS_VENDOR, type Harness } from "./provider-environment.ts";
@@ -68,6 +69,28 @@ function optionalStrings(value: unknown): boolean {
   );
 }
 
+/** A record's optional `batchItems` and `tier`. */
+function batchAndTierShapes(value: Record<string, unknown>): boolean {
+  return (
+    batchShape(value.batchItems) &&
+    (value.tier === undefined ||
+      (TIERS as readonly unknown[]).includes(value.tier))
+  );
+}
+
+/** What a record keeps of a pickup's relaunch. */
+export interface RelaunchFields {
+  /** The source pickup and the head of its original tree (`pickup-relaunch.ts`). */
+  relaunchOf?: string;
+  relaunchHead?: string;
+  /** For the relaunch of a pickup stopped on a fault of its host: that fault, which the relaunch's prompt names (`pickup-host-fault.ts`). */
+  relaunchFault?: string;
+  relaunchDependency?: string;
+  /** For the relaunch of a claimed pickup whose push the host's test lock held past its wait (`pickup-lock-wait.ts`): its prompt is to push and go on. */
+  relaunchLockWait?: true;
+  relaunchFailedPickup?: true;
+}
+
 /** The fields a later version added, each absent or of its type. */
 export function optionalLaunchFields(value: Record<string, unknown>): boolean {
   return (
@@ -98,7 +121,7 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
     [value.marker, value.round].every(
       (v) => v === undefined || v === null || typeof v === "number",
     ) &&
-    batchShape(value.batchItems) &&
+    batchAndTierShapes(value) &&
     [undefined, "hold", "start"].includes(value.missingPriority as string) &&
     (value.stewardDecision === undefined ||
       Number.isSafeInteger(value.stewardDecision)) &&

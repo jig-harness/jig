@@ -100,7 +100,7 @@ const ORCA_BINDING: Binding = {
 const ORCA_TIMEOUT_SEC = 60;
 
 /** The most rows one listing asks for; a cut page is an unknown. */
-const ROW_LIMIT = 2000;
+export const ROW_LIMIT = 2000;
 
 async function orca(
   args: string[],
@@ -212,7 +212,7 @@ async function joins(
 }
 
 /** The agents of a row; `null` when the row does not carry a readable list, an agent without a state (or with a blank one) included. */
-function agents(row: Record<string, unknown>): AgentSession[] | null {
+export function agents(row: Record<string, unknown>): AgentSession[] | null {
   if (
     !Array.isArray(row.agents) ||
     !row.agents.every(
@@ -243,7 +243,7 @@ function hostGap(ps: Record<string, unknown>): string | null {
 }
 
 /** Why a listing cannot be read as whole; `null` when it can. */
-function partial(ps: Record<string, unknown>): string | null {
+export function partial(ps: Record<string, unknown>): string | null {
   if (!Array.isArray(ps.worktrees))
     return "orca worktree ps did not return a worktrees list";
   if (typeof ps.truncated !== "boolean")
@@ -273,7 +273,7 @@ function branchOf(row: Record<string, unknown>): string {
 }
 
 /** The terminals whose agents Orca cannot report; `null` when the row does not say. */
-function terminalCount(row: Record<string, unknown>): number | null {
+export function terminalCount(row: Record<string, unknown>): number | null {
   const n = row.unverifiableTerminalCount;
   return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : null;
 }

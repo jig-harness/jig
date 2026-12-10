@@ -662,6 +662,8 @@ export interface AccountView {
   weightText: string;
   /** The stages it serves, when the machine file narrows them; `null` when it serves every one. */
   stagesText: string | null;
+  /** The pickup complexity tiers it serves, when the machine file narrows them; `null` when it serves every one. */
+  tiersText: string | null;
   /** One entry per slot: whether it is held. */
   pips: boolean[];
   state: AccountState | null;
@@ -767,6 +769,8 @@ export function accountView(a: LineAccount, clockNow: Clock): AccountView {
     weightText: accountWeightText(a, walled, atCap),
     stagesText:
       a.stages === undefined ? null : `serves only ${a.stages.join(", ")}`,
+    tiersText:
+      a.tiers === undefined ? null : `pickup tiers: ${a.tiers.join(", ")}`,
     pips: Array.from({ length: a.cap }, (_, i) => i < a.held),
     state,
     wall,
