@@ -185,13 +185,16 @@ export function gitEnv(
  * changelog a repository keeps growing, or one `git status` listing of a
  * large worktree.
  */
-const MAX_GIT_OUTPUT_BYTES = 64 * 1024 * 1024;
+export const MAX_GIT_OUTPUT_BYTES = 64 * 1024 * 1024;
 
-/** git's output, or null when git fails (no repository, an unknown revision). */
+/**
+ * git's output, or null when git fails (no repository, an unknown revision)
+ * or its output could not be read whole.
+ */
 export function tryGit(root: string, args: string[]): string | null {
   const result = spawnSync("git", ["-C", root, ...args], {
     env: gitEnv(),
     maxBuffer: MAX_GIT_OUTPUT_BYTES,
   });
-  return result.status === 0 ? result.stdout : null;
+  return result.status === 0 && !result.error ? result.stdout : null;
 }

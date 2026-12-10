@@ -85,7 +85,7 @@ import {
   hostingFor,
   type RequiredCheck,
 } from "./hosting.ts";
-import { gitEnv } from "./notes-dir.ts";
+import { gitEnv, MAX_GIT_OUTPUT_BYTES } from "./notes-dir.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -164,6 +164,7 @@ const REMOTE_TIMEOUT_MS = 60_000;
 function git(root: string, args: string[], timeout = GIT_TIMEOUT_MS): string {
   const result = spawnSync("git", ["-C", root, ...args], {
     env: gitEnv(),
+    maxBuffer: MAX_GIT_OUTPUT_BYTES,
     timeout,
   });
   if (result.error || result.status !== 0)

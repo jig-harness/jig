@@ -135,6 +135,7 @@ import {
   type ResourceLockSample,
 } from "./resource-lock-samples.ts";
 import {
+  MAX_SLOTS,
   encodeLockWait,
   lockPlace,
   readLockMetadata,
@@ -145,8 +146,6 @@ export { lockPlace };
 export const MAX_TIMEOUT_SECONDS = 604800;
 /** The lock waits one minute when `LOCK_TIMEOUT` is absent. */
 const DEFAULT_TIMEOUT_SECONDS = 60;
-/** The most slots a lock has, and so the slots an exclusive holder takes. */
-const MAX_SLOTS = 64;
 /** The slot ceiling when the count is static rather than decided by load. */
 const STATIC_SLOTS = 8;
 /** How long a run counts as just started, before the load average shows it, in seconds. */

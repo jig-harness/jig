@@ -47,7 +47,12 @@ import {
 } from "./config.ts";
 import { type Format, releasedVersions, releaseVersion } from "./formats.ts";
 import { blocks } from "./markdown-blocks.ts";
-import { gitEnv, isNoteFile, workingTree } from "./notes-dir.ts";
+import {
+  gitEnv,
+  isNoteFile,
+  workingTree,
+  MAX_GIT_OUTPUT_BYTES,
+} from "./notes-dir.ts";
 import { isCalendarDay, releaseWithoutAfterVersion } from "./release.ts";
 import type { VersionSource } from "./versions.ts";
 import { currentIso } from "../../../shared/time.ts";
@@ -64,9 +69,10 @@ const SHOWN_LINES = 3;
 function git(dir: string, args: string[]): string | null {
   const result = spawnSync("git", ["-C", dir, ...args], {
     env: gitEnv(),
+    maxBuffer: MAX_GIT_OUTPUT_BYTES,
     timeout: GIT_TIMEOUT_MS,
   });
-  return result.status === 0 ? result.stdout : null;
+  return result.status === 0 && !result.error ? result.stdout : null;
 }
 
 /** NUL-separated git output as a list. */
