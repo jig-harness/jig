@@ -148,7 +148,7 @@ const SERVICE_GROUP = 77;
  * driver: a readable root whose environment is `token`, then two
  * unreadable helpers, the last the fixture's candidate.
  */
-function serviceBranch(root: string, token: string): void {
+function serviceBranch(root: string, token: string | null, uid?: number): void {
   const service = SERVICE_PID;
   const helper = UNREADABLE_PID - 1;
   const shared = process.pid;
@@ -157,11 +157,28 @@ function serviceBranch(root: string, token: string): void {
     join(root, String(service)),
     String(service),
     Number.MAX_SAFE_INTEGER - 2,
-    shared,
+    uid === undefined ? shared : 1,
     SERVICE_GROUP,
   );
-  writeFileSync(join(root, String(service), "environ"), token);
+  const serviceDir = join(root, String(service));
+  if (uid !== undefined)
+    writeFileSync(
+      join(serviceDir, "status"),
+      `Uid:\t${uid}\t${uid}\t${uid}\t${uid}\n`,
+    );
+  if (token !== null) writeFileSync(join(serviceDir, "environ"), token);
+  else if (process.getuid?.() === 0) mkdirSync(join(serviceDir, "environ"));
+  else writeFileSync(join(serviceDir, "environ"), "", { mode: 0 });
   writeFileSync(join(root, String(service), "cgroup"), "0::/service\n");
+  if (uid !== undefined) {
+    writeProcStat(
+      join(root, String(UNREADABLE_PID)),
+      String(UNREADABLE_PID),
+      Number.MAX_SAFE_INTEGER,
+      service,
+    );
+    return;
+  }
   writeProcStat(
     join(root, String(helper)),
     String(helper),
@@ -254,6 +271,7 @@ describe("a successful pass that left a background task running", () => {
     adopters,
     clears,
     passCgroup = "/pass",
+    uid,
   ] of [
     ["token-free root", "OTHER=value\0", 42, [], true],
     ["root carries the token", "JIG_DRIVE_PASS_TOKEN=fixture\0", 42, [], false],
@@ -270,20 +288,48 @@ describe("a successful pass that left a background task running", () => {
     ["root a recorded ancestor", "OTHER=value\0", 42, [SERVICE_PID], false],
     ["pass group unknown", "OTHER=value\0", undefined, [], false],
     ["root in the pass's cgroup", "OTHER=value\0", 42, [], false, "/service"],
+    [
+      "unreadable foreign-UID root",
+      null,
+      42,
+      [],
+      true,
+      "/pass",
+      process.getuid?.() === 0 ? 1000 : 0,
+    ],
+    [
+      "unreadable same-UID root",
+      null,
+      42,
+      [],
+      false,
+      "/pass",
+      process.getuid?.(),
+    ],
+    [
+      "unreadable foreign-UID root in pass cgroup",
+      null,
+      42,
+      [],
+      false,
+      "/service",
+      process.getuid?.() === 0 ? 1000 : 0,
+    ],
   ] as readonly (readonly [
     string,
-    string,
+    string | null,
     number | undefined,
     number[],
     boolean,
     string?,
+    number?,
   ])[])
     it.skipIf(process.platform !== "linux")(
       `checks a young service branch: ${scenario}`,
       async () => {
         const name = `service-branch-${scenario.replaceAll(/\W+/g, "-")}`;
         const root = unreadableProc(name, Number.MAX_SAFE_INTEGER);
-        serviceBranch(root, environ);
+        serviceBranch(root, environ, uid);
         const script = join(tmpRoot, `${name}.ts`);
         const scanner = pathToFileURL(
           join(SCRIPTS, "lib/driver/pass-processes.ts"),

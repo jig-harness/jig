@@ -130,6 +130,25 @@ function outsideGroupAndCgroup(dir: string, pass: PassEvidence): boolean {
   return cgroup !== undefined && cgroup !== pass.cgroup;
 }
 
+/** Evidence from a younger ancestor after its process group was checked. */
+function branchEvidence(
+  dir: string,
+  pass: PassEvidence,
+): "inside" | "outside" | null {
+  const environment = linkEnvironment(dir, pass.entry);
+  if (environment === "pass") return "inside";
+  if (environment === "free")
+    return outsideGroupAndCgroup(dir, pass) ? "outside" : "inside";
+
+  // Proc directory ownership can change when a process is non-dumpable.
+  const uid = /^Uid:[ \t]+(\d+)/m.exec(procFile(dir, "status") ?? "")?.[1];
+  return uid !== undefined &&
+    Number(uid) !== process.getuid?.() &&
+    outsideGroupAndCgroup(dir, pass)
+    ? "outside"
+    : null;
+}
+
 /** The chain still holds the same processes, linked the same way. */
 function stable(links: readonly Link[]): boolean {
   return links
@@ -144,10 +163,10 @@ function stable(links: readonly Link[]): boolean {
  * current ancestor of a pass descendant is a pass process, the driver or
  * one of the driver's recorded ancestors. A link that is none of these
  * proves the candidate outside the pass: a live ancestor older than the
- * pass, or a readable one outside the pass's process group whose
- * environment lacks the pass token. The latter is the test the scan already
- * applies to every readable process, and what it starts inherits that
- * environment. A recorded ancestor of the driver could have adopted a pass
+ * pass, or an ancestor outside the pass's group and cgroup with a token-free
+ * environment or a verified different real UID. A different UID alone
+ * could come from a command the pass ran with elevated privileges.
+ * A recorded ancestor of the driver could have adopted a pass
  * descendant, so reaching one first proves nothing. The links are re-read
  * at the end so a recycled PID or a reparent during the walk cannot supply
  * the proof.
@@ -178,10 +197,8 @@ export function rootedOutsidePass(
       return false;
     links.push({ dir: parentDir, stat: parent });
     if (parentStart < pass.start) return stable(links);
-    const environment = linkEnvironment(parentDir, pass.entry);
-    if (environment === "pass") return false;
-    if (environment === "free")
-      return outsideGroupAndCgroup(parentDir, pass) && stable(links);
+    const evidence = branchEvidence(parentDir, pass);
+    if (evidence !== null) return evidence === "outside" && stable(links);
     child = parent;
   }
   return false;
