@@ -1615,8 +1615,10 @@ descendants. A live, older ancestor outside the driver's pre-pass parent
 chain can rule out a candidate, and so can a younger ancestor reached
 before any of the driver's ancestors, outside the pass's known process
 group and cgroup. That younger ancestor must have a well-formed environment
-without the pass token, or an unreadable environment and a verified different
-real user ID. The original
+without the pass token. An environment that cannot prove the token's
+absence — unreadable, empty, zeroed or malformed — is not enough on its
+own: it rules out the candidate only when the ancestor has a verified
+different real user ID and the walk above it does not rejoin the pass. The original
 clone repeats the same check when re-arming a retained pass. If the scan still cannot answer, the driver
 retains both locks, records the program names and read errors in its stop,
 and reports `LIVENESS_READ_FAILED`. Re-arm from the original clone once its
