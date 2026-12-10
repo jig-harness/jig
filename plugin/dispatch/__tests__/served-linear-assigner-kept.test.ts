@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import type { PickupReads } from "../lib/pickup-reads.ts";
 import { poolScope } from "../lib/sources/served-reads.ts";
 import { freshPickup, readPickups } from "../lib/sources/tracker.ts";
+import { readTrackerAnswers } from "../lib/tracker-answers.ts";
 import type { DispatchSection } from "../lib/types.ts";
 import { parseTrackerConfig } from "../../skills/do-item/scripts/lib/tracker/config.ts";
 import { linearTracker } from "../../skills/do-item/scripts/lib/tracker/linear.ts";
@@ -253,5 +254,42 @@ describe("per-item answers kept with a dispatcher reading", () => {
       states: ["closed", "open"],
       requests: [...operations, ...operations].sort(),
     });
+  });
+
+  it("answers an item's comments through the production answers read, kept until the item changes", async () => {
+    const fake = workspace();
+    const tracker = linearTracker({
+      team: "ENG",
+      states: parseTrackerConfig({}).states,
+      transport(query, variables, signal) {
+        if (query.includes("query TrackerComments(")) {
+          fake.requests.push("TrackerComments");
+          return Promise.resolve({
+            issue: {
+              id: String(variables.id),
+              comments: { nodes: [], pageInfo: { hasNextPage: false } },
+            },
+          });
+        }
+        return fake.transport(query, variables, signal);
+      },
+    });
+    const cache = memoryCache();
+    const self = async () => ({ id: "u-lead", name: "lead" });
+    const answers = async (minutes: number) => {
+      const reading = await tick(tracker, cache, minutes);
+      const view = reading.factoryView;
+      if (view === undefined) throw new Error("expected a native queue view");
+      const mark = fake.count();
+      const answer = await readTrackerAnswers(tracker, "ENG-1", self, view);
+      if (!answer.ok) throw new Error(answer.failure.reason);
+      return fake.requests
+        .slice(mark)
+        .filter((operation) => operation === "TrackerComments");
+    };
+    expect(await answers(0)).toEqual(["TrackerComments"]);
+    expect(await answers(5)).toEqual([]);
+    fake.touch("ENG-1", at(6));
+    expect(await answers(10)).toEqual(["TrackerComments"]);
   });
 });
