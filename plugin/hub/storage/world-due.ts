@@ -99,7 +99,7 @@ export const takeDueReadImpl = implement(
 
 export const completeDueReadImpl = implement(
   completeDueRead,
-  (db, partition, { target, recoverAt, retryFrom, notBefore }) => {
+  (db, partition, { target, recoverAt, retryFrom, rateLimited, notBefore }) => {
     if (retryFrom !== undefined && !isTime(retryFrom))
       return refuse(completeDueRead.name, "retryFrom is no time");
     if (notBefore !== undefined && !isTime(notBefore))
@@ -109,6 +109,9 @@ export const completeDueReadImpl = implement(
         completeDueRead.name,
         "a completion defers by retryFrom or notBefore, not both",
       );
+    const rateDeferral =
+      notBefore !== undefined ||
+      (rateLimited === true && retryFrom !== undefined);
     const delay = sql`min(${MAX_RETRY_MS}, max(${FIRST_RETRY_MS}, ${worldTargets.readRetryDelay} * 2))`;
     const clear = db
       .update(worldTargets)
@@ -126,12 +129,10 @@ export const completeDueReadImpl = implement(
         and(
           eq(worldTargets.partition, partition),
           eq(worldTargets.target, target),
-          // A reset deferral only moves the read later, so a delivery's mark
-          // during the read does not stop it. It still settles the claim it
-          // was given: a newer claim owns the read now, and its due time
-          // stands. A completion or a backoff keeps both guards.
+          // A rate limit applies to this claim even after a new mark. The
+          // recovery time still guards against replacing a newer claim.
           eq(worldTargets.readDueAt, recoverAt),
-          notBefore === undefined ? isNull(worldTargets.markedAt) : undefined,
+          rateDeferral ? undefined : isNull(worldTargets.markedAt),
         ),
       )
       .returning({ target: worldTargets.target })

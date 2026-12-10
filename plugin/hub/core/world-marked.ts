@@ -91,7 +91,7 @@ async function retryMarkedRead(
       recoverAt,
       ...(failure.code === "rate-limited" && until !== undefined && until > at
         ? { notBefore: until }
-        : { retryFrom: at }),
+        : { retryFrom: at, rateLimited: failure.code === "rate-limited" }),
     });
     return deferred.ok ? ok(undefined) : deferred;
   }

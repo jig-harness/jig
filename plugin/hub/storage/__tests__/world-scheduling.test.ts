@@ -765,59 +765,63 @@ test("a marked read the forge rate-limited defers to its reset, then backs off e
   }
 });
 
-test("a reset defers a target a delivery marked while its read ran", async () => {
-  const { close, context, ports, put } = fixture();
-  try {
-    const until = START + 310_000;
-    let marked = false;
-    const reader: WorldReader = {
-      ...NO_LINEAR_ROWS,
-      read: async () => {
-        // A comment delivery marks the target while the hub reads it.
-        if (!marked) {
-          marked = true;
-          expect((await put([{ ...pull(1, false), mark: true }])).ok).toBe(
-            true,
-          );
-        }
-        return {
-          ok: false,
-          failure: {
-            code: "rate-limited",
-            reason: "the fixture held its quota",
-            until,
-          },
-        };
-      },
-      inventory: async () => ok({ writes: [], next: null }),
-    };
-    const handler = markedHandler(ports, reader, () => ok([REPOSITORY]));
-    expect((await put([{ ...pull(1, false), mark: true }])).ok).toBe(true);
-    ports.advance(10_000);
-    expect(
-      await handler(context(), { job: MARKED_JOB, dueAt: ports.clock.now() }),
-    ).toEqual(ok(undefined));
-    const due = async () => {
-      const held = await ports.storage.run(
-        context(),
-        PARTITION,
-        readWorldTargets,
-        { targets: ["pull:001"] },
-      );
-      return held.ok ? (held.value[0]?.readDueAt ?? null) : "unreadable";
-    };
-    // The delivery's mark does not leave the read at its claim's expiry.
-    expect(await due()).toBe(until);
-    ports.advance(until - ports.clock.now());
-    expect(
-      await ports.storage.run(context(), PARTITION, takeDueRead, {
-        now: until,
-      }),
-    ).toEqual(ok({ target: "pull:001", kind: "pull" }));
-  } finally {
-    close();
-  }
-});
+test.each([310_000, undefined])(
+  "a rate limit with reset offset %s defers a target marked during its read",
+  async (resetOffset) => {
+    const { close, context, ports, put } = fixture();
+    try {
+      const until = resetOffset === undefined ? undefined : START + resetOffset;
+      const nextDue = until ?? START + 70_000;
+      let marked = false;
+      const reader: WorldReader = {
+        ...NO_LINEAR_ROWS,
+        read: async () => {
+          // A comment delivery marks the target while the hub reads it.
+          if (!marked) {
+            marked = true;
+            expect((await put([{ ...pull(1, false), mark: true }])).ok).toBe(
+              true,
+            );
+          }
+          return {
+            ok: false,
+            failure: {
+              code: "rate-limited",
+              reason: "the fixture held its quota",
+              ...(until === undefined ? {} : { until }),
+            },
+          };
+        },
+        inventory: async () => ok({ writes: [], next: null }),
+      };
+      const handler = markedHandler(ports, reader, () => ok([REPOSITORY]));
+      expect((await put([{ ...pull(1, false), mark: true }])).ok).toBe(true);
+      ports.advance(10_000);
+      expect(
+        await handler(context(), { job: MARKED_JOB, dueAt: ports.clock.now() }),
+      ).toEqual(ok(undefined));
+      const due = async () => {
+        const held = await ports.storage.run(
+          context(),
+          PARTITION,
+          readWorldTargets,
+          { targets: ["pull:001"] },
+        );
+        return held.ok ? (held.value[0]?.readDueAt ?? null) : "unreadable";
+      };
+      // The delivery's mark does not leave the read at its claim's expiry.
+      expect(await due()).toBe(nextDue);
+      ports.advance(nextDue - ports.clock.now());
+      expect(
+        await ports.storage.run(context(), PARTITION, takeDueRead, {
+          now: nextDue,
+        }),
+      ).toEqual(ok({ target: "pull:001", kind: "pull" }));
+    } finally {
+      close();
+    }
+  },
+);
 
 test("a late reset leaves a newer marked read claim in place", async () => {
   const { close, context, ports, put } = fixture();

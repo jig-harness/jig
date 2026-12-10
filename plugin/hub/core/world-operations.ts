@@ -195,6 +195,8 @@ export const completeDueRead = operation<
     readonly target: string;
     readonly recoverAt: number;
     readonly retryFrom?: number;
+    /** Apply a rate-limit backoff even if a delivery marked this claim. */
+    readonly rateLimited?: boolean;
     /** A `rate-limited` read's reset time, which it is next due at. */
     readonly notBefore?: number;
   },
