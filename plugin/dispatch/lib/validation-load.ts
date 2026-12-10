@@ -12,12 +12,14 @@ import type { LineLoadGauge } from "./dashboard-contract.ts";
 import { holds, type ReadRecord } from "./launches.ts";
 import type { LoadReading } from "./load-read.ts";
 import { DEFAULT_PICKUP_DEADLINE_MS } from "./section.ts";
-import { arrivalQueue } from "./validation-arrivals.ts";
+import { arrivalQueue, type TimedRuns } from "./validation-arrivals.ts";
 import { lockSlots } from "./validation-slots.ts";
 import {
   forecastValidation,
   measurementsFor,
   measureValidation,
+  OWN_RUN_TIME,
+  runMsFor,
   validationDemand,
   type ValidationDemand,
   type ValidationForecast,
@@ -41,6 +43,8 @@ export interface ValidationLoad {
   slotsInvalid?: string;
   driveDeadlineMs: number;
   admittedRuns: number;
+  /** Runs admitted this tick, keyed by repository so each keeps its own run time. */
+  admittedRunsByRepository?: Map<string, number>;
 }
 
 /**
@@ -197,6 +201,49 @@ export function readValidationLoad(
   };
 }
 
+/**
+ * Runs admitted this tick whose repository measures its own run time, bounded
+ * by `limit`. Each group's whole requests come out of the running total, so
+ * fractional estimates round once across repositories, not once in each.
+ */
+function admittedTimed(
+  state: ValidationLoad,
+  limit = state.admittedRuns,
+): TimedRuns[] {
+  const byRepo = state.admittedRunsByRepository;
+  if (byRepo === undefined || limit <= 0) return [];
+  const timed: TimedRuns[] = [];
+  let remaining = limit;
+  let total = 0;
+  let requested = 0;
+  for (const [repo, runs] of byRepo) {
+    if (runs <= 0 || remaining <= 0) continue;
+    const taken = Math.min(runs, remaining);
+    remaining -= taken;
+    const runMs = runMsFor(state.measured, repo);
+    if (runMs === state.measured.runMs) continue;
+    total += taken;
+    // The tolerance keeps a floating-point sum just above a whole number.
+    const whole = Math.ceil(total - 1e-9) - requested;
+    requested += whole;
+    if (whole > 0) timed.push({ runs: whole, runMs });
+  }
+  return timed;
+}
+
+function withAdmittedTimed(
+  state: ValidationLoad,
+  demand: ValidationDemand,
+  admittedRuns: number,
+): ValidationDemand {
+  const timed = admittedTimed(state, admittedRuns);
+  if (timed.length === 0) return demand;
+  return {
+    ...demand,
+    unestimated: [...(demand.unestimated ?? []), ...timed],
+  };
+}
+
 function forecast(
   state: ValidationLoad,
   kind: ValidationKind,
@@ -206,10 +253,12 @@ function forecast(
   waitLimitMs = state.waitLimitMs,
 ): ValidationForecast | null {
   if ("unread" in state.demand) return null;
+  const effective =
+    demand ?? withAdmittedTimed(state, state.demand, admittedRuns);
   return forecastValidation(
     state.measured,
     kind,
-    demand ?? state.demand,
+    effective,
     waitLimitMs,
     deadlineMs || Infinity,
     admittedRuns,
@@ -236,13 +285,52 @@ function ownRunTime(measured: ValidationMeasurements): string {
     : `, its repository's runs ${Math.round(own / 60_000)} min`;
 }
 
+/** The repositories this forecast charges the host-wide run time for want of their own. */
+function unmeasuredRepositoriesOf(state: ValidationLoad): string[] {
+  const { measured, demand } = state;
+  const admitted = [...(state.admittedRunsByRepository ?? [])]
+    .filter(([, runs]) => runs > 0)
+    .map(([repo]) => repo);
+  const named = [
+    ...(measured.candidateRepo === undefined ? [] : [measured.candidateRepo]),
+    ...("unread" in demand ? [] : (demand.unmeasuredRepositories ?? [])),
+    ...admitted,
+  ];
+  return [...new Set(named)].filter(
+    (repo) => !measured.runMsPerRepository?.has(repo),
+  );
+}
+
+function samplesNote(measured: ValidationMeasurements, repo: string): string {
+  const seen = measured.runSamplesPerRepository?.get(repo) ?? 0;
+  return seen === 0
+    ? `${repo} has no attributed lock samples`
+    : `${repo} has ${seen}/${OWN_RUN_TIME} attributed lock samples`;
+}
+
+/** Note repositories falling back to the host-wide measured run time. */
+function unmeasuredNote(state: ValidationLoad): string {
+  const { measured } = state;
+  if (measured.defaults.includes("run time")) return "";
+  const details = unmeasuredRepositoriesOf(state).map((repo) =>
+    samplesNote(measured, repo),
+  );
+  if (details.length === 0) return "";
+  const hostMin = Math.round(measured.runMs / 60_000);
+  return details.length === 1
+    ? `; ${details[0]}, using host-wide ${hostMin} min`
+    : `; unmeasured repositories using host-wide ${hostMin} min: ${details.join(", ")}`;
+}
+
 function describe(state: ValidationLoad, result: ValidationForecast): string {
   const { concurrency, runMs } = state.measured;
+  const ownRunMs = state.measured.candidateRunMs ?? runMs;
   const ahead = Number(result.ahead.toFixed(2));
   const minutes = (ms: number) => Math.round(ms / 60_000);
   const waited = minutes((result.required * runMs) / concurrency);
   const defaults = state.measured.defaults;
   const note = defaults.length > 0 ? ` (defaults: ${defaults.join(", ")})` : "";
+  const unmeasured = unmeasuredNote(state);
   const span =
     result.waitWindowMs < 60_000
       ? `${Math.round(result.waitWindowMs / 1000)} s`
@@ -252,13 +340,13 @@ function describe(state: ValidationLoad, result: ValidationForecast): string {
       ? ", limited by the pass deadline"
       : "";
   const window = `${span} wait window (${state.waitSource}${cut})`;
-  // A window shorter than one run cannot hold a wait for a slot's release:
-  // the gauge then admits a pass only while a slot is free, or about to
-  // be, for its first run. Say so with its figures, so a misconfigured window reads as one
-  // rather than as a busy host.
+  // A window shorter than one of the pass's runs is likely misconfigured. Say
+  // so with its figures, so it reads as that rather than as a busy host. How
+  // soon a slot frees depends on the holders' run times, so claim nothing
+  // about it.
   const short =
-    result.waitWindowMs < runMs
-      ? `; the wait window is shorter than one run, so a pass is admitted only while a slot is free, or about to be, for its first run (${Number(result.ownRuns.toFixed(2))} runs per pass)`
+    result.waitWindowMs < ownRunMs
+      ? `; the wait window is shorter than one run of this pass (${Number(result.ownRuns.toFixed(2))} runs per pass)`
       : "";
   // The runs credited as served say why a pass is admitted with work in
   // flight; the runs ahead, why one waits.
@@ -270,7 +358,7 @@ function describe(state: ValidationLoad, result: ValidationForecast): string {
     result.later > 0
       ? `, and ${result.later} arriving after its first run ahead of a later one`
       : "";
-  return `${ahead} runs ahead${served}${later}, about ${waited} min at ${concurrency} concurrent runs${concurrencySource(state)} of ${minutes(runMs)} min${ownRunTime(state.measured)}, capacity ${Number(result.capacity.toFixed(2))} in a ${window}${short}${note}`;
+  return `${ahead} runs ahead${served}${later}, about ${waited} min at ${concurrency} concurrent runs${concurrencySource(state)} of ${minutes(runMs)} min${ownRunTime(state.measured)}, capacity ${Number(result.capacity.toFixed(2))} in a ${window}${short}${unmeasured}${note}`;
 }
 
 /**
@@ -304,7 +392,7 @@ function completedBeforeDrive(
   const { measured, demand } = state;
   if (!Number.isInteger(measured.concurrency)) return 0;
   const arrivals = demand.arrivals ?? [];
-  const unestimated = demand.unestimated ?? [];
+  const unestimated = [...(demand.unestimated ?? []), ...admittedTimed(state)];
   const runsOf = (timed: readonly { runs: number }[]) =>
     timed.reduce((sum, { runs }) => sum + runs, 0);
   const arriveMs = measured.kinds.pickup.timeToValidationMs;
@@ -365,12 +453,14 @@ function driveReserve(
   // for this downstream drive, so they and the pickup's own runs are counted
   // ahead of it, the pickup's at its repository's run time.
   const { candidateRunMs, runMs } = state.measured;
-  const timed =
-    candidateRunMs === undefined ||
+  const timed = [
+    ...admittedTimed(state),
+    ...(candidateRunMs === undefined ||
     candidateRunMs === runMs ||
     stillRunning <= 0
       ? []
-      : [{ runs: stillRunning, runMs: candidateRunMs }];
+      : [{ runs: stillRunning, runMs: candidateRunMs }]),
+  ];
   return {
     ...state.demand,
     toArrive: state.demand.toArrive + state.admittedRuns + stillRunning,
