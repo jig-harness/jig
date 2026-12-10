@@ -141,7 +141,7 @@ records, the processes they recorded and the repository's worktrees.
 The default stays Orca until the process runtime has run on a host that
 dispatches, with every stage that host enables, for seven consecutive days
 and at least 20 launches, and that week's outcome log shows the checks the
-design lists under "Proof before the default changes": every run ended
+design lists under "The proof for the default": every run ended
 with a closing report or a recorded cause; runs went on after the tick that
 started them ended, and no pass outlived its launch record; every launch
 billed the account it was admitted on; every pickup's first drive ran

@@ -50,6 +50,18 @@ export function authorOf(value: unknown): {
   return { author: { login, bot: value.is_bot === true } };
 }
 
+/** A pull request's assignee logins as the listing gives them (`[{ login }]`); nothing when absent or unreadable. */
+export function assigneeLogins(value: unknown): { assignees?: string[] } {
+  if (!Array.isArray(value)) return {};
+  const logins: string[] = [];
+  for (const entry of value) {
+    const login = isRecord(entry) ? nonEmptyText(entry.login) : null;
+    if (login === null) return {};
+    logins.push(login);
+  }
+  return { assignees: logins };
+}
+
 /** A pull request's label names, or why they do not read. */
 export function labelNames(
   value: unknown,

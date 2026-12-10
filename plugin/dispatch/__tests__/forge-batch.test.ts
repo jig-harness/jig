@@ -303,6 +303,37 @@ describe("the repository query's pull requests", () => {
     ).toEqual([{ number: 612, repository: "jig-harness/jig" }]);
   });
 
+  it("carry assignees when read in full and omit them when absent, malformed or partial", () => {
+    expect(
+      listed({
+        ...node,
+        assignees: {
+          pageInfo: { hasNextPage: false },
+          nodes: [{ login: "alex" }, { login: "dana" }],
+        },
+      }).assignees,
+    ).toEqual([{ login: "alex" }, { login: "dana" }]);
+    expect(listed(node).assignees).toBeUndefined();
+    expect(
+      listed({
+        ...node,
+        assignees: {
+          pageInfo: { hasNextPage: true },
+          nodes: [{ login: "alex" }],
+        },
+      }).assignees,
+    ).toBeUndefined();
+    expect(
+      listed({
+        ...node,
+        assignees: {
+          pageInfo: { hasNextPage: false },
+          nodes: [{ login: "" }],
+        },
+      }).assignees,
+    ).toBeUndefined();
+  });
+
   it("do not read when one has more labels than one page holds", () => {
     expect(
       refused({

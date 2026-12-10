@@ -40,6 +40,10 @@ const queried = {
   isDraft: false,
   updatedAt: AT,
   author: { __typename: "Bot", login: "renovate" },
+  assignees: {
+    pageInfo: { hasNextPage: false },
+    nodes: [{ login: "maintainer" }],
+  },
   labels: {
     pageInfo: { hasNextPage: false },
     nodes: [{ name: "dependencies" }, { name: "drive" }],
@@ -102,6 +106,7 @@ function held(
     baseHead: "b".repeat(40),
     headRef: "renovate/dep",
     headRepo: SLUG,
+    assignees: ["maintainer"],
     labels: ["dependencies", "drive"],
     commentsHeld: true,
     threadInventory: "inventory",
@@ -297,6 +302,7 @@ describe("an open pull request from the hub's copy", () => {
       ["no mergeability", held({}, ["mergeable"])],
       ["no update time", held({}, ["updatedAt"])],
       ["no head repository", held({}, ["headRepo"])],
+      ["no assignees", held({}, ["assignees"])],
     ];
     for (const [why, copy] of partial)
       expect([why, refusal(copy)]).toEqual([why, "not-held"]);

@@ -119,6 +119,7 @@ interface Listed {
   isDraft?: boolean;
   isCrossRepository?: boolean;
   author?: { login: string; is_bot?: boolean };
+  assignees?: Array<{ login: string }>;
   labels?: Array<{ name: string }>;
   statusCheckRollup?: Array<Record<string, unknown>>;
   closingIssuesReferences?: {
@@ -196,6 +197,7 @@ function headerFacts(pr: Listed, head: string): Record<string, unknown> {
     // The hub writes a merged pull request's merge commit beside its merge time.
     ...(merged ? { mergeCommit: pr.mergeCommit?.oid ?? null } : {}),
     labels: (pr.labels ?? []).map((l) => l.name).sort(),
+    assignees: (pr.assignees ?? []).map((a) => a.login).sort(),
     closing: closingFacts(pr.closingIssuesReferences),
     ...mergeableFacts(pr, head),
   };

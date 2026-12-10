@@ -2,7 +2,7 @@
   "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
   "schema": 1,
   "latestRelease": {
-    "version": "0.397.1",
+    "version": "0.399.0",
     "date": "2026-12-09"
   },
   "releases": [
@@ -711,6 +711,20 @@
           "levels": ["instructions"],
           "description": "The `plan-epic` skill. It reads an epic and its children through the tracker interface, finds what is wrong (cycles, stale or reversed blockers, missing sizes, a plan out of date), records each real dependency as the tracker's own `blocks` relation (a conflict between two children stays in the plan and its block, never a relation), derives priorities from one rule, and writes the epic's plan section with the `execution-plan-v1` block that `/jig:do-item` and the dispatcher read. Plans are parallel by default: an edge is written only for a real dependency or a severe overlap. Run again when the epic's shape moves, it applies the mechanical changes on its own and asks one approval, as a digest of the rows shown, for closures, priority changes and dropped blockers. `sweep` ranks every open epic of the tracker's scope by plan health without writing. See the [plan-epic README](plugin/skills/plan-epic/README.md).",
           "instruction": "A repository that kept its own copy of the planner deletes it and points its instructions, and anything that reads the planner's exit codes, at `/jig:plan-epic`.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.399.0",
+      "actions": [
+        {
+          "id": "0.399.0#e937c031",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "On a host enrolled in a [hub](plugin/hub/README.md), a drive pass that waits for its reviewer or for GitHub to show a push reads its pull request from the hub's copy. Each waiting status evaluation makes one hub `read` under the host's watch credential, where it made about four GitHub requests, and takes the pull request's header, its head's check runs and statuses, its reviews and its comments from the copy wherever the hub holds them whole and confirmed within 10 minutes. Everything else, every verdict that ends the wait, and every read before the drive acts (marking ready, pushing, resolving threads, reading its ledger) still come from GitHub. A copy that is stale, held at the hub's limits or absent, and a hub that does not answer, send the evaluation to GitHub as without a hub. `jig budget` counts each evaluation as `drive-status hub evaluation served`, `drive-status hub evaluation direct (<why>)` or `drive-status hub evaluation ends-wait` (a served one whose verdict was gathered again from the forge), and the families a served one read.",
+          "instruction": "Upgrade the hub before its hosts: an older hub refuses the watch credential's reads, and its hosts' drives then read GitHub as before.",
           "hints": []
         }
       ],

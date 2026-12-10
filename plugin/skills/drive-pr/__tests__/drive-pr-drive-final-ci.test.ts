@@ -5,7 +5,7 @@
  * Shared fixtures live in drive-pr-harness.ts and drive-loop-harness.ts.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -50,6 +50,15 @@ const writeFixture = (f: Parameters<typeof rawFixture>[0]) =>
   rawFixture(f, scratchClean.dir);
 
 useDrivePrSuite();
+
+// Every case here spawns a real driver, and the repair cases run a gate, a
+// final-CI read and one or more repair passes through real git subprocesses.
+// The suite's 30s per-test default is a machine-speed assumption these cases
+// cannot make: an idle laptop needs 10-23s, and a shared runner executing
+// four of this suite's files at once takes the slowest past 30s, where bun
+// kills it mid-drive. This is the end-to-end budget the diagnosing cases
+// below declare per test.
+setDefaultTimeout(120_000);
 
 describe("drive.ts loop control", () => {
   // A red final verdict is a REPAIR round before it is a stop, so
@@ -150,7 +159,7 @@ describe("drive.ts loop control", () => {
     } finally {
       rmSync(programs, { recursive: true, force: true });
     }
-  }, 30_000);
+  });
 
   // A diagnosing drive runs a repair round and then the diagnosing round,
   // each a chain of driver helpers spawned under the CI shard's parallel

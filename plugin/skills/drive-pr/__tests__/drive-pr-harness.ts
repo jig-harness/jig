@@ -650,9 +650,13 @@ export function useDrivePrSuite(): void {
     const stub = `#!/usr/bin/env bash
 set -euo pipefail
 # One line per call a script makes, for a probe that checks each one was
-# traced; the stub's own nested calls are not the script's.
+# traced, and every argument of it for a probe that checks what it read; the
+# stub's own nested calls are not the script's.
 if [ -n "\${DRIVE_PR_STUB_GH_LOG:-}" ] && [ -z "\${DRIVE_PR_STUB_GH_NESTED:-}" ]; then
   printf '%s\\n' "\${1:-} \${2:-}" >> "$DRIVE_PR_STUB_GH_LOG"
+fi
+if [ -n "\${DRIVE_PR_STUB_GH_ARGS:-}" ] && [ -z "\${DRIVE_PR_STUB_GH_NESTED:-}" ]; then
+  printf '%s\\n' "$*" >> "$DRIVE_PR_STUB_GH_ARGS"
 fi
 export DRIVE_PR_STUB_GH_NESTED=1
 (

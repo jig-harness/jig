@@ -688,7 +688,9 @@ hub's identity key ([Reaching the hub](#reaching-the-hub-only-the-webhook-path-i
   expires returns the held copy with a failure entry. A read
   marked `copyOnly` is answered from the copy alone, whatever its age and
   for a target the copy never confirmed or does not hold: nothing is read
-  through. A host may cause at most 30 read-throughs a minute. The host decides whether to use the
+  through. A host may cause at most 30 read-throughs a minute, and its
+  drive passes, under its watch credential, which reads pull requests
+  only, 10 more among them. The host decides whether to use the
   held copy based on its confirmation time. When the hub's own budget is
   spent it says so with the time it resets, and the host reads for itself
   only within its share. A target no event feed covers (a tracker whose
@@ -765,8 +767,9 @@ hub serves the copies the hosts reported.
 - **The hub serves enrolled dispatchers.** The observe phase and change
   probe use the hub for what its world view holds. The host keeps the
   direct reads named in [ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-07--reads-an-enrolled-dispatcher-keeps-v16).
-  Drive passes read with their host's credentials when the
-  [change feed](#the-change-feed) says their pull request moved.
+  Drive passes read their own pull request through `read` under their
+  host's watch credential when the [change feed](#the-change-feed) says it
+  moved, and with their host's credentials where the hub cannot serve it.
 - **Events are the main feed.** The forge and the tracker tell the hub of
   each change by webhook: GitHub through the hub's App, Linear through the
   hub's application's signed webhook. The hub turns each delivery into a
@@ -937,18 +940,29 @@ instead, and read the forge only when their target moved.
 - **Signals, not data.** An answer names targets, their new versions and
   the kinds that moved, and carries none of the facts. A woken dispatcher
   reads the changed facts through the hub's `read`, as its tick does, and
-  keeps the direct reads allowed by ADR-0016. A woken
-  drive pass reads its own pull request's facts from the forge, with its
-  host's credentials and conditional requests, for the kinds that moved and
-  no others, as a session's facts never pass through the hub. A subscriber
-  that is not woken makes no forge call, but for one: a drive pass whose
-  wait reaches its backoff's ceiling (`review.reviewer_poll_max_seconds`,
-  5 minutes by default) polls once, as an unchanged pull request is polled
-  without a hub, since a reviewer's run that stalls moves nothing the feed
-  carries. So the hub's rules hold as they
-  are: it holds no person's credential, sessions read and write the forge
-  themselves, the hub stays the enrolled dispatchers' one reader, and a
-  fact that gates a write is still confirmed on the forge at use.
+  keeps the direct reads allowed by ADR-0016. A woken drive pass reads its
+  own pull request through the hub's `read` too, under the watch
+  credential, confirmed within the active bound (10 minutes): it takes each
+  family the copy holds whole and current (the header with its
+  mergeability, the head's check runs and statuses, the reviews and the
+  conversation comments) and reads the rest from the forge, with its host's
+  credentials and conditional requests, for the kinds that moved where its
+  waiting cache can reuse the report it held. A copy the hub held at its
+  limits, older than the bound or absent, and a hub that does not answer or
+  refuses, send the whole evaluation to the forge. An evaluation served
+  from the copy answers only a wait for the reviewer that the feed can end:
+  one that would end the wait, or that waits for the forge to show a push,
+  is gathered again from the forge, and every read that guards a write is a
+  forge read, so a hub that lies can make a pass wait but never end its
+  wait. A subscriber that is not woken makes no forge call, but for
+  one: a drive pass whose wait reaches its backoff's ceiling
+  (`review.reviewer_poll_max_seconds`, 5 minutes by default) reads once, as
+  an unchanged pull request is polled without a hub, since a reviewer's run
+  that stalls moves nothing the feed carries. So the hub's rules hold as
+  they are: it holds no person's credential, sessions write the forge
+  themselves, the hub stays the enrolled dispatchers' one reader and the
+  passes' first, and a fact that gates a write is still confirmed on the
+  forge at use.
 - **Two forms of subscription.** A host subscribes to its scope, every
   repository and queue its approved scope covers; this is what the
   dispatcher's change probe and tick use, through `changes`. A drive pass
@@ -963,8 +977,9 @@ instead, and read the forge only when their target moved.
   key, or naming a partition that was purged, is answered `cursor-expired`
   with a fresh cursor: the subscriber then treats every subscribed target
   as moved in every kind once, reads them (a dispatcher through the hub's
-  `read`, a drive pass from the forge with its conditional requests, nearly
-  all answered "not modified" at no cost against GitHub's hourly limit),
+  `read`, a drive pass through it too, or from the forge with its
+  conditional requests where it cannot serve, nearly all answered "not
+  modified" at no cost against GitHub's hourly limit),
   and carries on from the fresh cursor. A first call names no
   cursor, and is answered at once with the current one and the same
   resynchronization as `cursor-expired`: the subscriber treats every
@@ -996,8 +1011,9 @@ instead, and read the forge only when their target moved.
   every call is bound to the host's credential, and a subscription outside
   its approved scope is refused with a coded failure. A drive pass uses a
   [watch credential](../GLOSSARY.md#watch-credential) the host receives at
-  enrollment, which can call `changes` within the host's scope and nothing else, so a
-  session that reads it can neither report, claim nor renew for its host.
+  enrollment, which can call `changes` and `read` (of pull requests only)
+  within the host's scope and nothing else, so a session that reads it can
+  neither report, claim nor renew for its host.
   Answers are signed like every other.
 - **Transport.** A long poll over HTTPS is the baseline, since it passes
   every proxy, tunnel and serverless platform. Server-sent events and
@@ -1015,7 +1031,10 @@ instead, and read the forge only when their target moved.
   waits on the feed with its own 25-second deadline; when a call fails it
   polls the forge one poll interval after it sent that call, and waits as
   without a hub for a minute before it asks the feed again, so a hub that
-  stops costs a drive at most one poll interval.
+  stops costs a drive at most one poll interval. A read of its pull request
+  that the hub does not answer, or refuses, sends that evaluation to the
+  forge, and the pass reads the forge for a minute before it asks the hub's
+  `read` again.
 
 **What it saves.** Its value is mainly the dispatchers'. Each host's
 change probe asks the forge and the tracker about every repository and
@@ -1027,8 +1046,12 @@ requests per pull request per active hour (once conditional reads
 land most are answered "not modified" and spend no hourly limit, yet each
 is a call with its latency); woken by the feed it would make a few dozen,
 the reads of the kinds that moved per push, per check suite that ends and
-per review. Drive passes wait on the feed whatever their share of the
-spend: the measurement before the first wave
+per review. Reading its waits from the hub's copy, it makes fewer still:
+each waiting evaluation is one request to the hub where it was about four
+to the forge (the pull request, its head's check runs and statuses, its
+conversation), and the forge is read for a verdict that ends a wait and
+where the hub cannot serve a copy. Drive passes wait on the feed whatever
+their share of the spend: the measurement before the first wave
 ([Before the first wave](#before-the-first-wave-a-measurement)) records
 that share as a number to track. Each host counts the polls its drive
 passes did not make while the feed held their wait, per repository and
@@ -1094,7 +1117,8 @@ monitor sets it, and a setting that names one is checked to be wired.
     drift, the changes found that no delivery brought, which is the
     measure of whether events can stay the main feed;
   - reads: the share of `read` answered from the hub's copy, read-throughs
-    per host, and coalesced deliveries per read;
+    per host and per caller (the host, or its drive passes), and coalesced
+    deliveries per read;
   - the change feed: subscribers held, per kind of subscriber, wake-ups,
     cursors expired, and the polls subscribers did not make, which each
     host counts and reports;
@@ -1680,11 +1704,12 @@ external monitor for the stopped-host notice.
    of the busiest shared credential's spend (the measurement before the
    first wave tracks that share; it does not gate this step): the drive's
    wait for its checks calls `changes` for its pull request with the watch
-   credential in place of its sleep between polls, reads only the kinds
-   that moved where its waiting cache can reuse the report it held, and
-   polls as today when the call fails; each host counts
-   the polls its drive passes did not make and sends the count in its
-   `report`.
+   credential in place of its sleep between polls, reads its pull request
+   through `read` with the same credential where the hub serves a copy
+   within the active bound, and on the forge only the kinds that moved
+   where its waiting cache can reuse the report it held, and polls as
+   today when the call fails; each host counts the polls its drive passes
+   did not make and sends the count in its `report`.
 10. The observability port, its signals and thresholds, `health` and
     `jig doctor hub`; the collector and the external heartbeat as settings,
     each checked when set.

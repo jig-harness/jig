@@ -327,13 +327,25 @@ test("a host enrolls by pinned identity, reports in scope, and backfills after e
       targets: [{ kind: "pull", repository: "acme/widgets", pull: 1 }],
       notOlderThan: 0,
     };
-    expect((await call(host, "read", worldRead, watchCredential)).status).toBe(
-      401,
-    );
-    expect((await call(host, "read", worldRead, credential)).body).toEqual({
-      targets: [null],
-      failures: [{ index: 0, code: "unauthorized" }],
-    });
+    // The watch credential reads pull requests too, and nothing else.
+    for (const bearer of [watchCredential, credential])
+      expect((await call(host, "read", worldRead, bearer)).body).toEqual({
+        targets: [null],
+        failures: [{ index: 0, code: "unauthorized" }],
+      });
+    expect(
+      (
+        await call(
+          host,
+          "read",
+          {
+            ...worldRead,
+            targets: [{ kind: "repo", repository: "acme/widgets" }],
+          },
+          watchCredential,
+        )
+      ).status,
+    ).toBe(403);
     expect(
       (
         await call(

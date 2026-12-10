@@ -18,7 +18,6 @@
  * the same user.
  */
 import { resolve } from "node:path";
-import type { AgentHarness } from "../../shared/agent-harness/port.ts";
 import { shellQuote } from "../../shared/cli.ts";
 import {
   type HarnessName,
@@ -27,6 +26,7 @@ import {
 } from "../../shared/agent-harness/index.ts";
 import { skillPrompt } from "../../skills/drive-pr/scripts/lib/pass-command.ts";
 import type { LaunchRecord, LaunchState } from "./launches.ts";
+import { headlessRoute } from "./pass-model.ts";
 import type { BatchItem } from "./queue-batch.ts";
 import type { RecordedResult } from "./session-result-types.ts";
 import { offeredClasses, routineQuestion } from "./routine-questions.ts";
@@ -606,29 +606,6 @@ export function followupPassArgv(
   passArgs: readonly string[],
 ): string[] {
   return headlessArgv(record, passArgs, followupPrompt(record), true);
-}
-
-/** Model and effort of an admitted headless route. The account's default stands in for an absent route model or one on another provider; a malformed one stays on the command, where the pass's model resolution refuses it. */
-function headlessRoute(
-  record: LaunchRecord,
-  routed: boolean,
-  parseProviderModel: AgentHarness["parseProviderModel"],
-): { model: string | null; effort: string | null } {
-  const account = record.provider;
-  if (account !== undefined && parseProviderModel !== undefined) {
-    const model = record.model;
-    // Keep an OpenCode model's explicit variant. A route's separate effort
-    // may only add a variant when the chosen model has none of its own.
-    const route = model === null ? null : parseProviderModel(model);
-    if (route?.provider === account.provider)
-      return { model, effort: route.hasVariant ? null : record.effort };
-    const malformed = route === null ? model : null;
-    return { model: malformed ?? account.model ?? null, effort: null };
-  }
-  return {
-    model: account?.model ?? (routed ? record.model : null),
-    effort: routed ? record.effort : null,
-  };
 }
 
 /** A headless pass's command line on `prompt`, with the record's route words only when `routed`. */
