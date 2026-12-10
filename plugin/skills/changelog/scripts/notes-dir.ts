@@ -201,7 +201,7 @@ export function gitEnv(
  * Bound Git listings and other output. The strict reader allows whole blobs
  * to grow independently of this limit.
  */
-const MAX_GIT_OUTPUT_BYTES = 64 * 1024 * 1024;
+export const MAX_GIT_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 function gitResult(
   root: string,
@@ -216,7 +216,10 @@ function gitResult(
   });
 }
 
-/** git's output, or null when git fails (no repository, an unknown revision). */
+/**
+ * git's output, or null when git fails (no repository, an unknown revision)
+ * or its output could not be read whole.
+ */
 export function tryGit(root: string, args: string[]): string | null {
   const result = gitResult(root, args);
   return !result.error && result.status === 0 ? result.stdout : null;

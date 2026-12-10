@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { checkBranch, checkNotes, under } from "../scripts/check.ts";
+import { tryGit } from "../scripts/notes-dir.ts";
+import { fileAt } from "../scripts/notes-dir.ts";
 import {
   COMMON_CHANGELOG,
   commit,
@@ -858,5 +860,14 @@ describe("checkBranch: the configuration is the base's", () => {
       configured: false,
       findings: [],
     });
+  });
+});
+
+describe("a changelog past git's default output buffer", () => {
+  test("is read whole at a revision, by the check and the tag planner", () => {
+    const changelog = `${KEEP_CHANGELOG}\n${"- filler line\n".repeat(100_000)}`;
+    const root = repository({ ...files(), "CHANGELOG.md": changelog });
+    expect(tryGit(root, ["show", "main:CHANGELOG.md"])).toBe(changelog);
+    expect(fileAt(root, "main", "CHANGELOG.md")).toBe(changelog);
   });
 });
