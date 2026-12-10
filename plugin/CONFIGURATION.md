@@ -2842,7 +2842,8 @@ needed. `--status` reports availability and diagnosis (and the private socket's 
 prints the installed reader's private URL, or the front's address and its QR
 code when `dashboard.front` names one; `--uninstall --yes` removes it.
 `--snapshot <file>` writes the dashboard's snapshot of the state database for
-a dashboard that cannot read the host's own, and reads no dashboard setting.
+a dashboard that cannot read the host's own, owner-only and never over the
+state database itself, and reads no dashboard setting.
 See [the dashboard's availability and host checks](README.md#the-dispatcher)
 and [opening it from a phone](phone-access.md).
 

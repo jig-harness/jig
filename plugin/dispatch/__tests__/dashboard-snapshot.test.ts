@@ -10,10 +10,13 @@ import { afterEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
   existsSync,
+  linkSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -203,6 +206,89 @@ describe("the dashboard's snapshot", () => {
     expect(existsSync(out)).toBe(false);
   });
 
+  posixTest(
+    "writes the snapshot owner-only, so a common umask exposes no record to another user",
+    () => {
+      const host = hostState();
+      const out = tempDir("dashboard-snapshot-feed-");
+      const target = join(out, "state.sqlite");
+      const before = process.umask(0o000);
+      try {
+        expect(writeDashboardSnapshot(host, target).ok).toBe(true);
+      } finally {
+        process.umask(before);
+      }
+      expect(statSync(target).mode & 0o777).toBe(0o600);
+    },
+  );
+
+  posixTest(
+    "keeps the mode a deployment gave the file it replaces, so its dashboard's user keeps access",
+    () => {
+      const host = hostState();
+      const target = join(tempDir("dashboard-snapshot-feed-"), "state.sqlite");
+      expect(writeDashboardSnapshot(host, target).ok).toBe(true);
+      chmodSync(target, 0o640);
+      expect(writeDashboardSnapshot(host, target).ok).toBe(true);
+      expect(statSync(target).mode & 0o777).toBe(0o640);
+    },
+  );
+
+  it("refuses a target that is the source itself, and leaves the source as it is", () => {
+    const host = hostState();
+    const source = statePath(host);
+    const before = statSync(source).mtimeMs;
+    const written = writeDashboardSnapshot(host, source);
+    expect(written.ok).toBe(false);
+    if (!written.ok) {
+      expect(written.failure.code).toBe("snapshot-failed");
+      expect(written.failure.reason).toContain(
+        "is the dispatcher's own database",
+      );
+    }
+    expect(statSync(source).mtimeMs).toBe(before);
+    expect(schemaVersion(source)).toBe(SCHEMA_VERSION);
+    expect(existsSync(`${source}.new`)).toBe(false);
+    const db = new Database(source, { readonly: true });
+    try {
+      expect(count(db, "log")).toBe(2);
+      expect(count(db, "pr_unread")).toBe(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  posixTest(
+    "refuses every alias of the source: a `..` segment, a symbolic link and a hard link",
+    () => {
+      const host = hostState();
+      const source = statePath(host);
+      const out = tempDir("dashboard-snapshot-feed-");
+      mkdirSync(join(host, "inner"));
+      const link = join(out, "link.sqlite");
+      symlinkSync(source, link);
+      const hard = join(out, "hard.sqlite");
+      linkSync(source, hard);
+      const aliases = [`${host}/inner/../state.sqlite`, link, hard];
+      for (const alias of aliases) {
+        const written = writeDashboardSnapshot(host, alias);
+        expect(written.ok).toBe(false);
+        if (!written.ok)
+          expect(written.failure.reason).toContain(
+            "is the dispatcher's own database",
+          );
+      }
+      expect(readdirSync(out)).toEqual(["hard.sqlite", "link.sqlite"]);
+      const db = new Database(source, { readonly: true });
+      try {
+        expect(count(db, "log")).toBe(2);
+        expect(count(db, "pr_unread")).toBe(1);
+      } finally {
+        db.close();
+      }
+    },
+  );
+
   it("removes the journal a crashed write left beside the staged copy", () => {
     const out = tempDir("dashboard-snapshot-feed-");
     const target = join(out, "state.sqlite");
@@ -257,6 +343,22 @@ describe("the dashboard's snapshot", () => {
       1,
       "dashboard --snapshot, refused",
     );
+    const source = join(
+      home,
+      ".local",
+      "state",
+      "jig",
+      "dispatch",
+      "state.sqlite",
+    );
+    await expectSpawnExited(
+      run(source),
+      1,
+      "dashboard --snapshot, refused as the source",
+    );
+    const live = new Database(source, { readonly: true });
+    expect(count(live, "log")).toBe(2);
+    live.close();
   });
 });
 

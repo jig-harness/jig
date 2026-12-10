@@ -13,13 +13,31 @@
  * mode so a reader on read-only storage reads it in place
  * (`serveDashboard`'s `snapshot`), and renamed over `target` once whole.
  *
+ * The copy holds the host's records, so the staged file is created
+ * owner-only (`0600`) before a row lands in it, whatever the process umask
+ * says — and every later write keeps the mode of the file it replaces, so a
+ * deployment that granted its dashboard's user access to the snapshot does
+ * not lose that grant with the next one. The copy is renamed over the
+ * target, so a target or staging path that is the source itself is refused
+ * before anything is removed or written: the live database is never replaced
+ * by the trimmed copy.
+ *
  * The page reads it where it lies and keeps no copy, so its memory follows
  * what it shows, not the size of the host's database; the snapshot itself
  * holds what the page reads and nothing else.
  */
 import { constants, Database } from "bun:sqlite";
-import { existsSync, renameSync, rmSync, statSync } from "node:fs";
-import { dirname } from "node:path";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  renameSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import {
@@ -69,22 +87,78 @@ function quoted(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
 }
 
-/** Why the snapshot is refused before anything is written: no source database, one this plugin cannot read, or no directory to write into. */
+/** A file's identity: the device and inode that name it, whatever path reaches it. */
+interface FileIdentity {
+  readonly dev: number;
+  readonly ino: number;
+}
+
+/** The file `path` names, or `null` when nothing is there or it cannot be read. */
+function identity(path: string): FileIdentity | null {
+  const stat = attempt("snapshot-failed", `${path} could not be read`, () =>
+    statSync(path, { throwIfNoEntry: false }),
+  );
+  if (!stat.ok || stat.value === undefined) return null;
+  return { dev: stat.value.dev, ino: stat.value.ino };
+}
+
+/** `path` with its directory's links and `..` segments resolved, so two spellings of one file compare equal; the path as given when its directory does not resolve. */
+function resolved(path: string): string {
+  const real = attempt("snapshot-failed", `${path} could not be resolved`, () =>
+    realpathSync.native(dirname(path)),
+  );
+  return real.ok ? join(real.value, basename(path)) : path;
+}
+
+/** Whether `path` names the file at `source`: the same file through a link or a hard link, or the same path with its directory's symbols resolved. */
+function namesSource(source: string, path: string): boolean {
+  const sourceId = identity(source);
+  const pathId = identity(path);
+  if (sourceId !== null && pathId !== null)
+    return sourceId.dev === pathId.dev && sourceId.ino === pathId.ino;
+  return resolved(source) === resolved(path);
+}
+
+/** Why the snapshot is refused before anything is written: no source database, one this plugin cannot read, a path that is the source, or no directory to write into. */
 function refused(
   root: string,
   target: string,
+  staged: string,
 ): Outcome<never, SnapshotCode> | null {
   const opened = readOnlyStateDb(root);
   if (!opened.ok) return opened;
   if (opened.value === null)
     return failed("no-database", `${statePath(root)} does not exist yet`);
   opened.value.db.close();
+  const source = statePath(root);
+  // The copy is renamed over the target, so a target or staging path that is
+  // the source itself would replace the live database with the trimmed copy.
+  // Refuse it, through a symbolic or hard link or a `..` segment included,
+  // before anything is removed or written.
+  for (const path of [target, staged])
+    if (namesSource(source, path))
+      return failed(
+        "snapshot-failed",
+        `the snapshot's ${path === target ? "target" : "staging path"} ${path} is the dispatcher's own database ${source}; write the snapshot somewhere else`,
+      );
   return existsSync(dirname(target))
     ? null
     : failed(
         "snapshot-failed",
         `the snapshot's directory ${dirname(target)} does not exist; create it, readable by the dashboard's user`,
       );
+}
+
+/** The mode the snapshot at `target` takes: the one a deployment gave the file it replaces, so access it granted is not undone by the next write; owner-only otherwise. */
+function snapshotMode(target: string): number {
+  const existing = attempt(
+    "snapshot-failed",
+    `${target} could not be read`,
+    () => lstatSync(target, { throwIfNoEntry: false }),
+  );
+  return existing.ok && existing.value?.isFile()
+    ? existing.value.mode & 0o777
+    : 0o600;
 }
 
 /** Copy the schema and the page's rows from `src` into `out`'s main database, in one transaction. */
@@ -113,11 +187,22 @@ function copyInto(out: Database): Record<string, number> {
   return rows;
 }
 
+/**
+ * Create the staged copy owner-only: `wx` applies the mode as the file is
+ * made, and the chmod undoes the umask, so no row is ever copied into a file
+ * another user can read.
+ */
+function createStaged(staged: string): void {
+  writeFileSync(staged, "", { mode: 0o600, flag: "wx" });
+  chmodSync(staged, 0o600);
+}
+
 /** Copy the source, opened read-only, into a new database at `staged`; its schema version. */
 function copyStaged(
   source: string,
   staged: string,
 ): { rows: Record<string, number>; version: number } {
+  createStaged(staged);
   const out = new Database(
     staged,
     constants.SQLITE_OPEN_READWRITE |
@@ -180,10 +265,10 @@ export function writeDashboardSnapshot(
   root: string,
   target: string,
 ): Outcome<SnapshotWritten, SnapshotCode> {
-  const refusal = refused(root, target);
+  const staged = `${target}.new`;
+  const refusal = refused(root, target, staged);
   if (refusal !== null) return refusal;
   const source = statePath(root);
-  const staged = `${target}.new`;
   const written = attempt(
     "snapshot-failed",
     `the snapshot of ${source} could not be written to ${target}`,
@@ -192,6 +277,9 @@ export function writeDashboardSnapshot(
       const { rows } = copyStaged(source, staged);
       const version = bringUp(staged);
       if (!version.ok) return version;
+      // Wide only once the copy is whole: the deployment set this mode on the
+      // file the snapshot replaces to let its dashboard's user read it.
+      chmodSync(staged, snapshotMode(target));
       renameSync(staged, target);
       return ok({
         target,

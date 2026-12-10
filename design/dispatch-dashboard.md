@@ -1435,7 +1435,8 @@ own figures say when it is slow:
   and threads as not read. That copy is the dashboard's snapshot
   (`jig dispatch dashboard --snapshot`), holding the rows of the tables the
   page reads and of the two an opener checks, and the dashboard reads it in place, read-only, so its
-  memory does not grow with the database.
+  memory does not grow with the database. It is written owner-only, and the
+  deployment grants its dashboard's user access to it on the file.
 - **The Orca plugin installs from released copies**: on laptops from a
   Jig-owned Orca catalog of pinned releases, which Orca keeps current (Orca
   has no command-line install verb); on a host as an immutable folder per

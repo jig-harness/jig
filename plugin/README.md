@@ -1599,7 +1599,15 @@ view, the outcome log and the launches) and of the two an opener checks (the
 database's meta row and migration history), read in one transaction, brought
 up to the writing plugin's schema, written beside `<file>` and renamed over
 it, in a form SQLite reads from read-only storage. The directory holding
-`<file>` must exist. The dashboard serving it is started through
+`<file>` must exist, and a `<file>` that is the dispatcher's own database is
+refused, through a link or a `..` segment too: the live database is never
+replaced by the trimmed copy. The copy holds the dispatcher's records, so it
+is written owner-only (`0600`), whatever the writer's umask says. A dashboard
+that runs as another user is given read access by the deployment, on the file
+itself: a shared group (`chgrp`, then `chmod 0640`, with the directory
+holding it setgid so the group stays) lets that user read every later
+snapshot, since each one keeps the mode of the file it replaces. The dashboard
+serving it is started through
 `serveDashboard` with `snapshot: true` and `root` set to the directory
 holding it as `state.sqlite`: it reads the file in place, read-only, never
 copies, creates or migrates it, reads a newer snapshot renamed over it on its
