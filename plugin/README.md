@@ -1594,10 +1594,12 @@ A dashboard that runs where it cannot read the dispatcher's state database
 (as a service user of its own, or in a container with a read-only root)
 serves a snapshot of it instead. The dispatcher's user writes one on a
 schedule with `jig dispatch dashboard --snapshot <file>`: the whole schema,
-and the rows of only the tables the page reads (the newest tick's line, the
-local view, the outcome log and the launches), read in one transaction,
-written beside `<file>` and renamed over it, in a form SQLite reads from
-read-only storage. The dashboard serving it is started through
+the rows of the tables the page reads (the newest tick's line, the local
+view, the outcome log and the launches) and of the two an opener checks (the
+database's meta row and migration history), read in one transaction, brought
+up to the writing plugin's schema, written beside `<file>` and renamed over
+it, in a form SQLite reads from read-only storage. The directory holding
+`<file>` must exist. The dashboard serving it is started through
 `serveDashboard` with `snapshot: true` and `root` set to the directory
 holding it as `state.sqlite`: it reads the file in place, read-only, never
 copies, creates or migrates it, reads a newer snapshot renamed over it on its

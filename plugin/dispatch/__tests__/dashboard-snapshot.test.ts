@@ -1,6 +1,6 @@
 /**
  * The dashboard's snapshot of the state database: it carries the whole schema
- * and the rows of only the tables the page reads; a dashboard serving it
+ * and the rows of only the tables the page and its opener read; a dashboard serving it
  * reads it in place from read-only storage, writes nothing beside it and
  * answers as it would from the host's own database; and a reader of a
  * snapshot follows a newer one renamed over it.
@@ -23,14 +23,14 @@ import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import {
   closeDatabase,
   openDatabase,
+  openKnownColumns,
   openSnapshot,
+  openTransientDatabase,
   readInPlace,
+  schemaVersion,
 } from "../../shared/records/db.ts";
 import { serveDashboard } from "../dashboard.ts";
-import {
-  DASHBOARD_TABLES,
-  writeDashboardSnapshot,
-} from "../lib/dashboard-snapshot.ts";
+import { writeDashboardSnapshot } from "../lib/dashboard-snapshot.ts";
 import type { LineSnapshot } from "../lib/dashboard-contract.ts";
 import { writeLine } from "../lib/line-store.ts";
 import { type LogRow, writeRow } from "../lib/log.ts";
@@ -105,8 +105,7 @@ const LINE: LineSnapshot = {
 };
 
 /** A host's state directory with two log rows, a tick's line and a row in a table the page never reads. */
-function hostState(): string {
-  const root = tempDir("dashboard-snapshot-host-");
+function hostState(root = tempDir("dashboard-snapshot-host-")): string {
   writeRow(ended("r1", "2026-11-26T10:00:00.000Z"), root);
   writeRow(ended("r2", "2026-11-26T11:00:00.000Z"), root);
   writeLine(LINE, '{"runId":"the receipt"}', root);
@@ -134,7 +133,7 @@ function tables(db: Database): string[] {
 }
 
 describe("the dashboard's snapshot", () => {
-  it("carries the whole schema and the rows of only the tables the page reads", () => {
+  it("carries the whole schema and the rows of only the tables the page and its opener read", () => {
     const host = hostState();
     const out = tempDir("dashboard-snapshot-feed-");
     const target = join(out, "state.sqlite");
@@ -142,9 +141,15 @@ describe("the dashboard's snapshot", () => {
     expect(written.ok).toBe(true);
     if (!written.ok) return;
     expect(written.value.rows).toMatchObject({ log: 2, tick_line: 1 });
-    expect(Object.keys(written.value.rows).sort()).toEqual(
-      DASHBOARD_TABLES.filter((t) => t in written.value.rows).sort(),
-    );
+    // Spelled out, so a table dropped from the snapshot's own list fails here.
+    expect(Object.keys(written.value.rows).sort()).toEqual([
+      "db_meta",
+      "db_migrations",
+      "launches",
+      "local_view",
+      "log",
+      "tick_line",
+    ]);
     expect(existsSync(`${target}.new`)).toBe(false);
 
     const source = new Database(statePath(host), { readonly: true });
@@ -182,6 +187,76 @@ describe("the dashboard's snapshot", () => {
     expect(written.ok).toBe(false);
     if (!written.ok) expect(written.failure.code).toBe("no-database");
     expect(readdirSync(out)).toEqual([]);
+  });
+
+  it("names a directory that is not there, and creates none", () => {
+    const out = join(tempDir("dashboard-snapshot-feed-"), "feed");
+    const written = writeDashboardSnapshot(
+      hostState(),
+      join(out, "state.sqlite"),
+    );
+    expect(written.ok).toBe(false);
+    if (!written.ok)
+      expect(written.failure.reason).toContain(
+        `directory ${out} does not exist`,
+      );
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it("removes the journal a crashed write left beside the staged copy", () => {
+    const out = tempDir("dashboard-snapshot-feed-");
+    const target = join(out, "state.sqlite");
+    writeFileSync(`${target}.new-journal`, "left by a crashed write");
+    expect(writeDashboardSnapshot(hostState(), target).ok).toBe(true);
+    expect(readdirSync(out)).toEqual(["state.sqlite"]);
+  });
+
+  it("brings a source behind this plugin's schema up to it, leaving the source as it is", () => {
+    const host = tempDir("dashboard-snapshot-old-");
+    const behind = openDatabase({
+      path: statePath(host),
+      migrations: MIGRATIONS.slice(0, -1),
+    });
+    if (!behind.ok) throw new Error(behind.failure.reason);
+    closeDatabase(statePath(host));
+    const target = join(tempDir("dashboard-snapshot-feed-"), "state.sqlite");
+    const written = writeDashboardSnapshot(host, target);
+    expect(written.ok && written.value.version).toBe(SCHEMA_VERSION);
+    expect(schemaVersion(target)).toBe(SCHEMA_VERSION);
+    expect(schemaVersion(statePath(host))).toBe(SCHEMA_VERSION - 1);
+  });
+
+  it("writes the file from the command line, and exits 1 when it cannot", async () => {
+    const home = tempDir("dashboard-snapshot-home-");
+    hostState(join(home, ".local", "state", "jig", "dispatch"));
+    const run = (target: string) =>
+      Bun.spawn(
+        [
+          process.execPath,
+          resolve(import.meta.dir, "../../jig.ts"),
+          "dispatch",
+          "dashboard",
+          "--snapshot",
+          target,
+        ],
+        {
+          env: { ...process.env, HOME: home, USERPROFILE: home },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+    const feed = tempDir("dashboard-snapshot-feed-");
+    const target = join(feed, "state.sqlite");
+    await expectSpawnExited(run(target), 0, "dashboard --snapshot");
+    expect(readdirSync(feed)).toEqual(["state.sqlite"]);
+    const snapshot = new Database(target, { readonly: true });
+    expect(count(snapshot, "log")).toBe(2);
+    snapshot.close();
+    await expectSpawnExited(
+      run(join(feed, "missing", "state.sqlite")),
+      1,
+      "dashboard --snapshot, refused",
+    );
   });
 });
 
@@ -227,6 +302,48 @@ describe("a reader of a snapshot", () => {
     expect(count(opened.value, "log")).toBe(0);
   });
 
+  it("stays read in place until its last holder releases it, by every open", () => {
+    const host = hostState();
+    const spec = { path: statePath(host), migrations: MIGRATIONS };
+    const first = readInPlace(spec.path);
+    const second = readInPlace(spec.path);
+    try {
+      first();
+      first();
+      const own = openTransientDatabase(spec);
+      if (!own.ok) throw new Error(own.failure.reason);
+      expect(() => own.value.run("DELETE FROM log")).toThrow("readonly");
+      own.value.close();
+    } finally {
+      second();
+    }
+    const opened = openDatabase(spec);
+    if (!opened.ok) throw new Error(opened.failure.reason);
+    opened.value.run("DELETE FROM log");
+  });
+
+  it("stays read-only for a caller of known columns on a newer schema", () => {
+    const host = hostState();
+    const newer = new Database(statePath(host));
+    newer.run("INSERT INTO db_migrations VALUES (?, 'newer', 'applied')", [
+      SCHEMA_VERSION + 1,
+    ]);
+    newer.run(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`);
+    newer.run("UPDATE db_meta SET version = ?1, min_reader = ?1", [
+      SCHEMA_VERSION + 1,
+    ]);
+    newer.close();
+    const spec = { path: statePath(host), migrations: MIGRATIONS };
+    const release = readInPlace(spec.path);
+    try {
+      const held = openKnownColumns(spec, { log: ["row"] });
+      if (!held.ok) throw new Error(held.failure.reason);
+      expect(() => held.value.run("DELETE FROM log")).toThrow("readonly");
+    } finally {
+      release();
+    }
+  });
+
   it("takes no acts", () => {
     expect(() =>
       serveDashboard({
@@ -250,7 +367,7 @@ describe("a reader of a snapshot", () => {
       chmodSync(feed, 0o555);
       const before = readdirSync(feed);
       const modified = statSync(target).mtimeMs;
-      const paths = ["/state", "/rows", "/scoreboard"];
+      const paths = ["/state", "/rows", "/scoreboard", "/receipt"];
 
       const script = join(tempDir("dashboard-snapshot-child-"), "serve.ts");
       writeFileSync(

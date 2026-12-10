@@ -474,7 +474,7 @@ export function openKnownColumns(
       if (held === null) db.close();
       return refused;
     }
-    if (held === null) cacheConnection(spec.path, db);
+    if (held === null) cacheConnection(spec.path, db, snapshots.has(spec.path));
     return ok(db);
   } catch (error) {
     if (held === null) db?.close();
@@ -486,9 +486,11 @@ export function openKnownColumns(
   }
 }
 
-/** A connection to the database file with this process's usual pragmas. */
+/** A connection to the database file with this process's usual pragmas; read-only for one read in place. */
 function openRaw(spec: DatabaseSpec): Database {
-  const db = new Database(spec.path);
+  const db = snapshots.has(spec.path)
+    ? new Database(spec.path, { readonly: true })
+    : new Database(spec.path);
   db.run(`PRAGMA busy_timeout = ${spec.busyMs ?? BUSY_MS}`);
   db.run("PRAGMA foreign_keys = ON");
   return db;
@@ -595,7 +597,14 @@ export function openTransientDatabase(
 ): Outcome<Database, OpenCode> {
   const sourceRefusal = sourceDatabaseRefusal(spec.path);
   if (sourceRefusal !== null) return sourceRefusal;
-  return connect(spec);
+  return snapshots.has(spec.path) ? transientSnapshot(spec) : connect(spec);
+}
+
+/** The caller's own read-only connection to a file read in place. */
+function transientSnapshot(spec: DatabaseSpec): Outcome<Database, OpenCode> {
+  const opened = openReadOnly(spec);
+  if (!opened.ok) return opened;
+  return opened.value === null ? missingSnapshot(spec) : ok(opened.value.db);
 }
 
 /** A database opened for reading only, and whether its owner's next open would write to it. */
@@ -671,20 +680,29 @@ export function openSnapshot(
   return ok(opened.value.db);
 }
 
-/** The database files this process reads in place as snapshots (`readInPlace`). */
-const snapshots = new Set<string>();
+/** The database files this process reads in place as snapshots (`readInPlace`), with how many callers hold each. */
+const snapshots = new Map<string, number>();
 
 /**
- * From here on, open the database at `path` as `openSnapshot` opens it,
+ * From here on, open the database at `path` read-only and in place,
  * whichever open a caller asks for (`openDatabase`, `openReader`,
- * `openKnownColumns`): read-only and in place, never created, migrated or
- * written. A process serving a snapshot another process writes calls it once
- * for that file, so every reader beneath it reads the snapshot as it lies,
- * and calls what it returns when it stops serving.
+ * `openKnownColumns`, `openTransientDatabase`): never created, migrated or
+ * written. A process serving a snapshot another process writes calls it for
+ * that file, so every reader beneath it reads the snapshot as it lies, and
+ * calls what it returns when it stops serving. The file is read in place
+ * until every caller has done so.
  */
 export function readInPlace(path: string): () => void {
-  snapshots.add(path);
+  snapshots.set(path, (snapshots.get(path) ?? 0) + 1);
+  let released = false;
   return () => {
+    if (released) return;
+    released = true;
+    const others = (snapshots.get(path) ?? 1) - 1;
+    if (others > 0) {
+      snapshots.set(path, others);
+      return;
+    }
     snapshots.delete(path);
     closeDatabase(path);
   };
@@ -694,7 +712,11 @@ export function readInPlace(path: string): () => void {
 function snapshotOpen(spec: DatabaseSpec): Outcome<Database, OpenCode> {
   const opened = openSnapshot(spec);
   if (!opened.ok) return opened;
-  if (opened.value !== null) return ok(opened.value);
+  return opened.value === null ? missingSnapshot(spec) : ok(opened.value);
+}
+
+/** The refusal of a file read in place that is not there. */
+function missingSnapshot(spec: DatabaseSpec): Outcome<never, OpenCode> {
   return failed(
     "unopenable",
     `${spec.path} does not exist; a snapshot is read where it lies and never created`,

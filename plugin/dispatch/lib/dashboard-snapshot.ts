@@ -1,29 +1,43 @@
 /**
  * The dashboard's snapshot of the state database, for a page that cannot
  * reach the host's own database (an isolated service): one file holding the
- * whole schema, at the source's version and migration history, and the rows
- * of only the tables the page reads (`DASHBOARD_TABLES`). The other tables are
- * there, empty, so the snapshot opens as any state database does. It is
- * written in one read of the source, in rollback-journal mode so a reader on
- * read-only storage reads it in place (`serveDashboard`'s `snapshot`), aside
- * under `<target>.new`, and renamed over `target` once whole.
+ * whole schema, with the rows of only the tables the page reads and of the two
+ * an opener checks (`DASHBOARD_TABLES`). The other tables are there, empty, so
+ * the snapshot opens as any state database does. It is copied in one read of
+ * the source, which is opened read-only, then brought up to this plugin's
+ * schema where the source is behind it, since a reader in place migrates
+ * nothing. It is written aside under `<target>.new`, left in rollback-journal
+ * mode so a reader on read-only storage reads it in place
+ * (`serveDashboard`'s `snapshot`), and renamed over `target` once whole.
  *
  * The page reads it where it lies and keeps no copy, so its memory follows
  * what it shows, not the size of the host's database; the snapshot itself
  * holds what the page reads and nothing else.
  */
-import { Database } from "bun:sqlite";
+import { constants, Database } from "bun:sqlite";
 import { existsSync, renameSync, rmSync, statSync } from "node:fs";
+import { dirname } from "node:path";
+import { pathToFileURL } from "node:url";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
-import type { OpenCode } from "../../shared/records/db.ts";
-import { readOnlyStateDb, statePath } from "./state.ts";
+import {
+  closeDatabase,
+  openDatabase,
+  type OpenCode,
+} from "../../shared/records/db.ts";
+import {
+  EQUIVALENT_HISTORIES,
+  MIGRATIONS,
+  readOnlyStateDb,
+  statePath,
+} from "./state.ts";
 
 /**
- * The tables whose rows the page reads: the database's own version and
- * migration history, the newest tick's line, the local loop's view, the
- * outcome log, and the launches its drive history is read from.
+ * The tables whose rows the snapshot carries: the database's own meta row and
+ * migration history, which an opener checks, and what the page reads, the
+ * newest tick's line, the local loop's view, the outcome log, and the
+ * launches its recurring classes read drive history from.
  */
-export const DASHBOARD_TABLES: readonly string[] = [
+const DASHBOARD_TABLES: readonly string[] = [
   "db_meta",
   "db_migrations",
   "tick_line",
@@ -52,14 +66,22 @@ function quoted(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
 }
 
-/** The source's schema version, or why the snapshot is refused: no database, or one this plugin cannot read. */
-function sourceVersion(root: string): Outcome<number, SnapshotCode> {
+/** Why the snapshot is refused before anything is written: no source database, one this plugin cannot read, or no directory to write into. */
+function refused(
+  root: string,
+  target: string,
+): Outcome<never, SnapshotCode> | null {
   const opened = readOnlyStateDb(root);
   if (!opened.ok) return opened;
   if (opened.value === null)
     return failed("no-database", `${statePath(root)} does not exist yet`);
   opened.value.db.close();
-  return ok(opened.value.version);
+  return existsSync(dirname(target))
+    ? null
+    : failed(
+        "snapshot-failed",
+        `the snapshot's directory ${dirname(target)} does not exist; create it, readable by the dashboard's user`,
+      );
 }
 
 /** Copy the schema and the page's rows from `src` into `out`'s main database, in one transaction. */
@@ -88,6 +110,64 @@ function copyInto(out: Database): Record<string, number> {
   return rows;
 }
 
+/** Copy the source, opened read-only, into a new database at `staged`; its schema version. */
+function copyStaged(
+  source: string,
+  staged: string,
+): { rows: Record<string, number>; version: number } {
+  const out = new Database(
+    staged,
+    constants.SQLITE_OPEN_READWRITE |
+      constants.SQLITE_OPEN_CREATE |
+      constants.SQLITE_OPEN_URI,
+  );
+  try {
+    out.run("PRAGMA journal_mode = DELETE");
+    out.run("PRAGMA busy_timeout = 5000");
+    // Read-only, so a source that has gone is an error and never created.
+    out.run("ATTACH DATABASE ? AS src", [
+      `${pathToFileURL(source).href}?mode=ro`,
+    ]);
+    const copied = out.transaction(() => {
+      const rows = copyInto(out);
+      const { user_version } = out.query("PRAGMA src.user_version").get() as {
+        user_version: number;
+      };
+      out.run(`PRAGMA main.user_version = ${Number(user_version)}`);
+      return { rows, version: Number(user_version) };
+    })();
+    out.run("DETACH DATABASE src");
+    return copied;
+  } finally {
+    out.close();
+  }
+}
+
+/** Bring the private copy at `staged` up to this plugin's schema, back in rollback-journal mode; its version. */
+function bringUp(staged: string): Outcome<number, OpenCode> {
+  const opened = openDatabase({
+    path: staged,
+    migrations: MIGRATIONS,
+    equivalentHistories: EQUIVALENT_HISTORIES,
+  });
+  if (!opened.ok) return opened;
+  try {
+    opened.value.run("PRAGMA journal_mode = DELETE");
+    const { user_version } = opened.value
+      .query("PRAGMA user_version")
+      .get() as { user_version: number };
+    return ok(user_version);
+  } finally {
+    closeDatabase(staged);
+  }
+}
+
+/** Remove a staged copy and the journal a write that crashed left beside it. */
+function discard(staged: string): void {
+  for (const path of [staged, `${staged}-journal`])
+    rmSync(path, { force: true });
+}
+
 /**
  * Write the dashboard's snapshot of the state database under `root` to
  * `target`. A source a newer plugin wrote is refused, as every reader of it
@@ -97,42 +177,27 @@ export function writeDashboardSnapshot(
   root: string,
   target: string,
 ): Outcome<SnapshotWritten, SnapshotCode> {
-  const version = sourceVersion(root);
+  const refusal = refused(root, target);
+  if (refusal !== null) return refusal;
   const source = statePath(root);
-  if (!version.ok) return version;
   const staged = `${target}.new`;
-  return attempt(
+  const written = attempt(
     "snapshot-failed",
     `the snapshot of ${source} could not be written to ${target}`,
-    () => {
-      rmSync(staged, { force: true });
-      const out = new Database(staged, { create: true });
-      let copied: { rows: Record<string, number>; version: number } | null =
-        null;
-      try {
-        out.run("PRAGMA journal_mode = DELETE");
-        out.run("PRAGMA busy_timeout = 5000");
-        out.run("ATTACH DATABASE ? AS src", [source]);
-        copied = out.transaction(() => {
-          const rows = copyInto(out);
-          const { user_version } = out
-            .query("PRAGMA src.user_version")
-            .get() as { user_version: number };
-          out.run(`PRAGMA main.user_version = ${Number(user_version)}`);
-          return { rows, version: Number(user_version) };
-        })();
-        out.run("DETACH DATABASE src");
-      } finally {
-        out.close();
-        if (copied === null) rmSync(staged, { force: true });
-      }
+    (): Outcome<SnapshotWritten, OpenCode> => {
+      discard(staged);
+      const { rows } = copyStaged(source, staged);
+      const version = bringUp(staged);
+      if (!version.ok) return version;
       renameSync(staged, target);
-      return {
+      return ok({
         target,
-        version: copied?.version ?? version.value,
-        rows: copied?.rows ?? {},
-        bytes: existsSync(target) ? statSync(target).size : 0,
-      };
+        version: version.value,
+        rows,
+        bytes: statSync(target).size,
+      });
     },
   );
+  if (!written.ok || !written.value.ok) discard(staged);
+  return written.ok ? written.value : written;
 }

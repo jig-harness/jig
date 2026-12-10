@@ -61,7 +61,7 @@ export const dashboard = command(
     ),
     snapshot: optional(
       option("--snapshot", pathValue, {
-        description: message`Write the page's snapshot of the state database to this file and exit: the whole schema, and the rows of only the tables the page reads, for a dashboard that reads it in place.`,
+        description: message`Write the page's snapshot of the state database to this file and exit: the whole schema, and the rows of the tables the page and its opener read, for a dashboard that reads it in place.`,
       }),
     ),
   }),
