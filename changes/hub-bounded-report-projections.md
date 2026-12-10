@@ -15,3 +15,9 @@ release: patch
   The first start after the upgrade builds a new index over the host
   reports, which can take some seconds on a large database before the hub
   answers.
+- The changelog branch check reads whole files out of the base revision, and
+  stopped reading at `spawnSync`'s 1 MiB default. A base changelog past that
+  size read as missing, so the check and the gates that run it failed
+  intermittently once a repository's changelog crossed the line. The read
+  now accepts up to 64 MiB, and a regression test reads a changelog an
+  order above the old limit.
