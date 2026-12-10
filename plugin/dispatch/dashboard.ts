@@ -341,6 +341,12 @@ function snapshotPath(
   return statePath(root);
 }
 
+/** Read `path` in place until the returned call, when the dashboard serves a snapshot; nothing to undo otherwise. */
+function readSnapshotInPlace(path: string | null): () => void {
+  if (path !== null) return readInPlace(path);
+  return () => undefined;
+}
+
 /** Serve the dashboard on `listen`, reading what the dispatcher recorded under `root`, until `stop`. */
 export function serveDashboard(options: {
   listen: Listen;
@@ -509,8 +515,8 @@ export function serveDashboard(options: {
       cause: socket.failure.cause,
     });
   }
-  // Bound before any request is answered, and only once serving began.
-  const inPlace = snapshot === null ? () => {} : readInPlace(snapshot);
+  // Set before any request is answered, and only once serving began.
+  const inPlace = readSnapshotInPlace(snapshot);
   const host = options.listen.host.includes(":")
     ? `[${options.listen.host}]`
     : options.listen.host;
