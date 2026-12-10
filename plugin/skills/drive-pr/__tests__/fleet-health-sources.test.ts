@@ -438,19 +438,22 @@ describe("fetchPrFiles", () => {
   });
 
   it("fails at GitHub's file cap, where the list is a truncated prefix", async () => {
-    await expect(
-      fetchPrFiles(
-        REPO,
-        7,
-        gh((args) =>
-          http(
-            Array.from({ length: 100 }, (_, i) =>
-              file((pageOf(args) - 1) * 100 + i),
-            ),
-          ),
+    // GitHub stops listing a pull request's files at 3,000. Those counts are
+    // written here as the external fact they are, never read from the constant
+    // under test: a fake that answers a full page forever, or one sized from
+    // the cap itself, passes whatever that cap became.
+    const listing = (count: number) => (args: string[]) => {
+      const first = (pageOf(args) - 1) * 100;
+      return http(
+        Array.from({ length: Math.min(100, count - first) }, (_, i) =>
+          file(first + i),
         ),
-      ),
-    ).rejects.toThrow(/truncated/);
+      );
+    };
+    await expect(fetchPrFiles(REPO, 7, gh(listing(3000)))).rejects.toThrow(
+      /truncated/,
+    );
+    expect(await fetchPrFiles(REPO, 7, gh(listing(2999)))).toHaveLength(2999);
   });
 
   it("fails on an unreadable row or command rather than skipping it", async () => {
