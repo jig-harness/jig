@@ -68,7 +68,6 @@ export const LINEAR_CREDENTIAL_ROUTES: Readonly<
   TrackerAttachments: "application",
   // Labels, states, fields and the team.
   TrackerTeam: "application",
-  TrackerTeams: "application",
   TrackerStates: "application",
   TrackerLabels: "application",
   TrackerProject: "application",
@@ -80,6 +79,7 @@ export const LINEAR_CREDENTIAL_ROUTES: Readonly<
   TrackerAssignee: "personal",
   TrackerAssigneeHistory: "personal",
   TrackerAssignees: "personal",
+  TrackerTeams: "personal",
   // A person named for an assignment, and a person's standing in the team asked on its own.
   TrackerUsers: "personal",
   TrackerTeamMember: "personal",
