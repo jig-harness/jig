@@ -693,6 +693,7 @@ test("a marked read the forge rate-limited defers to its reset, then backs off e
     const until = START + 310_000;
     let reset: number | undefined = until;
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async () =>
         reset === undefined
           ? failed("rate-limited", "the fixture held its quota")
@@ -770,6 +771,7 @@ test("a reset defers a target a delivery marked while its read ran", async () =>
     const until = START + 310_000;
     let marked = false;
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async () => {
         // A comment delivery marks the target while the hub reads it.
         if (!marked) {

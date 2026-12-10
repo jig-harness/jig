@@ -12,6 +12,7 @@ import { hostWorldReader } from "../../core/world-host-read.ts";
 import { MARKED_JOB, markedHandler } from "../../core/world-marked.ts";
 import type { WorldReader } from "../../core/world-reader.ts";
 import { readWorldTargets, takeDueRead } from "../../core/world-operations.ts";
+import { NO_LINEAR_ROWS } from "./linear-stubs.ts";
 import {
   fixture,
   host,
@@ -137,6 +138,7 @@ test("a stale pull that cannot refresh inside the call converges through one bac
     const now = ports.clock.now();
     const background: string[] = [];
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (_unit, input) => {
         background.push(input.target);
         return ok({
