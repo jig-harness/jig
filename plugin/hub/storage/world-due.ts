@@ -126,8 +126,15 @@ export const completeDueReadImpl = implement(
         and(
           eq(worldTargets.partition, partition),
           eq(worldTargets.target, target),
-          eq(worldTargets.readDueAt, recoverAt),
-          isNull(worldTargets.markedAt),
+          // A reset deferral only moves the read later, so it applies even
+          // when a delivery marked the target while its read ran. A
+          // completion or a backoff still settles the claim it was given.
+          notBefore === undefined
+            ? and(
+                eq(worldTargets.readDueAt, recoverAt),
+                isNull(worldTargets.markedAt),
+              )
+            : undefined,
         ),
       )
       .returning({ target: worldTargets.target })

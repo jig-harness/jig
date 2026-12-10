@@ -170,6 +170,17 @@ function visible(
   return !held.departed && held.scope === target.queue ? held : null;
 }
 
+/**
+ * A copy as an answer packs it: the hub's scheduling state stays inside
+ * the hub, which no host reads, and off the answer's byte bound.
+ */
+function wireCopy(held: HeldTarget | null): HeldTarget | null {
+  if (held === null) return null;
+  const { readDueAt, ...copy } = held;
+  void readDueAt;
+  return copy;
+}
+
 /** Why a copy outside its bound was not refreshed inside the call. */
 type StaleCause =
   | "refresh-late"
@@ -574,7 +585,7 @@ export function hostWorldReader(
     const reload = (unit: UnitContext) =>
       load(unit, partition, [target.target]);
     const copied = (held: HeldTarget | undefined) => ({
-      copy: visible(target, held),
+      copy: wireCopy(visible(target, held)),
     });
     const currentCopy = async (
       unit: UnitContext,
@@ -610,7 +621,7 @@ export function hostWorldReader(
     const pending = visible(target, held);
     if (pending?.readDueAt !== undefined)
       return ok({
-        copy: pending,
+        copy: wireCopy(pending),
         ...refreshFailed({ code: "unreachable" }),
         cause: "refresh-pending",
       });

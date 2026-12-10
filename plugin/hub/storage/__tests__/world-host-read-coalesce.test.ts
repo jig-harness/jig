@@ -80,6 +80,10 @@ test("a second stale read of a pull already marked starts no refresh and keeps i
     expect(second.ok && JSON.parse(second.value.body).failures).toEqual([
       { index: 0, code: "unreachable", cause: "refresh-pending" },
     ]);
+    // The hub's scheduling state stays out of the answer it packs.
+    expect(
+      second.ok && JSON.parse(second.value.body).targets[0],
+    ).not.toHaveProperty("readDueAt");
     // The pending read is not started again, nor moved earlier.
     expect(hangingReader.reads).toEqual(["pull:1"]);
     expect(await readDueAt(ports, context)).toBe(at + 10_000);
