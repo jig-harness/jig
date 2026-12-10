@@ -427,7 +427,10 @@ the file modes are not.
   the records a report changed, so a snapshot reads projections rather than
   folding every host's history on every read; the projection is a cache of
   the fold, never a state of its own, and is rebuilt from records when its
-  fold library changes.
+  fold library changes. A projection holds the newest rows of each kind
+  (the limits are in `plugin/hub/core/feed-fold.ts`), not the whole
+  retained history, so its size and the cost of rebuilding it stay the same
+  however long a host has reported.
   Its world view holds the forge's and the tracker's facts as they were
   last told or read, each with its version, never a state the hub decided.
 - **No server timer rewrites a host's work.** A lapsed lease releases the
@@ -473,7 +476,7 @@ the file modes are not.
 | --- | --- | --- |
 | The change log of target versions | 24 hours | A subscriber away longer resyncs with conditional reads ([The change feed](#the-change-feed)) |
 | Admitted delivery ids | 7 days | Longer than GitHub keeps a delivery for redelivery (3 days) and Linear retries one, so a late duplicate is still recognized |
-| A delivery's body | Until it is applied, then 24 hours | Each partition budgets 100 MiB for bodies awaiting application. A new body that would exceed that budget is admitted by id and marked for an authoritative re-read. Applying a delivery frees budget immediately. An unapplied delivery keeps its rows, and a delivery's row stays as long as its body |
+| A delivery's body | Until it is applied, when it is cleared; the row without its body ages out 24 hours after it was applied or 7 days after it arrived, whichever ends first, so a delivery applied after seven days goes at the next trim | Each partition budgets 100 MiB for bodies awaiting application. A new body that would exceed that budget is admitted by id and marked for an authoritative re-read. Applying a delivery clears its body and frees budget immediately. An unapplied delivery keeps its rows, and a delivery's row stays as long as its body |
 | Bodies and validators of conditional reads | 24 hours since last use, as the drive's read cache keeps them | A validator older than that rarely matches |
 | World-view facts of closed work | 7 days after the work closed | The dashboard's recent-closed view, and the 7 days every host looks back for merges that want a follow-up, so the copy's listing can cover that look-back |
 | A split line's part whose generation was never published | 6 hours after the hub accepted it, reclaimed when the line is next written and by the trimming job | A host sends a generation within a few ticks; one it abandoned would otherwise hold the line's staging quota. A host whose generation expired stages the line again |
@@ -502,9 +505,9 @@ adapter leaves those pages in the database file so the hourly job can
 trim in small transactions without rebuilding the file. The file can
 retain its previous high-water size after the shorter window takes effect.
 
-The pending body budget bounds one part of a partition's size. To size
-the database, also allow for the volume of applied bodies retained over
-24 hours and the other retained rows. The trimming job runs hourly
+The pending body budget bounds the bodies a partition holds, since an
+applied body is cleared at once. To size the database, also allow for the
+other retained rows. The trimming job runs hourly
 through the scheduling port.
 - **No relationship store.** Links between items live in the tracker
   ([ADR-0015](../docs/adr/ADR-0015-relationships-live-in-the-tracker.md)),
