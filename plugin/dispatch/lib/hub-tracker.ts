@@ -254,8 +254,10 @@ function hubTeams(
 }
 
 const sameTeams = (left: readonly string[], right: readonly string[]) => {
-  const a = [...new Set(left)].sort();
-  const b = [...new Set(right)].sort();
+  const a = [...new Set(left)].sort((left, right) => left.localeCompare(right));
+  const b = [...new Set(right)].sort((left, right) =>
+    left.localeCompare(right),
+  );
   return a.length === b.length && a.every((id, i) => id === b[i]);
 };
 
