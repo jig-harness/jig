@@ -94,7 +94,7 @@ export const HUB: RecordKind[] = [
   hubTable(
     "hub-webhook-body",
     "webhook_bodies",
-    "An admitted delivery's body and its size in bytes, read by the unit that applies it to the world view. A partition budgets 100 MiB for bodies awaiting application; a delivery whose body would pass that pending budget keeps none and is marked for an authoritative re-read. Applying a delivery frees its pending budget immediately, and its body stays for 24 hours after application; a body never applied stays. A tracker issue with a kept body is one the hub holds. Cleared when its tracker issue leaves every served queue. A row that holds no body goes with its delivery's row, 7 days after its arrival.",
+    "An admitted delivery's body and its size in bytes, read by the unit that applies it to the world view. A partition budgets 100 MiB for bodies awaiting application; a delivery whose body would pass that pending budget keeps none and is marked for an authoritative re-read. Applying a delivery clears its body and frees its pending budget immediately; a body never applied stays. A tracker issue with a kept body is one the hub holds. Cleared when its tracker issue leaves every served queue. A row that holds no body goes with its delivery's row, 7 days after its arrival.",
   ),
   hubTable(
     "hub-admitted-delivery",

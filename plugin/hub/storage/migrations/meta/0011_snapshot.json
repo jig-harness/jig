@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "631cd2be-e524-4a3c-873a-cbce1ff34dd3",
+  "id": "57f84204-3195-4311-b35d-faafeb227056",
   "prevId": "8387bd77-78bc-44b4-a90b-bd60ae0f69ba",
   "tables": {
     "admitted_deliveries": {
@@ -789,7 +789,7 @@
             "incarnation",
             "repository",
             "kind",
-            "reported_at"
+            "revision"
           ],
           "isUnique": false,
           "where": "\"hub_reports\".\"body\" is not null"

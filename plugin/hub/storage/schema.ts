@@ -201,7 +201,7 @@ export const hubReports = sqliteTable(
       t.revision,
     ),
     index("hub_reports_projection")
-      .on(t.partition, t.incarnation, t.repository, t.kind, t.reportedAt)
+      .on(t.partition, t.incarnation, t.repository, t.kind, t.revision)
       .where(isNotNull(t.body)),
     index("hub_reports_kind_key").on(t.partition, t.kind, t.key),
   ],
@@ -297,8 +297,9 @@ export const webhookDeliveries = sqliteTable(
 );
 
 /**
- * An admitted delivery's body, until it is applied and 24 hours after. A
- * body, a re-read marker or a departure not yet applied stays, and its
+ * An admitted delivery's body, until it is applied: applying it clears the
+ * body, and the row goes 24 hours later. A body, a re-read marker or a
+ * departure not yet applied stays, and its
  * delivery's row with it. A cleared body owes nothing and goes with its
  * delivery's row, 7 days after its arrival, read through
  * `webhook_bodies_bodiless`. `size` is the body's length in bytes, 0

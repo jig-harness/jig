@@ -44,7 +44,7 @@ import { asObject, LINE_PART_KIND } from "./host-wire.ts";
 export const FOLD_VERSION = 2;
 
 /**
- * How many of the newest rows (by `reported_at`) a projection keeps for each
+ * How many of the newest rows (by `revision`) a projection keeps for each
  * kind that is not part of the line. A projection holds the newest rows of
  * each kind, so its size and the cost of rebuilding it do not grow with the
  * days of report history the hub keeps. The line kinds (`line` and

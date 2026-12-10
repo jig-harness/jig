@@ -17,6 +17,7 @@ const context = {
 
 const LAUNCHES = 20_000;
 const PICKUPS = 5_000;
+const LEDGERS = 2_000;
 const NOISE = 5_000;
 
 function open() {
@@ -31,6 +32,7 @@ function open() {
     launches: number,
     pickups: number,
     noise: number,
+    ledgers = 0,
   ) => {
     sqlite.client.transaction(() => {
       let revision = 0;
@@ -63,6 +65,8 @@ function open() {
           { id: `p${i}`, item: `item-${i}` },
           T0 + i,
         );
+      for (let pr = 1; pr <= ledgers; pr++)
+        add("drive-ledger", String(pr), { status: "driving", pr }, T0 + pr);
       for (let i = 0; i < noise; i++) {
         add("outcome", `o${i}`, { n: i }, T0 + i);
         add("receipt", `r${i}`, { n: i }, T0 + i);
@@ -106,7 +110,7 @@ const rebuild = (
 test("a projection holds the newest rows of each kind however much history the hub keeps", async () => {
   const { sqlite, storage, seed } = open();
   try {
-    seed("acme/widgets", LAUNCHES, PICKUPS, NOISE);
+    seed("acme/widgets", LAUNCHES, PICKUPS, NOISE, LEDGERS);
     const started = performance.now();
     const rebuilt = await rebuild(storage, ["acme/widgets"]);
     const elapsed = performance.now() - started;
@@ -125,6 +129,12 @@ test("a projection holds the newest rows of each kind however much history the h
     const pickupIds = new Set(projection?.pickups.map((p) => p.id));
     expect(pickupIds.has(`p${PICKUPS - 1}`)).toBe(true);
     expect(pickupIds.has("p0")).toBe(false);
+    expect(projection?.ledgers).toHaveLength(
+      PROJECTION_ROW_LIMITS["drive-ledger"],
+    );
+    expect(projection?.ledgers[0]?.pr).toBe(
+      LEDGERS - PROJECTION_ROW_LIMITS["drive-ledger"] + 1,
+    );
     // Generous: the work is bounded by the limits, not the history.
     expect(elapsed).toBeLessThan(5_000);
   } finally {
@@ -151,6 +161,38 @@ test("a rebuild with no named repositories rebuilds each repository that has pro
     expect(rebuilt.value[0]?.launches).toHaveLength(5);
     expect(rebuilt.value[1]?.launches).toHaveLength(10);
     expect(rebuilt.value[1]?.pickups).toHaveLength(10);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test("each read a rebuild makes is answered from an index, newest first, without a sort of the history", () => {
+  const { sqlite, storage } = open();
+  try {
+    for (const repositories of [["acme/widgets"], undefined]) {
+      const plan = storage.inspection.explain(
+        PARTITION,
+        rebuildHostProjections,
+        {
+          host: "busy-host",
+          incarnation: INCARNATION,
+          ...(repositories ? { repositories } : {}),
+          now: T0,
+        },
+      );
+      if (!plan.ok) throw new Error(plan.failure.reason);
+      const reads = plan.value
+        .flat()
+        .map((row) => row.detail)
+        .filter((detail) => /hub_reports\b|B-TREE/.test(detail));
+      // The repository list, the line, and each counted kind's newest rows:
+      // every one a search of its own repository (and kind) in an index.
+      expect(reads).toEqual([
+        "SEARCH hub_reports USING COVERING INDEX sqlite_autoindex_hub_reports_1 (partition=? AND incarnation=?)",
+        "SEARCH hub_reports USING INDEX hub_reports_projection (partition=? AND incarnation=? AND repository=? AND kind=?)",
+        "SEARCH hub_reports USING INDEX hub_reports_projection (partition=? AND incarnation=? AND repository=? AND kind=?)",
+      ]);
+    }
   } finally {
     sqlite.close();
   }

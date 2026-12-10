@@ -342,13 +342,7 @@ const rebuildHostProjectionsImpl = implement(
     const readRepositories = db
       .selectDistinct({ repository: hubReports.repository })
       .from(hubReports)
-      .where(
-        and(
-          inIncarnation,
-          inArray(hubReports.kind, PROJECTION_KIND_LIST),
-          isNotNull(hubReports.body),
-        ),
-      )
+      .where(and(inIncarnation, inArray(hubReports.kind, PROJECTION_KIND_LIST)))
       .prepare();
     const readLine = db
       .select(columns)
@@ -373,7 +367,7 @@ const rebuildHostProjectionsImpl = implement(
           isNotNull(hubReports.body),
         ),
       )
-      .orderBy(sql`${hubReports.reportedAt} DESC`)
+      .orderBy(sql`${hubReports.revision} DESC`)
       .limit(sql.placeholder("limit"))
       .prepare();
     const upsert = db
