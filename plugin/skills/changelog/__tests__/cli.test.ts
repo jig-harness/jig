@@ -156,6 +156,22 @@ describe("the commands", () => {
     ]);
   });
 
+  test("a caller's literal-pathspec setting does not turn the base's lookup into a miss", () => {
+    // `GIT_LITERAL_PATHSPECS` makes git read the `:(literal)` prefix as part
+    // of the file name, so the base's `.config/jig.yaml` reads as missing and
+    // the check reports the base as not configured instead of enforcing it.
+    const dir = configured();
+    git(dir, "checkout", "-qb", "work");
+    commit(dir, { "changes/a.md": "### Added\n\n- a\n" }, "work");
+    const result = run("check.ts", ["--base", "main"], dir, {
+      GIT_LITERAL_PATHSPECS: "1",
+    });
+    expect([result.code, result.out]).toEqual([
+      0,
+      expect.stringContaining("change notes: OK"),
+    ]);
+  });
+
   test("check in CI takes the pull request's base from the event", () => {
     const dir = configured();
     git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");

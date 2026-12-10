@@ -50,9 +50,9 @@ test("a changelog whose blob cannot be read reports the git show failure", () =>
   rmSync(join(root, ".git", "objects", oid.slice(0, 2), oid.slice(2)));
 
   expect(checkBranch(root, "main").findings.join("\n")).toContain(
-    "git show main:CHANGELOG.md failed:",
+    "git show main:CHANGELOG.md failed: fatal: bad object",
   );
   expect(() => plan(root, fake({}), [])).toThrow(
-    "git show main:CHANGELOG.md failed:",
+    "git show main:CHANGELOG.md failed: fatal: bad object",
   );
 });

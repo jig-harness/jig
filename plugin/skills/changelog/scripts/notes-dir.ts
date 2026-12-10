@@ -164,7 +164,24 @@ export function currentVersionOf(config: NotesConfig): string {
   });
 }
 
-/** The environment a child process gets: this one's, without what a git hook exports. */
+/**
+ * Git settings that change how every pathspec it is given is read: this
+ * skill's pathspecs carry their meaning in their own magic (`fileAt` writes
+ * `:(literal)`), which `GIT_LITERAL_PATHSPECS` would make part of the file
+ * name, so a lookup for the committed `.config/jig.yaml` finds no entry and
+ * the check reads a configured base as not configured.
+ */
+const PATHSPEC_GIT_ENV = [
+  "GIT_LITERAL_PATHSPECS",
+  "GIT_GLOB_PATHSPECS",
+  "GIT_NOGLOB_PATHSPECS",
+  "GIT_ICASE_PATHSPECS",
+] as const;
+
+/**
+ * The environment a child process gets: this one's, without what a git hook
+ * exports and without the settings that reinterpret a pathspec.
+ */
 export function gitEnv(
   env: Record<string, string | undefined> = process.env,
 ): Record<string, string | undefined> {
@@ -172,7 +189,8 @@ export function gitEnv(
     ...Object.fromEntries(
       Object.entries(env).filter(
         ([key]) =>
-          !(LEAKY_GIT_ENV as readonly string[]).includes(key.toUpperCase()),
+          !(LEAKY_GIT_ENV as readonly string[]).includes(key.toUpperCase()) &&
+          !(PATHSPEC_GIT_ENV as readonly string[]).includes(key.toUpperCase()),
       ),
     ),
     GIT_TERMINAL_PROMPT: "0",
