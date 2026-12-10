@@ -500,8 +500,10 @@ const SKIPPED_DIFFERS =
  * decides whether an entry is racily clean against the index file's own mtime:
  * a fresh copy is younger than every entry, so git trusts an entry whose file
  * changed with the same size in the same second as its recorded mtime and
- * reports no difference. Initialized submodules are checked the same way, since
- * git's status of a submodule trusts the flags in the submodule's own index.
+ * reports no difference. `update-index` writes the copy, which gives it a fresh
+ * mtime again, so the timestamps go back after that write too. Initialized
+ * submodules are checked the same way, since git's status of a submodule
+ * trusts the flags in the submodule's own index.
  */
 function differingPaths(root: string, prefix = ""): Finding[] {
   const flagged = skippedEntries(root);
@@ -509,19 +511,25 @@ function differingPaths(root: string, prefix = ""): Finding[] {
   try {
     const index = join(dir, "index");
     const source = gitPath(root, "index");
-    if (existsSync(source)) {
+    const timestamps = existsSync(source) ? statSync(source) : null;
+    const keepTimestamps = () => {
+      if (timestamps !== null)
+        utimesSync(index, timestamps.atime, timestamps.mtime);
+    };
+    if (timestamps !== null) {
       copyFileSync(source, index);
-      const { atime, mtime } = statSync(source);
-      utimesSync(index, atime, mtime);
+      keepTimestamps();
     }
     const env = { ...process.env, GIT_INDEX_FILE: index };
-    if (flagged.size > 0)
+    if (flagged.size > 0) {
       git(
         root,
         [...THROWAWAY_INDEX_CONFIG, "update-index", "-z", "--index-info"],
         [...flagged.values()].map((record) => `${record}\0`).join(""),
         env,
       );
+      keepTimestamps();
+    }
     const differing = splitNul(
       git(
         root,
