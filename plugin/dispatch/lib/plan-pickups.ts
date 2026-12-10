@@ -66,7 +66,7 @@ import {
   planConditionNeeds,
   type ConditionalPickups,
 } from "./plan-pickup-conditions.ts";
-import { batchPickups } from "./queue-batch.ts";
+import { type BatchOptions, batchPickups } from "./queue-batch.ts";
 import { unrankedHold } from "./pickup-priority.ts";
 import {
   endedQuestion,
@@ -160,6 +160,8 @@ export interface PickupInput extends ConditionalPickups {
   rerunsHeld?: string | null;
   /** Reads a stalled pickup's tree for the work it left (`pickup-relaunch.ts`); absent, no stall is relaunched. */
   trees?: TreeReader;
+  /** `false` defers batching until after `priorities.enforce`; a function supplies `batchPickups` options. */
+  batch?: false | ((actions: readonly Action[]) => BatchOptions | undefined);
 }
 
 export type PickupPlan = Pick<
@@ -301,13 +303,14 @@ export function planPickups(input: PickupInput): PickupPlan {
       return false;
     });
   }
-  if (input.values !== undefined && input.root !== undefined)
+  if (input.batch !== false && input.values && input.root)
     plan.actions = batchPickups(
       plan.actions,
       input.pickups,
       input.values,
       input.root,
       input.scopedItems,
+      input.batch?.(plan.actions),
     );
   return plan;
 }

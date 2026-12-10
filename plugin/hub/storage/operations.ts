@@ -47,6 +47,7 @@ import {
   trimExpired,
 } from "../core/operations.ts";
 import { enrollmentOperations } from "./enrollment.ts";
+import { FEED_TRIMMABLE, feedOperations } from "./feed.ts";
 import {
   type HubDatabase,
   implement,
@@ -539,6 +540,7 @@ const TRIMMABLE: Readonly<
   ...WEBHOOK_TRIMMABLE,
   ...WORLD_TRIMMABLE,
   ...CHANGE_TRIMMABLE,
+  ...FEED_TRIMMABLE,
 };
 
 /** Expire payloads while retaining revision comparisons in the active incarnation. */
@@ -692,6 +694,7 @@ export const IMPLEMENTATIONS: ReadonlyMap<
       trimExpiredImpl,
       ...enrollmentOperations(),
       ...reportOperations(),
+      ...feedOperations(),
       ...WEBHOOK_IMPLEMENTATIONS,
       ...WORLD_IMPLEMENTATIONS,
       ...CHANGE_IMPLEMENTATIONS,

@@ -1,6 +1,7 @@
 import { GitBranch } from "lucide-react";
 import { useRef, useState } from "react";
 import { FollowupBadge } from "./followups.tsx";
+import { HostStamp } from "./host-stamp.tsx";
 import { RepoLink } from "./pr.tsx";
 import { LinkedDetail, WorkLead } from "./work.tsx";
 /**
@@ -78,6 +79,7 @@ function QueueItem({
             )}
             <span className="br" />
             <RepoLink repo={item.repo} url={item.url} />
+            <HostStamp host={item.host} />
             <SourceHint source={item.source} />
             <BareWord
               of={iconOf(GROUP_ICONS, item.group)}

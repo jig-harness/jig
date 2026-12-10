@@ -13,6 +13,10 @@
  * - the commit its newest pull-request review was submitted against
  *   (`commit_id`).
  *
+ * The forge also records each reply in a review thread as a review: state
+ * `COMMENTED`, no body, `commit_id` the head at the time of the reply. That
+ * is conversation, not a review, and is passed over.
+ *
  * A review object naming the head is a review of the head. A check run that
  * completed on the head with no review object naming it also is: such a
  * reviewer posts no review when a push gives it nothing new to say, so the
@@ -53,7 +57,8 @@ export async function latestReviewBy(
 /**
  * Every review `login` submitted on PR `pr`, oldest first; `null` when the
  * reviews cannot be read or one of that login's is malformed. A pending
- * review is a draft only its author sees and is passed over.
+ * review is a draft only its author sees, and a `COMMENTED` one with no body
+ * is a thread reply: both are passed over.
  */
 export async function reviewsBy(
   owner: string,
@@ -80,8 +85,8 @@ export async function reviewsBy(
 }
 
 /**
- * One listed review as `login`'s `ReviewObject`; `null` for another author's
- * or a pending one, `"malformed"` for one that cannot be read.
+ * One listed review as `login`'s `ReviewObject`; `null` for another author's,
+ * a pending one or a thread reply, `"malformed"` for one that cannot be read.
  */
 function reviewOf(
   raw: unknown,
@@ -94,8 +99,12 @@ function reviewOf(
   const { id, commit_id: commit, submitted_at: at } = raw;
   if (typeof id !== "number" || typeof commit !== "string") return "malformed";
   if (!/^[0-9a-f]{40}$/.test(commit)) return "malformed";
+  // A listed review that omits its body cannot be read; reading it as an
+  // explicitly empty one would make it a reply and drop it from the evidence.
+  if (!("body" in raw)) return "malformed";
   const body = raw.body ?? "";
   if (typeof body !== "string") return "malformed";
+  if (raw.state === "COMMENTED" && body.trim() === "") return null;
   return {
     id,
     commit,

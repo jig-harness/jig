@@ -2838,6 +2838,20 @@ make, use the entry's term instead.
 - **Batch anchor** — what a batch is drawn from: an area of the
   *change-area catalog*, a path in the repository, an epic, or one issue
   whose area's other open issues join it.
+- **In-flight compatibility bucket** — one of four classes a *dispatcher*
+  gives a candidate pickup by weighing its *footprint* against the work
+  already in flight: `clean` (touches nothing in flight), `overlapping`
+  (shares some path with it), `over-bound` (a file it reaches already has
+  `max_per_file` pieces of work in flight), or `unknown` (its footprint, or
+  a partly unknown in-flight footprint, cannot be read). Work-batch grouping
+  joins only candidates in one bucket, so an overlapping or unknown item
+  never drags a clean sibling down an overlap tier or into a serialized hold
+  ([design/overlap-aware-admission.md](design/overlap-aware-admission.md)).
+- **Sibling affinity** — how the *dispatcher* prefers one candidate over
+  another when it has to choose which items join a work *batch* after the
+  lead: a shared file first, then a shared directory, then the lead's epic,
+  with the ranking's own order breaking ties
+  ([design/overlap-aware-admission.md](design/overlap-aware-admission.md)).
 - **Solo-only issue** — an issue that never joins a *batch* because it
   carries a *sensitivity flag*, the human-in-the-loop label or the
   manual-operations label: each starts a review gate or a human step that
