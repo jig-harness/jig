@@ -7,6 +7,7 @@
  */
 import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import type { PickupReads } from "../lib/pickup-reads.ts";
+import { poolScope } from "../lib/sources/served-reads.ts";
 import { freshPickup, readPickups } from "../lib/sources/tracker.ts";
 import type { DispatchSection } from "../lib/types.ts";
 import { parseTrackerConfig } from "../../skills/do-item/scripts/lib/tracker/config.ts";
@@ -220,7 +221,9 @@ describe("per-item answers kept with a dispatcher reading", () => {
           await view.itemFact?.(key, "need-comments", () =>
             tracker.issueComments(key),
           );
-          await view.itemFact?.(key, "pool", () => tracker.poolIssue(key));
+          await view.itemFact?.(key, `pool:${poolScope(tracker)}`, () =>
+            tracker.poolIssue(key),
+          );
           return view.itemFact?.(key, "dependency-state", () =>
             dependencyState(key),
           );

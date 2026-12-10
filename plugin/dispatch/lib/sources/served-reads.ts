@@ -541,12 +541,13 @@ function itemFactsOf(p: Plan, once: ServedView["once"], save: () => void) {
   );
   return {
     read<T>(item: string, kind: string, read: () => Promise<T>): Promise<T> {
-      return once(JSON.stringify(["item fact", item, kind]), async () => {
-        const previous = facts.get(item);
+      const key = itemKey(item);
+      return once(JSON.stringify(["item fact", key, kind]), async () => {
+        const previous = facts.get(key);
         if (previous && Object.hasOwn(previous, kind))
           return previous[kind] as T;
         const value = await read();
-        facts.set(item, { ...facts.get(item), [kind]: value });
+        facts.set(key, { ...facts.get(key), [kind]: value });
         save();
         return value;
       });
