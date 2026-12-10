@@ -216,11 +216,20 @@ function relatedKeys(
 function embeddedKeys(row: JsonValue): string[] {
   const value = record(row);
   const parent = record(value?.parent);
+  const childKeys = (issue: Record<string, unknown> | null) =>
+    ["children", "allChildren"].flatMap((field) => {
+      const nodes = record(issue?.[field])?.nodes;
+      return Array.isArray(nodes)
+        ? nodes.map((node) => record(node)?.identifier)
+        : [];
+    });
   return [
     ...relatedKeys(value, "relations"),
     ...relatedKeys(value, "inverseRelations"),
     parent?.identifier,
     record(parent?.parent)?.identifier,
+    ...childKeys(value),
+    ...childKeys(parent),
   ].filter((key): key is string => typeof key === "string");
 }
 
@@ -288,6 +297,7 @@ function closedStatesOf(
   selected: readonly string[],
 ): string[] | null {
   if (states === null) return null;
+  if (selected.some((name) => typeof states[name] !== "string")) return null;
   return selected.filter((name) => {
     const type = states[name];
     return typeof type === "string" && !OPEN_TYPES.has(type);
@@ -438,7 +448,8 @@ export async function teamsAnswer(
   );
   if (!held.ok) return held;
   const confirmedAt = held.value[0]?.confirmedAt ?? null;
-  const teams = held.value[0]?.facts.teams?.value ?? null;
+  const teams =
+    served.length === 0 ? null : (held.value[0]?.facts.teams?.value ?? null);
   return ok({
     target: LINEAR_TEAMS_TARGET,
     open: true,

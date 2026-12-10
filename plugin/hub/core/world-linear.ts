@@ -53,7 +53,7 @@ const LINEAR_TEAMS = `query HubWorldTeams($after: String) {
 }`;
 
 const LINEAR_STATES = `query HubWorldStates($team: String!) {
-  workflowStates(first: 100, filter: { team: { key: { eq: $team } } }) { pageInfo { hasNextPage } nodes { name type } }
+  workflowStates(first: 100, filter: { team: { key: { eq: $team } } }) { pageInfo { hasNextPage endCursor } nodes { name type } }
 }`;
 
 const invalid = (reason: string) => ({
@@ -108,7 +108,8 @@ export function linearRowWrite(
   const type = record(issue.state)?.type;
   // An issue outside the served teams keeps no row; one whose state does not
   // read keeps the row it had, which its newer issue fact shows behind.
-  if (write.placement?.scope === null || typeof type !== "string") return write;
+  if (write.placement?.scope === null) return write;
+  if (typeof type !== "string") return null;
   const open =
     !CLOSED.has(type) &&
     (issue.archivedAt === null || issue.archivedAt === undefined);
@@ -124,10 +125,10 @@ export function linearRowWrite(
 }
 
 /** The most characters one row the copy keeps holds: a larger one (a long parent description) is kept as a stand-in. */
-const ROW_CHARACTERS = 32 * 1024;
+const ROW_BYTES = 32 * 1024;
 
 /**
- * `row` as the copy keeps it: whole when it fits `ROW_CHARACTERS`, else a
+ * `row` as the copy keeps it: whole when it fits `ROW_BYTES`, else a
  * stand-in that keeps only what selects it (its key, assignee and state)
  * and says it is too large, so a queue holding it reads as capped and the
  * host reads that queue itself.
@@ -135,7 +136,11 @@ const ROW_CHARACTERS = 32 * 1024;
 function withinSize(
   row: Record<string, unknown> | null,
 ): Record<string, unknown> | null {
-  if (row === null || JSON.stringify(row).length <= ROW_CHARACTERS) return row;
+  if (
+    row === null ||
+    new TextEncoder().encode(JSON.stringify(row)).byteLength <= ROW_BYTES
+  )
+    return row;
   return {
     identifier: row.identifier,
     assignee: { id: record(row.assignee)?.id ?? null },

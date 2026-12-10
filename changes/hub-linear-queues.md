@@ -30,8 +30,9 @@ release: minor
   approved scope (whose rows the hub withholds), a row that does not parse,
   an identity that does not resolve, or a hub that stops. A served queue's
   change probe answers from the hub's copy where it holds the queue whole,
-  and goes to Linear otherwise, so a queue the hub cannot serve costs what
-  it cost before. Launch-time checks at use, including the live open-blocker
+  and goes to Linear otherwise, so the original probe and queue calls cost
+  what they did before; eligibility lookups can add cold-cache calls.
+  Launch-time checks at use, including the live open-blocker
   re-check before pickup, always run directly against Linear. A queue read
   through the Linear command-line client, GitHub Issues queues that name a
   project board, and Jira queues stay the host's own reads.
@@ -46,8 +47,9 @@ release: minor
   with many children) leaves them to the next hourly inventory, their queue
   reading as behind meanwhile. A row past 32 KiB is kept as a stand-in that
   makes its queue read directly. Linear documents no webhook for a relation
-  added or removed, so such a change reaches the copy within the 75-minute
-  bound; a blocker the copy misses never starts work, since a pickup's
+  added or removed, so hourly reconciliation is the expected path and the
+  75-minute value is the dispatcher's acceptance bound; a blocker the copy
+  misses never starts work, since a pickup's
   fresh read re-reads its relations on Linear. It reads the team's workflow
   states and the teams its application sees hourly too. `read` answers
   `{kind: "teams"}` and `{kind: "queue-rows", queue, assignees, states}`

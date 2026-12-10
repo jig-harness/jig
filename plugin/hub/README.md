@@ -223,8 +223,9 @@ A Linear queue of a team its scope names it reads from the copy when, and
 only when, the hub can show it whole and equal to what the host's own key
 would read. Linear grants access by team, so the host compares the teams
 the hub's application sees (`teams`, within the 75-minute bound and known
-whole) with the teams its own key sees, read once a day and kept under the
-key's local fingerprint, which never leaves the host; the queue is served
+whole) with the teams its own key sees, read once per successful lookup per
+day and kept under the key's local fingerprint, which never leaves the host;
+each lookup uses one request per page of 50 teams. The queue is served
 only when the two sets are equal. The host resolves each email identity it
 serves to the user ids the queue read's assignee clause matches (by email
 or display name, deactivated users included), also once a day, and asks
@@ -235,7 +236,8 @@ finished state, from a team whose states the copy does not hold, foreign
 (carrying an issue of a team outside the host's approved scope, whose rows
 the hub withholds), or that do not parse with the tracker adapter's own
 parser, and a hub that does not answer, send that queue to Linear for that
-tick and record a `tracker` entry under `hubNotServed`. A served queue's
+tick and record a `tracker` entry under `hubNotServed`. Eligibility lookups
+may add their own requests on a cold cache. A served queue's
 change probe answers from the copy: where the copy holds the queue whole
 the tick takes it whole from there, with no request to Linear, and
 otherwise the probe goes to Linear as without a hub, so a queue the copy
@@ -245,14 +247,16 @@ state, the claim and its read-back, and launch-time checks at use including
 a pickup's live open-blocker re-check) stay direct, as do a queue read
 through the Linear command-line client, whose key cannot be fingerprinted,
 GitHub Issues queues that name a project board, and Jira queues. An
-enrolled host reads 1 request a day for its teams (about 120 points) and 1
-for each email identity (about 65 points), and no queue read or
+enrolled host reads one request per page of 50 teams (about 120 points per
+page) and one successful lookup a day for each email identity (about 65
+points), and no queue read or
 kept-reading probe of a queue the copy serves; the dispatcher's wake-up
 probe between ticks still asks Linear.
 
 What the Linear copy may lag: Linear documents no webhook for a relation
-added or removed, so such a change reaches the copy with the hourly rows
-inventory, within the 75-minute bound. A blocker the copy misses never
+added or removed, so hourly reconciliation is the expected path for such a
+change; the 75-minute bound is the dispatcher's acceptance limit, not a
+delivery guarantee. A blocker the copy misses never
 starts work, since a pickup's fresh read re-reads the item's relations and
 each blocker's state on Linear; a removed blocker can hold the item back
 that long. An epic's children flags carry child ids only, so a change in

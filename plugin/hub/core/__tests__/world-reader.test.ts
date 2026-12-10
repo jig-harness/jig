@@ -564,10 +564,8 @@ test("only the requested Linear UUID or an explicit absence can update the world
     team: { key: "ENG" },
   });
   expect(await reader.read(context, input)).toMatchObject({
-    ok: true,
-    value: {
-      writes: [{ target: input.target, facts: [{ value: { id: linearId } }] }],
-    },
+    ok: false,
+    failure: { code: "invalid" },
   });
   answer = ok({ body: {}, status: 200, notModified: false });
   expect(await reader.read(context, input)).toMatchObject({
