@@ -16,6 +16,7 @@ import {
 } from "../../core/partitions.ts";
 import type { UnitContext } from "../../core/unit.ts";
 import {
+  completeDueRead,
   queueTarget,
   readWorldTargets,
   takeDueRead,
@@ -811,6 +812,41 @@ test("a reset defers a target a delivery marked while its read ran", async () =>
         now: until,
       }),
     ).toEqual(ok({ target: "pull:001", kind: "pull" }));
+  } finally {
+    close();
+  }
+});
+
+test("a late reset leaves a newer marked read claim in place", async () => {
+  const { close, context, ports, put } = fixture();
+  try {
+    expect((await put([{ ...pull(1, false), mark: true }])).ok).toBe(true);
+    ports.advance(10_000);
+    const claim = (now: number, recoverAt: number) =>
+      ports.storage.run(context(), PARTITION, takeDueRead, { now, recoverAt });
+    const firstExpiry = ports.clock.now() + 30_000;
+    const secondExpiry = firstExpiry + 30_000;
+    const target = "pull:001";
+    expect(await claim(ports.clock.now(), firstExpiry)).toEqual(
+      ok({ target, kind: "pull" }),
+    );
+    ports.advance(30_000);
+    expect(await claim(firstExpiry, secondExpiry)).toEqual(
+      ok({ target, kind: "pull" }),
+    );
+    expect(
+      await ports.storage.run(context(), PARTITION, completeDueRead, {
+        target,
+        recoverAt: firstExpiry,
+        notBefore: secondExpiry + 300_000,
+      }),
+    ).toEqual(ok({ completed: false }));
+    expect(
+      await ports.storage.run(context(), PARTITION, completeDueRead, {
+        target,
+        recoverAt: secondExpiry,
+      }),
+    ).toEqual(ok({ completed: true }));
   } finally {
     close();
   }

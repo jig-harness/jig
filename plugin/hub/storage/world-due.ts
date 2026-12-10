@@ -126,15 +126,12 @@ export const completeDueReadImpl = implement(
         and(
           eq(worldTargets.partition, partition),
           eq(worldTargets.target, target),
-          // A reset deferral only moves the read later, so it applies even
-          // when a delivery marked the target while its read ran. A
-          // completion or a backoff still settles the claim it was given.
-          notBefore === undefined
-            ? and(
-                eq(worldTargets.readDueAt, recoverAt),
-                isNull(worldTargets.markedAt),
-              )
-            : undefined,
+          // A reset deferral only moves the read later, so a delivery's mark
+          // during the read does not stop it. It still settles the claim it
+          // was given: a newer claim owns the read now, and its due time
+          // stands. A completion or a backoff keeps both guards.
+          eq(worldTargets.readDueAt, recoverAt),
+          notBefore === undefined ? isNull(worldTargets.markedAt) : undefined,
         ),
       )
       .returning({ target: worldTargets.target })
