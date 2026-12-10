@@ -104,7 +104,37 @@ export function scopeCovers(
   if (!parsed.ok) return false;
   return parsed.value.kind === "repository"
     ? scope.repositories.includes(parsed.value.repository)
-    : scope.queues.some((name) => name.toUpperCase() === queue);
+    : queue !== undefined && linearTeams(scope).includes(queue);
+}
+
+/**
+ * The Linear team key a queue entry names, in upper case: a bare team key
+ * (`ENG`) or a tracker namespace (`linear:eng`). Another tracker's namespace
+ * or an empty key returns null.
+ */
+export function linearTeamOf(name: string): string | null {
+  const team = name.toLowerCase().startsWith("linear:")
+    ? name.slice("linear:".length)
+    : name.includes(":")
+      ? ""
+      : name;
+  return team === "" ? null : team.toUpperCase();
+}
+
+/**
+ * The Linear teams a scope's queues name, by key in upper case: a queue
+ * is a team key (`ENG`) or, as a host's `serve_defaults` names it, a
+ * tracker namespace (`linear:eng`); another tracker's namespace names none.
+ */
+export function linearTeams(scope: Pick<HostScope, "queues">): string[] {
+  return [
+    ...new Set(
+      scope.queues.flatMap((name) => {
+        const team = linearTeamOf(name);
+        return team === null ? [] : [team];
+      }),
+    ),
+  ];
 }
 
 export function readScope(input: Record<string, unknown>): HostScope | null {
@@ -164,6 +194,13 @@ export function readHello(input: Record<string, unknown>): HelloRequest | null {
 export const DRIVE_POLLS_KIND = "drive-polls-saved";
 /** The capability a hub's `hello` answer names when it accepts that kind. */
 export const DRIVE_POLLS_CAPABILITY = "report-drive-polls-v1";
+
+/**
+ * The capability a hub's `hello` answer names when its `read` answers a
+ * Linear queue's rows (`queue-rows`) and the teams its application sees
+ * (`teams`).
+ */
+export const LINEAR_QUEUES_CAPABILITY = "read-linear-queues-v1";
 
 /** A large line travels as numbered parts followed by its manifest. */
 export const LINE_PART_KIND = "line-part";

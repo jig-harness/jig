@@ -94,7 +94,10 @@ function applyLinear(delivery: UnappliedDelivery): TargetWrite[] {
     payload?.type === "Issue" && team !== null && data !== null
       ? linearWrite(target, { ...data, team: { key: team } }, [team])
       : null;
-  return [write ?? { target, kind: "linear", facts: [], mark: true }];
+  // The payload carries the issue's own facts but not its queue row (its
+  // relations with their states, its parent, its labels' and children's
+  // reads), so the issue is read too.
+  return [{ ...(write ?? { target, kind: "linear", facts: [] }), mark: true }];
 }
 
 function threadFact(payload: Payload): FactWrite | null {

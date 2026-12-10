@@ -60,6 +60,11 @@ const DEFAULT_BACKGROUND_BOUND_MS = 75 * 60_000;
 
 const unwrapped = new WeakMap<Tracker, Tracker>();
 
+/** Record the direct tracker beneath a hub-backed wrapper (`directTrackerOf`). */
+export function registerDirectTracker(wrapped: Tracker, direct: Tracker): void {
+  unwrapped.set(wrapped, direct);
+}
+
 /** Unwrap a hub-backed tracker to the direct tracker beneath it (for checks at use). */
 export function directTrackerOf(tracker: Tracker): Tracker {
   return unwrapped.get(tracker) ?? tracker;

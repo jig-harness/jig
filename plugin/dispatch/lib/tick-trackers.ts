@@ -25,12 +25,29 @@ import {
 } from "./linear-scopes.ts";
 
 /** The same adapter serves preloading and the repository's later interpretation. */
-function trackerFor(opened: OpenedRepo): Tracker {
+export function trackerFor(opened: OpenedRepo): Tracker {
   opened.tracker ??= openTracker(
     trackerConfigOf(opened.values, opened.repo.slug),
     opened.repo.path,
   );
   return opened.tracker;
+}
+
+/** The people whose queues a repository's pickups read: the machine's, where it picks up. */
+function servedPeople(repo: OpenedRepo, context: Pick<TickContext, "options">) {
+  return repo.stages.has("pickup")
+    ? (context.options.machine?.serve ?? [])
+    : [];
+}
+
+/** Whether a repository reads a tracker queue this tick: it picks up for people, or names its own identity. */
+export function readsQueue(
+  repo: OpenedRepo,
+  context: Pick<TickContext, "options">,
+): boolean {
+  return (
+    servedPeople(repo, context).length > 0 || repo.section.identity !== null
+  );
 }
 
 /** Whether some account has room for a pickup, by `records`: always without a machine file. */
@@ -98,10 +115,8 @@ export async function prepareTrackers(
   const origins = new Map<Tracker, OpenedRepo>();
   const needs = opened.flatMap((repo) => {
     try {
-      const people = repo.stages.has("pickup")
-        ? (context.options.machine?.serve ?? [])
-        : [];
-      if (people.length === 0 && repo.section.identity === null) return [];
+      const people = servedPeople(repo, context);
+      if (!readsQueue(repo, context)) return [];
       const tracker = trackerFor(repo);
       if (tracker.dispatchSource === undefined) return [];
       origins.set(tracker, repo);
