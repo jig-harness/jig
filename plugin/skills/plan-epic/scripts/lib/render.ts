@@ -18,6 +18,10 @@ import { byCode } from "./order.ts";
 import { createHash } from "node:crypto";
 import { swallow } from "../../../../shared/errors.ts";
 import { currentMs, isoFromMs, parseMs } from "../../../../shared/time.ts";
+import {
+  canonicalRenderBody,
+  canonicalTableLine,
+} from "./canonical-markdown.ts";
 import { executionPlan, renderPlanBlock } from "./execution-plan.ts";
 import { bands, criticalPath, type Edge, pointsOf, restrict } from "./graph.ts";
 import {
@@ -61,47 +65,6 @@ function readTableCell(s: string): string {
     .replace(/&gt;/g, ">")
     .replace(/&lt;/g, "<")
     .replace(/&amp;/g, "&");
-}
-
-/** a tracker's Markdown round-trip rewrites generated table syntax on save. */
-function canonicalTableLine(line: string): string {
-  // One tracker writes the delimiter row with two dashes, another (Jira's
-  // ADF round trip) with three and spaces.
-  if (
-    line === "| -- | -- | -- | -- | -- | -- |" ||
-    line === "| --- | --- | --- | --- | --- | --- |"
-  )
-    return "|---|---|---|---|---|---|";
-  if (!/^\| \d+[a-z]* \|/.test(line)) return line;
-  return line.replace(/\\([[\]])/g, "$1").replace(/&#10;/g, "<br>");
-}
-
-/**
- * A step-table row as the render hash reads it. `tableCell` writes entities
- * (`&amp;`) and a tracker may save them decoded (`&`) or keep them, so both
- * forms hash alike: `&`, `<` and `>` entities are decoded until the row stops
- * changing, canonicalizing the row after each decode. The pipe entity stays
- * encoded: a decoded pipe splits the row into extra columns that
- * `readTableCell` cannot read back, so that form must read as a hand edit
- * (`plan-stale`) rather than as current. The fixed point is deliberately
- * looser than `readTableCell`, which decodes exactly once: an edit that only
- * changes escaping (`&lt;` against `<`) is not detected as a hand edit.
- * Used only for hashing.
- */
-function hashLine(line: string): string {
-  let row = canonicalTableLine(line);
-  if (!/^\| \d+[a-z]* \|/.test(row)) return row;
-  for (;;) {
-    const next = canonicalTableLine(
-      row.replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&"),
-    );
-    if (next === row) return row;
-    row = next;
-  }
-}
-
-function hashBody(lines: string[]): string {
-  return lines.map(hashLine).join("\n");
 }
 
 function stepSuffix(index: number): string {
@@ -262,26 +225,23 @@ export function liveRenderHash(description: string): string | null {
   const stampIdx = section.findIndex((l) => STAMP_RE.test(l));
   if (stampIdx < 0) return null;
   const stamp = STAMP_RE.exec(section[stampIdx] as string);
-  if (
-    stamp?.[1] === "2" &&
-    (!stamp[2] ||
-      !section.includes(`Planned ${stamp[2].slice(0, 10)} by /plan-epic`))
-  )
-    return null;
+  const beforeStamp = section.slice(0, stampIdx);
+  if (stamp?.[1] === "2") {
+    const planned = stamp[2];
+    if (
+      !planned ||
+      !beforeStamp.some(
+        (line) =>
+          line.trim() === `Planned ${planned.slice(0, 10)} by /plan-epic`,
+      )
+    )
+      return null;
+  }
   // The stamp closes this skill's section. Text after it is a hand edit too,
   // and must not be invisible to the render hash.
   if (section.slice(stampIdx + 1).some((line) => line.trim() !== ""))
     return null;
-  const body = hashBody(section.slice(0, stampIdx))
-    .replace(/\s+$/, "")
-    // a tracker rewrites a saved `- ` bullet to `* ` on its own (this module's
-    // own header comment) — renderPlan only ever emits `- `, never `*`, so
-    // canonicalizing back before hashing means that harmless round-trip
-    // rewrite never reads as a hand edit the way any OTHER text change
-    // would. Matching renderPlan's own choice of marker, not a general
-    // Markdown normalizer.
-    .replace(/^\* /gm, "- ");
-  return h12(body.replace(/^Planned \d{4}-\d\d-\d\d by \/plan-epic\n\n/m, ""));
+  return h12(canonicalRenderBody(beforeStamp.join("\n")));
 }
 
 const byIdentifier = (a: { from: string; to: string }, b: typeof a) =>
@@ -581,15 +541,10 @@ export function renderPlan(
     "",
   ];
   const body = lines.join("\n");
-  // Trimmed before hashing so this matches liveRenderHash's own normalization
-  // of the text it extracts back out of a live description — the two must
-  // hash identically over identical content for `computeChangeset` to tell a
-  // trustworthy stamp from a hand-edited one.
-  const renderHash = h12(
-    hashBody(body.split("\n"))
-      .replace(/\s+$/, "")
-      .replace(/^Planned \d{4}-\d\d-\d\d by \/plan-epic\n\n/m, ""),
-  );
+  // Hashed through the same canonicalizer `liveRenderHash` applies so a
+  // tracker's Markdown round-trip (bullets, table reflow, blank lines,
+  // trailing whitespace) hashes identically while real edits do not.
+  const renderHash = h12(canonicalRenderBody(body));
   // A blank line first: glued to the last bullet it would parse as that item's continuation.
   return `${body}\n\`plan-epic:v2 planned=${plannedAt.slice(0, 16)}Z structure=${plannedStructureHash(snap, plan)} render=${renderHash}\``;
 }
@@ -889,7 +844,7 @@ const BULLET_READERS: Record<
 };
 
 function readBullet(r: Recovery, line: string): void {
-  const bullet = /^[*-]\s+(.+)$/.exec(line);
+  const bullet = /^[*+-]\s+(.+)$/.exec(line);
   if (!bullet) return;
   if (Object.hasOwn(BULLET_READERS, r.section))
     BULLET_READERS[r.section]?.(r.out, bullet[1] as string);

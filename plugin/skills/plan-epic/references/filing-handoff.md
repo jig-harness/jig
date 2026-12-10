@@ -143,6 +143,6 @@ a verified audit comment, make sure there is exactly one
 `## Filing plan complete (plan-epic)` comment with `Filing input comment: <id>`
 for the latest keyed filing-input comment: post it and read it back if absent.
 That lets a later planning run tell an earlier completed split from one whose
-children exist but whose blockers were never verified. Exit `4` or `14` is
+children exist but whose blockers were never verified. Exit `4`, `14` or `15` is
 unfinished even when the `## Execution Plan` heading is present: leave the
 completion comment absent and report the parent for recovery.

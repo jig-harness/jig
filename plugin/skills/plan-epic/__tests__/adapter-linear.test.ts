@@ -28,7 +28,7 @@ import {
   snapshotSettings,
 } from "../scripts/lib/tracker-read.ts";
 import { FakeLinear, fakeIssue } from "./adapter-linear-fixtures.ts";
-import { plan } from "./fixtures.ts";
+import { normalizeLikeLinear, plan } from "./fixtures.ts";
 
 const NOW = Date.parse("2026-09-26T00:00:00Z");
 const config = parseTrackerConfig({
@@ -57,7 +57,7 @@ function team() {
   // ENG-9 (canceled, outside the epic) blocks ENG-3: a stale blocker.
   // ENG-3 blocks ENG-2: live, and the plan below reverses it.
   linear.relate("blocks", "ENG-9", "ENG-3").relate("blocks", "ENG-3", "ENG-2");
-  linear.rewriteMarkdown = (text) => text.replace(/^- /gm, "* ");
+  linear.rewriteMarkdown = normalizeLikeLinear;
   const tracker = linearTracker({
     team: "ENG",
     states: config.states,
@@ -256,6 +256,9 @@ describe("apply over the Linear adapter", () => {
     const description = linear.issue("ENG-1").description;
     expect(description).toContain("## Execution Plan");
     expect(description).toContain("* ship it");
+    // Linear's simulated normalisation reflowed the step table on save.
+    expect(description).toMatch(/\| ---- \| -+/);
+    expect(description).toMatch(/\| 1\s+\|/);
     expect(description).toContain("```execution-plan-v1");
     // The block's edge is the relation just written and read back.
     expect(description).toContain('"from": "ENG-2"');
@@ -278,6 +281,9 @@ describe("apply over the Linear adapter", () => {
     await applyPlan(tracker, "ENG-1", thePlan, first.digest, ctx, () => NOW);
 
     linear.seen.length = 0;
+    const commentsBefore = linear.comments.filter(
+      (c) => c.issue === "ENG-1",
+    ).length;
     const third = await applyPlan(
       tracker,
       "ENG-1",
@@ -288,7 +294,11 @@ describe("apply over the Linear adapter", () => {
     );
     expect(third.applied).toEqual([]);
     expect(third.pendingApproval).toEqual([]);
+    expect(third.residue).toEqual([]);
     expect(linear.writes()).toEqual([]);
+    expect(linear.comments.filter((c) => c.issue === "ENG-1")).toHaveLength(
+      commentsBefore,
+    );
 
     const snap = await fetchSnapshot(tracker, "ENG-1", { ...ctx, nowMs: NOW });
     expect(computeChangeset(snap, thePlan, NOW).rows).toEqual([]);

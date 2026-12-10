@@ -329,6 +329,12 @@ export interface LaunchExit {
   usage?: string; // a drive's exit on drive.ts's usage error: the end of its message, one line
   /** For a Codex pass: the session id it printed at its start, which finds its transcript (`transcript-copy.ts`). */
   session?: string;
+  /**
+   * The model the stage's command line names, as the wrapper resolved or read
+   * it; `null` when it names none. Absent on an exit written before this was
+   * recorded, or one the wrapper could not learn it for.
+   */
+  model?: string | null;
 }
 
 export type LaunchState =

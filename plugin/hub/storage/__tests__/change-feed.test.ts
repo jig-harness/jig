@@ -3,9 +3,10 @@
  * and change wait port: a held call answers within its hold when nothing
  * moved, an applied delivery, a re-validation and a sweep each bump the
  * target and wake the call held for it, a host's 33rd held call is
- * refused, the watch credential reaches `changes` and nothing else, and a
- * call that meets another writer's lock waits for it to take its hold, or
- * is told to try again shortly when the lock outlasts that wait.
+ * refused, the watch credential reaches `changes` and `read` and nothing
+ * else, and a call that meets another writer's lock waits for it to take
+ * its hold, or is told to try again shortly when the lock outlasts that
+ * wait.
  */
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
@@ -612,7 +613,7 @@ async function holding(ports: HubPorts, count: number): Promise<void> {
   throw new Error(`the host did not hold ${count} calls within 5 seconds`);
 }
 
-test("a host holds its scope call and 31 watch calls, and its 33rd held call is refused with a code; the watch credential reaches only changes", async () => {
+test("a host holds its scope call and 31 watch calls, and its 33rd held call is refused with a code; the watch credential reaches only changes and read", async () => {
   const { ports, call, cursor, watch } = await feed(store());
   const held = await cursor({ scope: true });
   const subscription = { scope: true, cursor: held };
@@ -680,9 +681,9 @@ test("a host holds its scope call and 31 watch calls, and its 33rd held call is 
   for (const [path, body] of [
     ["hello", hello],
     ["report", report],
-    ["read", read],
   ] as const)
     expect((await call(path, body, watch)).status).toBe(401);
+  expect((await call("read", read, watch)).status).toBe(200);
   expect((await call("hello", hello)).body).toMatchObject({
     capabilities: [
       "report-v1",

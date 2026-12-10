@@ -17,7 +17,9 @@
  * 4 partial apply or residue after apply · 5 to 12 a tracker failure class,
  * passed through unchanged · 13 lint found a blocking (`error`-severity)
  * finding · 14 apply's rows landed but the audit comment failed to post (see
- * the report for exactly what applied; it will not be retried).
+ * the report for exactly what applied; it will not be retried) · 15 the
+ * tracker changed the rendered plan section on save so its read-back could not
+ * be verified (do not retry blindly; inspect the saved section first).
  */
 
 import { readFileSync, writeFileSync } from "node:fs";
