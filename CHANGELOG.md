@@ -404,6 +404,16 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.404.0] - 2026-12-10
+
+Serve a multi-host dispatch dashboard through the hub's source feed (`/feed`), filtered per viewer grant, showing every host's work stamped with its host and the hub's health beside its enrolled hosts.
+
+### Added
+
+- Serve `/feed` on the hub's feed listener (its private Unix socket or secret-guarded loopback port, never the webhook tunnel) with per-host-partition cached projections (`hub_feed_projections`), `hello`, `snapshot`, `changes`, `log.rows`, `receipt.get` and `thread.get`, and per-viewer repository grants (`feed.grants`) applied and audited in `hub_enrollment_audit` when the hub starts. **Consumer action:** advised at machine. No viewer is granted by default, so to use the feed name each viewer in the hub settings' `feed.grants` and restart the hub.
+- Add `dashboard.hub` (`socket` or `url`, optional `secret_file` and `viewer`) to `jig dispatch dashboard` so a dashboard server can read every enrolled host through the hub without a local dispatcher database, forwarding each viewer's front identity on `dashboard.socket`. **Consumer action:** none.
+- Display each fact's reporting host stamp across Needs you, Merge, Running, Queue, Settled and History, merge Needs you across hosts, show hub health beside enrolled hosts, and enforce `http:`/`https:` scheme checks on reported links while keeping reported comment markup inert. **Consumer action:** none.
+
 ## [0.403.0] - 2026-12-10
 
 Dispatcher work-batch grouping now runs after enforced priority filtering and ranking, keeps batches within one priority lane, and uses footprint readings to avoid in-flight overlap poisoning and prefer co-overlapping or same-epic siblings.
@@ -14502,7 +14512,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.403.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.404.0...HEAD
+[0.404.0]: https://github.com/jig-harness/jig/compare/v0.403.0...v0.404.0
 [0.403.0]: https://github.com/jig-harness/jig/compare/v0.402.1...v0.403.0
 [0.402.1]: https://github.com/jig-harness/jig/compare/v0.402.0...v0.402.1
 [0.402.0]: https://github.com/jig-harness/jig/compare/v0.401.0...v0.402.0
