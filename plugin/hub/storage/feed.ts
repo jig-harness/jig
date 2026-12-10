@@ -88,10 +88,18 @@ function parseProjection(text: string): HostRepoProjection | null {
   return parsed.value as HostRepoProjection;
 }
 
-function decodeStoredGrant(viewer: string, encoded: string): ViewerGrant {
+function decodeStoredGrant(
+  viewer: string,
+  encoded: string,
+): ViewerGrant | null {
   const parsed = parseGrantRepositories(encoded);
-  if (parsed === null)
-    throw new Defect(`stored viewer grant for ${viewer} is not valid JSON`);
+  if (parsed === null) {
+    dropped(
+      new Defect(`stored viewer grant for ${viewer} is malformed`),
+      "a malformed viewer grant row grants nothing; the other viewers keep theirs",
+    );
+    return null;
+  }
   return { viewer, repositories: parsed };
 }
 
@@ -148,9 +156,15 @@ const syncViewerGrantsImpl = implement(
     return ok({
       statements: [readExisting, removeViewer, upsertViewer, insertAudit],
       run: () => {
-        const previous: ViewerGrant[] = readExisting
-          .all()
-          .map((row) => decodeStoredGrant(row.viewer, row.repositories));
+        // A malformed row stands as an empty grant, so the diff rewrites or
+        // removes it.
+        const previous: ViewerGrant[] = readExisting.all().map(
+          (row) =>
+            decodeStoredGrant(row.viewer, row.repositories) ?? {
+              viewer: row.viewer,
+              repositories: [],
+            },
+        );
         const changes = diffViewerGrants(previous, grants);
         for (const change of changes) {
           if (change.after === null) {
@@ -190,7 +204,11 @@ const readViewerGrantsImpl = implement(readViewerGrants, (db, partition) => {
   return ok({
     statements: [read],
     run: () =>
-      read.all().map((row) => decodeStoredGrant(row.viewer, row.repositories)),
+      read
+        .all()
+        .flatMap(
+          (row) => decodeStoredGrant(row.viewer, row.repositories) ?? [],
+        ),
   });
 });
 
