@@ -76,6 +76,7 @@ import type { HubHeld, HubTick } from "./hub-tick.ts";
 import { pool } from "./pool.ts";
 import { trackerConfigOf } from "./section.ts";
 import type { TickBound } from "./sources/bounded.ts";
+import type { TickContext } from "./tick-context.ts";
 import { releaseStationOn } from "./release-handoff.ts";
 import { type ForgeRead, type ForgeReads, readForge } from "./tick-forge.ts";
 import type { OpenedRepo } from "./tick-observe.ts";
@@ -202,6 +203,56 @@ function withHeld(read: ForgeRead, served: ForgeReads): ForgeRead {
     ...(threadsHeld === undefined ? {} : { threadsHeld }),
     ...(filesHeld === undefined ? {} : { filesHeld }),
   };
+}
+
+type WrappedTracker = ReturnType<typeof wrapGitHubTracker>;
+
+/**
+ * The tracker wrapper one opened repository reads its queue through, or null
+ * when it is not a board-less GitHub Issues repository the hub can serve.
+ */
+function wrappedOpenedTracker(
+  one: OpenedRepo,
+  context: TickContext,
+  hub: HubReads,
+  lookupRepository: (slug: string) => Promise<HeldRepository | null>,
+  bound: TickBound | undefined,
+): WrappedTracker | null {
+  const people =
+    one.stages?.has("pickup") === true
+      ? (context.options?.machine?.serve ?? [])
+      : [];
+  if (
+    one.values === undefined ||
+    (people.length === 0 && (one.section?.identity ?? null) === null)
+  )
+    return null;
+  let issueRepo: string | null = null;
+  try {
+    const config = trackerConfigOf(one.values, one.repo.slug);
+    if (config.adapter !== "github" || config.github.project !== null)
+      return null;
+    issueRepo = config.github.repository;
+    if (issueRepo === null) return null;
+    one.tracker ??= openTracker(config, one.repo.path);
+  } catch (error) {
+    swallow(
+      error,
+      "hub GitHub Issues tracker setup; the repository read reports configuration failures",
+    );
+    return null;
+  }
+  const targetRepo = issueRepo;
+  return wrapGitHubTracker({
+    direct: one.tracker,
+    hub,
+    issueRepo: targetRepo,
+    getRepository: async () =>
+      (await lookupRepository(targetRepo))?.held ?? null,
+    nowMs: context.nowMs,
+    freshnessBoundMs: FRESHNESS_BOUND_MS.background,
+    bound,
+  });
 }
 
 /** What the hub's view reads beside the hub: the tick's own reads and bound, for the forge part. */
@@ -354,41 +405,14 @@ export function hubWorldView(
     },
     async gatherQueues(opened, context) {
       for (const one of opened) {
-        const people =
-          one.stages?.has("pickup") === true
-            ? (context.options?.machine?.serve ?? [])
-            : [];
-        if (
-          one.values === undefined ||
-          (people.length === 0 && (one.section?.identity ?? null) === null)
-        )
-          continue;
-        let issueRepo: string | null = null;
-        try {
-          const config = trackerConfigOf(one.values, one.repo.slug);
-          if (config.adapter !== "github" || config.github.project !== null)
-            continue;
-          issueRepo = config.github.repository;
-          if (issueRepo === null) continue;
-          one.tracker ??= openTracker(config, one.repo.path);
-        } catch (error) {
-          swallow(
-            error,
-            "hub GitHub Issues tracker setup; the repository read reports configuration failures",
-          );
-          continue;
-        }
-        const targetRepo = issueRepo;
-        const wrapped = wrapGitHubTracker({
-          direct: one.tracker,
+        const wrapped = wrappedOpenedTracker(
+          one,
+          context,
           hub,
-          issueRepo: targetRepo,
-          getRepository: async () =>
-            (await repository(targetRepo))?.held ?? null,
-          nowMs: context.nowMs,
-          freshnessBoundMs: FRESHNESS_BOUND_MS.background,
-          bound: own?.bound,
-        });
+          repository,
+          own?.bound,
+        );
+        if (wrapped === null) continue;
         one.tracker = wrapped.tracker;
         trackerSessions.set(one.repo.path, wrapped.notServed);
       }

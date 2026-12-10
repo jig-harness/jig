@@ -109,6 +109,78 @@ interface IssueCopies {
   readonly unheld: Map<number, string>;
 }
 
+function classifySlots(
+  batch: readonly number[],
+  answer: readonly (HubReadSlot | null)[],
+  found: IssueCopies,
+  why: (n: number) => string | undefined,
+): HeldOutcome<number[]> {
+  const deferred: number[] = [];
+  for (const [index, num] of batch.entries()) {
+    const slot = answer[index] ?? null;
+    if (slot === READ_OVERSIZED) found.oversized.push(num);
+    else if (slot === READ_DEFERRED) deferred.push(num);
+    else if (slot === null)
+      found.unheld.set(num, why(num) ?? "the hub holds no copy of it");
+    else if (slot.target !== `issue:${num}`)
+      return failed(
+        "malformed",
+        `the hub answered ${slot.target} for issue #${num}`,
+      );
+    else found.held.set(num, slot);
+  }
+  return ok(deferred);
+}
+
+type PageReader = (
+  batch: number[],
+  continuing?: boolean,
+) => Promise<HeldOutcome<void>>;
+
+async function readDeferred(
+  deferred: readonly number[],
+  batchLength: number,
+  page: PageReader,
+): Promise<HeldOutcome<void>> {
+  const size = Math.max(1, batchLength - deferred.length);
+  const next: Promise<HeldOutcome<void>>[] = [];
+  for (let at = 0; at < deferred.length; at += size)
+    next.push(page(deferred.slice(at, at + size), true));
+  return (
+    (await Promise.all(next)).find((result) => !result.ok) ?? ok(undefined)
+  );
+}
+
+type NoteNotServed = (
+  code: "not-held" | "malformed",
+  reason: string,
+  onHome?: boolean,
+) => void;
+
+function noteMissingCopy(
+  copies: IssueCopies,
+  entry: { readonly key: string; readonly number: number },
+  oversized: ReadonlySet<number>,
+  onHome: boolean,
+  note: NoteNotServed,
+): void {
+  if (oversized.has(entry.number)) {
+    note(
+      "not-held",
+      `the hub's copy of issue #${entry.number} is too large for an answer`,
+      onHome,
+    );
+    return;
+  }
+  const unheld = copies.unheld.get(entry.number);
+  if (unheld !== undefined)
+    note(
+      "not-held",
+      `the hub holds no copy of issue #${entry.number} inside its bound: ${unheld}`,
+      onHome,
+    );
+}
+
 async function readHubIssues(
   hub: HubReads,
   repository: string,
@@ -143,30 +215,12 @@ async function readHubIssues(
     const answer = await (continuing ? continuations.run(ask) : ask());
     if (answer === null || answer.length !== batch.length)
       return failed("not-held", "the hub answered no read of the issues");
-    const deferred: number[] = [];
-    for (const [index, num] of batch.entries()) {
-      const slot: HubReadSlot = answer[index] ?? null;
-      if (slot === READ_OVERSIZED) found.oversized.push(num);
-      else if (slot === READ_DEFERRED) deferred.push(num);
-      else if (slot === null)
-        found.unheld.set(num, why(num) ?? "the hub holds no copy of it");
-      else if (slot.target !== `issue:${num}`)
-        return failed(
-          "malformed",
-          `the hub answered ${slot.target} for issue #${num}`,
-        );
-      else found.held.set(num, slot);
-    }
-    if (deferred.length === 0) return ok(undefined);
+    const slots = classifySlots(batch, answer, found, why);
+    if (!slots.ok) return slots;
+    if (slots.value.length === 0) return ok(undefined);
     if (batch.length === 1)
       return failed("malformed", "the hub deferred a single issue");
-    const size = Math.max(1, batch.length - deferred.length);
-    const next: Promise<HeldOutcome<void>>[] = [];
-    for (let at = 0; at < deferred.length; at += size)
-      next.push(page(deferred.slice(at, at + size), true));
-    return (
-      (await Promise.all(next)).find((result) => !result.ok) ?? ok(undefined)
-    );
+    return await readDeferred(slots.value, batch.length, page);
   }
 
   const batches: Promise<HeldOutcome<void>>[] = [];
@@ -196,6 +250,93 @@ function createdDesc(a: DispatchRawIssue, b: DispatchRawIssue): number {
       ? b.value.number
       : 0;
   return nb - na;
+}
+
+function childSubIssues(
+  value: Record<string, unknown>,
+  key: string,
+): HeldOutcome<unknown[]> {
+  const subIssues = isRecord(value.subIssues) ? value.subIssues : null;
+  const info = isRecord(subIssues?.pageInfo) ? subIssues.pageInfo : null;
+  if (!Array.isArray(subIssues?.nodes) || info?.hasNextPage !== false)
+    return failed(
+      info?.hasNextPage === true ? "not-held" : "malformed",
+      info?.hasNextPage === true
+        ? `the hub's copy of ${key} has truncated sub-issues`
+        : `the hub's copy of ${key} has unreadable sub-issues`,
+    );
+  return ok(subIssues.nodes);
+}
+
+function childKeyOf(
+  node: unknown,
+  key: string,
+  homeRepo: string,
+): HeldOutcome<string | null> {
+  if (!isRecord(node) || typeof node.state !== "string")
+    return failed(
+      "malformed",
+      `the hub's copy of ${key} contains an unreadable sub-issue`,
+    );
+  if (node.state !== "OPEN") return ok(null);
+  const num = node.number;
+  const childRepo = isRecord(node.repository)
+    ? node.repository.nameWithOwner
+    : null;
+  if (
+    typeof num !== "number" ||
+    !Number.isSafeInteger(num) ||
+    num < 1 ||
+    typeof childRepo !== "string" ||
+    childRepo === ""
+  )
+    return failed(
+      "malformed",
+      `the hub's copy of ${key} contains a sub-issue without a valid number or repository`,
+    );
+  return ok(canonicalKey(childRepo, num, homeRepo));
+}
+
+function collectChildKeys(
+  value: Record<string, unknown>,
+  key: string,
+  homeRepo: string,
+): HeldOutcome<string[]> {
+  const nodes = childSubIssues(value, key);
+  if (!nodes.ok) return nodes;
+  const childKeys: string[] = [];
+  for (const node of nodes.value) {
+    const childKey = childKeyOf(node, key, homeRepo);
+    if (!childKey.ok) return childKey;
+    if (childKey.value !== null) childKeys.push(childKey.value);
+  }
+  return ok(childKeys);
+}
+
+function openChildRows(
+  childKeys: readonly string[],
+  found: ReadonlyMap<string, DispatchRawIssue>,
+): { readonly open: DispatchRawIssue[]; readonly missing: string[] } {
+  const open: DispatchRawIssue[] = [];
+  const missing: string[] = [];
+  for (const childKey of childKeys) {
+    const row = found.get(childKey);
+    if (row === undefined || !isRecord(row.value)) {
+      missing.push(childKey);
+      continue;
+    }
+    if (row.value.state === "OPEN") open.push(row);
+  }
+  return { open, missing };
+}
+
+function mergeChildren(
+  open: DispatchRawIssue[],
+  directRows: readonly DispatchRawIssue[],
+): DispatchRawIssue[] {
+  const seen = new Set(open.map((row) => row.identifier));
+  for (const row of directRows) if (!seen.has(row.identifier)) open.push(row);
+  return open;
 }
 
 export interface WrapGitHubTrackerOptions {
@@ -231,7 +372,7 @@ export function wrapGitHubTracker(options: WrapGitHubTrackerOptions): {
   const freshnessMs = options.freshnessBoundMs ?? DEFAULT_BACKGROUND_BOUND_MS;
   const recorded: HubNotServed[] = [];
   const seenNotes = new Set<string>();
-  const noteNotServed = (
+  const noteNotServed: NoteNotServed = (
     code: "not-held" | "malformed",
     reason: string,
     onHome = true,
@@ -327,21 +468,13 @@ export function wrapGitHubTracker(options: WrapGitHubTrackerOptions): {
         for (const entry of entries) {
           const held = copies.value.held.get(entry.number);
           if (held === undefined) {
-            if (oversizedSet.has(entry.number))
-              noteNotServed(
-                "not-held",
-                `the hub's copy of issue #${entry.number} is too large for an answer`,
-                onHome,
-              );
-            else {
-              const unheld = copies.value.unheld.get(entry.number);
-              if (unheld !== undefined)
-                noteNotServed(
-                  "not-held",
-                  `the hub holds no copy of issue #${entry.number} inside its bound: ${unheld}`,
-                  onHome,
-                );
-            }
+            noteMissingCopy(
+              copies.value,
+              entry,
+              oversizedSet,
+              onHome,
+              noteNotServed,
+            );
             missing.push(entry.key);
             continue;
           }
@@ -490,68 +623,21 @@ export function wrapGitHubTracker(options: WrapGitHubTrackerOptions): {
       const parent = found.get(key);
       if (parent === undefined || !isRecord(parent.value))
         return directSource.children(key, opts);
-      const subIssues = isRecord(parent.value.subIssues)
-        ? parent.value.subIssues
-        : null;
-      const info = isRecord(subIssues?.pageInfo) ? subIssues.pageInfo : null;
-      if (!Array.isArray(subIssues?.nodes) || info?.hasNextPage !== false) {
-        noteNotServed(
-          info?.hasNextPage === true ? "not-held" : "malformed",
-          info?.hasNextPage === true
-            ? `the hub's copy of ${key} has truncated sub-issues`
-            : `the hub's copy of ${key} has unreadable sub-issues`,
-        );
+      const childKeys = collectChildKeys(parent.value, key, issueRepo);
+      if (!childKeys.ok) {
+        noteNotServed(childKeys.failure.code, childKeys.failure.reason);
         return directSource.children(key, opts);
       }
-      const childKeys: string[] = [];
-      for (const node of subIssues.nodes) {
-        if (!isRecord(node) || typeof node.state !== "string") {
-          noteNotServed(
-            "malformed",
-            `the hub's copy of ${key} contains an unreadable sub-issue`,
-          );
-          return directSource.children(key, opts);
-        }
-        if (node.state !== "OPEN") continue;
-        const num = node.number;
-        const childRepo = isRecord(node.repository)
-          ? node.repository.nameWithOwner
-          : null;
-        if (
-          typeof num !== "number" ||
-          !Number.isSafeInteger(num) ||
-          num < 1 ||
-          typeof childRepo !== "string" ||
-          childRepo === ""
-        ) {
-          noteNotServed(
-            "malformed",
-            `the hub's copy of ${key} contains a sub-issue without a valid number or repository`,
-          );
-          return directSource.children(key, opts);
-        }
-        childKeys.push(canonicalKey(childRepo, num, issueRepo));
-      }
-      if (childKeys.length === 0) return [];
-      const resolved = await hubIssuesByKey(childKeys);
-      const openChildren: DispatchRawIssue[] = [];
-      const missing: string[] = [];
-      for (const childKey of childKeys) {
-        const row = resolved.found.get(childKey);
-        if (row === undefined || !isRecord(row.value)) {
-          missing.push(childKey);
-          continue;
-        }
-        if (row.value.state === "OPEN") openChildren.push(row);
-      }
+      if (childKeys.value.length === 0) return [];
+      const resolved = await hubIssuesByKey(childKeys.value);
+      const children = openChildRows(childKeys.value, resolved.found);
       // A child the hub did not serve is read directly, as `issues()` does for
       // the keys it could not serve: the copies it did serve are kept.
-      if (missing.length === 0) return openChildren;
-      const directRows = await directSource.children(key, opts);
-      const seen = new Set(openChildren.map((row) => row.identifier));
-      for (const row of directRows)
-        if (!seen.has(row.identifier)) openChildren.push(row);
-      return openChildren;
+      if (children.missing.length === 0) return children.open;
+      return mergeChildren(
+        children.open,
+        await directSource.children(key, opts),
+      );
     },
   };
 

@@ -22,6 +22,7 @@
 import { ok } from "../../shared/outcome.ts";
 import { outboundFailure } from "../../shared/outbound/failure.ts";
 import type { JsonValue } from "./operations.ts";
+import type { OutboundFailure } from "../../shared/outbound/failure.ts";
 import type { OutboundAnswer, OutboundOutcome } from "./outbound.ts";
 import type { UnitContext } from "./unit.ts";
 import { record, sourceVersion } from "./world-facts.ts";
@@ -188,42 +189,46 @@ interface ParsedStores {
   readonly complete: boolean;
 }
 
-function parseIssueStores(
-  repo: Record<string, unknown>,
-): OutboundOutcome<ParsedStores> {
-  const typesRaw = repo.issueTypes;
-  const fieldsRaw = repo.issueFields;
-  if (typesRaw === undefined || fieldsRaw === undefined)
-    return invalid(
-      "the hub's assigned-issues answer lacks issueTypes or issueFields",
-    );
-  const typesConn = typesRaw === null ? null : record(typesRaw);
-  const fieldsConn = fieldsRaw === null ? null : record(fieldsRaw);
-  const typesInfo = typesConn === null ? null : record(typesConn.pageInfo);
-  const fieldsInfo = fieldsConn === null ? null : record(fieldsConn.pageInfo);
-  if (
-    (typesRaw !== null &&
-      (!Array.isArray(typesConn?.nodes) ||
-        typeof typesInfo?.hasNextPage !== "boolean")) ||
-    (fieldsRaw !== null &&
-      (!Array.isArray(fieldsConn?.nodes) ||
-        typeof fieldsInfo?.hasNextPage !== "boolean"))
-  )
-    return invalid(
-      "the hub's assigned-issues answer has malformed issueTypes or issueFields",
-    );
-  const types: Array<{ id: string; name: string }> = [];
-  let unrecognised = false;
-  const typeNodes = Array.isArray(typesConn?.nodes) ? typesConn.nodes : [];
-  for (const node of typeNodes) {
+function parseStoreTypes(
+  nodes: unknown[],
+): OutboundOutcome<ParsedStores["types"]> {
+  const types: ParsedStores["types"] = [];
+  for (const node of nodes) {
     const item = record(node);
     if (typeof item?.id !== "string" || typeof item.name !== "string")
       return invalid("the hub's assigned-issues issueType lacks id or name");
     types.push({ id: item.id, name: item.name });
   }
+  return ok(types);
+}
+
+function parseStoreOptions(
+  raw: unknown,
+): OutboundOutcome<Array<{ id: string; name: string }>> {
+  const options: Array<{ id: string; name: string }> = [];
+  if (raw === undefined || raw === null) return ok(options);
+  if (!Array.isArray(raw))
+    return invalid(
+      "the hub's assigned-issues issueField options is not an array",
+    );
+  for (const opt of raw) {
+    const option = record(opt);
+    if (typeof option?.id !== "string" || typeof option.name !== "string")
+      return invalid(
+        "the hub's assigned-issues issueField option lacks id or name",
+      );
+    options.push({ id: option.id, name: option.name });
+  }
+  return ok(options);
+}
+
+function parseStoreFields(nodes: unknown[]): OutboundOutcome<{
+  fields: ParsedStores["fields"];
+  unrecognised: boolean;
+}> {
   const fields: ParsedStores["fields"] = [];
-  const fieldNodes = Array.isArray(fieldsConn?.nodes) ? fieldsConn.nodes : [];
-  for (const node of fieldNodes) {
+  let unrecognised = false;
+  for (const node of nodes) {
     const item = record(node);
     if (item === null)
       return invalid("the hub's assigned-issues issueField is not an object");
@@ -242,35 +247,74 @@ function parseIssueStores(
       return invalid(
         "the hub's assigned-issues issueField lacks id, name, or dataType",
       );
-    const options: Array<{ id: string; name: string }> = [];
-    if (item.options !== undefined && item.options !== null) {
-      if (!Array.isArray(item.options))
-        return invalid(
-          "the hub's assigned-issues issueField options is not an array",
-        );
-      for (const opt of item.options) {
-        const option = record(opt);
-        if (typeof option?.id !== "string" || typeof option.name !== "string")
-          return invalid(
-            "the hub's assigned-issues issueField option lacks id or name",
-          );
-        options.push({ id: option.id, name: option.name });
-      }
-    }
+    const options = parseStoreOptions(item.options);
+    if (!options.ok) return options;
     fields.push({
       id: item.id,
       name: item.name,
       dataType: item.dataType,
-      options,
+      options: options.value,
     });
   }
+  return ok({ fields, unrecognised });
+}
+
+interface StoreConnections {
+  readonly typesInfo: Record<string, unknown> | null;
+  readonly fieldsInfo: Record<string, unknown> | null;
+  readonly typeNodes: unknown[];
+  readonly fieldNodes: unknown[];
+}
+
+function storeConnections(
+  typesRaw: unknown,
+  fieldsRaw: unknown,
+): OutboundOutcome<StoreConnections> {
+  const typesConn = typesRaw === null ? null : record(typesRaw);
+  const fieldsConn = fieldsRaw === null ? null : record(fieldsRaw);
+  const typesInfo = typesConn === null ? null : record(typesConn.pageInfo);
+  const fieldsInfo = fieldsConn === null ? null : record(fieldsConn.pageInfo);
+  if (
+    (typesRaw !== null &&
+      (!Array.isArray(typesConn?.nodes) ||
+        typeof typesInfo?.hasNextPage !== "boolean")) ||
+    (fieldsRaw !== null &&
+      (!Array.isArray(fieldsConn?.nodes) ||
+        typeof fieldsInfo?.hasNextPage !== "boolean"))
+  )
+    return invalid(
+      "the hub's assigned-issues answer has malformed issueTypes or issueFields",
+    );
   return ok({
-    types,
-    fields,
+    typesInfo,
+    fieldsInfo,
+    typeNodes: Array.isArray(typesConn?.nodes) ? typesConn.nodes : [],
+    fieldNodes: Array.isArray(fieldsConn?.nodes) ? fieldsConn.nodes : [],
+  });
+}
+
+function parseIssueStores(
+  repo: Record<string, unknown>,
+): OutboundOutcome<ParsedStores> {
+  const typesRaw = repo.issueTypes;
+  const fieldsRaw = repo.issueFields;
+  if (typesRaw === undefined || fieldsRaw === undefined)
+    return invalid(
+      "the hub's assigned-issues answer lacks issueTypes or issueFields",
+    );
+  const conns = storeConnections(typesRaw, fieldsRaw);
+  if (!conns.ok) return conns;
+  const types = parseStoreTypes(conns.value.typeNodes);
+  if (!types.ok) return types;
+  const parsedFields = parseStoreFields(conns.value.fieldNodes);
+  if (!parsedFields.ok) return parsedFields;
+  return ok({
+    types: types.value,
+    fields: parsedFields.value.fields,
     complete:
-      !unrecognised &&
-      typesInfo?.hasNextPage !== true &&
-      fieldsInfo?.hasNextPage !== true,
+      !parsedFields.value.unrecognised &&
+      conns.value.typesInfo?.hasNextPage !== true &&
+      conns.value.fieldsInfo?.hasNextPage !== true,
   });
 }
 
@@ -337,10 +381,16 @@ interface ParsedGraphQLIssue {
   readonly write: TargetWrite;
 }
 
-function parseGraphQLIssue(
-  value: unknown,
-  confirmed: boolean,
-): OutboundOutcome<ParsedGraphQLIssue> {
+interface ParsedIssueCore {
+  readonly node: Record<string, unknown>;
+  readonly number: number;
+  readonly version: number;
+  readonly open: boolean;
+  readonly title: string;
+  readonly createdAt: string;
+}
+
+function parseIssueCore(value: unknown): OutboundOutcome<ParsedIssueCore> {
   const node = record(value);
   const number = node?.number;
   const version = sourceVersion(node?.updatedAt);
@@ -363,17 +413,34 @@ function parseGraphQLIssue(
     return invalid(
       "the hub's GraphQL issue lacks its number, state or version",
     );
+  return ok({
+    node,
+    number,
+    version,
+    open: state === "OPEN",
+    title,
+    createdAt,
+  });
+}
 
+interface ParsedIssueMembers {
+  readonly labelNames: string[];
+  readonly logins: string[];
+  readonly truncated: boolean;
+}
+
+function parseIssueMembers(
+  node: Record<string, unknown>,
+): OutboundOutcome<ParsedIssueMembers> {
   const labelsConn = record(node.labels);
   const assigneesConn = record(node.assignees);
-  const assigneesInfo = record(assigneesConn?.pageInfo);
+  const info = record(assigneesConn?.pageInfo);
   if (
     !Array.isArray(labelsConn?.nodes) ||
     !Array.isArray(assigneesConn?.nodes) ||
-    typeof assigneesInfo?.hasNextPage !== "boolean"
+    typeof info?.hasNextPage !== "boolean"
   )
     return invalid("the hub's GraphQL issue lacks labels or assignees");
-
   const labelNames: string[] = [];
   for (const label of labelsConn.nodes) {
     const name = record(label)?.name;
@@ -388,9 +455,15 @@ function parseGraphQLIssue(
       return invalid("the hub's GraphQL issue assignee lacks its login");
     logins.push(login);
   }
+  return ok({ labelNames, logins, truncated: info.hasNextPage });
+}
 
-  const open = state === "OPEN";
-  const facts: FactWrite[] = [
+function issueFacts(
+  core: ParsedIssueCore,
+  members: ParsedIssueMembers,
+): FactWrite[] {
+  const { node, number, version, open, title, createdAt } = core;
+  return [
     { fact: "number", value: number, version },
     { fact: "title", value: title, version },
     { fact: "state", value: open ? "open" : "closed", version },
@@ -403,25 +476,37 @@ function parseGraphQLIssue(
     { fact: "created", value: createdAt, version },
     {
       fact: "labels",
-      value: [...new Set(labelNames)].sort((a, b) => a.localeCompare(b)),
+      value: [...new Set(members.labelNames)].sort((a, b) =>
+        a.localeCompare(b),
+      ),
       version,
     },
     {
       fact: "assignees",
-      value: [...new Set(logins)].sort((a, b) => a.localeCompare(b)),
+      value: [...new Set(members.logins)].sort((a, b) => a.localeCompare(b)),
       version,
     },
     { fact: DISPATCH_ROW_FACT, value: node as JsonValue, version },
   ];
+}
+
+function parseGraphQLIssue(
+  value: unknown,
+  confirmed: boolean,
+): OutboundOutcome<ParsedGraphQLIssue> {
+  const core = parseIssueCore(value);
+  if (!core.ok) return core;
+  const members = parseIssueMembers(core.value.node);
+  if (!members.ok) return members;
   return ok({
-    number,
-    logins,
-    assigneesTruncated: assigneesInfo.hasNextPage,
+    number: core.value.number,
+    logins: members.value.logins,
+    assigneesTruncated: members.value.truncated,
     write: {
-      target: githubIssueTarget(number),
+      target: githubIssueTarget(core.value.number),
       kind: "issue",
-      facts,
-      open: { value: open, version },
+      facts: issueFacts(core.value, members.value),
+      open: { value: core.value.open, version: core.value.version },
       ...(confirmed ? { confirmed: true } : {}),
     },
   });
@@ -457,22 +542,77 @@ function fatalAssignedCode(code: string, aborted: boolean): boolean {
  * failures and caps past `ASSIGNED_ISSUE_PAGES` to `null` facts so open PRs
  * and merges on the repository read still stand.
  */
-export async function readAssignedGitHubIssues(
+interface AssignedPages {
+  readonly nodes: Record<string, unknown>[];
+  readonly stores: ParsedStores | null;
+  readonly degraded: boolean;
+}
+
+interface AssignedPage {
+  readonly nodes: Record<string, unknown>[];
+  readonly stores: ParsedStores | null;
+  readonly next: string | null;
+}
+
+function assignedPage(
+  answer: OutboundAnswer,
+  first: boolean,
+): OutboundOutcome<AssignedPage> {
+  const repo = record(record(answer.body)?.repository);
+  if (repo === null)
+    return invalid("the hub's assigned-issues answer lacks its repository");
+  let stores: ParsedStores | null = null;
+  if (first) {
+    const parsedStores = parseIssueStores(repo);
+    if (!parsedStores.ok) return parsedStores;
+    stores = parsedStores.value;
+  }
+  const conn = graphqlConnection(repo.issues, "assigned issues");
+  if (!conn.ok) return conn;
+  const nodes: Record<string, unknown>[] = [];
+  for (const item of conn.value.nodes) {
+    const node = record(item);
+    if (node === null)
+      return invalid("the hub's assigned-issues page contains a non-object");
+    nodes.push(node);
+  }
+  return ok({ nodes, stores, next: conn.value.next });
+}
+
+function unansweredPage(
+  answer: { readonly ok: false; readonly failure: OutboundFailure },
+  aborted: boolean,
+  nodes: readonly Record<string, unknown>[],
+  stores: ParsedStores | null,
+): OutboundOutcome<AssignedPages> {
+  if (fatalAssignedCode(answer.failure.code, aborted))
+    return { ok: false, failure: answer.failure };
+  return ok({ nodes: [...nodes], stores, degraded: true });
+}
+
+function firstVisit(
+  next: string,
+  visited: Set<string>,
+): OutboundFailure | null {
+  if (visited.has(next))
+    return invalid("the hub's assigned-issues pagination repeated a page")
+      .failure;
+  visited.add(next);
+  return null;
+}
+
+async function readAssignedPages(
   graphql: GraphQLRead,
   context: UnitContext,
   repository: string,
-  version: number,
-): Promise<OutboundOutcome<{ facts: FactWrite[]; writes: TargetWrite[] }>> {
-  const coords = splitRepo(repository);
-  if (coords === null) return invalid("the hub's repository name is invalid");
-  const rawNodes: Record<string, unknown>[] = [];
+  coords: { owner: string; name: string },
+): Promise<OutboundOutcome<AssignedPages>> {
+  const nodes: Record<string, unknown>[] = [];
   let stores: ParsedStores | null = null;
   let after: string | null = null;
-  let capped = false;
+  let first = true;
   const visited = new Set<string>();
-
   for (let page = 0; page < ASSIGNED_ISSUE_PAGES; page++) {
-    const first = page === 0;
     const answer = await graphql(
       context,
       "hub.world.issues",
@@ -480,45 +620,57 @@ export async function readAssignedGitHubIssues(
       ASSIGNED_ISSUES_QUERY,
       { owner: coords.owner, name: coords.name, after, first },
     );
-    if (!answer.ok) {
-      if (fatalAssignedCode(answer.failure.code, context.signal.aborted))
-        return answer;
-      return ok(degradedAssigned(version, stores));
-    }
-    const repo = record(record(answer.value.body)?.repository);
-    if (repo === null)
-      return invalid("the hub's assigned-issues answer lacks its repository");
-    if (first) {
-      const parsedStores = parseIssueStores(repo);
-      if (!parsedStores.ok) return parsedStores;
-      stores = parsedStores.value;
-    }
-    const conn = graphqlConnection(repo.issues, "assigned issues");
-    if (!conn.ok) return conn;
-    for (const item of conn.value.nodes) {
-      const node = record(item);
-      if (node === null)
-        return invalid("the hub's assigned-issues page contains a non-object");
-      rawNodes.push(node);
-    }
-    if (conn.value.next === null) break;
-    if (page + 1 >= ASSIGNED_ISSUE_PAGES) {
-      capped = true;
-      break;
-    }
-    if (visited.has(conn.value.next))
-      return invalid("the hub's assigned-issues pagination repeated a page");
-    visited.add(conn.value.next);
-    after = conn.value.next;
+    if (!answer.ok)
+      return unansweredPage(answer, context.signal.aborted, nodes, stores);
+    const parsed = assignedPage(answer.value, first);
+    if (!parsed.ok) return parsed;
+    nodes.push(...parsed.value.nodes);
+    if (parsed.value.stores !== null) stores = parsed.value.stores;
+    if (parsed.value.next === null) break;
+    if (page + 1 >= ASSIGNED_ISSUE_PAGES)
+      return ok({ nodes, stores, degraded: true });
+    const repeated = firstVisit(parsed.value.next, visited);
+    if (repeated !== null) return { ok: false, failure: repeated };
+    after = parsed.value.next;
+    first = false;
   }
+  return ok({ nodes, stores, degraded: false });
+}
 
-  if (capped) return ok(degradedAssigned(version, stores));
+interface AssignedWrites {
+  readonly writes: TargetWrite[];
+  readonly numbers: Set<number>;
+  readonly byLogin: Map<string, Set<number>>;
+  readonly truncated: boolean;
+}
 
+function indexLogins(
+  byLogin: Map<string, Set<number>>,
+  logins: readonly string[],
+  number: number,
+): void {
+  for (const login of logins) {
+    const key = login.toLowerCase();
+    let set = byLogin.get(key);
+    if (set === undefined) {
+      set = new Set();
+      byLogin.set(key, set);
+    }
+    set.add(number);
+  }
+}
+
+async function assignedWrites(
+  graphql: GraphQLRead,
+  context: UnitContext,
+  repository: string,
+  coords: { owner: string; name: string },
+  rawNodes: readonly Record<string, unknown>[],
+): Promise<OutboundOutcome<AssignedWrites>> {
   const writes: TargetWrite[] = [];
   const numbers = new Set<number>();
   const byLogin = new Map<string, Set<number>>();
-  let anyTruncatedAssignees = false;
-
+  let truncated = false;
   for (const raw of rawNodes) {
     const num = raw.number;
     if (typeof num !== "number" || !Number.isSafeInteger(num) || num < 1)
@@ -535,49 +687,109 @@ export async function readAssignedGitHubIssues(
     if (!filled.ok) return filled;
     const parsed = parseGraphQLIssue(filled.value, true);
     if (!parsed.ok) return parsed;
-    if (parsed.value.assigneesTruncated) anyTruncatedAssignees = true;
-    if (!numbers.has(parsed.value.number)) {
-      numbers.add(parsed.value.number);
-      writes.push(parsed.value.write);
-      for (const login of parsed.value.logins) {
-        const key = login.toLowerCase();
-        let set = byLogin.get(key);
-        if (set === undefined) {
-          set = new Set();
-          byLogin.set(key, set);
-        }
-        set.add(parsed.value.number);
-      }
-    }
+    if (parsed.value.assigneesTruncated) truncated = true;
+    if (numbers.has(parsed.value.number)) continue;
+    numbers.add(parsed.value.number);
+    writes.push(parsed.value.write);
+    indexLogins(byLogin, parsed.value.logins, parsed.value.number);
   }
+  return ok({ writes, numbers, byLogin, truncated });
+}
 
-  if (anyTruncatedAssignees) {
+function assignedFactRows(
+  version: number,
+  stores: ParsedStores | null,
+  assigned: readonly number[] | null,
+  logins: Readonly<Record<string, readonly number[]>> | null,
+): FactWrite[] {
+  return [
+    { fact: ASSIGNED_ISSUES_FACT, value: assigned, version },
+    { fact: ASSIGNED_LOGINS_FACT, value: logins, version },
+    { fact: ISSUE_STORES_FACT, value: stores as JsonValue, version },
+  ];
+}
+
+export async function readAssignedGitHubIssues(
+  graphql: GraphQLRead,
+  context: UnitContext,
+  repository: string,
+  version: number,
+): Promise<OutboundOutcome<{ facts: FactWrite[]; writes: TargetWrite[] }>> {
+  const coords = splitRepo(repository);
+  if (coords === null) return invalid("the hub's repository name is invalid");
+  const pages = await readAssignedPages(graphql, context, repository, coords);
+  if (!pages.ok) return pages;
+  if (pages.value.degraded)
+    return ok(degradedAssigned(version, pages.value.stores));
+  const writes = await assignedWrites(
+    graphql,
+    context,
+    repository,
+    coords,
+    pages.value.nodes,
+  );
+  if (!writes.ok) return writes;
+  if (writes.value.truncated) {
     return ok({
-      facts: [
-        { fact: ASSIGNED_ISSUES_FACT, value: null, version },
-        { fact: ASSIGNED_LOGINS_FACT, value: null, version },
-        { fact: ISSUE_STORES_FACT, value: stores as JsonValue, version },
-      ],
-      writes,
+      facts: assignedFactRows(version, pages.value.stores, null, null),
+      writes: writes.value.writes,
     });
   }
-
-  const sortedNumbers = [...numbers].sort((a, b) => a - b);
+  const sortedNumbers = [...writes.value.numbers].sort((a, b) => a - b);
   const loginsRecord: Record<string, number[]> = {};
-  for (const key of [...byLogin.keys()].sort((a, b) => a.localeCompare(b))) {
-    loginsRecord[key] = [...(byLogin.get(key) ?? [])].sort((a, b) => a - b);
+  for (const key of [...writes.value.byLogin.keys()].sort((a, b) =>
+    a.localeCompare(b),
+  )) {
+    loginsRecord[key] = [...(writes.value.byLogin.get(key) ?? [])].sort(
+      (a, b) => a - b,
+    );
   }
   return ok({
-    facts: [
-      { fact: ASSIGNED_ISSUES_FACT, value: sortedNumbers, version },
-      { fact: ASSIGNED_LOGINS_FACT, value: loginsRecord, version },
-      { fact: ISSUE_STORES_FACT, value: stores as JsonValue, version },
-    ],
-    writes,
+    facts: assignedFactRows(
+      version,
+      pages.value.stores,
+      sortedNumbers,
+      loginsRecord,
+    ),
+    writes: writes.value.writes,
   });
 }
 
 /** One GitHub issue read via GraphQL (open or closed), or closed when gone/transferred. */
+function goneIssue(
+  target: string,
+  version: number,
+): OutboundOutcome<{ writes: TargetWrite[]; notModified: boolean }> {
+  // A deleted or transferred issue is closed: its `state` fact moves with the
+  // read, so the held `dispatchRow` no longer validates and the host reads the
+  // issue on GitHub instead of serving a copy of an issue that is gone.
+  return ok({
+    writes: [
+      {
+        target,
+        kind: "issue" as const,
+        facts: [{ fact: "state", value: "closed", version }],
+        open: { value: false, version },
+        moved: ["state" as const],
+      },
+    ],
+    notModified: false,
+  });
+}
+
+function answersAnotherIssue(
+  node: Record<string, unknown>,
+  number: number,
+  canonical: string,
+): boolean {
+  const returnedRepo = record(node.repository)?.nameWithOwner;
+  return (
+    (typeof node.number === "number" && node.number !== number) ||
+    (typeof returnedRepo === "string" &&
+      returnedRepo.toLowerCase() !== canonical.toLowerCase())
+  );
+}
+
 export async function readGitHubIssueGraphQL(
   graphql: GraphQLRead,
   context: UnitContext,
@@ -596,40 +808,19 @@ export async function readGitHubIssueGraphQL(
     SINGLE_ISSUE_QUERY,
     { owner: coords.owner, name: coords.name, number },
   );
-  // A deleted or transferred issue is closed: its `state` fact moves with the
-  // read, so the held `dispatchRow` no longer validates and the host reads the
-  // issue on GitHub instead of serving a copy of an issue that is gone.
-  const gone = () =>
-    ok({
-      writes: [
-        {
-          target,
-          kind: "issue" as const,
-          facts: [{ fact: "state", value: "closed", version }],
-          open: { value: false, version },
-          moved: ["state" as const],
-        },
-      ],
-      notModified: false,
-    });
   if (!answer.ok) {
-    if (answer.failure.code === "not-found") return gone();
+    if (answer.failure.code === "not-found") return goneIssue(target, version);
     return answer;
   }
   const repo = record(record(answer.value.body)?.repository);
   const canonical = repo?.nameWithOwner;
   if (repo === null || typeof canonical !== "string" || canonical === "")
     return invalid("the hub's issue answer lacks its repository");
-  if (repo.issue === null) return gone();
+  if (repo.issue === null) return goneIssue(target, version);
   const node = record(repo.issue);
   if (node === null) return invalid("the hub's issue answer is unreadable");
-  const returnedRepo = record(node.repository)?.nameWithOwner;
-  if (
-    (typeof node.number === "number" && node.number !== number) ||
-    (typeof returnedRepo === "string" &&
-      returnedRepo.toLowerCase() !== canonical.toLowerCase())
-  )
-    return gone();
+  if (answersAnotherIssue(node, number, canonical))
+    return goneIssue(target, version);
   const filled = await fillFieldValues(
     graphql,
     context,
@@ -640,7 +831,7 @@ export async function readGitHubIssueGraphQL(
     false,
   );
   if (!filled.ok) {
-    if (filled.failure.code === "not-found") return gone();
+    if (filled.failure.code === "not-found") return goneIssue(target, version);
     return filled;
   }
   const parsed = parseGraphQLIssue(filled.value, false);

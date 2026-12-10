@@ -368,6 +368,79 @@ function coveredSince(
   return kept ? start.value : since;
 }
 
+type ListingValue = Extract<Listing, { readonly ok: true }>["value"];
+
+/**
+ * The earliest merge time the listing covers: a partial listing names its own
+ * start, and a complete one is measured against the held watcher's times.
+ */
+function mergesFrom(
+  listing: ListingValue,
+  version: number,
+  held: Readonly<Record<string, HeldFact>> | undefined,
+): number {
+  const since = version - RETENTION.closedWorkFacts;
+  return listing.capped
+    ? (listing.from ?? since)
+    : coveredSince(since, listing.fact.value, listing.times ?? {}, held);
+}
+
+/**
+ * The merge coverage facts a repository read writes with a listing: a reader
+ * whose window starts earlier reads the forge's listing instead, and one whose
+ * window starts later skips the merges before it, which the trimming job may
+ * already have removed.
+ */
+function coverageFacts(
+  listing: ListingValue,
+  from: number,
+  version: number,
+): FactWrite[] {
+  const listed = listing.fact.value !== null;
+  return [
+    { fact: "mergesSince", value: listed ? from : null, version },
+    {
+      fact: "recentMergeTimes",
+      value: listed ? (listing.times ?? {}) : null,
+      version,
+    },
+    {
+      fact: "mergesCapped",
+      value: listed ? (listing.capped ?? false) : null,
+      version,
+    },
+  ];
+}
+
+interface AssignedExtras {
+  readonly facts: FactWrite[];
+  readonly writes: TargetWrite[];
+}
+
+async function assignedExtras(
+  reads: RepositoryReads,
+  context: UnitContext,
+  repository: string,
+  version: number,
+  held: Readonly<Record<string, HeldFact>> | undefined,
+  restNotModified: boolean,
+  swept: boolean,
+): Promise<OutboundOutcome<AssignedExtras> | null> {
+  if (
+    reads.graphql === undefined ||
+    !wantsAssignedIssues(held, restNotModified, version, swept)
+  )
+    return null;
+  const assigned = await readAssignedGitHubIssues(
+    reads.graphql,
+    context,
+    repository,
+    version,
+  );
+  if (!assigned.ok) return assigned;
+  return ok({ facts: assigned.value.facts, writes: assigned.value.writes });
+}
+
 /** What a repository read adds beside its open pull requests: the repository's facts and the writes of its issues and merges. */
 export async function repositoryExtras(
   reads: RepositoryReads,
@@ -397,58 +470,27 @@ export async function repositoryExtras(
     version,
   );
   if (!merges.ok) return merges;
-  // The earliest merge time the listing covers, each merge's time and
-  // whether the listing is partial, written with it: a reader whose window
-  // starts earlier reads the forge's listing instead, and one whose window
-  // starts later skips the merges before it, which the trimming job may
-  // already have removed.
-  const listed = merges.value.fact.value !== null;
-  const since = version - RETENTION.closedWorkFacts;
-  const from = merges.value.capped
-    ? (merges.value.from ?? since)
-    : coveredSince(
-        since,
-        merges.value.fact.value,
-        merges.value.times ?? {},
-        held,
-      );
-  const covered: FactWrite[] = [
-    {
-      fact: "mergesSince",
-      value: listed ? from : null,
-      version,
-    },
-    {
-      fact: "recentMergeTimes",
-      value: listed ? (merges.value.times ?? {}) : null,
-      version,
-    },
-    {
-      fact: "mergesCapped",
-      value: listed ? (merges.value.capped ?? false) : null,
-      version,
-    },
-  ];
+  const covered = coverageFacts(
+    merges.value,
+    mergesFrom(merges.value, version, held),
+    version,
+  );
   const restNotModified =
     own.value.notModified &&
     issues.value.notModified &&
     merges.value.notModified;
-  let assignedFacts: FactWrite[] = [];
-  let assignedWrites: TargetWrite[] = [];
-  if (
-    reads.graphql !== undefined &&
-    wantsAssignedIssues(held, restNotModified, version, swept)
-  ) {
-    const assigned = await readAssignedGitHubIssues(
-      reads.graphql,
-      context,
-      repository,
-      version,
-    );
-    if (!assigned.ok) return assigned;
-    assignedFacts = assigned.value.facts;
-    assignedWrites = assigned.value.writes;
-  }
+  const assigned = await assignedExtras(
+    reads,
+    context,
+    repository,
+    version,
+    held,
+    restNotModified,
+    swept,
+  );
+  if (assigned !== null && !assigned.ok) return assigned;
+  const assignedFacts = assigned === null ? [] : assigned.value.facts;
+  const assignedWrites = assigned === null ? [] : assigned.value.writes;
   const assignedTargets = new Set(assignedWrites.map((write) => write.target));
   return ok({
     facts: [
