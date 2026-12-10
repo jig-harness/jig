@@ -4093,7 +4093,11 @@ and stops sampling after a run of consecutive failures — see
 `fleet-health.ts`. On a host enrolled with a hub, it reads each
 pull request's reviews and drive ledger from the hub's copy when that copy is
 whole and current, and asks GitHub only for the
-rest; a hub it cannot read is a caveat in the report, never a gap.
+rest; a hub it cannot read is a caveat in the report, never a gap. What it
+asks GitHub for a pull request (its reviews, comments, changed files and
+body) it asks as conditional requests, each page revalidated with the ETag
+an earlier run kept (`scripts/lib/fleet-health-reads.ts`), so a page that
+did not change since costs no primary rate limit.
 
 ## Handing off before you degrade
 

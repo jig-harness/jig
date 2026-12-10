@@ -319,6 +319,8 @@ const refusingGate = (): RestSpendGate => ({
 });
 
 /** The run result a successful `gh` call reports. */
+/** A `gh api -i` answer: the status line, an ETag, and the body. */
+const http = (body: string) => `HTTP/2.0 200 OK\r\nEtag: "e"\r\n\r\n${body}`;
 const runOk = (stdout: string) => ({
   code: 0,
   stdout,
@@ -378,7 +380,7 @@ test("a charged rearm read charges its login, each comment page and each permiss
   const gh = spyOn(proc, "ghCall").mockImplementation(
     async (args: string[]) => {
       pages.push(args.join(" "));
-      return runOk(JSON.stringify([driverLedgerComment(ledgerBody())]));
+      return runOk(http(JSON.stringify([driverLedgerComment(ledgerBody())])));
     },
   );
   try {
@@ -395,7 +397,7 @@ test("a charged rearm read charges its login, each comment page and each permiss
   // is sent.
   expect(charges).toEqual([1, 1, 1]);
   expect(pages).toEqual([
-    "api repos/o/r/issues/7/comments?per_page=100&page=1",
+    "api -i repos/o/r/issues/7/comments?per_page=100&page=1",
   ]);
 });
 
@@ -410,7 +412,9 @@ test("a charged rearm read charges each comment page of a long conversation, one
   ).mockResolvedValue("write");
   const gh = spyOn(proc, "ghCall").mockImplementation(
     async (args: string[]) => {
-      const page = Number(/[&?]page=(\d+)/.exec(args[1] ?? "")?.[1]);
+      const page = Number(
+        /[&?]page=(\d+)/.exec(args[args.length - 1] ?? "")?.[1],
+      );
       const rows =
         page === 1
           ? Array.from({ length: 100 }, (_, i) => ({
@@ -421,7 +425,7 @@ test("a charged rearm read charges each comment page of a long conversation, one
               user: { login: "chatty" },
             }))
           : [driverLedgerComment(ledgerBody())];
-      return runOk(JSON.stringify(rows));
+      return runOk(http(JSON.stringify(rows)));
     },
   );
   try {

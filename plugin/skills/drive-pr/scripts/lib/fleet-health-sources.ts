@@ -35,6 +35,7 @@ import {
 import type { FleetHealthConfig } from "./fleet-health-config.ts";
 import { BudgetError, type RestSpendGate } from "./fleet-health-budget.ts";
 import { ghCall as realGhCall } from "./proc.ts";
+import { pageRows, type RestGet, restGet } from "./fleet-health-reads.ts";
 
 /** The `gh` chokepoint; injectable so the paging and budget logic are testable without a network. */
 export type Gh = typeof realGhCall;
@@ -278,33 +279,39 @@ export async function listCandidatePrs(
  * sample is only spent where it can matter. REST, one request per page read
  * by hand (`gh api --paginate` would spend unbounded pages one charge cannot
  * see): each page is charged against the run's spend reserve before it is
- * asked for, so the read cannot spend the floor. `null` when unreadable (the
- * caller then samples to be safe).
+ * asked for, so the read cannot spend the floor, and sent as a conditional
+ * request (`fleet-health-reads.ts`), so a page unchanged since an earlier run
+ * costs no primary rate limit. `null` when unreadable (the caller then
+ * samples to be safe).
  */
 export async function fetchReviewedHeads(
   repo: Repo,
   pr: number,
   ghCall: Gh = realGhCall,
   gate?: RestSpendGate,
+  get: RestGet = restGet(ghCall),
 ): Promise<number | null> {
+  const repository = `${repo.owner}/${repo.name}`;
   const commits = new Set<string>();
   for (let page = 1; ; page++) {
-    const r = await chargedRead(gate, 1, () =>
-      ghCall(
-        [
-          "api",
-          `repos/${repo.owner}/${repo.name}/pulls/${pr}/reviews?per_page=100&page=${page}`,
-          "--jq",
-          ".[].commit_id",
-        ],
-        { stderr: "ignore" },
+    const rows = pageRows(
+      await chargedRead(gate, 1, () =>
+        get(
+          `repos/${repository}/pulls/${pr}/reviews?per_page=100&page=${page}`,
+          { repository },
+        ),
       ),
     );
-    if (r.code !== 0) return null;
-    const ids = r.stdout.split("\n").filter((l) => l !== "");
-    for (const id of ids) commits.add(id);
+    if (typeof rows === "string") return null;
+    for (const row of rows) {
+      // A review with no commit (GitHub sends `null`) is one commit of its own.
+      const id = isRecord(row) ? row.commit_id : undefined;
+      if (typeof id === "string") commits.add(id);
+      else if (id === null) commits.add("null");
+      else return null;
+    }
     // A short page is the last; a full one may have another behind it.
-    if (ids.length < 100) return commits.size;
+    if (rows.length < 100) return commits.size;
   }
 }
 
@@ -361,35 +368,27 @@ export async function graphqlBudget(
   };
 }
 
-/** The body of any PR, for walking a follow-up chain back past the window. */
+/**
+ * The body of any PR, for walking a follow-up chain back past the window:
+ * the pull request's REST document, read from the resolved repository (never
+ * the working directory's remotes), as one conditional request charged as
+ * one before it starts.
+ */
 export async function fetchPrBody(
   repo: Repo,
   pr: number,
   ghCall: Gh = realGhCall,
   gate?: RestSpendGate,
+  get: RestGet = restGet(ghCall),
 ): Promise<string | null> {
-  // `--repo` is explicit, like every sibling reader here: without it `gh` picks
-  // a repository from the working directory's remotes, which need not be the
-  // one `resolveRepo()` chose (a fork checkout, or a cwd outside the clone).
-  // One REST request, charged as one before it starts.
+  const repository = `${repo.owner}/${repo.name}`;
   const r = await chargedRead(gate, 1, () =>
-    ghCall(
-      [
-        "pr",
-        "view",
-        String(pr),
-        "--repo",
-        `${repo.owner}/${repo.name}`,
-        "--json",
-        "body",
-      ],
-      { stderr: "ignore" },
-    ),
+    get(`repos/${repository}/pulls/${pr}`, { repository }),
   );
-  if (r.code !== 0) return null;
+  if (!r.ok) return null;
   try {
-    const parsed = JSON.parse(r.stdout) as { body?: unknown } | null;
-    if (parsed === null || typeof parsed !== "object") return null;
+    const parsed: unknown = JSON.parse(r.body);
+    if (!isRecord(parsed)) return null;
     // null is an empty description; a missing or non-string body is unreadable.
     if (parsed.body === null) return "";
     return typeof parsed.body === "string" ? parsed.body : null;
@@ -408,20 +407,23 @@ export interface PrFileStat {
 export const GITHUB_FILE_CAP = 3000;
 
 /**
- * One TSV file row of a PR's changed-files listing. `Number('')` is 0, so an
- * empty field is refused by shape, not by value.
+ * One row of a PR's changed-files listing. A count is a whole number by
+ * type, so a missing or non-numeric field is refused, never read as 0.
  */
-function fileRow(pr: number, line: string): PrFileStat {
-  const [path, a, d] = line.split("\t");
-  const additions = a !== undefined && /^\d+$/.test(a) ? Number(a) : Number.NaN;
-  const deletions = d !== undefined && /^\d+$/.test(d) ? Number(d) : Number.NaN;
+function fileRow(pr: number, row: unknown): PrFileStat {
+  const r = isRecord(row) ? row : {};
+  const { filename: path, additions, deletions } = r;
   if (
-    path === undefined ||
+    typeof path !== "string" ||
     path === "" ||
+    typeof additions !== "number" ||
     !Number.isInteger(additions) ||
-    !Number.isInteger(deletions)
+    additions < 0 ||
+    typeof deletions !== "number" ||
+    !Number.isInteger(deletions) ||
+    deletions < 0
   ) {
-    throw new Error(`PR #${pr}: unreadable file row ${JSON.stringify(line)}`);
+    throw new Error(`PR #${pr}: unreadable file row ${JSON.stringify(row)}`);
   }
   return { path, additions, deletions };
 }
@@ -430,7 +432,7 @@ function fileRow(pr: number, line: string): PrFileStat {
  * A merged PR's changed files with their line counts. Read a page at a time
  * (`gh api --paginate` would spend unbounded pages one charge cannot see):
  * each page is charged against the run's spend reserve before it is asked
- * for. GitHub stops listing a PR's files at `GITHUB_FILE_CAP`, silently; a PR
+ * for, and sent as a conditional request (`fleet-health-reads.ts`). GitHub stops listing a PR's files at `GITHUB_FILE_CAP`, silently; a PR
  * at the cap is a prefix, and the largest PRs are exactly the ones that move
  * the delivery-system share — so it is a failure (reported as a gap), never
  * a figure.
@@ -440,24 +442,21 @@ export async function fetchPrFiles(
   pr: number,
   ghCall: Gh = realGhCall,
   gate?: RestSpendGate,
+  get: RestGet = restGet(ghCall),
 ): Promise<PrFileStat[]> {
+  const repository = `${repo.owner}/${repo.name}`;
   const out: PrFileStat[] = [];
   for (let page = 1; ; page++) {
-    const r = await chargedRead(gate, 1, () =>
-      ghCall(
-        [
-          "api",
-          `repos/${repo.owner}/${repo.name}/pulls/${pr}/files?per_page=100&page=${page}`,
-          "--jq",
-          ".[] | [.filename, .additions, .deletions] | @tsv",
-        ],
-        { stderr: "ignore" },
+    const rows = pageRows(
+      await chargedRead(gate, 1, () =>
+        get(`repos/${repository}/pulls/${pr}/files?per_page=100&page=${page}`, {
+          repository,
+        }),
       ),
     );
-    if (r.code !== 0)
-      throw new Error(`could not list the files of PR #${pr} (exit ${r.code})`);
-    const rows = r.stdout.split("\n").filter((line) => line !== "");
-    for (const line of rows) out.push(fileRow(pr, line));
+    if (typeof rows === "string")
+      throw new Error(`could not list the files of PR #${pr} (${rows})`);
+    for (const row of rows) out.push(fileRow(pr, row));
     // The cap is checked per page, so a listing at it stops before it asks
     // for a page beyond it — and a run cannot spend the floor reaching it.
     if (out.length >= GITHUB_FILE_CAP) {
