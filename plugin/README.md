@@ -1599,9 +1599,11 @@ view, the outcome log and the launches) and of the two an opener checks (the
 database's meta row and migration history), read in one transaction, brought
 up to the writing plugin's schema, written beside `<file>` and renamed over
 it, in a form SQLite reads from read-only storage. The directory holding
-`<file>` must exist, and a `<file>` that is the dispatcher's own database is
-refused, through a link or a `..` segment too: the live database is never
-replaced by the trimmed copy. The copy holds the dispatcher's records, so it
+`<file>` must exist, and a `<file>` that is the dispatcher's own database,
+or one of the files SQLite keeps beside it while the dispatcher uses it (its
+write-ahead log, the shared-memory index beside it, and a rollback journal),
+is refused, through a link or a `..` segment too: neither the live database
+nor a file its connection is writing is ever replaced by the trimmed copy. The copy holds the dispatcher's records, so it
 is written owner-only (`0600`), whatever the writer's umask says. A dashboard
 that runs as another user is given read access by the deployment, on the file
 itself: a shared group (`chgrp`, then `chmod 0640`, with the directory

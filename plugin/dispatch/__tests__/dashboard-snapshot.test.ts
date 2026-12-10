@@ -289,6 +289,67 @@ describe("the dashboard's snapshot", () => {
     },
   );
 
+  posixTest(
+    "refuses a target that is a file SQLite keeps beside the source, and leaves it as the dispatcher's connection left it",
+    () => {
+      const host = hostState();
+      const source = statePath(host);
+      for (const suffix of ["-wal", "-shm", "-journal"]) {
+        const sidecar = `${source}${suffix}`;
+        writeFileSync(sidecar, "");
+        const before = statSync(sidecar).ino;
+        const written = writeDashboardSnapshot(host, sidecar);
+        expect(written.ok).toBe(false);
+        if (!written.ok) {
+          expect(written.failure.code).toBe("snapshot-failed");
+          expect(written.failure.reason).toContain(
+            "is the dispatcher's own database",
+          );
+          expect(written.failure.reason).toContain(
+            "or a file SQLite keeps beside it",
+          );
+        }
+        // Still the file SQLite writes in place, never the copy renamed over it.
+        expect(statSync(sidecar).ino).toBe(before);
+        expect(existsSync(`${sidecar}.new`)).toBe(false);
+      }
+      const db = new Database(source, { readonly: true });
+      try {
+        expect(count(db, "log")).toBe(2);
+      } finally {
+        db.close();
+      }
+    },
+  );
+
+  posixTest(
+    "refuses every alias of a file SQLite keeps beside the source: a `..` segment, a symbolic link and a hard link",
+    () => {
+      const host = hostState();
+      const source = statePath(host);
+      const wal = `${source}-wal`;
+      writeFileSync(wal, "");
+      const before = statSync(wal).ino;
+      const out = tempDir("dashboard-snapshot-feed-");
+      mkdirSync(join(host, "inner"));
+      const link = join(out, "wal-link.sqlite");
+      symlinkSync(wal, link);
+      const hard = join(out, "wal-hard.sqlite");
+      linkSync(wal, hard);
+      for (const alias of [`${host}/inner/../state.sqlite-wal`, link, hard]) {
+        const written = writeDashboardSnapshot(host, alias);
+        expect(written.ok).toBe(false);
+        if (!written.ok)
+          expect(written.failure.reason).toContain(
+            "or a file SQLite keeps beside it",
+          );
+      }
+      // Still the file SQLite writes in place, never the copy renamed over it.
+      expect(statSync(wal).ino).toBe(before);
+      expect(existsSync(`${wal}.new`)).toBe(false);
+    },
+  );
+
   it("removes the journal a crashed write left beside the staged copy", () => {
     const out = tempDir("dashboard-snapshot-feed-");
     const target = join(out, "state.sqlite");

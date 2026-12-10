@@ -4,7 +4,7 @@ release: patch
 
 ### Added
 
-- `jig dispatch dashboard --snapshot <file>` writes the dashboard's snapshot of the state database, for a dashboard that cannot read the host's own: the whole schema and the rows of the tables the page reads (and of the database's meta row and migration history), read in one transaction and renamed into place. Written owner-only, and never over the state database itself. On a host whose database held 348 MiB, the snapshot holds 150 MiB.
+- `jig dispatch dashboard --snapshot <file>` writes the dashboard's snapshot of the state database, for a dashboard that cannot read the host's own: the whole schema and the rows of the tables the page reads (and of the database's meta row and migration history), read in one transaction and renamed into place. Written owner-only, and never over the state database, nor over the files SQLite keeps beside it while the dispatcher uses them. On a host whose database held 348 MiB, the snapshot holds 150 MiB.
 
 ### Fixed
 

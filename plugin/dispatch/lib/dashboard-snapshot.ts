@@ -18,9 +18,10 @@
  * says — and every later write keeps the mode of the file it replaces, so a
  * deployment that granted its dashboard's user access to the snapshot does
  * not lose that grant with the next one. The copy is renamed over the
- * target, so a target or staging path that is the source itself is refused
- * before anything is removed or written: the live database is never replaced
- * by the trimmed copy.
+ * target, so a target or staging path that is the source itself, or one of
+ * the files SQLite keeps beside it while the dispatcher uses it, is refused
+ * before anything is removed or written: neither the live database nor a file
+ * its connection is writing is ever replaced by the trimmed copy.
  *
  * The page reads it where it lies and keeps no copy, so its memory follows
  * what it shows, not the size of the host's database; the snapshot itself
@@ -110,16 +111,33 @@ function resolved(path: string): string {
   return real.ok ? join(real.value, basename(path)) : path;
 }
 
-/** Whether `path` names the file at `source`: the same file through a link or a hard link, or the same path with its directory's symbols resolved. */
-function namesSource(source: string, path: string): boolean {
-  const sourceId = identity(source);
+/**
+ * The suffixes of the files SQLite keeps beside the database at `source`
+ * while the dispatcher uses it: its write-ahead log and the shared-memory
+ * index beside it, and the rollback journal of a connection that is not in
+ * WAL mode. A write log holds committed changes no checkpoint has moved into
+ * the database yet, so replacing one with the trimmed copy loses them or
+ * corrupts the database beside it.
+ */
+const SIDECARS = ["-wal", "-shm", "-journal"] as const;
+
+/** Whether `path` names the file at `file`: the same file through a link or a hard link, or the same path with its directory's symbols resolved. */
+function namesFile(file: string, path: string): boolean {
+  const fileId = identity(file);
   const pathId = identity(path);
-  if (sourceId !== null && pathId !== null)
-    return sourceId.dev === pathId.dev && sourceId.ino === pathId.ino;
-  return resolved(source) === resolved(path);
+  if (fileId !== null && pathId !== null)
+    return fileId.dev === pathId.dev && fileId.ino === pathId.ino;
+  return resolved(file) === resolved(path);
 }
 
-/** Why the snapshot is refused before anything is written: no source database, one this plugin cannot read, a path that is the source, or no directory to write into. */
+/** Whether `path` names the database at `source` or one of the files SQLite keeps beside it. */
+function namesSource(source: string, path: string): boolean {
+  return [source, ...SIDECARS.map((suffix) => `${source}${suffix}`)].some(
+    (file) => namesFile(file, path),
+  );
+}
+
+/** Why the snapshot is refused before anything is written: no source database, one this plugin cannot read, a path that is the source or a file beside it, or no directory to write into. */
 function refused(
   root: string,
   target: string,
@@ -132,14 +150,15 @@ function refused(
   opened.value.db.close();
   const source = statePath(root);
   // The copy is renamed over the target, so a target or staging path that is
-  // the source itself would replace the live database with the trimmed copy.
-  // Refuse it, through a symbolic or hard link or a `..` segment included,
-  // before anything is removed or written.
+  // the source itself, or a file SQLite keeps beside it, would replace what
+  // the dispatcher's connection lives on with the trimmed copy. Refuse it,
+  // through a symbolic or hard link or a `..` segment included, before
+  // anything is removed or written.
   for (const path of [target, staged])
     if (namesSource(source, path))
       return failed(
         "snapshot-failed",
-        `the snapshot's ${path === target ? "target" : "staging path"} ${path} is the dispatcher's own database ${source}; write the snapshot somewhere else`,
+        `the snapshot's ${path === target ? "target" : "staging path"} ${path} is the dispatcher's own database ${source} or a file SQLite keeps beside it; write the snapshot somewhere else`,
       );
   return existsSync(dirname(target))
     ? null
