@@ -115,7 +115,9 @@ describe("an enrolled tick's GitHub Issues tracker part", () => {
         {
           part: "tracker",
           code: "not-held",
-          reason: expect.stringContaining("#12"),
+          reason: expect.stringMatching(
+            /^the hub holds no copy of issue #12 inside its bound: its copy was confirmed at .*, outside the bound$/,
+          ),
         },
       ]);
     } finally {

@@ -440,12 +440,20 @@ describe("readGitHubIssueGraphQL", () => {
           {
             target: "issue:42",
             kind: "issue",
-            facts: [],
+            moved: ["state"],
             open: { value: false },
           },
         ],
       },
     });
+    // The held `dispatchRow` is not rewritten, so the moved `state` fact is
+    // what stops it validating: a copy of a gone issue must not be served as
+    // an open one.
+    expect(
+      missing.ok
+        ? missing.value.writes[0]?.facts.find((f) => f.fact === "state")
+        : undefined,
+    ).toEqual({ fact: "state", value: "closed", version: now });
 
     body = {
       repository: {
@@ -467,13 +475,17 @@ describe("readGitHubIssueGraphQL", () => {
           {
             target: "issue:42",
             kind: "issue",
-            facts: [],
             open: { value: false },
             moved: ["state"],
           },
         ],
       },
     });
+    expect(
+      transferred.ok
+        ? transferred.value.writes[0]?.facts.find((f) => f.fact === "state")
+        : undefined,
+    ).toEqual({ fact: "state", value: "closed", version: now });
   });
 
   test("propagates single-issue field-value pagination errors instead of confirming a truncated copy", async () => {

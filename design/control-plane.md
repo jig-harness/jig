@@ -1637,15 +1637,17 @@ external monitor for the stopped-host notice.
    did not serve and why (`hubNotServed`).
    The hub serves board-less GitHub Issues queues: its repository read holds
    `assignedIssues`, `assignedLogins` and `issueStores` (measured at 1 request
-   and 3 GraphQL points per 50-issue page, skipped on a non-sweep `304 Not
-   Modified` repository read within 5 minutes and always refreshed by the
-   hourly sweep), and each issue target holds its `dispatchRow` (1 request and
+   and 3 GraphQL points per 50-issue page; skipped only when the repository's
+   open-pull, open-issue and merge listings all answer `304 Not Modified` and
+   the held listing is under 5 minutes old, and always refreshed by the hourly
+   sweep), and each issue target holds its `dispatchRow` (1 request and
    1 GraphQL point on a single-issue read-through; launch-time checks at use,
    including a live open-blocker re-check before pickup, stay direct). Linear
    queues remain open under
-   [#2405](https://github.com/jig-harness/jig/issues/2405). The enrolled dispatcher keeps GitHub Issues
-   project-board queues, Jira queues pending a hub service account, and the
-   forge login, which it caches for up to an hour while it can identify
+   [#2405](https://github.com/jig-harness/jig/issues/2405). The enrolled
+   dispatcher keeps GitHub Issues project-board queues, Jira queues pending a
+   hub service account, and the forge login, which it caches for up to an hour
+   while it can identify
    the same credential and invalidates when the credential changes, so a
    renamed account is not trusted under its old name. A cache miss makes one
    governed GitHub REST request to `GET /user`; a cache hit makes no network

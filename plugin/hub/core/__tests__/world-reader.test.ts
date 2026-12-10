@@ -809,7 +809,11 @@ test("an issue read answered with another repository's issue finds it gone", asy
     ok: true,
     value: {
       writes: [
-        { target: "issue:12", facts: [], open: { value: false, version: now } },
+        {
+          target: "issue:12",
+          facts: [{ fact: "state", value: "closed", version: now }],
+          open: { value: false, version: now },
+        },
       ],
     },
   };

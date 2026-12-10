@@ -17,6 +17,11 @@ import type { DispatchRawIssue } from "../../skills/do-item/scripts/lib/tracker/
 import type { HubReads } from "./hub-forge.ts";
 import type { HubHeld, HubHeldFact } from "./hub-tick.ts";
 
+/** Whether `value` is a repository slug as the forge names it (`owner/name`). */
+function isSlug(value: unknown): boolean {
+  return typeof value === "string" && /^[\w.-]+\/[\w.-]+$/u.test(value);
+}
+
 const WEBHOOK_MUTABLE_FACTS = [
   "number",
   "title",
@@ -152,7 +157,7 @@ export function validateRepoQueue(
 ): HeldOutcome<ParsedRepoQueue> | null {
   const minAt = nowMs - freshnessMs;
   if (held === null) {
-    const why = hub.unheld?.(issueRepo, "repo");
+    const why = hub.unheld?.(issueRepo.toLowerCase(), "repo");
     return why === undefined
       ? null
       : failed(
@@ -340,8 +345,9 @@ export function validateHubIssue(
       typeof row.parent.number === "number" &&
       Number.isSafeInteger(row.parent.number) &&
       row.parent.number > 0 &&
+      typeof row.parent.title === "string" &&
       isRecord(row.parent.repository) &&
-      typeof row.parent.repository.nameWithOwner === "string");
+      isSlug(row.parent.repository.nameWithOwner));
   const issueTypeOk =
     row.issueType === null ||
     row.issueType === undefined ||
@@ -376,6 +382,11 @@ export function validateHubIssue(
     return failed(
       "malformed",
       `the hub's dispatch row for issue #${expectedNumber} has malformed labels`,
+    );
+  if (labelsInfo?.hasNextPage !== false)
+    return failed(
+      "not-held",
+      `the hub's copy of issue #${expectedNumber} has truncated labels`,
     );
   if (
     options.requireOpen
@@ -436,18 +447,48 @@ export function validateHubIssue(
       `the hub's dispatch row for issue #${expectedNumber} has malformed sub-issues`,
     );
   const fieldValues = row.issueFieldValues;
-  if (fieldValues !== null && fieldValues !== undefined) {
-    const conn = isRecord(fieldValues) ? fieldValues : null;
+  const valuesConn = isRecord(fieldValues) ? fieldValues : null;
+  const valuesInfo = isRecord(valuesConn?.pageInfo)
+    ? valuesConn.pageInfo
+    : null;
+  if (valuesInfo?.hasNextPage === true)
+    return failed(
+      "not-held",
+      `the hub's copy of issue #${expectedNumber} has truncated issue field values`,
+    );
+  if (
+    !Array.isArray(valuesConn?.nodes) ||
+    valuesInfo?.hasNextPage !== false ||
+    !valuesConn.nodes.every((n) => isRecord(n) && typeof n.id === "string")
+  )
+    return failed(
+      "malformed",
+      `the hub's dispatch row for issue #${expectedNumber} has malformed issue field values`,
+    );
+  for (const name of ["blockedBy", "blocking"] as const) {
+    const conn = isRecord(row[name]) ? row[name] : null;
     const info = isRecord(conn?.pageInfo) ? conn.pageInfo : null;
     if (info?.hasNextPage === true)
       return failed(
         "not-held",
-        `the hub's copy of issue #${expectedNumber} has truncated issue field values`,
+        `the hub's copy of issue #${expectedNumber} has truncated ${name} links`,
       );
-    if (!Array.isArray(conn?.nodes) || info?.hasNextPage !== false)
+    if (
+      !Array.isArray(conn?.nodes) ||
+      info?.hasNextPage !== false ||
+      !conn.nodes.every(
+        (n) =>
+          isRecord(n) &&
+          typeof n.number === "number" &&
+          Number.isSafeInteger(n.number) &&
+          n.number > 0 &&
+          isRecord(n.repository) &&
+          isSlug(n.repository.nameWithOwner),
+      )
+    )
       return failed(
         "malformed",
-        `the hub's dispatch row for issue #${expectedNumber} has malformed issue field values`,
+        `the hub's dispatch row for issue #${expectedNumber} has malformed ${name} links`,
       );
   }
   return ok({

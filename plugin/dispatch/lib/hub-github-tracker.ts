@@ -231,7 +231,16 @@ export function wrapGitHubTracker(options: WrapGitHubTrackerOptions): {
   const freshnessMs = options.freshnessBoundMs ?? DEFAULT_BACKGROUND_BOUND_MS;
   const recorded: HubNotServed[] = [];
   const seenNotes = new Set<string>();
-  const noteNotServed = (code: "not-held" | "malformed", reason: string) => {
+  const noteNotServed = (
+    code: "not-held" | "malformed",
+    reason: string,
+    onHome = true,
+  ) => {
+    // A cross-repo copy that does not serve the queue is a fallback like any
+    // other, and a malformed one names a failed read of another repository:
+    // record and log it so the receipt shows the hub failing coverage for
+    // cross-repo blockers and parents rather than a clean tick.
+    if (!onHome && code !== "malformed") return;
     const key = `${code}:${reason}`;
     if (seenNotes.has(key)) return;
     seenNotes.add(key);
@@ -248,7 +257,13 @@ export function wrapGitHubTracker(options: WrapGitHubTrackerOptions): {
     | undefined;
   const repoState = () => {
     repoStatePromise ??= getRepository().then((held) => {
-      const checked = validateRepoQueue(held, repoKey, now(), freshnessMs, hub);
+      const checked = validateRepoQueue(
+        held,
+        issueRepo,
+        now(),
+        freshnessMs,
+        hub,
+      );
       if (checked !== null && !checked.ok)
         noteNotServed(checked.failure.code, checked.failure.reason);
       return checked;
@@ -304,7 +319,7 @@ export function wrapGitHubTracker(options: WrapGitHubTrackerOptions): {
         );
         const onHome = lowerRepo === repoKey;
         if (!copies.ok) {
-          if (onHome) noteNotServed(copies.failure.code, copies.failure.reason);
+          noteNotServed(copies.failure.code, copies.failure.reason, onHome);
           for (const entry of entries) missing.push(entry.key);
           return;
         }
@@ -312,20 +327,20 @@ export function wrapGitHubTracker(options: WrapGitHubTrackerOptions): {
         for (const entry of entries) {
           const held = copies.value.held.get(entry.number);
           if (held === undefined) {
-            if (onHome) {
-              if (oversizedSet.has(entry.number))
+            if (oversizedSet.has(entry.number))
+              noteNotServed(
+                "not-held",
+                `the hub's copy of issue #${entry.number} is too large for an answer`,
+                onHome,
+              );
+            else {
+              const unheld = copies.value.unheld.get(entry.number);
+              if (unheld !== undefined)
                 noteNotServed(
                   "not-held",
-                  `the hub's copy of issue #${entry.number} is too large for an answer`,
+                  `the hub holds no copy of issue #${entry.number} inside its bound: ${unheld}`,
+                  onHome,
                 );
-              else {
-                const unheld = copies.value.unheld.get(entry.number);
-                if (unheld !== undefined)
-                  noteNotServed(
-                    "not-held",
-                    `the hub holds no copy of issue #${entry.number} inside its bound: ${unheld}`,
-                  );
-              }
             }
             missing.push(entry.key);
             continue;
@@ -340,8 +355,11 @@ export function wrapGitHubTracker(options: WrapGitHubTrackerOptions): {
             { requireOpen: false },
           );
           if (!validated.ok) {
-            if (onHome)
-              noteNotServed(validated.failure.code, validated.failure.reason);
+            noteNotServed(
+              validated.failure.code,
+              validated.failure.reason,
+              onHome,
+            );
             missing.push(entry.key);
             continue;
           }
@@ -516,14 +534,23 @@ export function wrapGitHubTracker(options: WrapGitHubTrackerOptions): {
       }
       if (childKeys.length === 0) return [];
       const resolved = await hubIssuesByKey(childKeys);
-      if (resolved.missing.length > 0) return directSource.children(key, opts);
       const openChildren: DispatchRawIssue[] = [];
+      const missing: string[] = [];
       for (const childKey of childKeys) {
         const row = resolved.found.get(childKey);
-        if (row === undefined || !isRecord(row.value))
-          return directSource.children(key, opts);
+        if (row === undefined || !isRecord(row.value)) {
+          missing.push(childKey);
+          continue;
+        }
         if (row.value.state === "OPEN") openChildren.push(row);
       }
+      // A child the hub did not serve is read directly, as `issues()` does for
+      // the keys it could not serve: the copies it did serve are kept.
+      if (missing.length === 0) return openChildren;
+      const directRows = await directSource.children(key, opts);
+      const seen = new Set(openChildren.map((row) => row.identifier));
+      for (const row of directRows)
+        if (!seen.has(row.identifier)) openChildren.push(row);
       return openChildren;
     },
   };

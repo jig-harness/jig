@@ -583,6 +583,6 @@ describe("freshPickup live blocker check", () => {
     } as unknown as DispatchSection;
     const refused = await freshPickup(tracker, section, "#20", {});
     expect(typeof refused).toBe("string");
-    expect(refused).toContain("#19");
+    expect(refused).toContain("blocked by #19");
   });
 });

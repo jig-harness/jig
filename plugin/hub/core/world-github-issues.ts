@@ -213,6 +213,7 @@ function parseIssueStores(
       "the hub's assigned-issues answer has malformed issueTypes or issueFields",
     );
   const types: Array<{ id: string; name: string }> = [];
+  let unrecognised = false;
   const typeNodes = Array.isArray(typesConn?.nodes) ? typesConn.nodes : [];
   for (const node of typeNodes) {
     const item = record(node);
@@ -226,7 +227,13 @@ function parseIssueStores(
     const item = record(node);
     if (item === null)
       return invalid("the hub's assigned-issues issueField is not an object");
-    if (item.id === undefined && typeof item.__typename === "string") continue;
+    // An issue-field type GitHub added since this query was written arrives
+    // with only `__typename`: the stores are not whole, so hosts fall back to
+    // the direct read rather than seeding a narrower store set.
+    if (item.id === undefined && typeof item.__typename === "string") {
+      unrecognised = true;
+      continue;
+    }
     if (
       typeof item.id !== "string" ||
       typeof item.name !== "string" ||
@@ -261,7 +268,9 @@ function parseIssueStores(
     types,
     fields,
     complete:
-      typesInfo?.hasNextPage !== true && fieldsInfo?.hasNextPage !== true,
+      !unrecognised &&
+      typesInfo?.hasNextPage !== true &&
+      fieldsInfo?.hasNextPage !== true,
   });
 }
 
@@ -587,13 +596,16 @@ export async function readGitHubIssueGraphQL(
     SINGLE_ISSUE_QUERY,
     { owner: coords.owner, name: coords.name, number },
   );
+  // A deleted or transferred issue is closed: its `state` fact moves with the
+  // read, so the held `dispatchRow` no longer validates and the host reads the
+  // issue on GitHub instead of serving a copy of an issue that is gone.
   const gone = () =>
     ok({
       writes: [
         {
           target,
           kind: "issue" as const,
-          facts: [],
+          facts: [{ fact: "state", value: "closed", version }],
           open: { value: false, version },
           moved: ["state" as const],
         },

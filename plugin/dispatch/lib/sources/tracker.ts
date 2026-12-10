@@ -627,17 +627,18 @@ export async function freshPickup(
   } catch (error) {
     return `who assigned it cannot be read again: ${failureText(error)}`;
   }
-  if (policy !== undefined) {
-    try {
-      const blockers = await openBlockers(
-        (blockerKey) => tracker.poolIssue(blockerKey),
-        await tracker.listRelations(key),
-      );
-      if (blockers.length > 0)
-        return `blocked by ${blockers.map((b) => b.key).join(", ")}`;
-    } catch (error) {
-      return `its blockers cannot be read again: ${failureText(error)}`;
-    }
+  // The launch's live blocker re-check runs for every direct factory pickup,
+  // not only those whose served policy was read: a `blockedBy` relation added
+  // after the observe phase emits no webhook, and this is where it is caught.
+  try {
+    const blockers = await openBlockers(
+      (blockerKey) => tracker.poolIssue(blockerKey),
+      await tracker.listRelations(key),
+    );
+    if (blockers.length > 0)
+      return `blocked by ${blockers.map((b) => b.key).join(", ")}`;
+  } catch (error) {
+    return `its blockers cannot be read again: ${failureText(error)}`;
   }
   return issue;
 }

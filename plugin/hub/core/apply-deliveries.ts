@@ -224,6 +224,22 @@ function deliveredPullFacts(delivery: UnappliedDelivery) {
   };
 }
 
+/** The version a delivery's facts carry: the later of the delivery and the issue's own. */
+function deliveryVersion(
+  delivery: UnappliedDelivery,
+  issue: Record<string, unknown>,
+): number {
+  return Math.max(delivery.receivedAt, sourceVersion(issue.updated_at) ?? 0);
+}
+
+/** Whether the repository's assigned-issues refresh does not cover this issue. */
+function outsideAssignedRefresh(issue: Record<string, unknown>): boolean {
+  return (
+    issue.state !== "open" ||
+    !(Array.isArray(issue.assignees) && issue.assignees.length > 0)
+  );
+}
+
 /**
  * An `issues` delivery about an issue that is not a pull request: its
  * facts as a queue item, or a mark for a read when they do not place;
@@ -245,46 +261,27 @@ function githubIssueDelivery(delivery: UnappliedDelivery): TargetWrite | null {
   )
     return null;
   const target = githubIssueTarget(number);
+  const version = deliveryVersion(delivery, issue);
   if (payload?.action === "transferred")
     return {
       target,
       kind: "issue",
-      facts: [
-        {
-          fact: "state",
-          value: "closed",
-          version: Math.max(
-            delivery.receivedAt,
-            sourceVersion(issue.updated_at) ?? 0,
-          ),
-        },
-      ],
-      open: {
-        value: false,
-        version: Math.max(
-          delivery.receivedAt,
-          sourceVersion(issue.updated_at) ?? 0,
-        ),
-      },
+      facts: [{ fact: "state", value: "closed", version }],
+      open: { value: false, version },
     };
   // A deleted issue is read again, which finds it gone. A closed or
   // unassigned issue is not covered by the repository's `HubWorldAssignedIssues`
   // refresh, so mark it directly to keep its GraphQL `dispatchRow` current.
   const write =
     payload?.action === "deleted" ? null : githubIssueWrite(target, issue);
-  if (write === null) {
+  if (write === null)
     return {
       target,
       kind: "issue",
       facts: [],
       mark: true,
     };
-  }
-  const hasAssignees =
-    Array.isArray(issue.assignees) && issue.assignees.length > 0;
-  return issue.state !== "open" || !hasAssignees
-    ? { ...write, mark: true }
-    : write;
+  return outsideAssignedRefresh(issue) ? { ...write, mark: true } : write;
 }
 
 /**
