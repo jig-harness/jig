@@ -178,8 +178,20 @@ export function gitEnv(
   };
 }
 
-/** git's output, or null when git fails (no repository, an unknown revision). */
+/**
+ * The most output a git call may return. A changelog is read whole through
+ * `git show` and passes the 1 MiB a synchronous child buffers by default.
+ */
+export const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+
+/**
+ * git's output, or null when git fails (no repository, an unknown revision)
+ * or its output could not be read whole.
+ */
 export function tryGit(root: string, args: string[]): string | null {
-  const result = spawnSync("git", ["-C", root, ...args], { env: gitEnv() });
-  return result.status === 0 ? result.stdout : null;
+  const result = spawnSync("git", ["-C", root, ...args], {
+    env: gitEnv(),
+    maxBuffer: GIT_MAX_BUFFER,
+  });
+  return result.status === 0 && !result.error ? result.stdout : null;
 }
