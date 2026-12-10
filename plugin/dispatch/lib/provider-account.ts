@@ -302,6 +302,7 @@ const PROVIDER_KEYS = [
   "config_dir",
   "max_per_account",
   "stages",
+  "tiers",
 ];
 const SPEND_CAP_KEYS = ["daily", "per_run", "timezone"];
 

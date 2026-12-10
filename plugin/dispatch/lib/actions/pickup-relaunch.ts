@@ -310,7 +310,7 @@ async function relaunchOne(
   const admitted = await admitAccount(
     state,
     repo.slug,
-    action,
+    { ...action, tier: source.tier ?? "complex" },
     source.passTimeoutSec ?? ctx.deadlineSec,
   );
   if ("outcome" in admitted) return admitted.outcome;
