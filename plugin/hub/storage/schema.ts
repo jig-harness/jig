@@ -200,6 +200,9 @@ export const hubReports = sqliteTable(
       t.incarnation,
       t.revision,
     ),
+    index("hub_reports_projection")
+      .on(t.partition, t.incarnation, t.repository, t.kind, t.reportedAt)
+      .where(isNotNull(t.body)),
     index("hub_reports_kind_key").on(t.partition, t.kind, t.key),
   ],
 );

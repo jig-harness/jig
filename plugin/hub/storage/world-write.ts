@@ -852,7 +852,7 @@ export const writeWorldImpl = implement(
     const applies = applied.map(({ source, deliveryId }) =>
       db
         .update(webhookBodies)
-        .set({ appliedAt: now })
+        .set({ appliedAt: now, body: null, size: 0 })
         .where(
           and(
             eq(webhookBodies.partition, partition),

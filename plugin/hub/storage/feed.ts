@@ -23,6 +23,7 @@ import {
   foldHostRepoRecords,
   type HostRepoProjection,
   PROJECTION_KINDS,
+  PROJECTION_ROW_LIMITS,
 } from "../core/feed-fold.ts";
 import {
   diffViewerGrants,
@@ -52,6 +53,7 @@ import {
   hubViewerGrants,
 } from "./schema.ts";
 
+const LINE_KIND = "line";
 const PROJECTION_KIND_LIST = [...PROJECTION_KINDS];
 const THREAD_KIND_LIST = [
   "correspondence",
@@ -324,32 +326,55 @@ const rebuildHostProjectionsImpl = implement(
     if (!isTime(now))
       return failed("refused", "rebuildHostProjections: now is no time");
     const hasRepos = repositories !== undefined && repositories.length > 0;
-    const readRows = db
-      .select({
-        repository: hubReports.repository,
-        kind: hubReports.kind,
-        key: hubReports.key,
-        generation: hubReports.generation,
-        revision: hubReports.revision,
-        body: hubReports.body,
-        reportedAt: hubReports.reportedAt,
-      })
+    const columns = {
+      repository: hubReports.repository,
+      kind: hubReports.kind,
+      key: hubReports.key,
+      generation: hubReports.generation,
+      revision: hubReports.revision,
+      body: hubReports.body,
+      reportedAt: hubReports.reportedAt,
+    };
+    const inIncarnation = and(
+      eq(hubReports.partition, partition),
+      eq(hubReports.incarnation, incarnation),
+    );
+    const readRepositories = db
+      .selectDistinct({ repository: hubReports.repository })
       .from(hubReports)
       .where(
-        hasRepos
-          ? and(
-              eq(hubReports.partition, partition),
-              eq(hubReports.incarnation, incarnation),
-              inArray(hubReports.repository, [...repositories]),
-              inArray(hubReports.kind, PROJECTION_KIND_LIST),
-              isNotNull(hubReports.body),
-            )
-          : and(
-              eq(hubReports.partition, partition),
-              eq(hubReports.incarnation, incarnation),
-              isNotNull(hubReports.body),
-            ),
+        and(
+          inIncarnation,
+          inArray(hubReports.kind, PROJECTION_KIND_LIST),
+          isNotNull(hubReports.body),
+        ),
       )
+      .prepare();
+    const readLine = db
+      .select(columns)
+      .from(hubReports)
+      .where(
+        and(
+          inIncarnation,
+          eq(hubReports.repository, sql.placeholder("repository")),
+          inArray(hubReports.kind, [LINE_KIND, LINE_PART_KIND]),
+          isNotNull(hubReports.body),
+        ),
+      )
+      .prepare();
+    const readNewest = db
+      .select(columns)
+      .from(hubReports)
+      .where(
+        and(
+          inIncarnation,
+          eq(hubReports.repository, sql.placeholder("repository")),
+          eq(hubReports.kind, sql.placeholder("kind")),
+          isNotNull(hubReports.body),
+        ),
+      )
+      .orderBy(sql`${hubReports.reportedAt} DESC`)
+      .limit(sql.placeholder("limit"))
       .prepare();
     const upsert = db
       .insert(hubFeedProjections)
@@ -374,26 +399,31 @@ const rebuildHostProjectionsImpl = implement(
       })
       .prepare();
     return ok({
-      statements: [readRows, upsert],
+      statements: [readRepositories, readLine, readNewest, upsert],
       run: () => {
-        const allRows = readRows.all();
-        const byRepo = new Map<string, typeof allRows>();
-        for (const row of allRows) {
-          if (!PROJECTION_KINDS.has(row.kind)) continue;
-          const bucket = byRepo.get(row.repository);
-          if (bucket) bucket.push(row);
-          else byRepo.set(row.repository, [row]);
-        }
         const targetRepos = hasRepos
           ? [...new Set(repositories)]
-          : [...byRepo.keys()];
+          : readRepositories.all().map((row) => row.repository);
         const projections: HostRepoProjection[] = [];
         for (const repository of targetRepos) {
           const projection = buildRepoProjection(
             host,
             incarnation,
             repository,
-            byRepo.get(repository) ?? [],
+            [
+              ...readLine.all({ repository }),
+              ...(
+                Object.keys(PROJECTION_ROW_LIMITS) as Array<
+                  keyof typeof PROJECTION_ROW_LIMITS
+                >
+              ).flatMap((kind) =>
+                readNewest.all({
+                  repository,
+                  kind,
+                  limit: PROJECTION_ROW_LIMITS[kind],
+                }),
+              ),
+            ],
           );
           upsert.run({
             repository,

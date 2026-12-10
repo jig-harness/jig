@@ -35,7 +35,11 @@ export const RETENTION = {
   changeLog: DAY_MS,
   /** Admitted delivery ids, so a late duplicate is still recognized. */
   deliveryIds: 7 * DAY_MS,
-  /** A delivery's body, after it is applied. */
+  /**
+   * A delivery's row in the body table, after it is applied. The body itself
+   * is cleared when the delivery is applied, so this keeps only the row
+   * that records the apply.
+   */
   deliveryBodyAfterApplied: DAY_MS,
   /** Bodies and validators of conditional reads, since their last use. */
   conditionalReadSinceUse: DAY_MS,
