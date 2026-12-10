@@ -68,7 +68,7 @@ describe("stored viewer grants", () => {
 
     corrupt();
     const skipped = await read();
-    expect(skipped.ok && skipped.value).toEqual([grants[0]!]);
+    expect(skipped.ok && skipped.value).toEqual(grants.slice(0, 1));
     expect((await sync(grants)).ok).toBe(true);
     const repaired = await read();
     expect(repaired.ok && repaired.value).toEqual(grants);
