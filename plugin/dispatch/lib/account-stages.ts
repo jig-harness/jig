@@ -54,38 +54,51 @@ export function machineStages(
 }
 
 /**
- * An account's stages: `undefined` when left out (every launching stage),
- * else a nonempty list of distinct launching stages. `where` names the
- * account in the reason.
+ * An account's list of the `noun`s it serves: `undefined` when left out
+ * (every one), else a nonempty list of distinct names from `names`. `refused`
+ * gives the reason for a name that gets its own; `where` names the account.
  */
+export function servedList<T extends string>(
+  value: unknown,
+  where: string,
+  noun: string,
+  names: readonly T[],
+  refused: (name: string) => string | null = () => null,
+): Checked<T[] | undefined> {
+  if (value === undefined) return ok(undefined);
+  const known = names.join(", ");
+  if (!Array.isArray(value))
+    return invalid(`${where} must be a list of ${noun}s from ${known}`);
+  if (value.length === 0)
+    return invalid(
+      `${where} is empty: list the ${noun}s the account serves from ${known}, or leave it out to serve every one`,
+    );
+  const seen = new Set<unknown>();
+  for (const name of value) {
+    if (typeof name !== "string")
+      return invalid(`${where} must list ${noun} names from ${known}`);
+    const own = refused(name);
+    if (own !== null) return invalid(own);
+    if (!(names as readonly unknown[]).includes(name))
+      return invalid(
+        `${where} names an unknown ${noun} ${name}: an account serves ${known}`,
+      );
+    if (seen.has(name)) return invalid(`${where} lists ${name} twice`);
+    seen.add(name);
+  }
+  return ok([...(value as T[])]);
+}
+
+/** An account's stages: launching stages only (`servedList`). */
 export function accountStages(
   value: unknown,
   where: string,
 ): Checked<ServedStage[] | undefined> {
-  if (value === undefined) return ok(undefined);
-  const known = SERVED_STAGES.join(", ");
-  if (!Array.isArray(value))
-    return invalid(`${where} must be a list of stages from ${known}`);
-  if (value.length === 0)
-    return invalid(
-      `${where} is empty: list the stages the account serves from ${known}, or leave it out to serve every one`,
-    );
-  const seen = new Set<unknown>();
-  for (const stage of value) {
-    if (typeof stage !== "string")
-      return invalid(`${where} must list stage names from ${known}`);
-    if (SESSIONLESS.includes(stage))
-      return invalid(
-        `${where} names ${stage}, a stage that launches no session: an account serves ${known}`,
-      );
-    if (!(SERVED_STAGES as readonly unknown[]).includes(stage))
-      return invalid(
-        `${where} names an unknown stage ${stage}: an account serves ${known}`,
-      );
-    if (seen.has(stage)) return invalid(`${where} lists ${stage} twice`);
-    seen.add(stage);
-  }
-  return ok(value as ServedStage[]);
+  return servedList(value, where, "stage", SERVED_STAGES, (stage) =>
+    SESSIONLESS.includes(stage)
+      ? `${where} names ${stage}, a stage that launches no session: an account serves ${SERVED_STAGES.join(", ")}`
+      : null,
+  );
 }
 
 /** Whether an account serves `stage`: every account serves every stage its file does not narrow. */

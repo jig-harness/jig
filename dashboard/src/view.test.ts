@@ -666,6 +666,14 @@ describe("an account", () => {
     ).toBe("serves only pickup, followup");
   });
 
+  it("names the pickup complexity tiers it serves only when the machine file narrows them", () => {
+    expect(accountView(ACCOUNT, CLOCK).tiersText).toBeNull();
+    expect(
+      accountView({ ...ACCOUNT, tiers: ["simple", "standard"] }, CLOCK)
+        .tiersText,
+    ).toBe("pickup tiers: simple, standard");
+  });
+
   it("names each usage window's percent and reset for a plan that reports them", () => {
     const view = accountView(
       {

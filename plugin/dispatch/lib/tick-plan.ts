@@ -37,7 +37,7 @@ import { holdBack, type PlanInput, planTick } from "./plan.ts";
 import type { SessionsReport } from "./runtime/port.ts";
 import { allRecords, deadlineOf, type TickContext } from "./tick-context.ts";
 import type { RepoObservation } from "./tick-observe.ts";
-import type { RepoReport } from "./types.ts";
+import type { Action, RepoReport } from "./types.ts";
 import { judgesOrders, orderByStewardRecords } from "./steward-orders.ts";
 import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { bodyLinker } from "../../skills/do-item/scripts/lib/linked-pr.ts";
@@ -62,6 +62,7 @@ import { stateRoot } from "../receipts.ts";
 import { stationContextOf } from "./line-station.ts";
 import { readTerminalWaivers } from "./followup-waivers.ts";
 import type { ServedStage } from "./account-stages.ts";
+import { assignPickupTiers } from "./pickup-tier.ts";
 
 /** Put the steward's recorded queue order on the tracked pickups, where this host owns the repository. */
 function orderTracked(
@@ -230,6 +231,17 @@ export async function planObserved(
   const onlyLabeled = observation.labels?.onlyLabeled === true;
   const input = observedInput(context, observation, onlyLabeled);
   planRepo(context, repo.slug, report, input);
+  await assignPickupTiers(
+    report.actions,
+    observation.tracked.pickups,
+    {
+      values: opened.values,
+      root: repo.path,
+      defaultBranch: repo.defaultBranch,
+      catalog: observation.overlap?.catalog ?? null,
+    },
+    allRecords(context),
+  );
   holdInvalidPolicyPickups(report, priorities.enforce === true);
   await planProviderNeed(context, observation);
   // The merges planned other than done stay in view past the look-back.
@@ -256,6 +268,29 @@ export async function planObserved(
   report.planned = true;
 }
 
+/** The launches the plan wants of the stages the tick runs, a pickup's by tier. */
+function readyLaunches(
+  actions: readonly Action[],
+  stages: ReadonlySet<string>,
+) {
+  const ready = new Map<
+    string,
+    ServedStage | { stage: ServedStage; tier: NonNullable<Action["tier"]> }
+  >();
+  for (const { stage, release, tier } of actions) {
+    if (stage === "followup" && release !== undefined) continue;
+    if (
+      (stage === "pickup" || stage === "rearm" || stage === "followup") &&
+      stages.has(stage)
+    )
+      ready.set(
+        `${stage}:${tier}`,
+        tier === undefined ? stage : { stage, tier },
+      );
+  }
+  return ready;
+}
+
 /** A single repository need, regardless of how many launches the list blocks. */
 async function planProviderNeed(
   context: TickContext,
@@ -264,15 +299,7 @@ async function planProviderNeed(
   const { repo, section, report, stages } = observation.opened;
   const machine = context.options.machine;
   if (machine == null) return;
-  const ready = new Set<ServedStage>();
-  for (const { stage, release } of report.actions) {
-    if (stage === "followup" && release !== undefined) continue;
-    if (
-      (stage === "pickup" || stage === "rearm" || stage === "followup") &&
-      stages.has(stage)
-    )
-      ready.add(stage);
-  }
+  const ready = readyLaunches(report.actions, stages);
   if (
     context.apply === null &&
     (await stewardReady(
@@ -286,13 +313,13 @@ async function planProviderNeed(
       stationContextOf(repo.slug, context.lineInputs.get(report.path)),
     ))
   )
-    ready.add("steward");
+    ready.set("steward", "steward");
   addProviderNeed(
     report,
     machine.accounts,
     repo.slug,
     section.allowedProviders,
-    [...ready],
+    [...ready.values()],
   );
 }
 

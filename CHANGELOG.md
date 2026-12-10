@@ -404,6 +404,33 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.402.0] - 2026-12-10
+
+### Added
+
+- `accounts[].tiers` in `dispatch.yaml` (and `dispatch.local.yaml` overrides)
+  lets a dispatch host narrow which pickup complexity tiers (`simple`,
+  `standard`, `complex`) an account serves, beside `accounts[].stages`.
+  Pickup admission derives each candidate's complexity tier using `do-item`'s
+  routing rules (with `work_batch` pickups treated as `standard` unless a
+  member elevates to `complex`) before reserving a slot, passes over accounts
+  whose `tiers` list excludes that tier with an explicit refusal reason
+  (`serves simple, standard, not complex`), and exposes configured `tiers` in
+  tick receipts, `jig dispatch line --json`, and the dashboard account view.
+  **Consumer action:** none.
+
+## [0.401.0] - 2026-12-10
+
+### Added
+
+- Board-less GitHub Issues queues now read through the hub on enrolled dispatch hosts: the hub's repository read holds `assignedIssues`, `assignedLogins`, `issueStores`, and confirmed per-issue `dispatchRow` facts via GraphQL (`HubWorldAssignedIssues` and `HubWorldGitHubIssue`), and the dispatcher serves observe-phase queue listings, blocker and parent lookups, epic children, `changedSince`, and non-discovery `facetStores` from the hub's copy with direct fallback and `hubNotServed` reporting (`part: "tracker"`). Project-board GitHub Issues queues, Linear queues, Jira queues, and launch-time checks at use remain direct. **Consumer action:** none.
+- GitHub issue facts normalize an empty body to `null` (`plugin/hub/core/world-facts.ts`), so a copy that stored `""` before the upgrade now stores `null`: a hub operator sees that value change. **Consumer action:** none.
+- Closed and unassigned `issues` webhooks are now marked for re-read (`plugin/hub/core/apply-deliveries.ts`), so an issue a delivery closes or unassigns is read again instead of waiting for the repository's next assigned-issues refresh. **Consumer action:** none.
+
+### Fixed
+
+- Direct factory pickups now re-check live open blockers (`listRelations`) in `freshPickup` before launching, closing the gap where a `blockedBy` dependency added on GitHub after the observe phase does not emit a webhook. **Consumer action:** none.
+
 ## [0.400.0] - 2026-12-10
 
 ### Added
@@ -14441,7 +14468,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.400.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.402.0...HEAD
+[0.402.0]: https://github.com/jig-harness/jig/compare/v0.401.0...v0.402.0
+[0.401.0]: https://github.com/jig-harness/jig/compare/v0.400.0...v0.401.0
 [0.400.0]: https://github.com/jig-harness/jig/compare/v0.399.1...v0.400.0
 [0.399.1]: https://github.com/jig-harness/jig/compare/v0.399.0...v0.399.1
 [0.399.0]: https://github.com/jig-harness/jig/compare/v0.398.0...v0.399.0

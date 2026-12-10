@@ -33,11 +33,11 @@
  *   catalog are read through the checkout's clone (`clone-reads.ts`).
  *   The forge's login stays a host read: it names the host's own credential,
  *   which the hub never sees.
- * - **The tracker's queues** are read by the direct view: the copy does not
- *   hold what the tracker adapters' queue reads return, and nothing the
- *   host and the hub exchange shows that the hub's tracker application sees
- *   a queue as the host's own credential does (`plugin/hub/README.md` says
- *   what is missing).
+ * - **The tracker's queues**: board-less GitHub Issues queues are served from
+ *   the hub's copy (`hub-github-tracker.ts`), under the 2026-12-07 ruling (1B)
+ *   and ADR-0016 v1.6. GitHub Issues queues that name a project board, Linear
+ *   queues and Jira queues stay on the direct view. Launch-time checks at use
+ *   always run on the direct tracker beneath the wrapper.
  *
  * Any read the hub does not answer, or answers without a copy inside the
  * bound, or holds only in part or out of date, is made by the direct view
@@ -61,7 +61,9 @@ import { ok } from "../../shared/outcome.ts";
 import { originRepo, repoOfName } from "../../shared/outbound/github-scope.ts";
 import { currentMs } from "../../shared/time.ts";
 import { followupWindow } from "./followup-window.ts";
+import { openTracker } from "../../skills/do-item/scripts/lib/tracker/index.ts";
 import {
+  type HubNotServed,
   type HubCopies,
   type HubReads,
   hubForgeReads,
@@ -69,9 +71,12 @@ import {
   readHubMerges,
   readHubPulls,
 } from "./hub-forge.ts";
+import { wrapGitHubTracker } from "./hub-github-tracker.ts";
 import type { HubHeld, HubTick } from "./hub-tick.ts";
 import { pool } from "./pool.ts";
+import { trackerConfigOf } from "./section.ts";
 import type { TickBound } from "./sources/bounded.ts";
+import type { TickContext } from "./tick-context.ts";
 import { releaseStationOn } from "./release-handoff.ts";
 import { type ForgeRead, type ForgeReads, readForge } from "./tick-forge.ts";
 import type { OpenedRepo } from "./tick-observe.ts";
@@ -200,6 +205,56 @@ function withHeld(read: ForgeRead, served: ForgeReads): ForgeRead {
   };
 }
 
+type WrappedTracker = ReturnType<typeof wrapGitHubTracker>;
+
+/**
+ * The tracker wrapper one opened repository reads its queue through, or null
+ * when it is not a board-less GitHub Issues repository the hub can serve.
+ */
+function wrappedOpenedTracker(
+  one: OpenedRepo,
+  context: TickContext,
+  hub: HubReads,
+  lookupRepository: (slug: string) => Promise<HeldRepository | null>,
+  bound: TickBound | undefined,
+): WrappedTracker | null {
+  const people =
+    one.stages?.has("pickup") === true
+      ? (context.options?.machine?.serve ?? [])
+      : [];
+  if (
+    one.values === undefined ||
+    (people.length === 0 && (one.section?.identity ?? null) === null)
+  )
+    return null;
+  let issueRepo: string | null = null;
+  try {
+    const config = trackerConfigOf(one.values, one.repo.slug);
+    if (config.adapter !== "github" || config.github.project !== null)
+      return null;
+    issueRepo = config.github.repository;
+    if (issueRepo === null) return null;
+    one.tracker ??= openTracker(config, one.repo.path);
+  } catch (error) {
+    swallow(
+      error,
+      "hub GitHub Issues tracker setup; the repository read reports configuration failures",
+    );
+    return null;
+  }
+  const targetRepo = issueRepo;
+  return wrapGitHubTracker({
+    direct: one.tracker,
+    hub,
+    issueRepo: targetRepo,
+    getRepository: async () =>
+      (await lookupRepository(targetRepo))?.held ?? null,
+    nowMs: context.nowMs,
+    freshnessBoundMs: FRESHNESS_BOUND_MS.background,
+    bound,
+  });
+}
+
 /** What the hub's view reads beside the hub: the tick's own reads and bound, for the forge part. */
 export interface HubViewReads {
   reads: TickReads;
@@ -232,6 +287,7 @@ export function hubWorldView(
     Promise<Held<Map<number, HubHeld>> | null>
   >();
   const mergePages = pool(MERGE_READ_CONCURRENCY);
+  const trackerSessions = new Map<string, () => HubNotServed[]>();
   const lookup = (name: string) => {
     let read = repositories.get(name);
     if (read === undefined) {
@@ -348,6 +404,18 @@ export function hubWorldView(
       return direct.configuration(path, repo);
     },
     async gatherQueues(opened, context) {
+      for (const one of opened) {
+        const wrapped = wrappedOpenedTracker(
+          one,
+          context,
+          hub,
+          repository,
+          own?.bound,
+        );
+        if (wrapped === null) continue;
+        one.tracker = wrapped.tracker;
+        trackerSessions.set(one.repo.path, wrapped.notServed);
+      }
       // Only repositories that made it through open and locking need their pulls.
       await Promise.all([
         direct.gatherQueues(opened, context),
@@ -358,7 +426,17 @@ export function hubWorldView(
             )),
       ]);
     },
-    tracker: (request) => direct.tracker(request),
+    async tracker(request) {
+      try {
+        return await direct.tracker(request);
+      } finally {
+        const notes = trackerSessions.get(request.repo.path)?.() ?? [];
+        if (notes.length > 0) {
+          request.report.hubNotServed ??= [];
+          request.report.hubNotServed.push(...notes);
+        }
+      }
+    },
     async forge(request) {
       if (own === undefined) return direct.forge(request);
       const [copies, login] = await Promise.all([

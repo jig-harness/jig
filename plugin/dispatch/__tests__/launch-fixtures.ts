@@ -31,6 +31,8 @@ export interface Account {
   vendor?: string;
   /** The launching stages it serves (`accounts[].stages`); every one when absent. */
   stages?: string[];
+  /** The pickup complexity tiers it serves (`accounts[].tiers`); every one when absent. */
+  tiers?: string[];
 }
 
 export function dispatchState(w: World): string {
@@ -80,6 +82,7 @@ export function machineFile(
         identity: a.identity,
         ...(a.max === undefined ? {} : { max_per_account: a.max }),
         ...(a.stages === undefined ? {} : { stages: a.stages }),
+        ...(a.tiers === undefined ? {} : { tiers: a.tiers }),
       })),
       ...extra,
     }),

@@ -27,7 +27,8 @@ import type { MachineAccount } from "./machine-config.ts";
 import { type Checked, invalid } from "./machine-values.ts";
 import type { RepoReport } from "./types.ts";
 import { PROVIDER_NAME } from "./provider-account.ts";
-import { serves, type ServedStage } from "./account-stages.ts";
+import type { ServedStage } from "./account-stages.ts";
+import { servesLaunch, type Tier } from "./account-tiers.ts";
 
 /** The provider each subscription vendor's account sends a pass's text to. */
 const VENDOR_PROVIDER: Record<string, string> = {
@@ -85,17 +86,24 @@ export function providerRefusal(
   return `${PROVIDER_NOT_ALLOWED}: ${allow.repo} does not allow the provider ${provider ?? `of the vendor ${account.vendor}`} of the account ${account.name}; ${why}`;
 }
 
+/** One ready stage (and pickup complexity tier, when narrowed) to check against allowed providers. */
+type ReadyWork = ServedStage | { stage: ServedStage; tier?: Tier };
+
 /** Why ready work has no account on this host that its repository admits. */
 function noAllowedProvider(
   accounts: readonly MachineAccount[],
   allow: AllowList,
-  stages: readonly ServedStage[],
+  stages: readonly ReadyWork[],
 ): string | null {
   if (allow.unread === true) return null;
   const blocked =
     accounts.length === 0 ||
-    stages.some((stage) => {
-      const serving = accounts.filter((account) => serves(account, stage));
+    stages.some((item) => {
+      const stage = typeof item === "string" ? item : item.stage;
+      const tier = typeof item === "string" ? undefined : item.tier;
+      const serving = accounts.filter((account) =>
+        servesLaunch(account, stage, tier),
+      );
       return (
         serving.length > 0 &&
         serving.every((account) => providerRefusal(account, allow) !== null)
@@ -115,7 +123,7 @@ export function addProviderNeed(
   accounts: readonly MachineAccount[],
   repo: string,
   providers: AllowList["providers"] | undefined,
-  stages: readonly ServedStage[],
+  stages: readonly ReadyWork[],
 ): void {
   if (
     stages.length === 0 ||
