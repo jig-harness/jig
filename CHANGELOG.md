@@ -404,6 +404,19 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.405.4] - 2026-12-10
+
+### Fixed
+
+- `drive-pr`'s fleet-health run no longer spends several hundred GitHub REST
+  requests on pull requests it already read. Where the hub holds no usable
+  copy, it reads each pull request's reviews, comments, changed files and
+  body as conditional requests, kept in `fleet-health/` under the GitHub
+  cache directory (`JIG_GH_CACHE_DIR`), so a run over a window an earlier
+  run covered is answered `304 Not Modified` for every unchanged page,
+  which costs no primary rate limit. A pull request's body is now read
+  over REST rather than GraphQL.
+
 ## [0.405.3] - 2026-12-10
 
 ### Fixed
@@ -14624,7 +14637,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.405.3...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.405.4...HEAD
+[0.405.4]: https://github.com/jig-harness/jig/compare/v0.405.3...v0.405.4
 [0.405.3]: https://github.com/jig-harness/jig/compare/v0.405.2...v0.405.3
 [0.405.2]: https://github.com/jig-harness/jig/compare/v0.405.1...v0.405.2
 [0.405.1]: https://github.com/jig-harness/jig/compare/v0.405.0...v0.405.1
