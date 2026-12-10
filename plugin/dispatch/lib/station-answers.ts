@@ -330,6 +330,12 @@ export interface StationPorts {
   /** Record that a person took these releases' next step under `decision`; `null` returns them to the line. */
   takeReleases?(tags: readonly string[], decision: string | null): void;
   doneFollowup(pr: number, marker: number): Promise<Outcome<string, "refused">>;
+  /** Settle the unreportable terminals of `workspace` for the follow-up of merged `pr`, answered by `by`, so a later tick starts it. */
+  startFollowup?(
+    pr: number,
+    workspace: string,
+    by: string,
+  ): Promise<Outcome<string, "refused">>;
   /**
    * `record` is the ended pickup's launch record the need names, released
    * with the claim. `carried` refuses a whole-batch question's anchor whose
@@ -431,6 +437,7 @@ const DISPATCHER_STEPS: Readonly<
       action: Action,
       ports: StationPorts,
       pr: number | null,
+      by: string,
     ) => Promise<Outcome<string, "refused">>
   >
 > = {
@@ -452,6 +459,14 @@ const DISPATCHER_STEPS: Readonly<
       ),
     ),
   tag: () => Promise.resolve(ok("a person took the manual tagging step")),
+  start: (action, ports, pr, by) => {
+    const workspace = evidenceText(action, "workspace");
+    if (ports.startFollowup === undefined)
+      return notHere("the follow-up's terminals cannot be settled here");
+    return pr === null || workspace === null
+      ? notHere("the need names no follow-up workspace to settle")
+      : ports.startFollowup(pr, workspace, by);
+  },
   rerun: (action, ports) => followupStep(action, ports, false),
   done: (action, ports) => followupStep(action, ports, true),
   release: async (action, ports, pr) =>
@@ -493,8 +508,9 @@ function dispatcherStep(
   id: StationOptionId,
   action: Action,
   ports: StationPorts,
+  by: string,
 ): Promise<Outcome<string, "refused">> {
-  return DISPATCHER_STEPS[id](action, ports, prOf(action.target));
+  return DISPATCHER_STEPS[id](action, ports, prOf(action.target), by);
 }
 
 /**
@@ -608,7 +624,7 @@ async function stepOutcome(
     );
   return step === "session"
     ? sessionStep(action, ports)
-    : dispatcherStep(step, action, ports);
+    : dispatcherStep(step, action, ports, counted.author);
 }
 
 /** What a step's outcome says, and the continuation it made, if any. */

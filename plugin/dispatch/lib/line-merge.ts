@@ -22,7 +22,9 @@
  * writes first, with no line before, is `fresh` with the parts of
  * repositories that brought nothing left out (`withoutUnreadParts`): there
  * is no earlier part to keep, so the line holds none of such a report's
- * partial turn.
+ * partial turn. A repository the tick read but whose pull requests did not
+ * read also keeps the follow-up needs the line before held
+ * (`line-followup-kept.ts`).
  */
 import type { LineRepo, LineSnapshot } from "./dashboard-contract.ts";
 import { retainedSlug, unread } from "./line-unread.ts";
