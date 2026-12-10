@@ -55,6 +55,8 @@ import {
 } from "./contract-world.ts";
 import * as worldOperations from "../../core/world-operations.ts";
 import * as changeOperations from "../../core/change-operations.ts";
+import * as feedOperations from "../../core/feed-operations.ts";
+import { FEED_SAMPLES, FEED_TRIM_SAMPLES } from "./contract-feed.ts";
 import { changeGainsContract } from "./contract-change-gains.ts";
 import {
   CHANGE_SAMPLES,
@@ -284,10 +286,12 @@ const SAMPLES: Record<string, readonly Sample[]> = {
     ...WEBHOOK_TRIM_SAMPLES,
     ...WORLD_TRIM_SAMPLES,
     ...CHANGE_TRIM_SAMPLES,
+    ...FEED_TRIM_SAMPLES,
   ],
   ...WEBHOOK_SAMPLES,
   ...WORLD_SAMPLES,
   ...CHANGE_SAMPLES,
+  ...FEED_SAMPLES,
 };
 
 /** Every storage operation `core/operations.ts` declares. */
@@ -298,6 +302,7 @@ function declaredOperations(): StorageOperation<unknown, unknown>[] {
       ...hostOperations,
       ...worldOperations,
       ...changeOperations,
+      ...feedOperations,
     }) as unknown[]
   ).filter(
     (value): value is StorageOperation<unknown, unknown> =>

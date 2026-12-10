@@ -38,6 +38,7 @@ export interface QueueItemView {
   evidence: EvidenceRow[];
   /** The work the line links it to; absent when the line does not say. */
   links?: LineLinks;
+  host?: string;
 }
 
 function queueEvidence(q: LineQueued): EvidenceRow[] {
@@ -137,8 +138,11 @@ export function reasonCounts(reasons: readonly string[]): string {
 }
 
 function queueItem(q: LineQueued, nowMs: number): QueueItemView {
+  const host = q.hostName ?? q.host;
   return {
-    rowKey: `${q.repo} ${q.target} ${q.source}`,
+    rowKey: host
+      ? `${host} ${q.repo} ${q.target} ${q.source}`
+      : `${q.repo} ${q.target} ${q.source}`,
     target: q.target,
     url: q.url,
     repo: q.repo,
@@ -155,6 +159,7 @@ function queueItem(q: LineQueued, nowMs: number): QueueItemView {
     role: q.stale ? ROLES.stale : ROLES.held,
     evidence: queueEvidence(q),
     ...(q.links === undefined ? {} : { links: q.links }),
+    ...(host === undefined ? {} : { host }),
   };
 }
 

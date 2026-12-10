@@ -20,6 +20,7 @@ import type {
 import type { DashboardPr } from "../../plugin/dispatch/lib/dashboard-pr.ts";
 import { CopyButton } from "./copy.tsx";
 import { Hint } from "./fold.tsx";
+import { safeHref } from "./host-stamp.tsx";
 import { Glyph } from "./icon-word.tsx";
 import {
   FORGE_ICONS,
@@ -141,9 +142,12 @@ function LinkedLine({ repo, linked }: { repo: string; linked: LinkedWork }) {
       {linked.state === "some" ? (
         <ul className="wLinkedList">
           {linked.all.map((ref) => {
-            const url =
+            const url = safeHref(
               ref.url ??
-              (forges === null ? null : derivedLink(repo, ref.target, forges));
+                (forges === null
+                  ? null
+                  : derivedLink(repo, ref.target, forges)),
+            );
             return (
               <li key={ref.target}>
                 <Glyph of={ref.pr ? FORGE_ICONS.open : WORK_KIND_ICONS.issue} />{" "}
@@ -237,22 +241,26 @@ function Identity({ shape }: { shape: Shape }) {
           <LinkedLine repo={shape.repo} linked={shape.linked} />
         )}
         <p className="wTools">
-          {shape.url === null ? (
+          {safeHref(shape.url) === null ? (
             <span className="mut">{shape.noLinkWords}</span>
           ) : (
-            <a href={shape.url} target="_blank" rel="noreferrer noopener">
+            <a
+              href={safeHref(shape.url) ?? undefined}
+              target="_blank"
+              rel="noreferrer noopener"
+            >
               {shape.openWord}
             </a>
           )}
           <CopyButton text={shape.copy} aria={shape.copyAria} label="Copy" />
         </p>
       </Hint>
-      {shape.url === null ? (
+      {safeHref(shape.url) === null ? (
         <span className="tgt">{shape.target}</span>
       ) : (
         <a
           className="tgt"
-          href={shape.url}
+          href={safeHref(shape.url) ?? undefined}
           target="_blank"
           rel="noreferrer noopener"
         >

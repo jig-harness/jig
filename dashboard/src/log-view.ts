@@ -44,6 +44,7 @@ export interface RowView {
   url: string | null;
   /** The work the line links the target to; absent when the line does not say. */
   links?: LineLinks | undefined;
+  host?: string;
   noLink: string | null;
 }
 
@@ -104,8 +105,9 @@ export function rowView(
     ...(run?.evidence ?? []),
     ...(url === null ? [] : [{ k: "link", v: url, copy: url }]),
   ];
+  const host = r.hostName ?? r.host;
   return {
-    key: r.key,
+    key: host ? `${host}:${r.key}` : r.key,
     time: stamp(Date.parse(r.at), clockNow.today, clockNow.timeZone),
     ...classOfRow(r),
     target: r.target,
@@ -119,6 +121,7 @@ export function rowView(
     evidence,
     url,
     links: forges.links.get(`${r.repo} ${r.target}`),
+    ...(host === undefined ? {} : { host }),
     // A defect is about a stage, not a target, so it has nothing to link.
     noLink:
       url === null && pr === null && r.target !== ""

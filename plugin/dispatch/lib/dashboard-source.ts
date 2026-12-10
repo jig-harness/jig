@@ -1,0 +1,83 @@
+/**
+ * Source interface for `jig dispatch dashboard` (`dashboard.ts`): either the
+ * host's own SQLite state database (`localDashboardSource`) or a hub's
+ * `/feed` endpoint (`dashboard-hub-source.ts`).
+ *
+ * The HTTP views API between the dashboard page and its server stays
+ * identical across both sources.
+ */
+import { attempt, type Outcome } from "../../shared/outcome.ts";
+import type { RowsAnswer, StateAnswer } from "./dashboard-contract.ts";
+import { queryLog } from "./dashboard-log.ts";
+import { type DashboardPr, prReader } from "./dashboard-pr.ts";
+import { hostTimeZone } from "./host-time.ts";
+import { readLine, readLineReceipt, stateAnswer } from "./line-store.ts";
+import { readScoreboard, type ScoreboardAnswer } from "./scoreboard.ts";
+
+export interface ReceiptRecord {
+  readonly runId: string;
+  readonly receipt: string;
+}
+
+/**
+ * `viewer` scopes the answer only in a hub source, by that viewer's grant. A
+ * local source ignores it and answers for the whole database.
+ */
+export interface DashboardSource {
+  state(
+    nowMs: number,
+    viewer: string | null,
+  ): Promise<Outcome<StateAnswer, string>> | Outcome<StateAnswer, string>;
+  rows(
+    params: URLSearchParams,
+    nowMs: number,
+    viewer: string | null,
+  ): Promise<Outcome<RowsAnswer, string>> | Outcome<RowsAnswer, string>;
+  scoreboard(
+    params: URLSearchParams,
+    nowMs: number,
+    viewer: string | null,
+  ):
+    | Promise<Outcome<ScoreboardAnswer, string>>
+    | Outcome<ScoreboardAnswer, string>;
+  receipt(
+    run: string | null,
+    host: string | null,
+    viewer: string | null,
+  ):
+    | Promise<Outcome<ReceiptRecord | null, string>>
+    | Outcome<ReceiptRecord | null, string>;
+  readPr(
+    repo: string,
+    pr: string,
+    viewer: string | null,
+  ): Promise<DashboardPr | null>;
+}
+
+function shownTimeZone(root: string): string {
+  const line = readLine(root);
+  return (line.ok ? line.value?.timeZone : undefined) ?? hostTimeZone();
+}
+
+/** Local SQLite-backed source for a single host's dashboard. */
+export function localDashboardSource(
+  root: string,
+  readPrImpl?: ReturnType<typeof prReader>,
+): DashboardSource {
+  const fetchPr = readPrImpl ?? prReader(root);
+  return {
+    state: (nowMs) => stateAnswer(nowMs, root),
+    rows: (params, nowMs) =>
+      attempt("log-unreadable", "the outcome log cannot be read", () =>
+        queryLog(params, nowMs, root, shownTimeZone(root)),
+      ),
+    scoreboard: (params, nowMs) => {
+      const line = readLine(root);
+      return attempt("log-unreadable", "the outcome log cannot be read", () =>
+        readScoreboard(params, nowMs, root, line.ok ? line.value : null),
+      );
+    },
+    receipt: () => readLineReceipt(root),
+    readPr: (repo, pr) => fetchPr(repo, pr),
+  };
+}

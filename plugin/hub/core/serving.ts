@@ -32,6 +32,12 @@ export interface HubRequest {
   readonly signatureHeaders: Readonly<Record<string, string>>;
   /** The calling socket address on the host listener. */
   readonly address?: string;
+  /**
+   * The viewer identity asserted by the private-network front on the feed
+   * listener (`Tailscale-User-Login` or `X-Jig-Viewer`), lower-cased;
+   * `""` when conflicting headers disagreed; `null` when absent.
+   */
+  readonly viewer?: string | null;
   readonly body: Uint8Array;
   /** When the adapter received it, epoch milliseconds. */
   readonly receivedAt: number;

@@ -9,6 +9,7 @@ import { useId, useState } from "react";
 import type { LineSnapshot } from "../../plugin/dispatch/lib/dashboard-contract.ts";
 import { parseMs } from "../../plugin/shared/time.ts";
 import { ago } from "./format.ts";
+import { hostLabel, HostStamp, safeHref } from "./host-stamp.tsx";
 import {
   byWords,
   historyQuery,
@@ -51,52 +52,62 @@ export function SettledRecently({
         {settledToggle(entries.length, open)}
       </button>
       <ul id={id} hidden={!open}>
-        {entries.map((e) => (
-          <li
-            className={`settledEntry sm ${e.outcome}`}
-            key={`${e.repo} ${e.targets.join(" ")} ${e.cause} ${e.at} ${e.outcome}`}
-          >
-            <p>
-              <b>{outcomeWords(e)}</b>{" "}
-              <span className="m">
-                {e.repo} {e.targets.join(", ")}
-              </span>
-              {e.title === null ? null : <> — {e.title}</>}
-              {e.url === null ? null : (
-                <>
-                  {" "}
-                  <a href={e.url} target="_blank" rel="noreferrer">
-                    open
+        {entries.map((e) => {
+          const openUrl = safeHref(e.url);
+          const answerUrl = safeHref(e.answer);
+          const host = hostLabel(e);
+          return (
+            <li
+              className={`settledEntry sm ${e.outcome}`}
+              key={`${host ?? ""} ${e.repo} ${e.targets.join(" ")} ${e.cause} ${e.at} ${e.outcome}`}
+            >
+              <p>
+                <b>{outcomeWords(e)}</b>{" "}
+                <span className="m">
+                  {e.repo} {e.targets.join(", ")}
+                </span>{" "}
+                <HostStamp host={host} />
+                {e.title === null ? null : <> — {e.title}</>}
+                {openUrl === null ? null : (
+                  <>
+                    {" "}
+                    <a href={openUrl} target="_blank" rel="noreferrer noopener">
+                      open
+                    </a>
+                  </>
+                )}
+              </p>
+              {e.question === null ? null : <p className="mut">{e.question}</p>}
+              <p>
+                {ago(parseMs(e.at), clock.nowMs)} ago · by {byWords(e)}
+                {e.option === null ? null : <> · chose {e.option}</>}
+                {e.recommended === true ? " (the recommended option)" : null}
+              </p>
+              <p>{e.how}</p>
+              <p>
+                {answerUrl === null ? null : (
+                  <>
+                    <a
+                      href={answerUrl}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                    >
+                      the answer
+                    </a>{" "}
+                  </>
+                )}
+                {e.targets.map((t) => (
+                  <a
+                    key={t}
+                    href={`${here().path}${historyQuery(here().search, e, t)}`}
+                  >
+                    History rows{e.targets.length > 1 ? ` for ${t}` : ""}{" "}
                   </a>
-                </>
-              )}
-            </p>
-            {e.question === null ? null : <p className="mut">{e.question}</p>}
-            <p>
-              {ago(parseMs(e.at), clock.nowMs)} ago · by {byWords(e)}
-              {e.option === null ? null : <> · chose {e.option}</>}
-              {e.recommended === true ? " (the recommended option)" : null}
-            </p>
-            <p>{e.how}</p>
-            <p>
-              {e.answer === null ? null : (
-                <>
-                  <a href={e.answer} target="_blank" rel="noreferrer">
-                    the answer
-                  </a>{" "}
-                </>
-              )}
-              {e.targets.map((t) => (
-                <a
-                  key={t}
-                  href={`${here().path}${historyQuery(here().search, e, t)}`}
-                >
-                  History rows{e.targets.length > 1 ? ` for ${t}` : ""}{" "}
-                </a>
-              ))}
-            </p>
-          </li>
-        ))}
+                ))}
+              </p>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

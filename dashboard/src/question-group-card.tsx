@@ -17,6 +17,7 @@ import { InlineDecisionText } from "./decision-text.tsx";
 import { Evidence } from "./fold.tsx";
 import { useKeptTokens } from "./forge-token.ts";
 import { GutterCard } from "./gutter.tsx";
+import { HostStamp, safeHref } from "./host-stamp.tsx";
 import { ActPill, BareWord, Glyph } from "./icon-word.tsx";
 import { CARD_ICONS, CAUSE_ICONS, iconOf } from "./icons.ts";
 import { cardAttrs } from "./keys.ts";
@@ -102,6 +103,7 @@ function GroupTargets({
     <ul className="groupTargets">
       {group.members.map((m) => {
         const listed = !left.has(m.rowKey);
+        const safeUrl = safeHref(m.url);
         return (
           <li
             className="groupTarget"
@@ -116,19 +118,19 @@ function GroupTargets({
                 onChange={() => toggle(m.rowKey)}
               />
             </label>
-            {m.url === null ? (
+            {safeUrl === null ? (
               <span className="m">{m.target}</span>
             ) : (
               <a
                 className="m"
-                href={m.url}
+                href={safeUrl}
                 target="_blank"
                 rel="noreferrer noopener"
               >
                 {m.target}
               </a>
             )}{" "}
-            <span className="sm mut">{m.repo}</span>{" "}
+            <span className="sm mut">{m.repo}</span> <HostStamp host={m.host} />{" "}
             {m.title === null ? null : <span className="sm">{m.title}</span>}{" "}
             <span className="m sm mut nowrap">{m.age}</span>{" "}
             <TargetState

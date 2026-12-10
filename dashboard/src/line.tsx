@@ -1,5 +1,7 @@
 import { FollowupBadge } from "./followups.tsx";
 import { runningFollowup } from "./followup-view.ts";
+import { hostLabel, HostStamp } from "./host-stamp.tsx";
+import { HubHealthPanel } from "./hub-health.tsx";
 import { ItemTitle } from "./pr.tsx";
 import { LinkedDetail, WorkLead } from "./work.tsx";
 /**
@@ -49,6 +51,7 @@ function Slot({ slot }: { slot: SlotView }) {
               links={slot.links}
             />
             <StageHint stage={slot.stage} />
+            <HostStamp host={slot.host} />
             <FollowupBadge
               label={
                 slot.stage === "followup" ? runningFollowup(slot.kind) : null
@@ -88,9 +91,18 @@ export function RepoRows({
     <dl className="kv">
       {repos.map((r) => {
         const row = repoRow(r, clock);
+        const host = hostLabel(r);
         return (
-          <div key={r.path} style={{ display: "contents" }}>
-            <dt className="m">{row.slug}</dt>
+          <div key={`${host ?? ""}:${r.path}`} style={{ display: "contents" }}>
+            <dt className="m">
+              {row.slug}
+              {host === null ? null : (
+                <>
+                  {" "}
+                  <HostStamp host={host} />
+                </>
+              )}
+            </dt>
             <dd>
               {row.note}
               {row.kept === null ? null : (
@@ -141,6 +153,7 @@ export function LinePanel({
           </span>
         )}
       </div>
+      <HubHealthPanel line={line} clock={clock} />
       <LoadGauge line={line} />
       <LoadSources line={line} local={local} nowMs={clock.nowMs} />
       <div className="terms sm mut">
@@ -206,6 +219,23 @@ export function LinePanel({
               </div>
             );
           })}
+        </GutterFold>
+      )}
+      {line === null ||
+      line.accounts.length > 0 ||
+      slots.length === 0 ? null : (
+        <GutterFold
+          className="acctList"
+          label="Active sessions across hosts"
+          defaultOpen
+          keepMounted
+          head={<h3 className="sm">Sessions · {slots.length}</h3>}
+        >
+          <div className="slots">
+            {slots.map((slot) => (
+              <Slot slot={slot} key={`${slot.host ?? ""}:${slot.record}`} />
+            ))}
+          </div>
         </GutterFold>
       )}
       {line === null || line.repos.length === 0 ? null : (

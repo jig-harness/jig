@@ -96,6 +96,8 @@ export interface NeedView {
   noLink: string | null;
   /** The work the line links it to; absent when the line does not say. */
   links?: LineLinks;
+  /** The host that reported this need (present on hub-sourced views). */
+  host?: string;
   /** The decision keys a person answers, each with a line `answer <key>: …`. */
   answerKeys: string[];
   /** One row per decision, oldest first, each picked on its own. */
@@ -283,8 +285,11 @@ export function needView(
   const options = first?.options ?? [];
   const recommended = options.find((o) => o.recommended) ?? null;
   const rows = decisionRows(n.decisions);
+  const host = n.hostName ?? n.host;
   return {
-    rowKey: `${n.repo} ${n.target} ${n.cause}`,
+    rowKey: host
+      ? `${host} ${n.repo} ${n.target} ${n.cause}`
+      : `${n.repo} ${n.target} ${n.cause}`,
     act: needAct(n),
     recommended,
     otherOptions: options.filter((o) => o !== recommended),
@@ -310,6 +315,7 @@ export function needView(
     url: n.url,
     noLink: noLinkOf(n, tracker),
     ...(n.links === undefined ? {} : { links: n.links }),
+    ...(host === undefined ? {} : { host }),
     answerKeys: [...new Set(n.decisions.map((d) => d.key))],
     rows,
     send: sendFor(n, rows),
@@ -374,6 +380,7 @@ export interface ReadyNeedView {
   unblocks: number[];
   /** The work the line links it to; absent when the line does not say. */
   links?: LineLinks;
+  host?: string;
 }
 
 /** How each board person-act groups under Needs you's closed acts (design/dispatch-board.md § What each card waits on). */
@@ -415,8 +422,11 @@ function readyNeedView(
   clockNow: Clock,
 ): ReadyNeedView {
   const since = readySince(r, line.finishedAt);
+  const host = r.hostName ?? r.host;
   return {
-    rowKey: `${r.repo} ${r.pr} ${r.head}`,
+    rowKey: host
+      ? `${host} ${r.repo} ${r.pr} ${r.head}`
+      : `${r.repo} ${r.pr} ${r.head}`,
     act: readyNeedAct(r),
     boardAct: r.act === null ? null : ACT_WORDS[r.act],
     target: `PR #${r.pr}`,
@@ -432,6 +442,7 @@ function readyNeedView(
     conditions: r.conditions,
     unblocks: r.unblocks,
     ...(r.links === undefined ? {} : { links: r.links }),
+    ...(host === undefined ? {} : { host }),
   };
 }
 

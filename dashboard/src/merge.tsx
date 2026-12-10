@@ -67,6 +67,7 @@ function MergeItem({ card }: { card: MergeCardView }) {
             links={card.links}
             age={`ready ${card.age}`}
             action={card.act}
+            host={card.host}
           />
           <q className="sm mTitle">{card.title}</q>
           <p className="sm mut">{card.says}</p>

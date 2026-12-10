@@ -780,6 +780,7 @@ function dashboardCommand(port: number | undefined): Promise<number> {
     machine?.dashboardAllowedHosts ?? [],
     machine?.dashboardSocket ?? null,
     actSettings(machine),
+    machine?.dashboardHub ?? null,
   );
 }
 

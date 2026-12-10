@@ -118,6 +118,12 @@ export const RETENTION_RULES: readonly RetentionRule[] = [
     keepMs: 7 * DAY_MS,
     partitionKind: "host",
   },
+  {
+    table: "hub_feed_projections",
+    column: "updated_at",
+    keepMs: RETENTION.hostRecordCopies,
+    partitionKind: "host",
+  },
   // A delivery's row stays while its body row is kept or owes its apply.
   {
     table: "webhook_deliveries",
