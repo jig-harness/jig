@@ -30,6 +30,8 @@ interface KindMeasurements {
   /** Runs per pass in each repository whose runs the lock records. */
   runsPerRepository?: ReadonlyMap<string, number>;
   timeToValidationMs: number;
+  /** Time to validation in each repository with enough attributed passes. */
+  timeToValidationPerRepository?: ReadonlyMap<string, number>;
 }
 
 export interface ValidationMeasurements {
@@ -37,6 +39,10 @@ export interface ValidationMeasurements {
   runMs: number;
   /** The run time of each repository whose runs the lock records often enough. */
   runMsPerRepository?: ReadonlyMap<string, number>;
+  /** Attributed positive-hold sample counts per repository, for reporting fallbacks. */
+  runSamplesPerRepository?: ReadonlyMap<string, number>;
+  /** The repository being forecast, set by `measurementsFor`. */
+  candidateRepo?: string;
   /** The run time of the pass being forecast, set by `measurementsFor`. */
   candidateRunMs?: number;
   concurrency: number;
@@ -155,7 +161,19 @@ function attributeRuns(
 const OWN_MEASURE = 3;
 
 /** The runs a repository's passes made before its own run time replaces every repository's. */
-const OWN_RUN_TIME = 5;
+export const OWN_RUN_TIME = 5;
+
+/** Count positive-hold runs attributed to each repository's passes. */
+function runSampleCounts(
+  attributed: ReadonlyMap<ValidationPass, PassRuns>,
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const [{ repo }, runs] of attributed) {
+    if (typeof repo !== "string" || runs.holds.length === 0) continue;
+    counts.set(repo, (counts.get(repo) ?? 0) + runs.holds.length);
+  }
+  return counts;
+}
 
 /**
  * The 90th percentile of the holds of the runs each repository's passes made,
@@ -264,6 +282,26 @@ function ownRunsPerRepository(
   return own;
 }
 
+/** The time to validation of each repository with enough attributed passes of one kind. */
+function ownTimeToValidationPerRepository(
+  measured: readonly [ValidationPass, PassRuns][],
+): Map<string, number> {
+  const waits = new Map<string, number[]>();
+  for (const [pass, runs] of measured) {
+    if (typeof pass.repo !== "string") continue;
+    const elapsed = runs.firstRequest - pass.launchedAtMs;
+    const own = waits.get(pass.repo);
+    if (own) own.push(elapsed);
+    else waits.set(pass.repo, [elapsed]);
+  }
+  const own = new Map<string, number>();
+  for (const [repo, repoWaits] of waits) {
+    const mid = median(repoWaits);
+    if (mid !== null && repoWaits.length >= OWN_MEASURE) own.set(repo, mid);
+  }
+  return own;
+}
+
 function kindMeasurements(
   kind: ValidationKind,
   attributed: ReadonlyMap<ValidationPass, PassRuns>,
@@ -272,6 +310,7 @@ function kindMeasurements(
 ): KindMeasurements {
   const counts = countsByRepository(kind, attributed, finished);
   const measured = [...attributed].filter(([pass]) => pass.kind === kind);
+  const timePerRepo = ownTimeToValidationPerRepository(measured);
   return {
     runsPerPass: measuredOr(
       runsPerPassOf([...counts.values()].flat()),
@@ -286,6 +325,9 @@ function kindMeasurements(
       60 * 60_000,
       timeToValidationName(kind),
     ),
+    ...(timePerRepo.size > 0
+      ? { timeToValidationPerRepository: timePerRepo }
+      : {}),
   };
 }
 
@@ -328,11 +370,13 @@ export function measureValidation(
   );
   const attributed = attributeRuns(passes, samples);
   const finished = measurablePasses(passes, samples, attributed);
+  const sampleCounts = runSampleCounts(attributed);
   const measureKind = (kind: ValidationKind) =>
     kindMeasurements(kind, attributed, finished, measuredOr);
   return {
     runMs,
     runMsPerRepository: ownRunMsPerRepository(attributed),
+    ...(sampleCounts.size > 0 ? { runSamplesPerRepository: sampleCounts } : {}),
     concurrency,
     ...(slots === null ? {} : { lockSlots: slots }),
     kinds: { pickup: measureKind("pickup"), drive: measureKind("drive") },
@@ -362,10 +406,22 @@ export function runsPerPassFor(
   return own ?? runsPerPass;
 }
 
+/** Time to validation for a pass of `kind` in `repo`: its repository's measure, else every repository's. */
+export function timeToValidationFor(
+  measured: ValidationMeasurements,
+  kind: ValidationKind,
+  repo?: string | null,
+): number {
+  const { timeToValidationMs, timeToValidationPerRepository } =
+    measured.kinds[kind];
+  const own = repo ? timeToValidationPerRepository?.get(repo) : undefined;
+  return own ?? timeToValidationMs;
+}
+
 /**
  * The measurements as a new pass in `repo` is charged them: its
- * repository's runs per pass, and its run time for its own runs. The runs
- * ahead of it keep their own passes' run times.
+ * repository's runs per pass, time to validation, and run time for its own
+ * runs. The runs ahead of it keep their own passes' run times.
  */
 export function measurementsFor(
   measured: ValidationMeasurements,
@@ -375,9 +431,11 @@ export function measurementsFor(
   const kind = (name: ValidationKind): KindMeasurements => ({
     ...measured.kinds[name],
     runsPerPass: runsPerPassFor(measured, name, repo),
+    timeToValidationMs: timeToValidationFor(measured, name, repo),
   });
   return {
     ...measured,
+    candidateRepo: repo,
     candidateRunMs: runMsFor(measured, repo),
     kinds: { pickup: kind("pickup"), drive: kind("drive") },
   };
@@ -425,15 +483,21 @@ export interface ValidationDemand {
    * repository's run time.
    */
   atLockRunMs?: readonly number[];
+  /**
+   * Repositories with runs at the lock or still to arrive whose own run time
+   * is unmeasured, falling back to the host-wide measured run time.
+   */
+  unmeasuredRepositories?: readonly string[];
 }
 
 /**
  * When a pass in flight that has yet to make its first run asks for the
- * lock, from `nowMs`: its launch plus its kind's measured time to
- * validation. Null where the forecast cannot see: its kind's time is a
- * default, its launch does not read, or that time has passed. A pass that
- * has made a run, or holds one at the lock, has none either: nothing
- * measures the gap between a pass's runs.
+ * lock, from `nowMs`: its launch plus its repository's (or its kind's)
+ * measured time to validation. Null where the forecast cannot see: no
+ * per-repository measure exists and its kind's time is a default, its launch
+ * does not read, or that time has passed. A pass that has made a run, or
+ * holds one at the lock, has none either: nothing measures the gap between
+ * a pass's runs.
  */
 function arrivalOf(
   measured: ValidationMeasurements,
@@ -442,8 +506,16 @@ function arrivalOf(
   nowMs: number,
 ): number | null {
   if (started) return null;
-  if (measured.defaults.includes(timeToValidationName(pass.kind))) return null;
-  const { timeToValidationMs } = measured.kinds[pass.kind];
+  const own = pass.repo
+    ? measured.kinds[pass.kind].timeToValidationPerRepository?.get(pass.repo)
+    : undefined;
+  if (
+    own === undefined &&
+    measured.defaults.includes(timeToValidationName(pass.kind))
+  )
+    return null;
+  const timeToValidationMs =
+    own ?? measured.kinds[pass.kind].timeToValidationMs;
   const atMs = pass.launchedAtMs + timeToValidationMs - nowMs;
   return Number.isFinite(atMs) && atMs >= 0 ? atMs : null;
 }
@@ -502,6 +574,8 @@ export function validationDemand(
   const arrivals: ValidationArrival[] = [];
   const unestimated: TimedRuns[] = [];
   const atLockRunMs: number[] = [];
+  const unmeasuredRepos = new Set<string>();
+  const hasHostRunTime = !measured.defaults.includes("run time");
   for (const pass of inFlight) {
     const atLock = takeHeld(active, pass);
     const runMs = runMsFor(measured, pass.repo);
@@ -509,6 +583,13 @@ export function validationDemand(
       atLockRunMs.push(...Array<number>(atLock).fill(runMs));
     const made = completed.get(pass)?.count ?? 0;
     const owed = passDemand(measured, pass, { made, atLock }, nowMs);
+    if (
+      hasHostRunTime &&
+      typeof pass.repo === "string" &&
+      (atLock > 0 || owed.runs > 0) &&
+      !measured.runMsPerRepository?.has(pass.repo)
+    )
+      unmeasuredRepos.add(pass.repo);
     toArrive += owed.runs;
     if (owed.arrival !== null) arrivals.push(owed.arrival);
     if (owed.unestimated !== null) unestimated.push(owed.unestimated);
@@ -520,6 +601,8 @@ export function validationDemand(
   };
   if (unestimated.length > 0) demand.unestimated = unestimated;
   if (atLockRunMs.length > 0) demand.atLockRunMs = atLockRunMs;
+  if (unmeasuredRepos.size > 0)
+    demand.unmeasuredRepositories = [...unmeasuredRepos].sort();
   return demand;
 }
 

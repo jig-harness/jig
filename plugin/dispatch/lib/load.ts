@@ -483,11 +483,16 @@ function countRuns(
   const { validation } = state;
   if (validation === undefined || (kind !== "pickup" && kind !== "drive"))
     return;
-  validation.admittedRuns = Math.max(
-    0,
-    validation.admittedRuns +
-      sign * runsPerPassFor(validation.measured, kind, repo),
-  );
+  const delta = sign * runsPerPassFor(validation.measured, kind, repo);
+  validation.admittedRuns = Math.max(0, validation.admittedRuns + delta);
+  let byRepo = validation.admittedRunsByRepository;
+  if (byRepo === undefined) {
+    byRepo = new Map();
+    validation.admittedRunsByRepository = byRepo;
+  }
+  const next = Math.max(0, (byRepo.get(repo) ?? 0) + delta);
+  if (next > 0) byRepo.set(repo, next);
+  else byRepo.delete(repo);
 }
 
 /**

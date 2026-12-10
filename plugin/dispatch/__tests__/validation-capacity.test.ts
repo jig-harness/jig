@@ -186,6 +186,7 @@ describe("validation estimates", () => {
     expect(validationDemand(measured, [], inFlight, [])).toEqual({
       atLock: 0,
       toArrive: 6,
+      unmeasuredRepositories: ["light/repo"],
     });
   });
 });

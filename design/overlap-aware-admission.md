@@ -443,21 +443,29 @@ already committed to arrive.
 **The samples.** The lock records each run on release, in a new machine
 record, `resource-lock-sample`: the lock's name, the worktree the run held
 it from, when it asked, how long it waited and how long it held, the newest
-kept for 7 days. From them the tick reads:
+kept for 7 days. Reading a lock's samples matches both slot 0 (`<name>`) and
+its numbered slots (`<name>-slot-1` through `<name>-slot-63`, up to
+`MAX_SLOTS`), normalizing each slot sample to `<name>` so wrappers that lock
+individual slots contribute alongside the built-in multi-slot lock. From them
+the tick reads:
 
 - **Run time**: the 90th percentile of how long one run held the lock; 15
   minutes until there are samples. It is measured per repository, from the
-  runs its passes made, once it has five of them, and each pass's runs are
-  charged its repository's run time: a repository whose passes make short
-  targeted runs is not charged the longest repository's full gate runs. A
-  repository with no measure of its own (a new one, or one whose lock
-  wrapper records no samples), a run at the lock from no pass in flight and
-  the runs a tick admits are charged every repository's run time, which
-  also counts the runs the lock recorded outside any pass. A run at the lock
-  now may have begun at any time, so it is charged a whole run of its own;
-  which runs at the lock hold and which wait is not read, so the longest
-  are taken to hold. The runs a new pickup reserves for the drive after it
-  are its own repository's.
+  runs its passes made, once it has five of them, and each pass's runs —
+  including runs admitted earlier in the same tick — are charged its
+  repository's run time: a repository whose passes make short targeted runs
+  is not charged the longest repository's full gate runs. A repository with
+  no measure of its own (a new one, or one whose lock wrapper records no
+  samples) and a run at the lock from no pass in flight are charged every
+  repository's run time, which also counts the runs the lock recorded outside
+  any pass. When a repository falls back to that host-wide figure while the
+  host has measured samples, the refusal reason and the gauge say so (naming
+  whether the repository has no lock samples or fewer than five), so a silent
+  wrapper does not read as host saturation. A run at the lock now may have
+  begun at any time, so it is charged a whole run of its own; which runs at
+  the lock hold and which wait is not read, so the longest are taken to hold.
+  The runs a new pickup reserves for the drive after it are its own
+  repository's.
 - **Runs at once**: at least the slots the lock's own admission allows now,
   where the forecast can read them, and otherwise the most runs that held
   the lock together; with neither, 1. The lock admits by load: each run
@@ -489,7 +497,11 @@ kept for 7 days. From them the tick reads:
   recorded are left out of that median, as are passes that ended before
   the oldest kept sample. 1 until a kind has samples.
 - **Time to validation**: for each kind, the median time from a pass's
-  launch to its first run's request; one hour until a kind has samples.
+  launch to its first run's request; one hour until a kind has samples. It is
+  measured per repository once a repository has three attributed passes of
+  that kind, and used both for its in-flight passes' arrival estimates and
+  for its candidates' deadline-capped wait windows; a repository with fewer
+  falls back to every repository's median.
 
 The defaults are positive, so the gauge is never unread on a new host or
 once the retention window empties the samples; the receipt names a figure

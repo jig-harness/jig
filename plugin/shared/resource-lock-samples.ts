@@ -15,6 +15,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { isMapping } from "./config-layers.ts";
 import { swallow } from "./errors.ts";
+import { isLockSlotName } from "./resource-lock-waits.ts";
 import { currentMs, parseMs } from "./time.ts";
 
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
@@ -121,7 +122,8 @@ function isSampleEnvelope(
     isMapping(data) &&
     data.kind === "resource-lock-sample" &&
     data.v === 1 &&
-    data.name === name
+    typeof data.name === "string" &&
+    isLockSlotName(data.name, name)
   );
 }
 
