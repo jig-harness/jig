@@ -185,12 +185,18 @@ export const takeDueRead = operation<
   { readonly target: string; readonly kind: TargetKind } | null
 >("takeDueRead", "change");
 
-/** Clears a completed mark, or postpones a timed-out read, preserving a newer mark. */
+/**
+ * Clears a completed mark, postpones a timed-out read by its next backoff,
+ * or defers a rate-limited one to the system's reset time, preserving a
+ * newer mark.
+ */
 export const completeDueRead = operation<
   {
     readonly target: string;
     readonly recoverAt: number;
     readonly retryFrom?: number;
+    /** A `rate-limited` read's reset time, which it is next due at. */
+    readonly notBefore?: number;
   },
   { readonly completed: boolean }
 >("completeDueRead", "change");
@@ -313,6 +319,11 @@ export interface HeldTarget {
   readonly copiedAt: number;
   /** When an authoritative read last confirmed it; null when none has. */
   readonly confirmedAt: number | null;
+  /**
+   * When it waits for a background read, from a pending mark, a claim or a
+   * deferral; absent when none is scheduled.
+   */
+  readonly readDueAt?: number;
   readonly facts: Readonly<Record<string, HeldFact>>;
 }
 

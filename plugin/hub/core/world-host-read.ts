@@ -8,7 +8,8 @@
  * whose refresh does not happen inside the call is answered as it is held,
  * with a `failures` entry whose `cause` says why:
  * `refresh-late` when no time was left to start it or it ran out of time,
- * `refresh-in-flight` when another read of it holds it, and
+ * `refresh-in-flight` when another read of it holds it,
+ * `refresh-pending` when it already waits on a background read, and
  * `read-through-budget` when the caller's allowance is spent. A late or
  * unbudgeted pull request, GitHub issue or repository is marked to be read
  * in the background (`takeDueRead`), without the call's deadline, so the
@@ -170,7 +171,11 @@ function visible(
 }
 
 /** Why a copy outside its bound was not refreshed inside the call. */
-type StaleCause = "refresh-late" | "refresh-in-flight" | "read-through-budget";
+type StaleCause =
+  | "refresh-late"
+  | "refresh-in-flight"
+  | "refresh-pending"
+  | "read-through-budget";
 
 interface ReadStatus {
   readonly failure?: FailureClass;
@@ -598,6 +603,17 @@ export function hostWorldReader(
     const held = initial.value;
     if (copyOnly || pullReadHold(held) !== null || fresh(held))
       return ok(copied(held));
+    // A background read is already scheduled for it (a pending mark, a claim
+    // or a deferral), and that read is the one that refreshes it: another
+    // inline refresh would spend the forge's calls only to abort before it
+    // could persist them. A mark that failed to schedule still starts one.
+    const pending = visible(target, held);
+    if (pending?.readDueAt !== undefined)
+      return ok({
+        copy: pending,
+        ...refreshFailed({ code: "unreachable" }),
+        cause: "refresh-pending",
+      });
 
     let lastHeld = held;
     const stale = (cause?: StaleCause) =>

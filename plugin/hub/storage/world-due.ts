@@ -99,16 +99,28 @@ export const takeDueReadImpl = implement(
 
 export const completeDueReadImpl = implement(
   completeDueRead,
-  (db, partition, { target, recoverAt, retryFrom }) => {
+  (db, partition, { target, recoverAt, retryFrom, notBefore }) => {
     if (retryFrom !== undefined && !isTime(retryFrom))
       return refuse(completeDueRead.name, "retryFrom is no time");
+    if (notBefore !== undefined && !isTime(notBefore))
+      return refuse(completeDueRead.name, "notBefore is no time");
+    if (retryFrom !== undefined && notBefore !== undefined)
+      return refuse(
+        completeDueRead.name,
+        "a completion defers by retryFrom or notBefore, not both",
+      );
     const delay = sql`min(${MAX_RETRY_MS}, max(${FIRST_RETRY_MS}, ${worldTargets.readRetryDelay} * 2))`;
     const clear = db
       .update(worldTargets)
       .set(
-        retryFrom === undefined
-          ? { readDueAt: null, readRetryDelay: 0 }
-          : { readDueAt: sql`${retryFrom} + ${delay}`, readRetryDelay: delay },
+        notBefore !== undefined
+          ? { readDueAt: notBefore }
+          : retryFrom === undefined
+            ? { readDueAt: null, readRetryDelay: 0 }
+            : {
+                readDueAt: sql`${retryFrom} + ${delay}`,
+                readRetryDelay: delay,
+              },
       )
       .where(
         and(

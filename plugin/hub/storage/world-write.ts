@@ -62,13 +62,15 @@ export const minuteOf = (now: number) =>
 const stored = (value: JsonValue | null) =>
   value === null ? null : JSON.stringify(value);
 
-/** The first mark's deadline, or the earlier of a new mark and a pending restart. */
+/**
+ * The first mark's deadline, or the pending one a new mark leaves alone: a
+ * mark never moves a target's read earlier, whether it is another mark, a
+ * claim, a timed-out read's backoff or a rate-limited read's reset.
+ */
 function dueOnMark(now: number): SQL {
   const minute = minuteOf(now);
   const due = sql`max(${now + READ_DELAY_MS}, case when ${worldTargets.readMinuteAt} = ${minute} and ${worldTargets.readsInMinute} >= ${READS_A_MINUTE} then ${minute + MINUTE_MS} else 0 end)`;
-  return sql`case when ${worldTargets.readDueAt} is null then ${due}
-    when ${worldTargets.markedAt} is null then min(${worldTargets.readDueAt}, ${due})
-    else ${worldTargets.readDueAt} end`;
+  return sql`case when ${worldTargets.readDueAt} is null then ${due} else ${worldTargets.readDueAt} end`;
 }
 
 /** The columns a mark at `now` sets: due by `dueOnMark`, its retry delay reset, first marked now. */

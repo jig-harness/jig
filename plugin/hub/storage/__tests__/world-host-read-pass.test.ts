@@ -165,8 +165,12 @@ test("a host's passes read through within an allowance of their own, which the h
       targets: Array.from({ length: 30 }, (_, index) => pull(index + 11)),
       notOlderThan: later,
     });
-    expect(own.ok && JSON.parse(own.value.body).failures).toBeUndefined();
-    expect(reads).toHaveLength(80);
+    // Pull 31 still waits on the background read its spent allowance
+    // scheduled, so the new minute's allowance is not spent on it again.
+    expect(own.ok && JSON.parse(own.value.body).failures).toEqual([
+      { index: 20, code: "unreachable", cause: "refresh-pending" },
+    ]);
+    expect(reads).toHaveLength(79);
   } finally {
     close();
   }

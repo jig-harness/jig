@@ -784,7 +784,11 @@ hub serves the copies the hosts reported.
 - **Deliveries for one target collapse into one read.** A target marked to
   be read is read 10 seconds after the first mark, once, whatever else
   arrived for it meanwhile, and at most 3 times a minute; a mark that
-  arrives past the cap waits for the next minute. A push to a pull request
+  arrives past the cap waits for the next minute, and a mark for a target
+  already marked, claimed or deferred moves its read no earlier. A host's
+  read-through leaves such a target to that read instead of starting
+  another it cannot finish, so a stale copy cannot spend the forge's calls
+  on every tick. A push to a pull request
   whose checks run as a matrix of tens of jobs sends tens of deliveries
   over some minutes, and costs the hub a handful of reads of that pull
   request, where a host polling on its own every few minutes spent one a
@@ -799,8 +803,9 @@ hub serves the copies the hosts reported.
   read, so it never leaves a sweep unconfirmed. A marked read whose
   upstream request times out, or whose target the forge does not find,
   retries after one minute, doubling the delay for that target up to 15
-  minutes, while the job reads the other due targets. A new mark resets
-  the delay.
+  minutes, while the job reads the other due targets. A read the forge
+  rate-limits waits for the reset time it names, backing off like a
+  timeout when it names none. A new mark resets the delay.
 - **Every delivery is verified, then admitted, then applied.** The hub
   checks the delivery's signature with the secret its configuration holds
   (GitHub's and Linear's both sign the body with a shared secret) and

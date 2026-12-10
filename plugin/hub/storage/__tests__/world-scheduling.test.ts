@@ -18,6 +18,7 @@ import type { UnitContext } from "../../core/unit.ts";
 import {
   queueTarget,
   readWorldTargets,
+  takeDueRead,
   writeWorld,
   type TargetWrite,
 } from "../../core/world-operations.ts";
@@ -669,6 +670,94 @@ test("marked upstream timeouts back off per target", async () => {
     ports.advance(1);
     expect(await run()).toEqual(ok(undefined));
     expect(reads).toHaveLength(3);
+  } finally {
+    close();
+  }
+});
+
+test("a marked read the forge rate-limited defers to its reset, then backs off exponentially without one", async () => {
+  const { close, context, ports, put } = fixture();
+  try {
+    const events: Array<{ name: string; code?: string; fields?: unknown }> = [];
+    const observed = {
+      ...ports,
+      observability: {
+        ...ports.observability,
+        event: (unit: UnitContext, event: (typeof events)[number]) => {
+          events.push(event);
+          return ports.observability.event(unit, event as never);
+        },
+      },
+    } as typeof ports;
+    const until = START + 310_000;
+    let reset: number | undefined = until;
+    const reader: WorldReader = {
+      read: async () =>
+        reset === undefined
+          ? failed("rate-limited", "the fixture held its quota")
+          : {
+              ok: false,
+              failure: {
+                code: "rate-limited",
+                reason: "the fixture held its quota",
+                until: reset,
+              },
+            },
+      inventory: async () => ok({ writes: [], next: null }),
+    };
+    const handler = markedHandler(observed, reader, () => ok([REPOSITORY]));
+    const run = () =>
+      handler(context(), { job: MARKED_JOB, dueAt: ports.clock.now() });
+    const due = async () => {
+      const held = await ports.storage.run(
+        context(),
+        PARTITION,
+        readWorldTargets,
+        { targets: ["pull:001"] },
+      );
+      return held.ok ? (held.value[0]?.readDueAt ?? null) : "unreadable";
+    };
+
+    expect((await put([{ ...pull(1, false), mark: true }])).ok).toBe(true);
+    ports.advance(10_000);
+    expect(await run()).toEqual(ok(undefined));
+    expect(await due()).toBe(until);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        name: "hub.world.marked-read-failed",
+        code: "rate-limited",
+        fields: expect.objectContaining({ retryBudgetExpired: false }),
+      }),
+    );
+    // The next due time is the reset, not the 30 s claim's expiry.
+    ports.advance(until - ports.clock.now());
+    expect(
+      await ports.storage.run(context(), PARTITION, takeDueRead, {
+        now: until - 1,
+      }),
+    ).toEqual(ok(null));
+    expect(
+      await ports.storage.run(context(), PARTITION, takeDueRead, {
+        now: until,
+        recoverAt: until + 30_000,
+      }),
+    ).toEqual(ok({ target: "pull:001", kind: "pull" }));
+
+    // Without a reset time, the failure backs off like a timeout.
+    reset = undefined;
+    ports.advance(30_000);
+    expect(await run()).toEqual(ok(undefined));
+    expect(await due()).toBe(until + 90_000);
+    expect(
+      await ports.storage.run(context(), PARTITION, takeDueRead, {
+        now: until + 89_999,
+      }),
+    ).toEqual(ok(null));
+    expect(
+      await ports.storage.run(context(), PARTITION, takeDueRead, {
+        now: until + 90_000,
+      }),
+    ).toEqual(ok({ target: "pull:001", kind: "pull" }));
   } finally {
     close();
   }

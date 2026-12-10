@@ -2,6 +2,7 @@ import { ok, type Failure, type Outcome } from "../../shared/outcome.ts";
 import {
   FAILURE_CLASSES,
   clearsByWaiting,
+  outboundOf,
 } from "../../shared/outbound/failure.ts";
 import { runJob } from "./jobs.ts";
 import { DIRECTORY_PARTITION, repositoryPartition } from "./partitions.ts";
@@ -72,18 +73,25 @@ async function retryMarkedRead(
     fields: { partition, target, retryBudgetExpired, reason: failure.reason },
   });
   // A target the forge does not show (gone, or in a repository the App
-  // cannot see) backs off like a timed-out read, so the job goes on to other
-  // due targets instead of taking it again as soon as its claim lapses.
+  // cannot see), one it rate-limits, or a read that ran out of its budget
+  // backs off, so the job goes on to other due targets instead of taking it
+  // again as soon as its claim lapses. A rate-limited read waits for the
+  // reset the forge names; without one, or when the named reset has already
+  // passed, it backs off like a timeout.
+  const until = outboundOf(failure)?.until;
   if (
     !failedToReleaseRead(failure) &&
     (retryBudgetExpired ||
       failure.code === "too-costly" ||
-      failure.code === "not-found")
+      failure.code === "not-found" ||
+      failure.code === "rate-limited")
   ) {
     const deferred = await ports.storage.run(unit, partition, completeDueRead, {
       target,
       recoverAt,
-      retryFrom: at,
+      ...(failure.code === "rate-limited" && until !== undefined && until > at
+        ? { notBefore: until }
+        : { retryFrom: at }),
     });
     return deferred.ok ? ok(undefined) : deferred;
   }
