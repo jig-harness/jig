@@ -404,6 +404,20 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.405.5] - 2026-12-10
+
+Fixes the release tag planner and the release pull request check for a changelog larger than 1 MiB.
+
+Fixes four measurement blind spots in the resource-lock sample reader and the dispatcher's validation-capacity forecast.
+
+### Fixed
+
+- The release tag planner and the release pull request check read git's output whole past the 1 MiB default output buffer, so a large `CHANGELOG.md` is no longer reported as unreadable, and the changelog scripts no longer accept a truncated read. **Consumer action:** none.
+- `readResourceLockSamples` now reads numbered slot samples (`<name>-slot-1` through `<name>-slot-63`, matching `MAX_SLOTS`) alongside slot 0 (`<name>`), normalizing them to `<name>` so consumer wrappers that acquire individual slots contribute to observed concurrency, completed-run credit, and per-repository run times. **Consumer action:** none.
+- Runs admitted earlier in the same dispatch tick retain their repository's measured run time (including when undone by `shiftOutstanding`) in both the candidate forecast and its drive-room reserve, rather than falling back to the host-wide run time. **Consumer action:** none.
+- Validation refusals and the validation gauge now report when an unmeasured repository (zero or fewer than five attributed lock samples) falls back to the host-wide measured run time, and the short-wait-window warning compares against the candidate repository's run time instead of the host-wide figure. **Consumer action:** none.
+- `timeToValidationMs` is now measured per repository once a repository has at least three attributed passes of a kind, governing both in-flight arrival estimates and deadline-capped wait windows for that repository. **Consumer action:** none.
+
 ## [0.405.4] - 2026-12-10
 
 ### Fixed
@@ -14637,7 +14651,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.405.4...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.405.5...HEAD
+[0.405.5]: https://github.com/jig-harness/jig/compare/v0.405.4...v0.405.5
 [0.405.4]: https://github.com/jig-harness/jig/compare/v0.405.3...v0.405.4
 [0.405.3]: https://github.com/jig-harness/jig/compare/v0.405.2...v0.405.3
 [0.405.2]: https://github.com/jig-harness/jig/compare/v0.405.1...v0.405.2
