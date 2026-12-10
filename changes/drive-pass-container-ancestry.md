@@ -8,8 +8,10 @@ release: patch
   environment belongs to a container: a candidate whose own cgroup is
   readable and is not the pass's is no longer mistaken for a background task
   a pass left behind (a process inherits its cgroup at fork, and adoption
-  does not move it). A live ancestor older than the pass, or a readable
-  token-free ancestor outside the pass's process group and cgroup, rules a
-  candidate out too. An unreadable environment is never proof by itself, and
-  neither is a chain that ends at the init process, which can adopt a pass
-  descendant whose parent exited.
+  does not move it) — once its live ancestry shows no process carrying the
+  pass token or in the pass's process group, since a helper the pass starts
+  can move itself or its child into another cgroup. A live ancestor older
+  than the pass, or a readable token-free ancestor outside the pass's process
+  group and cgroup, rules a candidate out too. An unreadable environment is
+  never proof by itself, and neither is a chain that ends at the init process,
+  which can adopt a pass descendant whose parent exited.
