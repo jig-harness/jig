@@ -354,6 +354,25 @@ test("a queue whose rows carry an issue of a served team outside the host's scop
   }
 });
 
+test("a queue whose row names a child outside the host's scope is refused", async () => {
+  const parent = node(1, {});
+  Object.assign(parent, {
+    allChildren: { nodes: [{ id: uuid(2), identifier: "OPS-2" }] },
+    children: conn([{ id: uuid(2), identifier: "OPS-2" }]),
+  });
+  const world = fixture(rowsOf([parent]), ["ENG", "OPS"]);
+  try {
+    expect(await world.inventory()).toEqual(ok({ done: true }));
+    const answer = (await world.read(queueRows(["u1"], ["Todo"]))).body
+      .targets[0];
+    expect(factOf(answer, "foreign")).toBe(true);
+    expect(factOf(answer, "rows")).toEqual([]);
+    expect(JSON.stringify(answer)).not.toContain("ENG-1");
+  } finally {
+    world.close();
+  }
+});
+
 /** Issue `n` of `team` as a read keeps it: its facts, its row, and whether it is owed a read. */
 function heldIssue(
   n: number,

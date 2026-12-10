@@ -66,6 +66,7 @@ describe("the Linear dispatch source's reads for a hub's copy", () => {
     const { native, calls } = source(() => ({ issues: conn([]) }));
     await native.queue("dana");
     expect(calls[0]?.query).toContain(queueNodeFields("estimate"));
+    expect(calls[0]?.query).toContain("nodes { id identifier }");
   });
 
   it("answers its queue newest first, whatever order the pages hold", async () => {

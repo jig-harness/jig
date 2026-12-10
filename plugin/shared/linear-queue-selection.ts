@@ -47,10 +47,10 @@ export const poolFields = (extra: string) => `
   state { id name type }
   assignee { id name }
   labels(first: 100) { pageInfo { hasNextPage } nodes { name } }
-  allChildren: children(first: 1) { nodes { id } }
+  allChildren: children(first: 1) { nodes { id identifier } }
   children(first: 1, filter: { state: { type: { nin: ${JSON.stringify(CLOSED_STATE_TYPES)} } } }) {
     pageInfo { hasNextPage }
-    nodes { id }
+    nodes { id identifier }
   }
 `;
 
