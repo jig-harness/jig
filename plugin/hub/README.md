@@ -78,7 +78,8 @@ time), `refresh-in-flight` (another read of the target holds it),
 `read-through-budget` (the allowance is spent). A late or unbudgeted pull
 request, GitHub issue or repository is marked to be read in the
 background, without the call's deadline, unless it already waits on one, so
-the host's next read finds it confirmed; when that mark fails, the entry
+a later host read finds it confirmed once that background read succeeds;
+when that mark fails, the entry
 carries `marked: false`. The
 dispatcher names the cause on its receipt, and says that nothing scheduled a
 background read when the mark failed; an earlier successful mark can still be

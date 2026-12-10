@@ -23,6 +23,25 @@ const READ_TIMEOUT_MS = 25_000;
 // Leave time to record a retry and save the job's cursor after a slow read.
 const SETTLE_MS = 3_000;
 const READS_PER_PARTITION = 8;
+// The longest a marked read waits for the reset a rate limit names. The
+// forge's primary limit resets within the hour, so a header beyond that is
+// out of range; deferring to it as given would hold the target stale for
+// years. A read that meets the limit again defers to the newer reset.
+const MAX_RESET_WAIT_MS = 60 * 60_000;
+
+/**
+ * When a rate-limited read is next due, from the reset its failure names, or
+ * null when the value cannot be a deadline for this read: a fractional or
+ * absurd millisecond value is not trusted, and a wait longer than the forge's
+ * own window is cut to it.
+ */
+function resetBefore(until: number | undefined, at: number): number | null {
+  if (until === undefined || !Number.isFinite(until)) return null;
+  const reset = Math.round(until);
+  if (!Number.isSafeInteger(reset)) return null;
+  const wait = reset - at;
+  return wait > 0 ? at + Math.min(wait, MAX_RESET_WAIT_MS) : null;
+}
 
 type Progress = {
   readonly partitions: readonly string[];
@@ -79,6 +98,7 @@ async function retryMarkedRead(
   // reset the forge names; without one, or when the named reset has already
   // passed, it backs off like a timeout.
   const until = outboundOf(failure)?.until;
+  const reset = failure.code === "rate-limited" ? resetBefore(until, at) : null;
   if (
     !failedToReleaseRead(failure) &&
     (retryBudgetExpired ||
@@ -89,8 +109,8 @@ async function retryMarkedRead(
     const deferred = await ports.storage.run(unit, partition, completeDueRead, {
       target,
       recoverAt,
-      ...(failure.code === "rate-limited" && until !== undefined && until > at
-        ? { notBefore: until }
+      ...(reset !== null
+        ? { notBefore: reset }
         : { retryFrom: at, rateLimited: failure.code === "rate-limited" }),
     });
     return deferred.ok ? ok(undefined) : deferred;

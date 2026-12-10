@@ -73,10 +73,16 @@ function dueOnMark(now: number): SQL {
   return sql`case when ${worldTargets.readDueAt} is null then ${due} else ${worldTargets.readDueAt} end`;
 }
 
-/** The columns a mark at `now` sets: due by `dueOnMark`, its retry delay reset, first marked now. */
+/**
+ * The columns a mark at `now` sets: due by `dueOnMark`, first marked now, and
+ * the retry delay a pending read keeps. A mark leaves a pending due time in
+ * place, so it leaves the backoff that produced it in place too: erasing the
+ * delay here would restart the exponential fallback at its first step
+ * whenever deliveries keep marking a target between failed attempts.
+ */
 export const markedAt = (now: number) => ({
   readDueAt: dueOnMark(now),
-  readRetryDelay: 0,
+  readRetryDelay: sql`case when ${worldTargets.readDueAt} is null then 0 else ${worldTargets.readRetryDelay} end`,
   markedAt: sql`coalesce(${worldTargets.markedAt}, ${now})`,
 });
 
@@ -545,11 +551,7 @@ function targetStatements(
     copied: stamp({ copiedAt: now }),
     mark: db
       .update(worldTargets)
-      .set({
-        readDueAt: dueOnMark(now),
-        readRetryDelay: 0,
-        markedAt: sql`coalesce(${worldTargets.markedAt}, ${now})`,
-      })
+      .set(markedAt(now))
       .where(ofTarget(partition, target))
       .prepare(),
   };
