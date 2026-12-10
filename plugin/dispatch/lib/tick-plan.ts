@@ -34,10 +34,12 @@ import { keptApartKeys } from "./station-answer-store.ts";
 import { type ReadRecord, settledEnds } from "./launches.ts";
 import { keepOwedFollowups } from "./followup-window.ts";
 import { holdBack, type PlanInput, planTick } from "./plan.ts";
+import { batchFootprintContext } from "./overlap-plan.ts";
+import { batchPickups } from "./queue-batch.ts";
 import type { SessionsReport } from "./runtime/port.ts";
 import { allRecords, deadlineOf, type TickContext } from "./tick-context.ts";
 import type { RepoObservation } from "./tick-observe.ts";
-import type { RepoReport } from "./types.ts";
+import type { Action, RepoReport } from "./types.ts";
 import { judgesOrders, orderByStewardRecords } from "./steward-orders.ts";
 import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { bodyLinker } from "../../skills/do-item/scripts/lib/linked-pr.ts";
@@ -62,6 +64,7 @@ import { stateRoot } from "../receipts.ts";
 import { stationContextOf } from "./line-station.ts";
 import { readTerminalWaivers } from "./followup-waivers.ts";
 import type { ServedStage } from "./account-stages.ts";
+import { assignPickupTiers } from "./pickup-tier.ts";
 
 /** Put the steward's recorded queue order on the tracked pickups, where this host owns the repository. */
 function orderTracked(
@@ -85,6 +88,21 @@ function orderTracked(
 
 /** What `planRepo` plans the observed repository from. */
 type ObservedInput = Parameters<typeof planRepo>[3];
+
+/**
+ * Whether work-batch grouping waits for the enforced order (`priorities.enforce`).
+ * Only a repository this host owns, with a prepared ranking, defers: its pickups
+ * are ranked first and grouped after. Without any of the three, `planPickups`
+ * groups before the ranking, as it always has, so a test can pin the condition
+ * without a whole observation.
+ */
+export function batchesAfterRanking(
+  owner: boolean,
+  prepared: object | null,
+  enforce: boolean,
+): boolean {
+  return owner && prepared !== null && enforce === true;
+}
 
 /** The parts of the plan's input an observation may lack: each present only where it was read. */
 function optionalInputs(
@@ -116,6 +134,7 @@ function observedInput(
   context: TickContext,
   observation: RepoObservation,
   onlyLabeled: boolean,
+  deferBatch: boolean,
 ): ObservedInput {
   const { opened, tracked, forge, ctx, claims, sessions } = observation;
   const { repo, section } = opened;
@@ -142,6 +161,17 @@ function observedInput(
     ...withStalledPr(observation, prs, context.nowMs),
     ...(prUnreadSince === undefined ? {} : { prUnreadSince }),
     ...withTrees(context, opened.stages.has("pickup")),
+    batch: deferBatch
+      ? false
+      : (actions) => {
+          const footprints = batchFootprintContext(
+            observation,
+            allRecords(context),
+            context.nowMs,
+            actions,
+          );
+          return footprints === undefined ? undefined : { footprints };
+        },
   };
 }
 
@@ -227,9 +257,25 @@ export async function planObserved(
       : null;
   if (prepared !== null && priorities.enforce)
     await parkOffObjective(context, observation, prepared);
+  const deferBatch = batchesAfterRanking(
+    opened.owner,
+    prepared,
+    priorities.enforce === true,
+  );
   const onlyLabeled = observation.labels?.onlyLabeled === true;
-  const input = observedInput(context, observation, onlyLabeled);
+  const input = observedInput(context, observation, onlyLabeled, deferBatch);
   planRepo(context, repo.slug, report, input);
+  await assignPickupTiers(
+    report.actions,
+    observation.tracked.pickups,
+    {
+      values: opened.values,
+      root: repo.path,
+      defaultBranch: repo.defaultBranch,
+      catalog: observation.overlap?.catalog ?? null,
+    },
+    allRecords(context),
+  );
   holdInvalidPolicyPickups(report, priorities.enforce === true);
   await planProviderNeed(context, observation);
   // The merges planned other than done stay in view past the look-back.
@@ -249,11 +295,54 @@ export async function planObserved(
       { ...priorities, unplaced: report.unplaced },
       notStarted(report),
     );
+    if (deferBatch)
+      prepared.batch = (actions, laneOf) => {
+        const footprints = batchFootprintContext(
+          observation,
+          allRecords(context),
+          context.nowMs,
+          actions,
+        );
+        return batchPickups(
+          actions,
+          observation.tracked.pickups,
+          opened.values,
+          repo.path,
+          keptApartKeys(repo.slug),
+          {
+            ...(laneOf === undefined ? {} : { groupKey: laneOf }),
+            ...(footprints === undefined ? {} : { footprints }),
+          },
+        );
+      };
     context.priorities ??= [];
     context.priorities.push(prepared);
   }
   planFailing(context, observation, onlyLabeled);
   report.planned = true;
+}
+
+/** The launches the plan wants of the stages the tick runs, a pickup's by tier. */
+function readyLaunches(
+  actions: readonly Action[],
+  stages: ReadonlySet<string>,
+) {
+  const ready = new Map<
+    string,
+    ServedStage | { stage: ServedStage; tier: NonNullable<Action["tier"]> }
+  >();
+  for (const { stage, release, tier } of actions) {
+    if (stage === "followup" && release !== undefined) continue;
+    if (
+      (stage === "pickup" || stage === "rearm" || stage === "followup") &&
+      stages.has(stage)
+    )
+      ready.set(
+        `${stage}:${tier}`,
+        tier === undefined ? stage : { stage, tier },
+      );
+  }
+  return ready;
 }
 
 /** A single repository need, regardless of how many launches the list blocks. */
@@ -264,15 +353,7 @@ async function planProviderNeed(
   const { repo, section, report, stages } = observation.opened;
   const machine = context.options.machine;
   if (machine == null) return;
-  const ready = new Set<ServedStage>();
-  for (const { stage, release } of report.actions) {
-    if (stage === "followup" && release !== undefined) continue;
-    if (
-      (stage === "pickup" || stage === "rearm" || stage === "followup") &&
-      stages.has(stage)
-    )
-      ready.add(stage);
-  }
+  const ready = readyLaunches(report.actions, stages);
   if (
     context.apply === null &&
     (await stewardReady(
@@ -286,13 +367,13 @@ async function planProviderNeed(
       stationContextOf(repo.slug, context.lineInputs.get(report.path)),
     ))
   )
-    ready.add("steward");
+    ready.set("steward", "steward");
   addProviderNeed(
     report,
     machine.accounts,
     repo.slug,
     section.allowedProviders,
-    [...ready],
+    [...ready.values()],
   );
 }
 

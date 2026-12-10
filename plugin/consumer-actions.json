@@ -2,7 +2,7 @@
   "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
   "schema": 1,
   "latestRelease": {
-    "version": "0.400.0",
+    "version": "0.404.0",
     "date": "2026-12-10"
   },
   "releases": [
@@ -745,6 +745,20 @@
               "value": "plan-epic"
             }
           ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.404.0",
+      "actions": [
+        {
+          "id": "0.404.0#2b1337cc",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "Serve `/feed` on the hub's feed listener (its private Unix socket or secret-guarded loopback port, never the webhook tunnel) with per-host-partition cached projections (`hub_feed_projections`), `hello`, `snapshot`, `changes`, `log.rows`, `receipt.get` and `thread.get`, and per-viewer repository grants (`feed.grants`) applied and audited in `hub_enrollment_audit` when the hub starts.",
+          "instruction": "No viewer is granted by default, so to use the feed name each viewer in the hub settings' `feed.grants` and restart the hub.",
+          "hints": []
         }
       ],
       "retracts": []

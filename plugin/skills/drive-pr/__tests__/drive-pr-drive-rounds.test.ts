@@ -346,30 +346,40 @@ describe("drive.ts loop control", () => {
   // that a detached pass tree is what gets killed, and that `timedOut` (not the
   // 124) is what selects exit 15. A unit seam cannot assert any of that, so
   // this one pays for a real drive.
-  it("kills a pass that outlives --pass-timeout and exits PASS_DEADLINE", async () => {
-    const r = await runDrive(
-      { threads: [{ id: "PRRT_a", path: "a.ts", bot: true }] },
-      // The PR number has to appear: drive.ts asserts out-of-band that the
-      // pass it launches names the PR it is driving. Then it hangs, which is
-      // the whole point — this is the shape no other stop in the loop reaches.
-      [
-        "--no-head-sync",
-        "--pass-timeout",
-        "1",
-        "--",
-        "sh",
-        "-c",
-        ": pass for 999; sleep 60",
-      ],
-    );
-    expect(r.exitCode).toBe(PASS_DEADLINE_EXIT);
-    expect(r.stderr).toContain("deadline");
-    // Not flattened to the generic failure, which is the distinction the
-    // separate code exists to preserve.
-    expect(r.stderr).not.toContain("not driving further");
-    // And it names the recovery, because a killed pass is not rolled back.
-    expect(r.stderr).toContain("git status --short");
-  });
+  it(
+    "kills a pass that outlives --pass-timeout and exits PASS_DEADLINE",
+    async () => {
+      const r = await runDrive(
+        { threads: [{ id: "PRRT_a", path: "a.ts", bot: true }] },
+        // The PR number has to appear: drive.ts asserts out-of-band that the
+        // pass it launches names the PR it is driving. Then it hangs, which is
+        // the whole point — this is the shape no other stop in the loop reaches.
+        [
+          "--no-head-sync",
+          "--pass-timeout",
+          "1",
+          "--",
+          "sh",
+          "-c",
+          ": pass for 999; sleep 60",
+        ],
+      );
+      expect(r.exitCode).toBe(PASS_DEADLINE_EXIT);
+      expect(r.stderr).toContain("deadline");
+      // Not flattened to the generic failure, which is the distinction the
+      // separate code exists to preserve.
+      expect(r.stderr).not.toContain("not driving further");
+      // And it names the recovery, because a killed pass is not rolled back.
+      expect(r.stderr).toContain("git status --short");
+      // The case spends the deadline retry budget, so it pays a kill per pass:
+      // each one waits out the SIGTERM-to-SIGKILL grace before its round
+      // restarts. That is one idle-laptop cost near this file's other complete
+      // rounds and a shared runner's several times that, where the suite's 30s
+      // default (scripts/test.ts) is the machine-speed assumption the rest of
+      // this file already refuses to make.
+    },
+    MULTI_ROUND_TIMEOUT_MS,
+  );
 
   it("refuses --pass-timeout above the setTimeout limit at exit 2, before spawning anything", async () => {
     // The env accessor `passTimeoutSeconds()` falls back to the default for

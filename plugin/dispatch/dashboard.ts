@@ -47,12 +47,17 @@ import { ExitError } from "../shared/cli.ts";
 import { USAGE_EXIT } from "../shared/command-line.ts";
 import { attempt, failed, type Outcome } from "../shared/outcome.ts";
 import type { Answer, RowsAnswer } from "./lib/dashboard-contract.ts";
-import { prReader } from "./lib/dashboard-pr.ts";
+import type { DashboardHub } from "./lib/dashboard-config.ts";
+import { hubDashboardSource } from "./lib/dashboard-hub-source.ts";
+import type { prReader } from "./lib/dashboard-pr.ts";
 import { queryLog } from "./lib/dashboard-log.ts";
-import { type ScoreboardAnswer, readScoreboard } from "./lib/scoreboard.ts";
+import {
+  type DashboardSource,
+  localDashboardSource,
+} from "./lib/dashboard-source.ts";
 import { hostTimeZone } from "./lib/host-time.ts";
 import { currentMs } from "../shared/time.ts";
-import { readLine, readLineReceipt, stateAnswer } from "./lib/line-store.ts";
+import { readLine } from "./lib/line-store.ts";
 import { authorityAllowed, isLoopback, type Listen } from "./lib/listen.ts";
 import { readInPlace } from "../shared/records/db.ts";
 import { existingStateDb, statePath } from "./lib/state.ts";
@@ -98,19 +103,6 @@ function shownTimeZone(root: string): string {
   return (line.ok ? line.value?.timeZone : undefined) ?? hostTimeZone();
 }
 
-/** `GET /scoreboard`: six numbers per release over the log, and the causes new under a release. */
-function scoreboardData(
-  params: URLSearchParams,
-  nowMs: number,
-  root = stateRoot(),
-): Outcome<ScoreboardAnswer, "log-unreadable"> {
-  // A line that does not read leaves the slots unknown, not the scoreboard unread.
-  const line = readLine(root);
-  return attempt("log-unreadable", "the outcome log cannot be read", () =>
-    readScoreboard(params, nowMs, root, line.ok ? line.value : null),
-  );
-}
-
 /** What `GET /checks` answers with: the live-check report, as the Records lane's reader returns it. */
 export type ChecksReader = () => Outcome<unknown, string>;
 
@@ -121,18 +113,37 @@ const NO_CHECKS: ChecksReader = () =>
     "this release has no live-check report to serve",
   );
 
-/** The reads that take no more than the request's query, by path. */
+/** The reads that take no more than the request's query and viewer, by path. */
 function readsOf(
-  root: string,
+  source: DashboardSource,
   now: () => number,
   readChecks: ChecksReader = NO_CHECKS,
-): Record<string, (url: URL) => Outcome<unknown, string>> {
+): Record<
+  string,
+  (
+    url: URL,
+    viewer: string | null,
+  ) => Promise<Outcome<unknown, string>> | Outcome<unknown, string>
+> {
   return {
-    "/state": () => stateAnswer(now(), root),
-    "/rows": (url) => dashboardData(url.searchParams, now(), root),
-    "/scoreboard": (url) => scoreboardData(url.searchParams, now(), root),
+    "/state": (_url, viewer) => source.state(now(), viewer),
+    "/rows": (url, viewer) => source.rows(url.searchParams, now(), viewer),
+    "/scoreboard": (url, viewer) =>
+      source.scoreboard(url.searchParams, now(), viewer),
     "/checks": () => readChecks(),
   };
+}
+
+/** Extracts the front-asserted viewer on the dashboard's private Unix socket; `""` on conflict, `null` when absent. */
+function socketViewer(request: Request): string | null {
+  const ts =
+    request.headers.get("tailscale-user-login")?.trim().toLowerCase() ?? "";
+  const explicit =
+    request.headers.get("x-jig-viewer")?.trim().toLowerCase() ?? "";
+  if (ts !== "" && explicit !== "") return ts === explicit ? ts : "";
+  if (ts !== "") return ts;
+  if (explicit !== "") return explicit;
+  return null;
 }
 
 /** The answer to one query over the log: `GET /rows`. A database a newer plugin wrote is a failure, as any other read's is. */
@@ -289,22 +300,44 @@ function answered<T>(
   return jsonResponse(JSON.stringify(wire), request, status);
 }
 
-/** A read's answer: 200 with its value, or 503 with its code and reason, which the server logs with what was thrown. */
+/** A read's answer: 200 with its value, 401/403 on viewer refusal, or 503 with its code and reason, which the server logs with what was thrown. */
 function readAnswer<T>(outcome: Outcome<T>, request: Request): Response {
   if (outcome.ok) return answered(outcome, request, 200);
-  console.error(
-    `jig dispatch dashboard: ${outcome.failure.code}: ${outcome.failure.reason}`,
-    outcome.failure.cause ?? "",
-  );
-  return answered(outcome, request, 503);
+  const code = outcome.failure.code;
+  const status =
+    code === "viewer-required"
+      ? 401
+      : code === "viewer-refused" ||
+          code === "viewer-ambiguous" ||
+          code === "repository-refused"
+        ? 403
+        : 503;
+  if (status === 503) {
+    console.error(
+      `jig dispatch dashboard: ${code}: ${outcome.failure.reason}`,
+      outcome.failure.cause ?? "",
+    );
+  }
+  return answered(outcome, request, status);
 }
 
 /** `GET /receipt`: the newest tick's receipt, or, for a page naming the run it shows, a refusal when a newer tick took its place. */
-function receiptAnswer(url: URL, request: Request, root: string): Response {
+async function receiptAnswer(
+  url: URL,
+  request: Request,
+  source: DashboardSource,
+  viewer: string | null,
+): Promise<Response> {
   const run = url.searchParams.get("run");
-  const stored = readLineReceipt(root);
+  const host = url.searchParams.get("host");
+  const stored = await source.receipt(run, host, viewer);
   if (!stored.ok) return readAnswer(stored, request);
-  if (run !== null && stored.value !== null && stored.value.runId !== run)
+  if (
+    run !== null &&
+    stored.value !== null &&
+    stored.value.runId !== run &&
+    !run.endsWith(`:${stored.value.runId}`)
+  )
     return answered(
       failed(
         "receipt-superseded",
@@ -327,9 +360,14 @@ export interface Dashboard {
   stop(): void;
 }
 
-/** The database file the dashboard reads in place, when it serves a snapshot; such a dashboard takes no acts. */
+/** The database file the dashboard reads in place, when it serves a snapshot; such a dashboard takes no acts and reads no other source. */
 function snapshotPath(
-  options: { snapshot?: boolean; acts?: unknown },
+  options: {
+    snapshot?: boolean;
+    acts?: unknown;
+    hub?: unknown;
+    source?: unknown;
+  },
   root: string,
 ): string | null {
   if (options.snapshot !== true) return null;
@@ -338,6 +376,11 @@ function snapshotPath(
       USAGE_EXIT,
       "a dashboard that reads a snapshot of the state database takes no acts",
     );
+  if (options.hub !== undefined || options.source !== undefined)
+    throw new ExitError(
+      USAGE_EXIT,
+      "a dashboard reads a snapshot of the state database in place, or a hub or a supplied source, not both",
+    );
   return statePath(root);
 }
 
@@ -345,6 +388,35 @@ function snapshotPath(
 function readSnapshotInPlace(path: string | null): () => void {
   if (path !== null) return readInPlace(path);
   return () => undefined;
+}
+
+function resolveDashboardSource(
+  root: string,
+  source: DashboardSource | undefined,
+  hub: DashboardHub | undefined,
+  readPr: ReturnType<typeof prReader> | undefined,
+): DashboardSource {
+  if (source !== undefined) return source;
+  if (hub !== undefined) return hubDashboardSource(hub);
+  return localDashboardSource(root, readPr);
+}
+
+function checkDashboardTokenPolicy(
+  token: string | null,
+  listen: Listen,
+  hub: DashboardHub | undefined,
+): void {
+  if (token !== null) return;
+  if (!isLoopback(listen))
+    throw new ExitError(
+      USAGE_EXIT,
+      `the dashboard serves without a token only on a loopback address, not ${listen.host}`,
+    );
+  if (hub?.viewer !== undefined)
+    throw new ExitError(
+      USAGE_EXIT,
+      "dashboard.hub.viewer requires token protection on the TCP address; serve per-viewer front requests over dashboard.socket",
+    );
 }
 
 /** Serve the dashboard on `listen`, reading what the dispatcher recorded under `root`, until `stop`. */
@@ -369,19 +441,20 @@ export function serveDashboard(options: {
   /**
    * Read `root`'s database in place as a snapshot another process writes and
    * replaces whole (`readInPlace`): read-only, from read-only storage too,
-   * with no copy kept. A dashboard that reads a snapshot takes no acts.
+   * with no copy kept. A dashboard that reads a snapshot takes no acts, and
+   * reads no hub or supplied source.
    */
   snapshot?: boolean;
+  /** Hub source configuration (`dashboard.hub`); when set, the dashboard reads every enrolled host through the hub's `/feed`. */
+  hub?: DashboardHub;
+  /** Custom data source (overrides `hub` and local SQLite; primarily for tests). */
+  source?: DashboardSource;
 }): Dashboard {
   const token =
     options.token === undefined
       ? crypto.randomUUID().replace(/-/g, "")
       : options.token;
-  if (token === null && !isLoopback(options.listen))
-    throw new ExitError(
-      USAGE_EXIT,
-      `the dashboard serves without a token only on a loopback address, not ${options.listen.host}`,
-    );
+  checkDashboardTokenPolicy(token, options.listen, options.hub);
   const fronts = (options.allowedHosts ?? []).map((name) => name.toLowerCase());
   const root = options.root ?? stateRoot();
   const snapshot = snapshotPath(options, root);
@@ -390,20 +463,33 @@ export function serveDashboard(options: {
   const refused = readPage("refused.html");
   const appFiles = readAppFiles();
 
-  const readPr = options.readPr ?? prReader(root);
-  const reads = readsOf(root, now, options.readChecks);
+  const source = resolveDashboardSource(
+    root,
+    options.source,
+    options.hub,
+    options.readPr,
+  );
+  const reads = readsOf(source, now, options.readChecks);
   const acts =
-    options.acts === undefined || options.socket === undefined
-      ? null
-      : actRoute({ ...options.acts, root, now });
+    options.acts !== undefined &&
+    options.socket !== undefined &&
+    options.hub === undefined &&
+    snapshot === null
+      ? actRoute({ ...options.acts, root, now })
+      : null;
 
-  async function route(request: Request, url: URL): Promise<Response> {
+  async function route(
+    request: Request,
+    url: URL,
+    viewer: string | null,
+  ): Promise<Response> {
     if (url.pathname === "/pr")
       return jsonResponse(
         JSON.stringify(
-          await readPr(
+          await source.readPr(
             url.searchParams.get("repo") ?? "",
             url.searchParams.get("pr") ?? "",
+            viewer,
           ),
         ),
         request,
@@ -411,8 +497,9 @@ export function serveDashboard(options: {
       );
     if (url.pathname === "/") return pageResponse(page, request);
     const read = reads[url.pathname];
-    if (read !== undefined) return readAnswer(read(url), request);
-    if (url.pathname === "/receipt") return receiptAnswer(url, request, root);
+    if (read !== undefined) return readAnswer(await read(url, viewer), request);
+    if (url.pathname === "/receipt")
+      return receiptAnswer(url, request, source, viewer);
     const appFile = appFiles.get(url.pathname);
     if (appFile !== undefined)
       return new Response(appFile.body, { headers: appFile.headers });
@@ -470,7 +557,10 @@ export function serveDashboard(options: {
       );
     const turned = onSocket ? null : turnedAway(request, url);
     if (turned !== null) return turned;
-    return withinBoundary(request, url, () => route(request, url));
+    const viewer = onSocket
+      ? socketViewer(request)
+      : (options.hub?.viewer ?? null);
+    return withinBoundary(request, url, () => route(request, url, viewer));
   }
 
   /** The defect boundary around answering one request. */
@@ -540,6 +630,7 @@ export async function dashboardMain(
   allowedHosts: readonly string[] = [],
   socket: string | null = null,
   acts: ActSettings | null = null,
+  hub: DashboardHub | null = null,
 ): Promise<number> {
   if (listen === null)
     throw new ExitError(
@@ -547,11 +638,13 @@ export async function dashboardMain(
       `jig dispatch dashboard needs dashboard.listen in ${machinePath}: an address in the private or loopback ranges the host already trusts (see CONFIGURATION.md § The machine's dispatch file)`,
     );
   // A database a newer plugin wrote is refused before the page is served.
-  existingStateDb();
+  // A hub-sourced dashboard reads from the hub and needs no local dispatcher DB.
+  if (hub === null) existingStateDb();
   const dashboard = serveDashboard({
     listen,
     ...(socket === null ? {} : { socket }),
     ...(acts === null ? {} : { acts }),
+    ...(hub === null ? {} : { hub }),
     ...(port === undefined ? {} : { port }),
     ...(requireToken ? {} : { token: null, allowedHosts }),
   });

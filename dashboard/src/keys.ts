@@ -11,6 +11,7 @@
  */
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { announce, copyText } from "./copy.tsx";
+import { safeHref } from "./host-stamp.tsx";
 import { facetAttrs } from "./facets.ts";
 import { VIEWS, type ViewId } from "./search.ts";
 
@@ -196,9 +197,10 @@ export function hintsFor(card: {
       { key: "u", does: "undo" },
       { key: "r", does: "words" },
     );
-  if (card.url !== null)
+  const safeUrl = safeHref(card.url);
+  if (safeUrl !== null)
     hints.push(
-      isPullUrl(card.url)
+      isPullUrl(safeUrl)
         ? { key: "p", does: "pull request" }
         : { key: "i", does: "issue" },
     );
@@ -226,8 +228,9 @@ export function cardAttrs(card: {
     role: "group",
     "aria-label": card.target,
   };
-  if (card.url !== null)
-    attrs[isPullUrl(card.url) ? "data-pr" : "data-issue"] = card.url;
+  const safeUrl = safeHref(card.url);
+  if (safeUrl !== null)
+    attrs[isPullUrl(safeUrl) ? "data-pr" : "data-issue"] = safeUrl;
   if (card.command !== null) {
     attrs["data-command"] = card.command;
     attrs["data-command-label"] = card.commandLabel ?? "command";
@@ -409,8 +412,8 @@ const NO_LINK = {
 } as const;
 
 function openFrom(card: HTMLElement, what: "pr" | "issue"): void {
-  const url = card.dataset[what];
-  if (url === undefined) announce(NO_LINK[what]);
+  const url = safeHref(card.dataset[what]);
+  if (url === null) announce(NO_LINK[what]);
   else window.open(url, "_blank", "noopener,noreferrer");
 }
 

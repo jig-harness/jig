@@ -153,7 +153,7 @@ function assembleParts(manifest: LineRow, rows: readonly LineRow[]) {
   return lineSnapshot(joined);
 }
 
-function assembleLine(rows: readonly LineRow[]) {
+export function assembleLine(rows: readonly LineRow[]) {
   const ordinary = rows.find(
     ({ kind, key }) => kind === "line" && key === LATEST_LINE_KEY,
   );

@@ -24,6 +24,7 @@
  *     identity: me@example.com
  *     max_per_account: 2
  *     # stages: [pickup, followup] # the launching stages it serves; every one when left out
+ *     # tiers: [simple, standard]  # the pickup complexity tiers it serves; every one when left out
  *   - name: router           # a provider account: provider-account.ts has every key
  *     kind: provider
  *     harness: claude-code
@@ -86,7 +87,11 @@ import { OPEN_LIMIT_MS } from "../../shared/orca-workspace/limits.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { DEFAULT_DISPATCHER_SHARE } from "../../shared/outbound/budget.ts";
 import { load } from "../../shared/yaml.ts";
-import { type DashboardActs, dashboardSettings } from "./dashboard-config.ts";
+import {
+  type DashboardActs,
+  type DashboardHub,
+  dashboardSettings,
+} from "./dashboard-config.ts";
 import {
   DEFAULT_STARTUP_THRESHOLD,
   FAILURE_DEFAULTS,
@@ -147,6 +152,7 @@ import {
   machineStages,
   type ServedStage,
 } from "./account-stages.ts";
+import type { Tier } from "./account-tiers.ts";
 import {
   type PrioritiesSettings,
   prioritiesSettings,
@@ -186,6 +192,8 @@ export interface MachineAccount {
   maxPerAccountSource?: string;
   /** The launching stages it serves (`account-stages.ts`); absent, every one. */
   stages?: ServedStage[];
+  /** The pickup complexity tiers it serves (`account-tiers.ts`); absent, every one. */
+  tiers?: Tier[];
   /** Outside consumers that share this account (`accounts[].outside_consumers`); absent when unshared. */
   outsideConsumers?: string[];
   /** Reserved free share (percent) per usage window (`accounts[].reserve`); absent when none. */
@@ -269,6 +277,8 @@ export interface MachineConfig {
   dashboardSocket: string | null;
   /** The tailnet logins the act route on the private socket answers (`dashboard.acts`); `null`, and no act route, unless the file names them, which needs `socket` and `front`. */
   dashboardActs: DashboardActs | null;
+  /** Optional hub feed source (`dashboard.hub`); when set, the dashboard reads every enrolled host through the hub's `/feed`. */
+  dashboardHub?: DashboardHub | null;
   /** Where the records another host reads are shared (`records.shared`). */
   sharedRecords: SharedMedium;
   /** Whether `jig send` may write a request from this machine (`send`); `true` unless the file says `false`. */

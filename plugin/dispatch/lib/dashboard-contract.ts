@@ -178,6 +178,10 @@ export interface LineNeed {
   covers?: string[];
   /** For a drive a launch nobody can show running holds: when the hold began, later of the launch and the stop. */
   heldSince?: string | null;
+  /** The enrolled host that reported this fact (present on hub-sourced views). */
+  host?: string;
+  /** The reporting host's display name. */
+  hostName?: string;
 }
 
 /** A person hid this need. Older snapshots can read the note alone. */
@@ -190,6 +194,8 @@ export interface LineAnsweredHold {
     import("../../shared/decision-card.ts").ShownAnswer,
     "author" | "at" | "note"
   >;
+  host?: string;
+  hostName?: string;
 }
 
 /** An account's wall as the newest tick read it. */
@@ -236,6 +242,8 @@ export interface LineAccount {
   held: number;
   /** The launching stages it serves, when the machine file narrows them (`accounts[].stages`); absent, every one. */
   stages?: string[];
+  /** The pickup complexity tiers it serves, when the machine file narrows them (`accounts[].tiers`); absent, every one. */
+  tiers?: string[];
   /** Outside consumers declared as sharing this account (`accounts[].outside_consumers`); absent when unshared. */
   outsideConsumers?: string[];
   /** Declared free-percent reserve per usage window (`accounts[].reserve`); absent when none. */
@@ -326,6 +334,8 @@ export interface LineSession {
   drifting: string | null;
   /** Set when the session has waited past `blocked_after`: the tick's reason, verbatim. */
   waiting: string | null;
+  host?: string;
+  hostName?: string;
 }
 
 /** One piece of work in flight a pickup waits on for its overlap (`overlap-reasons.ts`). */
@@ -405,6 +415,8 @@ export interface LineQueued {
   overlap?: OverlapReason;
   /** For a pickup whose footprint is unknown or derived from labels alone: the note beside its rank (`footprint unknown: …`), whether or not it waits. */
   footprint?: string;
+  host?: string;
+  hostName?: string;
 }
 
 /** What stopped the newest tick that tried to open a repository, in parts (`LineRepo.refusal`). */
@@ -473,6 +485,8 @@ export interface LineRepo {
    * with one), and `reason` says what was missing (`no Linear key configured`).
    */
   trackerKept?: { readAt: string | null; runId?: string; reason: string };
+  host?: string;
+  hostName?: string;
 }
 
 /**
@@ -520,6 +534,8 @@ export interface LineReady {
   unblocks: number[];
   /** When it converged, as its ledger last wrote; on the facts route, when the facts were read. */
   since: string;
+  host?: string;
+  hostName?: string;
 }
 
 /** One repository's turn in a recent tick. */
@@ -614,6 +630,51 @@ export interface LineLoad {
   holds: LineLoadHold[];
 }
 
+/** One enrolled host as the hub reports it on a multi-host dashboard. */
+export interface LineHost {
+  host: string;
+  name: string;
+  incarnation: string | null;
+  version: string | null;
+  repositories: string[];
+  lastReportAt: string | null;
+  health: "green" | "stale";
+}
+
+/** The hub's health summary, shown beside its enrolled hosts on a hub-sourced dashboard. */
+export interface HubHealth {
+  at: string;
+  class: "green" | "degraded" | "stale" | "red";
+  jobs: Array<{
+    job: string;
+    class: string;
+    lastRunAt: string | null;
+    consecutiveFailures: number;
+  }>;
+  feeds: Array<{
+    feed: string;
+    ageMs: number | null;
+    class: "green" | "stale";
+  }>;
+  thresholds: Array<{
+    signal: string;
+    class: "green" | "degraded" | "red";
+    value: number | null;
+    detail: string;
+  }>;
+  sinks: Array<{
+    sink: string;
+    set: boolean;
+    class: "green" | "degraded";
+    lastCode: string | null;
+  }>;
+  changes: {
+    held: Record<string, number>;
+    wakeups: number;
+    cursorsExpired: number;
+  };
+}
+
 /** The line as one tick found it. */
 export interface LineSnapshot {
   /** Sources of live machine settings used by this tick. */
@@ -668,6 +729,10 @@ export interface LineSnapshot {
   parks?: LinePark[];
   /** The resolution receipts the tick has written to the outcome log, by park occurrence, while a ledger it read still lists them. */
   ingested?: string[];
+  /** Enrolled hosts feeding this multi-host view (present when sourced from a hub). */
+  hosts?: LineHost[];
+  /** The hub's own health report (present when sourced from a hub). */
+  hubHealth?: HubHealth;
 }
 
 /** Who settled a need that left the line: a person, the tick (a rule of the line), the steward (a record the tick applied), or no one (its facts changed). */
@@ -705,6 +770,8 @@ export interface LineSettled {
   answer: string | null;
   /** The answer's occurrence (its comment link and the time it was counted from, or the park's digest and time): what makes entries one answer. */
   occurrence?: string | null;
+  host?: string;
+  hostName?: string;
 }
 
 /** A claimed item an open pull request carries, as the tick read it (`carried-pr.ts`). */
@@ -718,6 +785,8 @@ export interface LineCarried {
   drive: "driving" | "converged" | "parked" | "stopped" | "unplaced";
   /** The tick's reason, verbatim. */
   why: string;
+  host?: string;
+  hostName?: string;
 }
 
 /** `GET /state`. */

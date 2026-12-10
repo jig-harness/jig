@@ -12,7 +12,12 @@ const BACKUP_FILE = "enrollment-backup.sqlite";
 
 // These are the nonrebuildable tables. A restored hub requests backfill since
 // its checkpoint table is empty.
-const BACKED_UP = ["hub_identity", "hub_enrollments", "hub_enrollment_audit"];
+const BACKED_UP = [
+  "hub_identity",
+  "hub_enrollments",
+  "hub_enrollment_audit",
+  "hub_viewer_grants",
+];
 
 export function backupEnrollment(sqlite: HubSqlite): Outcome<string> {
   const directory = dirname(sqlite.client.filename);

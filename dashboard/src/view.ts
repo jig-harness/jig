@@ -152,6 +152,7 @@ function staleReading(
   if (nowMs <= read + line.intervalMs + line.longestTickMs) return [];
   const name = retainedSlug(repo) ?? repo.path;
   const lastRead = stamp(read, hostDay(nowMs, timeZone), timeZone);
+  const key = repo.host ? `${repo.host}:${repo.path}` : repo.path;
   const brief =
     repo.refused === null ? null : refusalLine(repo, read, timeZone);
   if (brief !== null && repo.refused !== null) {
@@ -161,12 +162,12 @@ function staleReading(
         read,
         refusal: repo.refusal?.failure === undefined ? undefined : repo.refusal,
         own: {
-          key: repo.path,
+          key,
           title: `${name}: ${brief}.`,
           body: `Its needs, queue and sessions below are as of the ${lastRead} tick, ${ago(read, nowMs)} ago.`,
           detail,
         },
-        entry: { key: repo.path, name, lastRead, detail },
+        entry: { key, name, lastRead, detail },
       },
     ];
   }
@@ -185,11 +186,11 @@ function staleReading(
       read,
       refusal: undefined,
       own: {
-        key: repo.path,
+        key,
         title: `${name} has not been read since ${lastRead}, ${ago(read, nowMs)} ago.`,
         body: `${why} Its needs, queue and sessions below are as of the ${lastRead} tick.`,
       },
-      entry: { key: repo.path, name, lastRead, detail: why },
+      entry: { key, name, lastRead, detail: why },
     },
   ];
 }
@@ -411,6 +412,7 @@ export interface SlotView {
   noLink: string | null;
   /** The work the line links it to; absent when the line does not say. */
   links?: LineLinks;
+  host?: string;
   stage: string;
   role: Role;
   fact: string;
@@ -618,6 +620,7 @@ export function slotView(
       ? []
       : [{ k: "workspace", v: s.workspace, copy: s.workspace }]),
   ];
+  const host = s.hostName ?? s.host;
   return {
     record: s.record,
     account: s.account,
@@ -630,6 +633,7 @@ export function slotView(
         ? noLinkText(s.repo, s.target, trackerOf(line, s.repo))
         : null,
     ...(s.links === undefined ? {} : { links: s.links }),
+    ...(host === undefined ? {} : { host }),
     stage: s.stage,
     role: roleFor(s, kind),
     fact: factOf(s, kind, clockNow, Date.parse(line.startedAt)),
@@ -658,6 +662,8 @@ export interface AccountView {
   weightText: string;
   /** The stages it serves, when the machine file narrows them; `null` when it serves every one. */
   stagesText: string | null;
+  /** The pickup complexity tiers it serves, when the machine file narrows them; `null` when it serves every one. */
+  tiersText: string | null;
   /** One entry per slot: whether it is held. */
   pips: boolean[];
   state: AccountState | null;
@@ -763,6 +769,8 @@ export function accountView(a: LineAccount, clockNow: Clock): AccountView {
     weightText: accountWeightText(a, walled, atCap),
     stagesText:
       a.stages === undefined ? null : `serves only ${a.stages.join(", ")}`,
+    tiersText:
+      a.tiers === undefined ? null : `pickup tiers: ${a.tiers.join(", ")}`,
     pips: Array.from({ length: a.cap }, (_, i) => i < a.held),
     state,
     wall,

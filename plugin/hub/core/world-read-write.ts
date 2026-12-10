@@ -50,7 +50,7 @@ export async function finishWorldInventory(
   return confirmed.ok ? removed : confirmed;
 }
 
-/** Persist a read's projection and confirm only the target actually read. */
+/** Persist a read's projection, confirming the read target and any complete bulk-read targets. */
 export async function persistWorldRead(
   ports: Pick<HubPorts, "storage" | "clock">,
   context: UnitContext,
@@ -59,7 +59,12 @@ export async function persistWorldRead(
   writes: readonly TargetWrite[],
   read: { readonly at: number; readonly swept: boolean },
 ) {
-  const discovered = writes.filter((value) => value.target !== target);
+  const discovered = writes.filter(
+    (value) => value.target !== target && value.confirmed !== true,
+  );
+  const confirmedChildren = writes.filter(
+    (value) => value.target !== target && value.confirmed === true,
+  );
   const changed: Array<{
     readonly target: string;
     readonly facts: readonly string[];
@@ -68,6 +73,20 @@ export async function persistWorldRead(
     const saved = await ports.storage.run(context, partition, writeWorld, {
       writes: discovered.slice(offset, offset + WRITE_BATCH),
       read: null,
+      now: ports.clock.now(),
+      applied: [],
+    });
+    if (!saved.ok) return saved;
+    changed.push(...saved.value.changed);
+  }
+  for (
+    let offset = 0;
+    offset < confirmedChildren.length;
+    offset += WRITE_BATCH
+  ) {
+    const saved = await ports.storage.run(context, partition, writeWorld, {
+      writes: confirmedChildren.slice(offset, offset + WRITE_BATCH),
+      read,
       now: ports.clock.now(),
       applied: [],
     });

@@ -39,6 +39,7 @@ const SETTINGS: Record<string, readonly string[]> = {
     "max_per_account",
     "model",
     "stages",
+    "tiers",
     "outside_consumers",
     "reserve",
   ],

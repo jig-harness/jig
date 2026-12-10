@@ -547,8 +547,9 @@ function knownSizes(
 function refuseUndeclaredLabels(
   config: Record<string, unknown>,
   rules: RoutingRules,
+  root: string,
 ): void {
-  const path = taxonomyAt(consumerRoot(), taxonomySetting(config));
+  const path = taxonomyAt(root, taxonomySetting(config));
   if (!existsSync(path)) return;
   const taxonomy = lintTaxonomyFile(path).taxonomy;
   if (taxonomy === null) return;
@@ -562,13 +563,21 @@ function refuseUndeclaredLabels(
     );
 }
 
-/** The settings the route reads, an error naming the file or variable that set one. */
-function readSettings(config: Record<string, unknown>, workTypes: WorkTypes) {
+/**
+ * The settings the route reads, an error naming the file or variable that set
+ * one. `root` holds the label taxonomy; `null` reads none. `sizeProblem` is
+ * why a size facet the repository has cannot be read.
+ */
+export function readRouteSettings(
+  config: Record<string, unknown>,
+  workTypes: WorkTypes,
+  root: string | null,
+) {
   try {
     const rules = parseRouting(config, workTypes);
-    refuseUndeclaredLabels(config, rules);
+    if (root !== null) refuseUndeclaredLabels(config, rules, root);
     const labels = parseTrackerLabels(config);
-    const facets = facetsOf(parseTrackerConfig(config), consumerRoot());
+    const facets = facetsOf(parseTrackerConfig(config), root);
     return {
       rules,
       agentRouting: parseAgentRouting(config),
@@ -576,6 +585,7 @@ function readSettings(config: Record<string, unknown>, workTypes: WorkTypes) {
       labels,
       sizes: knownSizes(config, labels.batchSizes),
       sizeFacet: usable(facets.size) ? facets.size : null,
+      sizeProblem: usable(facets.size) ? null : facets.size.problem,
     };
   } catch (e) {
     throw withSource(
@@ -626,7 +636,7 @@ async function readInputs(
   const config = readConfig();
   const { workTypes, titleConvention } = typeSettings(config);
   const verdict = await deriveType(issue, workTypes, titleConvention);
-  const settings = readSettings(config, workTypes);
+  const settings = readRouteSettings(config, workTypes, consumerRoot());
   const { catalog, facts } = readCatalogFacts(
     settings.catalogPath,
     issue,
@@ -660,7 +670,7 @@ async function readInputs(
  * values are sizes the repository knows, so a size its taxonomy declares
  * beyond the batchable ones raises by default.
  */
-function bySizeFacet(
+export function bySizeFacet(
   facts: RouteFacts,
   rules: RoutingRules,
   slot: ResolvedFacet,

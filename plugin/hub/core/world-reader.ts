@@ -46,6 +46,7 @@ export interface WorldReadTarget {
   readonly kind: TargetKind;
   readonly active: boolean;
   readonly held?: HeldTarget | null;
+  readonly swept?: boolean;
 }
 
 export interface WorldReadAnswer {
@@ -758,11 +759,20 @@ export function worldReader(
     });
   }
 
+  const githubGraphql = (
+    context: UnitContext,
+    operation: string,
+    repository: string,
+    query: string,
+    variables: Record<string, unknown>,
+  ) => graphql(context, "github", operation, repository, query, variables);
+
   async function repo(
     context: UnitContext,
     repository: string,
     target: string,
     held: HeldTarget["facts"] | undefined,
+    swept = false,
   ): Promise<OutboundOutcome<WorldReadAnswer>> {
     const answer = await pages(
       context,
@@ -772,11 +782,12 @@ export function worldReader(
     if (!answer.ok) return answer;
     const version = ports.clock.now();
     const extras = await repositoryExtras(
-      { rest, pages },
+      { rest, pages, graphql: githubGraphql },
       context,
       repository,
       version,
       held,
+      swept,
     );
     if (!extras.ok) return extras;
     const writes: TargetWrite[] = [];
@@ -888,10 +899,11 @@ export function worldReader(
             partition.value.repository,
             input.target,
             input.held?.facts,
+            input.swept === true,
           );
         if (input.kind === "issue")
           return readGitHubIssue(
-            { rest, pages },
+            { rest, pages, graphql: githubGraphql },
             context,
             partition.value.repository,
             input.target,

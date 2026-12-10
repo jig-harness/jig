@@ -152,7 +152,16 @@ export function admission(
     return admitRearm(
       state.table,
       state.last,
-      { kind: "pass", deadlineSec: pickupDeadlineSec, codex, stage, ...scope },
+      {
+        kind: "pass",
+        deadlineSec: pickupDeadlineSec,
+        codex,
+        stage,
+        ...(stage === "pickup" && action.tier !== undefined
+          ? { tier: action.tier }
+          : {}),
+        ...scope,
+      },
       excluded,
       state.records,
       state.rotationCursors,

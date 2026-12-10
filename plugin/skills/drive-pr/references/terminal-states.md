@@ -2103,7 +2103,9 @@ reviewer, and `review.reviewer_app: coderabbitai` implies it through
 CodeRabbit's built-in profile (its check run named `CodeRabbit`, its reviews
 from `coderabbitai[bot]`). The gate then reads two witnesses, the reviewer's
 newest check run on the head and the newest review its bot account submitted,
-and no sticky comment:
+and no sticky comment. A reply in a review thread is recorded as a review too
+(`COMMENTED`, no body, naming the head at the time of the reply); the gate
+passes it over, so it never counts as a review of that head:
 
 | The check run on the head                                                                                        | The gate                                                                                                                                                                        |
 | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
