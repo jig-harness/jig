@@ -326,6 +326,17 @@ export interface Dashboard {
   stop(): void;
 }
 
+/** Make this process a snapshot reader when the dashboard reads one; such a dashboard takes no acts. */
+function readsSnapshot(options: { snapshot?: boolean; acts?: unknown }): void {
+  if (options.snapshot !== true) return;
+  if (options.acts !== undefined)
+    throw new ExitError(
+      USAGE_EXIT,
+      "a dashboard that reads a snapshot of the state database takes no acts",
+    );
+  enterSnapshotReader();
+}
+
 /** Serve the dashboard on `listen`, reading what the dispatcher recorded under `root`, until `stop`. */
 export function serveDashboard(options: {
   listen: Listen;
@@ -362,12 +373,7 @@ export function serveDashboard(options: {
       USAGE_EXIT,
       `the dashboard serves without a token only on a loopback address, not ${options.listen.host}`,
     );
-  if (options.snapshot === true && options.acts !== undefined)
-    throw new ExitError(
-      USAGE_EXIT,
-      "a dashboard that reads a snapshot of the state database takes no acts",
-    );
-  if (options.snapshot === true) enterSnapshotReader();
+  readsSnapshot(options);
   const fronts = (options.allowedHosts ?? []).map((name) => name.toLowerCase());
   const root = options.root ?? stateRoot();
   const now = options.now ?? currentMs;
