@@ -328,7 +328,7 @@ describe("unmeasured-repository visibility and short-window check", () => {
       "silent/repo",
     );
     expect(silentRefusal?.detail).toContain(
-      "silent/repo has no lock samples, using host-wide 40 min",
+      "silent/repo has no attributed lock samples, using host-wide 40 min",
     );
 
     const partialRefusal = validationRefusal(
@@ -339,13 +339,13 @@ describe("unmeasured-repository visibility and short-window check", () => {
       "partial/repo",
     );
     expect(partialRefusal?.detail).toContain(
-      "partial/repo has 4/5 lock samples",
+      "partial/repo has 4/5 attributed lock samples",
     );
     expect(partialRefusal?.detail).toContain("using host-wide 40 min");
 
     const gauge = validationGauge(state, 1);
     expect(gauge.reads).toContain(
-      "silent/repo has no lock samples, using host-wide 40 min",
+      "silent/repo has no attributed lock samples, using host-wide 40 min",
     );
 
     // An unmeasured repository admitted earlier in the same tick is also surfaced.
@@ -356,7 +356,7 @@ describe("unmeasured-repository visibility and short-window check", () => {
       admittedRunsByRepository: new Map([["silent/repo", 1]]),
     };
     expect(validationGauge(admittedState, 1).reads).toContain(
-      "silent/repo has no lock samples, using host-wide 40 min",
+      "silent/repo has no attributed lock samples, using host-wide 40 min",
     );
   });
 

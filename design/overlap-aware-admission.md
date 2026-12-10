@@ -460,7 +460,7 @@ the tick reads:
   repository's run time, which also counts the runs the lock recorded outside
   any pass. When a repository falls back to that host-wide figure while the
   host has measured samples, the refusal reason and the gauge say so (naming
-  whether the repository has no lock samples or fewer than five), so a silent
+  whether the repository has no attributed lock samples or fewer than five), so a silent
   wrapper does not read as host saturation. A run at the lock now may have
   begun at any time, so it is charged a whole run of its own; which runs at
   the lock hold and which wait is not read, so the longest are taken to hold.

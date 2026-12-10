@@ -304,8 +304,8 @@ function unmeasuredRepositoriesOf(state: ValidationLoad): string[] {
 function samplesNote(measured: ValidationMeasurements, repo: string): string {
   const seen = measured.runSamplesPerRepository?.get(repo) ?? 0;
   return seen === 0
-    ? `${repo} has no lock samples`
-    : `${repo} has ${seen}/${OWN_RUN_TIME} lock samples`;
+    ? `${repo} has no attributed lock samples`
+    : `${repo} has ${seen}/${OWN_RUN_TIME} attributed lock samples`;
 }
 
 /** Note repositories falling back to the host-wide measured run time. */
