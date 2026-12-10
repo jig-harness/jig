@@ -47,7 +47,7 @@ import {
 } from "./config.ts";
 import { type Format, releasedVersions, releaseVersion } from "./formats.ts";
 import { blocks } from "./markdown-blocks.ts";
-import { gitEnv, isNoteFile, workingTree } from "./notes-dir.ts";
+import { fileAt, gitEnv, isNoteFile, workingTree } from "./notes-dir.ts";
 import { isCalendarDay, releaseWithoutAfterVersion } from "./release.ts";
 import type { VersionSource } from "./versions.ts";
 import { currentIso } from "../../../shared/time.ts";
@@ -384,8 +384,7 @@ function reproduce(
     refuse(
       "its merge base holds no changelog section, so the release step releases nothing there",
     );
-  const atMergeBase = (path: string) =>
-    git(root, ["show", `${mergeBase}:${path}`]);
+  const atMergeBase = (path: string) => fileAt(root, mergeBase, path);
   const format = orRefuse(
     "the changelog configuration does not work at its merge base",
     () => resolveConfig(root, config, atMergeBase).format,

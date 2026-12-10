@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { LEAKY_GIT_ENV, spawnSync } from "../../../shared/guarded-git-spawn.ts";
 import { type ChangeNote, parseNote } from "./change-notes.ts";
+import { ChangelogError } from "./errors.ts";
 import type { Format } from "./formats.ts";
 import {
   currentVersion,
@@ -179,19 +180,65 @@ export function gitEnv(
 }
 
 /**
- * The most git output one read accepts. `spawnSync` stops reading at 1 MiB
- * by default, and a read that stops there reports the file as missing, so
- * this is sized for the whole files callers read out of a revision: a base
- * changelog a repository keeps growing, or one `git status` listing of a
- * large worktree.
+ * Bound Git listings and other output. The strict reader allows whole blobs
+ * to grow independently of this limit.
  */
 const MAX_GIT_OUTPUT_BYTES = 64 * 1024 * 1024;
 
+function gitResult(
+  root: string,
+  args: string[],
+  timeout?: number,
+  maxBuffer = MAX_GIT_OUTPUT_BYTES,
+) {
+  return spawnSync("git", ["-C", root, ...args], {
+    env: gitEnv(),
+    maxBuffer,
+    timeout,
+  });
+}
+
 /** git's output, or null when git fails (no repository, an unknown revision). */
 export function tryGit(root: string, args: string[]): string | null {
-  const result = spawnSync("git", ["-C", root, ...args], {
-    env: gitEnv(),
-    maxBuffer: MAX_GIT_OUTPUT_BYTES,
-  });
-  return result.status === 0 ? result.stdout : null;
+  const result = gitResult(root, args);
+  return !result.error && result.status === 0 ? result.stdout : null;
+}
+
+export class GitReadError extends ChangelogError {}
+
+/** git's output, or a failure naming the command and its diagnostic. */
+export function readGit(
+  root: string,
+  args: string[],
+  timeout = 30_000,
+): string {
+  // Read whole revision files, including changelogs that grow every release.
+  const result = gitResult(
+    root,
+    args,
+    timeout,
+    args[0] === "show" ? Infinity : MAX_GIT_OUTPUT_BYTES,
+  );
+  if (result.error || result.status !== 0) {
+    const detail = [result.error?.message, result.stderr?.trim()].filter(
+      Boolean,
+    );
+    throw new GitReadError(
+      `git ${args.join(" ")} failed: ${detail.join("; ") || result.signal || `exit ${result.status}`}`,
+    );
+  }
+  return result.stdout;
+}
+
+/** A file at a revision; null only when the revision's tree has no such path. */
+export function fileAt(root: string, rev: string, path: string): string | null {
+  const paths = readGit(root, [
+    "ls-tree",
+    "--name-only",
+    "-z",
+    rev,
+    "--",
+    `:(literal)${path}`,
+  ]);
+  return paths ? readGit(root, ["show", `${rev}:${path}`]) : null;
 }
