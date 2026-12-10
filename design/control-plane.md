@@ -1666,9 +1666,24 @@ external monitor for the stopped-host notice.
    the held listing is under 5 minutes old, and always refreshed by the hourly
    sweep), and each issue target holds its `dispatchRow` (1 request and
    1 GraphQL point on a single-issue read-through; launch-time checks at use,
-   including a live open-blocker re-check before pickup, stay direct). Linear
-   queues remain open under
-   [#2405](https://github.com/jig-harness/jig/issues/2405). The enrolled
+   including a live open-blocker re-check before pickup, stay direct).
+   The hub also serves Linear queues when it can show a queue whole and
+   equal to what the host's own key reads: the hourly sweep keeps each open
+   issue of a served team as the native queue read selects it from one
+   shared selection (measured at 1 request and 203 Linear complexity points
+   per 25-issue page of `HubWorldRows`, plus 1 request (~121 points by shape)
+   for workflow states (`HubWorldStates`) and 1 per 50 teams (~56 points by
+   shape) for the teams the application sees (`HubWorldTeams`)), and each issue
+   webhook marks its issue to be read (about 200 points) and refreshes up
+   to 100 dependent rows (past that, marking the team's rows stale until
+   the next hourly inventory). Because Linear grants access by team, an
+   enrolled host serves a queue from `queue-rows` only while the teams the
+   hub's application sees equal those its own key sees (read once a day and
+   kept under the key's local fingerprint) and only for email identities; a
+   display-name identity, or any capped, behind, foreign, finished-state or
+   unreadable copy, reads directly on Linear and records `tracker` under
+   `hubNotServed`. Launch-time checks at use (including live open-blocker
+   re-checks) stay direct on Linear. The enrolled
    dispatcher keeps GitHub Issues project-board queues, Jira queues pending a
    hub service account, and the forge login, which it caches for up to an hour
    while it can identify

@@ -1,16 +1,22 @@
 import { ok } from "../../shared/outcome.ts";
-import { and, eq, isNull, sql } from "../../shared/vendor/drizzle.mjs";
+import {
+  and,
+  eq,
+  isNull,
+  type SQL,
+  sql,
+} from "../../shared/vendor/drizzle.mjs";
 import {
   completeDueRead,
   markByHead,
   takeDueRead,
   type TargetKind,
 } from "../core/world-operations.ts";
-import { implement } from "./prepared.ts";
+import { type HubDatabase, implement } from "./prepared.ts";
 import { worldFacts, worldTargets } from "./schema.ts";
 import {
-  dueOnMark,
   isTime,
+  markedAt,
   minuteOf,
   READS_A_MINUTE,
   refuse,
@@ -23,28 +29,36 @@ export const markByHeadImpl = implement(
   markByHead,
   (db, partition, { head, now }) => {
     if (!isTime(now)) return refuse(markByHead.name, "now is no time");
-    const mark = db
-      .update(worldTargets)
-      .set({
-        readDueAt: dueOnMark(now),
-        readRetryDelay: 0,
-        markedAt: sql`coalesce(${worldTargets.markedAt}, ${now})`,
-      })
-      .where(
-        and(
-          eq(worldTargets.partition, partition),
-          eq(worldTargets.open, 1),
-          sql`${worldTargets.target} in (select ${worldFacts.target} from ${worldFacts} where ${worldFacts.partition} = ${partition} and ${worldFacts.fact} = 'head' and ${worldFacts.value} = ${JSON.stringify(head)})`,
-        ),
-      )
-      .returning({ target: worldTargets.target })
-      .prepare();
-    return ok({
-      statements: [mark],
-      run: () => ({ marked: mark.all().map((row) => row.target) }),
-    });
+    return markWhere(
+      db,
+      partition,
+      now,
+      and(
+        eq(worldTargets.open, 1),
+        sql`${worldTargets.target} in (select ${worldFacts.target} from ${worldFacts} where ${worldFacts.partition} = ${partition} and ${worldFacts.fact} = 'head' and ${worldFacts.value} = ${JSON.stringify(head)})`,
+      ),
+    );
   },
 );
+
+/** Marks to be read, at `now`, each target of `partition` that `where` holds for; `marked` lists them. */
+export function markWhere(
+  db: HubDatabase,
+  partition: string,
+  now: number,
+  where: SQL | undefined,
+) {
+  const mark = db
+    .update(worldTargets)
+    .set(markedAt(now))
+    .where(and(eq(worldTargets.partition, partition), where))
+    .returning({ target: worldTargets.target })
+    .prepare();
+  return ok({
+    statements: [mark],
+    run: () => ({ marked: mark.all().map((row) => row.target) }),
+  });
+}
 
 export const takeDueReadImpl = implement(
   takeDueRead,

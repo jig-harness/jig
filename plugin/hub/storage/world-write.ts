@@ -63,13 +63,20 @@ const stored = (value: JsonValue | null) =>
   value === null ? null : JSON.stringify(value);
 
 /** The first mark's deadline, or the earlier of a new mark and a pending restart. */
-export function dueOnMark(now: number): SQL {
+function dueOnMark(now: number): SQL {
   const minute = minuteOf(now);
   const due = sql`max(${now + READ_DELAY_MS}, case when ${worldTargets.readMinuteAt} = ${minute} and ${worldTargets.readsInMinute} >= ${READS_A_MINUTE} then ${minute + MINUTE_MS} else 0 end)`;
   return sql`case when ${worldTargets.readDueAt} is null then ${due}
     when ${worldTargets.markedAt} is null then min(${worldTargets.readDueAt}, ${due})
     else ${worldTargets.readDueAt} end`;
 }
+
+/** The columns a mark at `now` sets: due by `dueOnMark`, its retry delay reset, first marked now. */
+export const markedAt = (now: number) => ({
+  readDueAt: dueOnMark(now),
+  readRetryDelay: 0,
+  markedAt: sql`coalesce(${worldTargets.markedAt}, ${now})`,
+});
 
 const ofTarget = (partition: string, target: string) =>
   and(eq(worldTargets.partition, partition), eq(worldTargets.target, target));
