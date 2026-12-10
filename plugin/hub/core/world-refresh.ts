@@ -130,6 +130,7 @@ export async function refreshWorld(
       target,
       kind,
       active: held?.active === true,
+      swept,
       ...(held === undefined ? {} : { held }),
     });
     if (!upstream.ok) return upstream;

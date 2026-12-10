@@ -133,7 +133,7 @@ function numbers(value: unknown): number[] | null {
  * the copy.
  */
 export interface HubNotServed {
-  part: "forge" | "merges" | "pull";
+  part: "forge" | "merges" | "pull" | "tracker";
   code: "not-held" | "malformed";
   reason: string;
   /** The pull request, for the `pull` part. */

@@ -61,10 +61,26 @@ export interface DispatchRawIssue {
   } | null;
 }
 
+/** Repository issue types and fields supplied from a confirmed hub copy. */
+export interface FacetStoreSeed {
+  readonly types: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+  readonly fields: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly dataType: string;
+    readonly options: ReadonlyArray<{
+      readonly id: string;
+      readonly name: string;
+    }>;
+  }>;
+}
+
 /** Native reads shared by dispatch's repositories, with the local interpretation kept separate. */
 export interface DispatchSource {
   /** False when authentication cannot be fingerprinted across processes: no durable issue readings. */
   readonly persistent?: boolean;
+  /** Seed repository issue types and fields from a fresh hub copy so `facetStores({ discovery: false })` spends no query. */
+  seedFacetStores?(stores: FacetStoreSeed): void;
   /**
    * Interpret native links under this repository's relation configuration;
    * `null` when the row does not carry them in full, so they are read on

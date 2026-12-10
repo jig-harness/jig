@@ -18,8 +18,9 @@
  * | --- | --- | --- |
  * | The repository (`GET /repos/{r}`) | 1 | 0 |
  * | Its open issues and pull requests, 100 a page | 1 a page, at most 3 | 0 |
+ * | Its open assigned issues and facet stores (`HubWorldAssignedIssues`, 50 a page) | 1 a page, at most 10 (plus 1 per 100 extra field values when an issue has > 25) | 3 a page (plus 1 per 100 extra field values) |
  * | Its recently updated closed pull requests, through the retention boundary | 1 a page, at most 10 | 0 |
- * | One GitHub issue (`GET /repos/{r}/issues/{n}`) | 1 | 0 |
+ * | One GitHub issue (`HubWorldGitHubIssue`, or REST fallback without GraphQL) | 1 (plus 1 per 100 extra field values when > 25) | 1 (plus 1 per 100 extra field values; 0 on REST) |
  */
 import { ok } from "../../shared/outcome.ts";
 import { outboundFailure } from "../../shared/outbound/failure.ts";
@@ -32,6 +33,12 @@ import {
   record,
   sourceVersion,
 } from "./world-facts.ts";
+import {
+  type GraphQLRead,
+  readAssignedGitHubIssues,
+  readGitHubIssueGraphQL,
+  wantsAssignedIssues,
+} from "./world-github-issues.ts";
 import {
   githubIssueTarget,
   type FactWrite,
@@ -51,7 +58,7 @@ const ISSUE_PAGES = 3;
  */
 export const MERGE_PAGES = 10;
 
-/** The REST reads a repository read goes through, from the world reader. */
+/** The REST and GraphQL reads a repository read goes through, from the world reader. */
 export interface RepositoryReads {
   rest(
     context: UnitContext,
@@ -70,6 +77,7 @@ export interface RepositoryReads {
   ): Promise<
     OutboundOutcome<{ items: unknown[]; notModified: boolean; capped: boolean }>
   >;
+  graphql?: GraphQLRead;
 }
 
 const invalid = (reason: string) => ({
@@ -360,6 +368,79 @@ function coveredSince(
   return kept ? start.value : since;
 }
 
+type ListingValue = Extract<Listing, { readonly ok: true }>["value"];
+
+/**
+ * The earliest merge time the listing covers: a partial listing names its own
+ * start, and a complete one is measured against the held watcher's times.
+ */
+function mergesFrom(
+  listing: ListingValue,
+  version: number,
+  held: Readonly<Record<string, HeldFact>> | undefined,
+): number {
+  const since = version - RETENTION.closedWorkFacts;
+  return listing.capped
+    ? (listing.from ?? since)
+    : coveredSince(since, listing.fact.value, listing.times ?? {}, held);
+}
+
+/**
+ * The merge coverage facts a repository read writes with a listing: a reader
+ * whose window starts earlier reads the forge's listing instead, and one whose
+ * window starts later skips the merges before it, which the trimming job may
+ * already have removed.
+ */
+function coverageFacts(
+  listing: ListingValue,
+  from: number,
+  version: number,
+): FactWrite[] {
+  const listed = listing.fact.value !== null;
+  return [
+    { fact: "mergesSince", value: listed ? from : null, version },
+    {
+      fact: "recentMergeTimes",
+      value: listed ? (listing.times ?? {}) : null,
+      version,
+    },
+    {
+      fact: "mergesCapped",
+      value: listed ? (listing.capped ?? false) : null,
+      version,
+    },
+  ];
+}
+
+interface AssignedExtras {
+  readonly facts: FactWrite[];
+  readonly writes: TargetWrite[];
+}
+
+async function assignedExtras(
+  reads: RepositoryReads,
+  context: UnitContext,
+  repository: string,
+  version: number,
+  held: Readonly<Record<string, HeldFact>> | undefined,
+  restNotModified: boolean,
+  swept: boolean,
+): Promise<OutboundOutcome<AssignedExtras> | null> {
+  if (
+    reads.graphql === undefined ||
+    !wantsAssignedIssues(held, restNotModified, version, swept)
+  )
+    return null;
+  const assigned = await readAssignedGitHubIssues(
+    reads.graphql,
+    context,
+    repository,
+    version,
+  );
+  if (!assigned.ok) return assigned;
+  return ok({ facts: assigned.value.facts, writes: assigned.value.writes });
+}
+
 /** What a repository read adds beside its open pull requests: the repository's facts and the writes of its issues and merges. */
 export async function repositoryExtras(
   reads: RepositoryReads,
@@ -367,6 +448,7 @@ export async function repositoryExtras(
   repository: string,
   version: number,
   held?: Readonly<Record<string, HeldFact>>,
+  swept = false,
 ): Promise<
   OutboundOutcome<{
     facts: FactWrite[];
@@ -388,50 +470,46 @@ export async function repositoryExtras(
     version,
   );
   if (!merges.ok) return merges;
-  // The earliest merge time the listing covers, each merge's time and
-  // whether the listing is partial, written with it: a reader whose window
-  // starts earlier reads the forge's listing instead, and one whose window
-  // starts later skips the merges before it, which the trimming job may
-  // already have removed.
-  const listed = merges.value.fact.value !== null;
-  const since = version - RETENTION.closedWorkFacts;
-  const from = merges.value.capped
-    ? (merges.value.from ?? since)
-    : coveredSince(
-        since,
-        merges.value.fact.value,
-        merges.value.times ?? {},
-        held,
-      );
-  const covered: FactWrite[] = [
-    {
-      fact: "mergesSince",
-      value: listed ? from : null,
-      version,
-    },
-    {
-      fact: "recentMergeTimes",
-      value: listed ? (merges.value.times ?? {}) : null,
-      version,
-    },
-    {
-      fact: "mergesCapped",
-      value: listed ? (merges.value.capped ?? false) : null,
-      version,
-    },
-  ];
+  const covered = coverageFacts(
+    merges.value,
+    mergesFrom(merges.value, version, held),
+    version,
+  );
+  const restNotModified =
+    own.value.notModified &&
+    issues.value.notModified &&
+    merges.value.notModified;
+  const assigned = await assignedExtras(
+    reads,
+    context,
+    repository,
+    version,
+    held,
+    restNotModified,
+    swept,
+  );
+  if (assigned !== null && !assigned.ok) return assigned;
+  const assignedFacts = assigned === null ? [] : assigned.value.facts;
+  const assignedWrites = assigned === null ? [] : assigned.value.writes;
+  const assignedTargets = new Set(assignedWrites.map((write) => write.target));
   return ok({
     facts: [
       ...own.value.facts,
       issues.value.fact,
       merges.value.fact,
       ...covered,
+      ...assignedFacts,
     ],
-    writes: [...issues.value.writes, ...merges.value.writes],
-    notModified:
-      own.value.notModified &&
-      issues.value.notModified &&
-      merges.value.notModified,
+    writes: [
+      ...(issues.value.notModified && assignedWrites.length === 0
+        ? []
+        : issues.value.writes.filter(
+            (write) => !assignedTargets.has(write.target),
+          )),
+      ...assignedWrites,
+      ...merges.value.writes,
+    ],
+    notModified: restNotModified && assignedFacts.length === 0,
   });
 }
 
@@ -463,6 +541,14 @@ export async function readGitHubIssue(
   target: string,
   version: number,
 ): Promise<OutboundOutcome<{ writes: TargetWrite[]; notModified: boolean }>> {
+  if (reads.graphql !== undefined)
+    return readGitHubIssueGraphQL(
+      reads.graphql,
+      context,
+      repository,
+      target,
+      version,
+    );
   const number = Number(/^issue:(\d+)$/.exec(target)?.[1]);
   if (!Number.isSafeInteger(number) || number < 1)
     return invalid("the hub's issue target is invalid");
