@@ -1590,6 +1590,24 @@ never print it. The access record is owner-only and invalidated on renewal.
 The server routes still only read the dispatch records; availability state
 and the private access record live under `~/.local/state/jig/dispatch/dashboard/`.
 
+A dashboard that runs where it cannot read the dispatcher's state database
+(as a service user of its own, or in a container with a read-only root)
+serves a snapshot of it instead. The dispatcher's user writes one on a
+schedule with `jig dispatch dashboard --snapshot <file>`: the whole schema,
+and the rows of only the tables the page reads (the newest tick's line, the
+local view, the outcome log and the launches), read in one transaction,
+written beside `<file>` and renamed over it, in a form SQLite reads from
+read-only storage. The dashboard serving it is started through
+`serveDashboard` with `snapshot: true` and `root` set to the directory
+holding it as `state.sqlite`: it reads the file in place, read-only, never
+copies, creates or migrates it, reads a newer snapshot renamed over it on its
+next request, and takes no acts. Its memory follows what the page shows, not
+the size of the database: served from a 515 MiB snapshot under a 256 MiB
+memory limit, the page answered every view with a peak of about 200 MiB. Keep
+the snapshot on a disk-backed path: a file on a tmpfs (a file system held in
+memory, such as a container's `/tmp` or a home folder on a read-only root)
+counts against the service's memory limit.
+
 With a private-network front named as `dashboard.front`, `--access` prints
 that front's token-free HTTPS address instead, and on a terminal draws a
 [QR code](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) (a

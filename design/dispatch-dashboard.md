@@ -1432,7 +1432,10 @@ own figures say when it is slow:
   dashboard imports an open that migrates.
 - **An isolated host stays supported.** A dashboard run as a service user with no
   network and a copy of the database shows the views from the line alone,
-  and threads as not read.
+  and threads as not read. That copy is the dashboard's snapshot
+  (`jig dispatch dashboard --snapshot`), holding the rows of only the tables
+  the page reads, and the dashboard reads it in place, read-only, so its
+  memory does not grow with the database.
 - **The Orca plugin installs from released copies**: on laptops from a
   Jig-owned Orca catalog of pinned releases, which Orca keeps current (Orca
   has no command-line install verb); on a host as an immutable folder per
