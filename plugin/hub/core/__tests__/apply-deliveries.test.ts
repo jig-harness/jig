@@ -220,7 +220,12 @@ test("a check and status addressed by head apply without marking the pull", asyn
             }),
           }),
           "status:ci": expect.objectContaining({
-            value: { state: "success", head: HEAD, url: null },
+            value: {
+              state: "success",
+              head: HEAD,
+              url: null,
+              description: null,
+            },
           }),
         }),
       }),
@@ -785,4 +790,43 @@ test("a pull request delivery whose body is not kept marks the repository's list
       .rows("world_targets")
       .some((row) => row.target === "repo" && row.read_due_at !== null),
   ).toBe(true);
+});
+
+test("a pull request delivery keeps its assignees and clears them when unassigned", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  const first = pull(ports.clock.now(), false);
+  await harness.github(
+    {
+      ...first,
+      action: "assigned",
+      pull_request: {
+        ...first.pull_request,
+        assignees: [{ login: "dana" }, { login: "alex" }],
+      },
+    },
+    "pa1",
+    { event: "pull_request" },
+  );
+  expect(await apply()).toEqual(ok(undefined));
+  const assigned = await world(REPO, ["pull:7"]);
+  expect(assigned.ok && assigned.value[0]?.facts.assignees?.value).toEqual([
+    "alex",
+    "dana",
+  ]);
+  const second = pull(ports.clock.now() + 1_000, false);
+  await harness.github(
+    {
+      ...second,
+      action: "unassigned",
+      pull_request: { ...second.pull_request, assignees: [] },
+    },
+    "pa2",
+    { event: "pull_request" },
+  );
+  expect(await apply()).toEqual(ok(undefined));
+  const unassigned = await world(REPO, ["pull:7"]);
+  expect(unassigned.ok && unassigned.value[0]?.facts.assignees?.value).toEqual(
+    [],
+  );
 });

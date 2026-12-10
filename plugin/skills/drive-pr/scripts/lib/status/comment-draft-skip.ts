@@ -7,6 +7,7 @@ import {
   reviewsDrafts,
 } from "../overlay.ts";
 import { readArrayPages } from "../paged-read.ts";
+import { hubCopy } from "./hub-copy.ts";
 import { commentSaysDraftSkip } from "../../../../../shared/reviewer-profiles.ts";
 
 /**
@@ -23,11 +24,14 @@ export async function commentDraftSkip(
 ): Promise<boolean | null> {
   // No other profile defines a comment skip, so no extra read is needed.
   if (app !== "coderabbitai") return false;
-  // An observation for the evaluation's verdict (`paged-read.ts`).
-  const comments = await readArrayPages(
-    `repos/${owner}/${repo}/issues/${pr}/comments?per_page=100`,
-    "observed",
-  );
+  // An observation for the evaluation's verdict (`paged-read.ts`), from the
+  // hub's copy where it holds the conversation (`hub-copy.ts`).
+  const comments =
+    hubCopy()?.comments(owner, repo, pr) ??
+    (await readArrayPages(
+      `repos/${owner}/${repo}/issues/${pr}/comments?per_page=100`,
+      "observed",
+    ));
   if (comments === null) return null;
   let skipped = false;
   for (const raw of comments) {

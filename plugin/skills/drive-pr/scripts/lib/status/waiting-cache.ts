@@ -167,6 +167,11 @@ export class WaitingEvaluationCache {
     this.deps = deps;
   }
 
+  /** Drop the kept report: an evaluation the hub's copy served replaced it, so the next one reads afresh. */
+  forget(): void {
+    this.waiting = null;
+  }
+
   /** The next evaluation follows a wake from the change feed that named `moved`; null for one the feed did not ask for. */
   wokenBy(moved: readonly ChangeKind[] | null): void {
     this.moved = moved === null ? null : new Set(moved);

@@ -65,8 +65,8 @@ Each copy carries its last authoritative confirmation
 time. A failed refresh includes a `failures` entry with its target index
 and failure code. A target with a refresh already in flight, or whose
 refresh runs out of time, returns its retained copy with an `unreachable`
-entry; a host whose read-through allowance for the minute is spent gets a
-`rate-limited` one. Such an entry's `cause` says why the copy is stale:
+entry; a host whose read-through allowance for the minute (30) is spent
+gets a `rate-limited` one. Such an entry's `cause` says why the copy is stale:
 `refresh-late` (no time was left to start the refresh, or it ran out of
 time), `refresh-in-flight` (another read of the target holds it) or
 `read-through-budget` (the allowance is spent). A late or unbudgeted pull
@@ -91,7 +91,7 @@ answer of `304 Not Modified` costs no request of the primary rate limit):
 | Target | Facts | Requests | GraphQL points |
 | --- | --- | --- | --- |
 | Repository | `slug` and `defaultBranch`; `openPulls`; `openIssues`, its open GitHub issues, pull requests left out (null when its open issues and open pull requests together pass 300, since GitHub's issue listing counts both); `recentMerges`, every one merged in the closed-work retention (7 days), from the closed pull requests updated last, with `mergesSince`, the earliest merge time the listing covers (the retention's start, or the start an earlier read held when that read came inside the retention and listed the same merges at the same times, so an unchanged repository's start stays put), `recentMergeTimes`, each listed merge's time, and `mergesCapped` (all null with it); past 1,000 closed pull requests updated within the retention the listing keeps the first 1,000, `mergesCapped` is true and `mergesSince` is just after the last one's update time, since every pull request merged later was updated later too; either listing is null when its listing fails for a reason other than a rate limit or a refused credential, and the rest of the read stands | 1 for the repository, 1 per 100 open pull requests, 1 per 100 open issues and pull requests together (at most 3), 1 per 100 closed pull requests updated within the retention (at most 10) | 0 |
-| Pull request | Its header (title, state, head, draft, mergeability, null while GitHub computes it, with the head it was computed for, merge and its time, creation and update time, link, author, body, base branch and head, head branch and repository), `labels`, each check run (with its link and suite), status (with its link) and review, each conversation comment (`comment:<id>`: author, the author's association, body, times, link), which carry the drive ledgers and follow-up markers, and its details: each review thread with whether it is resolved, its thread inventory, and the issues it closes (`closing`); for an open one, the files it changes as the forge lists them at its head (`files`, with that head, the base branch and commit, and whether the listing is whole: the forge lists at most 3,000; a listing that could not be read, or during which the pull request's head or base moved, is kept as not whole, and the rest of the pull request's read stands); `commentsHeld` is false for one with more comments than its 500 facts hold, and then none are kept, not even from a comment's webhook | 1 for the header, 1 per 100 of each of check runs, labels, statuses, reviews and conversation comments; for an open one also 1 per 100 changed files and 1 for the header again after them; for an active one also 1 per 100 review comments | 1 per 50 review threads for its details, read on every read of an active one, and of another one when the copy holds no thread inventory yet or a REST resource moved (what the header embeds of its repositories beyond their id and name, such as `pushed_at`, `open_issues_count` and `size`, is left out), or its details were last read 6 hours or longer ago, since resolving a thread or linking an issue from the issue's side moves no REST resource; 0 otherwise |
+| Pull request | Its header (title, state, head, draft, mergeability, null while GitHub computes it, with its merge state and the head and base commit it was computed for, merge and its time, creation and update time, link, author, body, base branch and head, head branch and repository), `labels`, `assignees`, each check run (with its link, suite, app, title, and start and end times), status (with its link and description) and review (with its author, the commit it reviewed, when it was submitted, and its text), each conversation comment (`comment:<id>`: author, the author's association, body, times, link), which carry the drive ledgers and follow-up markers, and its details: each review thread with whether it is resolved, its thread inventory, and the issues it closes (`closing`); for an open one, the files it changes as the forge lists them at its head (`files`, with that head, the base branch and commit, and whether the listing is whole: the forge lists at most 3,000; a listing that could not be read, or during which the pull request's head or base moved, is kept as not whole, and the rest of the pull request's read stands); `commentsHeld` is false for one with more comments than its 500 facts hold, and then none are kept, not even from a comment's webhook | 1 for the header, 1 per 100 of each of check runs, labels, statuses, reviews and conversation comments; for an open one also 1 per 100 changed files and 1 for the header again after them; for an active one also 1 per 100 review comments | 1 per 50 review threads for its details, read on every read of an active one, and of another one when the copy holds no thread inventory yet or a REST resource moved (what the header embeds of its repositories beyond their id and name, such as `pushed_at`, `open_issues_count` and `size`, is left out), or its details were last read 6 hours or longer ago, since resolving a thread or linking an issue from the issue's side moves no REST resource; 0 otherwise |
 | GitHub issue | Title, state, body, creation time, `labels` and `assignees`; a transferred one is closed | 1 | 0 |
 
 A pull request that exceeds the fact cap or either page cap keeps its header
@@ -253,8 +253,15 @@ for its scope and one per running drive pass; the next is refused with 429
 and `too-many-held-calls`. The [watch credential](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#watch-credential) the host received at
 enrollment may also call `changes`, within the host's scope, but holds at
 most 31 of the 32: one is kept for the [host credential](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#host-credential), so its scope
-call always fits beside 31 drive passes. Every other call refuses the watch
-credential. A call whose client disconnects frees its place at once.
+call always fits beside 31 drive passes. A call whose client disconnects
+frees its place at once. The watch credential may also call `read`, for
+pull requests within the host's scope; a read that names any other target
+is refused with 403 `outside-scope`. Its read-throughs come from an
+allowance of 10 a minute that a host's drive passes share, apart from the
+host's own 30, so passes never spend the host's reads; the
+`hub_read_targets` metric labels each target by its `caller`, `host` or
+`pass`. Every call but `changes`, `read` and `health` refuses the watch
+credential.
 A call takes its place with a write to the hub's database. When another
 writer (webhook intake, a scheduled job, a host's report) holds the
 database's write lock, the call waits up to a second for it; a lock that
@@ -282,6 +289,25 @@ Its `report` sends the counts as
 `drive-polls-saved` records (`{day, polls}`, keyed by the day) to a hub
 whose `hello` answer names `report-drive-polls-v1`; a hub on an earlier
 release is never sent one.
+
+Each waiting evaluation of such a pass reads its own pull request with one
+`read` under the same watch credential, confirmed within the active bound
+(10 minutes), and takes from the copy each family it holds whole and
+current: the header with its mergeability and merge state, the head's check
+runs and statuses, the reviews and the conversation comments (only where
+`commentsHeld` is true). A copy held at its limits (`pullReadIncomplete`),
+older than the bound or absent sends that evaluation to the forge, and so
+does a read the hub does not answer or refuses, after which the pass reads
+the forge for a minute before it asks again; a family the copy holds only
+in part, such as a check run kept before the copy kept its app, is read on
+the forge. An evaluation served from the copy answers only a wait for the
+reviewer: whether GitHub shows a push, a verdict that ends the wait, and
+every read that guards a write, are the forge's. A pass's comments and reviews from the copy are trusted by their
+author's login, as the forge's are; the copy's author association is never
+read. Each evaluation is counted on the host's outbound ledger as
+`drive-status hub evaluation served` or
+`drive-status hub evaluation direct (<why>)`, with each family a served one
+read (`jig budget` lists them).
 
 A `hello` answer that names `budget-counts-v1` carries `budgets`: for
 `forge` and `tracker`, `hosts`, the enrolled hosts that may read the
