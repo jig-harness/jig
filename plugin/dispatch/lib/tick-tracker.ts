@@ -22,6 +22,7 @@ import {
   type PersonPickupHold,
 } from "./person-pickup-holds.ts";
 import { readPickupConditions } from "./tick-pickup-conditions.ts";
+import { directTrackerOf } from "./hub-github-tracker.ts";
 import { endedPassOver } from "./actions/pickup-hold.ts";
 import type { ReadRecord } from "./launches.ts";
 import { batchSafePickups } from "./queue-batch-areas.ts";
@@ -251,6 +252,7 @@ export async function readTracker(
       return { ...tracked, partial: true };
     }
     const tracker = request.preparedTracker ?? openTracker(config, repo.path);
+    const directTracker = directTrackerOf(tracker);
     const { holds: currentHolds, blockers } = await readPickupConditions(
       holds.value,
       {
@@ -258,7 +260,7 @@ export async function readTracker(
         root: request.root,
         checkout: repo.path,
         apply: request.settleConditions === true,
-        tracker,
+        tracker: directTracker,
         bound,
         records,
       },
@@ -287,7 +289,7 @@ export async function readTracker(
     tracked.servedPolicy = servedPolicyOf(
       { values, repo, config, serveDefaults: request.serveDefaults },
       mergeReaderOf(
-        tracker,
+        directTracker,
         { values, repo, config, keySource: tracked.keys?.source, bound },
         proofPoolOf(reads.pool),
         mergeFailures,
@@ -299,7 +301,7 @@ export async function readTracker(
     };
     const reading = await readPickups(
       () => {
-        tracked.tracker = tracker;
+        tracked.tracker = directTracker;
         return tracker;
       },
       section,

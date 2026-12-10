@@ -98,7 +98,7 @@ export interface CopyTarget {
   facts: Record<string, unknown>;
 }
 
-/** The copy's targets: the repository's (`repo`) and each pull request's (`pull:<n>`). */
+/** The copy's targets: the repository's (`repo`), each pull request's (`pull:<n>`), and each issue's (`issue:<n>`). */
 export type Copy = Map<string, CopyTarget>;
 
 /** A pull request as the fixture's listing gives it. */
@@ -283,6 +283,66 @@ function pullFacts(
   );
 }
 
+const EMPTY_CONN = { pageInfo: { hasNextPage: false }, nodes: [] };
+
+/** Normalize one fixture issue node to the hub's `HubWorldAssignedIssues` `dispatchRow` shape. */
+function issueRow(node: Record<string, unknown>): Record<string, unknown> {
+  const assignees =
+    (
+      node.assignees as
+        | { nodes?: Array<{ id?: string; login: string }> }
+        | undefined
+    )?.nodes ?? [];
+  const row: Record<string, unknown> = {
+    ...node,
+    assignees: {
+      totalCount: assignees.length,
+      pageInfo: { hasNextPage: false },
+      nodes: assignees,
+    },
+    issueFieldValues: node.issueFieldValues ?? EMPTY_CONN,
+    subIssues: node.subIssues ?? EMPTY_CONN,
+    blockedBy: node.blockedBy ?? EMPTY_CONN,
+    blocking: node.blocking ?? EMPTY_CONN,
+  };
+  delete row.projectItems;
+  return row;
+}
+
+/** One issue's facts as the copy holds them, confirmed at `at`. */
+function issueFacts(
+  node: Record<string, unknown>,
+  at: number,
+): Record<string, unknown> {
+  const row = issueRow(node);
+  const labels = (
+    (node.labels as { nodes?: Array<{ name: string }> } | undefined)?.nodes ??
+    []
+  )
+    .map((l) => l.name)
+    .sort((a, b) => a.localeCompare(b));
+  const assignees = (
+    (node.assignees as { nodes?: Array<{ login: string }> } | undefined)
+      ?.nodes ?? []
+  )
+    .map((a) => a.login)
+    .sort((a, b) => a.localeCompare(b));
+  const open = node.state !== "CLOSED";
+  const facts: Record<string, unknown> = {
+    number: node.number,
+    title: typeof node.title === "string" ? node.title : "",
+    state: open ? "open" : "closed",
+    body: typeof node.body === "string" ? node.body : null,
+    created: typeof node.createdAt === "string" ? node.createdAt : "",
+    labels,
+    assignees,
+    dispatchRow: row,
+  };
+  return Object.fromEntries(
+    Object.entries(facts).map(([name, value]) => [name, held(value, at)]),
+  );
+}
+
 /** The copy a hub holds of `w`'s forge, every target confirmed at `at`. */
 export function heldCopy(w: World, at = currentMs()): Copy {
   const file = (name: string) => join(w.dir, name);
@@ -301,6 +361,34 @@ export function heldCopy(w: World, at = currentMs()): Copy {
       : 0;
   const open = json<Listed[]>("prs-open.json", []);
   const merged = json<Listed[]>("prs-merged.json", []);
+  const issues = json<Array<Record<string, unknown>>>("issues.json", []);
+  const openIssues = issues.filter((node) => node.state !== "CLOSED");
+  const assignedNumbers: number[] = [];
+  const byLogin = new Map<string, number[]>();
+  for (const node of openIssues) {
+    const number = node.number;
+    if (typeof number !== "number") continue;
+    const logins = (
+      (node.assignees as { nodes?: Array<{ login: string }> } | undefined)
+        ?.nodes ?? []
+    ).map((a) => a.login.toLowerCase());
+    if (logins.length === 0) continue;
+    assignedNumbers.push(number);
+    for (const login of logins) {
+      const list = byLogin.get(login) ?? [];
+      list.push(number);
+      byLogin.set(login, list);
+    }
+  }
+  assignedNumbers.sort((a, b) => a - b);
+  const assignedLogins = Object.fromEntries(
+    [...byLogin.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([login, nums]) => [
+        login,
+        [...new Set(nums)].sort((a, b) => a - b),
+      ]),
+  );
   const copy: Copy = new Map();
   copy.set("repo", {
     target: "repo",
@@ -316,7 +404,16 @@ export function heldCopy(w: World, at = currentMs()): Copy {
         open.map((p) => p.number).sort((a, b) => a - b),
         at,
       ),
-      openIssues: held([], at),
+      openIssues: held(
+        openIssues
+          .map((n) => n.number)
+          .filter((n): n is number => typeof n === "number")
+          .sort((a, b) => a - b),
+        at,
+      ),
+      assignedIssues: held(assignedNumbers, at),
+      assignedLogins: held(assignedLogins, at),
+      issueStores: held({ types: [], fields: [], complete: true }, at),
       recentMerges: held(
         merged
           .filter((p) => parseMs(p.mergedAt ?? "") >= at - CLOSED_WORK_MS)
@@ -337,6 +434,18 @@ export function heldCopy(w: World, at = currentMs()): Copy {
       ),
     },
   });
+  for (const node of issues) {
+    if (typeof node.number !== "number") continue;
+    copy.set(`issue:${node.number}`, {
+      target: `issue:${node.number}`,
+      kind: "issue",
+      open: node.state !== "CLOSED",
+      departed: false,
+      copiedAt: at,
+      confirmedAt: at,
+      facts: issueFacts(node, at),
+    });
+  }
   for (const pr of [...open, ...merged])
     copy.set(`pull:${pr.number}`, {
       target: `pull:${pr.number}`,
@@ -356,7 +465,12 @@ export function heldCopy(w: World, at = currentMs()): Copy {
   return copy;
 }
 
-type ReadTarget = { kind: string; repository: string; pull?: number };
+type ReadTarget = {
+  kind: string;
+  repository: string;
+  pull?: number;
+  issue?: number;
+};
 type Copies = Array<CopyTarget | null> | null;
 
 /** A `failures` entry of a read's answer: the target's index, its code and why its copy is stale. */
@@ -384,7 +498,9 @@ export const fromCopy =
     targets.map((t) =>
       t.kind === "repo"
         ? (copy.get("repo") ?? null)
-        : (copy.get(`pull:${t.pull}`) ?? null),
+        : t.kind === "issue"
+          ? (copy.get(`issue:${t.issue}`) ?? null)
+          : (copy.get(`pull:${t.pull}`) ?? null),
     );
 
 /**

@@ -461,6 +461,7 @@ export function world(): World {
     env,
     setIssues: (nodes) => {
       issues = nodes;
+      write("issues.json", nodes);
     },
     setIssuesAfter: (after, nodes) => {
       later = { after: listings + after, nodes };

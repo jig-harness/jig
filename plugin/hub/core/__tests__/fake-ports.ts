@@ -6,6 +6,7 @@
 import type { Defect, Outcome } from "../../../shared/outcome.ts";
 import { failed, ok } from "../../../shared/outcome.ts";
 import type { OutboundAnswer, OutboundOutcome } from "../outbound.ts";
+import type { HeldTarget } from "../world-operations.ts";
 import type { HubPorts } from "../ports.ts";
 import type { UnitContext } from "../unit.ts";
 
@@ -121,6 +122,7 @@ export interface FakeRepository {
   readonly open?: readonly unknown[];
   readonly closed?: readonly unknown[];
   readonly issues?: readonly unknown[];
+  readonly assignedIssues?: readonly unknown[];
   /** Whether every answer is a `304 Not Modified`. */
   readonly notModified?: boolean;
 }
@@ -136,6 +138,22 @@ export function repositoryAnswer(
   const notModified = held.notModified ?? false;
   const answer = (body: unknown) =>
     ok({ status: notModified ? 304 : 200, body, notModified });
+  if (path === "/graphql")
+    return ok({
+      status: 200,
+      notModified: false,
+      body: {
+        repository: {
+          nameWithOwner: "owner/project",
+          issueTypes: { pageInfo: { hasNextPage: false }, nodes: [] },
+          issueFields: { pageInfo: { hasNextPage: false }, nodes: [] },
+          issues: {
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: held.assignedIssues ?? [],
+          },
+        },
+      },
+    });
   if (/^\/repos\/[^/]+\/[^/?]+$/u.test(path))
     return answer({ default_branch: "main", full_name: "owner/project" });
   if (path.includes("/issues?state=open")) return answer(held.issues ?? []);
@@ -164,4 +182,48 @@ export function pullDetailsAnswer(
     status: 200,
     notModified: false,
   });
+}
+
+/** A fresh held `repo` target whose assigned-issues listing is within the 304-skip window. */
+export function freshRepoHeld(now: number): HeldTarget {
+  const at = now - 60_000;
+  return {
+    target: "repo",
+    kind: "repo",
+    open: false,
+    departed: false,
+    copiedAt: at,
+    confirmedAt: at,
+    facts: {
+      assignedIssues: { value: [], version: at, copiedAt: at, confirmedAt: at },
+      assignedLogins: { value: {}, version: at, copiedAt: at, confirmedAt: at },
+    },
+  };
+}
+
+/** A GraphQL issue node shaped as `HubWorldGitHubIssue` returns it, for a transferred-issue check. */
+export function movedGraphQLIssue(at: string): Record<string, unknown> {
+  const empty = { pageInfo: { hasNextPage: false }, nodes: [] };
+  return {
+    id: "I_moved",
+    number: 3,
+    title: "Moved",
+    state: "OPEN",
+    stateReason: null,
+    body: "Elsewhere now",
+    url: "https://github.com/other/place/issues/3",
+    createdAt: at,
+    updatedAt: at,
+    closedAt: null,
+    repository: { nameWithOwner: "other/place" },
+    labels: empty,
+    assignees: { totalCount: 0, ...empty },
+    milestone: null,
+    parent: null,
+    issueType: null,
+    issueFieldValues: empty,
+    subIssues: empty,
+    blockedBy: empty,
+    blocking: empty,
+  };
 }
