@@ -65,7 +65,6 @@ import { resolve as resolvePath } from "node:path";
 import { fail, runMain } from "../../../shared/cli.ts";
 import { valueAt } from "../../../shared/config-layers.ts";
 import { consumerRoot } from "../../../shared/consumer.ts";
-import { spawnSync } from "../../../shared/guarded-git-spawn.ts";
 import { isDistinctNameList } from "../../../shared/guards.ts";
 import { pluginVersion } from "../../../shared/plugin-version.ts";
 import { banner } from "./banner.ts";
@@ -85,7 +84,7 @@ import {
   hostingFor,
   type RequiredCheck,
 } from "./hosting.ts";
-import { gitEnv, MAX_GIT_OUTPUT_BYTES } from "./notes-dir.ts";
+import { fileAt, readGit as git } from "./notes-dir.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -156,30 +155,8 @@ export interface TagPlan {
   reruns: { run: number; requested: boolean; detail?: string }[];
 }
 
-/** How long one git call may take; one to origin, credential helper included, longer. */
-const GIT_TIMEOUT_MS = 30_000;
+/** How long git may take to ask origin, credential helper included. */
 const REMOTE_TIMEOUT_MS = 60_000;
-
-/** git's output; throws, naming the call, when it fails or outlives its deadline. */
-function git(root: string, args: string[], timeout = GIT_TIMEOUT_MS): string {
-  const result = spawnSync("git", ["-C", root, ...args], {
-    env: gitEnv(),
-    maxBuffer: MAX_GIT_OUTPUT_BYTES,
-    timeout,
-  });
-  if (result.error || result.status !== 0)
-    throw new ChangelogError(
-      `git ${args.join(" ")} failed: ${result.error ? `${result.error.message}; ` : ""}${String(result.stderr ?? "").trim()}`,
-    );
-  return String(result.stdout);
-}
-
-/** A file at a revision; null when the revision's tree has no such file. */
-export function fileAt(root: string, rev: string, path: string): string | null {
-  if (!git(root, ["ls-tree", "--name-only", rev, "--", path]).trim())
-    return null;
-  return git(root, ["show", `${rev}:${path}`]);
-}
 
 /** Refuse a shallow clone, whose history does not reach the releasing commits. */
 export function refuseShallow(root: string): void {

@@ -3,7 +3,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { checkBranch, checkNotes, under } from "../scripts/check.ts";
 import { tryGit } from "../scripts/notes-dir.ts";
-import { fileAt } from "../scripts/tag.ts";
+import { fileAt } from "../scripts/notes-dir.ts";
 import {
   COMMON_CHANGELOG,
   commit,

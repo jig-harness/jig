@@ -22,7 +22,7 @@ import {
   type FormatId,
   formatOf,
 } from "./formats.ts";
-import { type NotesConfig, tryGit, workingTree } from "./notes-dir.ts";
+import { fileAt, type NotesConfig, workingTree } from "./notes-dir.ts";
 import {
   type FileReader,
   isVersionFile,
@@ -510,7 +510,7 @@ export function overlayAt<T>(
   rev: string,
   read: (parsed: Record<string, unknown> | null) => T,
 ): T {
-  const text = tryGit(root, ["show", `${rev}:${OVERLAY_RELPATH}`]);
+  const text = fileAt(root, rev, OVERLAY_RELPATH);
   try {
     const parsed = text === null ? null : load(text);
     return read(isMapping(parsed) ? parsed : null);
