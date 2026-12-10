@@ -301,6 +301,7 @@ export async function actObserved(
           shared: ctx,
           login: forge.login,
           tracker: observation.tracked.tracker,
+          trackerView: observation.tracked.view,
           issueRepository: observation.tracked.issueRepository,
           bound: tickBound(context),
           rerunBound: () => rerunBound(context),

@@ -22,8 +22,9 @@
  *   queue and only the issues that changed. Every `REREAD_MS` the reading is
  *   taken whole again, so a change the probe cannot see (a relation added
  *   between two issues that were not otherwise updated) is caught. A tick
- *   with no free slot (`headroom` false) reuses a reading younger than that
- *   without probing.
+ *   with no free slot (`headroom` false) can reuse a young queue without
+ *   probing. Per-item answers used by needs and dependency checks still
+ *   need the change check.
  * - **One read per tick.** Every repository of the machine file that names
  *   the same tracker, team and person is answered from the same view
  *   (`ServedViews`, kept for one tick).
@@ -89,6 +90,7 @@ interface Snapshot {
   open: HeldIssue[];
   progress: PoolIssue[];
   pool: Record<string, PoolIssue | null>;
+  itemFacts?: Record<string, Record<string, unknown>>;
 }
 
 /** How the view was made, for the receipt and the tests. */
@@ -131,6 +133,8 @@ export interface ServedView {
   parentBody(key: string): QueueParent | undefined;
   /** `read` once per key with the shared reading's bound, independently of caller projections. */
   once<T>(key: string, read: (bound?: FacetBound) => Promise<T>): Promise<T>;
+  /** Keep a successful per-item answer until the change check or full refresh invalidates it. */
+  itemFact?<T>(item: string, kind: string, read: () => Promise<T>): Promise<T>;
   /** Keep the reading for the next tick. */
   save(): void;
 }
@@ -158,7 +162,10 @@ function snapshotOf(value: unknown): Snapshot | null {
 
 /** The keys a reading depended on: what the probe watches. */
 function watched(s: Snapshot): string[] {
-  const keys = new Set<string>(Object.keys(s.pool));
+  const keys = new Set<string>([
+    ...Object.keys(s.pool),
+    ...Object.keys(s.itemFacts ?? {}),
+  ]);
   for (const h of s.open) {
     keys.add(h.issue.identifier);
     for (const r of h.relations ?? []) keys.add(r.issue);
@@ -417,6 +424,11 @@ async function changedSince(
   return bound === undefined ? await reading : await within(reading, bound);
 }
 
+/** A full dispatcher may skip the queue probe unless it has per-item answers to verify. */
+function canSkipProbe(headroom: boolean, kept: Snapshot): boolean {
+  return !headroom && Object.keys(kept.itemFacts ?? {}).length === 0;
+}
+
 /** Whether the kept reading serves, needs part re-read, or must be taken whole. */
 async function plan(
   tracker: Tracker,
@@ -434,7 +446,7 @@ async function plan(
     limited: null,
   };
   if (kept === null || nowMs - kept.fullAt >= REREAD_MS) return full;
-  if (!headroom)
+  if (canSkipProbe(headroom, kept))
     return {
       ...full,
       source: "kept",
@@ -516,6 +528,34 @@ function factReader(p: Plan, gate: Gate): ServedView["once"] {
     ) as Promise<T>;
 }
 
+const itemKey = (key: string) =>
+  key.toLowerCase().replace(/^([1-9]\d*)$/, "#$1");
+
+/** Keep only facts the change check did not invalidate, and write through successful reads. */
+function itemFactsOf(p: Plan, once: ServedView["once"], save: () => void) {
+  const stale = p.stale === "all" ? null : new Set([...p.stale].map(itemKey));
+  const facts = new Map(
+    Object.entries(p.snapshot?.itemFacts ?? {}).filter(
+      ([key]) => stale !== null && !stale.has(itemKey(key)),
+    ),
+  );
+  return {
+    read<T>(item: string, kind: string, read: () => Promise<T>): Promise<T> {
+      const key = itemKey(item);
+      return once(JSON.stringify(["item fact", key, kind]), async () => {
+        const previous = facts.get(key);
+        if (previous && Object.hasOwn(previous, kind))
+          return previous[kind] as T;
+        const value = await read();
+        facts.set(key, { ...facts.get(key), [kind]: value });
+        save();
+        return value;
+      });
+    },
+    saved: () => Object.fromEntries(facts),
+  };
+}
+
 /** Seed one view from unchanged pool rows and the fresher assigned queue. */
 function seedReading(
   p: Plan,
@@ -546,17 +586,15 @@ function metadataVersions(p: Plan, nowMs: number) {
   const versions = new Map(
     Object.entries(p.source === "full" ? {} : (p.snapshot?.revisions ?? {})),
   );
-  const keyOf = (key: string) =>
-    key.toLowerCase().replace(/^([1-9]\d*)$/, "#$1");
   if (p.stale !== "all")
-    for (const key of p.stale) versions.set(keyOf(key), nowMs);
+    for (const key of p.stale) versions.set(itemKey(key), nowMs);
   return {
     fullAt,
     membershipAt:
       p.source === "changed" && p.stale !== "all" && p.stale.size > 0
         ? nowMs
         : (p.snapshot?.membershipAt ?? fullAt),
-    epoch: (key: string) => versions.get(keyOf(key)) ?? fullAt,
+    epoch: (key: string) => versions.get(itemKey(key)) ?? fullAt,
     saved: () => Object.fromEntries(versions),
   };
 }
@@ -600,8 +638,10 @@ function assemble(
       }
     },
   );
+  const once = factReader(p, gate);
+  const facts = itemFactsOf(p, once, () => view.save());
   const readAt = queue === undefined ? (kept?.readAt ?? 0) : nowMs;
-  return {
+  const view: ServedView = {
     source: p.source,
     ...(p.bound === undefined ? {} : { bound: p.bound }),
     ...(p.unavailable === undefined
@@ -620,23 +660,34 @@ function assemble(
     },
     held: (key) => held.get(key),
     parentBody: (key) => parents.get(key),
-    once: factReader(p, gate),
-    save() {
-      if (save === undefined) return;
-      save({
-        version: 1,
-        readAt,
-        fullAt: versions.fullAt,
-        revisions: versions.saved(),
-        membershipAt: versions.membershipAt,
-        watermarks: p.watermarks ?? kept?.watermarks,
-        boundaryRows: p.boundaryRows ?? kept?.boundaryRows,
-        since: p.since,
+    once,
+    itemFact: facts.read,
+    save: () =>
+      save?.({
+        ...snapshotMarks(p, versions, readAt),
         open,
         progress,
         pool: Object.fromEntries(resolved),
-      });
-    },
+        itemFacts: facts.saved(),
+      }),
+  };
+  return view;
+}
+
+function snapshotMarks(
+  p: Plan,
+  versions: ReturnType<typeof metadataVersions>,
+  readAt: number,
+) {
+  return {
+    version: 1 as const,
+    readAt,
+    fullAt: versions.fullAt,
+    revisions: versions.saved(),
+    membershipAt: versions.membershipAt,
+    watermarks: p.watermarks ?? p.snapshot?.watermarks,
+    boundaryRows: p.boundaryRows ?? p.snapshot?.boundaryRows,
+    since: p.since,
   };
 }
 

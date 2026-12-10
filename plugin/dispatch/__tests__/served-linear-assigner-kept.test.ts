@@ -7,8 +7,12 @@
  */
 import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import type { PickupReads } from "../lib/pickup-reads.ts";
+import { poolScope } from "../lib/sources/served-reads.ts";
 import { freshPickup, readPickups } from "../lib/sources/tracker.ts";
+import { readTrackerAnswers } from "../lib/tracker-answers.ts";
 import type { DispatchSection } from "../lib/types.ts";
+import { parseTrackerConfig } from "../../skills/do-item/scripts/lib/tracker/config.ts";
+import { linearTracker } from "../../skills/do-item/scripts/lib/tracker/linear.ts";
 import type { Tracker } from "../../skills/do-item/scripts/lib/tracker/port.ts";
 import { type FakeIssue, FakeLinear } from "./served-linear-fake.ts";
 
@@ -164,5 +168,128 @@ describe("a Linear assigner kept by the item's update time", () => {
     const fresh = await freshPickup(tracker, section, "ENG-1");
     expect(typeof fresh === "string" ? fresh : fresh.identifier).toBe("ENG-1");
     expect(historyReads(fake, mark)).toBe(1);
+  });
+});
+
+describe("per-item answers kept with a dispatcher reading", () => {
+  it("watches items outside the assigned queue and refreshes only changed items until the full read", async () => {
+    const fake = workspace();
+    fake.add({ identifier: "ENG-10" });
+    fake.add({ identifier: "ENG-11" });
+    let dependency = "unstarted";
+    const tracker = linearTracker({
+      team: "ENG",
+      states: parseTrackerConfig({}).states,
+      transport(query, variables, signal) {
+        const id = String(variables.id);
+        if (query.includes("query TrackerComments(")) {
+          fake.requests.push("TrackerComments");
+          return Promise.resolve({
+            issue: {
+              id,
+              comments: { nodes: [], pageInfo: { hasNextPage: false } },
+            },
+          });
+        }
+        if (query.includes("query TrackerDependencyState(")) {
+          fake.requests.push("TrackerDependencyState");
+          return Promise.resolve({
+            issue: {
+              state: { type: id === "ENG-10" ? dependency : "unstarted" },
+            },
+          });
+        }
+        return fake.transport(query, variables, signal);
+      },
+    });
+    const cache = memoryCache();
+    const dependencyState = tracker.dependencyState;
+    if (dependencyState === undefined)
+      throw new Error("expected Linear to read dependency state");
+    const operations = [
+      "TrackerComments",
+      "TrackerDependencyState",
+      "TrackerPoolIssue",
+    ];
+    const read = async (minutes: number) => {
+      const reading = await tick(tracker, cache, minutes);
+      const view = reading.factoryView;
+      if (view?.itemFact === undefined)
+        throw new Error("expected a native queue view");
+      const mark = fake.count();
+      const states = await Promise.all(
+        ["ENG-10", "ENG-11"].map(async (key) => {
+          await view.itemFact?.(key, "need-comments", () =>
+            tracker.issueComments(key),
+          );
+          await view.itemFact?.(key, `pool:${poolScope(tracker)}`, () =>
+            tracker.poolIssue(key),
+          );
+          return view.itemFact?.(key, "dependency-state", () =>
+            dependencyState(key),
+          );
+        }),
+      );
+      return {
+        states,
+        requests: fake.requests
+          .slice(mark)
+          .filter((op) => operations.includes(op))
+          .sort(),
+      };
+    };
+    expect((await read(0)).requests).toEqual(
+      [...operations, ...operations].sort(),
+    );
+    expect(await read(5)).toEqual({ states: ["open", "open"], requests: [] });
+
+    dependency = "completed";
+    fake.touch("ENG-10", at(6), { state: { name: "Done", type: "completed" } });
+    expect(await read(10)).toEqual({
+      states: ["closed", "open"],
+      requests: operations,
+    });
+
+    expect(await read(15)).toEqual({
+      states: ["closed", "open"],
+      requests: [...operations, ...operations].sort(),
+    });
+  });
+
+  it("answers an item's comments through the production answers read, kept until the item changes", async () => {
+    const fake = workspace();
+    const tracker = linearTracker({
+      team: "ENG",
+      states: parseTrackerConfig({}).states,
+      transport(query, variables, signal) {
+        if (query.includes("query TrackerComments(")) {
+          fake.requests.push("TrackerComments");
+          return Promise.resolve({
+            issue: {
+              id: String(variables.id),
+              comments: { nodes: [], pageInfo: { hasNextPage: false } },
+            },
+          });
+        }
+        return fake.transport(query, variables, signal);
+      },
+    });
+    const cache = memoryCache();
+    const self = async () => ({ id: "u-lead", name: "lead" });
+    const answers = async (minutes: number) => {
+      const reading = await tick(tracker, cache, minutes);
+      const view = reading.factoryView;
+      if (view === undefined) throw new Error("expected a native queue view");
+      const mark = fake.count();
+      const answer = await readTrackerAnswers(tracker, "ENG-1", self, view);
+      if (!answer.ok) throw new Error(answer.failure.reason);
+      return fake.requests
+        .slice(mark)
+        .filter((operation) => operation === "TrackerComments");
+    };
+    expect(await answers(0)).toEqual(["TrackerComments"]);
+    expect(await answers(5)).toEqual([]);
+    fake.touch("ENG-1", at(6));
+    expect(await answers(10)).toEqual(["TrackerComments"]);
   });
 });
