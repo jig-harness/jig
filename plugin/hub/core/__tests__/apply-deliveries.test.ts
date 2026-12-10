@@ -220,7 +220,12 @@ test("a check and status addressed by head apply without marking the pull", asyn
             }),
           }),
           "status:ci": expect.objectContaining({
-            value: { state: "success", head: HEAD, url: null },
+            value: {
+              state: "success",
+              head: HEAD,
+              url: null,
+              description: null,
+            },
           }),
         }),
       }),

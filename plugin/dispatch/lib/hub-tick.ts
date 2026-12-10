@@ -1,10 +1,6 @@
 /** The optional hub session for one dispatcher tick. Local reads remain available throughout. */
 import { randomInt, randomUUID } from "node:crypto";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import {
-  READ_DEFERRED,
-  READ_OVERSIZED,
-} from "../../hub/core/host-read-size.ts";
 import { BUDGET_COUNTS_CAPABILITY } from "../../hub/core/budget-counts.ts";
 import { REPORT_BUSY_CODE } from "../../hub/core/host-wire.ts";
 import { callHub } from "../../hub/host/client.ts";
@@ -13,6 +9,11 @@ import {
   rotateHubCredentials,
 } from "../../hub/host/credentials.ts";
 import { hubScope } from "../../hub/host/enrollment.ts";
+import {
+  type HubReadSlot,
+  readSlots,
+  validRevision,
+} from "../../hub/host/held.ts";
 import { refusedLines } from "../../hub/host/line-parts.ts";
 import {
   hostIncarnation,
@@ -78,38 +79,12 @@ export type HubReadTarget =
   | { kind: "pull"; repository: string; pull: number }
   | { kind: "issue"; repository: string; issue: number };
 
-/** One fact of the hub's copy as `read` answers it. */
-export interface HubHeldFact {
-  value: unknown;
-  version?: number;
-  /**
-   * When the copy wrote the fact's current value; absent from a fixture or a
-   * hub that does not say. A webhook write replaces a value without a new
-   * `confirmedAt`, so only equal `copiedAt` says the current value came from
-   * the read that confirmed it, and one that does not say is not served.
-   */
-  copiedAt?: number | null;
-  confirmedAt: number | null;
-}
-
-/** One target of the hub's copy as `read` answers it. */
-export interface HubHeld {
-  target: string;
-  open: boolean;
-  confirmedAt: number | null;
-  /**
-   * Whether the hub's world view holds the target active (a `drive` label,
-   * or a drive a host reported recently); absent from a hub that does not say.
-   */
-  active?: boolean;
-  facts: Record<string, HubHeldFact>;
-}
-
-export type HubReadSlot =
-  | HubHeld
-  | null
-  | typeof READ_DEFERRED
-  | typeof READ_OVERSIZED;
+export type {
+  HubHeld,
+  HubHeldFact,
+  HubReadSlot,
+} from "../../hub/host/held.ts";
+export { readSlots } from "../../hub/host/held.ts";
 
 export interface HubTick {
   status(): HubStatus | undefined;
@@ -161,70 +136,12 @@ export interface HubTick {
   report(receipt?: TickReceipt): Promise<void>;
 }
 
-/** Whether the hub holds `value`'s target active, where its answer says. */
-const activeOf = (value: Record<string, unknown>): { active?: boolean } =>
-  typeof value.active === "boolean" ? { active: value.active } : {};
-
-function heldTarget(value: unknown, notOlderThan: number): HubHeld | null {
-  if (
-    !isMapping(value) ||
-    typeof value.target !== "string" ||
-    typeof value.open !== "boolean" ||
-    !isMapping(value.facts)
-  )
-    return null;
-  const confirmedAt = validRevision(value.confirmedAt)
-    ? value.confirmedAt
-    : null;
-  if (confirmedAt === null || confirmedAt < notOlderThan) return null;
-  const facts: Record<string, HubHeldFact> = {};
-  for (const [name, fact] of Object.entries(value.facts)) {
-    if (!isMapping(fact) || !("value" in fact)) return null;
-    facts[name] = {
-      value: fact.value,
-      ...(validRevision(fact.version) ? { version: fact.version } : {}),
-      copiedAt: validRevision(fact.copiedAt) ? fact.copiedAt : null,
-      confirmedAt: validRevision(fact.confirmedAt) ? fact.confirmedAt : null,
-    };
-  }
-  return {
-    target: value.target,
-    open: value.open,
-    confirmedAt,
-    ...activeOf(value),
-    facts,
-  };
-}
-
 /** The targets of a read as its failure's log names them. */
 function targetNames(targets: readonly HubReadTarget[]): string[] {
   return targets.map((one) =>
     one.kind === "repo"
       ? one.kind
       : `${one.kind}:${one.kind === "pull" ? one.pull : one.issue}`,
-  );
-}
-
-/**
- * The slots of a read's answer `body` naming `count` targets: each held copy
- * confirmed since `notOlderThan`, null for one not held or older, and the
- * deferred and oversized markers as given; null when the body does not read.
- */
-export function readSlots(
-  body: unknown,
-  count: number,
-  notOlderThan: number,
-): HubReadSlot[] | null {
-  if (
-    !isMapping(body) ||
-    !Array.isArray(body.targets) ||
-    body.targets.length !== count
-  )
-    return null;
-  return body.targets.map((slot: unknown) =>
-    slot === READ_DEFERRED || slot === READ_OVERSIZED
-      ? slot
-      : heldTarget(slot, notOlderThan),
   );
 }
 
@@ -378,10 +295,6 @@ export function unheldBook() {
       return reasons.get(key(part, repository, target));
     },
   };
-}
-
-function validRevision(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 /** The capabilities a hello answer names; one that names none accepts only the first report kinds. */

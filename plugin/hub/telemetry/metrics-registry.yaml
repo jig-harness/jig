@@ -63,7 +63,7 @@ metrics:
 
   # --- reads ---
   - id: hub_read_targets
-    description: targets of a host's read, per host, served from the copy, through, or neither (a stale copy, or no copy at all); the read-through share over an hour is a threshold
+    description: targets of a host's read, per host and caller (the host, or a drive pass under the watch credential), served from the copy, through, or neither (a stale copy, or no copy at all); the read-through share over an hour is a threshold
     source: plugin/hub/core/world-host-read.ts
     owner: hub
 
