@@ -782,7 +782,10 @@ its locks and stops with
 [`INDETERMINATE`](../../protocol/drive-exits.md), for a person to stop the
 process and re-arm. The environment check needs `/proc` (Linux). The driver
 retries unreadable environments for processes that could belong to the pass.
-An ancestry chain that reaches a live process older than the pass can rule
+A candidate whose own cgroup is readable and is not the pass's known cgroup
+can be ruled out: a process inherits its cgroup at fork, so nothing the pass
+starts is born elsewhere, and adoption never moves it. An ancestry chain
+that reaches a live process older than the pass can rule
 out a candidate when that ancestor could not have adopted a pass descendant
 (the init process can: a pass descendant survives its parent and is
 reparented to it). So can a live ancestor started after the pass whose own environment is

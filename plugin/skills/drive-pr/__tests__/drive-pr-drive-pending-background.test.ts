@@ -155,6 +155,7 @@ function serviceBranch(
   uid?: number,
   passParent?: number,
   manager?: number,
+  candidateCgroup?: string,
 ): void {
   const service = SERVICE_PID;
   const helper = UNREADABLE_PID - 1;
@@ -187,30 +188,33 @@ function serviceBranch(
   else if (process.getuid?.() === 0) mkdirSync(join(serviceDir, "environ"));
   else writeFileSync(join(serviceDir, "environ"), "", { mode: 0 });
   writeFileSync(join(root, String(service), "cgroup"), "0::/service\n");
+  const candidateDir = join(root, String(UNREADABLE_PID));
   if (uid !== undefined) {
     writeProcStat(
-      join(root, String(UNREADABLE_PID)),
+      candidateDir,
       String(UNREADABLE_PID),
       Number.MAX_SAFE_INTEGER,
       service,
     );
-    return;
+  } else {
+    writeProcStat(
+      join(root, String(helper)),
+      String(helper),
+      Number.MAX_SAFE_INTEGER - 1,
+      service,
+    );
+    const environ = join(root, String(helper), "environ");
+    if (process.getuid?.() === 0) mkdirSync(environ);
+    else writeFileSync(environ, "", { mode: 0 });
+    writeProcStat(
+      candidateDir,
+      String(UNREADABLE_PID),
+      Number.MAX_SAFE_INTEGER,
+      helper,
+    );
   }
-  writeProcStat(
-    join(root, String(helper)),
-    String(helper),
-    Number.MAX_SAFE_INTEGER - 1,
-    service,
-  );
-  const environ = join(root, String(helper), "environ");
-  if (process.getuid?.() === 0) mkdirSync(environ);
-  else writeFileSync(environ, "", { mode: 0 });
-  writeProcStat(
-    join(root, String(UNREADABLE_PID)),
-    String(UNREADABLE_PID),
-    Number.MAX_SAFE_INTEGER,
-    helper,
-  );
+  if (candidateCgroup !== undefined)
+    writeFileSync(join(candidateDir, "cgroup"), `0::${candidateCgroup}\n`);
 }
 
 /** Whether the background `sleep` of run `run` is gone. */
@@ -280,8 +284,8 @@ describe("a successful pass that left a background task running", () => {
 
   // Each scenario: the service root's environment, the pass's process
   // group, the driver's recorded ancestors, the optional path from the root
-  // to the pass or to an older manager, and whether the scan clears the
-  // unreadable helpers below it.
+  // to the pass or to an older manager, the candidate's own cgroup when it
+  // has one, and whether the scan clears the unreadable helpers below it.
   const foreignUid = process.getuid?.() === 0 ? 1000 : 0;
   for (const [
     scenario,
@@ -293,6 +297,7 @@ describe("a successful pass that left a background task running", () => {
     uid,
     passParent,
     manager,
+    candidateCgroup,
   ] of [
     ["token-free root", "OTHER=value\0", 42, [], true],
     ["root carries the token", "JIG_DRIVE_PASS_TOKEN=fixture\0", 42, [], false],
@@ -328,6 +333,42 @@ describe("a successful pass that left a background task running", () => {
       foreignUid,
       undefined,
       SERVICE_PID - 1,
+    ],
+    [
+      "container candidate below a foreign-UID root",
+      null,
+      42,
+      [],
+      true,
+      "/pass",
+      foreignUid,
+      undefined,
+      undefined,
+      "/container",
+    ],
+    [
+      "container candidate below a same-UID root",
+      null,
+      42,
+      [],
+      true,
+      "/pass",
+      process.getuid?.(),
+      undefined,
+      undefined,
+      "/container",
+    ],
+    [
+      "unreadable root whose candidate shares the pass cgroup",
+      null,
+      42,
+      [],
+      false,
+      "/pass",
+      foreignUid,
+      undefined,
+      undefined,
+      "/pass",
     ],
     [
       "unreadable same-UID root",
@@ -385,13 +426,14 @@ describe("a successful pass that left a background task running", () => {
     number?,
     number?,
     number?,
+    string?,
   ])[])
     it.skipIf(process.platform !== "linux")(
       `checks a young service branch: ${scenario}`,
       async () => {
         const name = `service-branch-${scenario.replaceAll(/\W+/g, "-")}`;
         const root = unreadableProc(name, Number.MAX_SAFE_INTEGER);
-        serviceBranch(root, environ, uid, passParent, manager);
+        serviceBranch(root, environ, uid, passParent, manager, candidateCgroup);
         const script = join(tmpRoot, `${name}.ts`);
         const scanner = pathToFileURL(
           join(SCRIPTS, "lib/driver/pass-processes.ts"),

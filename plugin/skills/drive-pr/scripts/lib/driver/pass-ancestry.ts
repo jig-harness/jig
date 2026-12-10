@@ -115,6 +115,19 @@ function linkEnvironment(dir: string, entry: string): "pass" | "free" | null {
 }
 
 /**
+ * Whether `dir` sits in a known cgroup other than the pass's. A process
+ * inherits its cgroup at fork, so a pass descendant starts in the pass's
+ * cgroup; another actor — a container runtime placing an image process, or
+ * the process moving itself — is what puts it elsewhere, and adoption never
+ * moves it. A cgroup that cannot be read proves nothing.
+ */
+function outsideCgroup(dir: string, pass: PassEvidence): boolean {
+  if (pass.cgroup === undefined) return false;
+  const cgroup = cgroupOf(dir);
+  return cgroup !== undefined && cgroup !== pass.cgroup;
+}
+
+/**
  * A token-free environment alone does not exclude a pass descendant that
  * stripped the token (`env -u`): that one stays in the pass's process group
  * and cgroup. The proof therefore needs both of the pass's identities known
@@ -125,9 +138,7 @@ function linkEnvironment(dir: string, entry: string): "pass" | "free" | null {
  * condition here.
  */
 function outsideGroupAndCgroup(dir: string, pass: PassEvidence): boolean {
-  if (pass.pgid === undefined || pass.cgroup === undefined) return false;
-  const cgroup = cgroupOf(dir);
-  return cgroup !== undefined && cgroup !== pass.cgroup;
+  return pass.pgid !== undefined && outsideCgroup(dir, pass);
 }
 
 /**
@@ -202,10 +213,13 @@ function nextAncestor(
  * reparents an orphan only to a living ancestor it was born under, so every
  * current ancestor of a pass descendant is a pass process, the driver or one
  * of the driver's recorded ancestors. Only evidence adoption cannot produce
- * may clear the candidate: a live ancestor older than the pass (the driver's
- * own chain, which is where a pass descendant would be adopted, is recorded
- * and stops the walk first), or an ancestor outside the pass's group and
- * cgroup with a well-formed environment that lacks the token.
+ * may clear the candidate: its own cgroup, when it is readable and is not
+ * the pass's (a process inherits the cgroup at fork, so nothing the pass
+ * starts is born elsewhere, and adoption does not move it); a live ancestor
+ * older than the pass (the driver's own chain, which is where a pass
+ * descendant would be adopted, is recorded and stops the walk first); or an
+ * ancestor outside the pass's group and cgroup with a well-formed environment
+ * that lacks the token.
  *
  * A different real UID is not that evidence: a command the pass ran with
  * elevated privileges has one too, so the walk goes on above it rather than
@@ -222,6 +236,7 @@ export function rootedOutsidePass(
   candidate: ProcStat,
   pass: PassEvidence,
 ): boolean {
+  if (outsideCgroup(dir, pass)) return true;
   const links: Link[] = [{ dir, stat: candidate }];
   let child = candidate;
   while (child.ppid > 1 && links.length < MAX_ANCESTORS) {

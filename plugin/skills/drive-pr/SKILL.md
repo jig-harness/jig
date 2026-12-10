@@ -1611,7 +1611,10 @@ restarted, with or without work in the tree, with a notice that starts
 another POSIX host only a process still in the pass's process group is
 found, and on Windows none is, so never rely on that cleanup there. On
 Linux, the driver retries unreadable environments only for possible pass
-descendants. A live, older ancestor outside the driver's pre-pass parent
+descendants. A candidate whose own cgroup is readable and is not the pass's
+known cgroup can be ruled out: a process inherits its cgroup at fork, so
+nothing the pass starts is born elsewhere, and adoption never moves it. A
+live, older ancestor outside the driver's pre-pass parent
 chain can rule out a candidate, and so can a younger ancestor reached
 before any of the driver's ancestors, outside the pass's known process
 group and cgroup. That younger ancestor must have a well-formed environment
