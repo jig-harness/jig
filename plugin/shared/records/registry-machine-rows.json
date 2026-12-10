@@ -163,6 +163,12 @@
       "When the tick first observed the current capacity wait or proof that a person's rearm request could no longer use its original tree or stop, keyed by repository, pull request and request."
     ],
     [
+      "dispatch-followup-terminal-waiver",
+      "dispatch/lib/followup-waivers.ts",
+      "followup_terminal_waivers",
+      "A person's waiver of the terminals the runtime cannot report in one workspace joined to a merged pull request, written once by the answer that chose to start its follow-up, so the follow-up reads that workspace's unreportable terminals as settled; keyed by repository, pull request and workspace."
+    ],
+    [
       "dispatch-overlap-wait",
       "dispatch/lib/overlap-waits.ts",
       "overlap_waits",

@@ -96,6 +96,7 @@ import { stationContextOf } from "./line-station.ts";
 import { releaseStationOn, settleReleaseHandoff } from "./release-handoff.ts";
 import { settleStationAnswers } from "./station-answers.ts";
 import { stationPorts } from "./station-ports.ts";
+import { readTerminalWaivers, waivedFor } from "./followup-waivers.ts";
 import type { ActionBook } from "./failures.ts";
 import type {
   ApplyStage,
@@ -580,7 +581,8 @@ async function applyStages(
     [
       "followup",
       async () => {
-        if (enabled.has("followup"))
+        if (enabled.has("followup")) {
+          const waivers = readTerminalWaivers(repo.slug, apply.root);
           await applyFollowups(apply, repo, report, {
             section,
             values: inputs.values,
@@ -589,6 +591,7 @@ async function applyStages(
             sessions: fresh,
             shared: inputs.shared,
             ...closeTabsOf(runtime, apply),
+            waived: (pr: number) => waivedFor(waivers, pr),
             ...(labels === null
               ? {}
               : {
@@ -606,6 +609,7 @@ async function applyStages(
                   },
                 }),
           });
+        }
       },
     ],
   ];

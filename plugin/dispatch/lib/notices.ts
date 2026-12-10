@@ -498,8 +498,8 @@ export function followupUnreportedNotice(
   // A replay is the dispatcher's own pending claim: a manual follow-up run
   // cannot take that claim over, so it only asks for the terminals to be settled.
   const remedy = replay
-    ? `Close the terminals in ${shown} that run no agent (an idle shell, an editor), and the next tick replays the pending follow-up under its existing claim, once the claim, hold label, account and deadline allow it.`
-    : `Close the terminals in ${shown} that run no agent (an idle shell, an editor), and the next tick starts the follow-up; or run \`${command} ${pr.number}\` there yourself.`;
+    ? `Close the terminals in ${shown} that run no agent (an idle shell, an editor), and the next tick replays the pending follow-up under its existing claim, once the claim, hold label, account and deadline allow it. Or answer the need with \`jig send\` to ignore them.`
+    : `Close the terminals in ${shown} that run no agent (an idle shell, an editor), and the next tick starts the follow-up; or run \`${command} ${pr.number}\` there yourself; or answer the need with \`jig send\` to ignore them.`;
   return notice(
     `${slug} PR #${pr.number} follow-up waits on workspace ${workspaceKey(workspace)} unreportable`,
     [

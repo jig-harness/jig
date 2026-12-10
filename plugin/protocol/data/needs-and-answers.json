@@ -1166,6 +1166,22 @@
     },
     {
       "kind": "class",
+      "name": "terminals-recovery",
+      "type": null,
+      "carried": null,
+      "written": null,
+      "step": null,
+      "value": null,
+      "unit": null,
+      "act": "Decide",
+      "class": null,
+      "options": null,
+      "option": null,
+      "reversible": null,
+      "meaning": "The dispatcher's framing: whether a merged pull request's follow-up starts despite terminals in a joined workspace whose agents the runtime cannot report."
+    },
+    {
+      "kind": "class",
       "name": "pickup-recovery",
       "type": null,
       "carried": null,
@@ -1243,6 +1259,22 @@
       "option": null,
       "reversible": null,
       "meaning": "A merged pull request's follow-up whose pass ended without recording done, or whose claim no session is joined to."
+    },
+    {
+      "kind": "station-key",
+      "name": "terminals",
+      "type": null,
+      "carried": null,
+      "written": null,
+      "step": null,
+      "value": null,
+      "unit": null,
+      "act": null,
+      "class": "terminals-recovery",
+      "options": "start, hold",
+      "option": null,
+      "reversible": null,
+      "meaning": "A merged pull request's follow-up that waits because a workspace joined to it holds terminals whose agents the runtime cannot report. It recommends starting the follow-up in spite of them."
     },
     {
       "kind": "station-key",
@@ -1419,6 +1451,22 @@
       "option": "Clear the record",
       "reversible": null,
       "meaning": "The dispatcher clears the stuck launch record, as jig dispatch clear does, which frees its slot; a later tick may start its stage again."
+    },
+    {
+      "kind": "station-option",
+      "name": "start",
+      "type": null,
+      "carried": null,
+      "written": null,
+      "step": null,
+      "value": null,
+      "unit": null,
+      "act": null,
+      "class": null,
+      "options": null,
+      "option": "Ignore the terminals: start the follow-up",
+      "reversible": null,
+      "meaning": "The dispatcher records that the unreportable terminals of this workspace are settled for this pull request, and a later tick starts the follow-up, under its usual claim, account and hold checks. An agent the runtime reports working there, or in another workspace, still holds it back."
     },
     {
       "kind": "station-option",

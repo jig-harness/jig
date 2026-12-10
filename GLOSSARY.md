@@ -3242,7 +3242,9 @@ make, use the entry's term instead.
   it, then carries on from the fresh cursor.
 - <a id="watch-credential"></a>**Watch credential** — a separate secret a
   drive pass uses to wait for updates on the hub's *change feed* for work
-  within the host's approved scope. Waiting for updates is its only permission.
+  within the host's approved scope, and to read its own pull request from
+  the hub's copy. Waiting for updates and reading pull requests are its only
+  permissions.
 - **Ed25519** — a public-key signature system. The hub signs its replies with
   its private key and hosts pin and verify its public-key fingerprint at
   enrollment.

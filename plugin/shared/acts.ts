@@ -119,6 +119,11 @@ export const CLASS_ACTS = {
     meaning:
       "The dispatcher's framing: how a follow-up that failed or whose claim went stale goes on.",
   },
+  "terminals-recovery": {
+    act: "Decide",
+    meaning:
+      "The dispatcher's framing: whether a merged pull request's follow-up starts despite terminals in a joined workspace whose agents the runtime cannot report.",
+  },
   "pickup-recovery": {
     act: "Decide",
     meaning:

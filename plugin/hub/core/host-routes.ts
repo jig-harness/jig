@@ -64,6 +64,7 @@ interface HostOptions {
   readonly ports: HostPorts;
   readonly identity: HostIdentity;
   readonly releaseAt: number;
+  /** The world view's `read` (`world-host-read.ts`), which the watch credential may call too, for pull requests only. */
   readonly readWorld?: HostCall;
   /** The change feed (`changes.ts`), which the watch credential may call too. */
   readonly changes?: HostCall;
@@ -289,7 +290,8 @@ async function authenticate(
 
 /**
  * A host call behind the host credential; `watch` lets the watch
- * credential call it too, which every call but `changes` refuses.
+ * credential call it too, which every call but `changes`, `read` and
+ * `health` refuses.
  * `pendingOnBusy` lets only that call use an authenticated pending credential
  * when its promotion cannot write; the other calls still require promotion.
  */
@@ -412,7 +414,7 @@ export function hostRoutes(
       wrapHost(
         options,
         ({ context, auth, body }) => readWorld(context, auth, body),
-        false,
+        true,
         true,
       ),
     );
