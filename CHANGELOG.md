@@ -404,6 +404,14 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.399.1] - 2026-12-10
+
+### Fixed
+
+- `/jig:plan-epic` now computes and verifies its `## Execution Plan` render stamp over a canonical Markdown form that survives tracker normalisation on save (top-level and nested bullet markers, reflowed and padded tables, delimiter-row widths, blank lines and trailing whitespace) while still flagging genuine hand edits as stale and approval-gated.
+- When a tracker rewrites a freshly written `## Execution Plan` section into a form the canonical hash still cannot reconcile, `apply` now stops with a distinct explained failure (exit `15`, listing the section as written and unverified in one audit comment) instead of leaving a `renderPlan` residue that subsequent runs rewrite in a loop.
+  **Consumer action:** advised at instructions. Where your runbooks describe `/jig:plan-epic apply` as safe to repeat after exit `4`, add that exit `15` means the tracker rewrote the section and the saved text should be inspected first. **Detect:** `text:plan-epic`.
+
 ## [0.399.0] - 2026-12-09
 
 ### Changed
@@ -14422,7 +14430,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.399.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.399.1...HEAD
+[0.399.1]: https://github.com/jig-harness/jig/compare/v0.399.0...v0.399.1
 [0.399.0]: https://github.com/jig-harness/jig/compare/v0.398.0...v0.399.0
 [0.398.0]: https://github.com/jig-harness/jig/compare/v0.397.3...v0.398.0
 [0.397.3]: https://github.com/jig-harness/jig/compare/v0.397.2...v0.397.3
