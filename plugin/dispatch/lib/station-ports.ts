@@ -88,6 +88,7 @@ export interface StationInputs {
   shared: SharedContext;
   login: string | null;
   tracker: Tracker | null;
+  trackerView?: import("./sources/served-reads.ts").ServedView | undefined;
   issueRepository: string | null;
   links: WorkLinks | null | undefined;
   sessions: () => Promise<SessionsReport>;
@@ -833,7 +834,8 @@ export function stationPorts(inputs: StationInputs): StationPorts {
           )
         : listed;
     },
-    trackerComments: (item) => readTrackerAnswers(inputs.tracker, item, self),
+    trackerComments: (item) =>
+      readTrackerAnswers(inputs.tracker, item, self, inputs.trackerView),
     rerunReleaseGates: (tag) => {
       const off = inputs.enabled.has("notify")
         ? null

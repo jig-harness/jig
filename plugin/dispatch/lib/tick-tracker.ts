@@ -8,6 +8,7 @@ import { claimSettingsOf } from "../../skills/do-item/scripts/lib/claim-settings
  * (`world-view.ts`); a tracker that cannot be opened is a failed record,
  * never an escape.
  */
+import { swallow } from "../../shared/errors.ts";
 import { openTracker } from "../../skills/do-item/scripts/lib/tracker/index.ts";
 import {
   type IssueKeys,
@@ -36,6 +37,8 @@ import {
   unlabeledModeOf,
 } from "./sources/served-repo.ts";
 import { planMergeReader } from "./sources/plan-merges.ts";
+import { pickupReads } from "./pickup-reads.ts";
+import { sharedView, type ServedView } from "./sources/served-reads.ts";
 import { readPickups } from "./sources/tracker.ts";
 import { facetBound } from "./sources/tracker-facets.ts";
 import { trackerRefusal } from "./configuration-refusals.ts";
@@ -67,6 +70,7 @@ export interface Tracked {
   partial?: true;
   /** The tracker opened for the read, for the pickups' fresh reads; `null` when none was. */
   tracker: Tracker | null;
+  view?: ServedView | undefined;
 }
 
 /** What one repository's tracker read is asked with. */
@@ -251,6 +255,37 @@ export async function readTracker(
       return { ...tracked, partial: true };
     }
     const tracker = request.preparedTracker ?? openTracker(config, repo.path);
+    const options = {
+      people: request.people,
+      nowMs,
+      headroom: request.headroom,
+      views: reads.servedViews ?? new Map(),
+    };
+    const view =
+      request.preparedTracker !== undefined &&
+      tracker.dispatchSource !== undefined &&
+      section.identity !== null &&
+      holds.value.some(
+        (hold) =>
+          hold.settled === undefined && hold.condition?.kind === "item-closed",
+      )
+        ? await sharedView(
+            options.views,
+            tracker,
+            section.identity,
+            {
+              ...options,
+              bound: facetBound(bound?.deadline),
+            },
+            pickupReads,
+          ).catch((error) => {
+            swallow(
+              error,
+              "the pickup hold could not check its saved tracker reading",
+            );
+            return undefined;
+          })
+        : undefined;
     const { holds: currentHolds, blockers } = await readPickupConditions(
       holds.value,
       {
@@ -261,6 +296,7 @@ export async function readTracker(
         tracker,
         bound,
         records,
+        view,
       },
       report,
     );
@@ -305,9 +341,7 @@ export async function readTracker(
       section,
       { bound: () => facetBound(bound?.deadline), tick: bound },
       {
-        people: request.people,
-        nowMs,
-        headroom: request.headroom,
+        ...options,
         passOver: endedPassOver(
           records.filter(
             ({ record }) =>
@@ -323,9 +357,6 @@ export async function readTracker(
           nowMs,
         ),
         ...tracked.servedPolicy,
-        ...(reads.servedViews === undefined
-          ? {}
-          : { views: reads.servedViews }),
       },
     );
     reading.read = withMergeFailures(reading.read, mergeFailures);
@@ -344,6 +375,7 @@ export async function readTracker(
     // The reading leaves its claims unknown itself; a failed item read
     // leaves them known and only the pickups partial.
     tracked.claimed = reading.claimed;
+    tracked.view = reading.factoryView ?? view;
     if (!reading.read.ok || reading.partial === true) tracked.partial = true;
   } catch (error) {
     report.records.push(trackerFailure(where, error));
