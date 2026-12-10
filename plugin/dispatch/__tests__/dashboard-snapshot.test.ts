@@ -278,7 +278,9 @@ describe("the dashboard's snapshot", () => {
             "is the dispatcher's own database",
           );
       }
-      expect(readdirSync(out)).toEqual(["hard.sqlite", "link.sqlite"]);
+      // Both aliases are still there: the directory's listing order is the
+      // filesystem's, not the order they were created in.
+      expect(readdirSync(out).sort()).toEqual(["hard.sqlite", "link.sqlite"]);
       const db = new Database(source, { readonly: true });
       try {
         expect(count(db, "log")).toBe(2);

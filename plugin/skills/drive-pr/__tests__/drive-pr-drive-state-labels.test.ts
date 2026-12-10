@@ -8,7 +8,7 @@
  * left as it is. A `gh` placed ahead of the suite's stub forge answers the
  * label read and edit from a file and passes every other call through.
  */
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -30,6 +30,15 @@ import { parseLedger } from "../scripts/lib/state/ledger.ts";
 import { driverRecordRow, readState } from "./state-rows.ts";
 
 useDrivePrSuite();
+
+// Every case here spawns a real driver, and each one runs a whole converged
+// gate, a label write and the CI watch that follows it, through real git and
+// stub-forge subprocesses. The suite's 30s per-test default is a machine-speed
+// assumption these cases cannot make: an idle laptop takes 12s for one, and a
+// shared runner executing four of this suite's files at once takes a case past
+// 30s, where bun kills it mid-drive. This is the end-to-end budget the
+// suite's other driver cases declare.
+setDefaultTimeout(120_000);
 
 const LEDGER_ON = { DRIVE_PR_LEDGER: "on" };
 let seq = 0;
