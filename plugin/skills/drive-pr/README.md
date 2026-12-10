@@ -510,7 +510,13 @@ quota defers the next poll past the deadline, the wait ends without a poll.
 After a hub failure, the drive falls back to timed polling for at least a
 minute and honors any longer hub retry time. If the hub rate-limits the
 drive, it waits for both the transport's fallback hold and any signed retry
-delay before reading the hub or GitHub again.
+delay before reading the hub or GitHub again. While it waits, each status
+read takes the pull request, its head's checks and statuses, its reviews
+and its comments from the hub's copy wherever the hub holds them whole and
+confirmed within 10 minutes, and reads only the rest on GitHub; a result
+that would end the wait, and every read before the drive acts, come from
+GitHub. `jig budget` counts the reads the hub served and why any went to
+GitHub.
 
 ### The background time limit
 

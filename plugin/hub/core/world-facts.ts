@@ -7,6 +7,10 @@ import type { FactWrite, TargetWrite } from "./world-operations.ts";
 export const record = (value: unknown): Record<string, unknown> | null =>
   isRecord(value) ? value : null;
 
+/** `value` when it is a string; null otherwise, as a fact holds a field the source left out. */
+const text = (value: unknown): string | null =>
+  typeof value === "string" ? value : null;
+
 /** Linear's issue UUID is stable across team moves and identifier changes. */
 export function linearIssueId(value: unknown): string | null {
   return typeof value === "string" &&
@@ -46,10 +50,12 @@ export function pullOwnFields(body: unknown): unknown {
 
 /**
  * A pull request's own facts at its `updated_at`. Its mergeability is kept
- * as GitHub computed it, with the head it was computed for
- * (`mergeableHead`); `authoritative`, a read of the pull request itself,
- * also keeps a null one, which says GitHub is computing it, where a
- * delivery's null says only that its payload did not carry it.
+ * as GitHub computed it, with its merge state (`mergeStateStatus`, null
+ * when the document names none) and the head and base commit it was
+ * computed for (`mergeableHead`, `mergeableBase`), all from one document;
+ * `authoritative`, a read of the pull request itself, also keeps a null
+ * one, which says GitHub is computing it, where a delivery's null says
+ * only that its payload did not carry it.
  */
 export function pullWrite(
   target: string,
@@ -72,14 +78,7 @@ export function pullWrite(
   put("state", pull.state);
   put("head", record(pull.head)?.sha);
   put("draft", pull.draft);
-  if (
-    typeof pull.mergeable === "boolean" ||
-    (authoritative && pull.mergeable === null)
-  ) {
-    put("mergeable", pull.mergeable);
-    // The head it was computed for: a push the copy takes later leaves it behind.
-    put("mergeableHead", record(pull.head)?.sha);
-  }
+  mergeability(pull, put, authoritative);
   put("merged", pull.merged);
   put("url", pull.html_url);
   put("updatedAt", pull.updated_at);
@@ -110,6 +109,25 @@ export function pullWrite(
       ? {}
       : { driveLabel: { value: labels.value.includes("drive"), version } }),
   };
+}
+
+/**
+ * A pull request's mergeability, as `pullWrite` keeps it: GitHub's value,
+ * its merge state and the head and base commit it was computed for, all
+ * from the one document, which a push or a base the copy takes later
+ * leaves behind; nothing when the document carries no mergeability.
+ */
+function mergeability(
+  pull: Record<string, unknown>,
+  put: (fact: string, value: unknown) => void,
+  authoritative: boolean,
+): void {
+  const computing = authoritative && pull.mergeable === null;
+  if (typeof pull.mergeable !== "boolean" && !computing) return;
+  put("mergeable", pull.mergeable);
+  put("mergeStateStatus", text(pull.mergeable_state));
+  put("mergeableHead", record(pull.head)?.sha);
+  put("mergeableBase", text(record(pull.base)?.sha));
 }
 
 export function labelFact(
@@ -201,15 +219,20 @@ export function checkFact(
   return {
     fact: `check:${id}`,
     value: {
-      name: typeof check.name === "string" ? check.name : null,
-      status: typeof check.status === "string" ? check.status : null,
-      conclusion:
-        typeof check.conclusion === "string" ? check.conclusion : null,
-      head: typeof check.head_sha === "string" ? check.head_sha : null,
+      name: text(check.name),
+      status: text(check.status),
+      conclusion: text(check.conclusion),
+      head: text(check.head_sha),
       // The run's link and its suite: which run of a name is the latest, and
       // the link a reader tells one run from another by.
-      url: typeof check.details_url === "string" ? check.details_url : null,
+      url: text(check.details_url),
       suite: itemKey(suite),
+      // What a drive pass judges its reviewer by: the app that published the
+      // run, its title, and when it started and ended.
+      app: text(record(check.app)?.slug),
+      title: text(record(check.output)?.title),
+      startedAt: text(check.started_at),
+      completedAt: text(check.completed_at),
     },
     version,
   };
@@ -227,8 +250,10 @@ export function pendingReview(value: unknown): boolean {
 }
 
 /**
- * A review's state, author and the commit it was left on (`null` when the
- * forge names none), so a reader can count the distinct commits reviewed.
+ * A review's state, author, the commit it was left on (`null` when the
+ * forge names none), when it was submitted and its text: a reader counts
+ * the distinct commits reviewed by them, and a drive pass judges its
+ * reviewer's review by them.
  */
 export function reviewFact(value: unknown): FactWrite | null {
   const review = record(value);
@@ -242,13 +267,14 @@ export function reviewFact(value: unknown): FactWrite | null {
     review.state === ""
   )
     return null;
-  const login = record(review.user)?.login;
   return {
     fact: `review:${id}`,
     value: {
       state: review.state.toLowerCase(),
-      author: typeof login === "string" ? login : null,
-      commit: typeof review.commit_id === "string" ? review.commit_id : null,
+      author: text(record(review.user)?.login),
+      commit: text(review.commit_id),
+      submittedAt: text(review.submitted_at),
+      body: text(review.body),
     },
     version,
   };
@@ -269,8 +295,10 @@ export function statusFact(value: unknown, head?: string): FactWrite | null {
     fact: `status:${status.context}`,
     value: {
       state: status.state,
-      head: head ?? (typeof status.sha === "string" ? status.sha : null),
-      url: typeof status.target_url === "string" ? status.target_url : null,
+      head: head ?? text(status.sha),
+      url: text(status.target_url),
+      // An aborted build says so only here (`isAbortedStatus`).
+      description: text(status.description),
     },
     version,
   };

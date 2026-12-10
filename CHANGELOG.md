@@ -404,6 +404,60 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.400.0] - 2026-12-10
+
+### Added
+
+- A merged pull request's follow-up that waits on terminals the runtime cannot report now carries a decision on the line. Answering **Ignore the terminals: start the follow-up** with `jig send` records that those terminals are settled for that pull request and workspace, and the next tick starts the follow-up under its usual claim, hold and account checks; an agent the runtime reports working still holds it back.
+
+### Fixed
+
+- Under the `process` session runtime, a process that Orca's terminal host or chat-session host owns in a workspace (an idle login shell, a daemon an Orca chat session started) is judged by Orca's own report for that workspace instead of counting as a terminal the runtime cannot report. Where Orca reports no unverifiable terminal there, a merged pull request's follow-up is no longer held, and the agents Orca reports join the workspace's. A process no host accounts for still holds the follow-up; without Orca, nothing changes.
+- A tick that cannot read a repository's pull requests keeps that repository's open follow-up needs on the line as they were, so a forge outage no longer closes them and opens them again as new needs on the next tick.
+
+## [0.399.1] - 2026-12-10
+
+### Fixed
+
+- `/jig:plan-epic` now computes and verifies its `## Execution Plan` render stamp over a canonical Markdown form that survives tracker normalisation on save (top-level and nested bullet markers, reflowed and padded tables, delimiter-row widths, blank lines and trailing whitespace) while still flagging genuine hand edits as stale and approval-gated.
+- When a tracker rewrites a freshly written `## Execution Plan` section into a form the canonical hash still cannot reconcile, `apply` now stops with a distinct explained failure (exit `15`, listing the section as written and unverified in one audit comment) instead of leaving a `renderPlan` residue that subsequent runs rewrite in a loop.
+  **Consumer action:** advised at instructions. Where your runbooks describe `/jig:plan-epic apply` as safe to repeat after exit `4`, add that exit `15` means the tracker rewrote the section and the saved text should be inspected first. **Detect:** `text:plan-epic`.
+
+## [0.399.0] - 2026-12-09
+
+### Changed
+
+- On a host enrolled in a [hub](plugin/hub/README.md), a drive pass
+  that waits for its reviewer or for GitHub to show a push reads its pull
+  request from the hub's copy. Each waiting status evaluation makes one hub
+  `read` under the host's watch credential, where it made about four GitHub
+  requests, and takes the pull request's header, its head's check runs and
+  statuses, its reviews and its comments from the copy wherever the hub
+  holds them whole and confirmed within 10 minutes. Everything else, every
+  verdict that ends the wait, and every read before the drive acts (marking
+  ready, pushing, resolving threads, reading its ledger) still come from
+  GitHub. A copy that is stale, held at the hub's limits or absent, and a
+  hub that does not answer, send the evaluation to GitHub as without a
+  hub. `jig budget` counts each evaluation as
+  `drive-status hub evaluation served`,
+  `drive-status hub evaluation direct (<why>)` or
+  `drive-status hub evaluation ends-wait` (a served one whose verdict was
+  gathered again from the forge), and the families a served one read.
+  **Consumer action:** advised at machine. Upgrade the hub before
+  its hosts: an older hub refuses the watch credential's reads, and its
+  hosts' drives then read GitHub as before.
+- The hub lets the watch credential call `read` for pull requests within
+  the host's scope, and for no other target. A host's drive passes read
+  through to GitHub within 10 read-throughs a minute among them, beside the
+  host's own 30, and the `hub_read_targets` metric labels each target by
+  its caller (`host` or `pass`).
+- The hub keeps more of each pull request: a check run's app, title, and
+  start and end times; a review's commit, submission time and text; a
+  commit status's description; and a mergeability's merge state and the
+  base commit it was computed for. The hub's first read of each pull
+  request after the upgrade rewrites those facts, which its drift count
+  shows once.
+
 ## [0.398.0] - 2026-12-09
 
 ### Added
@@ -14387,7 +14441,10 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.398.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.400.0...HEAD
+[0.400.0]: https://github.com/jig-harness/jig/compare/v0.399.1...v0.400.0
+[0.399.1]: https://github.com/jig-harness/jig/compare/v0.399.0...v0.399.1
+[0.399.0]: https://github.com/jig-harness/jig/compare/v0.398.0...v0.399.0
 [0.398.0]: https://github.com/jig-harness/jig/compare/v0.397.3...v0.398.0
 [0.397.3]: https://github.com/jig-harness/jig/compare/v0.397.2...v0.397.3
 [0.397.2]: https://github.com/jig-harness/jig/compare/v0.397.1...v0.397.2

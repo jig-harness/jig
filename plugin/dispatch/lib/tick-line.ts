@@ -65,6 +65,7 @@ import {
   withoutUnreadParts,
 } from "./line-merge.ts";
 import { hostTimeZone } from "./host-time.ts";
+import { keepFollowupNeeds } from "./line-followup-kept.ts";
 import { keepTrackerPart } from "./line-keyless.ts";
 import { keylessRepos, keylessSystems } from "./no-credential.ts";
 import { exportLog } from "./log-export.ts";
@@ -327,6 +328,21 @@ function writeWithParks(
       receipt,
     );
   });
+}
+
+/** The slugs of the repositories the tick `runId` read whose pull requests did not read (`RepoLineInput.open` is null). */
+function pullRequestsUnread(
+  line: LineSnapshot,
+  runId: string,
+  inputs: ReadonlyMap<string, RepoLineInput>,
+): Set<string> {
+  return new Set(
+    line.repos.flatMap((r) =>
+      r.slug !== null && r.runId === runId && inputs.get(r.path)?.open === null
+        ? [r.slug]
+        : [],
+    ),
+  );
 }
 
 /** What the tick did to each target and which pull requests the forge listed open, for the needs that left. */
@@ -722,7 +738,7 @@ function writeKept(
       // Even a whole tick merges: another tick may have written a newer part since this one read.
       // A first write leaves the part of a report that brought nothing out: there is no earlier part to keep.
       // A tracker the tick had no credential for leaves its repositories' tracker part as last read with one.
-      const line = keepTrackerPart(
+      const trackerKept = keepTrackerPart(
         withLastSlugs(
           before === null
             ? withoutUnreadParts(fresh)
@@ -740,6 +756,12 @@ function writeKept(
           systems: keylessSystems(receipt),
           only: keylessRepos(receipt),
         },
+      );
+      // A repository whose pull requests did not read keeps the follow-up needs the line before held.
+      const line = keepFollowupNeeds(
+        trackerKept,
+        before,
+        pullRequestsUnread(trackerKept, receipt.runId, tick.inputs),
       );
       if (receiptText === null)
         updateHostHealthNeeds(line, before?.needs ?? [], storage, receipt);

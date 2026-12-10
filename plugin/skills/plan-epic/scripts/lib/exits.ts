@@ -19,6 +19,8 @@ export const EXIT = {
   blocking: 13,
   /** An apply's rows landed but the audit comment failed to post. */
   auditComment: 14,
+  /** The tracker changed the rendered plan section on save so its read-back did not match what was written. */
+  renderMismatch: 15,
 } as const;
 
 /** The tracker failure classes' exit codes (5 to 11, and 12 for local contention), passed through unchanged. */

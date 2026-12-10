@@ -60,6 +60,7 @@ import { addProviderNeed } from "./provider-allow.ts";
 import { stewardReady } from "./actions/steward.ts";
 import { stateRoot } from "../receipts.ts";
 import { stationContextOf } from "./line-station.ts";
+import { readTerminalWaivers } from "./followup-waivers.ts";
 import type { ServedStage } from "./account-stages.ts";
 import { assignPickupTiers } from "./pickup-tier.ts";
 
@@ -484,6 +485,7 @@ function planRepo(
     ),
     launches: records,
     retried: settledEnds(),
+    terminalWaivers: readTerminalWaivers(repo),
     rerunsHeld: context.rerunsHeld ?? null,
     idleSince: readIdle(repo),
     scopedItems: keptApartKeys(repo),

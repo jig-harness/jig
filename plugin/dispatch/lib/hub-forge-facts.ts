@@ -54,13 +54,17 @@
  */
 import { parseMs } from "../../shared/time.ts";
 import { PULL_READ_INCOMPLETE } from "../../hub/core/world-operations.ts";
+import {
+  heldFact as fact,
+  heldFamily as family,
+  heldIncomplete as incomplete,
+  type HubHeld,
+} from "../../hub/host/held.ts";
 import { isRecord } from "../../shared/guards.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import type { HubHeld } from "./hub-tick.ts";
 import type { MergedPr } from "./types.ts";
 
-/** The value of `held`'s fact `name`; `undefined` when it holds none. */
-const fact = (held: HubHeld, name: string): unknown => held.facts[name]?.value;
+export { heldComments } from "../../hub/host/held.ts";
 
 const text = (value: unknown): string | null =>
   typeof value === "string" ? value : null;
@@ -72,66 +76,6 @@ function pullNumber(held: Pick<HubHeld, "target">): number | null {
   return match !== null && Number.isSafeInteger(number) && number > 0
     ? number
     : null;
-}
-
-/** The facts under `prefix` with a value, keyed by what follows it; null when one does not read as a record. */
-function family(
-  held: HubHeld,
-  prefix: string,
-): Array<[string, Record<string, unknown>]> | null {
-  const out: Array<[string, Record<string, unknown>]> = [];
-  for (const [name, entry] of Object.entries(held.facts)) {
-    if (!name.startsWith(prefix) || entry.value === null) continue;
-    if (!isRecord(entry.value)) return null;
-    out.push([name.slice(prefix.length), entry.value]);
-  }
-  return out;
-}
-
-/**
- * Complete conversation comments, oldest first; null for a copy the hub
- * read at its limits, whose comments an earlier read may have left behind.
- * The reader verifies repository permissions using its own credential.
- */
-export function heldComments(held: HubHeld): Record<string, unknown>[] | null {
-  if (incomplete(held) !== null || fact(held, "commentsHeld") !== true)
-    return null;
-  const out: Record<string, unknown>[] = [];
-  for (const [name, entry] of Object.entries(held.facts)) {
-    if (!name.startsWith("comment:") || entry.value === null) continue;
-    const comment = listedComment(name, entry.value);
-    if (comment === null) return null;
-    out.push(comment);
-  }
-  return out.sort((a, b) => (a.id as number) - (b.id as number));
-}
-
-/** One held comment (`comment:<id>`) in the comment listing's shape; null when it is not served (`heldComments`). */
-function listedComment(
-  name: string,
-  comment: unknown,
-): Record<string, unknown> | null {
-  const id = Number(name.slice("comment:".length));
-  if (
-    !Number.isSafeInteger(id) ||
-    id <= 0 ||
-    !isRecord(comment) ||
-    typeof comment.body !== "string" ||
-    !("url" in comment)
-  )
-    return null;
-  const strings: Record<string, string> = {};
-  for (const [from, to] of [
-    ["association", "author_association"],
-    ["createdAt", "created_at"],
-    ["updatedAt", "updated_at"],
-    ["url", "html_url"],
-    ["body", "body"],
-  ] as const) {
-    const value = text(comment[from]);
-    if (value !== null) strings[to] = value;
-  }
-  return { id, user: { login: text(comment.author) ?? "ghost" }, ...strings };
 }
 
 const CHECK_CONCLUSION = (value: unknown): string | null =>
@@ -443,12 +387,6 @@ function mergeLabels(held: HubHeld, number: number): Held<string[]> {
   return isNames(names)
     ? ok(names)
     : failed("malformed", `the labels of PR #${number} do not read`);
-}
-
-/** Why the hub held its last read of `held` at its limits; null when it held it whole. */
-function incomplete(held: HubHeld): string | null {
-  const hold = fact(held, PULL_READ_INCOMPLETE);
-  return typeof hold === "string" ? hold : null;
 }
 
 /** The number of the pull request `held` is, when the hub held its read whole; malformed for another target, not held for a read it held at its limits. */

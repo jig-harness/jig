@@ -6,7 +6,7 @@
  * Shared fixtures live in drive-pr-harness.ts and drive-loop-harness.ts.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -52,6 +52,15 @@ const writeFixture = (
 };
 
 useDrivePrSuite();
+
+// Every driver case here spawns one or more real drivers, each running
+// several gate, repair and pass round-trips with real git subprocesses. The
+// suite's 30s per-test default (scripts/test.ts) is a machine-speed
+// assumption these cases cannot make: they need 10-17s on an idle laptop, and
+// a shared CI runner running four of this suite's files at once takes them
+// past it. This is the same end-to-end budget the drive-lock cases declare
+// per test.
+setDefaultTimeout(120_000);
 
 // Echoes the whole repair channel, so a test can assert that the pass ran, what
 // it was told, and, on a run that must spend no pass, that it did not.

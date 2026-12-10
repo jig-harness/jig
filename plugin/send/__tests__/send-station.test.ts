@@ -259,6 +259,45 @@ describe("jig send … answer to a need's decision", () => {
     expect(w.writes()).toEqual([]);
   });
 
+  it("accepts the answer that starts a follow-up held by unreportable terminals", async () => {
+    const w = world();
+    const need: Action = {
+      stage: "notify",
+      target: "PR #12",
+      record: "forge",
+      reason: "the follow-up waits on terminals the runtime cannot report",
+      cause: "needs-person",
+      evidence: { workspace: "/work/merged-12", stage: "followup" },
+    };
+    const framed = stationDecision(
+      need as Action & { cause: "needs-person" },
+      stationContextOf(REPO, { tracker: { adapter: "github" } }),
+    );
+    writeLine(
+      line([
+        needOf(need as Action & { cause: "needs-person" }, {
+          stage: "followup",
+          workspace: "/work/merged-12",
+        }),
+      ]),
+      "{}",
+      w.state,
+    );
+    const dry = await w.send([
+      FOLLOWUP,
+      "answer",
+      "terminals",
+      "--approve",
+      "--dry-run",
+    ]);
+    expectSpawnExit(dry, 0);
+    expect(dry.stdout).toContain(`decision   ${framed?.digest}`);
+    expect(dry.stdout).toContain(
+      "Ignore the terminals: start the follow-up (the recommended option)",
+    );
+    expect(w.writes()).toEqual([]);
+  });
+
   it("writes the answer the tick reads on the pull request, bound to the digest", async () => {
     const w = world();
     const sent = await w.send([
