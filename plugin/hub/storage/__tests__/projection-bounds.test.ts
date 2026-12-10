@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { FOLD_VERSION, PROJECTION_ROW_LIMITS } from "../../core/feed-fold.ts";
-import { LATEST_LINE_KEY } from "../../core/host-wire.ts";
+import { LATEST_LINE_KEY, LINE_PART_KIND } from "../../core/host-wire.ts";
+import { sha256 } from "../../core/sha256.ts";
 import { rebuildHostProjections } from "../../core/feed-operations.ts";
 import { hostPartition } from "../../core/partitions.ts";
 import { openHubSqlite } from "../../process/sqlite.ts";
@@ -27,12 +28,16 @@ function open() {
   const insert = sqlite.client.prepare(
     "INSERT INTO hub_reports (partition, incarnation, repository, kind, key, generation, revision, body, reported_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)",
   );
+  const insertGenerated = sqlite.client.prepare(
+    "INSERT INTO hub_reports (partition, incarnation, repository, kind, key, generation, revision, body, reported_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  );
   const seed = (
     repository: string,
     launches: number,
     pickups: number,
     noise: number,
     ledgers = 0,
+    splitLine = false,
   ) => {
     sqlite.client.transaction(() => {
       let revision = 0;
@@ -91,6 +96,62 @@ function open() {
         },
         T0,
       );
+      if (splitLine) {
+        // A published split line newer than the ordinary row: a rebuild must
+        // assemble the line from all its parts, and dropping any part fails
+        // the digest the manifest carries.
+        const json = JSON.stringify({
+          runId: "run-2",
+          startedAt: "2026-01-01T00:00:00.000Z",
+          finishedAt: "2026-01-01T00:00:02.000Z",
+          plugin: null,
+          exitStatus: 0,
+          needs: [],
+          repo: {
+            slug: repository,
+            path: "/work",
+            stages: [],
+            failedReads: [],
+            notes: [],
+          },
+        });
+        const generation = revision + 100;
+        const mid = Math.ceil(json.length / 2);
+        insertGenerated.run(
+          PARTITION,
+          INCARNATION,
+          repository,
+          LINE_PART_KIND,
+          `${generation}:0`,
+          generation,
+          generation,
+          JSON.stringify({ chunk: json.slice(0, mid) }),
+          T0 + 1,
+        );
+        insertGenerated.run(
+          PARTITION,
+          INCARNATION,
+          repository,
+          LINE_PART_KIND,
+          `${generation}:1`,
+          generation,
+          generation + 1,
+          JSON.stringify({ chunk: json.slice(mid) }),
+          T0 + 1,
+        );
+        insertGenerated.run(
+          PARTITION,
+          INCARNATION,
+          repository,
+          LINE_PART_KIND,
+          LATEST_LINE_KEY,
+          generation,
+          generation + 2,
+          JSON.stringify({ generation, count: 2, digest: sha256(json) }),
+          T0 + 2,
+        );
+        revision = generation + 2;
+      }
     })();
   };
   return { sqlite, storage: createStorage(sqlite.db, sqlite), seed };
@@ -110,14 +171,17 @@ const rebuild = (
 test("a projection holds the newest rows of each kind however much history the hub keeps", async () => {
   const { sqlite, storage, seed } = open();
   try {
-    seed("acme/widgets", LAUNCHES, PICKUPS, NOISE, LEDGERS);
+    seed("acme/widgets", LAUNCHES, PICKUPS, NOISE, LEDGERS, true);
     const started = performance.now();
     const rebuilt = await rebuild(storage, ["acme/widgets"]);
     const elapsed = performance.now() - started;
     if (!rebuilt.ok) throw new Error(rebuilt.failure.reason);
     const [projection] = rebuilt.value;
     expect(projection?.foldVersion).toBe(FOLD_VERSION);
-    expect(projection?.line?.runId).toBe("run-1");
+    // The manifest outranks the ordinary row, so only a rebuild that reads
+    // every part and joins it can report this line.
+    expect(projection?.line?.runId).toBe("run-2");
+    expect(projection?.line?.repo.path).toBe("/work");
     expect(projection?.launches).toHaveLength(PROJECTION_ROW_LIMITS.launch);
     expect(projection?.pickups).toHaveLength(
       PROJECTION_ROW_LIMITS["pickup-progress"],
@@ -158,6 +222,8 @@ test("a rebuild with no named repositories rebuilds each repository that has pro
       "acme/gadgets",
       "acme/widgets",
     ]);
+    // A repository with only an ordinary line still assembles it.
+    expect(rebuilt.value[0]?.line?.runId).toBe("run-1");
     expect(rebuilt.value[0]?.launches).toHaveLength(5);
     expect(rebuilt.value[1]?.launches).toHaveLength(10);
     expect(rebuilt.value[1]?.pickups).toHaveLength(10);
