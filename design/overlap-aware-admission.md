@@ -580,10 +580,9 @@ names the runs served before arrival, and those arriving after its first run
 that a later one waits behind, beside the runs ahead, so a person
 can see why a pass was admitted or held. On a lock with nothing ahead and nothing arriving later that its later runs
 wait behind, the new pass always fits, whatever its runs per pass, even with a
-wait of zero; a wait window
-shorter than one run admits a pass only while a slot is free, or about to
-be, for its first run, and the reason says so with the window, its source,
-the run time and the runs per pass.
+wait of zero; for a wait window
+shorter than one of the candidate's runs, the reason says so with the window,
+its source, the run time and the runs per pass.
 
 **The gauge.** Validation capacity joins the load factor as one more gauge,
 `validation`, whose fill is the longest wait of any of the candidate's runs

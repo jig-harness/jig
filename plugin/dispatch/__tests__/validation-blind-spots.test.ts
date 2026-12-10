@@ -252,6 +252,34 @@ describe("per-repository run time on same-tick admissions", () => {
   });
 });
 
+describe("rounding of same-tick admissions across repositories", () => {
+  test("fractional admitted runs of two repositories round once, not per repository", () => {
+    const validation: ValidationLoad = {
+      measured: {
+        ...measureValidation([], []),
+        runMs: 40 * MINUTE,
+        runMsPerRepository: new Map([
+          ["one/repo", 5 * MINUTE],
+          ["two/repo", 5 * MINUTE],
+        ]),
+        concurrency: 1,
+        defaults: [],
+      },
+      demand: { atLock: 0, toArrive: 0 },
+      ...passLockWait({ LOCK_TIMEOUT: "60" }),
+      driveDeadlineMs: 90 * MINUTE,
+      admittedRuns: 3,
+      admittedRunsByRepository: new Map([
+        ["one/repo", 1.5],
+        ["two/repo", 1.5],
+      ]),
+    };
+    expect(
+      validationRefusal(validation, 0, "pickup", 3 * HOUR)?.detail,
+    ).toContain(": 3 runs ahead");
+  });
+});
+
 describe("unmeasured-repository visibility and short-window check", () => {
   test("refusals and gauge explicitly name repositories falling back to host-wide run time", () => {
     const slow = endedPass(

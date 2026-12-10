@@ -407,7 +407,7 @@ export function runsPerPassFor(
 }
 
 /** Time to validation for a pass of `kind` in `repo`: its repository's measure, else every repository's. */
-export function timeToValidationFor(
+function timeToValidationFor(
   measured: ValidationMeasurements,
   kind: ValidationKind,
   repo?: string | null,
@@ -583,13 +583,8 @@ export function validationDemand(
       atLockRunMs.push(...Array<number>(atLock).fill(runMs));
     const made = completed.get(pass)?.count ?? 0;
     const owed = passDemand(measured, pass, { made, atLock }, nowMs);
-    if (
-      hasHostRunTime &&
-      typeof pass.repo === "string" &&
-      (atLock > 0 || owed.runs > 0) &&
-      !measured.runMsPerRepository?.has(pass.repo)
-    )
-      unmeasuredRepos.add(pass.repo);
+    if (hasHostRunTime && atLock + owed.runs > 0)
+      addUnmeasured(unmeasuredRepos, measured, pass.repo);
     toArrive += owed.runs;
     if (owed.arrival !== null) arrivals.push(owed.arrival);
     if (owed.unestimated !== null) unestimated.push(owed.unestimated);
@@ -602,8 +597,20 @@ export function validationDemand(
   if (unestimated.length > 0) demand.unestimated = unestimated;
   if (atLockRunMs.length > 0) demand.atLockRunMs = atLockRunMs;
   if (unmeasuredRepos.size > 0)
-    demand.unmeasuredRepositories = [...unmeasuredRepos].sort();
+    demand.unmeasuredRepositories = [...unmeasuredRepos].sort((a, b) =>
+      a.localeCompare(b),
+    );
   return demand;
+}
+
+/** Add `repo` where it is named and has no run time of its own. */
+function addUnmeasured(
+  repos: Set<string>,
+  measured: ValidationMeasurements,
+  repo: string | null | undefined,
+): void {
+  if (typeof repo === "string" && !measured.runMsPerRepository?.has(repo))
+    repos.add(repo);
 }
 
 /** The runs at the lock from `pass`'s workspace, taken so no other pass counts them. */

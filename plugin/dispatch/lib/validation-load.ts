@@ -201,7 +201,11 @@ export function readValidationLoad(
   };
 }
 
-/** Runs admitted this tick whose repository measures its own run time, bounded by `limit`. */
+/**
+ * Runs admitted this tick whose repository measures its own run time, bounded
+ * by `limit`. Each group's whole requests come out of the running total, so
+ * fractional estimates round once across repositories, not once in each.
+ */
 function admittedTimed(
   state: ValidationLoad,
   limit = state.admittedRuns,
@@ -210,12 +214,19 @@ function admittedTimed(
   if (byRepo === undefined || limit <= 0) return [];
   const timed: TimedRuns[] = [];
   let remaining = limit;
+  let total = 0;
+  let requested = 0;
   for (const [repo, runs] of byRepo) {
     if (runs <= 0 || remaining <= 0) continue;
     const taken = Math.min(runs, remaining);
     remaining -= taken;
     const runMs = runMsFor(state.measured, repo);
-    if (runMs !== state.measured.runMs) timed.push({ runs: taken, runMs });
+    if (runMs === state.measured.runMs) continue;
+    total += taken;
+    // The tolerance keeps a floating-point sum just above a whole number.
+    const whole = Math.ceil(total - 1e-9) - requested;
+    requested += whole;
+    if (whole > 0) timed.push({ runs: whole, runMs });
   }
   return timed;
 }
@@ -274,32 +285,38 @@ function ownRunTime(measured: ValidationMeasurements): string {
     : `, its repository's runs ${Math.round(own / 60_000)} min`;
 }
 
+/** The repositories this forecast charges the host-wide run time for want of their own. */
+function unmeasuredRepositoriesOf(state: ValidationLoad): string[] {
+  const { measured, demand } = state;
+  const admitted = [...(state.admittedRunsByRepository ?? [])]
+    .filter(([, runs]) => runs > 0)
+    .map(([repo]) => repo);
+  const named = [
+    ...(measured.candidateRepo === undefined ? [] : [measured.candidateRepo]),
+    ...("unread" in demand ? [] : (demand.unmeasuredRepositories ?? [])),
+    ...admitted,
+  ];
+  return [...new Set(named)].filter(
+    (repo) => !measured.runMsPerRepository?.has(repo),
+  );
+}
+
+function samplesNote(measured: ValidationMeasurements, repo: string): string {
+  const seen = measured.runSamplesPerRepository?.get(repo) ?? 0;
+  return seen === 0
+    ? `${repo} has no lock samples`
+    : `${repo} has ${seen}/${OWN_RUN_TIME} lock samples`;
+}
+
 /** Note repositories falling back to the host-wide measured run time. */
 function unmeasuredNote(state: ValidationLoad): string {
-  const { measured, demand } = state;
+  const { measured } = state;
   if (measured.defaults.includes("run time")) return "";
-  const repos: string[] = [];
-  const add = (repo: string | undefined) => {
-    if (
-      repo !== undefined &&
-      !measured.runMsPerRepository?.has(repo) &&
-      !repos.includes(repo)
-    )
-      repos.push(repo);
-  };
-  add(measured.candidateRepo);
-  if (!("unread" in demand))
-    for (const repo of demand.unmeasuredRepositories ?? []) add(repo);
-  for (const [repo, runs] of state.admittedRunsByRepository ?? [])
-    if (runs > 0) add(repo);
-  if (repos.length === 0) return "";
+  const details = unmeasuredRepositoriesOf(state).map((repo) =>
+    samplesNote(measured, repo),
+  );
+  if (details.length === 0) return "";
   const hostMin = Math.round(measured.runMs / 60_000);
-  const details = repos.map((repo) => {
-    const seen = measured.runSamplesPerRepository?.get(repo) ?? 0;
-    return seen === 0
-      ? `${repo} has no lock samples`
-      : `${repo} has ${seen}/${OWN_RUN_TIME} lock samples`;
-  });
   return details.length === 1
     ? `; ${details[0]}, using host-wide ${hostMin} min`
     : `; unmeasured repositories using host-wide ${hostMin} min: ${details.join(", ")}`;
@@ -323,13 +340,13 @@ function describe(state: ValidationLoad, result: ValidationForecast): string {
       ? ", limited by the pass deadline"
       : "";
   const window = `${span} wait window (${state.waitSource}${cut})`;
-  // A window shorter than one run cannot hold a wait for a slot's release:
-  // the gauge then admits a pass only while a slot is free, or about to
-  // be, for its first run. Say so with its figures, so a misconfigured window reads as one
-  // rather than as a busy host.
+  // A window shorter than one of the pass's runs is likely misconfigured. Say
+  // so with its figures, so it reads as that rather than as a busy host. How
+  // soon a slot frees depends on the holders' run times, so claim nothing
+  // about it.
   const short =
     result.waitWindowMs < ownRunMs
-      ? `; the wait window is shorter than one run, so a pass is admitted only while a slot is free, or about to be, for its first run (${Number(result.ownRuns.toFixed(2))} runs per pass)`
+      ? `; the wait window is shorter than one run of this pass (${Number(result.ownRuns.toFixed(2))} runs per pass)`
       : "";
   // The runs credited as served say why a pass is admitted with work in
   // flight; the runs ahead, why one waits.
