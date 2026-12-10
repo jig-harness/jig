@@ -84,7 +84,7 @@ export function cgroupOf(dir: string): string | undefined {
   return path;
 }
 
-type Link = { dir: string; stat: ProcStat; uid?: number };
+type Link = { dir: string; stat: ProcStat };
 export interface PassEvidence {
   start: number;
   ancestors: readonly number[];
@@ -131,25 +131,18 @@ function outsideGroupAndCgroup(dir: string, pass: PassEvidence): boolean {
 }
 
 /**
- * What a younger ancestor says about the candidate. A token-free
- * environment is a proof: the pass starts everything with the token, so an
- * environment that is well-formed and lacks it means the ancestor is not a
- * pass process. `foreign-uid` is only a lead: a command the pass ran with
- * elevated privileges has a different real UID too, so the walk must still
- * see whether the chain above rejoins the pass before it can clear the
- * candidate.
+ * What a younger ancestor says about the candidate. Only a well-formed
+ * token-free environment outside the pass's group and cgroup is a proof:
+ * the pass starts everything with the token, so an ancestor that provably
+ * lacks it is not a pass process. An environment that cannot prove the
+ * token's absence is never proof, whatever real UID its process reports: a
+ * command the pass ran with elevated privileges looks the same, so the walk
+ * must go on above it.
  */
 type BranchEvidence =
   | { kind: "inside" }
   | { kind: "free-outside" }
-  | { kind: "foreign-uid"; uid: number }
   | { kind: "unknown" };
-
-/** A real UID read from `status`, or `undefined` when it is unreadable. */
-function realUidOf(dir: string): number | undefined {
-  const uid = /^Uid:[ \t]+(\d+)/m.exec(procFile(dir, "status") ?? "")?.[1];
-  return uid === undefined ? undefined : Number(uid);
-}
 
 /** Evidence from a younger ancestor after its process group was checked. */
 function branchEvidence(dir: string, pass: PassEvidence): BranchEvidence {
@@ -159,33 +152,19 @@ function branchEvidence(dir: string, pass: PassEvidence): BranchEvidence {
     return outsideGroupAndCgroup(dir, pass)
       ? { kind: "free-outside" }
       : { kind: "inside" };
-
-  // Proc directory ownership can change when a process is non-dumpable.
-  const uid = realUidOf(dir);
-  const ownUid = process.getuid?.();
-  return uid !== undefined &&
-    ownUid !== undefined &&
-    uid !== ownUid &&
-    outsideGroupAndCgroup(dir, pass)
-    ? { kind: "foreign-uid", uid }
-    : { kind: "unknown" };
+  return { kind: "unknown" };
 }
 
 /**
- * The chain still holds the same processes, linked the same way, and every
- * UID it relied on still reads the same. A process can change its real UID
- * without touching the stat fields, so a transient foreign UID would
- * otherwise clear a live same-user descendant.
+ * The chain still holds the same processes, linked the same way. A reparent,
+ * a recycled PID or an exited link would otherwise let a stale walk supply
+ * the proof.
  */
 function stable(links: readonly Link[]): boolean {
   return links
     .slice()
     .reverse()
-    .every(
-      (link) =>
-        sameLink(link.stat, readStat(link.dir)) &&
-        (link.uid === undefined || realUidOf(link.dir) === link.uid),
-    );
+    .every((link) => sameLink(link.stat, readStat(link.dir)));
 }
 
 /**
@@ -221,17 +200,21 @@ function nextAncestor(
 /**
  * Whether the candidate's ancestry proves it is not a pass process. Linux
  * reparents an orphan only to a living ancestor it was born under, so every
- * current ancestor of a pass descendant is a pass process, the driver or
- * one of the driver's recorded ancestors. A link that is none of these
- * proves the candidate outside the pass: a live ancestor older than the
- * pass, or an ancestor outside the pass's group and cgroup with a token-free
- * environment. A different real UID alone could come from a command the
- * pass ran with elevated privileges, so it is not a proof: the walk goes on
- * over it, and only a chain that ends at pid 1 without rejoining the pass
- * clears the candidate that way. A recorded ancestor of the driver could
- * have adopted a pass descendant, so reaching one first proves nothing. The
- * links are re-read at the end so a recycled PID, a reparent or a changed
- * real UID during the walk cannot supply the proof.
+ * current ancestor of a pass descendant is a pass process, the driver or one
+ * of the driver's recorded ancestors. Only evidence adoption cannot produce
+ * may clear the candidate: a live ancestor older than the pass (the driver's
+ * own chain, which is where a pass descendant would be adopted, is recorded
+ * and stops the walk first), or an ancestor outside the pass's group and
+ * cgroup with a well-formed environment that lacks the token.
+ *
+ * A different real UID is not that evidence: a command the pass ran with
+ * elevated privileges has one too, so the walk goes on above it rather than
+ * clearing the candidate. Nor is a chain that ends at the init process, even
+ * with a foreign UID above it: when a pass or intermediate process exits,
+ * Linux reparents its surviving descendants to init, so init is exactly one
+ * of the adopters a chain can reach. The links are re-read at the end so a
+ * recycled PID, a reparent or an exited link during the walk cannot supply
+ * the proof.
  */
 export function rootedOutsidePass(
   root: string,
@@ -241,21 +224,15 @@ export function rootedOutsidePass(
 ): boolean {
   const links: Link[] = [{ dir, stat: candidate }];
   let child = candidate;
-  let foreignUid = false;
   while (child.ppid > 1 && links.length < MAX_ANCESTORS) {
     const step = nextAncestor(root, child, links, pass);
     if (step === null) return false;
-    const link: Link = { dir: step.dir, stat: step.parent };
-    links.push(link);
+    links.push({ dir: step.dir, stat: step.parent });
     if (step.start < pass.start) return stable(links);
     const evidence = branchEvidence(step.dir, pass);
     if (evidence.kind === "inside") return false;
     if (evidence.kind === "free-outside") return stable(links);
-    if (evidence.kind === "foreign-uid") {
-      foreignUid = true;
-      link.uid = evidence.uid;
-    }
     child = step.parent;
   }
-  return child.ppid <= 1 && foreignUid && stable(links);
+  return false;
 }

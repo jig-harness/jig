@@ -1616,10 +1616,12 @@ chain can rule out a candidate, and so can a younger ancestor reached
 before any of the driver's ancestors, outside the pass's known process
 group and cgroup. That younger ancestor must have a well-formed environment
 without the pass token. An environment that cannot prove the token's
-absence — unreadable, empty, zeroed or malformed — is not enough on its
-own: it rules out the candidate only when the ancestor has a verified
-different real user ID and the walk above it does not rejoin the pass. The original
-clone repeats the same check when re-arming a retained pass. If the scan still cannot answer, the driver
+absence — unreadable, empty, zeroed or malformed — never rules a candidate
+out on its own: a different real user ID on such an ancestor is only a lead,
+since a command the pass ran with elevated privileges has one too. Nor does
+a chain that ends at the init process, even with such an ancestor below it:
+when a pass or intermediate process exits, Linux reparents its surviving
+descendants to init. The original clone repeats the same check when re-arming a retained pass. If the scan still cannot answer, the driver
 retains both locks, records the program names and read errors in its stop,
 and reports `LIVENESS_READ_FAILED`. Re-arm from the original clone once its
 scan shows no remaining pass processes. Another clone cannot clear that
