@@ -70,9 +70,11 @@ import {
   type EnforcedOrder,
   enforcePickupOrder,
   membersOf,
+  type PickupBatcher,
 } from "./priorities-order.ts";
 import type { HostRanking } from "./host-order.ts";
 import type { EpicsSource } from "./progress-review-epics.ts";
+import { attempt } from "../../shared/outcome.ts";
 import { failureText } from "./text.ts";
 import type { RepoReport, Unplaced, WantedItem } from "./types.ts";
 
@@ -141,6 +143,8 @@ export interface PreparedPriorities {
   local?: LocalPrioritiesPart;
   stateRoot?: string;
   epics?: EpicsSource | null;
+  /** Deferred work-batch grouping run after priority filtering and ranking under `priorities.enforce`. */
+  batch?: PickupBatcher;
 }
 
 /** Read one repository's ranking inputs; the prepared inputs, or `null` with why on its report. */
@@ -264,6 +268,18 @@ function rankingFailure(
     p.report.priorities = { failed: why };
     holdNewPickups(p.report, why);
     return;
+  }
+  // The fallback batcher reads the state database and the checkout, the same
+  // things that can have failed the ranking. A failure here must not escape
+  // the catch as a defect: the plan's own order is the reported outcome.
+  const group = p.batch;
+  if (enforce && group !== undefined) {
+    const grouped = attempt(
+      "batch-failed",
+      "the fallback work-batch grouping",
+      () => group(p.report.actions),
+    );
+    if (grouped.ok) p.report.actions = grouped.value;
   }
   p.report.priorities = failedPart(error, enforce);
 }
@@ -390,6 +406,7 @@ function rankOne(
         classes,
         p.policy.unallocated,
         p.snapshot.items,
+        p.batch,
       )
     : null;
   const part: PrioritiesReport = {

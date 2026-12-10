@@ -10,7 +10,7 @@ import type { RecordKind } from "./registry-kind.ts";
 const SCHEMA = "hub/storage/schema.ts";
 const AT = "the hub's storage, every partition";
 /** The hub's schema version: the number of its migrations (`hub/storage/migrations/meta/_journal.json`). */
-export const HUB_SCHEMA = 10;
+export const HUB_SCHEMA = 11;
 
 /** A table of the hub's storage. */
 function hubTable(name: string, table: string, meaning: string): RecordKind {
@@ -60,6 +60,16 @@ export const HUB: RecordKind[] = [
     "hub-report-checkpoint",
     "hub_report_checkpoints",
     "The latest report acknowledgement in a host incarnation.",
+  ),
+  hubTable(
+    "hub-viewer-grant",
+    "hub_viewer_grants",
+    "A viewer identity's last-applied repository grant from the hub's settings, synced at startup so additions, edits and removals are recorded in the audit trail.",
+  ),
+  hubTable(
+    "hub-feed-projection",
+    "hub_feed_projections",
+    "A cached per-host, per-repository fold of hub_reports for the source feed (/feed), recomputed when a host reports changes and rebuilt when the fold version advances.",
   ),
   hubTable(
     "hub-in-flight-read",

@@ -20,7 +20,10 @@ import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentIso } from "../../shared/time.ts";
 import { signalingStorage } from "../core/change-wait.ts";
 import { hostChanges } from "../core/changes.ts";
+import { syncViewerGrants } from "../core/feed-operations.ts";
+import { feedRoute } from "../core/feed-routes.ts";
 import { loadIdentity } from "../core/host-enrollment.ts";
+import { DIRECTORY_PARTITION } from "../core/partitions.ts";
 import { observedHostRoutes } from "../core/host-observed.ts";
 import { hostRoutes } from "../core/host-routes.ts";
 import { hostWorldReader } from "../core/world-host-read.ts";
@@ -35,6 +38,7 @@ import {
   type HubRoutes,
   listenerHandlers,
 } from "../core/routes.ts";
+import type { RequestHandler } from "../core/serving.ts";
 import { REDRIVE_JOB, scheduleRedrive } from "../core/redrive.ts";
 import { TRIM_JOB, scheduleTrimming } from "../core/trimming.ts";
 import type { WebhookSource } from "../core/webhook-operations.ts";
@@ -235,6 +239,45 @@ function outboundSettings(settings: HubSettings, uid: number) {
   };
 }
 
+async function syncStartupGrants(
+  base: Pick<HubPorts, "storage" | "clock" | "observability">,
+  settings: HubSettings,
+): Promise<Outcome<void, "unavailable">> {
+  const synced = await runUnit(
+    base,
+    { name: "hub:viewer-grants", timeoutMs: 2_000 },
+    (context) =>
+      base.storage.run(context, DIRECTORY_PARTITION, syncViewerGrants, {
+        grants: settings.feedGrants ?? [],
+        actor: settings.user,
+        now: systemClock.now(),
+      }),
+  );
+  return synced.ok
+    ? ok(undefined)
+    : failed("unavailable", synced.failure.reason, synced.failure.cause);
+}
+
+function buildFeedRoutes(
+  base: Pick<HubPorts, "storage" | "clock" | "observability">,
+  settings: HubSettings,
+  version: string,
+  observer: ReturnType<typeof hubObserver>,
+): ReadonlyMap<string, RequestHandler> {
+  return new Map([
+    ["/health", observer.feedHealth],
+    [
+      "/feed",
+      feedRoute({
+        ports: base,
+        grants: settings.feedGrants ?? [],
+        version,
+        health: () => observer.report(),
+      }),
+    ],
+  ]);
+}
+
 /** Starts the hub; it runs until `options.stop` aborts. */
 export async function startHub(
   options: HubOptions,
@@ -257,11 +300,12 @@ export async function startHub(
   const jobs = options.jobs ?? { module: HUB_JOBS, names: JOB_NAMES };
   const linear = settings.webhookSources.linear;
   const outboundSetup = outboundSettings(settings, options.identity.uid);
+  const hubVersionText = version.ok ? version.value.version : "unknown";
   const observer = hubObserver({
     settings,
     sqlite,
     clock: systemClock,
-    version: version.ok ? version.value.version : "unknown",
+    version: hubVersionText,
     ...(options.observability === undefined
       ? {}
       : { base: options.observability }),
@@ -292,6 +336,11 @@ export async function startHub(
   if (!identity.ok) {
     sqlite.close();
     return failed("unavailable", identity.failure.reason);
+  }
+  const grantsSynced = await syncStartupGrants(base, settings);
+  if (!grantsSynced.ok) {
+    sqlite.close();
+    return grantsSynced;
   }
   const restoreReporter = installDropReporter(observability);
   const scheduling = processScheduling({
@@ -339,7 +388,7 @@ export async function startHub(
   }
   const routes = options.routes ?? {
     ...intakeRoutes(ports, settings, options),
-    feed: new Map([["/health", observer.feedHealth]]),
+    feed: buildFeedRoutes(base, settings, hubVersionText, observer),
     host: observedHostRoutes(
       hostBase,
       hostRoutes({

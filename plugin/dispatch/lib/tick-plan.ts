@@ -34,6 +34,8 @@ import { keptApartKeys } from "./station-answer-store.ts";
 import { type ReadRecord, settledEnds } from "./launches.ts";
 import { keepOwedFollowups } from "./followup-window.ts";
 import { holdBack, type PlanInput, planTick } from "./plan.ts";
+import { batchFootprintContext } from "./overlap-plan.ts";
+import { batchPickups } from "./queue-batch.ts";
 import type { SessionsReport } from "./runtime/port.ts";
 import { allRecords, deadlineOf, type TickContext } from "./tick-context.ts";
 import type { RepoObservation } from "./tick-observe.ts";
@@ -87,6 +89,21 @@ function orderTracked(
 /** What `planRepo` plans the observed repository from. */
 type ObservedInput = Parameters<typeof planRepo>[3];
 
+/**
+ * Whether work-batch grouping waits for the enforced order (`priorities.enforce`).
+ * Only a repository this host owns, with a prepared ranking, defers: its pickups
+ * are ranked first and grouped after. Without any of the three, `planPickups`
+ * groups before the ranking, as it always has, so a test can pin the condition
+ * without a whole observation.
+ */
+export function batchesAfterRanking(
+  owner: boolean,
+  prepared: object | null,
+  enforce: boolean,
+): boolean {
+  return owner && prepared !== null && enforce === true;
+}
+
 /** The parts of the plan's input an observation may lack: each present only where it was read. */
 function optionalInputs(
   context: TickContext,
@@ -117,6 +134,7 @@ function observedInput(
   context: TickContext,
   observation: RepoObservation,
   onlyLabeled: boolean,
+  deferBatch: boolean,
 ): ObservedInput {
   const { opened, tracked, forge, ctx, claims, sessions } = observation;
   const { repo, section } = opened;
@@ -143,6 +161,17 @@ function observedInput(
     ...withStalledPr(observation, prs, context.nowMs),
     ...(prUnreadSince === undefined ? {} : { prUnreadSince }),
     ...withTrees(context, opened.stages.has("pickup")),
+    batch: deferBatch
+      ? false
+      : (actions) => {
+          const footprints = batchFootprintContext(
+            observation,
+            allRecords(context),
+            context.nowMs,
+            actions,
+          );
+          return footprints === undefined ? undefined : { footprints };
+        },
   };
 }
 
@@ -228,8 +257,13 @@ export async function planObserved(
       : null;
   if (prepared !== null && priorities.enforce)
     await parkOffObjective(context, observation, prepared);
+  const deferBatch = batchesAfterRanking(
+    opened.owner,
+    prepared,
+    priorities.enforce === true,
+  );
   const onlyLabeled = observation.labels?.onlyLabeled === true;
-  const input = observedInput(context, observation, onlyLabeled);
+  const input = observedInput(context, observation, onlyLabeled, deferBatch);
   planRepo(context, repo.slug, report, input);
   await assignPickupTiers(
     report.actions,
@@ -261,6 +295,26 @@ export async function planObserved(
       { ...priorities, unplaced: report.unplaced },
       notStarted(report),
     );
+    if (deferBatch)
+      prepared.batch = (actions, laneOf) => {
+        const footprints = batchFootprintContext(
+          observation,
+          allRecords(context),
+          context.nowMs,
+          actions,
+        );
+        return batchPickups(
+          actions,
+          observation.tracked.pickups,
+          opened.values,
+          repo.path,
+          keptApartKeys(repo.slug),
+          {
+            ...(laneOf === undefined ? {} : { groupKey: laneOf }),
+            ...(footprints === undefined ? {} : { footprints }),
+          },
+        );
+      };
     context.priorities ??= [];
     context.priorities.push(prepared);
   }

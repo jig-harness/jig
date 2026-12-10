@@ -157,6 +157,19 @@ function worst(classes: readonly HealthClass[]): HealthClass {
   );
 }
 
+/** The overall hub class from a set of jobs, threshold rows and sinks. */
+export function overallHealthClass(
+  jobs: readonly JobClass[],
+  thresholds: readonly ThresholdState[],
+  sinks: readonly SinkHealth[],
+): HealthClass {
+  return worst([
+    ...jobs.map(jobHealth),
+    ...thresholds.map((row) => row.class),
+    ...sinks.map((sink) => sink.class),
+  ]);
+}
+
 /** The hub's health now, from what the adapter gathered. */
 export function evaluateHealth(input: HealthInput): HealthReport {
   const jobs = input.jobs.map(({ job, runs }) =>
@@ -166,11 +179,7 @@ export function evaluateHealth(input: HealthInput): HealthReport {
   const sinks = input.sinks.map(sinkHealth);
   return {
     at: input.now,
-    class: worst([
-      ...jobs.map(jobHealth),
-      ...thresholds.map((row) => row.class),
-      ...sinks.map((sink) => sink.class),
-    ]),
+    class: overallHealthClass(jobs, thresholds, sinks),
     jobs,
     feeds: feeds(input),
     thresholds,

@@ -8,7 +8,10 @@
  * out of rotation is withheld and reported, so a paused lane starts nothing.
  *
  * A batch's claims each take a start, so a batch holds together only members
- * that stand next to each other in the order (`priorities-batch-split.ts`).
+ * that stand next to each other in the order (`priorities-batch-split.ts`),
+ * and only members of one priority lane. When the plan defers grouping under
+ * `priorities.enforce`, the batch is formed here on the ordered pickups, so it
+ * follows that order and the lane each member was ranked in.
  *
  * The order only says which work is owed the next start: capacity stays the
  * host's (load admission, each account's slots and walls), and each launch
@@ -23,7 +26,7 @@ import {
 } from "../../shared/priorities/lanes.ts";
 import type { RankerOutput } from "../../shared/priorities/ranker.ts";
 import type { ItemClass } from "./allocation-store.ts";
-import { batchItemsOf } from "./queue-batch.ts";
+import { type BatchItem, batchItemsOf } from "./queue-batch.ts";
 import {
   membersOf,
   partsOf,
@@ -84,6 +87,12 @@ interface Places {
   excluded: Map<string, string>;
 }
 
+/** Group ordered, active pickups into batches, bounded by one priority lane per batch. */
+export type PickupBatcher = (
+  ordered: Action[],
+  laneOf?: (key: string) => string | null,
+) => Action[];
+
 /**
  * Reorder `actions`' pickups by `ranking`, keeping every other action where
  * it stands. `classes` is each item's lane as the ranking classified it. A
@@ -91,7 +100,8 @@ interface Places {
  * included: the others start under one of their own. A batch that does not
  * carry its members' own pickups is withheld whole when its lead's lane is
  * out of rotation, since its launch reads its items through the lead, and is
- * never split.
+ * never split. When `batch` is provided, it runs on the ordered active
+ * pickups so batches follow the enforced order and stay within one lane.
  */
 export function enforcePickupOrder(
   actions: readonly Action[],
@@ -99,6 +109,7 @@ export function enforcePickupOrder(
   classes: Readonly<Record<string, ItemClass>>,
   policy: UnallocatedPolicy = "start",
   items: readonly SnapshotItem[] = [],
+  batch?: PickupBatcher,
 ): { actions: Action[]; order: EnforcedOrder } {
   const places = placesOf(ranking);
   const pausedLanes = new Set<WeightedLane>(
@@ -121,15 +132,31 @@ export function enforcePickupOrder(
         : policyReason(policy, item);
     return why === null ? null : { target, lane: "unallocated", why };
   };
+  const laneBucket = (key: string): string | null => {
+    const cls = classes[key]?.lane;
+    if (cls === "excluded") return null;
+    if (cls !== undefined) return cls;
+    const pos = places.positions.get(key);
+    if (pos !== undefined) return pos.p.lane;
+    return places.unallocated.has(key) ? "unallocated" : null;
+  };
   const withheld: EnforcedOrder["withheld"] = [];
   const kept: Array<{ action: Action; index: number }> = [];
   actions.forEach((action, index) => {
     if (action.stage !== "pickup" || action.relaunch !== undefined) return;
     const left = withoutPaused(action, blocked, withheld, classes);
-    if (left !== null) kept.push({ action: left, index });
+    if (left === null) return;
+    for (const part of byLane(left, laneBucket))
+      kept.push({ action: part, index });
   });
-  const placed = splitBatches(kept, (key, index) =>
-    rankOf(places, key, index),
+  const initial = kept
+    .map(({ action, index }) => place(action, index, places, classes))
+    .sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1]);
+  const ordered = initial.map((p) => p.action);
+  const batched = batch === undefined ? ordered : batch(ordered, laneBucket);
+  const placed = splitBatches(
+    batched.map((action, index) => ({ action, index })),
+    (key, index) => rankOf(places, key, index),
   ).map((p) => place(p.action, p.index, places, classes));
   placed.sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1]);
   const queue = placed.map((p) => p.action);
@@ -182,6 +209,44 @@ function rankOf(places: Places, key: string, index: number): [number, number] {
   return loose === undefined ? [2, index] : [1, loose.at];
 }
 
+/**
+ * Split a batched pickup into one pickup per priority lane, when it carries
+ * each member's own: a batch's claims each charge their lane, so members of
+ * different lanes start apart. A batch without its members' own pickups keeps
+ * its lead's evidence and is left whole.
+ */
+function byLane(
+  action: Action,
+  laneBucket: (key: string) => string | null,
+): Action[] {
+  const keys = membersOf(action);
+  if (keys.length < 2 || partsOf(action) === null) return [action];
+  const groups: string[][] = [];
+  const byBucket = new Map<string, string[]>();
+  for (const key of keys) {
+    const bucket = laneBucket(key);
+    if (bucket === null) {
+      groups.push([key]);
+      continue;
+    }
+    const group = byBucket.get(bucket);
+    if (group !== undefined) group.push(key);
+    else {
+      const created = [key];
+      byBucket.set(bucket, created);
+      groups.push(created);
+    }
+  }
+  if (groups.length < 2) return [action];
+  return groups.map((group) =>
+    regroup(
+      action,
+      group,
+      `split by priority lane from ${action.target}'s batch`,
+    ),
+  );
+}
+
 /** Remove the blocked members, a blocked lead included where the batch can start under another; else hold a blocked lead's entire batch. */
 function withoutPaused(
   action: Action,
@@ -206,7 +271,7 @@ function withoutPaused(
     return null;
   }
 
-  const kept = [];
+  const kept: BatchItem[] = [];
   const removed: string[] = [];
   const holds: Withheld[] = [];
   for (const member of members) {

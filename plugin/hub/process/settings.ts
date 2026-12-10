@@ -54,6 +54,12 @@ import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { load } from "../../shared/yaml.ts";
 import { isLoopback, isPrivateAddress } from "../../dispatch/lib/listen.ts";
 import {
+  normalizeGrantRepositories,
+  normalizeViewer,
+  type ViewerGrant,
+} from "../core/feed-grants.ts";
+import { repoSlug } from "../core/host-wire.ts";
+import {
   type ObservabilitySettings,
   parseObservability,
 } from "./settings-observability.ts";
@@ -91,6 +97,8 @@ export interface HubSettings {
   /** The directory of the webhook secrets: `~/.jig/hub/secrets`. */
   readonly secrets: string;
   readonly feed: FeedListen;
+  /** Viewer grants from `feed.grants`: each viewer identity and the repositories (`all` or slugs) it may read on `/feed`. */
+  readonly feedGrants?: readonly ViewerGrant[];
   /** The optional collector, monitor and spend baseline (`settings-observability.ts`); all off when absent. */
   readonly observability?: ObservabilitySettings;
 }
@@ -407,21 +415,73 @@ function isName(value: unknown): value is string {
   return typeof value === "string" && /^[a-z_][a-z0-9_-]*\$?$/i.test(value);
 }
 
+function parseGrantValue(
+  rawViewer: string,
+  value: unknown,
+  file: string,
+): Checked<ViewerGrant["repositories"]> {
+  if (value === "all") return ok("all");
+  if (!Array.isArray(value))
+    return invalid(
+      file,
+      `feed.grants.${rawViewer} must be 'all' or a list of owner/name repositories`,
+    );
+  const slugs: string[] = [];
+  for (const [index, entry] of value.entries()) {
+    const slug = typeof entry === "string" ? repoSlug(entry) : null;
+    if (slug === null)
+      return invalid(
+        file,
+        `feed.grants.${rawViewer}[${index}] must be an owner/name repository`,
+      );
+    slugs.push(slug);
+  }
+  return ok(normalizeGrantRepositories(slugs));
+}
+
+function parseFeedGrants(raw: unknown, file: string): Checked<ViewerGrant[]> {
+  if (raw === undefined || raw === null) return ok([]);
+  if (!isMapping(raw))
+    return invalid(
+      file,
+      "feed.grants must map each viewer identity to 'all' or a list of owner/name repositories",
+    );
+  const byViewer = new Map<string, ViewerGrant>();
+  for (const [rawViewer, value] of Object.entries(raw)) {
+    const viewer = normalizeViewer(rawViewer);
+    if (viewer === "")
+      return invalid(file, "feed.grants viewer identity must be non-empty");
+    if (byViewer.has(viewer))
+      return invalid(file, `feed.grants names viewer ${viewer} more than once`);
+    const repos = parseGrantValue(rawViewer, value, file);
+    if (!repos.ok) return repos;
+    byViewer.set(viewer, { viewer, repositories: repos.value });
+  }
+  return ok(
+    [...byViewer.values()].sort((a, b) => a.viewer.localeCompare(b.viewer)),
+  );
+}
+
 function feedListen(
   values: Record<string, unknown>,
   file: string,
   env: Record<string, string | undefined>,
-): Checked<FeedListen> {
+): Checked<{ listen: FeedListen; grants: ViewerGrant[] }> {
   const feed = section(
     values,
     "feed",
-    ["socket", "group", "listen", "secret"],
+    ["socket", "group", "listen", "secret", "grants"],
     file,
   );
   if (!feed.ok) return feed;
-  return feed.value.listen === undefined
-    ? socketFeed(feed.value, file, env)
-    : portFeed(feed.value, file);
+  const grants = parseFeedGrants(feed.value.grants, file);
+  if (!grants.ok) return grants;
+  const listen =
+    feed.value.listen === undefined
+      ? socketFeed(feed.value, file, env)
+      : portFeed(feed.value, file);
+  if (!listen.ok) return listen;
+  return ok({ listen: listen.value, grants: grants.value });
 }
 
 /** The settings in `text`, as the file at `file` holds them. */
@@ -466,7 +526,10 @@ export function parseHubSettings(
     webhooks: webhooks.value.listen,
     webhookSources: webhooks.value.sources,
     secrets: join(hubHome(env), "secrets"),
-    feed: feed.value,
+    feed: feed.value.listen,
+    ...(feed.value.grants.length === 0
+      ? {}
+      : { feedGrants: feed.value.grants }),
     observability: observability.value,
   });
 }
