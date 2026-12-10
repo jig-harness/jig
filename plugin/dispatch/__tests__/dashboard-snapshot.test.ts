@@ -20,7 +20,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExited } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
-import { closeDatabase, openSnapshot } from "../../shared/records/db.ts";
+import {
+  closeDatabase,
+  openDatabase,
+  openSnapshot,
+  readInPlace,
+} from "../../shared/records/db.ts";
 import { serveDashboard } from "../dashboard.ts";
 import {
   DASHBOARD_TABLES,
@@ -203,6 +208,23 @@ describe("a reader of a snapshot", () => {
     } finally {
       closeDatabase(target);
     }
+  });
+
+  it("reads a file in place only until it is released", () => {
+    const host = hostState();
+    const spec = { path: statePath(host), migrations: MIGRATIONS };
+    const release = readInPlace(spec.path);
+    try {
+      const held = openDatabase(spec);
+      if (!held.ok) throw new Error(held.failure.reason);
+      expect(() => held.value.run("DELETE FROM log")).toThrow("readonly");
+    } finally {
+      release();
+    }
+    const opened = openDatabase(spec);
+    if (!opened.ok) throw new Error(opened.failure.reason);
+    opened.value.run("DELETE FROM log");
+    expect(count(opened.value, "log")).toBe(0);
   });
 
   it("takes no acts", () => {

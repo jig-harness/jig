@@ -107,29 +107,30 @@ export function writeDashboardSnapshot(
     () => {
       rmSync(staged, { force: true });
       const out = new Database(staged, { create: true });
-      let rows: Record<string, number> | null = null;
+      let copied: { rows: Record<string, number>; version: number } | null =
+        null;
       try {
         out.run("PRAGMA journal_mode = DELETE");
         out.run("PRAGMA busy_timeout = 5000");
         out.run("ATTACH DATABASE ? AS src", [source]);
-        rows = out.transaction(() => {
-          const copied = copyInto(out);
+        copied = out.transaction(() => {
+          const rows = copyInto(out);
           const { user_version } = out
             .query("PRAGMA src.user_version")
             .get() as { user_version: number };
           out.run(`PRAGMA main.user_version = ${Number(user_version)}`);
-          return copied;
+          return { rows, version: Number(user_version) };
         })();
         out.run("DETACH DATABASE src");
       } finally {
         out.close();
-        if (rows === null) rmSync(staged, { force: true });
+        if (copied === null) rmSync(staged, { force: true });
       }
       renameSync(staged, target);
       return {
         target,
-        version: version.value,
-        rows: rows ?? {},
+        version: copied?.version ?? version.value,
+        rows: copied?.rows ?? {},
         bytes: existsSync(target) ? statSync(target).size : 0,
       };
     },

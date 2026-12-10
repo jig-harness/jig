@@ -679,10 +679,15 @@ const snapshots = new Set<string>();
  * whichever open a caller asks for (`openDatabase`, `openReader`,
  * `openKnownColumns`): read-only and in place, never created, migrated or
  * written. A process serving a snapshot another process writes calls it once
- * for that file, so every reader beneath it reads the snapshot as it lies.
+ * for that file, so every reader beneath it reads the snapshot as it lies,
+ * and calls what it returns when it stops serving.
  */
-export function readInPlace(path: string): void {
+export function readInPlace(path: string): () => void {
   snapshots.add(path);
+  return () => {
+    snapshots.delete(path);
+    closeDatabase(path);
+  };
 }
 
 /** `openSnapshot` for an open that must answer with a database: a missing file is `unopenable`. */

@@ -327,18 +327,18 @@ export interface Dashboard {
   stop(): void;
 }
 
-/** Read the database under `root` in place when the dashboard serves a snapshot of it; such a dashboard takes no acts. */
-function readsSnapshot(
+/** The database file the dashboard reads in place, when it serves a snapshot; such a dashboard takes no acts. */
+function snapshotPath(
   options: { snapshot?: boolean; acts?: unknown },
   root: string,
-): void {
-  if (options.snapshot !== true) return;
+): string | null {
+  if (options.snapshot !== true) return null;
   if (options.acts !== undefined)
     throw new ExitError(
       USAGE_EXIT,
       "a dashboard that reads a snapshot of the state database takes no acts",
     );
-  readInPlace(statePath(root));
+  return statePath(root);
 }
 
 /** Serve the dashboard on `listen`, reading what the dispatcher recorded under `root`, until `stop`. */
@@ -378,7 +378,7 @@ export function serveDashboard(options: {
     );
   const fronts = (options.allowedHosts ?? []).map((name) => name.toLowerCase());
   const root = options.root ?? stateRoot();
-  readsSnapshot(options, root);
+  const snapshot = snapshotPath(options, root);
   const now = options.now ?? currentMs;
   const page = readPage("index.html");
   const refused = readPage("refused.html");
@@ -509,6 +509,8 @@ export function serveDashboard(options: {
       cause: socket.failure.cause,
     });
   }
+  // Bound before any request is answered, and only once serving began.
+  const inPlace = snapshot === null ? () => {} : readInPlace(snapshot);
   const host = options.listen.host.includes(":")
     ? `[${options.listen.host}]`
     : options.listen.host;
@@ -517,6 +519,7 @@ export function serveDashboard(options: {
     stop: () => {
       stopActChildren();
       server.stop(true);
+      inPlace();
       if (socket?.ok) socket.value.stop();
     },
   };

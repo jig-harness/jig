@@ -2838,6 +2838,8 @@ a reader through logout, so installation refuses them. No Orca install is
 needed. `--status` reports availability and diagnosis (and the private socket's and Funnel's state, below); `--access` alone
 prints the installed reader's private URL, or the front's address and its QR
 code when `dashboard.front` names one; `--uninstall --yes` removes it.
+`--snapshot <file>` writes the dashboard's snapshot of the state database for
+a dashboard that cannot read the host's own, and reads no dashboard setting.
 See [the dashboard's availability and host checks](README.md#the-dispatcher)
 and [opening it from a phone](phone-access.md).
 
