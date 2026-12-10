@@ -721,9 +721,12 @@ export function worldContract(
           recoverAt: T0 + 70_000,
         }),
       ).toEqual({ completed: false });
+      // The later mark waits for the claim to lapse instead of pulling its
+      // due time forward.
+      expect(await run(takeDueRead, { now: T0 + 52_000 })).toBeNull();
       expect(
         await run(takeDueRead, {
-          now: T0 + 52_000,
+          now: T0 + 70_000,
           recoverAt: T0 + 82_000,
         }),
       ).toEqual({ target, kind: "pull" });
@@ -734,6 +737,63 @@ export function worldContract(
         }),
       ).toEqual({ completed: true });
       expect(await run(takeDueRead, { now: T0 + 100_000 })).toBeNull();
+    });
+
+    test("a mark never moves a pending read due earlier", async () => {
+      const { run } = opened();
+      const target = "pull:1";
+      const due = async () =>
+        (await run(readWorldTargets, { targets: [target] }))[0]?.readDueAt ??
+        null;
+      const mark = (now: number) =>
+        run(writeWorld, {
+          writes: [{ target, kind: "pull", facts: [], mark: true }],
+          now,
+          read: null,
+          applied: [],
+        });
+
+      await mark(T0);
+      expect(await due()).toBe(T0 + 10_000);
+      await mark(T0 + 5_000);
+      expect(await due()).toBe(T0 + 10_000);
+
+      // A mark made while a claim runs waits for the claim to lapse.
+      expect(
+        await run(takeDueRead, { now: T0 + 10_000, recoverAt: T0 + 40_000 }),
+      ).toEqual({ target, kind: "pull" });
+      await mark(T0 + 15_000);
+      expect(await due()).toBe(T0 + 40_000);
+      expect(await run(takeDueRead, { now: T0 + 39_999 })).toBeNull();
+      expect(
+        await run(takeDueRead, { now: T0 + 40_000, recoverAt: T0 + 70_000 }),
+      ).toEqual({ target, kind: "pull" });
+
+      // A timed-out read's backoff is not pulled forward either, nor is the
+      // reset time a rate-limited read names.
+      expect(
+        await run(completeDueRead, {
+          target,
+          recoverAt: T0 + 70_000,
+          retryFrom: T0 + 40_000,
+        }),
+      ).toEqual({ completed: true });
+      expect(await due()).toBe(T0 + 100_000);
+      await mark(T0 + 50_000);
+      expect(await due()).toBe(T0 + 100_000);
+      expect(
+        await run(takeDueRead, { now: T0 + 100_000, recoverAt: T0 + 130_000 }),
+      ).toEqual({ target, kind: "pull" });
+      expect(
+        await run(completeDueRead, {
+          target,
+          recoverAt: T0 + 130_000,
+          notBefore: T0 + 400_000,
+        }),
+      ).toEqual({ completed: true });
+      expect(await due()).toBe(T0 + 400_000);
+      await mark(T0 + 200_000);
+      expect(await due()).toBe(T0 + 400_000);
     });
 
     test("drive reports are listed a page at a time", async () => {

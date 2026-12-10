@@ -211,6 +211,7 @@ const CAUSES: Readonly<Record<string, string>> = {
   "read-through-budget":
     "the hub's read-through allowance for the minute is spent, so it reads it in the background",
   "refresh-in-flight": "another read of it is in flight",
+  "refresh-pending": "a background read of it is already scheduled",
 };
 
 /** What the entry's `cause` says when its `marked: false` says the background read was never scheduled. */

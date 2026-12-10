@@ -73,11 +73,14 @@ refresh runs out of time, returns its retained copy with an `unreachable`
 entry; a host whose read-through allowance for the minute is spent gets a
 `rate-limited` one. Such an entry's `cause` says why the copy is stale:
 `refresh-late` (no time was left to start the refresh, or it ran out of
-time), `refresh-in-flight` (another read of the target holds it) or
+time), `refresh-in-flight` (another read of the target holds it),
+`refresh-pending` (it already waits on a background read) or
 `read-through-budget` (the allowance is spent). A late or unbudgeted pull
 request, GitHub issue or repository is marked to be read in the
-background, without the call's deadline, so the host's next read finds it
-confirmed; when that mark fails, the entry carries `marked: false`. The
+background, without the call's deadline, unless it already waits on one, so
+a later host read finds it confirmed once that background read succeeds;
+when that mark fails, the entry
+carries `marked: false`. The
 dispatcher names the cause on its receipt, and says that nothing scheduled a
 background read when the mark failed; an earlier successful mark can still be
 pending. A contended store returns a retryable `unavailable` response if

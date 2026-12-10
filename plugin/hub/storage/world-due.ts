@@ -99,23 +99,40 @@ export const takeDueReadImpl = implement(
 
 export const completeDueReadImpl = implement(
   completeDueRead,
-  (db, partition, { target, recoverAt, retryFrom }) => {
+  (db, partition, { target, recoverAt, retryFrom, rateLimited, notBefore }) => {
     if (retryFrom !== undefined && !isTime(retryFrom))
       return refuse(completeDueRead.name, "retryFrom is no time");
+    if (notBefore !== undefined && !isTime(notBefore))
+      return refuse(completeDueRead.name, "notBefore is no time");
+    if (retryFrom !== undefined && notBefore !== undefined)
+      return refuse(
+        completeDueRead.name,
+        "a completion defers by retryFrom or notBefore, not both",
+      );
+    const rateDeferral =
+      notBefore !== undefined ||
+      (rateLimited === true && retryFrom !== undefined);
     const delay = sql`min(${MAX_RETRY_MS}, max(${FIRST_RETRY_MS}, ${worldTargets.readRetryDelay} * 2))`;
     const clear = db
       .update(worldTargets)
       .set(
-        retryFrom === undefined
-          ? { readDueAt: null, readRetryDelay: 0 }
-          : { readDueAt: sql`${retryFrom} + ${delay}`, readRetryDelay: delay },
+        notBefore !== undefined
+          ? { readDueAt: notBefore }
+          : retryFrom === undefined
+            ? { readDueAt: null, readRetryDelay: 0 }
+            : {
+                readDueAt: sql`${retryFrom} + ${delay}`,
+                readRetryDelay: delay,
+              },
       )
       .where(
         and(
           eq(worldTargets.partition, partition),
           eq(worldTargets.target, target),
+          // A rate limit applies to this claim even after a new mark. The
+          // recovery time still guards against replacing a newer claim.
           eq(worldTargets.readDueAt, recoverAt),
-          isNull(worldTargets.markedAt),
+          rateDeferral ? undefined : isNull(worldTargets.markedAt),
         ),
       )
       .returning({ target: worldTargets.target })
