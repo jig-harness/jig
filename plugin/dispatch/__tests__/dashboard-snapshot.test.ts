@@ -285,6 +285,19 @@ describe("a reader of a snapshot", () => {
     }
   });
 
+  it("refuses a file this process holds open for writing", () => {
+    const host = hostState();
+    const spec = { path: statePath(host), migrations: MIGRATIONS };
+    const writer = openDatabase(spec);
+    if (!writer.ok) throw new Error(writer.failure.reason);
+    try {
+      const held = openSnapshot(spec);
+      expect(held.ok).toBe(false);
+    } finally {
+      closeDatabase(spec.path);
+    }
+  });
+
   it("reads a file in place only until it is released", () => {
     const host = hostState();
     const spec = { path: statePath(host), migrations: MIGRATIONS };

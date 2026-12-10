@@ -3,7 +3,10 @@
  * reach the host's own database (an isolated service): one file holding the
  * whole schema, with the rows of only the tables the page reads and of the two
  * an opener checks (`DASHBOARD_TABLES`). The other tables are there, empty, so
- * the snapshot opens as any state database does. It is copied in one read of
+ * the snapshot opens as any state database does. Its meta row comes across
+ * whole, the source's instance id included: the copy is the source database
+ * as of its copy, so a reader sees the database it mirrors rather than one
+ * minted afresh at every write. It is copied in one read of
  * the source, which is opened read-only, then brought up to this plugin's
  * schema where the source is behind it, since a reader in place migrates
  * nothing. It is written aside under `<target>.new`, left in rollback-journal

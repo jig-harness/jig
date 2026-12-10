@@ -662,7 +662,9 @@ export function openReadOnly(
  * the file is the one it opened. A file replaced under the same name (written
  * aside, then renamed over it) is opened afresh on the next call, so the
  * reader follows the newest snapshot without copying it. `null` when there is
- * no file. A snapshot in rollback-journal mode, which `VACUUM INTO` writes,
+ * no file, and `unopenable` when this process holds the file open for
+ * writing, which is a caller that writes it rather than a reader of a snapshot.
+ * A snapshot in rollback-journal mode, which `VACUUM INTO` writes,
  * reads from read-only storage; one in WAL mode needs a directory SQLite can
  * write its shared-memory file to.
  */
@@ -672,7 +674,14 @@ export function openSnapshot(
   const held = connections.get(spec.path);
   const reused = held === undefined ? null : cached(spec.path);
   if (reused !== null && held?.readOnly === true) return ok(reused);
-  if (reused !== null) closeDatabase(spec.path);
+  // A connection open for writing belongs to a caller that writes the file:
+  // closing it hands that caller a closed database on its next query, so a
+  // file read in place beside a writer is refused rather than taken over.
+  if (reused !== null)
+    return failed(
+      "unopenable",
+      `${spec.path} is open for writing in this process; a snapshot is read in place, never beside a writer`,
+    );
   const opened = openReadOnly(spec);
   if (!opened.ok) return opened;
   if (opened.value === null) return ok(null);
