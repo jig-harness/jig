@@ -54,7 +54,8 @@ import { hostTimeZone } from "./lib/host-time.ts";
 import { currentMs } from "../shared/time.ts";
 import { readLine, readLineReceipt, stateAnswer } from "./lib/line-store.ts";
 import { authorityAllowed, isLoopback, type Listen } from "./lib/listen.ts";
-import { enterSnapshotReader, existingStateDb } from "./lib/state.ts";
+import { readInPlace } from "../shared/records/db.ts";
+import { existingStateDb, statePath } from "./lib/state.ts";
 import { bindSocket } from "./dashboard-socket.ts";
 import {
   ACT_PATHS,
@@ -326,15 +327,18 @@ export interface Dashboard {
   stop(): void;
 }
 
-/** Make this process a snapshot reader when the dashboard reads one; such a dashboard takes no acts. */
-function readsSnapshot(options: { snapshot?: boolean; acts?: unknown }): void {
+/** Read the database under `root` in place when the dashboard serves a snapshot of it; such a dashboard takes no acts. */
+function readsSnapshot(
+  options: { snapshot?: boolean; acts?: unknown },
+  root: string,
+): void {
   if (options.snapshot !== true) return;
   if (options.acts !== undefined)
     throw new ExitError(
       USAGE_EXIT,
       "a dashboard that reads a snapshot of the state database takes no acts",
     );
-  enterSnapshotReader();
+  readInPlace(statePath(root));
 }
 
 /** Serve the dashboard on `listen`, reading what the dispatcher recorded under `root`, until `stop`. */
@@ -358,9 +362,8 @@ export function serveDashboard(options: {
   acts?: Omit<ActsOptions, "root" | "now">;
   /**
    * Read `root`'s database in place as a snapshot another process writes and
-   * replaces whole (`enterSnapshotReader`, for the whole process): read-only,
-   * from read-only storage too, with no copy kept. A dashboard that reads a
-   * snapshot takes no acts.
+   * replaces whole (`readInPlace`): read-only, from read-only storage too,
+   * with no copy kept. A dashboard that reads a snapshot takes no acts.
    */
   snapshot?: boolean;
 }): Dashboard {
@@ -373,9 +376,9 @@ export function serveDashboard(options: {
       USAGE_EXIT,
       `the dashboard serves without a token only on a loopback address, not ${options.listen.host}`,
     );
-  readsSnapshot(options);
   const fronts = (options.allowedHosts ?? []).map((name) => name.toLowerCase());
   const root = options.root ?? stateRoot();
+  readsSnapshot(options, root);
   const now = options.now ?? currentMs;
   const page = readPage("index.html");
   const refused = readPage("refused.html");

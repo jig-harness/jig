@@ -398,6 +398,7 @@ function refreshConnection(
  * been removed or replaced, or when `openReader` opened it read-only.
  */
 export function openDatabase(spec: DatabaseSpec): Outcome<Database, OpenCode> {
+  if (snapshots.has(spec.path)) return snapshotOpen(spec);
   const sourceRefusal = sourceDatabaseRefusal(spec.path);
   if (sourceRefusal !== null) return sourceRefusal;
   if (connections.get(spec.path)?.readOnly === true) closeDatabase(spec.path);
@@ -564,6 +565,7 @@ function reuseCachedReader(
  * it. A missing file is created as `openDatabase` creates it.
  */
 export function openReader(spec: DatabaseSpec): Outcome<Database, OpenCode> {
+  if (snapshots.has(spec.path)) return snapshotOpen(spec);
   const sourceRefusal = sourceDatabaseRefusal(spec.path);
   if (sourceRefusal !== null) return sourceRefusal;
   const kept = reuseCachedReader(spec);
@@ -667,6 +669,31 @@ export function openSnapshot(
   if (opened.value === null) return ok(null);
   cacheConnection(spec.path, opened.value.db, true);
   return ok(opened.value.db);
+}
+
+/** The database files this process reads in place as snapshots (`readInPlace`). */
+const snapshots = new Set<string>();
+
+/**
+ * From here on, open the database at `path` as `openSnapshot` opens it,
+ * whichever open a caller asks for (`openDatabase`, `openReader`,
+ * `openKnownColumns`): read-only and in place, never created, migrated or
+ * written. A process serving a snapshot another process writes calls it once
+ * for that file, so every reader beneath it reads the snapshot as it lies.
+ */
+export function readInPlace(path: string): void {
+  snapshots.add(path);
+}
+
+/** `openSnapshot` for an open that must answer with a database: a missing file is `unopenable`. */
+function snapshotOpen(spec: DatabaseSpec): Outcome<Database, OpenCode> {
+  const opened = openSnapshot(spec);
+  if (!opened.ok) return opened;
+  if (opened.value !== null) return ok(opened.value);
+  return failed(
+    "unopenable",
+    `${spec.path} does not exist; a snapshot is read where it lies and never created`,
+  );
 }
 
 /** Close and forget this process's connection to `path`, when it holds one. */
