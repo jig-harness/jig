@@ -54,6 +54,12 @@ import { bumpStatements } from "./change-log.ts";
 import { isTime, LISTED, MOST, refuse, writeWorldImpl } from "./world-write.ts";
 
 import {
+  clearUnseenRowsImpl,
+  markRowDependentsImpl,
+  readEmbeddedIssuesImpl,
+  readQueueRowsImpl,
+} from "./world-rows.ts";
+import {
   completeDueReadImpl,
   markByHeadImpl,
   takeDueReadImpl,
@@ -631,6 +637,10 @@ export const WORLD_IMPLEMENTATIONS = [
   removeUnsweptImpl,
   readWorldTargetsImpl,
   takeWorldRateImpl,
+  clearUnseenRowsImpl,
+  markRowDependentsImpl,
+  readEmbeddedIssuesImpl,
+  readQueueRowsImpl,
 ] as unknown as Implementation<unknown, unknown>[];
 
 /** The world tables a retention rule may trim, and the time column of each. */

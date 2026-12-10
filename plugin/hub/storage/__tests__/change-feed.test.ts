@@ -10,6 +10,7 @@
  */
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
+import { NO_LINEAR_ROWS } from "./linear-stubs.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -94,7 +95,12 @@ interface Answer {
 }
 
 /** The host protocol's change feed over `ports`, with one host enrolled. */
-async function feed(base: HubPorts, heldCalls?: number, holdTakeMs?: number) {
+async function feed(
+  base: HubPorts,
+  heldCalls?: number,
+  holdTakeMs?: number,
+  queues: readonly string[] = [],
+) {
   // A re-check longer than any test waits: only a bump's signal wakes a call in time.
   const changes = processChanges(base, 60_000);
   const ports: HubPorts = {
@@ -117,7 +123,7 @@ async function feed(base: HubPorts, heldCalls?: number, holdTakeMs?: number) {
   });
   const credential = randomToken();
   const watch = randomToken();
-  const scope = { repositories: [REPOSITORY], queues: [] };
+  const scope = { repositories: [REPOSITORY], queues: [...queues] };
   const request = {
     ...scope,
     name: "host",
@@ -508,6 +514,7 @@ test("a re-validation and a sweep that find a change each bump the target, and t
   ]);
   let draft = false;
   const reader: WorldReader = {
+    ...NO_LINEAR_ROWS,
     read: async (_context, input) =>
       ok({
         writes:
@@ -928,4 +935,51 @@ test("a GitHub Issues queue item, a drive ledger comment and a merge each bump a
   });
   expect(pull?.facts.mergedAt?.value).toBeString();
   expect(issue).toMatchObject({ kind: "issue", open: true });
+});
+
+test("a host approved for a linear:<team> namespace receives scope bumps for that Linear team", async () => {
+  const { ports, call, cursor } = await feed(store(), undefined, undefined, [
+    "linear:eng",
+  ]);
+  const start = await cursor({ scope: true });
+  const id = "11111111-1111-4111-8111-111111111111";
+  const written = await runUnit(
+    ports,
+    { name: "test:linear-bump", timeoutMs: 1_000 },
+    (context) =>
+      ports.storage.run(context, DIRECTORY_PARTITION, writeWorld, {
+        writes: [
+          {
+            target: `linear:${id}`,
+            kind: "linear",
+            placement: { scope: "ENG", departed: false, version: START },
+            facts: [
+              {
+                fact: "issue",
+                value: { identifier: "ENG-1", state: "s1" },
+                version: START,
+              },
+            ],
+          },
+        ],
+        now: START,
+        read: { at: START, swept: false },
+        applied: [],
+      }),
+  );
+  expect(written.ok).toBe(true);
+  const answer = await call("changes", {
+    scope: true,
+    cursor: start,
+    holdMs: 0,
+  });
+  expect(answer.status).toBe(200);
+  expect(answer.body.changes).toEqual([
+    expect.objectContaining({
+      kind: "linear",
+      queue: "ENG",
+      id,
+      kinds: ["state"],
+    }),
+  ]);
 });

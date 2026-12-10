@@ -51,20 +51,11 @@ import {
 class AssignmentError extends Error {}
 
 /**
- * What a pool reads of each issue: its open children read one deep, as a
- * flag, and `extra` (the estimate, where size is kept in it).
+ * What a pool reads of each issue, shared with the hub's copy of a queue
+ * (`shared/linear-queue-selection.ts`).
  */
-export const poolFields = (extra: string) => `
-  identifier title url priority ${extra.trim()} createdAt updatedAt
-  state { id name type }
-  assignee { id name }
-  labels(first: 100) { pageInfo { hasNextPage } nodes { name } }
-  allChildren: children(first: 1) { nodes { id } }
-  children(first: 1, filter: { state: { type: { nin: ${JSON.stringify(CLOSED_STATE_TYPES)} } } }) {
-    pageInfo { hasNextPage }
-    nodes { id }
-  }
-`;
+export { poolFields } from "../../../../../shared/linear-queue-selection.ts";
+import { poolFields } from "../../../../../shared/linear-queue-selection.ts";
 
 /** The pool reads: a filtered list, an issue's open children, and one issue. */
 export function poolQueries(extra = "") {

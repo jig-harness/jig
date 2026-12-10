@@ -5,6 +5,7 @@
  */
 import { expect } from "bun:test";
 import { ok } from "../../../shared/outcome.ts";
+import { NO_LINEAR_ROWS } from "./linear-stubs.ts";
 import { fakePorts } from "../../core/__tests__/fake-ports.ts";
 import type { Authorized } from "../../core/host-operations.ts";
 import { repositoryPartition } from "../../core/partitions.ts";
@@ -59,6 +60,7 @@ export function upstream(
   read: ReturnType<typeof worldReader>["read"],
 ): ReturnType<typeof worldReader> {
   return {
+    ...NO_LINEAR_ROWS,
     read,
     inventory: async () => ok({ writes: [], next: null }),
   };

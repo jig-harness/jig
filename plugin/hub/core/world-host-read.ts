@@ -24,7 +24,7 @@ import {
 } from "../../shared/outbound/failure.ts";
 import { packHostRead } from "./host-read-size.ts";
 import type { Authorized } from "./host-operations.ts";
-import { asObject, scopeCovers } from "./host-wire.ts";
+import { asObject, linearTeams, scopeCovers } from "./host-wire.ts";
 import { readInFlightRead } from "./operations.ts";
 import {
   DIRECTORY_PARTITION,
@@ -53,6 +53,12 @@ import { pullReadHold, type WorldReader } from "./world-reader.ts";
 import { ACTIVE_REPORT_MS, drift } from "./world-refresh.ts";
 import { METRIC, type ReadServed } from "./signals.ts";
 import { stepWorldInventory } from "./world-inventory.ts";
+import {
+  type QueueRowsAnswer,
+  type QueueRowsRequest,
+  queueRowsAnswer,
+  teamsAnswer,
+} from "./world-rows.ts";
 
 const MINUTE_MS = 60_000;
 const READS_PER_MINUTE = 30;
@@ -178,6 +184,127 @@ interface ReadResult extends ReadStatus {
   readonly copy: HeldTarget | null;
 }
 
+/** What a read the copy answers alone returns. */
+interface CopyResult {
+  readonly copy: QueueRowsAnswer;
+  readonly failure?: undefined;
+  readonly resetAt?: undefined;
+  readonly cause?: undefined;
+  readonly marked?: undefined;
+}
+
+/** A read the copy answers without reading through: a queue's rows or the teams the application sees. */
+type CopyRead =
+  | { readonly kind: "teams" }
+  | ({ readonly kind: "queue-rows" } & QueueRowsRequest);
+
+const NAME = /^[a-zA-Z0-9_-]{1,128}$/u;
+const MOST_NAMES = 100;
+
+/** The names `value` lists, each a string of at most 128 characters; null when it lists none such. */
+function names(value: unknown): string[] | null {
+  return Array.isArray(value) &&
+    value.length <= MOST_NAMES &&
+    value.every(
+      (name) => typeof name === "string" && name !== "" && name.length <= 128,
+    )
+    ? [...new Set(value as string[])]
+    : null;
+}
+
+function copyReadOf(input: Record<string, unknown>): CopyRead | null {
+  if (input.kind === "teams") return { kind: "teams" };
+  const { queue } = input;
+  const assignees = names(input.assignees);
+  const states = names(input.states);
+  if (
+    typeof queue !== "string" ||
+    !NAME.test(queue) ||
+    assignees === null ||
+    states === null
+  )
+    return null;
+  return { kind: "queue-rows", queue: queue.toUpperCase(), assignees, states };
+}
+
+/** Why `auth` may not read `read`; null when it may. The watch credential reads pull requests only. */
+function copyReadRefusal(read: CopyRead, auth: Authorized): string | null {
+  const allowed =
+    read.kind === "teams"
+      ? linearTeams(auth.scope).length > 0
+      : scopeCovers(auth.scope, DIRECTORY_PARTITION, read.queue);
+  if (!allowed) return "a requested target is outside the approved scope";
+  return auth.kind === "watch"
+    ? "the watch credential reads pull requests only"
+    : null;
+}
+
+/** One target of a host's read, parsed and checked against its scope; the refusal when it is not one. */
+function parseTarget(
+  input: unknown,
+  auth: Authorized,
+): ReadTarget | CopyRead | HubResponse {
+  const object = asObject(input);
+  if (object?.kind === "teams" || object?.kind === "queue-rows") {
+    const read = copyReadOf(object);
+    if (read === null)
+      return codedResponse(
+        400,
+        "invalid-target",
+        "a queue-rows read names a team key, and up to 100 assignees and states",
+      );
+    const refused = copyReadRefusal(read, auth);
+    return refused === null
+      ? read
+      : codedResponse(403, "outside-scope", refused);
+  }
+  const target = targetOf(input);
+  if (!target)
+    return codedResponse(
+      400,
+      "invalid-target",
+      "read targets must name a repository, pull request, GitHub issue, Linear queue or Linear issue",
+    );
+  const refused = refusal(target, auth);
+  return refused === null
+    ? target
+    : codedResponse(403, "outside-scope", refused);
+}
+
+/** A read the copy answers alone: the teams, or a queue's rows. */
+async function fromCopy(
+  ports: ReadPorts,
+  queues: readonly string[],
+  context: UnitContext,
+  auth: Authorized,
+  read: CopyRead,
+  notOlderThan: number,
+): Promise<Outcome<CopyResult>> {
+  // The served teams of the host's approved scope: nothing of another team leaves the hub.
+  const visible = linearTeams(auth.scope).filter((team) =>
+    queues.includes(team),
+  );
+  const answer =
+    read.kind === "teams"
+      ? await teamsAnswer(ports, context, visible)
+      : await queueRowsAnswer(ports, context, read, visible);
+  const fresh =
+    answer.ok &&
+    answer.value.confirmedAt !== null &&
+    answer.value.confirmedAt >= notOlderThan;
+  ports.observability.metric(context, {
+    name: METRIC.readTargets,
+    value: 1,
+    at: ports.clock.now(),
+    labels: {
+      host: auth.host,
+      caller: auth.kind === "watch" ? "pass" : "host",
+      served: fresh ? "copy" : "stale",
+    },
+  });
+  return answer.ok ? ok({ copy: answer.value }) : answer;
+}
+
 function refreshFailed({
   code,
   until,
@@ -191,9 +318,11 @@ function refreshFailed({
 }
 
 function propagatedFailure(
-  results: readonly Outcome<ReadResult>[],
+  results: readonly Outcome<ReadResult | CopyResult>[],
 ): Outcome<HubResponse> | null {
-  let first: Extract<Outcome<ReadResult>, { ok: false }> | undefined;
+  let first:
+    | Extract<Outcome<ReadResult | CopyResult>, { ok: false }>
+    | undefined;
   for (const result of results) {
     if (result.ok) continue;
     first ??= result;
@@ -214,7 +343,7 @@ interface FailureEntry {
 /** The `failures` entry of the target at `index`, read as `read`; null when its refresh did not fail. */
 function failureEntry(
   index: number,
-  { failure, resetAt, cause, marked }: ReadResult,
+  { failure, resetAt, cause, marked }: ReadResult | CopyResult,
 ): FailureEntry | null {
   if (failure === undefined) return null;
   return {
@@ -227,15 +356,15 @@ function failureEntry(
 }
 
 function readResponse(
-  results: readonly Outcome<ReadResult>[],
+  results: readonly Outcome<ReadResult | CopyResult>[],
 ): Outcome<HubResponse> {
   const failure = propagatedFailure(results);
   if (failure) return failure;
-  const targets: Array<HeldTarget | null> = [];
+  const targets: Array<HeldTarget | QueueRowsAnswer | null> = [];
   const resets: number[] = [];
   const failures: FailureEntry[] = [];
   for (const result of results) {
-    const read: ReadResult = result.ok
+    const read: ReadResult | CopyResult = result.ok
       ? result.value
       : { copy: null, ...refreshFailed({ code: "unreachable" }) };
     const entry = failureEntry(targets.length, read);
@@ -381,6 +510,7 @@ export function hostWorldReader(
   ports: ReadPorts,
   reader: WorldReader,
   storageFailure?: (thrown: unknown) => "busy" | "unavailable" | null,
+  queues: readonly string[] = [],
 ) {
   const load = (context: UnitContext, partition: string, targets: string[]) =>
     ports.storage.run(context, partition, readWorldTargets, {
@@ -630,30 +760,25 @@ export function hostWorldReader(
         ),
       );
     }
-    const parsed: ReadTarget[] = [];
+    const parsed: Array<ReadTarget | CopyRead> = [];
     for (const input of targets) {
-      const target = targetOf(input);
-      if (!target)
-        return ok(
-          codedResponse(
-            400,
-            "invalid-target",
-            "read targets must name a repository, pull request, GitHub issue, Linear queue or Linear issue",
-          ),
-        );
-      const refused = refusal(target, auth);
-      if (refused !== null)
-        return ok(codedResponse(403, "outside-scope", refused));
+      const target = parseTarget(input, auth);
+      if ("status" in target) return ok(target);
       parsed.push(target);
     }
     const refreshUntil = Math.min(
       context.deadlineAt - REPLY_MARGIN_MS,
       ports.clock.now() + REFRESH_MS,
     );
-    const partitions = loadPartitions(context, parsed);
+    const readTargets = parsed.filter(
+      (target): target is ReadTarget => "partition" in target,
+    );
+    const partitions = loadPartitions(context, readTargets);
     return readResponse(
       await Promise.all(
         parsed.map(async (target) => {
+          if (!("partition" in target))
+            return fromCopy(ports, queues, context, auth, target, notOlderThan);
           const loaded = await partitions.get(target.partition);
           return one(
             context,

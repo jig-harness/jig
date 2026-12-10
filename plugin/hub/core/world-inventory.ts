@@ -8,35 +8,44 @@ import {
 } from "./operations.ts";
 import { DIRECTORY_PARTITION } from "./partitions.ts";
 import type { UnitContext } from "./unit.ts";
-import { queueTarget } from "./world-operations.ts";
+import { queueTarget, type TargetWrite } from "./world-operations.ts";
 import { finishWorldInventory } from "./world-read-write.ts";
 import type { WorldReader } from "./world-reader.ts";
 import { drift, keepRead, type WorldJobPorts } from "./world-refresh.ts";
 
+/** How long a stopped inventory may be resumed before it starts again. */
 const INVENTORY_MS = 15 * 60_000;
 const PAGE_LIMIT = 500;
 
-type Progress = {
+export type InventoryProgress = {
   readonly startedAt: number;
   readonly cursor: string | null;
   readonly seen: readonly string[];
 };
-type PageResult =
+export type PageResult =
   | Outcome<{ readonly done: boolean }>
   | { readonly ok: false; readonly failure: OutboundFailure };
 
+/** One page of a checkpointed inventory: the next progress, or null after the last page. */
+export type InventoryStep = (
+  progress: InventoryProgress,
+) => Promise<
+  | Outcome<InventoryProgress | null>
+  | { readonly ok: false; readonly failure: OutboundFailure }
+>;
+
 /**
- * Read one page under the queue's shared read lease. Both the sweep and
- * host read-throughs advance the same durable cursor, including across requests.
+ * Read one page of the inventory `job` under its durable checkpoint, done
+ * once one finished since `completedSince`. Both the sweep and host
+ * read-throughs advance the same cursor, including across requests.
  */
-export async function stepWorldInventory(
+export async function stepInventory(
   ports: WorldJobPorts,
-  reader: WorldReader,
   context: UnitContext,
-  team: string,
-  completedSince?: number,
+  job: string,
+  completedSince: number | undefined,
+  page: InventoryStep,
 ): Promise<PageResult> {
-  const job = queueTarget(team);
   if (completedSince !== undefined) {
     const prior = await ports.storage.run(
       context,
@@ -51,10 +60,10 @@ export async function stepWorldInventory(
   const taken = await takeCheckpoint(ports, context, job);
   if (!taken.ok) return taken;
   const { holder, progress } = taken.value;
-  const advanced = await inventoryPage(ports, reader, context, team, progress);
+  const advanced = await page(progress);
   if (advanced.ok && advanced.value === null)
     return completeInventory(ports, context, job, holder);
-  // Release the queue checkpoint on a normal refusal, retaining its cursor.
+  // Release the checkpoint on a normal refusal, retaining its cursor.
   const saved = await rememberPage(
     ports,
     context,
@@ -66,11 +75,72 @@ export async function stepWorldInventory(
   return advanced.ok ? ok({ done: false }) : advanced;
 }
 
+/** Read one page of team `team`'s issue inventory under the queue's checkpoint. */
+export function stepWorldInventory(
+  ports: WorldJobPorts,
+  reader: WorldReader,
+  context: UnitContext,
+  team: string,
+  completedSince?: number,
+): Promise<PageResult> {
+  return stepInventory(
+    ports,
+    context,
+    queueTarget(team),
+    completedSince,
+    (progress) => inventoryPage(ports, reader, context, team, progress),
+  );
+}
+
+/**
+ * Keep one page's writes as read at `at` and advance the cursor past it:
+ * the next progress, or null after the last page. A cursor seen before, or
+ * one past `limit` pages, fails as `overCap` says.
+ */
+export async function keepPage(
+  ports: WorldJobPorts,
+  context: UnitContext,
+  progress: InventoryProgress,
+  page: {
+    readonly writes: readonly TargetWrite[];
+    readonly next: string | null;
+  },
+  at: number,
+  limit: number,
+  overCap:
+    | { readonly ok: false; readonly failure: OutboundFailure }
+    | Outcome<never>,
+): Promise<
+  | Outcome<InventoryProgress | null>
+  | { readonly ok: false; readonly failure: OutboundFailure }
+> {
+  const { next } = page;
+  if (
+    next !== null &&
+    (progress.seen.length >= limit || progress.seen.includes(next))
+  )
+    return overCap;
+  const saved = await keepRead(
+    ports,
+    context,
+    DIRECTORY_PARTITION,
+    page.writes,
+    at,
+    true,
+  );
+  if (!saved.ok) return saved;
+  return ok(
+    next === null
+      ? null
+      : { ...progress, cursor: next, seen: [...progress.seen, next] },
+  );
+}
+
 async function takeCheckpoint(
   ports: WorldJobPorts,
   context: UnitContext,
   job: string,
-): Promise<Outcome<{ holder: string; progress: Progress }>> {
+): Promise<Outcome<{ holder: string; progress: InventoryProgress }>> {
   const now = ports.clock.now();
   const holder = crypto.randomUUID();
   const taken = await ports.storage.run(
@@ -87,7 +157,7 @@ async function takeCheckpoint(
   if (!taken.ok) return taken;
   if (!taken.value.taken)
     return failed("lease-lost", "the Linear inventory checkpoint is held");
-  const stored = taken.value.progress as Progress | null;
+  const stored = taken.value.progress as InventoryProgress | null;
   const progress =
     stored && now - stored.startedAt < INVENTORY_MS
       ? stored
@@ -118,7 +188,7 @@ async function rememberPage(
   context: UnitContext,
   job: string,
   holder: string,
-  progress: Progress,
+  progress: InventoryProgress,
 ): Promise<Outcome<void>> {
   const saved = await ports.storage.run(
     context,
@@ -144,35 +214,27 @@ async function inventoryPage(
   reader: WorldReader,
   context: UnitContext,
   team: string,
-  progress: Progress,
+  progress: InventoryProgress,
 ): Promise<
-  | Outcome<Progress | null>
+  | Outcome<InventoryProgress | null>
   | { readonly ok: false; readonly failure: OutboundFailure }
 > {
   const at = ports.clock.now();
   const page = await reader.inventory(context, team, progress.cursor);
   if (!page.ok) return page;
-  const next = page.value.next;
-  if (
-    next !== null &&
-    (progress.seen.length >= PAGE_LIMIT || progress.seen.includes(next))
-  )
-    return failed(
-      "invalid",
-      "the Linear inventory cursor repeated or exceeded its cap",
-    );
-
-  const saved = await keepRead(
+  const kept = await keepPage(
     ports,
     context,
-    DIRECTORY_PARTITION,
-    page.value.writes,
+    progress,
+    page.value,
     at,
-    true,
+    PAGE_LIMIT,
+    failed(
+      "invalid",
+      "the Linear inventory cursor repeated or exceeded its cap",
+    ),
   );
-  if (!saved.ok) return saved;
-  if (next !== null)
-    return ok({ ...progress, cursor: next, seen: [...progress.seen, next] });
+  if (!kept.ok || kept.value !== null) return kept;
 
   const finish = await finishWorldInventory(
     ports,

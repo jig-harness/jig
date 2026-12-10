@@ -40,6 +40,10 @@ const TARGET_KEY =
   "world_targets USING INDEX sqlite_autoindex_world_targets_1 (partition=? AND target=?)";
 const FACTS_KEY =
   "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=?)";
+const FACT_KEY =
+  "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=? AND target=? AND fact=?)";
+const SCOPE_KEY =
+  "world_targets USING INDEX world_targets_scope (partition=? AND kind=? AND scope=?)";
 const times = (count: number, search: string) =>
   Array.from({ length: count }, () => search);
 const sample = (input: unknown, searches: readonly string[]) => [
@@ -129,6 +133,39 @@ export const WORLD_SAMPLES: Record<string, readonly WorldSample[]> = {
   ]),
   readWorldTargets: sample({ targets: ["pull:1"] }, [TARGET_KEY, FACTS_KEY]),
   takeWorldRate: sample({ key: "host", windowAt: T0, cap: 30 }, []),
+  clearUnseenRows: sample({ scope: "ENG", before: T0, now: T0 }, [
+    ...BUMP_SEARCHES,
+    `world_facts EXISTS ${FACT_KEY.slice("world_facts ".length)}`,
+    ...times(6, FACT_KEY),
+    ...times(2, SCOPE_KEY),
+  ]),
+  markRowDependents: sample(
+    {
+      embedded: ["ENG-1"],
+      issues: ["ENG-2"],
+      except: "linear:x",
+      now: T0,
+      limit: 100,
+    },
+    // Counted by team first, then marked: twice, every fact of the
+    // directory, since a row names an issue only in its value.
+    [
+      ...times(2, TARGET_KEY),
+      ...times(
+        2,
+        "world_facts USING INDEX sqlite_autoindex_world_facts_1 (partition=?)",
+      ),
+    ],
+  ),
+  readQueueRows: sample(
+    { scope: "ENG", assignees: ["u1"], states: ["Todo"], limit: 250 },
+    [...times(3, FACT_KEY), ...times(2, SCOPE_KEY)],
+  ),
+  // The Linear issues of the directory, each one's key read from its facts.
+  readEmbeddedIssues: sample({ keys: ["ENG-1"] }, [
+    ...times(3, FACT_KEY),
+    "world_targets USING INDEX world_targets_scope (partition=? AND kind=?)",
+  ]),
 };
 
 /** The plans of a trim of the windowed counts and of closed work. */

@@ -830,3 +830,23 @@ test("a pull request delivery keeps its assignees and clears them when unassigne
     [],
   );
 });
+
+test("an issue delivery marks its issue to be read, so its queue row follows it", async () => {
+  harness = intakeHarness();
+  const { ports } = harness;
+  expect(
+    (await harness.linear(issue(ports.clock.now(), "ENG"), "update")).status,
+  ).toBe(202);
+  expect(await apply()).toEqual(ok(undefined));
+  const due = () =>
+    runUnit(ports, { name: "test-due", timeoutMs: 1000 }, (context) =>
+      ports.storage.run(context, DIRECTORY_PARTITION, takeDueRead, {
+        now: ports.clock.now(),
+      }),
+    );
+  expect(await due()).toEqual(ok(null));
+  ports.advance(10_000);
+  expect(await due()).toEqual(
+    ok({ target: issueTarget(ISSUE), kind: "linear" }),
+  );
+});

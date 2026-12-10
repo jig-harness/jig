@@ -1,11 +1,18 @@
-import { ok } from "../../shared/outcome.ts";
+import { ok, type Outcome } from "../../shared/outcome.ts";
 import type { HubPorts } from "./ports.ts";
 import { DIRECTORY_PARTITION } from "./partitions.ts";
 import type { UnitContext } from "./unit.ts";
+import { record } from "./world-facts.ts";
 import {
+  markRowDependents,
   queueTarget,
+  readWorldTargets,
+  ROWS_STALE,
+  rowsTarget,
   removeUnswept,
+  ROW_FACT,
   writeWorld,
+  type FactWrite,
   type TargetWrite,
 } from "./world-operations.ts";
 
@@ -94,16 +101,160 @@ export async function persistWorldRead(
     changed.push(...saved.value.changed);
   }
 
+  const before = await heldKeys(ports, context, partition, target);
+  if (!before.ok) return before;
   const confirmed = await ports.storage.run(context, partition, writeWorld, {
     writes: writes.filter((value) => value.target === target),
     read,
     now: ports.clock.now(),
     applied: [],
   });
-  return confirmed.ok
-    ? ok({
-        ...confirmed.value,
-        changed: [...changed, ...confirmed.value.changed],
-      })
-    : confirmed;
+  if (!confirmed.ok) return confirmed;
+  const dependents = await markDependents(
+    ports,
+    context,
+    { partition, target, before: before.value },
+    writes,
+    confirmed.value.changed,
+  );
+  if (!dependents.ok) return dependents;
+  return ok({
+    ...confirmed.value,
+    changed: [...changed, ...confirmed.value.changed],
+  });
 }
+
+/** The text at `path` in `value`, or null. */
+function textAt(value: unknown, path: readonly string[]): string | null {
+  let at = value;
+  for (const field of path) at = record(at)?.[field];
+  return typeof at === "string" ? at : null;
+}
+
+/** The text `name`'s field `path` holds in `facts`, or null. */
+function textOf(
+  facts: readonly FactWrite[],
+  name: string,
+  path: readonly string[],
+): string | null {
+  let value: unknown = facts.find((fact) => fact.fact === name)?.value;
+  for (const field of path) value = record(value)?.[field];
+  return typeof value === "string" ? value : null;
+}
+
+/** A Linear issue's key and its row's parent's key, as the copy holds them; null for another target. */
+interface IssueKeys {
+  readonly key: string | null;
+  readonly parent: string | null;
+}
+
+/** The keys issue `target` holds before a read writes it: so a moved key or parent marks the rows that named the old one. */
+async function heldKeys(
+  ports: Pick<HubPorts, "storage">,
+  context: UnitContext,
+  partition: string,
+  target: string,
+): Promise<Outcome<IssueKeys | null>> {
+  if (partition !== DIRECTORY_PARTITION || !target.startsWith("linear:"))
+    return ok(null);
+  const held = await ports.storage.run(context, partition, readWorldTargets, {
+    targets: [target],
+  });
+  if (!held.ok) return held;
+  const facts = held.value[0]?.facts ?? {};
+  return ok({
+    key: textAt(facts.issue?.value, ["identifier"]),
+    parent: textAt(facts[ROW_FACT]?.value, ["parent", "identifier"]),
+  });
+}
+
+/**
+ * The keys whose rows a read of Linear issue `target` moved: its key and
+ * its parent's, before and after the read; null when the read moved
+ * neither its row nor its key nor its place.
+ */
+function movedKeys(
+  read: { target: string; before: IssueKeys | null },
+  writes: readonly TargetWrite[],
+  changed: readonly {
+    readonly target: string;
+    readonly facts: readonly string[];
+  }[],
+): { keys: string[]; parents: string[] } | null {
+  const { target, before } = read;
+  if (before === null) return null;
+  const write = writes.find((one) => one.target === target);
+  const facts = write?.facts ?? [];
+  const key = textOf(facts, "issue", ["identifier"]);
+  const parent = textOf(facts, ROW_FACT, ["parent", "identifier"]);
+  const moved =
+    changed.some(
+      (one) => one.target === target && one.facts.includes(ROW_FACT),
+    ) ||
+    write?.placement?.departed === true ||
+    key !== before.key ||
+    parent !== before.parent;
+  if (!moved) return null;
+  const known = (values: (string | null)[]) => [
+    ...new Set(values.filter((value): value is string => value !== null)),
+  ];
+  return {
+    keys: known([before.key, key]),
+    parents: known([before.parent, parent]),
+  };
+}
+
+/**
+ * After a read moved issue `target`'s row, its key or its place, mark the
+ * rows that carry part of it: each that names it, by its key before or
+ * after, as a related issue or a parent, and its parent's before and after,
+ * whose open children it may have left.
+ */
+async function markDependents(
+  ports: Pick<HubPorts, "storage" | "clock">,
+  context: UnitContext,
+  read: { partition: string; target: string; before: IssueKeys | null },
+  writes: readonly TargetWrite[],
+  changed: readonly {
+    readonly target: string;
+    readonly facts: readonly string[];
+  }[],
+): Promise<Outcome<void>> {
+  const moved = movedKeys(read, writes, changed);
+  if (moved === null) return ok(undefined);
+  const now = ports.clock.now();
+  const marked = await ports.storage.run(
+    context,
+    read.partition,
+    markRowDependents,
+    {
+      embedded: moved.keys,
+      issues: moved.parents,
+      except: read.target,
+      now,
+      limit: DEPENDENTS_MARKED,
+    },
+  );
+  if (!marked.ok) return marked;
+  if (marked.value.over.length === 0) return ok(undefined);
+  // Too many rows carry this issue to read each: their teams' queues read as
+  // behind until the next rows inventory reads them all.
+  const stale = await ports.storage.run(context, read.partition, writeWorld, {
+    writes: marked.value.over.map((team) => ({
+      target: rowsTarget(team),
+      kind: "linear" as const,
+      facts: [{ fact: ROWS_STALE, value: now, version: now }],
+    })),
+    read: null,
+    now,
+    applied: [],
+  });
+  return stale.ok ? ok(undefined) : stale;
+}
+
+/**
+ * The most rows one change marks to be read: an issue more rows carry (an
+ * epic with many children) marks none, and leaves them to the hourly rows
+ * inventory, which reads 25 a request instead of one.
+ */
+const DEPENDENTS_MARKED = 100;

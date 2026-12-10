@@ -30,6 +30,7 @@ import {
 import { listenerHandlers } from "../../core/routes.ts";
 import type { UnitContext } from "../../core/unit.ts";
 import { hostWorldReader } from "../../core/world-host-read.ts";
+import { NO_LINEAR_ROWS } from "./linear-stubs.ts";
 import {
   readWorldTargets,
   takeDueRead,
@@ -793,6 +794,7 @@ test("the queue's watermark and member list come from the full paged inventory",
   try {
     const cursors: Array<string | null> = [];
     const read = hostWorldReader(ports, {
+      ...NO_LINEAR_ROWS,
       read: async () => {
         throw new Error("a queue uses the inventory");
       },

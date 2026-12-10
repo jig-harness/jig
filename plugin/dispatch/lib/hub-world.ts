@@ -33,11 +33,13 @@
  *   catalog are read through the checkout's clone (`clone-reads.ts`).
  *   The forge's login stays a host read: it names the host's own credential,
  *   which the hub never sees.
- * - **The tracker's queues**: board-less GitHub Issues queues are served from
- *   the hub's copy (`hub-github-tracker.ts`), under the 2026-12-07 ruling (1B)
- *   and ADR-0016 v1.6. GitHub Issues queues that name a project board, Linear
- *   queues and Jira queues stay on the direct view. Launch-time checks at use
- *   always run on the direct tracker beneath the wrapper.
+ * - **The tracker's queues**: board-less GitHub Issues queues
+ *   (`hub-github-tracker.ts`, under the 2026-12-07 ruling 1B and ADR-0016
+ *   v1.6) and Linear queues the hub can show whole and equal to what the
+ *   host's own key reads (`hub-tracker.ts`) are served from the hub's copy.
+ *   GitHub Issues queues that name a project board and Jira queues stay on
+ *   the direct view. Launch-time checks at use always run on the direct
+ *   tracker beneath the wrapper (`directTrackerOf`).
  *
  * Any read the hub does not answer, or answers without a copy inside the
  * bound, or holds only in part or out of date, is made by the direct view
@@ -72,6 +74,7 @@ import {
   readHubPulls,
 } from "./hub-forge.ts";
 import { wrapGitHubTracker } from "./hub-github-tracker.ts";
+import { serveLinearQueues } from "./hub-tracker.ts";
 import type { HubHeld, HubTick } from "./hub-tick.ts";
 import { pool } from "./pool.ts";
 import { trackerConfigOf } from "./section.ts";
@@ -415,6 +418,18 @@ export function hubWorldView(
         if (wrapped === null) continue;
         one.tracker = wrapped.tracker;
         trackerSessions.set(one.repo.path, wrapped.notServed);
+      }
+      // Only an enrolled tick's own view serves its Linear queues from the copy.
+      if (own !== undefined) {
+        const linearNotes = await serveLinearQueues(
+          hub,
+          opened,
+          context,
+          undefined,
+          own.bound,
+        );
+        for (const [path, notes] of linearNotes)
+          trackerSessions.set(path, notes);
       }
       // Only repositories that made it through open and locking need their pulls.
       await Promise.all([

@@ -405,7 +405,9 @@ export async function startHub(
             const code = sqlite.classify(thrown);
             return code === "busy" || code === "unavailable" ? code : null;
           },
+          settings.webhookSources.linear?.queues ?? [],
         ),
+        linearQueues: (settings.webhookSources.linear?.queues.length ?? 0) > 0,
         changes: hostChanges({ ports: hostBase, identity: identity.value }),
         health: observer.hostHealth,
       }),

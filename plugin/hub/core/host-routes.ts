@@ -30,6 +30,7 @@ import {
   DRIVE_POLLS_CAPABILITY,
   DRIVE_POLLS_KIND,
   LINE_PART_CAPABILITY,
+  LINEAR_QUEUES_CAPABILITY,
   readHello,
   readReport,
   type ReportRecord,
@@ -69,6 +70,8 @@ interface HostOptions {
   readonly releaseAt: number;
   /** The world view's `read` (`world-host-read.ts`), which the watch credential may call too, for pull requests only. */
   readonly readWorld?: HostCall;
+  /** Whether `read` answers Linear queue rows and teams: the hub serves a Linear queue. */
+  readonly linearQueues?: boolean;
   /** The change feed (`changes.ts`), which the watch credential may call too. */
   readonly changes?: HostCall;
   /** The hub's `health` (`health.ts`), which the watch credential may call too. */
@@ -112,6 +115,24 @@ async function budgetsFor(
   return null;
 }
 
+/** Capabilities a hub's `hello` answer advertises beside base reports. */
+function capabilitiesOf(
+  budgets: BudgetCounts | null,
+  readWorld: HostCall | undefined,
+  linearQueues: boolean | undefined,
+  changes: HostCall | undefined,
+): string[] {
+  return [
+    "report-v1",
+    DRIVE_POLLS_CAPABILITY,
+    LINE_PART_CAPABILITY,
+    ...(budgets ? [BUDGET_COUNTS_CAPABILITY] : []),
+    ...(readWorld ? ["read-v1"] : []),
+    ...(readWorld && linearQueues === true ? [LINEAR_QUEUES_CAPABILITY] : []),
+    ...(changes ? ["changes-v1"] : []),
+  ];
+}
+
 async function hello({
   ports,
   identity,
@@ -122,6 +143,7 @@ async function hello({
   bearer,
   body,
   readWorld,
+  linearQueues,
   changes,
 }: AuthContext): Answer {
   const value = readHello(body);
@@ -151,14 +173,7 @@ async function hello({
   const budgets = await budgetsFor(ports, context, auth, request.receivedAt);
   const result = {
     host: auth.host,
-    capabilities: [
-      "report-v1",
-      DRIVE_POLLS_CAPABILITY,
-      LINE_PART_CAPABILITY,
-      ...(budgets ? [BUDGET_COUNTS_CAPABILITY] : []),
-      ...(readWorld ? ["read-v1"] : []),
-      ...(changes ? ["changes-v1"] : []),
-    ],
+    capabilities: capabilitiesOf(budgets, readWorld, linearQueues, changes),
     repositories: value.repositories.filter((repo) =>
       auth.scope.repositories.includes(repo),
     ),

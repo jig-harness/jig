@@ -44,6 +44,7 @@ import { APPLY_JOB } from "../core/webhooks.ts";
 import { hostWorldReader } from "../core/world-host-read.ts";
 import { type TargetWrite, writeWorld } from "../core/world-operations.ts";
 import type { WorldReader } from "../core/world-reader.ts";
+import { NO_LINEAR_ROWS } from "../storage/__tests__/linear-stubs.ts";
 import {
   ACTIVE_JOB,
   reconciliationHandler,
@@ -355,6 +356,7 @@ export async function worldPasses(rec: Recorder): Promise<void> {
     );
     let draft = false;
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (_context, input) =>
         ok({
           writes:
