@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.402.1] - 2026-12-10
+
+### Fixed
+
+- Dispatcher ticks reuse tracker comments for needs, dependency states for pickup holds, and ready-pool blocker reads while the tracker reports those items unchanged. The full refresh reads them again every 15 minutes.
+
 ## [0.402.0] - 2026-12-10
 
 ### Added
@@ -14468,7 +14474,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.402.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.402.1...HEAD
+[0.402.1]: https://github.com/jig-harness/jig/compare/v0.402.0...v0.402.1
 [0.402.0]: https://github.com/jig-harness/jig/compare/v0.401.0...v0.402.0
 [0.401.0]: https://github.com/jig-harness/jig/compare/v0.400.0...v0.401.0
 [0.400.0]: https://github.com/jig-harness/jig/compare/v0.399.1...v0.400.0
