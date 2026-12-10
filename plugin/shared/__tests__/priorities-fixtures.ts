@@ -52,6 +52,27 @@ export function record(over: Partial<PrioritiesRecord> = {}): PrioritiesRecord {
   };
 }
 
+/**
+ * A repository record for `scope` whose three objectives each select the label
+ * `id`, the shape a tracker labels its lane work with.
+ */
+export function labelRecord(scope: string): PrioritiesRecord {
+  const objectives: PrioritiesRecord["objectives"] = (
+    ["core", "tactical", "peripheral"] as const
+  ).map((cls) => {
+    const id = `${cls}-goal`;
+    return {
+      id,
+      class: cls,
+      purpose: `the ${id} purpose`,
+      endState: `the ${id} end state`,
+      owner: "maintainers",
+      epics: [{ scope, labels: [id] }],
+    };
+  });
+  return { level: "repository", scope, revision: 1, objectives };
+}
+
 export function objective(
   id: string,
   cls: "core" | "tactical" | "peripheral",
