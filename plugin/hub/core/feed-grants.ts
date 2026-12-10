@@ -32,7 +32,7 @@ export function normalizeGrantRepositories(
   if (repositories === "all") return "all";
   return [
     ...new Set(repositories.map((repo) => repo.trim().toLowerCase())),
-  ].sort();
+  ].sort((a, b) => a.localeCompare(b));
 }
 
 /** Canonical storage encoding for `hub_viewer_grants.repositories`. */
@@ -59,7 +59,7 @@ export function parseGrantRepositories(
     if (slug === null) return null;
     slugs.push(slug);
   }
-  return [...new Set(slugs)].sort();
+  return [...new Set(slugs)].sort((a, b) => a.localeCompare(b));
 }
 
 /** Whether `grant` permits reading facts for `repository`. */
@@ -83,7 +83,7 @@ export function filterGrantRepositories(
       kept.push(normalized);
     }
   }
-  return kept.sort();
+  return kept.sort((a, b) => a.localeCompare(b));
 }
 
 /** Whether `grant` can see at least one repository of a host. */
@@ -135,7 +135,9 @@ export function diffViewerGrants(
   const currValues = new Map(
     current.map((g) => [g.viewer, normalizeGrantRepositories(g.repositories)]),
   );
-  const viewers = [...new Set([...prevMap.keys(), ...currMap.keys()])].sort();
+  const viewers = [...new Set([...prevMap.keys(), ...currMap.keys()])].sort(
+    (a, b) => a.localeCompare(b),
+  );
   const changes: GrantChange[] = [];
   for (const viewer of viewers) {
     const beforeRaw = prevMap.get(viewer);

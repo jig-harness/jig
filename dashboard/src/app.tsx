@@ -683,15 +683,19 @@ function Colophon({ view, token }: { view: PageView; token: string }) {
     line?.hosts !== undefined
       ? `${line.hosts.length} ${line.hosts.length === 1 ? "host" : "hosts"} via hub${line.hubHealth ? ` (${line.hubHealth.class})` : ""}`
       : "this host";
+  const schemaName =
+    line?.hosts === undefined ? "database schema" : "hub database schema";
   return (
     <div className="colophon m">
       <span>{hostSummary}</span>
       {version === null || answer === null ? null : (
         <>
           <span>{version}</span>
-          <span>database schema {answer.schema}</span>
+          <span>
+            {schemaName} {answer.schema}
+          </span>
           <CopyButton
-            text={`${version}, database schema ${answer.schema}`}
+            text={`${version}, ${schemaName} ${answer.schema}`}
             idle="Copy versions"
           />
         </>

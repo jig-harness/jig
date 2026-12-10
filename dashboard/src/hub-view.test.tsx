@@ -206,6 +206,11 @@ function renderInProvider(ui: ReactNode): string {
   }
 }
 
+// Any case and quoting; the page's own icons are `<svg>`, so only a handler
+// on one counts.
+const ACTIVE_ELEMENT = /<(?:script|img|iframe)[\s/>]|<svg[^>]*\son[a-z]+=/i;
+const ACTIVE_LINK = /(?:href|src)\s*=\s*["']?\s*(?:javascript|data):/i;
+
 describe("multi-host hub dashboard UI", () => {
   test("renders Needs you across two hosts with host stamps and renders reported markup as inert text", () => {
     const line = multiHostLine();
@@ -222,23 +227,20 @@ describe("multi-host hub dashboard UI", () => {
     expect(html).toContain('data-host="worker-east"');
     expect(html).toContain('data-host="worker-west"');
     // Reported HTML markup must be escaped as inert text, never raw elements or javascript: hrefs.
-    expect(html).not.toContain("<script>");
-    expect(html).not.toContain("<img ");
-    expect(html).not.toContain("<svg onload");
-    expect(html).not.toContain('href="javascript:');
+    expect(html).not.toMatch(ACTIVE_ELEMENT);
+    expect(html).not.toMatch(ACTIVE_LINK);
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
 
     // DecisionText also neutralizes markup in reported comments.
     const decisionHtml = renderToStaticMarkup(
       <DecisionText
         source={
-          "Comment: <script>alert(1)</script> <img src=x onerror=alert(1)> [bad](javascript:alert(1))"
+          "Comment: <script>alert(1)</script> <img src=x onerror=alert(1)> [bad](JavaScript:alert(1)) [worse](data:text/html,<b>x</b>)"
         }
       />,
     );
-    expect(decisionHtml).not.toContain("<script>");
-    expect(decisionHtml).not.toContain("<img ");
-    expect(decisionHtml).not.toContain('href="javascript:');
+    expect(decisionHtml).not.toMatch(ACTIVE_ELEMENT);
+    expect(decisionHtml).not.toMatch(ACTIVE_LINK);
     expect(decisionHtml).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
   });
 

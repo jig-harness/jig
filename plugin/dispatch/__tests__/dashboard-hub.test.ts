@@ -10,6 +10,7 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,6 +38,7 @@ import { createStorage } from "../../hub/storage/storage.ts";
 import { serveDashboard, type Dashboard } from "../dashboard.ts";
 import { readerSettings } from "../dashboard-reader.ts";
 import { dashboardSettings } from "../lib/dashboard-config.ts";
+import { hubDashboardSource } from "../lib/dashboard-hub-source.ts";
 import type {
   Answer,
   RowsAnswer,
@@ -368,7 +370,8 @@ describe("dashboard.hub config and hub-sourced dashboard server", () => {
       "worker-east",
       "worker-west",
     ]);
-    expect(state.value.line?.hubHealth?.class).toBeDefined();
+    // A report the hub made, with its own jobs, not an empty default.
+    expect(state.value.line?.hubHealth?.jobs.length).toBeGreaterThan(0);
     expect(
       state.value.line?.needs
         .map((n) => `${n.hostName}:${n.repo}:${n.target}`)
@@ -423,4 +426,132 @@ describe("dashboard.hub config and hub-sourced dashboard server", () => {
     expect(receipt.runId).toBe("run-1");
     expect(receipt.hostName).toBe("worker-east");
   });
+});
+
+interface Asked {
+  readonly path: string;
+  readonly secret: string | null;
+  readonly params: Record<string, unknown>;
+}
+
+/** A loopback stand-in for the hub's feed that records what it was asked. */
+function stubFeed(value: unknown): {
+  origin: string;
+  asked: Asked[];
+  stop: () => void;
+} {
+  const asked: Asked[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const body = (await request.json()) as {
+        params: Record<string, unknown>;
+      };
+      asked.push({
+        path: new URL(request.url).pathname,
+        secret: request.headers.get("x-jig-front-secret"),
+        params: body.params,
+      });
+      return Response.json({ ok: true, value });
+    },
+  });
+  return {
+    origin: `http://127.0.0.1:${server.port}`,
+    asked,
+    stop: () => void server.stop(true),
+  };
+}
+
+const NOW = Date.parse("2026-12-09T12:00:00.000Z");
+const DAY = 86_400_000;
+
+function endedRow(target: string, ageDays: number) {
+  return {
+    kind: "ended",
+    key: target,
+    at: isoFromMs(NOW - ageDays * DAY),
+    repo: "acme/one",
+    stage: "drive",
+    target,
+    record: target,
+    account: "acct",
+    model: "sonnet",
+    durationMs: 900,
+    rounds: 1,
+    class: "merged",
+    reason: "ok",
+  };
+}
+
+describe("hub dashboard source requests", () => {
+  test("posts to /feed once, whichever way the url is spelled", async () => {
+    const stub = stubFeed({ rows: [], total: 0, truncated: false });
+    try {
+      for (const suffix of ["", "/", "/feed", "/feed/"]) {
+        const source = hubDashboardSource({ url: `${stub.origin}${suffix}` });
+        const answer = await source.rows(new URLSearchParams(), NOW, "a@x.com");
+        expect(answer.ok).toBe(true);
+      }
+      expect(stub.asked.map((a) => a.path)).toEqual(
+        Array.from({ length: 4 }, () => "/feed"),
+      );
+    } finally {
+      stub.stop();
+    }
+  });
+
+  test("reads the 14 days before the window and counts only the window", async () => {
+    const stub = stubFeed({
+      rows: [endedRow("PR #1", 1), endedRow("PR #2", 10)],
+      total: 2,
+      truncated: false,
+    });
+    try {
+      const source = hubDashboardSource({ url: stub.origin });
+      const answer = await source.scoreboard(
+        new URLSearchParams({ window: "7d" }),
+        NOW,
+        "a@x.com",
+      );
+      expect(stub.asked[0]?.params.fromMs).toBe(NOW - 21 * DAY);
+      expect(answer.ok && answer.value.from).toBe(isoFromMs(NOW - 7 * DAY));
+      expect(answer.ok && answer.value.rows.map((r) => r.runs)).toEqual([1]);
+    } finally {
+      stub.stop();
+    }
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "sends a private secret file and refuses a shared, empty or linked one",
+    async () => {
+      const dir = makeTempDir("jig-dash-secret-");
+      const good = join(dir, "good");
+      const shared = join(dir, "shared");
+      const empty = join(dir, "empty");
+      const link = join(dir, "link");
+      writeFileSync(good, "s3cret\n", { mode: 0o600 });
+      writeFileSync(shared, "s3cret\n", { mode: 0o600 });
+      chmodSync(shared, 0o644);
+      writeFileSync(empty, "", { mode: 0o600 });
+      symlinkSync(good, link);
+      const stub = stubFeed({ rows: [], total: 0, truncated: false });
+      try {
+        const read = async (secretFile: string) => {
+          const answer = await hubDashboardSource({
+            url: stub.origin,
+            secretFile,
+          }).rows(new URLSearchParams(), NOW, "a@x.com");
+          return answer.ok ? "ok" : answer.failure.code;
+        };
+        expect(await read(good)).toBe("ok");
+        expect(await read(shared)).toBe("hub-secret-permissions");
+        expect(await read(empty)).toBe("hub-secret-empty");
+        expect(await read(link)).toBe("hub-secret-permissions");
+        expect(stub.asked.map((a) => a.secret)).toEqual(["s3cret"]);
+      } finally {
+        stub.stop();
+      }
+    },
+  );
 });

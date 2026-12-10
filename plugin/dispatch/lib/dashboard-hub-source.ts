@@ -9,7 +9,7 @@
  * identity (`X-Jig-Viewer`), so the hub filters every answer by that
  * viewer's grant.
  */
-import { readFileSync, statSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import {
   type FeedHostInfo,
   foldHubSnapshot,
@@ -73,13 +73,26 @@ interface FeedReceiptValue {
 
 function readSecret(file: string | undefined): Outcome<string | null, string> {
   if (file === undefined) return ok(null);
-  const mode = attempt(
+  // lstat, not stat: a link here could name another file of this user, whose
+  // content would then be sent to the hub as the secret.
+  const stats = attempt(
     "hub-secret-unreadable",
     `cannot stat hub feed secret ${file}`,
-    () => statSync(file).mode,
+    () => lstatSync(file),
   );
-  if (!mode.ok) return mode;
-  if (process.platform !== "win32" && (mode.value & 0o077) !== 0)
+  if (!stats.ok) return stats;
+  if (!stats.value.isFile())
+    return failed(
+      "hub-secret-permissions",
+      `hub feed secret ${file} must be a regular file, not a link`,
+    );
+  const uid = process.getuid?.();
+  if (uid !== undefined && stats.value.uid !== uid)
+    return failed(
+      "hub-secret-permissions",
+      `hub feed secret ${file} must be owned by the user the dashboard runs as`,
+    );
+  if (process.platform !== "win32" && (stats.value.mode & 0o077) !== 0)
     return failed(
       "hub-secret-permissions",
       `hub feed secret ${file} must not be readable by group or other users (chmod 600)`,
@@ -96,11 +109,11 @@ function readSecret(file: string | undefined): Outcome<string | null, string> {
 }
 
 function feedTargetUrl(config: DashboardHub): string {
-  if (config.socket !== undefined) return "http://hub/feed";
-  const rawUrl = config.url ?? "";
-  return rawUrl.endsWith("/feed")
-    ? rawUrl
-    : `${rawUrl.replace(/\/+$/u, "")}/feed`;
+  // The host name is a placeholder: the request goes over the Unix socket.
+  if (config.socket !== undefined) return "http://localhost/feed";
+  let url = config.url ?? "";
+  while (url.endsWith("/")) url = url.slice(0, -1);
+  return url.endsWith("/feed") ? url : `${url}/feed`;
 }
 
 function unwrapFeedAnswer<T>(
@@ -136,6 +149,9 @@ async function callHubFeed<T>(
     );
   const secret = readSecret(config.secretFile);
   if (!secret.ok) return secret;
+
+  // The front secret vouches for the viewer header, so this request carries
+  // only what is composed here; never relay an inbound request's headers.
 
   const headers: Record<string, string> = {
     "content-type": "application/json",

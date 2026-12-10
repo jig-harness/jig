@@ -19,6 +19,10 @@ export interface ReceiptRecord {
   readonly receipt: string;
 }
 
+/**
+ * `viewer` scopes the answer only in a hub source, by that viewer's grant. A
+ * local source ignores it and answers for the whole database.
+ */
 export interface DashboardSource {
   state(
     nowMs: number,

@@ -694,8 +694,8 @@ svg.unread { stroke-dasharray: 2.5 2.5; color: var(--muted); }
 .hubHead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
 .hubHead h3 { margin: 0; }
 .hubState { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
-.hubState-degraded, .hubState-stale { border-color: var(--warn); color: var(--warn); }
-.hubState-red { border-color: var(--err); color: var(--err); }
+.hubState-degraded, .hubState-stale { border-color: var(--hl-line); color: var(--hl-line); }
+.hubState-red { border-color: var(--bad); color: var(--bad); }
 .hubHostRow { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--card); }
 .hubHostHead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .hubHostName { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }

@@ -28,7 +28,7 @@ function encodeBase64Url(text: string): string {
   return btoa(binary)
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
-    .replace(/=+$/u, "");
+    .replaceAll("=", "");
 }
 
 /** Portable base64url decoder (no `Buffer`). */
