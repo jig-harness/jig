@@ -453,6 +453,7 @@ function heldTarget(
     departed: row.departed === 1,
     copiedAt: row.copiedAt,
     confirmedAt: row.confirmedAt,
+    ...(row.readDueAt === null ? {} : { readDueAt: row.readDueAt }),
     facts: {},
   };
 }
