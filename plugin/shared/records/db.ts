@@ -644,6 +644,31 @@ export function openReadOnly(
   }
 }
 
+/**
+ * The database at `spec.path` read in place, as a snapshot another process
+ * writes and replaces whole: opened as `openReadOnly` opens it, so nothing is
+ * created, migrated or written, and held as this process's connection while
+ * the file is the one it opened. A file replaced under the same name (written
+ * aside, then renamed over it) is opened afresh on the next call, so the
+ * reader follows the newest snapshot without copying it. `null` when there is
+ * no file. A snapshot in rollback-journal mode, which `VACUUM INTO` writes,
+ * reads from read-only storage; one in WAL mode needs a directory SQLite can
+ * write its shared-memory file to.
+ */
+export function openSnapshot(
+  spec: DatabaseSpec,
+): Outcome<Database | null, OpenCode> {
+  const held = connections.get(spec.path);
+  const reused = held === undefined ? null : cached(spec.path);
+  if (reused !== null && held?.readOnly === true) return ok(reused);
+  if (reused !== null) closeDatabase(spec.path);
+  const opened = openReadOnly(spec);
+  if (!opened.ok) return opened;
+  if (opened.value === null) return ok(null);
+  cacheConnection(spec.path, opened.value.db, true);
+  return ok(opened.value.db);
+}
+
 /** Close and forget this process's connection to `path`, when it holds one. */
 export function closeDatabase(path: string): void {
   connections.get(path)?.db.close();

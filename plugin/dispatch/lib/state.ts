@@ -94,6 +94,7 @@ import {
   openKnownColumns,
   openReader,
   openReadOnly,
+  openSnapshot,
   type ReadOnlyDatabase,
   schemaVersion,
 } from "../../shared/records/db.ts";
@@ -900,6 +901,7 @@ const AFTER_STAGE_COLUMNS: KnownColumns = {
 
 let afterStage = false;
 let reader = false;
+let snapshot = false;
 
 /**
  * Mark this process as a wrapper whose stage has ended: from here on,
@@ -922,6 +924,32 @@ export function enterReader(): void {
   reader = true;
 }
 
+/**
+ * Mark this process as one that reads a snapshot of the state database in
+ * place (a dashboard serving a copy another process writes): from here on,
+ * `stateDb` opens it read-only through the shared module's `openSnapshot`,
+ * never creating, migrating or writing to it, and opens it afresh when the
+ * file is replaced, so the process keeps no copy of its own.
+ */
+export function enterSnapshotReader(): void {
+  snapshot = true;
+}
+
+/** The snapshot reader's connection, or why there is none. */
+function snapshotDb(root: string): Database {
+  const path = statePath(root);
+  const opened = openSnapshot(stateSpec(root));
+  if (opened.ok && opened.value !== null) return opened.value;
+  const reason = opened.ok
+    ? `${path} does not exist; a snapshot reader never creates it`
+    : opened.failure.reason;
+  if (!opened.ok && opened.failure.code === "newer-schema")
+    throw new ExitError(USAGE_EXIT, reason, {
+      cause: new StateVersionError(path, schemaVersion(path) ?? 0, reason),
+    });
+  throw new Defect(reason, opened.ok ? {} : { cause: opened.failure.cause });
+}
+
 /** The database file under a state directory. */
 export function statePath(root = stateRoot()): string {
   return join(root, STATE_FILE);
@@ -942,7 +970,8 @@ function stateSpec(root = stateRoot()): DatabaseSpec {
  * the usage exit (its cause a `StateVersionError`, `newerStateRefusal`) when
  * a newer plugin wrote it and it needs a newer reader, unless this process is
  * a wrapper past its stage and the database keeps the columns it touches
- * (`enterAfterStage`). A process that only reads (`enterReader`) migrates
+ * (`enterAfterStage`). A snapshot reader (`enterSnapshotReader`) opens it
+ * read-only as it is. A process that only reads (`enterReader`) migrates
  * it across additive steps only, and otherwise reads it read-only at the
  * version it is at. A database that cannot
  * be opened at all is a defect here, carrying what the platform threw as its
@@ -950,6 +979,7 @@ function stateSpec(root = stateRoot()): DatabaseSpec {
  */
 export function stateDb(root = stateRoot()): Database {
   const path = statePath(root);
+  if (snapshot) return snapshotDb(root);
   const spec = stateSpec(root);
   const opened = afterStage
     ? openKnownColumns(spec, AFTER_STAGE_COLUMNS)

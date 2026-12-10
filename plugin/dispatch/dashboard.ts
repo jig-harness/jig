@@ -54,7 +54,7 @@ import { hostTimeZone } from "./lib/host-time.ts";
 import { currentMs } from "../shared/time.ts";
 import { readLine, readLineReceipt, stateAnswer } from "./lib/line-store.ts";
 import { authorityAllowed, isLoopback, type Listen } from "./lib/listen.ts";
-import { existingStateDb } from "./lib/state.ts";
+import { enterSnapshotReader, existingStateDb } from "./lib/state.ts";
 import { bindSocket } from "./dashboard-socket.ts";
 import {
   ACT_PATHS,
@@ -345,6 +345,13 @@ export function serveDashboard(options: {
   readChecks?: ChecksReader;
   /** Who may act through the private socket (`dashboard.acts`) and the front's address; no act route when absent. */
   acts?: Omit<ActsOptions, "root" | "now">;
+  /**
+   * Read `root`'s database in place as a snapshot another process writes and
+   * replaces whole (`enterSnapshotReader`, for the whole process): read-only,
+   * from read-only storage too, with no copy kept. A dashboard that reads a
+   * snapshot takes no acts.
+   */
+  snapshot?: boolean;
 }): Dashboard {
   const token =
     options.token === undefined
@@ -355,6 +362,12 @@ export function serveDashboard(options: {
       USAGE_EXIT,
       `the dashboard serves without a token only on a loopback address, not ${options.listen.host}`,
     );
+  if (options.snapshot === true && options.acts !== undefined)
+    throw new ExitError(
+      USAGE_EXIT,
+      "a dashboard that reads a snapshot of the state database takes no acts",
+    );
+  if (options.snapshot === true) enterSnapshotReader();
   const fronts = (options.allowedHosts ?? []).map((name) => name.toLowerCase());
   const root = options.root ?? stateRoot();
   const now = options.now ?? currentMs;
