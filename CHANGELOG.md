@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.406.1] - 2026-12-11
+
+### Fixed
+
+- A `claude-code` provider account no longer refuses every launch after one pass ran in a repository whose settings enable `jig@jig`. Claude Code adds a project-scoped `jig@jig` entry to the profile's `plugins/installed_plugins.json` for that repository, which Jig read as someone else's declaration. Jig now accepts project-scoped entries that name an install it made, moves them to the new install with its own entry on an upgrade, and still refuses an entry naming another install, an entry of another scope, or a second user-scoped entry. **Consumer action:** none.
+
 ## [0.406.0] - 2026-12-11
 
 A dispatch host can now give each account its own pass deadline.
@@ -14697,7 +14703,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.406.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.406.1...HEAD
+[0.406.1]: https://github.com/jig-harness/jig/compare/v0.406.0...v0.406.1
 [0.406.0]: https://github.com/jig-harness/jig/compare/v0.405.9...v0.406.0
 [0.405.9]: https://github.com/jig-harness/jig/compare/v0.405.8...v0.405.9
 [0.405.8]: https://github.com/jig-harness/jig/compare/v0.405.7...v0.405.8
