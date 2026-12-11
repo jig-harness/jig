@@ -575,7 +575,7 @@ is unambiguous either way.
 
 `drive.ts` takes `--escalate-conflicts` only from the dispatcher, for a drive
 on an account that escalates repairs while an account that does not could take
-the pull request's conflict re-drive: the conflict phase then starts no
+the pull request's conflict re-drive and that re-drive is still allowed: the conflict phase then starts no
 `conflict-resolve` pass and no merge, leaves the tree untouched and stops
 [`PR_CONFLICTING`](../../protocol/drive-exits.md) (`9`), whatever
 `DRIVE_PR_CONFLICT_REPAIR_ROUNDS` says; `--dry-run` previews the same skip.

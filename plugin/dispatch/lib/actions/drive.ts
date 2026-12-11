@@ -659,6 +659,7 @@ function driveRecord(
   id: string,
   named: Dispatched,
   heads: string | null,
+  excluded?: ReadonlySet<string>,
 ): LaunchRecord {
   const kind = isTakeover(action) ? "takeover" : "rearm";
   const clone = readCloneKey(repo.path);
@@ -702,7 +703,10 @@ function driveRecord(
     marker: null,
     round: roundOf(pr),
     redrive: action.redrive ?? null,
-    ...conflictHandoff(state, repo.slug, action, slots),
+    ...conflictHandoff(state, repo.slug, action, slots, {
+      head: pr.head,
+      ...(excluded === undefined ? {} : { excluded }),
+    }),
     ...(heads === null ? {} : { heads }),
     ...(typeof pr.evidence.rearmRequestId === "number"
       ? { rearmRequestId: pr.evidence.rearmRequestId }
@@ -721,7 +725,9 @@ async function admitTracked(
   repo: RepoTarget,
   action: Action,
   track: ReturnType<typeof rearmTrack>,
-): Promise<{ outcome: LaunchOutcome } | { slots: Slots }> {
+): Promise<
+  { outcome: LaunchOutcome } | { slots: Slots; excluded?: ReadonlySet<string> }
+> {
   const admitted = await admitAccount(
     state,
     repo.slug,
@@ -741,6 +747,8 @@ async function admitTracked(
 /** An admitted launch's account slot and workspace, and the checkout its open detached, if any. */
 type Admitted = {
   slots: Slots;
+  /** The accounts admission set aside on its way to `slots`. */
+  excluded?: ReadonlySet<string>;
   workspace: { id: string; path: string };
   detached: DetachedCheckout | undefined;
 };
@@ -779,11 +787,21 @@ async function admitAndOpen(
   }
   const admitted = await admitTracked(state, repo, action, track);
   if ("outcome" in admitted) return admitted;
-  const { slots } = admitted;
+  const { slots, excluded } = admitted;
   const candidate = await (original && "workspace" in original
     ? provenWorkspace(state, repo, pr.number, pr.head, original.workspace)
     : (original ?? open(true)));
-  return openAdmitted(state, action, slots, candidate, track, original);
+  const got = await openAdmitted(
+    state,
+    action,
+    slots,
+    candidate,
+    track,
+    original,
+  );
+  return "outcome" in got || excluded === undefined
+    ? got
+    : { ...got, excluded };
 }
 
 /** The admitted slot's workspace, once the tree a rearm waits on is proven or refused. */
@@ -839,7 +857,7 @@ async function launchOne(
     named,
   );
   if ("outcome" in got) return got.outcome;
-  const { slots, workspace, detached } = got;
+  const { slots, workspace, detached, excluded } = got;
   const pastDeadline = outOfTime(state);
   if (pastDeadline !== null)
     return leftBehind(
@@ -852,7 +870,18 @@ async function launchOne(
   const result = await startCheckedRecovery(
     state,
     action,
-    driveRecord(state, repo, action, pr, slots, workspace, id, named, heads),
+    driveRecord(
+      state,
+      repo,
+      action,
+      pr,
+      slots,
+      workspace,
+      id,
+      named,
+      heads,
+      excluded,
+    ),
     slots,
     {
       claimer: drive.claimer,

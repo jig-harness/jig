@@ -341,12 +341,21 @@ describe("the wait a bound repair rearm attributes to a slot", () => {
     expect(waitsForRearmSlot(frontierFull, bound(conflict), new Set())).toBe(
       true,
     );
-    const slowFull = state(mixed(), [record("r1", "slow")]);
-    const s = slowFull;
-    (s.table[0] as (typeof s.table)[number]).wallUnrecorded = true;
+    const s = state(mixed(), [record("r1", "slow")]);
+    (s.table[0] as (typeof s.table)[number]).wall = {
+      until: Date.now() + 3_600_000,
+      source: "test",
+    } as never;
     expect(waitsForRearmSlot(s, bound(conflict), new Set())).toBe(false);
     // An ordinary rearm counts any account's full slot.
     expect(waitsForRearmSlot(s, bound(rearm()), new Set())).toBe(true);
+  });
+
+  it("counts the escalating account's full slot once the non-escalating one's wall went unrecorded", () => {
+    // That account reopens only when a person clears it, so the re-drive falls back.
+    const s = state(mixed(), [record("r1", "slow")]);
+    (s.table[0] as (typeof s.table)[number]).wallUnrecorded = true;
+    expect(waitsForRearmSlot(s, bound(conflict), new Set())).toBe(true);
   });
 });
 
@@ -439,14 +448,7 @@ describe("a takeover of a repair re-drive", () => {
 });
 
 describe("the conflict-skip handoff of a drive on an escalating account", () => {
-  const tick = (accounts: MachineAccount[]) => {
-    const s = state(accounts);
-    return {
-      table: s.table,
-      passDeadlineSec: s.passDeadlineSec,
-      codexOptIn: s.codexOptIn,
-    };
-  };
+  const tick = (accounts: MachineAccount[]) => state(accounts);
   const slots = (accounts: MachineAccount[], name: string) => {
     const found = slotTable(accounts, [], 0, "/nonexistent-state-root").find(
       (s) => s.account.name === name,

@@ -40,7 +40,7 @@ clean. The stop reports any merge or files it could not clear.
 
 A drive the dispatcher starts with `--escalate-conflicts` (it runs on an
 account with `escalate_repairs` while another account without it could take
-the pull request's conflict re-drive, see
+the pull request's conflict re-drive, and that re-drive is still allowed, see
 [CONFIGURATION.md](../../CONFIGURATION.md#the-machines-dispatch-file)) does not
 spend its conflict-resolution budget: it starts no merge, leaves the tree as
 it is, says conflict resolution is escalated and stops
