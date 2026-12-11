@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   DORMANT_ARM,
+  type Fixture,
   gitCleanEnv,
   tmpRoot,
   useDrivePrSuite,
@@ -285,9 +286,13 @@ describe("a merge the tree held before the pass", () => {
 });
 
 describe("a drive launched with --escalate-conflicts", () => {
-  const escalated = (dir: string, extra: string[] = []) =>
+  const escalated = (
+    dir: string,
+    extra: string[] = [],
+    fixture: Fixture = CONFLICTING,
+  ) =>
     runDrive(
-      CONFLICTING,
+      fixture,
       [...extra, "--escalate-conflicts", "--no-head-sync", "--", ...pass(":")],
       dir,
       { env: { DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "2" } },
@@ -319,6 +324,19 @@ describe("a drive launched with --escalate-conflicts", () => {
     expect(r.stderr).toContain("conflict resolution is escalated");
     expect(r.stderr).not.toContain("would run a conflict-resolution pass");
     expect(r.stderr).not.toContain("FOUND_A_CLEAN_TREE");
+  });
+
+  it("previews the skip even when the base ref cannot be read", async () => {
+    // The live path prints the escalated note before it reads the base at
+    // all, so a dry run must not fall back to the unreadable-base line.
+    const dir = conflictingTree();
+    const r = await escalated(dir, ["--dry-run"], {
+      ...CONFLICTING,
+      baseRefNameMissing: true,
+    });
+    expectSpawnExit({ ...r, stdout: null }, 9);
+    expect(r.stderr).toContain("conflict resolution is escalated");
+    expect(r.stderr).not.toContain("the base ref could not be read");
   });
 
   it("still runs the pass without the flag, as a fallback conflict re-drive does", async () => {

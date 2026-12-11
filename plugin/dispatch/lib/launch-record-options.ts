@@ -153,8 +153,8 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
       "launchCalled",
       "relaunchLockWait",
       "relaunchFailedPickup",
-      "escalateConflicts",
     ]) &&
+    optionalTrue(value.escalateConflicts) &&
     (value.standing === undefined ||
       value.standing === null ||
       isStandingAnswer(value.standing)) &&
@@ -235,6 +235,11 @@ function optionalBooleans(
   return keys.every(
     (key) => value[key] === undefined || typeof value[key] === "boolean",
   );
+}
+
+/** Whether a marker field is absent or `true`, as the record's type keeps it. */
+function optionalTrue(value: unknown): boolean {
+  return value === undefined || value === true;
 }
 
 /** Whether `provider` is absent, or a complete record whose harness is the record's vendor's own. */

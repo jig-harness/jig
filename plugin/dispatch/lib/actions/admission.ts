@@ -57,10 +57,16 @@ export interface AdmissionState {
  * the stage, or a repair re-drive's takeover whose replaced record's account
  * escalates repairs while an account that does not could take it. Such a
  * takeover may try the next account after an identity check fails, as a
- * re-arm does. It reads the table and the action alone, so every caller
- * reaches the same answer.
+ * re-arm does. It reads the table, the action and the tick's scope — the
+ * accounts set aside and the repository's allow list — so it scopes the
+ * escalation seat check exactly as the repair re-drive's own admission does.
  */
-function takeoverMoves(state: AdmissionState, action: Action): boolean {
+function takeoverMoves(
+  state: AdmissionState,
+  action: Action,
+  excluded: ReadonlySet<string> = new Set(),
+  allowed?: AllowList,
+): boolean {
   if (action.takeover === undefined) return false;
   const replaced = state.records.find((r) => r.record.id === action.takeover);
   if (replaced === undefined) return false;
@@ -70,7 +76,11 @@ function takeoverMoves(state: AdmissionState, action: Action): boolean {
     (!serves(own.account, action.stage) ||
       (isRepairAction(action) &&
         escalatesRepairs(own.account) &&
-        hasNonEscalatingSeat(state.table, passLaunch(state, "rearm"))))
+        hasNonEscalatingSeat(
+          state.table,
+          passLaunch(state, "rearm", allowed),
+          excluded,
+        )))
   );
 }
 
@@ -95,9 +105,12 @@ export function keepsTakeoverAccount(
   action: Action,
   holderAccount: string | null | undefined,
   account: string,
+  excluded: ReadonlySet<string> = new Set(),
+  allowed?: AllowList,
 ): boolean {
   return (
-    (action.takeover !== undefined && !takeoverMoves(state, action)) ||
+    (action.takeover !== undefined &&
+      !takeoverMoves(state, action, excluded, allowed)) ||
     holderAccount === account
   );
 }
@@ -111,7 +124,10 @@ export function waitsForRearmSlot(
 ): boolean {
   // A takeover that keeps its replaced record's slot is admitted on that account alone, so only that account's capacity is the wait.
   let table = state.table;
-  if (action.takeover !== undefined && !takeoverMoves(state, action)) {
+  if (
+    action.takeover !== undefined &&
+    !takeoverMoves(state, action, excluded, allowed)
+  ) {
     const replaced = state.records.find((r) => r.record.id === action.takeover);
     const own =
       replaced === undefined
@@ -204,7 +220,10 @@ export function admission(
       state.rotationCursors,
     );
   // A follow-up is a headless pass, admitted as a drive's pass is: under the pass deadline it runs under.
-  if (action.takeover === undefined || takeoverMoves(state, action)) {
+  if (
+    action.takeover === undefined ||
+    takeoverMoves(state, action, excluded, allowed)
+  ) {
     const admitted = admitRearm(
       state.table,
       state.last,

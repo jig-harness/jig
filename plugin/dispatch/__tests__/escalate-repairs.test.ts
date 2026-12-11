@@ -391,6 +391,39 @@ describe("a takeover of a repair re-drive", () => {
       waits: expect.stringContaining("does not escalate repairs"),
     });
   });
+
+  it("keeps the replaced slot when the non-escalating account is set aside this tick", () => {
+    // Both slots are taken; only the replaced record's own slot can take the
+    // takeover, so the scoped seat check must not count the set-aside account.
+    const s = state(mixed(), [record("old", "slow"), record("busy", "frontier")]);
+    const answer = admission(
+      s,
+      takeover(conflict, "old"),
+      new Set(["frontier"]),
+      10_800,
+    );
+    expect("admitted" in answer && answer.admitted.account.name).toBe("slow");
+  });
+
+  it("keeps the replaced slot when the allow list admits no non-escalating account", () => {
+    const accounts = [
+      account("frontier"),
+      account("slow", { vendor: "codex", escalateRepairs: true }),
+    ];
+    const s = state(accounts, [
+      record("old", "slow"),
+      record("busy", "frontier"),
+    ]);
+    const answer = admission(
+      s,
+      takeover(conflict, "old"),
+      new Set(),
+      10_800,
+      null,
+      { repo: "o/r", providers: ["openai"] },
+    );
+    expect("admitted" in answer && answer.admitted.account.name).toBe("slow");
+  });
 });
 
 describe("the conflict-skip handoff of a drive on an escalating account", () => {
@@ -476,14 +509,83 @@ describe("the conflict-skip handoff of a drive on an escalating account", () => 
   });
 });
 
+describe("a takeover of a live driver no record started", () => {
+  /** The host's reading: one live driver for PR #7 in clone `c1`, billing `identity`. */
+  const live = (identity: string) => ({
+    ok: true as const,
+    value: [
+      {
+        clone: "c1",
+        pr: 7,
+        pid: 4242,
+        host: "test",
+        worktree: "/tmp/live-driver-tree",
+        log: null,
+        since: "2026-01-01T00:00:00.000Z",
+        identity,
+        vendor: "claude",
+      },
+    ],
+  });
+  const holder = {
+    takeoverHolder: { verdict: "WEDGED", reason: "no progress", lock: "live" },
+  };
+  const admittedOn = (
+    s: ReturnType<typeof state>,
+    action: Action,
+    excluded: ReadonlySet<string> = new Set(),
+    allowed?: { repo: string; providers: string[] },
+  ) => {
+    const answer = admission(s, action, excluded, 10_800, "c1", allowed);
+    return "admitted" in answer ? answer.admitted.account.name : answer;
+  };
+
+  it("moves a repair takeover off the live driver's escalating account", () => {
+    const s = { ...state(mixed()), drivers: live("slow@example.com") };
+    expect(admittedOn(s, { ...conflict, ...holder })).toBe("frontier");
+    expect(admittedOn(s, { ...ciRepair, ...holder })).toBe("frontier");
+  });
+
+  it("keeps the live driver's account when the drive is not a repair", () => {
+    const s = { ...state(mixed()), drivers: live("slow@example.com") };
+    expect(admittedOn(s, { ...rearm(), ...holder })).toBe("slow");
+  });
+
+  it("keeps it when every non-escalating account is set aside this tick", () => {
+    const s = { ...state(mixed()), drivers: live("slow@example.com") };
+    expect(admittedOn(s, { ...conflict, ...holder }, new Set(["frontier"]))).toBe(
+      "slow",
+    );
+  });
+
+  it("keeps it when the repository's allow list admits no non-escalating account", () => {
+    const accounts = [
+      account("frontier"),
+      account("slow", { vendor: "codex", escalateRepairs: true }),
+    ];
+    const s = { ...state(accounts), drivers: live("slow@example.com") };
+    expect(
+      admittedOn(s, { ...conflict, ...holder }, new Set(), {
+        repo: "o/r",
+        providers: ["openai"],
+      }),
+    ).toBe("slow");
+  });
+});
+
 describe("the launch record's conflict handoff", () => {
   const base = record("r1", "slow").record;
 
-  it("accepts a boolean and refuses any other value", () => {
+  it("accepts only true, or absence, and refuses any other value", () => {
     expect(optionalLaunchFields({ ...base, escalateConflicts: true })).toBe(
       true,
     );
     expect(optionalLaunchFields({ ...base })).toBe(true);
+    // The record's type keeps the field as `true`, so a looser value is refused
+    // rather than silently read as one.
+    expect(optionalLaunchFields({ ...base, escalateConflicts: false })).toBe(
+      false,
+    );
     expect(optionalLaunchFields({ ...base, escalateConflicts: "yes" })).toBe(
       false,
     );
