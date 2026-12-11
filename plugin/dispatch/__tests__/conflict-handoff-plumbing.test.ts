@@ -45,11 +45,10 @@ afterEach(() => {
 });
 
 /**
- * A re-armable drive of PR #7 with two accounts: a non-escalating one whose
- * identity check fails (its configuration resolves another account), and an
- * escalating one that can take the drive.
+ * A re-armable drive of PR #7 whose ledger stopped on `NOT_SETTLED`, with a
+ * workspace linked to it: the world both fixtures below start from.
  */
-function fixture(): World {
+function stoppedDrive(): World {
   const w = world();
   current = w;
   w.setConfig(
@@ -65,6 +64,16 @@ function fixture(): World {
   mkdirSync(ws, { recursive: true });
   w.setWorkspaces([{ branch: HEAD, linkedPR: 7, path: ws }]);
   writeFileSync(join(w.dir, "drive-exit"), String(DRIVE_EXIT.INDETERMINATE));
+  return w;
+}
+
+/**
+ * A re-armable drive of PR #7 with two accounts: a non-escalating one whose
+ * identity check fails (its configuration resolves another account), and an
+ * escalating one that can take the drive.
+ */
+function fixture(): World {
+  const w = stoppedDrive();
   const frontier = {
     ...account(w, "frontier", "frontier@example.com"),
     identity: "another-account@example.com",
@@ -105,21 +114,7 @@ describe("the conflict handoff reaches the launch record with the accounts admis
  * pull request's ordinary re-arm lands on `slow`.
  */
 function splitFleet(records: (w: World) => void): World {
-  const w = world();
-  current = w;
-  w.setConfig(
-    `issue_tracker:\n  adapter: github\n  github:\n    repository: ${SLUG}\n`,
-  );
-  withOrigin(w);
-  w.setPrs("open", [openPr(7, HEAD)]);
-  w.setComments(7, [
-    ledgerComment(701, stoppedLedger(7, DRIVE_EXIT.NOT_SETTLED)),
-  ]);
-  w.setBaseHead(HEAD_SHA);
-  const ws = join(w.root, "ws-7");
-  mkdirSync(ws, { recursive: true });
-  w.setWorkspaces([{ branch: HEAD, linkedPR: 7, path: ws }]);
-  writeFileSync(join(w.dir, "drive-exit"), String(DRIVE_EXIT.INDETERMINATE));
+  const w = stoppedDrive();
   machineFile(
     w,
     [
