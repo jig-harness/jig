@@ -357,6 +357,111 @@ describe("Claude Code provider profile plugin provisioning", () => {
     expect(existsSync(otherCache)).toBe(true);
   });
 
+  it("accepts the project-scoped jig@jig entries Claude Code adds for a worktree and carries them through an upgrade", () => {
+    const root = temp();
+    const configDir = join(root, "profile");
+    const v1 = makeFakePlugin(root, "0.400.0");
+    const v2 = makeFakePlugin(root, "0.401.0");
+    expect(claimAccountDirectory(configDir)).toBe(true);
+    expect(
+      provisionClaudeProviderPlugin(configDir, { pluginRoot: v1 }),
+    ).toEqual({ ok: true, value: undefined });
+
+    // A pass run inside a worktree whose settings enable jig@jig makes Claude
+    // Code append a project-scoped entry naming Jig's own install.
+    const installedPath = join(configDir, "plugins", "installed_plugins.json");
+    const installed = JSON.parse(readFileSync(installedPath, "utf8"));
+    const projectEntry = {
+      scope: "project",
+      installPath: v1,
+      version: "0.400.0",
+      installedAt: "2026-12-11T16:57:41.651Z",
+      lastUpdated: "2026-12-11T16:57:41.651Z",
+      projectPath: join(root, "worktree"),
+    };
+    installed.plugins["jig@jig"].push(projectEntry);
+    const withProject = JSON.stringify(installed, null, 2);
+    writeFileSync(installedPath, withProject);
+
+    // The next launch on the same version accepts it and writes nothing.
+    expect(
+      provisionClaudeProviderPlugin(configDir, { pluginRoot: v1 }),
+    ).toEqual({ ok: true, value: undefined });
+    expect(readFileSync(installedPath, "utf8")).toBe(withProject);
+
+    // An upgrade moves the project entry to the new install with the user one.
+    expect(
+      provisionClaudeProviderPlugin(configDir, { pluginRoot: v2 }),
+    ).toEqual({ ok: true, value: undefined });
+    const upgraded = JSON.parse(readFileSync(installedPath, "utf8"));
+    expect(upgraded.plugins["jig@jig"]).toEqual([
+      expect.objectContaining({
+        scope: "user",
+        installPath: v2,
+        version: "0.401.0",
+      }),
+      expect.objectContaining({
+        scope: "project",
+        installPath: v2,
+        version: "0.401.0",
+        installedAt: projectEntry.installedAt,
+        projectPath: projectEntry.projectPath,
+      }),
+    ]);
+  });
+
+  it("refuses jig@jig entries beside Jig's own that it did not write or a second user entry", () => {
+    const root = temp();
+    const plugin = makeFakePlugin(root, "0.400.0");
+    const foreign: Record<string, unknown>[] = [
+      {
+        scope: "project",
+        installPath: "/operator/jig",
+        version: "0.400.0",
+        projectPath: "/w",
+      },
+      {
+        scope: "project",
+        installPath: plugin,
+        version: "0.1.0",
+        projectPath: "/w",
+      },
+      { scope: "project", installPath: plugin, version: "0.400.0" },
+      {
+        scope: "local",
+        installPath: plugin,
+        version: "0.400.0",
+        projectPath: "/w",
+      },
+      { scope: "user", installPath: plugin, version: "0.400.0" },
+    ];
+    for (const [index, extra] of foreign.entries()) {
+      const configDir = join(root, `profile-${index}`);
+      expect(claimAccountDirectory(configDir)).toBe(true);
+      expect(
+        provisionClaudeProviderPlugin(configDir, { pluginRoot: plugin }),
+      ).toEqual({ ok: true, value: undefined });
+      const installedPath = join(
+        configDir,
+        "plugins",
+        "installed_plugins.json",
+      );
+      const installed = JSON.parse(readFileSync(installedPath, "utf8"));
+      installed.plugins["jig@jig"].push(extra);
+      const text = JSON.stringify(installed, null, 2);
+      writeFileSync(installedPath, text);
+      expect(
+        provisionClaudeProviderPlugin(configDir, { pluginRoot: plugin }),
+      ).toMatchObject({
+        ok: false,
+        failure: {
+          reason: expect.stringContaining("outside Jig's managed profile"),
+        },
+      });
+      expect(readFileSync(installedPath, "utf8")).toBe(text);
+    }
+  });
+
   it("preserves operator settings.json when it already enables jig@jig and refuses when it does not", () => {
     const allowedDir = join(temp(), "operator-enabled");
     expect(claimAccountDirectory(allowedDir)).toBe(true);

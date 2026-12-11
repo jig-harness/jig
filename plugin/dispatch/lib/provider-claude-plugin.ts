@@ -345,17 +345,40 @@ function planKnownMarketplaces(
   });
 }
 
+interface ManagedInstall {
+  installPath: string;
+  version: string;
+}
+
+function namesManagedInstall(
+  entry: Record<string, unknown>,
+  installs: readonly ManagedInstall[],
+): boolean {
+  return installs.some(
+    (i) => entry.installPath === i.installPath && entry.version === i.version,
+  );
+}
+
+/**
+ * Whether every `jig@jig` entry is Jig's: the one user-scoped entry Jig
+ * writes, and any project-scoped entries Claude Code adds when a session in a
+ * repository whose settings enable `jig@jig` runs on the profile, each naming
+ * an install Jig made.
+ */
 function isManagedInstalledEntries(
   entries: unknown,
-  snapshots: readonly ManagedSnapshot[],
-): boolean {
-  if (!Array.isArray(entries) || entries.length !== 1) return false;
-  const first = entries[0];
-  if (!isMapping(first) || first.scope !== "user") return false;
-  return snapshots.some(
-    (s) =>
-      first.installPath === s.installPath && first.version === s.pluginVersion,
-  );
+  installs: readonly ManagedInstall[],
+): entries is Record<string, unknown>[] {
+  if (!Array.isArray(entries)) return false;
+  let users = 0;
+  for (const entry of entries) {
+    if (!isMapping(entry) || !namesManagedInstall(entry, installs))
+      return false;
+    if (entry.scope === "user") users++;
+    else if (entry.scope !== "project" || typeof entry.projectPath !== "string")
+      return false;
+  }
+  return users === 1;
 }
 
 function planInstalledPlugins(
@@ -381,35 +404,41 @@ function planInstalledPlugins(
     existing.value.object === null
       ? {}
       : (existing.value.object.plugins as Record<string, unknown>);
+  const current: ManagedInstall = { installPath: pluginRoot, version };
+  const userEntry = {
+    scope: "user",
+    installPath: pluginRoot,
+    version,
+    installedAt,
+    lastUpdated,
+  };
+  let entries: Record<string, unknown>[] = [userEntry];
   if (Object.hasOwn(plugins, PLUGIN_ID)) {
-    if (!isManagedInstalledEntries(plugins[PLUGIN_ID], snapshots))
+    const installs: ManagedInstall[] = snapshots.map((s) => ({
+      installPath: s.installPath,
+      version: s.pluginVersion,
+    }));
+    const managed = plugins[PLUGIN_ID];
+    if (!isManagedInstalledEntries(managed, installs))
       return fail(
         `${INSTALLED_PLUGINS_REL} in the claimed profile already declares ${PLUGIN_ID} outside Jig's managed profile; move or remove it, since Jig does not replace it`,
       );
-    const first = (plugins[PLUGIN_ID] as unknown[])[0];
-    if (
-      unchanged &&
-      isMapping(first) &&
-      first.installPath === pluginRoot &&
-      first.version === version
-    )
+    if (unchanged && managed.every((e) => namesManagedInstall(e, [current])))
       return ok(null);
+    // Claude Code's project entries follow Jig's install, so none is left
+    // naming a cached version the upgrade prunes.
+    entries = managed.map((e) =>
+      e.scope === "user"
+        ? userEntry
+        : namesManagedInstall(e, [current])
+          ? e
+          : { ...e, installPath: pluginRoot, version, lastUpdated },
+    );
   }
   const next = {
     ...(existing.value.object ?? {}),
     version: 2,
-    plugins: {
-      ...plugins,
-      [PLUGIN_ID]: [
-        {
-          scope: "user",
-          installPath: pluginRoot,
-          version,
-          installedAt,
-          lastUpdated,
-        },
-      ],
-    },
+    plugins: { ...plugins, [PLUGIN_ID]: entries },
   };
   return ok({
     content: `${JSON.stringify(next, null, 2)}\n`,
