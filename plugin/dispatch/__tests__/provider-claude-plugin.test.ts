@@ -13,6 +13,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -661,6 +662,93 @@ describe("Claude Code provider profile plugin provisioning", () => {
     expect(dirResult.ok).toBe(false);
     expect(existsSync(lockPath)).toBe(true);
   });
+
+  it("prunes only cache versions Jig registered and leaves an operator's entries alone", () => {
+    const root = temp();
+    const configDir = join(root, "profile");
+    const v1 = makeFakePlugin(root, "0.400.0");
+    const v2 = makeFakePlugin(root, "0.401.0");
+    expect(claimAccountDirectory(configDir)).toBe(true);
+
+    // A pre-existing directory Jig never registered survives first provisioning.
+    const unmanagedBefore = join(
+      configDir,
+      "plugins",
+      "cache",
+      "jig",
+      "jig",
+      "0.999.0",
+    );
+    mkdirSync(unmanagedBefore, { recursive: true });
+    writeFileSync(join(unmanagedBefore, "marker"), "operator");
+    expect(
+      provisionClaudeProviderPlugin(configDir, { pluginRoot: v1 }),
+    ).toEqual({ ok: true, value: undefined });
+    expect(readFileSync(join(unmanagedBefore, "marker"), "utf8")).toBe(
+      "operator",
+    );
+
+    // The registered version is pruned on upgrade; an unregistered lookalike is not.
+    const registered = join(
+      configDir,
+      "plugins",
+      "cache",
+      "jig",
+      "jig",
+      "0.400.0",
+    );
+    const unmanaged = join(
+      configDir,
+      "plugins",
+      "cache",
+      "jig",
+      "jig",
+      "0.300.0",
+    );
+    mkdirSync(registered, { recursive: true });
+    mkdirSync(unmanaged, { recursive: true });
+    writeFileSync(join(registered, "marker"), "registered");
+    writeFileSync(join(unmanaged, "marker"), "unmanaged");
+    expect(
+      provisionClaudeProviderPlugin(configDir, { pluginRoot: v2 }),
+    ).toEqual({ ok: true, value: undefined });
+    expect(existsSync(registered)).toBe(false);
+    expect(existsSync(unmanaged)).toBe(true);
+    expect(readFileSync(join(unmanaged, "marker"), "utf8")).toBe("unmanaged");
+  });
+
+  it("never evicts a live holder's lock because it is old, and ages out one it cannot judge", () => {
+    const root = temp();
+    const configDir = join(root, "age-lock");
+    expect(claimAccountDirectory(configDir)).toBe(true);
+    const lockPath = join(configDir, ".jig-provider-plugin.lock");
+
+    // A live holder whose lock is far older than the stale age keeps it.
+    const livePayload = `${JSON.stringify({ token: "live-token", holder: lockIdentity() })}\n`;
+    writeFileSync(lockPath, livePayload);
+    const old = new Date(Date.now() - 5 * 60_000);
+    utimesSync(lockPath, old, old);
+    const contended = acquireProfileLock(
+      configDir,
+      ".jig-provider-plugin.lock",
+    );
+    expect(contended.ok).toBe(false);
+    if (!contended.ok)
+      expect(contended.failure.reason).toContain("timed out waiting");
+    expect(readFileSync(lockPath, "utf8")).toBe(livePayload);
+    rmSync(lockPath, { force: true });
+
+    // A lock whose holder cannot be judged is broken once it is old.
+    writeFileSync(lockPath, "not a lock payload\n");
+    utimesSync(lockPath, old, old);
+    const recovered = acquireProfileLock(
+      configDir,
+      ".jig-provider-plugin.lock",
+    );
+    expect(recovered.ok).toBe(true);
+    if (recovered.ok) recovered.value();
+    expect(existsSync(lockPath)).toBe(false);
+  }, 15_000);
 
   it("fails closed on unclaimed directories, symlinks escaping configDir, and write errors", () => {
     const root = temp();

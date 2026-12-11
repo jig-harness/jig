@@ -66,7 +66,7 @@ import {
   withAccountDirectory,
 } from "../../shared/agent-harness/index.ts";
 import type { AgentHarness } from "../../shared/agent-harness/port.ts";
-import { swallow } from "../../shared/errors.ts";
+import { errnoCode, swallow } from "../../shared/errors.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentMs } from "../../shared/time.ts";
 import { forEachDirEntry } from "../../skills/drive-pr/scripts/lib/quota/types.ts";
@@ -179,7 +179,38 @@ export function resolveSafePinTarget(
       "unsafe-path",
       `${rel} in the claimed profile is a directory`,
     );
+  if (stat.value !== undefined && !stat.value.isFile())
+    return failed(
+      "unsafe-path",
+      `${rel} in the claimed profile is not a regular file`,
+    );
   return resolved;
+}
+
+/**
+ * What `rel` beneath a claimed profile holds now, or `null` when it is absent.
+ * Refuses what `resolveSafePinTarget` refuses, so a FIFO or device where a file
+ * belongs can never block the read.
+ */
+export function readProfileText(
+  root: string,
+  rel: string,
+): Outcome<string | null, "pin-write"> {
+  const target = resolveSafePinTarget(root, rel);
+  if (!target.ok)
+    return failed("pin-write", target.failure.reason, target.failure.cause);
+  return attempt(
+    "pin-write",
+    `${rel} in the claimed profile could not be read`,
+    () => {
+      try {
+        return readFileSync(target.value, "utf8");
+      } catch (error) {
+        if (errnoCode(error) === "ENOENT") return null;
+        throw error;
+      }
+    },
+  );
 }
 
 /** Resolve `rel` strictly beneath `root`, refusing escapes and symlinks. */
@@ -250,12 +281,20 @@ function writeAtomicPinFile(
 /**
  * Atomically write profile files beneath a claimed provider account directory,
  * returning the failing relative path and underlying cause on any error.
+ *
+ * `expected` makes each replacement conditional: the file's current text must
+ * still be the text its writer planned from (`null` for a file it planned to
+ * create). A file another writer changed in the meantime is left as it is and
+ * the write fails as `pin-write-conflict`, so a harness session or an operator
+ * updating the same file is never silently overwritten; the caller replans
+ * from the new contents and writes again.
  */
 export function writeProviderPinFiles(
   configDir: string,
   files: Readonly<Record<string, string>>,
   preserveExisting = false,
-): Outcome<void, "pin-write"> {
+  expected?: Readonly<Record<string, string | null>>,
+): Outcome<void, "pin-write" | "pin-write-conflict"> {
   if (!owned(configDir))
     return failed(
       "pin-write",
@@ -266,6 +305,15 @@ export function writeProviderPinFiles(
     const target = resolveSafePinTarget(root, rel);
     if (!target.ok)
       return failed("pin-write", target.failure.reason, target.failure.cause);
+    if (expected !== undefined && Object.hasOwn(expected, rel)) {
+      const current = readProfileText(root, rel);
+      if (!current.ok) return current;
+      if (current.value !== expected[rel])
+        return failed(
+          "pin-write-conflict",
+          `${rel} in the claimed profile changed after Jig planned its update; the file was left as it is`,
+        );
+    }
     const written = attempt(
       "pin-write",
       `${rel} in the claimed profile could not be written`,

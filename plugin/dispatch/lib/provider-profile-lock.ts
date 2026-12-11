@@ -6,7 +6,10 @@
  * token and process identity (`shared/liveness.ts`). Lock and guard files are
  * read through a single open file descriptor (`O_NOFOLLOW | O_NONBLOCK` +
  * `fstatSync`) so file type, modification time and payload always come from
- * the same inode. Release and stale-lock eviction serialize removals under a
+ * the same inode. A lock is stale when its recorded holder is provably dead;
+ * age alone breaks only a lock whose holder cannot be judged, so a live holder
+ * that stalls past the age never has its lock evicted under it.
+ * Release and stale-lock eviction serialize removals under a
  * per-generation guard file (`<lock>.unlink.<hash>`) carrying its own holder
  * identity, and every filesystem edge returns an `Outcome`.
  */
@@ -166,13 +169,20 @@ function parseJsonObject(text: string): Record<string, unknown> | null {
 }
 
 function isLockStale(held: RegularLockFile): boolean {
-  if (currentMs() - held.mtimeMs > LOCK_STALE_MS) return true;
   const parsed = parseJsonObject(held.text);
   const identity =
     parsed === null ? null : decodeIdentity(parsed.holder ?? null);
-  if (identity === null) return false;
-  const verdict = isAliveSync(identity);
-  return verdict.ok && verdict.value.state === "dead";
+  if (identity !== null) {
+    const verdict = isAliveSync(identity);
+    // A holder this host can still see is never evicted, however old its lock
+    // is: a paused or I/O-blocked provisioner resumes and writes after an
+    // eviction, so age alone would let a second launch into the same critical
+    // section. Age breaks a lock only when its holder cannot be judged (an
+    // unreadable payload, another host, an unreadable process table).
+    if (verdict.ok && verdict.value.state === "alive") return false;
+    if (verdict.ok && verdict.value.state === "dead") return true;
+  }
+  return currentMs() - held.mtimeMs > LOCK_STALE_MS;
 }
 
 function sweepStaleGuards(lockPath: string): void {

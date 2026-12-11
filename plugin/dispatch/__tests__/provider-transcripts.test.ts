@@ -26,6 +26,7 @@ import {
   OWNED_MARKER,
   removeLaunchTranscripts,
   sweepProviderTranscripts,
+  writeProviderPinFiles,
 } from "../lib/provider-transcripts.ts";
 import { closeStateDb } from "../lib/state.ts";
 
@@ -321,5 +322,44 @@ describe("OpenCode's isolated skills", () => {
     symlinkSync(external, join(isolated, "skills"), "junction");
     expect(materializeProviderSkills(configDir, skillDirectory).ok).toBe(false);
     expect(existsSync(join(external, "drive-pr"))).toBe(false);
+  });
+});
+
+describe("replacing a shared profile file", () => {
+  it("applies a planned write only while the file still holds what the writer planned from", () => {
+    const configDir = join(temp(), "profile");
+    expect(claimAccountDirectory(configDir)).toBe(true);
+    const settings = join(configDir, "settings.json");
+
+    // Planned from its absence, still absent: created.
+    expect(
+      writeProviderPinFiles(configDir, { "settings.json": "first\n" }, false, {
+        "settings.json": null,
+      }),
+    ).toEqual({ ok: true, value: undefined });
+    expect(readFileSync(settings, "utf8")).toBe("first\n");
+
+    // Another writer replaced it after planning: its text stands.
+    writeFileSync(settings, "operator\n");
+    const conflicted = writeProviderPinFiles(
+      configDir,
+      { "settings.json": "planned\n" },
+      false,
+      { "settings.json": "first\n" },
+    );
+    expect(conflicted.ok).toBe(false);
+    if (!conflicted.ok) {
+      expect(conflicted.failure.code).toBe("pin-write-conflict");
+      expect(conflicted.failure.reason).toContain("settings.json");
+    }
+    expect(readFileSync(settings, "utf8")).toBe("operator\n");
+
+    // Replanned from the text now there: applied.
+    expect(
+      writeProviderPinFiles(configDir, { "settings.json": "merged\n" }, false, {
+        "settings.json": "operator\n",
+      }),
+    ).toEqual({ ok: true, value: undefined });
+    expect(readFileSync(settings, "utf8")).toBe("merged\n");
   });
 });

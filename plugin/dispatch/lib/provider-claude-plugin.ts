@@ -5,6 +5,7 @@
  * without exposing the host's `~/.claude` directory or overwriting
  * operator-authored files.
  */
+import type { Dirent } from "node:fs";
 import {
   lstatSync,
   readdirSync,
@@ -20,7 +21,7 @@ import { currentIso } from "../../shared/time.ts";
 import { acquireProfileLock } from "./provider-profile-lock.ts";
 import {
   isOwnedAccountDirectory,
-  resolveSafePinTarget,
+  readProfileText,
   resolveSafeProfilePath,
   writeProviderPinFiles,
 } from "./provider-transcripts.ts";
@@ -112,31 +113,25 @@ function readExistingText(
   root: string,
   rel: string,
 ): PluginOutcome<string | null> {
-  const target = resolveSafePinTarget(root, rel);
-  if (!target.ok) return fail(target.failure.reason, target.failure.cause);
-  const stat = attempt(
-    "plugin",
-    `${rel} in the claimed profile could not be inspected`,
-    () => lstatSync(target.value, { throwIfNoEntry: false }),
-  );
-  if (!stat.ok) return stat;
-  if (stat.value === undefined) return ok(null);
-  if (!stat.value.isFile())
-    return fail(`${rel} in the claimed profile is not a regular file`);
-  return attempt(
-    "plugin",
-    `${rel} in the claimed profile could not be read`,
-    () => readFileSync(target.value, "utf8"),
-  );
+  const read = readProfileText(root, rel);
+  return read.ok
+    ? ok(read.value)
+    : fail(read.failure.reason, read.failure.cause);
+}
+
+interface ExistingObject {
+  object: Record<string, unknown> | null;
+  /** The exact text read, which a later replacement must still find there. */
+  text: string | null;
 }
 
 function readExistingObject(
   root: string,
   rel: string,
-): PluginOutcome<Record<string, unknown> | null> {
+): PluginOutcome<ExistingObject> {
   const text = readExistingText(root, rel);
   if (!text.ok) return text;
-  if (text.value === null) return ok(null);
+  if (text.value === null) return ok({ object: null, text: null });
   const raw = text.value;
   const parsed = attempt(
     "plugin",
@@ -145,7 +140,7 @@ function readExistingObject(
   );
   if (!parsed.ok) return parsed;
   return isMapping(parsed.value)
-    ? ok(parsed.value)
+    ? ok({ object: parsed.value, text: raw })
     : fail(`${rel} in the claimed profile is not a JSON object`);
 }
 
@@ -177,13 +172,17 @@ function parsePreviousSnapshots(value: unknown): ManagedSnapshot[] | null {
   return parsed;
 }
 
-function readManagedState(
-  root: string,
-): PluginOutcome<ManagedPluginState | null> {
+interface ManagedStateRead {
+  state: ManagedPluginState | null;
+  /** The exact text read, which the next state write must still find there. */
+  text: string | null;
+}
+
+function readManagedState(root: string): PluginOutcome<ManagedStateRead> {
   const read = readExistingObject(root, MANAGED_PLUGIN_STATE);
   if (!read.ok) return read;
-  if (read.value === null) return ok(null);
-  const v = read.value;
+  if (read.value.object === null) return ok({ state: null, text: null });
+  const v = read.value.object;
   const current = parseSnapshot(v);
   if (
     v.version !== 1 ||
@@ -199,18 +198,24 @@ function readManagedState(
         `${MANAGED_PLUGIN_STATE} in the claimed profile has a malformed previous snapshot`,
       );
     return ok({
+      state: {
+        version: 1,
+        ...current,
+        installedAt: v.installedAt,
+        lastUpdated: v.lastUpdated,
+        previous,
+      },
+      text: read.value.text,
+    });
+  }
+  return ok({
+    state: {
       version: 1,
       ...current,
       installedAt: v.installedAt,
       lastUpdated: v.lastUpdated,
-      previous,
-    });
-  }
-  return ok({
-    version: 1,
-    ...current,
-    installedAt: v.installedAt,
-    lastUpdated: v.lastUpdated,
+    },
+    text: read.value.text,
   });
 }
 
@@ -223,14 +228,21 @@ function managedSnapshots(
     : [managed, ...managed.previous];
 }
 
-function planSettings(root: string): PluginOutcome<string | null> {
+/** A file the plan replaces, and the exact text it planned from (`null`: the file did not exist). */
+interface PlannedWrite {
+  content: string;
+  expected: string | null;
+}
+
+function planSettings(root: string): PluginOutcome<PlannedWrite | null> {
   const existing = readExistingObject(root, SETTINGS_REL);
   if (!existing.ok) return existing;
-  if (existing.value === null)
-    return ok(
-      `${JSON.stringify({ enabledPlugins: { [PLUGIN_ID]: true } }, null, 2)}\n`,
-    );
-  const enabled = existing.value.enabledPlugins;
+  if (existing.value.object === null)
+    return ok({
+      content: `${JSON.stringify({ enabledPlugins: { [PLUGIN_ID]: true } }, null, 2)}\n`,
+      expected: null,
+    });
+  const enabled = existing.value.object.enabledPlugins;
   if (enabled !== undefined && !isMapping(enabled))
     return fail(
       `${SETTINGS_REL} in the claimed profile has a non-object enabledPlugins field`,
@@ -257,11 +269,11 @@ function planMarketplaceManifest(
   root: string,
   snapshots: readonly ManagedSnapshot[],
   version: string,
-): PluginOutcome<{ content: string; write: boolean }> {
+): PluginOutcome<PlannedWrite | null> {
   const content = marketplaceJson(version);
   const existing = readExistingText(root, MARKETPLACE_MANIFEST_REL);
   if (!existing.ok) return existing;
-  if (existing.value === null) return ok({ content, write: true });
+  if (existing.value === null) return ok({ content, expected: null });
   const matchesManaged = snapshots.some(
     (s) => existing.value === s.marketplaceContent,
   );
@@ -269,7 +281,9 @@ function planMarketplaceManifest(
     return fail(
       `${MARKETPLACE_MANIFEST_REL} in the claimed profile is not Jig's own marketplace manifest; move or remove it, since Jig does not replace it`,
     );
-  return ok({ content, write: existing.value !== content });
+  return existing.value === content
+    ? ok(null)
+    : ok({ content, expected: existing.value });
 }
 
 function isManagedMarketplaceEntry(
@@ -294,10 +308,10 @@ function planKnownMarketplaces(
   marketplaceLocation: string,
   lastUpdated: string,
   unchanged: boolean,
-): PluginOutcome<string | null> {
+): PluginOutcome<PlannedWrite | null> {
   const existing = readExistingObject(root, KNOWN_MARKETPLACES_REL);
   if (!existing.ok) return existing;
-  const base = existing.value ?? {};
+  const base = existing.value.object ?? {};
   const hasJig = Object.hasOwn(base, MARKETPLACE_NAME);
   if (hasJig) {
     if (!isManagedMarketplaceEntry(base[MARKETPLACE_NAME], snapshots))
@@ -325,7 +339,10 @@ function planKnownMarketplaces(
       autoUpdate: false,
     },
   };
-  return ok(`${JSON.stringify(next, null, 2)}\n`);
+  return ok({
+    content: `${JSON.stringify(next, null, 2)}\n`,
+    expected: existing.value.text,
+  });
 }
 
 function isManagedInstalledEntries(
@@ -349,20 +366,21 @@ function planInstalledPlugins(
   installedAt: string,
   lastUpdated: string,
   unchanged: boolean,
-): PluginOutcome<string | null> {
+): PluginOutcome<PlannedWrite | null> {
   const existing = readExistingObject(root, INSTALLED_PLUGINS_REL);
   if (!existing.ok) return existing;
   if (
-    existing.value !== null &&
-    (existing.value.version !== 2 || !isMapping(existing.value.plugins))
+    existing.value.object !== null &&
+    (existing.value.object.version !== 2 ||
+      !isMapping(existing.value.object.plugins))
   )
     return fail(
       `${INSTALLED_PLUGINS_REL} in the claimed profile has an unsupported format`,
     );
   const plugins =
-    existing.value === null
+    existing.value.object === null
       ? {}
-      : (existing.value.plugins as Record<string, unknown>);
+      : (existing.value.object.plugins as Record<string, unknown>);
   if (Object.hasOwn(plugins, PLUGIN_ID)) {
     if (!isManagedInstalledEntries(plugins[PLUGIN_ID], snapshots))
       return fail(
@@ -378,7 +396,7 @@ function planInstalledPlugins(
       return ok(null);
   }
   const next = {
-    ...(existing.value ?? {}),
+    ...(existing.value.object ?? {}),
     version: 2,
     plugins: {
       ...plugins,
@@ -393,33 +411,42 @@ function planInstalledPlugins(
       ],
     },
   };
-  return ok(`${JSON.stringify(next, null, 2)}\n`);
+  return ok({
+    content: `${JSON.stringify(next, null, 2)}\n`,
+    expected: existing.value.text,
+  });
+}
+
+function readCacheEntries(cacheDir: string): PluginOutcome<Dirent[] | null> {
+  const stat = attempt(
+    "plugin",
+    `${PLUGIN_CACHE_REL} in the claimed profile could not be inspected`,
+    () => lstatSync(cacheDir, { throwIfNoEntry: false }),
+  );
+  if (!stat.ok) return stat;
+  if (stat.value === undefined) return ok(null);
+  if (!stat.value.isDirectory())
+    return fail(
+      `${PLUGIN_CACHE_REL} in the claimed profile is not a directory`,
+    );
+  return attempt(
+    "plugin",
+    `${PLUGIN_CACHE_REL} in the claimed profile could not be listed`,
+    () => readdirSync(cacheDir, { withFileTypes: true }),
+  );
 }
 
 function planStalePluginCache(
   root: string,
   currentVersion: string,
+  ownedVersions: ReadonlySet<string>,
 ): PluginOutcome<string[]> {
   const cacheDir = resolveSafeProfilePath(root, PLUGIN_CACHE_REL);
   if (!cacheDir.ok)
     return fail(cacheDir.failure.reason, cacheDir.failure.cause);
-  const stat = attempt(
-    "plugin",
-    `${PLUGIN_CACHE_REL} in the claimed profile could not be inspected`,
-    () => lstatSync(cacheDir.value, { throwIfNoEntry: false }),
-  );
-  if (!stat.ok) return stat;
-  if (stat.value === undefined) return ok([]);
-  if (!stat.value.isDirectory())
-    return fail(
-      `${PLUGIN_CACHE_REL} in the claimed profile is not a directory`,
-    );
-  const entries = attempt(
-    "plugin",
-    `${PLUGIN_CACHE_REL} in the claimed profile could not be listed`,
-    () => readdirSync(cacheDir.value, { withFileTypes: true }),
-  );
+  const entries = readCacheEntries(cacheDir.value);
   if (!entries.ok) return entries;
+  if (entries.value === null) return ok([]);
   const stalePaths: string[] = [];
   for (const entry of entries.value) {
     if (entry.name === currentVersion) continue;
@@ -427,7 +454,9 @@ function planStalePluginCache(
       return fail(
         `${PLUGIN_CACHE_REL}/${entry.name} in the claimed profile is a symbolic link`,
       );
-    if (!entry.isDirectory()) continue;
+    // Only a version Jig itself registered is Jig's to prune; an entry no
+    // managed snapshot names is the operator's and is left as it is.
+    if (!entry.isDirectory() || !ownedVersions.has(entry.name)) continue;
     const stale = resolveSafeProfilePath(
       root,
       `${PLUGIN_CACHE_REL}/${entry.name}`,
@@ -451,10 +480,12 @@ function removeStalePluginCache(paths: readonly string[]): PluginOutcome<void> {
 }
 
 interface PlannedProfile {
-  writes: Record<string, string>;
+  writes: Record<string, PlannedWrite>;
   staleCache: string[];
   commitState: ManagedPluginState;
   prepareState: ManagedPluginState | null;
+  /** The managed-state text the plan read, which every state write must still find. */
+  prepareExpected: string | null;
 }
 
 function snapshotOf(state: ManagedSnapshot): ManagedSnapshot {
@@ -505,14 +536,14 @@ function buildStateTransition(
 }
 
 function collectPlannedWrites(
-  settings: string | null,
-  manifest: { content: string; write: boolean },
-  known: string | null,
-  installed: string | null,
-): Record<string, string> {
-  const writes: Record<string, string> = {};
+  settings: PlannedWrite | null,
+  manifest: PlannedWrite | null,
+  known: PlannedWrite | null,
+  installed: PlannedWrite | null,
+): Record<string, PlannedWrite> {
+  const writes: Record<string, PlannedWrite> = {};
   if (settings !== null) writes[SETTINGS_REL] = settings;
-  if (manifest.write) writes[MARKETPLACE_MANIFEST_REL] = manifest.content;
+  if (manifest !== null) writes[MARKETPLACE_MANIFEST_REL] = manifest;
   if (known !== null) writes[KNOWN_MARKETPLACES_REL] = known;
   if (installed !== null) writes[INSTALLED_PLUGINS_REL] = installed;
   return writes;
@@ -521,6 +552,7 @@ function collectPlannedWrites(
 function planProfile(
   root: string,
   managed: ManagedPluginState | null,
+  managedText: string | null,
   pluginRoot: string,
   version: string,
   marketplaceLocation: string,
@@ -558,7 +590,9 @@ function planProfile(
     unchanged,
   );
   if (!installed.ok) return installed;
-  const staleCache = planStalePluginCache(root, version);
+  const ownedVersions = new Set<string>(snapshots.map((s) => s.pluginVersion));
+  ownedVersions.add(version);
+  const staleCache = planStalePluginCache(root, version, ownedVersions);
   if (!staleCache.ok) return staleCache;
 
   const writes = collectPlannedWrites(
@@ -572,7 +606,7 @@ function planProfile(
     pluginVersion: version,
     installPath: pluginRoot,
     marketplaceLocation,
-    marketplaceContent: manifest.value.content,
+    marketplaceContent: marketplaceJson(version),
     installedAt,
     lastUpdated,
   };
@@ -587,49 +621,127 @@ function planProfile(
     staleCache: staleCache.value,
     commitState,
     prepareState,
+    prepareExpected: managedText,
   });
 }
+
+/** `stale`: a file the plan replaces changed after planning, so nothing more of it is applied. */
+type PlanApplied = "written" | "stale";
 
 function writeChecked(
   configDir: string,
   files: Readonly<Record<string, string>>,
-): PluginOutcome<void> {
-  const written = writeProviderPinFiles(configDir, files);
-  return written.ok
-    ? ok(undefined)
-    : fail(written.failure.reason, written.failure.cause);
+  expected?: Readonly<Record<string, string | null>>,
+): PluginOutcome<PlanApplied> {
+  const written = writeProviderPinFiles(configDir, files, false, expected);
+  if (written.ok) return ok("written");
+  if (written.failure.code === "pin-write-conflict") return ok("stale");
+  return fail(written.failure.reason, written.failure.cause);
+}
+
+function stateText(state: ManagedPluginState): string {
+  return `${JSON.stringify(state, null, 2)}\n`;
+}
+
+function applyState(
+  configDir: string,
+  state: ManagedPluginState,
+  expected: string | null,
+): PluginOutcome<PlanApplied> {
+  return writeChecked(
+    configDir,
+    { [MANAGED_PLUGIN_STATE]: stateText(state) },
+    { [MANAGED_PLUGIN_STATE]: expected },
+  );
+}
+
+function applyWrites(
+  configDir: string,
+  writes: Readonly<Record<string, PlannedWrite>>,
+): PluginOutcome<PlanApplied> {
+  const contents: Record<string, string> = {};
+  const expected: Record<string, string | null> = {};
+  for (const [rel, write] of Object.entries(writes)) {
+    contents[rel] = write.content;
+    expected[rel] = write.expected;
+  }
+  return writeChecked(configDir, contents, expected);
+}
+
+/** Whether applying stopped: a failure, or a plan gone stale under a concurrent writer. */
+function stopped(result: PluginOutcome<PlanApplied>): boolean {
+  return !result.ok || result.value === "stale";
 }
 
 function applyPlan(
   configDir: string,
   plan: PlannedProfile,
-): PluginOutcome<void> {
+): PluginOutcome<PlanApplied> {
   // Record managed state before mutating Claude Code's files so a mid-write
   // crash recovers cleanly on the next launch rather than bricking the profile.
   if (plan.prepareState !== null) {
-    const prepared = writeChecked(configDir, {
-      [MANAGED_PLUGIN_STATE]: `${JSON.stringify(plan.prepareState, null, 2)}\n`,
-    });
-    if (!prepared.ok) return prepared;
+    const prepared = applyState(
+      configDir,
+      plan.prepareState,
+      plan.prepareExpected,
+    );
+    if (stopped(prepared)) return prepared;
   }
   if (Object.keys(plan.writes).length > 0) {
-    const written = writeChecked(configDir, plan.writes);
-    if (!written.ok) return written;
+    const written = applyWrites(configDir, plan.writes);
+    if (stopped(written)) return written;
   }
   if (plan.prepareState?.previous !== undefined) {
-    const committed = writeChecked(configDir, {
-      [MANAGED_PLUGIN_STATE]: `${JSON.stringify(plan.commitState, null, 2)}\n`,
-    });
-    if (!committed.ok) return committed;
+    const committed = applyState(
+      configDir,
+      plan.commitState,
+      stateText(plan.prepareState),
+    );
+    if (stopped(committed)) return committed;
   }
-  return removeStalePluginCache(plan.staleCache);
+  const removed = removeStalePluginCache(plan.staleCache);
+  return removed.ok ? ok("written") : removed;
+}
+
+/**
+ * Apply one plan, replanning while a shared Claude Code file changes underneath
+ * it, up to `PLAN_ATTEMPTS` times.
+ */
+const PLAN_ATTEMPTS = 3;
+
+function provisionPlanned(
+  root: string,
+  pluginRoot: string,
+  version: string,
+  marketplaceLocation: string,
+): PluginOutcome<PlanApplied> {
+  let last: PluginOutcome<PlanApplied> = ok("stale");
+  for (let attempt = 0; attempt < PLAN_ATTEMPTS; attempt++) {
+    const managed = readManagedState(root);
+    if (!managed.ok) return managed;
+    const planned = planProfile(
+      root,
+      managed.value.state,
+      managed.value.text,
+      pluginRoot,
+      version,
+      marketplaceLocation,
+    );
+    if (!planned.ok) return planned;
+    last = applyPlan(root, planned.value);
+    if (!last.ok || last.value === "written") return last;
+  }
+  return fail(
+    "a shared Claude Code file in the claimed profile kept changing while Jig provisioned its plugin; the changed file was left as it is, so retry when no other session is updating the profile",
+  );
 }
 
 /**
  * Provision or refresh the running Jig plugin (`jig@jig`) inside a claimed
  * Claude Code provider profile (`configDir`). Serialized per profile; validates
  * every file and cache directory before writing so unmanaged operator files are
- * never overwritten and any failure leaves the profile untouched and fails closed.
+ * never overwritten, keeps a version's cache directory only when Jig registered
+ * it, replans when a shared file changes underneath it, and fails closed.
  */
 export function provisionClaudeProviderPlugin(
   configDir: string,
@@ -651,17 +763,13 @@ export function provisionClaudeProviderPlugin(
   const lock = acquireProfileLock(root, LOCK_REL);
   if (!lock.ok) return lock;
   try {
-    const managed = readManagedState(root);
-    if (!managed.ok) return managed;
-    const planned = planProfile(
+    const applied = provisionPlanned(
       root,
-      managed.value,
       pluginRoot,
       version,
       marketplaceLocation.value,
     );
-    if (!planned.ok) return planned;
-    return applyPlan(root, planned.value);
+    return applied.ok ? ok(undefined) : applied;
   } finally {
     lock.value();
   }

@@ -340,12 +340,16 @@ metadata in `.jig-provider-plugin.json`. That gives the launched session
 Claude Code's `/jig:*` slash commands, agents and hooks while making
 `claude plugin list --json` in that `CLAUDE_CONFIG_DIR` answer consumer
 plugin-discovery hooks. Re-running on subsequent launches is idempotent,
-updates the registration and prunes stale cached versions under
-`plugins/cache/jig/jig/` when the running Jig plugin version changes, leaves
+updates the registration and prunes the cached versions it registered under
+`plugins/cache/jig/jig/` when the running Jig plugin version changes (a
+directory no managed record names is the operator's and stays), leaves
 other plugins and any operator `settings.json` that already enables `jig@jig`
-intact, refuses to overwrite unmanaged operator files or an unclaimed
+intact, replans instead of replacing a shared file another Claude Code
+session or an operator changed after it was read, refuses to overwrite
+unmanaged operator files or an unclaimed
 non-empty directory (failing closed before the stage starts), and stays
-across idle session sweeps.
+across idle session sweeps. `settings.json` and the other shared files are
+replaced only while they still hold the text the plan read.
 
 **Launch and checkout settings.** The account directory check runs at
 admission. Host-managed settings and host-supplied launch arguments are
