@@ -4,6 +4,10 @@
  * (`lib/ci-policy.ts`); every predicate takes them as arguments.
  */
 
+import {
+  type CommitStatus,
+  isFailingStatus,
+} from "../../../../shared/ci-status.ts";
 import { swallow } from "../../../../shared/errors.ts";
 import { isGitSha } from "./cli.ts";
 import { parseMs } from "../../../../shared/time.ts";
@@ -591,57 +595,57 @@ export function completedHoldPrecondition(
   );
 }
 
+/** Check-run conclusions that end a run in failure: only a new run can pass the check. */
+const FAILED_CONCLUSIONS = new Set([
+  "failure",
+  "timed_out",
+  "action_required",
+  "startup_failure",
+]);
+
 /**
- * Can a push replace the failed CI on a released head? Each required check
- * and publisher must either satisfy the normal hold precondition or have
- * a completed failure as its newest non-skip run. A failure can justify
- * replacing the head even if it belongs to a run from before the release.
- * This evidence is only for pushing unheld.
+ * Has a required check already failed on `head`? It has when, for a required
+ * check (per pinned app), the newest run that is not a completed skip
+ * completed with a failing conclusion, or when the newest commit status of a
+ * required context is failing (`failure` or `error`; an aborted build is left
+ * to the cancelled-run recovery). A newer queued or running run of the same
+ * check supersedes either. One failed check is enough, whatever the other
+ * required checks show: the head can no longer pass, so a push replacing it
+ * may go unheld and the new head runs full CI. A failure from before a
+ * release counts too. A status's publisher is not read: a misread costs one
+ * unheld push, where a missed failure deadlocks the hold. This evidence is
+ * only for pushing unheld; it never meets the hold precondition.
  */
-export function canPushAfterRequiredFailure(
+export function requiredFailedOnHead(
   runs: readonly CheckRunLite[],
+  statuses: readonly CommitStatus[],
   required: readonly string[],
   head: string,
-  releasedAt: string,
-  watermark: number,
-  strictAfter: boolean,
   apps?: ReadonlyMap<string, readonly number[]>,
 ): boolean {
-  const observed = pastReleasedSkips(
-    runs,
-    required,
-    head,
-    releasedAt,
-    watermark,
-    strictAfter,
-    apps,
-  );
   const nonSkips = runs.filter((run) => !isCompletedSkip(run));
-  let failed = false;
-  const settled = required.every((name) =>
-    pinsOf(name, apps).every((appId) => {
-      if (
-        completedRequiredCi(
-          observed,
-          [name],
-          head,
-          releasedAt,
-          false,
-          watermark,
-          strictAfter,
-          false,
-          appId === undefined ? {} : { apps: new Map([[name, [appId]]]) },
-        )
+  return required.some((name) => {
+    const newest = pinsOf(name, apps).map((appId) =>
+      newestRunFor(nonSkips, name, head, appId),
+    );
+    if (
+      newest.some(
+        (run) =>
+          run?.status === "completed" &&
+          FAILED_CONCLUSIONS.has(run.conclusion ?? ""),
       )
-        return true;
-      const newest = newestRunFor(nonSkips, name, head, appId);
-      if (newest?.status !== "completed" || newest.conclusion !== "failure")
-        return false;
-      failed = true;
+    )
       return true;
-    }),
-  );
-  return settled && failed;
+    const running = newest.some(
+      (run) => run !== undefined && run.status !== "completed",
+    );
+    return (
+      !running &&
+      statuses.some(
+        (status) => status.context === name && isFailingStatus(status),
+      )
+    );
+  });
 }
 
 /**

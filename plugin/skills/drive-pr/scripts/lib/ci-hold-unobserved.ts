@@ -7,8 +7,9 @@
  * or one of the outcomes that push unheld: `disabled`, `conflicting`,
  * `workflow-change` (a required check never ran on the head and the push
  * changes the workflows) and `timed-out` (a required check's job stopped at
- * its time limit) or `required-check-failed` (the push replaces a failed
- * head). At exit 8 it prints
+ * its time limit) or `required-check-failed` (the push replaces a head on
+ * which a required check run or commit status already failed). At exit 8 it
+ * prints
  * `missing-required-run` when it parked a required check with no run on the
  * head past the grace, and nothing when the cancelled-run recovery parked
  * `cancelled-ci`.
@@ -17,9 +18,8 @@ import { recoverCancelledOnHead } from "./cancelled-recovery-live.ts";
 import { isTimedOut, recoveryExit } from "./cancelled-recovery-reads.ts";
 import {
   type CheckRunLite,
-  type LabelTransition,
-  canPushAfterRequiredFailure,
   reportsConflict,
+  requiredFailedOnHead,
 } from "./ci-hold.ts";
 import { ghCall } from "./proc.ts";
 import { listingStopExit } from "./ci-proof.ts";
@@ -29,6 +29,7 @@ import {
   type MissingRunAnswer,
 } from "./missing-required-run-live.ts";
 import { MISSING_RUN_PARK_KEY } from "./missing-required-run.ts";
+import { readCommitStatuses } from "./status/evidence.ts";
 import { DRIVE_EXIT } from "./status/terminal-states.ts";
 
 /**
@@ -47,16 +48,15 @@ interface UnobservedHold {
   required: readonly string[];
   apps: ReadonlyMap<string, readonly number[]> | undefined;
   runs: readonly CheckRunLite[];
-  latest: LabelTransition | null;
-  watermark: number;
-  strictAfter: boolean;
+  /** Whether the hold's newest transition is a release (`unlabeled`). */
+  released: boolean;
 }
 
 /** Decide whether a round can push while the hold precondition is unmet. */
 export async function resolveUnobservedHold(
   pr: string,
   head: string,
-  { required, apps, runs, latest, watermark, strictAfter }: UnobservedHold,
+  { required, apps, runs, released }: UnobservedHold,
 ): Promise<number> {
   // A conflicting pull request needs a push before its workflows can run.
   if (
@@ -66,24 +66,31 @@ export async function resolveUnobservedHold(
     process.stdout.write("conflicting\n");
     return 0;
   }
-  return waitOnUnobserved(
-    pr,
-    head,
-    required,
-    runs,
-    latest?.event === "unlabeled"
-      ? (current) =>
-          canPushAfterRequiredFailure(
-            current,
-            required,
-            head,
-            latest.createdAt,
-            watermark,
-            strictAfter,
-            apps,
-          )
-      : undefined,
+  return waitOnUnobserved(pr, head, required, runs, released, (current) =>
+    failedOnHead(current, required, head, apps),
   );
+}
+
+/**
+ * Whether a required check already failed on `head`, by its check runs or,
+ * when they show none, by its commit statuses. A status read that fails
+ * leaves the check runs' answer.
+ */
+async function failedOnHead(
+  runs: readonly CheckRunLite[],
+  required: readonly string[],
+  head: string,
+  apps: ReadonlyMap<string, readonly number[]> | undefined,
+): Promise<boolean> {
+  if (requiredFailedOnHead(runs, [], required, head, apps)) return true;
+  const statuses = await readCommitStatuses("{owner}", "{repo}", head);
+  if (!statuses.ok) {
+    console.error(
+      `ci-hold: the head's commit statuses did not read (${statuses.failure.code}: ${statuses.failure.reason}); judging the check runs alone`,
+    );
+    return false;
+  }
+  return requiredFailedOnHead(runs, statuses.value, required, head, apps);
 }
 
 /** `ensure`'s exit code (and stdout outcome) for a head whose required checks are not all in. */
@@ -92,7 +99,8 @@ async function waitOnUnobserved(
   head: string,
   required: readonly string[],
   runs: readonly CheckRunLite[],
-  failureAllowsPush?: (current: readonly CheckRunLite[]) => boolean,
+  released: boolean,
+  failureAllowsPush: (current: readonly CheckRunLite[]) => Promise<boolean>,
 ): Promise<number> {
   let currentRuns = runs;
   const recovery = await recoverCancelledOnHead(
@@ -119,7 +127,7 @@ async function waitOnUnobserved(
       required,
       currentRuns,
     );
-    const push = unobservedOutcome(
+    const push = await unobservedOutcome(
       missing,
       isTimedOut(recovery),
       currentRuns,
@@ -128,19 +136,19 @@ async function waitOnUnobserved(
     if (push !== null) return push;
   }
   console.error(
-    failureAllowsPush !== undefined
+    released
       ? "ci-hold: the required checks triggered by the latest unlabel have not completed on this head; refusing to re-add the hold yet"
       : "ci-hold: the initial required checks have not completed on this head; waiting before suppressing intermediate CI",
   );
   return 4;
 }
 
-function unobservedOutcome(
+async function unobservedOutcome(
   missing: MissingRunAnswer,
   timedOut: boolean,
   runs: readonly CheckRunLite[],
-  failureAllowsPush?: (current: readonly CheckRunLite[]) => boolean,
-): number | null {
+  failureAllowsPush: (current: readonly CheckRunLite[]) => Promise<boolean>,
+): Promise<number | null> {
   if (missing === "parked") {
     process.stdout.write(`${MISSING_RUN_PARK_KEY}\n`);
     return DRIVE_EXIT.HITL_PARKED;
@@ -149,15 +157,15 @@ function unobservedOutcome(
     process.stdout.write("workflow-change\n");
     return 0;
   }
-  if (missing === "none" && failureAllowsPush?.(runs)) {
+  if (timedOutEscape(timedOut, missing)) {
+    process.stdout.write("timed-out\n");
+    return 0;
+  }
+  if (await failureAllowsPush(runs)) {
     console.error(
       "ci-hold: a required check failed on this head; pushing the repair unheld",
     );
     process.stdout.write("required-check-failed\n");
-    return 0;
-  }
-  if (timedOutEscape(timedOut, missing)) {
-    process.stdout.write("timed-out\n");
     return 0;
   }
   return null;
