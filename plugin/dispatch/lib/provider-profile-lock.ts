@@ -3,15 +3,21 @@
  * directory, serializing concurrent launches on the same account.
  *
  * Uses atomic temp-file + `linkSync` publication with a unique per-acquisition
- * token and process identity (`shared/liveness.ts`). Both release and
- * stale-lock eviction serialize removals under a per-generation guard file
- * (`<lock>.unlink.<hash>`) so concurrent contenders never delete a live
- * successor's lock, and every filesystem edge returns an `Outcome`.
+ * token and process identity (`shared/liveness.ts`). Lock and guard files are
+ * read through a single open file descriptor (`O_NOFOLLOW | O_NONBLOCK` +
+ * `fstatSync`) so file type, modification time and payload always come from
+ * the same inode. Release and stale-lock eviction serialize removals under a
+ * per-generation guard file (`<lock>.unlink.<hash>`) carrying its own holder
+ * identity, and every filesystem edge returns an `Outcome`.
  */
 import { createHash, randomBytes } from "node:crypto";
 import {
+  closeSync,
+  constants,
+  fstatSync,
   linkSync,
   lstatSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -37,6 +43,11 @@ const WAIT_BUFFER = new Int32Array(new SharedArrayBuffer(4));
 
 type LockOutcome<T> = Outcome<T, "plugin">;
 
+interface RegularLockFile {
+  text: string;
+  mtimeMs: number;
+}
+
 function fail(reason: string, cause?: unknown): LockOutcome<never> {
   return failed("plugin", reason, cause);
 }
@@ -59,92 +70,128 @@ function publishExclusiveLock(
     dirname(lockPath),
     `.${basename(lockPath)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
   );
-  const created = attempt(
-    "plugin",
-    `${lockRel} in the claimed profile could not be prepared`,
-    () => writeFileSync(tmp, content, { mode: 0o600 }),
-  );
-  if (!created.ok) return created;
-  const linked = attempt(
-    "plugin",
-    `${lockRel} in the claimed profile could not be created`,
-    () => linkSync(tmp, lockPath),
-  );
   try {
-    rmSync(tmp, { force: true });
-  } catch (error) {
-    swallow(error, "temporary profile lock file could not be removed");
-  }
-  return linked;
-}
-
-function readRegularLock(
-  lockPath: string,
-  lockRel: string,
-): LockOutcome<{ text: string; mtimeMs: number } | null> {
-  const stat = attempt(
-    "plugin",
-    `${lockRel} in the claimed profile could not be inspected`,
-    () => lstatSync(lockPath, { throwIfNoEntry: false }),
-  );
-  if (!stat.ok) return stat;
-  if (stat.value === undefined) return ok(null);
-  if (!stat.value.isFile())
-    return fail(`${lockRel} in the claimed profile is not a regular file`);
-  const read = attempt(
-    "plugin",
-    `${lockRel} in the claimed profile could not be read`,
-    () => readFileSync(lockPath, "utf8"),
-  );
-  if (!read.ok)
-    return errnoCode(read.failure.cause) === "ENOENT" ? ok(null) : read;
-  return ok({ text: read.value, mtimeMs: stat.value.mtimeMs });
-}
-
-function isLockStale(held: { text: string; mtimeMs: number }): boolean {
-  if (currentMs() - held.mtimeMs > LOCK_STALE_MS) return true;
-  try {
-    const parsed: unknown = JSON.parse(held.text);
-    const identity = isRecord(parsed)
-      ? decodeIdentity(parsed.holder ?? null)
-      : null;
-    if (identity !== null) {
-      const verdict = isAliveSync(identity);
-      if (verdict.ok && verdict.value.state === "dead") return true;
+    const created = attempt(
+      "plugin",
+      `${lockRel} in the claimed profile could not be prepared`,
+      () => writeFileSync(tmp, content, { mode: 0o600 }),
+    );
+    if (!created.ok) return created;
+    return attempt(
+      "plugin",
+      `${lockRel} in the claimed profile could not be created`,
+      () => linkSync(tmp, lockPath),
+    );
+  } finally {
+    try {
+      rmSync(tmp, { force: true });
+    } catch (error) {
+      swallow(error, "temporary profile lock file could not be removed");
     }
+  }
+}
+
+function openNoFollow(path: string, rel: string): LockOutcome<number | null> {
+  const noFollow = constants.O_NOFOLLOW ?? 0;
+  if (noFollow === 0) {
+    const stat = attempt(
+      "plugin",
+      `${rel} in the claimed profile could not be inspected`,
+      () => lstatSync(path, { throwIfNoEntry: false }),
+    );
+    if (!stat.ok) return stat;
+    if (stat.value === undefined) return ok(null);
+    if (!stat.value.isFile())
+      return fail(`${rel} in the claimed profile is not a regular file`);
+  }
+  const flags = constants.O_RDONLY | noFollow | (constants.O_NONBLOCK ?? 0);
+  const opened = attempt(
+    "plugin",
+    `${rel} in the claimed profile could not be opened`,
+    () => openSync(path, flags),
+  );
+  if (opened.ok) return opened;
+  const code = errnoCode(opened.failure.cause);
+  if (code === "ENOENT") return ok(null);
+  if (code === "ELOOP" || code === "EISDIR")
+    return fail(
+      `${rel} in the claimed profile is not a regular file`,
+      opened.failure.cause,
+    );
+  return opened;
+}
+
+/** Read a lock or guard file atomically from one open fd so type, mtime and text match one inode. */
+function readRegularFile(
+  path: string,
+  rel: string,
+): LockOutcome<RegularLockFile | null> {
+  const opened = openNoFollow(path, rel);
+  if (!opened.ok) return opened;
+  if (opened.value === null) return ok(null);
+  const fd = opened.value;
+  try {
+    const stat = attempt(
+      "plugin",
+      `${rel} in the claimed profile could not be inspected`,
+      () => fstatSync(fd),
+    );
+    if (!stat.ok) return stat;
+    if (!stat.value.isFile())
+      return fail(`${rel} in the claimed profile is not a regular file`);
+    const read = attempt(
+      "plugin",
+      `${rel} in the claimed profile could not be read`,
+      () => readFileSync(fd, "utf8"),
+    );
+    if (!read.ok) return read;
+    return ok({ text: read.value, mtimeMs: stat.value.mtimeMs });
+  } finally {
+    try {
+      closeSync(fd);
+    } catch (error) {
+      swallow(error, `${rel} descriptor could not be closed`);
+    }
+  }
+}
+
+function parseJsonObject(text: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return isRecord(parsed) ? parsed : null;
   } catch (error) {
     swallow(error, "profile lock payload did not parse as JSON");
+    return null;
   }
-  return false;
 }
 
-function readGuardToken(guardPath: string): string | null {
-  const stat = attempt("plugin", "guard stat", () =>
-    lstatSync(guardPath, { throwIfNoEntry: false }),
-  );
-  if (!stat.ok || stat.value === undefined || !stat.value.isFile()) return null;
-  const read = attempt("plugin", "guard read", () =>
-    readFileSync(guardPath, "utf8"),
-  );
-  return read.ok ? read.value : null;
+function isLockStale(held: RegularLockFile): boolean {
+  if (currentMs() - held.mtimeMs > LOCK_STALE_MS) return true;
+  const parsed = parseJsonObject(held.text);
+  const identity =
+    parsed === null ? null : decodeIdentity(parsed.holder ?? null);
+  if (identity === null) return false;
+  const verdict = isAliveSync(identity);
+  return verdict.ok && verdict.value.state === "dead";
 }
 
 function sweepStaleGuards(lockPath: string): void {
   const dir = dirname(lockPath);
   const prefix = `${basename(lockPath)}.unlink.`;
   const listed = attempt("plugin", "list lock guards", () => readdirSync(dir));
-  if (!listed.ok) return;
+  if (!listed.ok) {
+    swallow(listed.failure.cause, listed.failure.reason);
+    return;
+  }
   for (const name of listed.value) {
     if (!name.startsWith(prefix)) continue;
     const path = join(dir, name);
-    const stat = attempt("plugin", "stat lock guard", () =>
-      lstatSync(path, { throwIfNoEntry: false }),
-    );
-    if (
-      stat.ok &&
-      stat.value?.isFile() &&
-      currentMs() - stat.value.mtimeMs > LOCK_STALE_MS
-    ) {
+    const guard = readRegularFile(path, name);
+    if (!guard.ok) {
+      swallow(guard.failure.cause, guard.failure.reason);
+      continue;
+    }
+    if (guard.value !== null && isLockStale(guard.value)) {
       try {
         unlinkSync(path);
       } catch (error) {
@@ -154,36 +201,33 @@ function sweepStaleGuards(lockPath: string): void {
   }
 }
 
-function removeStaleGuard(guardPath: string): void {
-  const stat = attempt("plugin", "guard stat", () =>
-    lstatSync(guardPath, { throwIfNoEntry: false }),
+function evictStaleGuard(
+  guardPath: string,
+  guardRel: string,
+): LockOutcome<void> {
+  const guard = readRegularFile(guardPath, guardRel);
+  if (!guard.ok) return guard;
+  if (guard.value === null || !isLockStale(guard.value)) return ok(undefined);
+  const removed = attempt(
+    "plugin",
+    `${guardRel} in the claimed profile could not be removed`,
+    () => unlinkSync(guardPath),
   );
-  if (
-    stat.ok &&
-    stat.value?.isFile() &&
-    currentMs() - stat.value.mtimeMs > LOCK_STALE_MS
-  ) {
-    try {
-      unlinkSync(guardPath);
-    } catch (error) {
-      swallow(error, "stale lock removal guard could not be unlinked");
-    }
-  }
+  if (!removed.ok && errnoCode(removed.failure.cause) !== "ENOENT")
+    return removed;
+  return ok(undefined);
 }
 
 function acquireRemovalGuard(
   guardPath: string,
-  guardToken: string,
+  guardPayload: string,
 ): LockOutcome<boolean> {
-  const guarded = publishExclusiveLock(
-    guardPath,
-    basename(guardPath),
-    guardToken,
-  );
+  const guardRel = basename(guardPath);
+  const guarded = publishExclusiveLock(guardPath, guardRel, guardPayload);
   if (guarded.ok) return ok(true);
   if (errnoCode(guarded.failure.cause) !== "EEXIST") return guarded;
-  removeStaleGuard(guardPath);
-  return ok(false);
+  const cleared = evictStaleGuard(guardPath, guardRel);
+  return cleared.ok ? ok(false) : cleared;
 }
 
 function unlinkIfUnchanged(
@@ -191,13 +235,15 @@ function unlinkIfUnchanged(
   lockRel: string,
   expectedText: string,
   guardPath: string,
-  guardToken: string,
+  guardPayload: string,
 ): LockOutcome<boolean> {
-  const current = readRegularLock(lockPath, lockRel);
+  const current = readRegularFile(lockPath, lockRel);
   if (!current.ok) return current;
   if (current.value === null || current.value.text !== expectedText)
     return ok(false);
-  if (readGuardToken(guardPath) !== guardToken) return ok(false);
+  const guard = readRegularFile(guardPath, basename(guardPath));
+  if (!guard.ok) return guard;
+  if (guard.value?.text !== guardPayload) return ok(false);
   const removed = attempt(
     "plugin",
     `${lockRel} in the claimed profile could not be removed`,
@@ -208,14 +254,28 @@ function unlinkIfUnchanged(
   return ok(true);
 }
 
+function cleanupGuard(guardPath: string, guardPayload: string): void {
+  const guard = readRegularFile(guardPath, basename(guardPath));
+  if (!guard.ok) {
+    swallow(guard.failure.cause, guard.failure.reason);
+    return;
+  }
+  if (guard.value?.text !== guardPayload) return;
+  try {
+    unlinkSync(guardPath);
+  } catch (error) {
+    swallow(error, "lock removal guard could not be cleaned up");
+  }
+}
+
 function removeExactLock(
   lockPath: string,
   lockRel: string,
   expectedText: string,
 ): LockOutcome<boolean> {
   const guardPath = generationGuardPath(lockPath, expectedText);
-  const guardToken = randomBytes(12).toString("hex");
-  const guarded = acquireRemovalGuard(guardPath, guardToken);
+  const guardPayload = lockContents(randomBytes(12).toString("hex"));
+  const guarded = acquireRemovalGuard(guardPath, guardPayload);
   if (!guarded.ok || !guarded.value) return guarded;
   try {
     return unlinkIfUnchanged(
@@ -223,14 +283,10 @@ function removeExactLock(
       lockRel,
       expectedText,
       guardPath,
-      guardToken,
+      guardPayload,
     );
   } finally {
-    try {
-      if (readGuardToken(guardPath) === guardToken) unlinkSync(guardPath);
-    } catch (error) {
-      swallow(error, "lock removal guard could not be cleaned up");
-    }
+    cleanupGuard(guardPath, guardPayload);
   }
 }
 
@@ -238,7 +294,7 @@ function tryResolveContention(
   lockPath: string,
   lockRel: string,
 ): LockOutcome<boolean> {
-  const held = readRegularLock(lockPath, lockRel);
+  const held = readRegularFile(lockPath, lockRel);
   if (!held.ok) return held;
   if (held.value === null) return ok(true);
   if (!isLockStale(held.value)) return ok(false);
