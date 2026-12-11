@@ -19,6 +19,18 @@ export function canonicalStage(name: string): string {
 }
 
 /**
+ * A parenthetical naming each configuration-only alias and the stage it
+ * stands for, for a refusal that lists the stages a field accepts. Empty
+ * when the module declares no alias, so the caller's sentence still reads.
+ */
+export function aliasHint(): string {
+  const pairs = Object.entries(STAGE_ALIASES).map(
+    ([alias, stage]) => `${alias} names ${stage}`,
+  );
+  return pairs.length === 0 ? "" : ` (${pairs.join("; ")})`;
+}
+
+/**
  * Why a list or mapping that names `earlier` and then `later`, both standing
  * for one stage, is refused: the same name twice, or an alias beside its
  * stage. `where` names the field.

@@ -12,7 +12,11 @@
  * (`shared/stage-aliases.ts`); both read it as `rearm`.
  */
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
-import { canonicalStage, repeatedStage } from "../../shared/stage-aliases.ts";
+import {
+  aliasHint,
+  canonicalStage,
+  repeatedStage,
+} from "../../shared/stage-aliases.ts";
 
 /** The stages a machine file can enable. */
 const MACHINE_STAGES = [
@@ -52,7 +56,7 @@ export function machineStages(
     const stage = typeof name === "string" ? canonicalStage(name) : name;
     if (!(MACHINE_STAGES as readonly unknown[]).includes(stage))
       return invalid(
-        `${where} must list distinct stages from ${MACHINE_STAGES.join(", ")} (drive names rearm)`,
+        `${where} must list distinct stages from ${MACHINE_STAGES.join(", ")}${aliasHint()}`,
       );
     const earlier = written.get(stage as string);
     if (earlier !== undefined)

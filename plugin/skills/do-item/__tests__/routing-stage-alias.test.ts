@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { loadLayeredConfig } from "../../../shared/config-layers.ts";
 import { parseRoutingModels } from "../scripts/lib/routing.ts";
 import { RoutingError } from "../scripts/lib/routing-fields.ts";
-import { parseStages } from "../scripts/lib/routing-models.ts";
+import { parseModels, parseStages } from "../scripts/lib/routing-models.ts";
 
 let dir = "";
 let home = "";
@@ -55,6 +55,24 @@ describe("routing.stages.drive", () => {
     expect(parseRoutingModels(config, "pickup")["claude-code"]?.standard).toBe(
       "sonnet",
     );
+  });
+
+  it("names a drive row's cell errors by the key the configuration wrote", () => {
+    const { reported } = parseModels(
+      undefined,
+      {},
+      {
+        drive: { models: { "claude-code": { complex: "fable" } } },
+      },
+    );
+    expect(
+      reported.some((line) =>
+        line.startsWith("routing.stages.drive.models.claude-code.complex"),
+      ),
+    ).toBe(true);
+    expect(
+      reported.some((line) => line.startsWith("routing.stages.rearm.")),
+    ).toBe(false);
   });
 
   it("runs the same model checks as a rearm row", () => {

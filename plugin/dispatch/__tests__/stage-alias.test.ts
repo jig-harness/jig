@@ -10,6 +10,7 @@ import {
   parseMachineConfigText,
   readMachineConfig,
 } from "../lib/machine-config.ts";
+import { aliasHint, STAGE_ALIASES } from "../../shared/stage-aliases.ts";
 
 const localIt = process.platform === "win32" ? it.skip : it;
 
@@ -48,6 +49,17 @@ describe("a repository's stages", () => {
       expect(read.failure.reason).toContain("repositories[0].stages");
       expect(read.failure.reason).toContain(says);
     });
+
+  it("derives the alias hint in the stages refusal from STAGE_ALIASES", () => {
+    const read = repositoryStages("[deploy]");
+    expect(read.ok).toBe(false);
+    if (read.ok) return;
+    const hint = ` (${Object.entries(STAGE_ALIASES)
+      .map(([alias, stage]) => `${alias} names ${stage}`)
+      .join("; ")})`;
+    expect(aliasHint()).toBe(hint);
+    expect(read.failure.reason).toContain(hint);
+  });
 });
 
 describe("an account's stages", () => {

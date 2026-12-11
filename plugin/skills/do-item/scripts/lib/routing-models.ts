@@ -527,6 +527,24 @@ export function parseStages(raw: unknown): StageModels {
 }
 
 /**
+ * The name each stage was written under in `routing.stages`, by the stage it
+ * stands for. `parseStages` stores a row under its canonical stage, but a
+ * cell error should name the field as the configuration wrote it, so a row
+ * written as `drive` is reported as `routing.stages.drive…`, not the `rearm`
+ * it is stored as.
+ */
+function writtenStageNames(raw: unknown): Map<string, string> {
+  const names = new Map<string, string>();
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw))
+    return names;
+  for (const name of Object.keys(raw)) {
+    const stage = canonicalStage(name);
+    if (!names.has(stage)) names.set(stage, name);
+  }
+  return names;
+}
+
+/**
  * `routing.models` over the defaults, every row (the defaults' included)
  * checked against the known families and the declared tiers, and each
  * stage's cells checked beside the all-stages row they replace.
@@ -555,10 +573,12 @@ export function parseModels(
     checkRow(runtime, row, familyTiers),
   );
   const stages = parseStages(stagesRaw);
-  for (const [stage, runtimes] of Object.entries(stages))
+  const written = writtenStageNames(stagesRaw);
+  for (const [stage, runtimes] of Object.entries(stages)) {
+    const writtenName = written.get(stage) ?? stage;
     for (const [runtime, cells] of Object.entries(runtimes)) {
       const at = (tier: Tier) =>
-        `routing.stages.${stage}.models.${formatField([runtime])}.${tier}`;
+        `routing.stages.${writtenName}.models.${formatField([runtime])}.${tier}`;
       // The row the stage runs on: its cells over the all-stages row.
       const effective = { ...models[runtime], ...cells };
       reported.push(
@@ -567,6 +587,7 @@ export function parseModels(
         ),
       );
     }
+  }
   for (const [runtime, families] of Object.entries(familyTiers))
     for (const [family, { tier, reason, key }] of Object.entries(families))
       reported.push(
