@@ -404,6 +404,21 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.405.9] - 2026-12-11
+
+### Fixed
+
+- A drive under a CI hold no longer stops with `CI_HOLD_DEADLOCK` (exit 14)
+  when a required check has already failed on the pull request's head and the
+  drive holds a local fix. `ci-hold.ts ensure` now lets the repair push go out
+  unheld (`required-check-failed`) when any one required check failed on the
+  head, read from its check runs (`failure`, `timed_out`, `action_required`,
+  `startup_failure`) or from its commit status (`failure`, `error`), whether
+  or not the hold was released before and whether or not the other required
+  checks have finished. A newer queued or running run of the failed check
+  still waits, and a cancelled run's recovery and a missing run's park still
+  come first.
+
 ## [0.405.8] - 2026-12-11
 
 ### Fixed
@@ -14670,7 +14685,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.405.8...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.405.9...HEAD
+[0.405.9]: https://github.com/jig-harness/jig/compare/v0.405.8...v0.405.9
 [0.405.8]: https://github.com/jig-harness/jig/compare/v0.405.7...v0.405.8
 [0.405.7]: https://github.com/jig-harness/jig/compare/v0.405.6...v0.405.7
 [0.405.6]: https://github.com/jig-harness/jig/compare/v0.405.5...v0.405.6
