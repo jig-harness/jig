@@ -53,7 +53,7 @@ describe("an account's escalate_repairs in the machine file", () => {
     const subscription = parsed(", escalate_repairs: true");
     expect(subscription.ok).toBe(true);
     if (subscription.ok)
-      expect(escalatesRepairs(subscription.value.accounts[0]!)).toBe(true);
+      expect(escalatesRepairs(subscription.value.accounts[0] ?? {})).toBe(true);
     const provider = parseMachineConfigText(
       PROVIDER_FILE("    escalate_repairs: false\n"),
       "dispatch.yaml",
@@ -61,7 +61,7 @@ describe("an account's escalate_repairs in the machine file", () => {
     expect(provider.ok).toBe(true);
     if (provider.ok) {
       expect(provider.value.accounts[0]?.escalateRepairs).toBe(false);
-      expect(escalatesRepairs(provider.value.accounts[0]!)).toBe(false);
+      expect(escalatesRepairs(provider.value.accounts[0] ?? {})).toBe(false);
     }
   });
 
@@ -139,7 +139,7 @@ describe("dispatch.local.yaml escalate_repairs override", () => {
       "accounts:\n  worker:\n    escalate_repairs: null\n",
     );
     expect(config?.accounts[0]?.escalateRepairs).toBeUndefined();
-    expect(escalatesRepairs(config!.accounts[0]!)).toBe(false);
+    expect(escalatesRepairs(config?.accounts[0] ?? {})).toBe(false);
   });
 
   localIt("rejects a non-boolean override and keeps the base", () => {
@@ -402,10 +402,13 @@ describe("the conflict-skip handoff of a drive on an escalating account", () => 
       codexOptIn: s.codexOptIn,
     };
   };
-  const slots = (accounts: MachineAccount[], name: string) =>
-    slotTable(accounts, [], 0, "/nonexistent-state-root").find(
+  const slots = (accounts: MachineAccount[], name: string) => {
+    const found = slotTable(accounts, [], 0, "/nonexistent-state-root").find(
       (s) => s.account.name === name,
-    )!;
+    );
+    if (found === undefined) throw new Error(`no account ${name}`);
+    return found;
+  };
 
   it("is recorded when a non-escalating rearm account exists", () => {
     const accounts = mixed();
