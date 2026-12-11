@@ -77,8 +77,12 @@ import type { MachineAccount } from "./machine-config.ts";
 export const OWNED_MARKER = ".jig-provider-account";
 
 /** Whether Jig owns `configDir`: it holds the marker. */
-function owned(configDir: string): boolean {
+export function isOwnedAccountDirectory(configDir: string): boolean {
   return existsSync(join(configDir, OWNED_MARKER));
+}
+
+function owned(configDir: string): boolean {
+  return isOwnedAccountDirectory(configDir);
 }
 
 /**
@@ -105,7 +109,7 @@ export function claimAccountDirectory(configDir: string): boolean {
 }
 
 /** Resolve `rel` strictly beneath `root`, refusing escapes and symlinks. */
-function safeProfilePath(root: string, rel: string): string | null {
+export function safeProfilePath(root: string, rel: string): string | null {
   const parts = rel.split(/[\\/]/);
   if (
     rel === "" ||
@@ -127,7 +131,7 @@ function safeProfilePath(root: string, rel: string): string | null {
 }
 
 /** A file path beneath the profile, with the same containment checks. */
-function safePinTarget(root: string, rel: string): string | null {
+export function safePinTarget(root: string, rel: string): string | null {
   const target = safeProfilePath(root, rel);
   return target === null ||
     lstatSync(target, { throwIfNoEntry: false })?.isDirectory()
