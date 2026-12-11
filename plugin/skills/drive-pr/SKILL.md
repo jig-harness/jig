@@ -3566,10 +3566,14 @@ That is the whole of step 6. It performs, in this exact order:
    they cannot run, prints `conflicting` and holds nothing; with a required
    check that never ran on the head, parks `missing-required-run`, or prints
    `workflow-change` and holds nothing when this push changes the workflows).
-   After a release, a completed required failure behind newer skips permits
-   an unheld repair push (`required-check-failed`) when the other required
-   checks meet the hold precondition. A newer queued or running check still
-   waits. Final CI and verification still require success;
+   A required check that already failed on the head permits an unheld repair
+   push (`required-check-failed`), with or without an earlier release and
+   whether or not the other required checks have finished: its newest run
+   that is not a skip concluded `failure`, `timed_out`, `action_required` or
+   `startup_failure`, or its commit status reads `failure` or `error`. The
+   cancelled-run recovery and the missing-run park still come first. A newer
+   queued or running run of the failed check still waits. Final CI and
+   verification still require success;
 3. `bun "${CLAUDE_SKILL_DIR}/scripts/guarded-push.ts"` — the push, with the PR's liveness re-checked at the
    instant of the push and an explicit refspec at its own head branch;
 4. `bun "${CLAUDE_SKILL_DIR}/scripts/drive-state.ts" stamp-held` — stamps the pushed SHA onto the holds *this*

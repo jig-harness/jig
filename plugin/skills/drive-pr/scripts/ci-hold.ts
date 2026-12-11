@@ -1,7 +1,10 @@
 #!/usr/bin/env bun
 import { failFinalCiRead } from "./lib/driver/failure-kind.ts";
 import { parseCiHoldArgs } from "./lib/ci-hold-args.ts";
-import { resolveUnobservedHold } from "./lib/ci-hold-unobserved.ts";
+import {
+  requiredFailurePush,
+  resolveUnobservedHold,
+} from "./lib/ci-hold-unobserved.ts";
 import { refuseRace, releaseHeldLabel } from "./lib/ci-hold-release.ts";
 
 /**
@@ -366,9 +369,18 @@ async function ensure(pr: string, expectedPushHead: string): Promise<number> {
       apps: policy.requiredApps,
       runs,
       latest,
-      watermark,
-      strictAfter,
     });
+  // A completed failure meets the hold precondition (a failure is a completed
+  // run), so the hold must not be acquired over it: the push replaces a head
+  // that can no longer pass, where a hold would wait on a final CI that never
+  // goes green.
+  const unheld = await requiredFailurePush(
+    runs,
+    policy.requiredChecks,
+    head,
+    policy.requiredApps,
+  );
+  if (unheld !== null) return unheld;
   // Refresh immediately before the mutation while the PR-wide mutation fence
   // is held. A same-login human action through another client remains an API
   // limitation; any observable intervening transition is refused below.
