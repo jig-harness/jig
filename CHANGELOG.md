@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.405.7] - 2026-12-11
+
+### Fixed
+
+- `jig dispatch` takes a Codex account's usage reading only from rollouts its own login created: the login a rollout's `session_meta` record names must be the one the account's `auth.json` signs in as. Two accounts whose `sessions` resolve to one directory no longer show each other's usage, so a shared account's reserve is judged on its own login. An account whose line reports its usage — a shared account, or one with a reserve — whose own login has no reading there, whose rollouts name no creating login, or whose `auth.json` cannot be read is unread, held at its reserve, and the line says why ([configuration reference](plugin/CONFIGURATION.md)).
+
 ## [0.405.6] - 2026-12-10
 
 ### Fixed
@@ -14658,7 +14664,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.405.6...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.405.7...HEAD
+[0.405.7]: https://github.com/jig-harness/jig/compare/v0.405.6...v0.405.7
 [0.405.6]: https://github.com/jig-harness/jig/compare/v0.405.5...v0.405.6
 [0.405.5]: https://github.com/jig-harness/jig/compare/v0.405.4...v0.405.5
 [0.405.4]: https://github.com/jig-harness/jig/compare/v0.405.3...v0.405.4

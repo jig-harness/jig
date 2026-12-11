@@ -1868,10 +1868,13 @@ host-local layer `dispatch.local.yaml`, resolved dynamically against each
 account's configured `config_dir`). **Shared-account invariant:** the
 dispatcher never drains a shared account silently — admission reads each
 Codex account's `rate_limits` telemetry from its `config_dir` rollouts,
-holds the account as walled before any active reserved window reaches
+only from rollouts its own login created (the login a rollout's
+`session_meta` names, matched against the directory's `auth.json`, since two
+accounts' directories can share one `sessions` directory), holds the account as walled before any active reserved window reaches
 `100% - reserve` (leaving already-running passes to finish) and resumes
-after the window resets, fails closed at the reserve when a shared Codex
-account's usage cannot be read (marking it unread on the line; a shared
+after the window resets, fails closed at the reserve when the usage of a
+Codex account declaring outside consumers or a reserve cannot be read
+(marking it unread on the line; a shared
 Claude account is flagged unread and admitted up to its cap until a Claude
 usage source exists), and raises one urgent, notified `shared-account-quota`
 need per account and window when a reserve is crossed, when a shared account
