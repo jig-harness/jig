@@ -304,6 +304,7 @@ const PROVIDER_KEYS = [
   "stages",
   "tiers",
   "pass_timeout",
+  "escalate_repairs",
 ];
 const SPEND_CAP_KEYS = ["daily", "per_run", "timezone"];
 

@@ -142,18 +142,7 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
       value.rearmRequestId,
       value.startupFailureThreshold,
     ].every(optionalPositiveInteger) &&
-    optionalBooleans(value, [
-      "rearmConsumed",
-      "pooled",
-      "batchStageRoute",
-      "codexBypass",
-      "headless",
-      "expeditedPickup",
-      "routineTags",
-      "launchCalled",
-      "relaunchLockWait",
-      "relaunchFailedPickup",
-    ]) &&
+    booleanFlagsShape(value) &&
     (value.standing === undefined ||
       value.standing === null ||
       isStandingAnswer(value.standing)) &&
@@ -233,6 +222,29 @@ function optionalBooleans(
 ): boolean {
   return keys.every(
     (key) => value[key] === undefined || typeof value[key] === "boolean",
+  );
+}
+
+/** Whether a marker field is absent or `true`, as the record's type keeps it. */
+function optionalTrue(value: unknown): boolean {
+  return value === undefined || value === true;
+}
+
+/** Whether the record's boolean marker fields hold their shapes: the ordinary flags, and the one kept only as `true`. */
+function booleanFlagsShape(value: Record<string, unknown>): boolean {
+  return (
+    optionalBooleans(value, [
+      "rearmConsumed",
+      "pooled",
+      "batchStageRoute",
+      "codexBypass",
+      "headless",
+      "expeditedPickup",
+      "routineTags",
+      "launchCalled",
+      "relaunchLockWait",
+      "relaunchFailedPickup",
+    ]) && optionalTrue(value.escalateConflicts)
   );
 }
 

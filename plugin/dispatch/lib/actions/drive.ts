@@ -40,6 +40,7 @@ import type {
   RepoTarget,
 } from "../types.ts";
 import { factsOf } from "./drive-hold.ts";
+import { conflictHandoff } from "./drive-escalation.ts";
 import {
   EARLIER_REARM,
   unclaimed,
@@ -701,6 +702,7 @@ function driveRecord(
     marker: null,
     round: roundOf(pr),
     redrive: action.redrive ?? null,
+    ...conflictHandoff(state, repo.slug, action, slots),
     ...(heads === null ? {} : { heads }),
     ...(typeof pr.evidence.rearmRequestId === "number"
       ? { rearmRequestId: pr.evidence.rearmRequestId }

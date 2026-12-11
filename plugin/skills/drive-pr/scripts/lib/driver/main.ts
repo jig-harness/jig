@@ -642,6 +642,7 @@ async function drive(ctx: DriveContext): Promise<number> {
           deadlineRetryBudget,
           firstPassNotice,
           settleWorktree: options.settleWorktree,
+          escalateConflicts: options.escalateConflicts,
           inheritsEdits: afterStop.inheritsEdits,
         });
       },

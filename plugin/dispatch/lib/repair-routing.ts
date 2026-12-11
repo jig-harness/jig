@@ -1,0 +1,69 @@
+/**
+ * Where a repair re-drive may run, in a fleet that mixes accounts that
+ * escalate repairs with accounts that do not (`accounts[].escalate_repairs`,
+ * `account-escalation.ts`).
+ *
+ * A repair re-drive is a `rearm`-stage launch for a conflict stop or a spent
+ * CI-repair budget. While some account that does not escalate repairs could
+ * take it (it serves `rearm`, the repository's allow list and the host's
+ * opt-in admit it, its weight is positive and its `max_per_account` is above
+ * 0, and no preflight or identity check set it aside), the accounts that do
+ * escalate are passed over, and the re-drive waits for a non-escalating
+ * account's slot when all of them are full, walled or capped. With none that
+ * could, it falls back to an escalating account, so the pull request never
+ * strands.
+ */
+import { escalatesRepairs, isRepairRedrive } from "./account-escalation.ts";
+import { serves } from "./account-stages.ts";
+import { accountRefusal, type LaunchKind, type Slots } from "./accounts.ts";
+import type { Action } from "./types.ts";
+
+/** Whether `action` is a repair re-drive: a `rearm` for a conflict stop or a spent CI-repair budget. */
+export function isRepairAction(
+  action: Pick<Action, "stage" | "redrive">,
+): boolean {
+  return action.stage === "rearm" && isRepairRedrive(action.redrive);
+}
+
+/**
+ * Whether some account that does not escalate repairs could take a `rearm`
+ * launch as far as its configuration goes, whatever its slots hold now.
+ */
+export function hasNonEscalatingSeat(
+  table: readonly Slots[],
+  launch: LaunchKind,
+  excluded: ReadonlySet<string> = new Set(),
+): boolean {
+  const rearm: LaunchKind = { ...launch, stage: "rearm" };
+  return table.some(
+    (slots) =>
+      !excluded.has(slots.account.name) &&
+      !escalatesRepairs(slots.account) &&
+      serves(slots.account, "rearm") &&
+      accountRefusal(slots.account, rearm) === null &&
+      (slots.weight.configured ?? 0) > 0 &&
+      slots.account.maxPerAccount > 0,
+  );
+}
+
+/** What a repair re-drive adds to its launch: the pass over escalating accounts, while a non-escalating one could take it. */
+export function repairScope(
+  table: readonly Slots[],
+  action: Pick<Action, "stage" | "redrive">,
+  launch: LaunchKind,
+  excluded: ReadonlySet<string> = new Set(),
+): { passOverEscalating?: true } {
+  return isRepairAction(action) && hasNonEscalatingSeat(table, launch, excluded)
+    ? { passOverEscalating: true }
+    : {};
+}
+
+/** A wait that says the repair re-drive is held for a non-escalating account, when that is why it waits. */
+export function escalationWait(
+  waits: string,
+  scope: { passOverEscalating?: true },
+): string {
+  return scope.passOverEscalating === true
+    ? `a repair re-drive waits for an account that does not escalate repairs (escalate_repairs: false), passing over the accounts that do: ${waits}`
+    : waits;
+}
