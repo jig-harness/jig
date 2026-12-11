@@ -375,7 +375,11 @@ function isManagedInstalledEntries(
     if (!isMapping(entry) || !namesManagedInstall(entry, installs))
       return false;
     if (entry.scope === "user") users++;
-    else if (entry.scope !== "project" || typeof entry.projectPath !== "string")
+    else if (
+      entry.scope !== "project" ||
+      typeof entry.projectPath !== "string" ||
+      entry.projectPath === ""
+    )
       return false;
   }
   return users === 1;

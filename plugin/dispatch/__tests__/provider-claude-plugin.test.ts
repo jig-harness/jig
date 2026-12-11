@@ -413,7 +413,7 @@ describe("Claude Code provider profile plugin provisioning", () => {
   it("refuses jig@jig entries beside Jig's own that it did not write or a second user entry", () => {
     const root = temp();
     const plugin = makeFakePlugin(root, "0.400.0");
-    const foreign: Record<string, unknown>[] = [
+    const foreign: unknown[] = [
       {
         scope: "project",
         installPath: "/operator/jig",
@@ -434,6 +434,14 @@ describe("Claude Code provider profile plugin provisioning", () => {
         projectPath: "/w",
       },
       { scope: "user", installPath: plugin, version: "0.400.0" },
+      {
+        scope: "project",
+        installPath: plugin,
+        version: "0.400.0",
+        projectPath: "",
+      },
+      "jig-project-entry",
+      7,
     ];
     for (const [index, extra] of foreign.entries()) {
       const configDir = join(root, `profile-${index}`);
