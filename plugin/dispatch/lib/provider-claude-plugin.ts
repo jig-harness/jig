@@ -20,8 +20,8 @@ import { currentIso } from "../../shared/time.ts";
 import { acquireProfileLock } from "./provider-profile-lock.ts";
 import {
   isOwnedAccountDirectory,
-  safePinTarget,
-  safeProfilePath,
+  resolveSafePinTarget,
+  resolveSafeProfilePath,
   writeProviderPinFiles,
 } from "./provider-transcripts.ts";
 
@@ -59,7 +59,7 @@ interface ManagedPluginState extends ManagedSnapshot {
   version: 1;
   installedAt: string;
   lastUpdated: string;
-  previous?: ManagedSnapshot;
+  previous?: ManagedSnapshot[];
 }
 
 type PluginOutcome<T> = Outcome<T, "plugin">;
@@ -82,7 +82,7 @@ function resolvePluginSource(
     return fail(
       `installed plugin directory ${pluginRoot} has no skills/ directory`,
     );
-  if (source?.version !== undefined && source.version !== "")
+  if (source?.version !== undefined && source.version.trim() !== "")
     return ok({ pluginRoot, version: source.version });
   const raw = attempt(
     "plugin",
@@ -112,13 +112,12 @@ function readExistingText(
   root: string,
   rel: string,
 ): PluginOutcome<string | null> {
-  const target = safePinTarget(root, rel);
-  if (target === null)
-    return fail(`${rel} in the claimed profile is not a regular file path`);
+  const target = resolveSafePinTarget(root, rel);
+  if (!target.ok) return fail(target.failure.reason, target.failure.cause);
   const stat = attempt(
     "plugin",
     `${rel} in the claimed profile could not be inspected`,
-    () => lstatSync(target, { throwIfNoEntry: false }),
+    () => lstatSync(target.value, { throwIfNoEntry: false }),
   );
   if (!stat.ok) return stat;
   if (stat.value === undefined) return ok(null);
@@ -127,7 +126,7 @@ function readExistingText(
   return attempt(
     "plugin",
     `${rel} in the claimed profile could not be read`,
-    () => readFileSync(target, "utf8"),
+    () => readFileSync(target.value, "utf8"),
   );
 }
 
@@ -167,6 +166,17 @@ function parseSnapshot(value: unknown): ManagedSnapshot | null {
   };
 }
 
+function parsePreviousSnapshots(value: unknown): ManagedSnapshot[] | null {
+  const rawList = Array.isArray(value) ? value : [value];
+  const parsed: ManagedSnapshot[] = [];
+  for (const item of rawList) {
+    const snap = parseSnapshot(item);
+    if (snap === null) return null;
+    parsed.push(snap);
+  }
+  return parsed;
+}
+
 function readManagedState(
   root: string,
 ): PluginOutcome<ManagedPluginState | null> {
@@ -183,7 +193,7 @@ function readManagedState(
   )
     return fail(`${MANAGED_PLUGIN_STATE} in the claimed profile is malformed`);
   if (v.previous !== undefined) {
-    const previous = parseSnapshot(v.previous);
+    const previous = parsePreviousSnapshots(v.previous);
     if (previous === null)
       return fail(
         `${MANAGED_PLUGIN_STATE} in the claimed profile has a malformed previous snapshot`,
@@ -210,7 +220,7 @@ function managedSnapshots(
   if (managed === null) return [];
   return managed.previous === undefined
     ? [managed]
-    : [managed, managed.previous];
+    : [managed, ...managed.previous];
 }
 
 function planSettings(root: string): PluginOutcome<string | null> {
@@ -267,14 +277,13 @@ function isManagedMarketplaceEntry(
   snapshots: readonly ManagedSnapshot[],
 ): boolean {
   if (!isMapping(entry) || !isMapping(entry.source)) return false;
+  const source = entry.source;
   return snapshots.some(
     (s) =>
       entry.installLocation === s.marketplaceLocation &&
-      entry.source !== undefined &&
-      isMapping(entry.source) &&
-      entry.source.source === "git" &&
-      entry.source.url === MARKETPLACE_URL &&
-      entry.source.ref === MARKETPLACE_REF &&
+      source.source === "git" &&
+      source.url === MARKETPLACE_URL &&
+      source.ref === MARKETPLACE_REF &&
       entry.autoUpdate === false,
   );
 }
@@ -391,13 +400,13 @@ function planStalePluginCache(
   root: string,
   currentVersion: string,
 ): PluginOutcome<string[]> {
-  const cacheDir = safeProfilePath(root, PLUGIN_CACHE_REL);
-  if (cacheDir === null)
-    return fail(`${PLUGIN_CACHE_REL} in the claimed profile is not safe`);
+  const cacheDir = resolveSafeProfilePath(root, PLUGIN_CACHE_REL);
+  if (!cacheDir.ok)
+    return fail(cacheDir.failure.reason, cacheDir.failure.cause);
   const stat = attempt(
     "plugin",
     `${PLUGIN_CACHE_REL} in the claimed profile could not be inspected`,
-    () => lstatSync(cacheDir, { throwIfNoEntry: false }),
+    () => lstatSync(cacheDir.value, { throwIfNoEntry: false }),
   );
   if (!stat.ok) return stat;
   if (stat.value === undefined) return ok([]);
@@ -408,7 +417,7 @@ function planStalePluginCache(
   const entries = attempt(
     "plugin",
     `${PLUGIN_CACHE_REL} in the claimed profile could not be listed`,
-    () => readdirSync(cacheDir, { withFileTypes: true }),
+    () => readdirSync(cacheDir.value, { withFileTypes: true }),
   );
   if (!entries.ok) return entries;
   const stalePaths: string[] = [];
@@ -419,12 +428,12 @@ function planStalePluginCache(
         `${PLUGIN_CACHE_REL}/${entry.name} in the claimed profile is a symbolic link`,
       );
     if (!entry.isDirectory()) continue;
-    const stale = safeProfilePath(root, `${PLUGIN_CACHE_REL}/${entry.name}`);
-    if (stale === null)
-      return fail(
-        `${PLUGIN_CACHE_REL}/${entry.name} in the claimed profile escapes the profile`,
-      );
-    stalePaths.push(stale);
+    const stale = resolveSafeProfilePath(
+      root,
+      `${PLUGIN_CACHE_REL}/${entry.name}`,
+    );
+    if (!stale.ok) return fail(stale.failure.reason, stale.failure.cause);
+    stalePaths.push(stale.value);
   }
   return ok(stalePaths);
 }
@@ -448,7 +457,7 @@ interface PlannedProfile {
   prepareState: ManagedPluginState | null;
 }
 
-function snapshotOf(state: ManagedPluginState): ManagedSnapshot {
+function snapshotOf(state: ManagedSnapshot): ManagedSnapshot {
   return {
     pluginVersion: state.pluginVersion,
     installPath: state.installPath,
@@ -472,6 +481,10 @@ function isStateUnchanged(
   );
 }
 
+function snapshotKey(s: ManagedSnapshot): string {
+  return `${s.pluginVersion}\0${s.installPath}\0${s.marketplaceLocation}\0${s.marketplaceContent}`;
+}
+
 function buildStateTransition(
   managed: ManagedPluginState | null,
   commitState: ManagedPluginState,
@@ -480,7 +493,15 @@ function buildStateTransition(
 ): ManagedPluginState | null {
   if (managed !== null && unchanged && !hasWrites) return null;
   if (managed === null) return commitState;
-  return { ...commitState, previous: managed.previous ?? snapshotOf(managed) };
+  const seen = new Set<string>([snapshotKey(commitState)]);
+  const previous: ManagedSnapshot[] = [];
+  for (const snap of managedSnapshots(managed)) {
+    const key = snapshotKey(snap);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    previous.push(snapshotOf(snap));
+  }
+  return previous.length === 0 ? commitState : { ...commitState, previous };
 }
 
 function collectPlannedWrites(
@@ -620,10 +641,11 @@ export function provisionClaudeProviderPlugin(
   if (!resolvedSource.ok) return resolvedSource;
   const { pluginRoot, version } = resolvedSource.value;
   const root = resolve(configDir);
-  const marketplaceLocation = safeProfilePath(root, MARKETPLACE_DIR_REL);
-  if (marketplaceLocation === null)
+  const marketplaceLocation = resolveSafeProfilePath(root, MARKETPLACE_DIR_REL);
+  if (!marketplaceLocation.ok)
     return fail(
-      `${MARKETPLACE_DIR_REL} in the claimed profile escapes the profile or crosses a symlink`,
+      marketplaceLocation.failure.reason,
+      marketplaceLocation.failure.cause,
     );
 
   const lock = acquireProfileLock(root, LOCK_REL);
@@ -636,10 +658,10 @@ export function provisionClaudeProviderPlugin(
       managed.value,
       pluginRoot,
       version,
-      marketplaceLocation,
+      marketplaceLocation.value,
     );
     if (!planned.ok) return planned;
-    return applyPlan(configDir, planned.value);
+    return applyPlan(root, planned.value);
   } finally {
     lock.value();
   }

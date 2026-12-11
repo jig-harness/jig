@@ -124,8 +124,66 @@ export function claimAccountDirectory(configDir: string): boolean {
   }
 }
 
-/** Resolve `rel` strictly beneath `root`, refusing escapes, symlinks and unreadable parents. */
-export function safeProfilePath(root: string, rel: string): string | null {
+/**
+ * Resolve `rel` strictly beneath `root`, distinguishing unsafe paths (escapes,
+ * symlinks) from filesystem inspection failures (`ENOTDIR`, `EACCES`, etc.).
+ */
+export function resolveSafeProfilePath(
+  root: string,
+  rel: string,
+): Outcome<string, "unsafe-path" | "io"> {
+  const parts = rel.split(/[\\/]/);
+  if (
+    rel === "" ||
+    isAbsolute(rel) ||
+    parts.some((part) => part === "" || part === "." || part === "..")
+  )
+    return failed("unsafe-path", `${rel} is not a relative profile path`);
+  const target = resolve(root, rel);
+  const within = relative(root, target);
+  if (within === "" || within.startsWith("..") || isAbsolute(within))
+    return failed("unsafe-path", `${rel} escapes the claimed profile`);
+  let cursor = root;
+  for (const part of parts) {
+    cursor = join(cursor, part);
+    const stat = attempt(
+      "io",
+      `${rel} in the claimed profile could not be inspected`,
+      () => lstatSync(cursor, { throwIfNoEntry: false }),
+    );
+    if (!stat.ok) return stat;
+    if (stat.value?.isSymbolicLink())
+      return failed(
+        "unsafe-path",
+        `${rel} in the claimed profile crosses a symbolic link`,
+      );
+  }
+  return ok(target);
+}
+
+/** A regular-file target beneath `root`, distinguishing unsafe paths from I/O errors. */
+export function resolveSafePinTarget(
+  root: string,
+  rel: string,
+): Outcome<string, "unsafe-path" | "io"> {
+  const resolved = resolveSafeProfilePath(root, rel);
+  if (!resolved.ok) return resolved;
+  const stat = attempt(
+    "io",
+    `${rel} in the claimed profile could not be inspected`,
+    () => lstatSync(resolved.value, { throwIfNoEntry: false }),
+  );
+  if (!stat.ok) return stat;
+  if (stat.value?.isDirectory())
+    return failed(
+      "unsafe-path",
+      `${rel} in the claimed profile is a directory`,
+    );
+  return resolved;
+}
+
+/** Resolve `rel` strictly beneath `root`, refusing escapes and symlinks. */
+function safeProfilePath(root: string, rel: string): string | null {
   const parts = rel.split(/[\\/]/);
   if (
     rel === "" ||
@@ -138,31 +196,21 @@ export function safeProfilePath(root: string, rel: string): string | null {
   if (within === "" || within.startsWith("..") || isAbsolute(within))
     return null;
   let cursor = root;
-  try {
-    for (const part of parts) {
-      cursor = join(cursor, part);
-      if (lstatSync(cursor, { throwIfNoEntry: false })?.isSymbolicLink())
-        return null;
-    }
-  } catch (error) {
-    swallow(error, `${rel} beneath the profile could not be inspected`);
-    return null;
+  for (const part of parts) {
+    cursor = join(cursor, part);
+    if (lstatSync(cursor, { throwIfNoEntry: false })?.isSymbolicLink())
+      return null;
   }
   return target;
 }
 
 /** A file path beneath the profile, with the same containment checks. */
-export function safePinTarget(root: string, rel: string): string | null {
+function safePinTarget(root: string, rel: string): string | null {
   const target = safeProfilePath(root, rel);
-  if (target === null) return null;
-  try {
-    return lstatSync(target, { throwIfNoEntry: false })?.isDirectory()
-      ? null
-      : target;
-  } catch (error) {
-    swallow(error, `${rel} beneath the profile could not be inspected`);
-    return null;
-  }
+  return target === null ||
+    lstatSync(target, { throwIfNoEntry: false })?.isDirectory()
+    ? null
+    : target;
 }
 
 /** Write `content` to `target` atomically via a private sibling temp file. */
@@ -215,16 +263,13 @@ export function writeProviderPinFiles(
     );
   const root = resolve(configDir);
   for (const [rel, content] of Object.entries(files)) {
-    const target = safePinTarget(root, rel);
-    if (target === null)
-      return failed(
-        "pin-write",
-        `${rel} in the claimed profile is not a writable regular file path`,
-      );
+    const target = resolveSafePinTarget(root, rel);
+    if (!target.ok)
+      return failed("pin-write", target.failure.reason, target.failure.cause);
     const written = attempt(
       "pin-write",
       `${rel} in the claimed profile could not be written`,
-      () => writeAtomicPinFile(target, content, preserveExisting),
+      () => writeAtomicPinFile(target.value, content, preserveExisting),
     );
     if (!written.ok) return written;
   }

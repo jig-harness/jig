@@ -18,6 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { harnessNamed } from "../../shared/agent-harness/index.ts";
+import { lockIdentity } from "../../shared/liveness.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
 import { providerHold, providerIdentity } from "../lib/provider-account.ts";
 import { claudeSettingsBaseUrl } from "../lib/provider-default-route.ts";
@@ -25,6 +26,7 @@ import {
   MANAGED_PLUGIN_STATE,
   provisionClaudeProviderPlugin,
 } from "../lib/provider-claude-plugin.ts";
+import { acquireProfileLock } from "../lib/provider-profile-lock.ts";
 import {
   claimAccountDirectory,
   isOwnedAccountDirectory,
@@ -518,12 +520,13 @@ describe("Claude Code provider profile plugin provisioning", () => {
     expect(isOwnedAccountDirectory(fakeOwned)).toBe(false);
     expect(provisionClaudeProviderPlugin(fakeOwned).ok).toBe(false);
 
-    // Regular file at `plugins` causes ENOTDIR: returns Outcome failure with no throw.
+    // Regular file at `plugins` causes ENOTDIR: returns Outcome failure with cause and no throw.
     const fileBlocked = join(root, "file-blocked");
     expect(claimAccountDirectory(fileBlocked)).toBe(true);
     writeFileSync(join(fileBlocked, "plugins"), "not-a-dir");
     const blocked = provisionClaudeProviderPlugin(fileBlocked);
     expect(blocked.ok).toBe(false);
+    if (!blocked.ok) expect(blocked.failure.cause).toBeDefined();
     expect(existsSync(join(fileBlocked, "settings.json"))).toBe(false);
 
     // Symlink inside plugins/cache/jig/jig fails BEFORE mutating settings.json or installed_plugins.json.
@@ -547,18 +550,19 @@ describe("Claude Code provider profile plugin provisioning", () => {
     ).toBe(false);
   });
 
-  it("recovers cleanly from a mid-upgrade interrupted write and stale lock files", () => {
+  it("recovers cleanly from multi-transition interrupted upgrades (v1 -> v2 -> v3) and dead-holder locks", () => {
     const root = temp();
     const configDir = join(root, "recover");
     const v1 = makeFakePlugin(root, "0.400.0");
     const v2 = makeFakePlugin(root, "0.401.0");
+    const v3 = makeFakePlugin(root, "0.402.0");
 
     expect(claimAccountDirectory(configDir)).toBe(true);
     expect(
       provisionClaudeProviderPlugin(configDir, { pluginRoot: v1 }),
     ).toEqual({ ok: true, value: undefined });
 
-    // Simulate a crash after persisting prepared v2 state + marketplace.json, before updating installed_plugins.json.
+    // Simulate v1 -> v2 crash after writing state + marketplace.json, before installed_plugins.json.
     const statePath = join(configDir, MANAGED_PLUGIN_STATE);
     const v1State = JSON.parse(readFileSync(statePath, "utf8"));
     const v2Marketplace = `${JSON.stringify(
@@ -570,20 +574,25 @@ describe("Claude Code provider profile plugin provisioning", () => {
       null,
       2,
     )}\n`;
+    const v1Snapshot = {
+      pluginVersion: v1State.pluginVersion,
+      installPath: v1State.installPath,
+      marketplaceLocation: v1State.marketplaceLocation,
+      marketplaceContent: v1State.marketplaceContent,
+    };
+    const v2Snapshot = {
+      pluginVersion: "0.401.0",
+      installPath: v2,
+      marketplaceLocation: v1State.marketplaceLocation,
+      marketplaceContent: v2Marketplace,
+    };
     writeFileSync(
       statePath,
       JSON.stringify(
         {
           ...v1State,
-          pluginVersion: "0.401.0",
-          installPath: v2,
-          marketplaceContent: v2Marketplace,
-          previous: {
-            pluginVersion: v1State.pluginVersion,
-            installPath: v1State.installPath,
-            marketplaceLocation: v1State.marketplaceLocation,
-            marketplaceContent: v1State.marketplaceContent,
-          },
+          ...v2Snapshot,
+          previous: [v1Snapshot],
         },
         null,
         2,
@@ -600,11 +609,15 @@ describe("Claude Code provider profile plugin provisioning", () => {
       ),
       v2Marketplace,
     );
-    // Also place a stale lock belonging to a dead PID.
-    writeFileSync(join(configDir, ".jig-provider-plugin.lock"), "99999999\n");
+    // Also place a stale lock carrying a dead process identity.
+    writeFileSync(
+      join(configDir, ".jig-provider-plugin.lock"),
+      `${JSON.stringify({ token: "stale-token", holder: { ...lockIdentity(), pid: 99999999 } })}\n`,
+    );
 
+    // Next launch jumps directly to v3 while marketplace.json is v2 and installed_plugins.json is v1.
     expect(
-      provisionClaudeProviderPlugin(configDir, { pluginRoot: v2 }),
+      provisionClaudeProviderPlugin(configDir, { pluginRoot: v3 }),
     ).toEqual({ ok: true, value: undefined });
     const recoveredInstalled = JSON.parse(
       readFileSync(
@@ -614,14 +627,39 @@ describe("Claude Code provider profile plugin provisioning", () => {
     );
     expect(recoveredInstalled.plugins["jig@jig"][0]).toMatchObject({
       scope: "user",
-      installPath: v2,
-      version: "0.401.0",
+      installPath: v3,
+      version: "0.402.0",
     });
     const finalState = JSON.parse(readFileSync(statePath, "utf8"));
     expect(finalState.previous).toBeUndefined();
     expect(existsSync(join(configDir, ".jig-provider-plugin.lock"))).toBe(
       false,
     );
+  });
+
+  it("enforces owned lock release and refuses non-regular lock entries", () => {
+    const root = temp();
+    const configDir = join(root, "locked");
+    expect(claimAccountDirectory(configDir)).toBe(true);
+
+    // An evicted holder's release never removes a successor's lock.
+    const first = acquireProfileLock(configDir, ".jig-provider-plugin.lock");
+    expect(first.ok).toBe(true);
+    const lockPath = join(configDir, ".jig-provider-plugin.lock");
+    const successorPayload = `${JSON.stringify({ token: "successor", holder: lockIdentity() })}\n`;
+    writeFileSync(lockPath, successorPayload);
+    if (first.ok) first.value();
+    expect(readFileSync(lockPath, "utf8")).toBe(successorPayload);
+    rmSync(lockPath, { force: true });
+
+    // A directory at the lock path fails closed immediately without throwing.
+    mkdirSync(lockPath);
+    const dirResult = acquireProfileLock(
+      configDir,
+      ".jig-provider-plugin.lock",
+    );
+    expect(dirResult.ok).toBe(false);
+    expect(existsSync(lockPath)).toBe(true);
   });
 
   it("fails closed on unclaimed directories, symlinks escaping configDir, and write errors", () => {
