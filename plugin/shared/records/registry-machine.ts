@@ -486,6 +486,15 @@ export const MACHINE: RecordKind[] = [
       "A skill definition copied from the installed plugin into a provider profile. The launch wrapper refreshes current definitions and removes obsolete copies carrying this marker.",
   },
   {
+    name: "provider-claude-plugin",
+    medium: "machine",
+    owner: "dispatch/lib/provider-claude-plugin.ts",
+    at: "<provider config_dir>/.jig-provider-plugin.json, <provider config_dir>/.jig-provider-plugin.lock",
+    version: 1,
+    meaning:
+      "Managed plugin snapshot and per-profile lock written before a Claude Code provider launch so jig@jig registration stays idempotent, crash-recoverable and synchronized across plugin upgrades.",
+  },
+  {
     name: "hub-host-report-checkpoint",
     medium: "machine",
     owner: "hub/host/report.ts",
