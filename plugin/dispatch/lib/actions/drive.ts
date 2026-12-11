@@ -73,6 +73,7 @@ import {
   rotated,
   waits,
 } from "./launch.ts";
+import { accountPassDeadlineSec } from "./launch-deadline.ts";
 import {
   ghCallTimeoutSeconds,
   KILL_ESCALATE_MS,
@@ -683,7 +684,7 @@ function driveRecord(
     vendor: admittedVendor(slots.account),
     configDir: slots.account.configDir,
     wallBackoffMs: state.machine.wallBackoffMs,
-    passTimeoutSec: state.passDeadlineSec,
+    passTimeoutSec: accountPassDeadlineSec(slots.account, state),
     ...codexLaunchFields(state.codexOptIn),
     replaces: action.takeover ?? null,
     ...hostDriverReplacement(holder),

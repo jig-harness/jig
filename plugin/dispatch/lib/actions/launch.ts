@@ -72,7 +72,7 @@ import { leftBehind } from "./followup-lane.ts";
 import { openRoomWait, takeOpen } from "./open-budget.ts";
 import { type Admitting, type ActYield, slowly } from "../act-yield.ts";
 import type { Reservation } from "../act-reservations.ts";
-import type { LoadKind } from "../dashboard-contract.ts";
+import { loadKindOf } from "./load-kind.ts";
 import { judge, type LoadState, VALIDATION_GAUGES } from "../load.ts";
 import { currentIso, currentMs } from "../../../shared/time.ts";
 import { enforcedDeadlineMs, settleMs, timeLeftMs } from "./launch-deadline.ts";
@@ -627,14 +627,17 @@ async function preflightHolds(
   const late = noPreflightRoom(state);
   if (late !== null)
     return { outcome: waits(action, late, null, "tick-deadline") };
-  const deadlineSec =
-    action.stage === "pickup" || action.stage === "steward"
-      ? pickupDeadlineSec
-      : state.passDeadlineSec;
+  const { stage } = action;
+  const own = stage === "pickup" || stage === "steward";
+  const deadlineSec = own ? pickupDeadlineSec : state.passDeadlineSec;
   const accounts = state.table.map((s) => s.account);
-  const never = new Set(
-    notAdmitted(accounts, deadlineSec, state.codexOptIn).map((n) => n.account),
+  const refused = notAdmitted(
+    accounts,
+    deadlineSec,
+    state.codexOptIn,
+    own ? stage : undefined,
   );
+  const never = new Set(refused.map((n) => n.account));
   let deferred = false;
   const held = await heldAccounts(
     preflight,
@@ -656,14 +659,6 @@ async function preflightHolds(
     },
   );
   return { held, ...(deferred ? { waitsOn: "tick-deadline" as const } : {}) };
-}
-
-/** The kind of launch whose reservation an action counts. */
-export function loadKindOf(action: Action): LoadKind {
-  if (action.stage === "steward") return "steward";
-  if (action.stage === "pickup" || action.stage === "followup")
-    return action.stage;
-  return "drive";
 }
 
 /** The admitted account, unless the host's load holds the launch. */

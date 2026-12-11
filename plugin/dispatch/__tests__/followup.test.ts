@@ -53,7 +53,7 @@ afterEach(() => {
 });
 
 /** PR #9 merged, with its workspace; one account, `followup` enabled from before the merge. */
-function fixture(): { w: World; ws: string } {
+function fixture(passTimeout?: string): { w: World; ws: string } {
   const w = world();
   current = w;
   w.setConfig(CONFIG);
@@ -62,9 +62,13 @@ function fixture(): { w: World; ws: string } {
   const ws = join(w.root, "ws-9");
   mkdirSync(ws, { recursive: true });
   w.setWorkspaces([{ branch: HEAD, linkedPR: 9, path: ws }]);
-  machineFile(w, [account(w, "a", "a@example.com")], {}, ["followup"], {
-    followup_since: "2026-10-30T00:00:00Z",
-  });
+  machineFile(
+    w,
+    [{ ...account(w, "a", "a@example.com"), passTimeout }],
+    {},
+    ["followup"],
+    { followup_since: "2026-10-30T00:00:00Z" },
+  );
   return { w, ws };
 }
 
@@ -318,6 +322,30 @@ describe("jig dispatch --apply follows up a merge", () => {
     expect(claudeRuns(w)[1]?.argv.at(-1)).toContain(
       "A person answered the decision an earlier session of this work stopped on",
     );
+  });
+
+  it("runs a follow-up under its account's pass_timeout instead of the global deadline, and stops it there", async () => {
+    const { w } = fixture("1s");
+    w.env.DRIVE_PR_PASS_TIMEOUT = "5400";
+    writeFileSync(join(w.dir, "claude-stubborn"), "");
+    const [launched] = launches(await applyTick(w, false));
+    const id = String(launched?.record);
+    expect(readRecord(id, dispatchState(w))?.passTimeoutSec).toBe(1);
+    await waitFor("the pass", () => claudeRuns(w).length === 1);
+    await waitFor("the exit", () => exitWritten(w, id), 40_000);
+    const row = existingStateDb(dispatchState(w))
+      ?.query("SELECT exit FROM launches WHERE id = ?")
+      .get(id) as { exit: string };
+    expect(JSON.parse(row.exit)).toMatchObject({ signal: "SIGKILL" });
+  }, 60_000);
+
+  it("falls back to the global deadline for an account with no pass_timeout", async () => {
+    const { w } = fixture();
+    w.env.DRIVE_PR_PASS_TIMEOUT = "7200";
+    const [launched] = launches(await applyTick(w, false));
+    const id = String(launched?.record);
+    expect(readRecord(id, dispatchState(w))?.passTimeoutSec).toBe(7200);
+    await waitFor("the pass", () => claudeRuns(w).length === 1);
   });
 
   it("stops a pass at its deadline with the tool commands it started, and settles the slot only after", async () => {

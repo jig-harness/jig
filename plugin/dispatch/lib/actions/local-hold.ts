@@ -4,7 +4,8 @@ import { holdsBefore } from "../load.ts";
 import type { Action, LaunchOutcome } from "../types.ts";
 import { currentMs } from "../../../shared/time.ts";
 import { admission } from "./admission.ts";
-import { type ApplyState, loadKindOf, waits } from "./launch.ts";
+import { type ApplyState, waits } from "./launch.ts";
+import { loadKindOf } from "./load-kind.ts";
 
 /**
  * Why a launch waits on what this host can tell without asking anyone: no

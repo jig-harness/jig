@@ -1,5 +1,5 @@
 import { currentMs } from "../../../shared/time.ts";
-import type { MachineConfig } from "../machine-config.ts";
+import type { MachineAccount, MachineConfig } from "../machine-config.ts";
 import { tickDeadlineMs } from "../machine-config.ts";
 import type { ApplyState } from "./launch.ts";
 
@@ -12,6 +12,14 @@ export function enforcedDeadlineMs(
   return /^[1-9][0-9]*$/.test(installed)
     ? Number(installed) * 1000
     : tickDeadlineMs(machine);
+}
+
+/** The deadline (seconds) a drive or follow-up pass billed to `account` runs under: its own `pass_timeout`, else the tick's pass deadline. */
+export function accountPassDeadlineSec(
+  account: Pick<MachineAccount, "passTimeoutSec">,
+  state: Pick<ApplyState, "passDeadlineSec">,
+): number {
+  return account.passTimeoutSec ?? state.passDeadlineSec;
 }
 
 /** The kill grace a timed-out child may take beyond its timeout before it settles. */
