@@ -10,6 +10,11 @@
  * created it as `creator_account_id` and `creator_user_id`. Two accounts'
  * directories may share one `sessions` directory (a symbolic link), so the
  * directory a rollout sits in says nothing about whose usage it carries.
+ *
+ * A rollout is attributed only when the account matches and the two name the
+ * same user, with a user on one side only counting as too little to tell:
+ * another user of one subscription must not be read as this one just because
+ * the local login's user is unknown.
  */
 import { closeSync, openSync, readFileSync, readSync } from "node:fs";
 import { join } from "node:path";
@@ -105,16 +110,133 @@ export function readCodexLogin(
   };
 }
 
-/** The value of `"<key>": "<value>"` in raw JSON; a key inside a string value is escaped, so it never matches. */
-function rawStringField(text: string, key: string): string | null {
-  const match = new RegExp(`"${key}"\\s*:\\s*"([^"\\\\]*)"`).exec(text);
-  return nonEmpty(match?.[1]);
+/** The value of a plain string token starting at `at` (a quote), and where it ends; `null` when it is not whole. */
+function scanString(
+  text: string,
+  at: number,
+): { raw: string; end: number } | null {
+  if (text[at] !== '"') return null;
+  let raw = "";
+  for (let i = at + 1; i < text.length; i++) {
+    const ch = text.charAt(i);
+    if (ch === "\\") {
+      if (i + 1 >= text.length) return null;
+      raw += ch + text.charAt(i + 1);
+      i++;
+      continue;
+    }
+    if (ch === '"') return { raw, end: i + 1 };
+    raw += ch;
+  }
+  return null;
+}
+
+/** The index of the first non-whitespace character at or after `from`. */
+function skipWhitespace(text: string, from: number): number {
+  let i = from;
+  while (i < text.length && /\s/.test(text.charAt(i))) i++;
+  return i;
+}
+
+/** A plain string token starting at `at` (a quote), or `null` when absent, escaped or empty. */
+function plainStringAt(text: string, at: number): string | null {
+  const token = scanString(text, at);
+  if (token === null || token.raw.includes("\\")) return null;
+  return nonEmpty(token.raw);
+}
+
+/** `depth` adjusted for a structural `ch`, so a scanner's nesting count stays out of its branches. */
+function adjustDepth(ch: string, depth: number): number {
+  if (ch === "{" || ch === "[") return depth + 1;
+  if (ch === "}" || ch === "]") return depth - 1;
+  return depth;
+}
+
+/** The body span of the object starting at `at` (a `{`); the end is its matching brace, or the text's end when truncated. */
+function objectBodySpan(
+  text: string,
+  at: number,
+): { start: number; end: number } {
+  let depth = 0;
+  let i = at;
+  while (i < text.length) {
+    const ch = text.charAt(i);
+    if (ch !== '"') {
+      depth = adjustDepth(ch, depth);
+      if (depth === 0) return { start: at + 1, end: i };
+      i++;
+      continue;
+    }
+    const token = scanString(text, i);
+    if (token === null) return { start: at + 1, end: text.length };
+    i = token.end;
+  }
+  return { start: at + 1, end: text.length };
+}
+
+/** The body span of the top-level `payload` object in raw JSON `text`, or `null` when it cannot be located. */
+function payloadBodySpan(text: string): { start: number; end: number } | null {
+  let depth = 0;
+  let i = 0;
+  while (i < text.length) {
+    const ch = text.charAt(i);
+    if (ch !== '"') {
+      depth = adjustDepth(ch, depth);
+      i++;
+      continue;
+    }
+    const token = scanString(text, i);
+    if (token === null) return null;
+    i = token.end;
+    if (depth !== 1 || token.raw !== "payload") continue;
+    const colon = skipWhitespace(text, i);
+    if (text[colon] !== ":") continue;
+    const valueAt = skipWhitespace(text, colon + 1);
+    if (text[valueAt] !== "{") return null;
+    return objectBodySpan(text, valueAt);
+  }
+  return null;
+}
+
+/** A string field directly on a JSON object body, never one of a nested object or a value that reads like a key. */
+function rawField(body: string, key: string): string | null {
+  let depth = 0;
+  let i = 0;
+  while (i < body.length) {
+    const ch = body.charAt(i);
+    if (ch !== '"') {
+      depth = adjustDepth(ch, depth);
+      i++;
+      continue;
+    }
+    const token = scanString(body, i);
+    if (token === null) return null;
+    i = token.end;
+    if (depth !== 0 || token.raw !== key) continue;
+    const colon = skipWhitespace(body, i);
+    if (body[colon] !== ":") continue;
+    const valueAt = skipWhitespace(body, colon + 1);
+    if (body[valueAt] !== '"') continue;
+    return plainStringAt(body, valueAt);
+  }
+  return null;
+}
+
+/** The creator fields of the payload object's own fields in a raw, possibly truncated, record line. */
+function rawPayloadCreator(line: string): RolloutCreator {
+  const span = payloadBodySpan(line);
+  if (span === null) return { accountId: null, userId: null };
+  const body = line.slice(span.start, span.end);
+  return {
+    accountId: rawField(body, "creator_account_id"),
+    userId: rawField(body, "creator_user_id"),
+  };
 }
 
 /**
  * The creator a rollout's first line names, `null` when that line is not a
  * `session_meta` record. A record longer than the bytes read is matched
- * field by field in its raw text.
+ * field by field in the payload object's own fields.
  */
 export function creatorInHead(head: string): RolloutCreator | null {
   const newline = head.indexOf("\n");
@@ -131,10 +253,7 @@ export function creatorInHead(head: string): RolloutCreator | null {
     swallow(error, "the rollout's first line is not whole JSON");
   }
   if (!/^\{[^{]*"type"\s*:\s*"session_meta"/.test(line)) return null;
-  return {
-    accountId: rawStringField(line, "creator_account_id"),
-    userId: rawStringField(line, "creator_user_id"),
-  };
+  return rawPayloadCreator(line);
 }
 
 /** The creator `path`'s `session_meta` names; `null` when it names none, `undefined` when the file could not be read. */
@@ -167,19 +286,17 @@ export function rolloutCreator(
   }
 }
 
-/** Whether `creator` is `login`: the same account, and the same user wherever the login names one. */
+/** Whether `creator` is `login`: the same account, and the same user wherever either names one. */
 export function createdBy(creator: RolloutCreator, login: CodexLogin): boolean {
   if (creator.accountId !== login.accountId) return false;
   return login.userId === null || creator.userId === login.userId;
 }
 
-/** Whether `creator` names too little to tell whether `login` created it: no account, or no user where the login names one. */
+/** Whether `creator` names too little to tell whether `login` created it: no account, or a user on only one side. */
 export function namesTooLittle(
   creator: RolloutCreator | null,
   login: CodexLogin,
 ): boolean {
-  return (
-    creator?.accountId == null ||
-    (login.userId !== null && creator.userId === null)
-  );
+  if (creator?.accountId == null) return true;
+  return (creator.userId === null) !== (login.userId === null);
 }

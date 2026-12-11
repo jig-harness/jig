@@ -333,6 +333,14 @@ interface Passed {
   unattributed: number;
 }
 
+/** What one scan of the candidate files has found so far. */
+interface Scan {
+  best: { reading: RecordReading; path: string } | null;
+  unreadable: CandidateFile | null;
+  unattributed: CandidateFile | null;
+  passed: Passed;
+}
+
 interface NewestReading {
   best: RecordReading | null;
   incomplete: string | null;
@@ -340,63 +348,98 @@ interface NewestReading {
 }
 
 const UNREADABLE = Symbol("unreadable");
+const UNATTRIBUTED = Symbol("unattributed");
 
 /**
  * The tail of the rollout at `path` when `login` created it and it carries
- * `rate_limits`; `null` when it does not, counting in `passed` a record
- * another login, or no named login, created.
+ * `rate_limits`; `null` when it carries none or another login created it,
+ * counting in `passed` a record another login, or no named login, created.
+ * An unattributable record comes back as `UNATTRIBUTED`, so the caller can
+ * judge whether it could have superseded the best attributable reading.
  */
 function ownRateLimitsBody(
   path: string,
   login: CodexLogin,
   passed: Passed,
-): string | null | typeof UNREADABLE {
+): string | null | typeof UNREADABLE | typeof UNATTRIBUTED {
   const body = readTail(path);
   if (body === null) return UNREADABLE;
   if (!body.includes('"rate_limits"')) return null;
   const creator = rolloutCreator(path);
   if (creator === undefined) return UNREADABLE;
-  if (creator === null || namesTooLittle(creator, login)) passed.unattributed++;
-  else if (!createdBy(creator, login)) passed.foreign++;
-  else return body;
+  if (creator === null || namesTooLittle(creator, login)) {
+    passed.unattributed++;
+    return UNATTRIBUTED;
+  }
+  if (!createdBy(creator, login)) {
+    passed.foreign++;
+    return null;
+  }
+  return body;
+}
+
+/** Whether `file` could hold a reading newer than `best`, allowing for mtime skew. */
+function supersedes(
+  reading: RecordReading | null,
+  file: CandidateFile,
+): boolean {
+  return reading === null || file.mtimeMs + MTIME_SKEW_MARGIN_MS >= reading.ts;
+}
+
+/** Fold one candidate file into the scan: a new best reading, or the file that keeps it unknown. */
+function absorb(scan: Scan, file: CandidateFile, login: CodexLogin): void {
+  const body = ownRateLimitsBody(file.path, login, scan.passed);
+  if (body === UNREADABLE) scan.unreadable ??= file;
+  else if (body === UNATTRIBUTED) scan.unattributed ??= file;
+  else if (body !== null) scan.best = newestInBody(body, file.path, scan.best);
+}
+
+/** Why the newest reading is unknown although one was found, or `null` when it is known. */
+function incompleteReason(
+  unreadable: CandidateFile | null,
+  unattributed: CandidateFile | null,
+  best: RecordReading | null,
+): string | null {
+  if (unreadable !== null && supersedes(best, unreadable))
+    return `rollout file ${unreadable.path} could not be read`;
+  if (unattributed !== null && best !== null && supersedes(best, unattributed))
+    return `rollout file ${unattributed.path} names no creating login this account can match, and could be newer than its best reading`;
   return null;
 }
 
 /**
  * The newest reading `login` created across `files` (newest mtime first).
- * `incomplete` names why a file left unexamined or unreadable could hold a
- * newer one; `passed` counts the records left out as another login's.
+ * `incomplete` names why a file left unexamined or unreadable, or an
+ * unattributable one that could be newer than the best reading, leaves the
+ * answer unknown; `passed` counts the records left out as another login's.
  */
 function findNewestReading(
   files: readonly CandidateFile[],
   login: CodexLogin,
 ): NewestReading {
-  let best: { reading: RecordReading; path: string } | null = null;
-  let unreadable: CandidateFile | null = null;
+  const scan: Scan = {
+    best: null,
+    unreadable: null,
+    unattributed: null,
+    passed: { foreign: 0, unattributed: 0 },
+  };
   let readCount = 0;
-  const passed: Passed = { foreign: 0, unattributed: 0 };
-  const couldSupersede = (file: CandidateFile): boolean =>
-    best === null || file.mtimeMs + MTIME_SKEW_MARGIN_MS >= best.reading.ts;
   for (const file of files) {
-    if (!couldSupersede(file)) break;
     if (readCount >= MAX_FILES_READ)
       return {
-        best: best?.reading ?? null,
+        best: scan.best?.reading ?? null,
         incomplete: `only the ${MAX_FILES_READ} newest rollout files were read`,
-        passed,
+        passed: scan.passed,
       };
+    if (scan.best !== null && !supersedes(scan.best.reading, file)) break;
     readCount++;
-    const body = ownRateLimitsBody(file.path, login, passed);
-    if (body === UNREADABLE) unreadable ??= file;
-    else if (body !== null) best = newestInBody(body, file.path, best);
+    absorb(scan, file, login);
   }
+  const reading = scan.best?.reading ?? null;
   return {
-    best: best?.reading ?? null,
-    incomplete:
-      unreadable !== null && couldSupersede(unreadable)
-        ? `rollout file ${unreadable.path} could not be read`
-        : null,
-    passed,
+    best: reading,
+    incomplete: incompleteReason(scan.unreadable, scan.unattributed, reading),
+    passed: scan.passed,
   };
 }
 
@@ -409,7 +452,7 @@ function noOwnReadingReason(sessionsDir: string, passed: Passed): string {
     );
   if (passed.unattributed > 0)
     left.push(
-      `${passed.unattributed} rollout(s) with rate_limits name no creating login, or no user where this login names one`,
+      `${passed.unattributed} rollout(s) with rate_limits name no creating login, or cannot be matched to this login's user`,
     );
   const base = `no Codex rate_limits telemetry from this account's own login found in rollouts under ${sessionsDir}`;
   return left.length === 0

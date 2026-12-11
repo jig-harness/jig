@@ -151,6 +151,21 @@ describe("incomplete Codex telemetry", () => {
     expect(evaluated.wall?.refusal).toBe("reserve");
   });
 
+  it("holds a reserved account with no outside consumers on an unread reading", () => {
+    const home = temp();
+    const { outsideConsumers: _, ...reserved } = account(home);
+    const evaluated = evaluateReserve(
+      reserved,
+      { ok: false, reason: "no creating login could be matched" },
+      NOW_MS,
+      BACKOFF_MS,
+    );
+    expect(evaluated.unreadHold).toContain(
+      "no creating login could be matched",
+    );
+    expect(evaluated.wall?.refusal).toBe("reserve");
+  });
+
   it.skipIf(!canDenyReads)(
     "does not answer with an older reading when a newer rollout is unreadable",
     () => {

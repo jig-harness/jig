@@ -174,6 +174,39 @@ describe("a reading whose login cannot be told", () => {
     }
   });
 
+  it("holds unread when the login names no user but a rollout names one", () => {
+    const root = temp();
+    writeFileSync(
+      join(root, "auth.json"),
+      JSON.stringify({ tokens: { account_id: LOGIN_A.accountId } }),
+    );
+    rollout(join(root, "sessions"), "a.jsonl", LOGIN_A, NOW_ISO, 40);
+    const reading = readCodexQuotaWindows(root);
+    expect(reading.ok).toBe(false);
+    if (!reading.ok)
+      expect(reading.reason).toContain(
+        "cannot be matched to this login's user",
+      );
+  });
+
+  it("holds unread when a newer rollout could be this login's but names no user", () => {
+    const { b, sessions } = sharedSessions();
+    rollout(sessions, "old.jsonl", LOGIN_B, "2026-12-08T12:00:00.000Z", 15);
+    rollout(
+      sessions,
+      "new.jsonl",
+      { accountId: LOGIN_B.accountId, userId: null },
+      "2026-12-08T13:00:00.000Z",
+      95,
+    );
+    const reading = readCodexQuotaWindows(b);
+    expect(reading.ok).toBe(false);
+    if (!reading.ok) {
+      expect(reading.reason).toContain("could be newer than its best reading");
+      expect(reading.reason).toContain("names no creating login");
+    }
+  });
+
   it("names an auth.json that is not valid JSON", () => {
     const root = temp();
     writeFileSync(join(root, "auth.json"), "{");
@@ -209,6 +242,39 @@ describe("the login a rollout names", () => {
     expect(creatorInHead(head)).toEqual({
       accountId: LOGIN_B.accountId,
       userId: LOGIN_B.userId,
+    });
+  });
+
+  it("reads only the payload's own fields, never a nested object's", () => {
+    const record = {
+      timestamp: "2026-12-08T00:00:00.000Z",
+      type: "session_meta",
+      payload: {
+        id: "01a25cad-c2bf-7c81-96bc-a413f97e5010",
+        nested: {
+          creator_account_id: LOGIN_B.accountId,
+          creator_user_id: LOGIN_B.userId,
+        },
+        creator_account_id: LOGIN_A.accountId,
+        creator_user_id: LOGIN_A.userId,
+      },
+    };
+    const whole = JSON.stringify(record);
+    expect(creatorInHead(whole)).toEqual({
+      accountId: LOGIN_A.accountId,
+      userId: LOGIN_A.userId,
+    });
+    expect(creatorInHead(whole.slice(0, -2))).toEqual({
+      accountId: LOGIN_A.accountId,
+      userId: LOGIN_A.userId,
+    });
+    const beforePayloadFields = whole.slice(
+      0,
+      whole.indexOf(`"creator_account_id":"${LOGIN_A.accountId}"`),
+    );
+    expect(creatorInHead(beforePayloadFields)).toEqual({
+      accountId: null,
+      userId: null,
     });
   });
 
