@@ -195,6 +195,8 @@ export interface MachineAccount {
   stages?: ServedStage[];
   /** The pickup complexity tiers it serves (`account-tiers.ts`); absent, every one. */
   tiers?: Tier[];
+  /** The pass deadline in seconds for this account's drive and follow-up passes (`accounts[].pass_timeout`); absent, the global pass deadline. */
+  passTimeoutSec?: number;
   /** Whether it hands repair re-drives to an account that does not (`account-escalation.ts`); absent, true for a provider account and false for a subscription account. */
   escalateRepairs?: boolean;
   /** Outside consumers that share this account (`accounts[].outside_consumers`); absent when unshared. */

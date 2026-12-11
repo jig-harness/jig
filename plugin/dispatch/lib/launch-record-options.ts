@@ -142,19 +142,7 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
       value.rearmRequestId,
       value.startupFailureThreshold,
     ].every(optionalPositiveInteger) &&
-    optionalBooleans(value, [
-      "rearmConsumed",
-      "pooled",
-      "batchStageRoute",
-      "codexBypass",
-      "headless",
-      "expeditedPickup",
-      "routineTags",
-      "launchCalled",
-      "relaunchLockWait",
-      "relaunchFailedPickup",
-    ]) &&
-    optionalTrue(value.escalateConflicts) &&
+    booleanFlagsShape(value) &&
     (value.standing === undefined ||
       value.standing === null ||
       isStandingAnswer(value.standing)) &&
@@ -240,6 +228,24 @@ function optionalBooleans(
 /** Whether a marker field is absent or `true`, as the record's type keeps it. */
 function optionalTrue(value: unknown): boolean {
   return value === undefined || value === true;
+}
+
+/** Whether the record's boolean marker fields hold their shapes: the ordinary flags, and the one kept only as `true`. */
+function booleanFlagsShape(value: Record<string, unknown>): boolean {
+  return (
+    optionalBooleans(value, [
+      "rearmConsumed",
+      "pooled",
+      "batchStageRoute",
+      "codexBypass",
+      "headless",
+      "expeditedPickup",
+      "routineTags",
+      "launchCalled",
+      "relaunchLockWait",
+      "relaunchFailedPickup",
+    ]) && optionalTrue(value.escalateConflicts)
+  );
 }
 
 /** Whether `provider` is absent, or a complete record whose harness is the record's vendor's own. */

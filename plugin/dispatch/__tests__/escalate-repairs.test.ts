@@ -395,7 +395,10 @@ describe("a takeover of a repair re-drive", () => {
   it("keeps the replaced slot when the non-escalating account is set aside this tick", () => {
     // Both slots are taken; only the replaced record's own slot can take the
     // takeover, so the scoped seat check must not count the set-aside account.
-    const s = state(mixed(), [record("old", "slow"), record("busy", "frontier")]);
+    const s = state(mixed(), [
+      record("old", "slow"),
+      record("busy", "frontier"),
+    ]);
     const answer = admission(
       s,
       takeover(conflict, "old"),
@@ -553,9 +556,9 @@ describe("a takeover of a live driver no record started", () => {
 
   it("keeps it when every non-escalating account is set aside this tick", () => {
     const s = { ...state(mixed()), drivers: live("slow@example.com") };
-    expect(admittedOn(s, { ...conflict, ...holder }, new Set(["frontier"]))).toBe(
-      "slow",
-    );
+    expect(
+      admittedOn(s, { ...conflict, ...holder }, new Set(["frontier"])),
+    ).toBe("slow");
   });
 
   it("keeps it when the repository's allow list admits no non-escalating account", () => {

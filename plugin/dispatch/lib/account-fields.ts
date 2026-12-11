@@ -4,6 +4,7 @@ import { ACCOUNT_NAME } from "../../shared/address.ts";
 import { accountStages, type ServedStage } from "./account-stages.ts";
 import { accountEscalation } from "./account-escalation.ts";
 import { accountTiers, type Tier } from "./account-tiers.ts";
+import { duration } from "./duration.ts";
 import { type Checked, invalid, text } from "./machine-values.ts";
 
 /** `accounts[i].name`: letters, digits, dot, dash or underscore. */
@@ -17,7 +18,20 @@ export function accountName(value: unknown, where: string): Checked<string> {
       );
 }
 
-/** An account's `max_per_account` (default `maxPerAccount`), `stages`, `tiers` and `escalate_repairs`, the account `name` named in reasons. */
+/** An account's `pass_timeout` in whole seconds; absent or `null` is unset. */
+function passTimeout(
+  value: unknown,
+  where: string,
+  name: string,
+): Checked<number | undefined> {
+  if (value === undefined || value === null) return ok(undefined);
+  const parsed = duration(value, `${where}.pass_timeout (${name})`);
+  return parsed.ok
+    ? ok(Math.floor(parsed.value / 1000))
+    : invalid(parsed.failure.reason);
+}
+
+/** An account's `max_per_account` (default `maxPerAccount`), `stages`, `tiers`, `escalate_repairs` and `pass_timeout`, the account `name` named in reasons. */
 export function slotsAndStages(
   value: Record<string, unknown>,
   where: string,
@@ -28,6 +42,7 @@ export function slotsAndStages(
   stages?: ServedStage[];
   tiers?: Tier[];
   escalateRepairs?: boolean;
+  passTimeoutSec?: number;
 }> {
   const slots = value.max_per_account ?? maxPerAccount;
   if (typeof slots !== "number" || !Number.isSafeInteger(slots) || slots < 0)
@@ -43,6 +58,8 @@ export function slotsAndStages(
     `${where}.escalate_repairs (${name})`,
   );
   if (!escalates.ok) return escalates;
+  const timeout = passTimeout(value.pass_timeout, where, name);
+  if (!timeout.ok) return timeout;
   return ok({
     maxPerAccount: slots,
     ...(served.value === undefined ? {} : { stages: served.value }),
@@ -50,5 +67,6 @@ export function slotsAndStages(
     ...(escalates.value === undefined
       ? {}
       : { escalateRepairs: escalates.value }),
+    ...(timeout.value === undefined ? {} : { passTimeoutSec: timeout.value }),
   });
 }
