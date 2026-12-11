@@ -5,6 +5,10 @@
  * Windows are classified by `window_minutes` (`<= 24h` is `short`, `> 24h` is
  * `weekly`), never by `primary` vs `secondary`, matching `drive-pr`'s Codex
  * quota adapter.
+ *
+ * A reading is taken only from a rollout the directory's own login created
+ * (`codex-login.ts`): two accounts' directories can share one `sessions`
+ * directory, and a record another login wrote carries that login's usage.
  */
 import {
   closeSync,
@@ -17,6 +21,12 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { swallow } from "../errors.ts";
+import {
+  type CodexLogin,
+  createdBy,
+  readCodexLogin,
+  rolloutCreator,
+} from "./codex-login.ts";
 import { currentMs, isoFromMs, parseMs } from "../time.ts";
 import type { LiveQuotaReading, LiveQuotaWindow } from "./port.ts";
 
@@ -316,17 +326,31 @@ function newestInBody(
   return best;
 }
 
-/**
- * The newest reading across `files` (newest mtime first). `incomplete` names
- * why a file left unexamined or unreadable could hold a newer one.
- */
-function findNewestReading(files: readonly CandidateFile[]): {
+/** Rate-limit records passed over because another login, or no named login, created their rollout. */
+interface Passed {
+  foreign: number;
+  unattributed: number;
+}
+
+interface NewestReading {
   best: RecordReading | null;
   incomplete: string | null;
-} {
+  passed: Passed;
+}
+
+/**
+ * The newest reading `login` created across `files` (newest mtime first).
+ * `incomplete` names why a file left unexamined or unreadable could hold a
+ * newer one; `passed` counts the records left out as another login's.
+ */
+function findNewestReading(
+  files: readonly CandidateFile[],
+  login: CodexLogin,
+): NewestReading {
   let best: { reading: RecordReading; path: string } | null = null;
   let unreadable: CandidateFile | null = null;
   let readCount = 0;
+  const passed: Passed = { foreign: 0, unattributed: 0 };
   const couldSupersede = (file: CandidateFile): boolean =>
     best === null || file.mtimeMs + MTIME_SKEW_MARGIN_MS >= best.reading.ts;
   for (const file of files) {
@@ -335,12 +359,17 @@ function findNewestReading(files: readonly CandidateFile[]): {
       return {
         best: best?.reading ?? null,
         incomplete: `only the ${MAX_FILES_READ} newest rollout files were read`,
+        passed,
       };
     readCount++;
     const body = readTail(file.path);
     if (body === null) unreadable ??= file;
-    else if (body.includes('"rate_limits"'))
-      best = newestInBody(body, file.path, best);
+    if (body === null || !body.includes('"rate_limits"')) continue;
+    const creator = rolloutCreator(file.path);
+    if (creator === undefined) unreadable ??= file;
+    else if (creator?.accountId == null) passed.unattributed++;
+    else if (!createdBy(creator, login)) passed.foreign++;
+    else best = newestInBody(body, file.path, best);
   }
   return {
     best: best?.reading ?? null,
@@ -348,12 +377,36 @@ function findNewestReading(files: readonly CandidateFile[]): {
       unreadable !== null && couldSupersede(unreadable)
         ? `rollout file ${unreadable.path} could not be read`
         : null,
+    passed,
   };
+}
+
+/** Why no reading came from the directory's own login, naming the records left out. */
+function noOwnReadingReason(sessionsDir: string, passed: Passed): string {
+  const left: string[] = [];
+  if (passed.foreign > 0)
+    left.push(
+      `${passed.foreign} newer rollout(s) with rate_limits were created by another login, so ${sessionsDir} is shared with another account`,
+    );
+  if (passed.unattributed > 0)
+    left.push(
+      `${passed.unattributed} newer rollout(s) with rate_limits name no creating login`,
+    );
+  const base = `no Codex rate_limits telemetry from this account's own login found in rollouts under ${sessionsDir}`;
+  return left.length === 0
+    ? base
+    : `${base}: ${left.join("; ")}; a reading is taken only from rollouts the account's own login created`;
 }
 
 /** Read the newest Codex usage telemetry for `configDir` (`CODEX_HOME`). */
 export function readCodexQuotaWindows(configDir: string): LiveQuotaReading {
   const sessionsDir = join(configDir, "sessions");
+  const login = readCodexLogin(configDir);
+  if (!login.ok)
+    return {
+      ok: false,
+      reason: `could not tell which login ${configDir} signs in as (${login.reason}); a usage reading is taken only from rollouts the account's own login created`,
+    };
   const scan = scanRolloutFiles(sessionsDir);
   if (scan.error !== null) return { ok: false, reason: scan.error };
   if (scan.truncated)
@@ -368,7 +421,10 @@ export function readCodexQuotaWindows(configDir: string): LiveQuotaReading {
       reason: `no Codex rollout files found under ${sessionsDir}`,
     };
 
-  const { best, incomplete } = findNewestReading(scan.files);
+  const { best, incomplete, passed } = findNewestReading(
+    scan.files,
+    login.login,
+  );
   if (incomplete !== null)
     return {
       ok: false,
@@ -376,10 +432,7 @@ export function readCodexQuotaWindows(configDir: string): LiveQuotaReading {
       reason: `the newest Codex rate_limits telemetry under ${sessionsDir} is not known: ${incomplete}`,
     };
   if (best === null)
-    return {
-      ok: false,
-      reason: `no Codex rate_limits telemetry found in rollouts under ${sessionsDir}`,
-    };
+    return { ok: false, reason: noOwnReadingReason(sessionsDir, passed) };
   if (!best.ok)
     return {
       ok: false,

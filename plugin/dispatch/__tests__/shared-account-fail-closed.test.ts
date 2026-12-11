@@ -15,6 +15,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readCodexQuotaWindows } from "../../shared/agent-harness/codex-quota-windows.ts";
+import {
+  sessionMeta,
+  writeCodexLogin,
+} from "../../shared/__tests__/codex-login-fixtures.ts";
 import { parseMs } from "../../shared/time.ts";
 import { evaluateReserve } from "../lib/account-reserve.ts";
 import { isLasting, isUrgent } from "../lib/actions/notify-channel-faults.ts";
@@ -100,10 +104,11 @@ function rollout(
   body: string,
   mtimeIso: string,
 ): string {
+  writeCodexLogin(configDir);
   const dir = join(configDir, "sessions", "2026", "12", "08");
   mkdirSync(dir, { recursive: true });
   const file = join(dir, name);
-  writeFileSync(file, `${body}\n`);
+  writeFileSync(file, `${JSON.stringify(sessionMeta())}\n${body}\n`);
   const seconds = parseMs(mtimeIso) / 1000;
   utimesSync(file, seconds, seconds);
   return file;
