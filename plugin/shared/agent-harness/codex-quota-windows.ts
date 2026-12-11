@@ -338,6 +338,29 @@ interface NewestReading {
   passed: Passed;
 }
 
+const UNREADABLE = Symbol("unreadable");
+
+/**
+ * The tail of the rollout at `path` when `login` created it and it carries
+ * `rate_limits`; `null` when it does not, counting in `passed` a record
+ * another login, or no named login, created.
+ */
+function ownRateLimitsBody(
+  path: string,
+  login: CodexLogin,
+  passed: Passed,
+): string | null | typeof UNREADABLE {
+  const body = readTail(path);
+  if (body === null) return UNREADABLE;
+  if (!body.includes('"rate_limits"')) return null;
+  const creator = rolloutCreator(path);
+  if (creator === undefined) return UNREADABLE;
+  if (creator?.accountId == null) passed.unattributed++;
+  else if (!createdBy(creator, login)) passed.foreign++;
+  else return body;
+  return null;
+}
+
 /**
  * The newest reading `login` created across `files` (newest mtime first).
  * `incomplete` names why a file left unexamined or unreadable could hold a
@@ -362,14 +385,9 @@ function findNewestReading(
         passed,
       };
     readCount++;
-    const body = readTail(file.path);
-    if (body === null) unreadable ??= file;
-    if (body === null || !body.includes('"rate_limits"')) continue;
-    const creator = rolloutCreator(file.path);
-    if (creator === undefined) unreadable ??= file;
-    else if (creator?.accountId == null) passed.unattributed++;
-    else if (!createdBy(creator, login)) passed.foreign++;
-    else best = newestInBody(body, file.path, best);
+    const body = ownRateLimitsBody(file.path, login, passed);
+    if (body === UNREADABLE) unreadable ??= file;
+    else if (body !== null) best = newestInBody(body, file.path, best);
   }
   return {
     best: best?.reading ?? null,

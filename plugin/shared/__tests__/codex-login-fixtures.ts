@@ -22,7 +22,7 @@ function base64url(value: unknown): string {
 }
 
 /** An unsigned id token carrying `login`'s ChatGPT claims. */
-export function idTokenFor(login: CodexLogin, email = "a@example.com"): string {
+function idTokenFor(login: CodexLogin, email = "a@example.com"): string {
   return [
     base64url({ alg: "none" }),
     base64url({
