@@ -11,6 +11,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  sessionMeta,
+  writeCodexLogin,
+} from "../../shared/__tests__/codex-login-fixtures.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { sendWorld } from "../../send/__tests__/send-fixtures.ts";
 import { admitRearm, type LaunchKind, slotTable } from "../lib/accounts.ts";
@@ -65,10 +69,12 @@ function writeCodexRollout(
   fileName: string,
   lines: unknown[],
 ): string {
+  writeCodexLogin(configDir);
   const dir = join(configDir, "sessions", "2026", "12", "08");
   mkdirSync(dir, { recursive: true });
   const file = join(dir, fileName);
-  writeFileSync(file, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+  const records = [sessionMeta(), ...lines];
+  writeFileSync(file, `${records.map((l) => JSON.stringify(l)).join("\n")}\n`);
   return file;
 }
 
