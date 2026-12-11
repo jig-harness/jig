@@ -362,4 +362,43 @@ describe("replacing a shared profile file", () => {
     ).toEqual({ ok: true, value: undefined });
     expect(readFileSync(settings, "utf8")).toBe("merged\n");
   });
+
+  it("creates an absent file exclusively, so one another writer creates is never replaced", () => {
+    const configDir = join(temp(), "profile");
+    expect(claimAccountDirectory(configDir)).toBe(true);
+    const settings = join(configDir, "settings.json");
+
+    // The plan read no file; another writer creates one before the write lands.
+    writeFileSync(settings, "operator\n");
+    const created = writeProviderPinFiles(
+      configDir,
+      { "settings.json": "planned\n" },
+      false,
+      { "settings.json": null },
+    );
+    expect(created.ok).toBe(false);
+    if (!created.ok) {
+      expect(created.failure.code).toBe("pin-write-conflict");
+      expect(created.failure.reason).toContain("settings.json");
+    }
+    expect(readFileSync(settings, "utf8")).toBe("operator\n");
+  });
+
+  it("accepts a file another writer created holding exactly the planned text", () => {
+    const configDir = join(temp(), "profile");
+    expect(claimAccountDirectory(configDir)).toBe(true);
+    const settings = join(configDir, "settings.json");
+    writeFileSync(settings, "planned\n");
+    expect(
+      writeProviderPinFiles(
+        configDir,
+        { "settings.json": "planned\n" },
+        false,
+        {
+          "settings.json": null,
+        },
+      ),
+    ).toEqual({ ok: true, value: undefined });
+    expect(readFileSync(settings, "utf8")).toBe("planned\n");
+  });
 });

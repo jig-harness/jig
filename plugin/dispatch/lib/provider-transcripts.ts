@@ -244,12 +244,70 @@ function safePinTarget(root: string, rel: string): string | null {
     : target;
 }
 
-/** Write `content` to `target` atomically via a private sibling temp file. */
+/** What publishing a profile file did: written, or refused because another writer changed it. */
+type PinPublication = "written" | "conflict";
+
+/** What `target` holds now, or `null` when it is absent. */
+function currentPinText(target: string): string | null {
+  try {
+    return readFileSync(target, "utf8");
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return null;
+    throw error;
+  }
+}
+
+/** Whether `target` already holds exactly `content`. */
+function holdsPinText(target: string, content: string | Uint8Array): boolean {
+  return (
+    typeof content === "string" &&
+    lstatSync(target, { throwIfNoEntry: false })?.isFile() === true &&
+    readFileSync(target, "utf8") === content
+  );
+}
+
+/**
+ * Link `tmp` at `target` only if nothing is there. `EEXIST` is the ordinary
+ * "another writer got there first": a file already holding `content` counts as
+ * written, a differing one is a conflict when `strict` and rethrows otherwise.
+ */
+function publishNewPinFile(
+  tmp: string,
+  target: string,
+  content: string | Uint8Array,
+  strict: boolean,
+): PinPublication {
+  try {
+    linkSync(tmp, target);
+    return "written";
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if (holdsPinText(target, content)) return "written";
+    if (strict) return "conflict";
+    throw error;
+  }
+}
+
+/**
+ * Write `content` to `target` atomically via a private sibling temp file.
+ *
+ * `expected` is the text its writer planned from: `null` for a file it planned
+ * to create, a string for one it planned to replace. An absent file is
+ * created exclusively (`link`), so one another writer creates is never
+ * replaced: the create itself is the test. An existing file is compared
+ * immediately before its atomic replacement; the comparison and the rename
+ * are still two operations, since the platform offers no compare-and-rename,
+ * so a writer that takes no lock can land between them. Jig's own writers are
+ * serialized by the profile lock. `undefined` writes unconditionally, unless
+ * `preserveExisting` makes the create tolerant of the file already holding
+ * `content`.
+ */
 function writeAtomicPinFile(
   target: string,
   content: string | Uint8Array,
+  expected?: string | null,
   preserveExisting = false,
-): void {
+): PinPublication {
   const parent = dirname(target);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
   const tmp = join(
@@ -258,23 +316,18 @@ function writeAtomicPinFile(
   );
   try {
     writeFileSync(tmp, content, { mode: 0o600 });
-    if (preserveExisting) {
-      linkSync(tmp, target);
-      rmSync(tmp);
-    } else {
+    if (expected === undefined && !preserveExisting) {
       renameSync(tmp, target);
+      return "written";
     }
-  } catch (error) {
+    if (expected !== null && expected !== undefined) {
+      if (currentPinText(target) !== expected) return "conflict";
+      renameSync(tmp, target);
+      return "written";
+    }
+    return publishNewPinFile(tmp, target, content, expected === null);
+  } finally {
     rmSync(tmp, { force: true });
-    if (
-      preserveExisting &&
-      (error as NodeJS.ErrnoException).code === "EEXIST" &&
-      typeof content === "string" &&
-      lstatSync(target, { throwIfNoEntry: false })?.isFile() === true &&
-      readFileSync(target, "utf8") === content
-    )
-      return;
-    throw error;
   }
 }
 
@@ -287,7 +340,9 @@ function writeAtomicPinFile(
  * create). A file another writer changed in the meantime is left as it is and
  * the write fails as `pin-write-conflict`, so a harness session or an operator
  * updating the same file is never silently overwritten; the caller replans
- * from the new contents and writes again.
+ * from the new contents and writes again. An absent file is created
+ * exclusively, so one another writer creates after planning is never replaced;
+ * an existing file is compared immediately before its atomic replacement.
  */
 export function writeProviderPinFiles(
   configDir: string,
@@ -305,21 +360,22 @@ export function writeProviderPinFiles(
     const target = resolveSafePinTarget(root, rel);
     if (!target.ok)
       return failed("pin-write", target.failure.reason, target.failure.cause);
-    if (expected !== undefined && Object.hasOwn(expected, rel)) {
-      const current = readProfileText(root, rel);
-      if (!current.ok) return current;
-      if (current.value !== expected[rel])
-        return failed(
-          "pin-write-conflict",
-          `${rel} in the claimed profile changed after Jig planned its update; the file was left as it is`,
-        );
-    }
+    const planned =
+      expected !== undefined && Object.hasOwn(expected, rel)
+        ? expected[rel]
+        : undefined;
     const written = attempt(
       "pin-write",
       `${rel} in the claimed profile could not be written`,
-      () => writeAtomicPinFile(target.value, content, preserveExisting),
+      () =>
+        writeAtomicPinFile(target.value, content, planned, preserveExisting),
     );
     if (!written.ok) return written;
+    if (written.value === "conflict")
+      return failed(
+        "pin-write-conflict",
+        `${rel} in the claimed profile changed after Jig planned its update; the file was left as it is`,
+      );
   }
   return ok(undefined);
 }
