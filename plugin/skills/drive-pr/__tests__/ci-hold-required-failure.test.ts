@@ -121,6 +121,20 @@ describe("requiredFailedOnHead", () => {
       expect(failed([], [s])).toBe(false);
   });
 
+  it("folds a status context's case, as GitHub does", () => {
+    expect(
+      requiredFailedOnHead([], [status("tests", "failure")], ["Tests"], HEAD),
+    ).toBe(true);
+    expect(
+      requiredFailedOnHead(
+        [],
+        [status("SCHEMA GATE", "error")],
+        ["Schema gate"],
+        HEAD,
+      ),
+    ).toBe(true);
+  });
+
   it("reads an aborted build's error status as failed, since nothing re-runs a status", () => {
     expect(failed([], [status("tests", "error", "Build was aborted")])).toBe(
       true,
@@ -227,6 +241,27 @@ describe("finish-round on a head whose required check already failed", () => {
     });
     expect(r.pushed).not.toBe("");
   };
+
+  it("with no release, pushes unheld on a completed failed required check", async () => {
+    const r = await finishRound({
+      fixture: { threads: [] },
+      seedState: async ({ fixtureDir }) => {
+        editRuns(fixtureDir, (runs) => {
+          for (const run of runs.check_runs)
+            if (run.name === "tests") run.conclusion = "failure";
+        });
+      },
+    });
+    expectUnheldPush(r);
+  });
+
+  it("pushes unheld on a failed commit status while every required run is green", async () => {
+    const r = await finishRound({
+      fixture: { threads: [] },
+      seedState: async ({ fixtureDir }) => failingStatus(fixtureDir, "tests"),
+    });
+    expectUnheldPush(r);
+  });
 
   it("after a release, pushes unheld on a failed commit status whose check runs are only skips", async () => {
     const r = await finishRound({

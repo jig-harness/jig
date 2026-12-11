@@ -1,15 +1,18 @@
 /**
- * What `ci-hold.ts ensure` does while the checks the hold waits for have not
- * completed on the head: recover a cancelled run, park a required check no
- * workflow run ever reported, or tell the caller to wait.
+ * What `ci-hold.ts ensure` does about a required check that already failed on
+ * the head, and what it does while the checks the hold waits for have not
+ * completed: push the repair unheld, recover a cancelled run, park a required
+ * check no workflow run ever reported, or tell the caller to wait.
  *
  * `ensure` prints the hold's outcome on stdout: `added`, `owned`, `adopted`,
  * or one of the outcomes that push unheld: `disabled`, `conflicting`,
  * `workflow-change` (a required check never ran on the head and the push
  * changes the workflows) and `timed-out` (a required check's job stopped at
  * its time limit) or `required-check-failed` (the push replaces a head on
- * which a required check run or commit status already failed). At exit 8 it
- * prints
+ * which a required check run or commit status already failed). The failure
+ * is read before the hold is acquired, whether or not the other required
+ * checks have finished: a completed failure meets the hold precondition, and
+ * a hold over that head could never converge. At exit 8 it prints
  * `missing-required-run` when it parked a required check with no run on the
  * head past the grace, and nothing when the cancelled-run recovery parked
  * `cancelled-ci`.
@@ -72,17 +75,35 @@ export async function resolveUnobservedHold(
   }
   const released = latest?.event === "unlabeled";
   return waitOnUnobserved(pr, head, required, runs, released, (current) =>
-    failedOnHead(current, required, head, apps),
+    requiredFailurePush(current, required, head, apps),
   );
 }
 
 /**
- * Whether a required check already failed on `head`, by its check runs or,
- * when they show none, by its commit statuses. The statuses are read only
- * when some required check has no run still queued or running, since only
- * then can one decide. A status read that fails leaves the check runs'
- * answer.
+ * The unheld repair push a required check that already failed on `head`
+ * permits, `null` when none has: `ensure` reads it before acquiring the
+ * hold, whatever the other required checks show, and the waiting path reads
+ * it after the cancelled-run recovery and the missing-run park.
+ *
+ * The failure may be a check run's failing conclusion or a commit status.
+ * The statuses are read only when some required check has no run still
+ * queued or running, since only then can one decide. A status read that
+ * fails leaves the check runs' answer.
  */
+export async function requiredFailurePush(
+  runs: readonly CheckRunLite[],
+  required: readonly string[],
+  head: string,
+  apps: ReadonlyMap<string, readonly number[]> | undefined,
+): Promise<number | null> {
+  if (!(await failedOnHead(runs, required, head, apps))) return null;
+  console.error(
+    "ci-hold: a required check failed on this head; pushing the repair unheld",
+  );
+  process.stdout.write("required-check-failed\n");
+  return 0;
+}
+
 async function failedOnHead(
   runs: readonly CheckRunLite[],
   required: readonly string[],
@@ -108,7 +129,9 @@ async function waitOnUnobserved(
   required: readonly string[],
   runs: readonly CheckRunLite[],
   released: boolean,
-  failureAllowsPush: (current: readonly CheckRunLite[]) => Promise<boolean>,
+  failureAllowsPush: (
+    current: readonly CheckRunLite[],
+  ) => Promise<number | null>,
 ): Promise<number> {
   let currentRuns = runs;
   const recovery = await recoverCancelledOnHead(
@@ -155,7 +178,9 @@ async function unobservedOutcome(
   missing: MissingRunAnswer,
   timedOut: boolean,
   runs: readonly CheckRunLite[],
-  failureAllowsPush: (current: readonly CheckRunLite[]) => Promise<boolean>,
+  failureAllowsPush: (
+    current: readonly CheckRunLite[],
+  ) => Promise<number | null>,
 ): Promise<number | null> {
   if (missing === "parked") {
     process.stdout.write(`${MISSING_RUN_PARK_KEY}\n`);
@@ -169,12 +194,5 @@ async function unobservedOutcome(
     process.stdout.write("timed-out\n");
     return 0;
   }
-  if (await failureAllowsPush(runs)) {
-    console.error(
-      "ci-hold: a required check failed on this head; pushing the repair unheld",
-    );
-    process.stdout.write("required-check-failed\n");
-    return 0;
-  }
-  return null;
+  return failureAllowsPush(runs);
 }

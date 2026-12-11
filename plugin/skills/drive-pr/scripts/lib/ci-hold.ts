@@ -667,7 +667,9 @@ export function requiredFailedOnHead(
       !stillRunning(newest) &&
       statuses.some(
         (status) =>
-          status.context === name &&
+          // Status contexts are case-insensitive on GitHub, as the status
+          // fallback in `completedRequiredCi` folds them.
+          status.context.toLowerCase() === name.toLowerCase() &&
           (status.state === "failure" || status.state === "error"),
       )
     );
