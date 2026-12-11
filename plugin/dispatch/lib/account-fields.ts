@@ -1,7 +1,8 @@
-/** The fields every kind of machine-file account has: its name, its slots, the stages and pickup tiers it serves. */
+/** The fields every kind of machine-file account has: its name, its slots, the stages and pickup tiers it serves, and whether it escalates repairs. */
 import { ok } from "../../shared/outcome.ts";
 import { ACCOUNT_NAME } from "../../shared/address.ts";
 import { accountStages, type ServedStage } from "./account-stages.ts";
+import { accountEscalation } from "./account-escalation.ts";
 import { accountTiers, type Tier } from "./account-tiers.ts";
 import { duration } from "./duration.ts";
 import { type Checked, invalid, text } from "./machine-values.ts";
@@ -30,7 +31,7 @@ function passTimeout(
     : invalid(parsed.failure.reason);
 }
 
-/** An account's `max_per_account` (default `maxPerAccount`), `stages`, `tiers` and `pass_timeout`, the account `name` named in reasons. */
+/** An account's `max_per_account` (default `maxPerAccount`), `stages`, `tiers`, `escalate_repairs` and `pass_timeout`, the account `name` named in reasons. */
 export function slotsAndStages(
   value: Record<string, unknown>,
   where: string,
@@ -40,6 +41,7 @@ export function slotsAndStages(
   maxPerAccount: number;
   stages?: ServedStage[];
   tiers?: Tier[];
+  escalateRepairs?: boolean;
   passTimeoutSec?: number;
 }> {
   const slots = value.max_per_account ?? maxPerAccount;
@@ -51,12 +53,20 @@ export function slotsAndStages(
   if (!served.ok) return served;
   const tiers = accountTiers(value.tiers, `${where}.tiers (${name})`);
   if (!tiers.ok) return tiers;
+  const escalates = accountEscalation(
+    value.escalate_repairs,
+    `${where}.escalate_repairs (${name})`,
+  );
+  if (!escalates.ok) return escalates;
   const timeout = passTimeout(value.pass_timeout, where, name);
   if (!timeout.ok) return timeout;
   return ok({
     maxPerAccount: slots,
     ...(served.value === undefined ? {} : { stages: served.value }),
     ...(tiers.value === undefined ? {} : { tiers: tiers.value }),
+    ...(escalates.value === undefined
+      ? {}
+      : { escalateRepairs: escalates.value }),
     ...(timeout.value === undefined ? {} : { passTimeoutSec: timeout.value }),
   });
 }

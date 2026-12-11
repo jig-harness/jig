@@ -70,7 +70,10 @@ export async function runConflictPhase(
     (status.base as Record<string, unknown> | undefined)?.refName ?? "",
   );
   const conflictBudget = conflictRepairRounds();
+  const escalated = context.escalateConflicts === true;
+  if (escalated) console.error(escalatedConflictNote(context.pr));
   if (
+    !escalated &&
     context.conflictRepairs < conflictBudget &&
     // An unreadable base name does NOT spend repair budget — the same
     // fail-closed rule the CI side applies to a verdict naming no
@@ -107,6 +110,11 @@ export async function runConflictPhase(
     );
   }
   return 9;
+}
+
+/** The line that says the conflict-resolution pass is left to a conflict re-drive on another account (`--escalate-conflicts`). */
+export function escalatedConflictNote(pr: string): string {
+  return `PR #${pr} conflicts with its base: conflict resolution is escalated to a conflict re-drive on an account that does not escalate repairs (escalate_repairs: false), so this drive starts no conflict-resolution pass and leaves the tree untouched.`;
 }
 
 async function attemptConflictRepair(

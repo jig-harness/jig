@@ -654,6 +654,8 @@ function keepsTakeover(
   action: Action,
   name: string,
   clone: string | null,
+  excluded: ReadonlySet<string>,
+  allowed: AllowList | undefined,
 ): boolean {
   const holder = takeoverHostDriver(
     action.takeoverHolder,
@@ -663,7 +665,14 @@ function keepsTakeover(
     clone,
     Number(action.target.replace("PR #", "")),
   );
-  return keepsTakeoverAccount(state, action, holder?.account, name);
+  return keepsTakeoverAccount(
+    state,
+    action,
+    holder?.account,
+    name,
+    excluded,
+    allowed,
+  );
 }
 
 /** The admission that waits on the accounts: the refusal an identity check left, else what the slots say. */
@@ -763,7 +772,17 @@ export async function admitAccount(
     }
     const name = slots.account.name;
     refusal ??= refused(action, `identity check: ${identity.reason}`, name);
-    if (keepsTakeover(state, action, name, clone)) return { outcome: refusal };
+    if (
+      keepsTakeover(
+        state,
+        action,
+        name,
+        clone,
+        failed,
+        allowListOf(state, repo),
+      )
+    )
+      return { outcome: refusal };
     failed.add(name);
   }
 }

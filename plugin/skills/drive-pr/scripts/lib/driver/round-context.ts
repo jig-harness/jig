@@ -16,6 +16,8 @@ export interface DriveRoundContext {
   backlogVerificationHeads: Set<string>;
   /** A requested worktree settlement is pending until a review pass succeeds. */
   settleWorktree?: boolean;
+  /** `--escalate-conflicts`: the conflict phase skips its resolution pass and stops `PR_CONFLICTING`, for a conflict re-drive on another account. */
+  escalateConflicts?: boolean;
   passes: number;
   prevFingerprint: string | null;
   noopRounds: number;

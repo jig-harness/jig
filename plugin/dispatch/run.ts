@@ -260,6 +260,7 @@ function driveCommand(record: LaunchRecord, script: string): StageCommand {
       ...(record.rearmLabel != null ? ["--rearm-budget"] : []),
       "--bots-only",
       ...(settleTree ? ["--settle-worktree"] : []),
+      ...(record.escalateConflicts === true ? ["--escalate-conflicts"] : []),
       ...(pinned ? ["--pass-args", ""] : []),
       ...(typeof deadline === "number"
         ? ["--pass-timeout", String(deadline)]

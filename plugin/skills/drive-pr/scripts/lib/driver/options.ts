@@ -23,6 +23,8 @@ interface DriverOptions {
   windowReopened: boolean;
   /** `--rearm-budget`: this launch re-arms a stopped drive; a spent round budget is extended once (`rearm-budget.ts`). */
   rearmBudget: boolean;
+  /** `--escalate-conflicts`: the conflict phase leaves the merge to a conflict re-drive on another account, and the drive stops `PR_CONFLICTING` (`conflict.ts`). */
+  escalateConflicts: boolean;
   /** `--past-ceiling`: a person's override of a spent round ceiling; implies a re-arm (`circuit-breaker.ts`). */
   pastCeiling: boolean;
 }
@@ -47,6 +49,7 @@ const DRIVER_FLAGS = new Set([
   "--take-over",
   "--window-reopened",
   "--rearm-budget",
+  "--escalate-conflicts",
   "--past-ceiling",
   "--bots-only",
   "--no-head-sync",
@@ -104,6 +107,9 @@ function parseFlag(
     case "--rearm-budget":
       options.rearmBudget = true;
       return index;
+    case "--escalate-conflicts":
+      options.escalateConflicts = true;
+      return index;
     case "--past-ceiling":
       options.pastCeiling = true;
       return index;
@@ -143,6 +149,7 @@ export function parseDriverOptions(argv: string[]): DriverOptions {
     takeOver: false,
     windowReopened: false,
     rearmBudget: false,
+    escalateConflicts: false,
     pastCeiling: false,
   };
   let sawDdash = false;

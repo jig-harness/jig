@@ -25,6 +25,7 @@
  *     max_per_account: 2
  *     # stages: [pickup, followup] # the launching stages it serves; every one when left out
  *     # tiers: [simple, standard]  # the pickup complexity tiers it serves; every one when left out
+ *     # escalate_repairs: false    # hand conflict and CI-repair re-drives to a non-escalating account (true for a provider account)
  *   - name: router           # a provider account: provider-account.ts has every key
  *     kind: provider
  *     harness: claude-code
@@ -196,6 +197,8 @@ export interface MachineAccount {
   tiers?: Tier[];
   /** The pass deadline in seconds for this account's drive and follow-up passes (`accounts[].pass_timeout`); absent, the global pass deadline. */
   passTimeoutSec?: number;
+  /** Whether it hands repair re-drives to an account that does not (`account-escalation.ts`); absent, true for a provider account and false for a subscription account. */
+  escalateRepairs?: boolean;
   /** Outside consumers that share this account (`accounts[].outside_consumers`); absent when unshared. */
   outsideConsumers?: string[];
   /** Reserved free share (percent) per usage window (`accounts[].reserve`); absent when none. */

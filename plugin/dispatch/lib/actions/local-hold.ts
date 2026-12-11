@@ -7,6 +7,8 @@ import { admission } from "./admission.ts";
 import { accountPassDeadlineSec } from "./launch-deadline.ts";
 import { type ApplyState, waits } from "./launch.ts";
 import { loadKindOf } from "./load-kind.ts";
+import { allowListOf } from "./provider-check.ts";
+import { isRepairAction } from "../repair-routing.ts";
 
 /**
  * Why a launch waits on what this host can tell without asking anyone: no
@@ -28,7 +30,15 @@ export function localHold(
     state.root,
     state.machine.wallBackoffMs,
   );
-  const admitted = admission(state, action, new Set(), pickupDeadlineSec);
+  const admitted = admission(
+    state,
+    action,
+    new Set(),
+    pickupDeadlineSec,
+    undefined,
+    // Where a repair re-drive may run depends on the repository's allow list.
+    isRepairAction(action) ? allowListOf(state, repo) : undefined,
+  );
   if ("waits" in admitted) return waits(action, admitted.waits);
   if (state.load === undefined) return null;
   const kind = loadKindOf(action);

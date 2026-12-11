@@ -47,6 +47,7 @@ const ACCOUNT_KEYS = [
   "stages",
   "tiers",
   "pass_timeout",
+  "escalate_repairs",
   "outside_consumers",
   "reserve",
 ];

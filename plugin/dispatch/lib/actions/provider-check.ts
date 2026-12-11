@@ -19,7 +19,10 @@ import type { ApplyState } from "./launch.ts";
  * refuses every account for it; with no lists read at all, none applies
  * (the default).
  */
-export function allowListOf(state: ApplyState, repo: string): AllowList {
+export function allowListOf(
+  state: Pick<ApplyState, "allowedProviders">,
+  repo: string,
+): AllowList {
   const lists = state.allowedProviders;
   if (lists === undefined) return { repo, providers: null };
   if (!lists.has(repo)) return { repo, providers: null, unread: true };
