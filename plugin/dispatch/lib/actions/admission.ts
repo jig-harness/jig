@@ -74,7 +74,7 @@ function takeoverMoves(
   return (
     own !== undefined &&
     (!serves(own.account, action.stage) ||
-      (isRepairAction(action) &&
+      (isRepairAction(repairCause(state, action)) &&
         escalatesRepairs(own.account) &&
         hasNonEscalatingSeat(
           state.table,
@@ -97,6 +97,32 @@ function passLaunch(
     stage,
     ...(allowed === undefined ? {} : { allowed }),
   };
+}
+
+/**
+ * The repair cause `action` routes by: its own, or the cause of the launch
+ * record a takeover replaces. A takeover planned from a silent ledger carries
+ * no cause of its own, while the record it replaces kept the drive's.
+ */
+function redriveOf(
+  state: AdmissionState,
+  action: Action,
+): Action["redrive"] | undefined {
+  if (action.redrive !== undefined) return action.redrive;
+  if (action.takeover === undefined) return undefined;
+  return (
+    state.records.find((r) => r.record.id === action.takeover)?.record
+      .redrive ?? undefined
+  );
+}
+
+/** `action` as the repair routing reads it, with a takeover's replaced-record cause. */
+function repairCause(
+  state: AdmissionState,
+  action: Action,
+): Pick<Action, "stage" | "redrive"> {
+  const redrive = redriveOf(state, action);
+  return { stage: action.stage, ...(redrive === undefined ? {} : { redrive }) };
 }
 
 /** Whether a failed identity check leaves the account whose takeover slot remains occupied. */
@@ -142,7 +168,10 @@ export function waitsForRearmSlot(
     action.evidence?.rearm === true &&
     hasFullAccount(
       table,
-      { ...launch, ...repairScope(table, action, launch, excluded) },
+      {
+        ...launch,
+        ...repairScope(table, repairCause(state, action), launch, excluded),
+      },
       excluded,
     )
   );
@@ -182,7 +211,7 @@ export function admission(
   const stage = action.stage as ServedStage;
   const repair = repairScope(
     state.table,
-    action,
+    repairCause(state, action),
     passLaunch(state, stage, allowed),
     excluded,
   );

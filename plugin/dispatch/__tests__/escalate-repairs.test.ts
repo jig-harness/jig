@@ -382,6 +382,15 @@ describe("a takeover of a repair re-drive", () => {
     expect(admitted(s, takeover(rearm(), "old"))).toBe("slow");
   });
 
+  it("reads the repair cause from the replaced record when a silent-ledger takeover carries none", () => {
+    // A takeover planned from a silent ledger has no cause of its own; the
+    // record it replaces kept the conflict re-drive's.
+    const silent = record("old", "slow");
+    silent.record.redrive = conflict.redrive ?? null;
+    const s = state(mixed(), [silent]);
+    expect(admitted(s, takeover(rearm(), "old"))).toBe("frontier");
+  });
+
   it("waits for the non-escalating account when it is full", () => {
     const s = state(mixed(), [
       record("old", "slow", { kind: "died", reason: "gone" } as never),
