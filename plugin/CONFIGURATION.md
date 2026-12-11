@@ -3119,6 +3119,22 @@ and is left as it is.
 Idle session cleanup leaves those skills
 and the account's global provider and plugin policies in place.
 
+A `claude-code` provider launch runs with `CLAUDE_CONFIG_DIR` isolated to its
+claimed `config_dir`, separate from the host's `~/.claude`. After claiming the
+directory, the wrapper registers the running Jig plugin (`jig@jig`, user
+scope) in `plugins/installed_plugins.json`, `plugins/known_marketplaces.json`,
+`plugins/marketplaces/jig/.claude-plugin/marketplace.json` and
+`settings.json` (`enabledPlugins: { "jig@jig": true }`), tracking its managed
+record in `.jig-provider-plugin.json`. That enables `/jig:*` slash commands
+inside the pass and lets consumer hooks discover Jig through
+`claude plugin list --json` in that `CLAUDE_CONFIG_DIR`. Subsequent launches
+refresh the registration idempotently, update it and prune obsolete version
+directories under `plugins/cache/jig/jig/` when the installed Jig version
+changes, keep an operator `settings.json` untouched when it already enables
+`jig@jig`, and refuse to overwrite unmanaged operator files or an unclaimed
+non-empty directory (failing closed before the stage starts). Idle session
+cleanup leaves the provisioned plugin files and `settings.json` in place.
+
 ### Provider credential rechecks
 
 The launch wrapper resolves the credential once per launch through

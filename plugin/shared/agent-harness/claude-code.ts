@@ -144,6 +144,7 @@ const environment: HarnessEnvironment = {
   launchUnset: [],
   providerPin: () => null,
   providerPinFiles: () => null,
+  providerPlugin: "claude-plugin",
   credentialVariables: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"],
   isSessionMarker: (variable) => variable === "CLAUDECODE",
   sessionMarkers: () => ({ CLAUDECODE: "1" }),
