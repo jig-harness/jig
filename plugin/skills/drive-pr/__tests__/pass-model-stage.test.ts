@@ -69,6 +69,19 @@ describe("a Claude Code pass at the rearm stage", () => {
     });
   });
 
+  it("runs on a row written under the stage's configuration name drive", () => {
+    const drive = () => ({
+      routing: {
+        stages: { drive: { models: { "claude-code": { standard: "opus" } } } },
+      },
+    });
+    expect(configuredPassModel("rearm", drive, unset)).toEqual({
+      model: "opus",
+      source:
+        "routing.stages.rearm.models.claude-code.standard; drive.pass_model is not set",
+    });
+  });
+
   it("refuses a malformed stage row instead of reading it as an absent cell", () => {
     for (const models of [
       null,
