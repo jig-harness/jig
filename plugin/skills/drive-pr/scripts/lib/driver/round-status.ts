@@ -16,6 +16,7 @@ import { driveStatus } from "./paths.ts";
 import { measureUnpushed } from "./unpushed.ts";
 import { DRIVE_EXIT } from "../status/terminal-states.ts";
 import { driverRuntime } from "./runtime.ts";
+import { escalatedConflictNote } from "./conflict.ts";
 
 async function previewConflictingRound(
   status: Record<string, unknown>,
@@ -59,6 +60,8 @@ async function previewConflictingRound(
       console.error(
         "(dry-run) PR is conflicting with nothing left to work, but the base ref could not be read",
       );
+    } else if (context.escalateConflicts === true) {
+      console.error(`(dry-run) ${escalatedConflictNote(context.pr)}`);
     } else if (conflictBudget > 0) {
       console.error(
         `(dry-run) would run a conflict-resolution pass against ${fixRemote()}/${base}`,

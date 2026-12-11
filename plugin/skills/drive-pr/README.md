@@ -38,6 +38,16 @@ When a conflict repair leaves a merge it started unfinished, the driver aborts
 it, removes the repair's new untracked files and verifies that the worktree is
 clean. The stop reports any merge or files it could not clear.
 
+A drive the dispatcher starts with `--escalate-conflicts` (it runs on an
+account with `escalate_repairs` while another account without it could take
+the pull request's conflict re-drive, see
+[CONFIGURATION.md](../../CONFIGURATION.md#the-machines-dispatch-file)) does not
+spend its conflict-resolution budget: it starts no merge, leaves the tree as
+it is, says conflict resolution is escalated and stops
+[`PR_CONFLICTING`](../../protocol/drive-exits.md) (`9`), and the dispatcher's
+next tick re-drives the conflict on an account that does not escalate. `--dry-run`
+reports the same skip.
+
 ## Installation
 
 The skill ships in the `jig` plugin, installed once per machine for

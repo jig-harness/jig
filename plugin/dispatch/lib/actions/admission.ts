@@ -4,7 +4,11 @@
  * follow-up under the pass deadline, each among the accounts that serve its
  * stage (`accounts[].stages`); a takeover in the slot of the record it
  * replaces while that record's account serves the stage, and otherwise as a
- * new launch of the stage would be.
+ * new launch of the stage would be. A repair re-drive (a conflict stop or a
+ * spent CI-repair budget) passes over accounts that escalate repairs
+ * (`accounts[].escalate_repairs`) while an account that does not could take
+ * it, and waits for that account rather than run on an escalating one
+ * (`repair-routing.ts`).
  */
 import {
   type Admission,
@@ -18,7 +22,15 @@ import {
 } from "../accounts.ts";
 import { unrecordedDrivers, type HostDrivers } from "../host-drivers.ts";
 import { serves, type ServedStage } from "../account-stages.ts";
+import { escalatesRepairs } from "../account-escalation.ts";
+import {
+  escalationWait,
+  hasNonEscalatingSeat,
+  isRepairAction,
+  repairScope,
+} from "../repair-routing.ts";
 import type { ReadRecord } from "../launches.ts";
+import type { MachineAccount } from "../machine-config.ts";
 import type { RotationCursors } from "../account-cursor.ts";
 import type { AllowList } from "../provider-allow.ts";
 import type { Action, LaunchOutcome } from "../types.ts";
@@ -42,15 +54,39 @@ export interface AdmissionState {
 /**
  * Whether a takeover runs as a new launch of its stage rather than in the
  * replaced record's slot: that record's account is listed and does not serve
- * the stage. Such a takeover may try the next account after an identity
- * check fails, as a re-arm does.
+ * the stage, or a repair re-drive's takeover whose replaced record's account
+ * escalates repairs while an account that does not could take it. Such a
+ * takeover may try the next account after an identity check fails, as a
+ * re-arm does. It reads the table and the action alone, so every caller
+ * reaches the same answer.
  */
 function takeoverMoves(state: AdmissionState, action: Action): boolean {
   if (action.takeover === undefined) return false;
   const replaced = state.records.find((r) => r.record.id === action.takeover);
   if (replaced === undefined) return false;
   const own = slotsOf(state.table, replaced.record);
-  return own !== undefined && !serves(own.account, action.stage);
+  return (
+    own !== undefined &&
+    (!serves(own.account, action.stage) ||
+      (isRepairAction(action) &&
+        escalatesRepairs(own.account) &&
+        hasNonEscalatingSeat(state.table, passLaunch(state, "rearm"))))
+  );
+}
+
+/** The headless pass a `stage` launch of this tick is, under the pass deadline, before any repository's allow list. */
+function passLaunch(
+  state: AdmissionState,
+  stage: ServedStage,
+  allowed?: AllowList,
+) {
+  return {
+    kind: "pass" as const,
+    deadlineSec: state.passDeadlineSec,
+    codex: state.codexOptIn,
+    stage,
+    ...(allowed === undefined ? {} : { allowed }),
+  };
 }
 
 /** Whether a failed identity check leaves the account whose takeover slot remains occupied. */
@@ -84,21 +120,37 @@ export function waitsForRearmSlot(
     if (own === undefined) return false;
     table = [own];
   }
+  // The repository's provider policy scopes capacity as it scopes admission.
+  const launch = passLaunch(state, "rearm", allowed);
   return (
     action.evidence?.rearm === true &&
     hasFullAccount(
       table,
-      {
-        kind: "pass",
-        deadlineSec: state.passDeadlineSec,
-        codex: state.codexOptIn,
-        stage: "rearm",
-        // The repository's provider policy scopes capacity as it scopes admission.
-        ...(allowed === undefined ? {} : { allowed }),
-      },
+      { ...launch, ...repairScope(table, action, launch, excluded) },
       excluded,
     )
   );
+}
+
+/** The listed account a takeover's unrecorded live driver on this clone bills, when its account is not set aside. */
+function takeoverHolderAccount(
+  state: AdmissionState,
+  action: Action,
+  excluded: ReadonlySet<string>,
+  clone: string | null | undefined,
+): MachineAccount | undefined {
+  const drivers = state.drivers;
+  if (action.takeoverHolder === undefined || !drivers?.ok || clone == null)
+    return undefined;
+  const pr = Number(action.target.replace("PR #", ""));
+  const name = unrecordedDrivers(
+    state.table.map((slots) => slots.account),
+    state.records,
+    drivers.value,
+  ).find((d) => d.driver.pr === pr && d.driver.clone === clone)?.account;
+  return name == null || excluded.has(name)
+    ? undefined
+    : state.table.find((slots) => slots.account.name === name)?.account;
 }
 
 export function admission(
@@ -112,41 +164,26 @@ export function admission(
   const codex = state.codexOptIn;
   const scope = allowed === undefined ? {} : { allowed };
   const stage = action.stage as ServedStage;
+  const repair = repairScope(
+    state.table,
+    action,
+    passLaunch(state, stage, allowed),
+    excluded,
+  );
+  const holder = takeoverHolderAccount(state, action, excluded, clone);
   if (
-    action.takeoverHolder !== undefined &&
-    state.drivers?.ok &&
-    clone !== null &&
-    clone !== undefined
-  ) {
-    const holder = unrecordedDrivers(
-      state.table.map((slots) => slots.account),
-      state.records,
-      state.drivers.value,
-    ).find(
-      (driver) =>
-        driver.driver.pr === Number(action.target.replace("PR #", "")) &&
-        driver.driver.clone === clone,
+    holder !== undefined &&
+    serves(holder, stage) &&
+    !(repair.passOverEscalating && escalatesRepairs(holder))
+  )
+    return admitHostDriverTakeover(
+      state.table,
+      holder.name,
+      state.passDeadlineSec,
+      codex,
+      stage,
+      allowed,
     );
-    if (
-      holder?.account !== null &&
-      holder?.account !== undefined &&
-      !excluded.has(holder.account) &&
-      (() => {
-        const account = state.table.find(
-          (slots) => slots.account.name === holder.account,
-        )?.account;
-        return account !== undefined && serves(account, stage);
-      })()
-    )
-      return admitHostDriverTakeover(
-        state.table,
-        holder.account,
-        state.passDeadlineSec,
-        codex,
-        stage,
-        allowed,
-      );
-  }
   // A pickup is a headless pass under its own deadline (`dispatch.pickup_deadline`).
   if (stage === "pickup" || stage === "steward")
     return admitRearm(
@@ -167,8 +204,8 @@ export function admission(
       state.rotationCursors,
     );
   // A follow-up is a headless pass, admitted as a drive's pass is: under the pass deadline it runs under.
-  if (action.takeover === undefined || takeoverMoves(state, action))
-    return admitRearm(
+  if (action.takeover === undefined || takeoverMoves(state, action)) {
+    const admitted = admitRearm(
       state.table,
       state.last,
       {
@@ -177,11 +214,16 @@ export function admission(
         codex,
         stage,
         ...scope,
+        ...repair,
       },
       excluded,
       state.records,
       state.rotationCursors,
     );
+    return "waits" in admitted
+      ? { waits: escalationWait(admitted.waits, repair) }
+      : admitted;
+  }
   const replaced = state.records.find((r) => r.record.id === action.takeover);
   return replaced === undefined
     ? { waits: `the launch record ${action.takeover} it replaces is gone` }

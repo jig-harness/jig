@@ -23,7 +23,8 @@
  * waits saying so, and a pickup's replay keeps its recorded tier. A takeover whose replaced record's account does not
  * serve its stage is admitted as a new launch of that stage, on a free slot
  * of its own (`admission.ts`): it shares the replaced record's slot only on
- * the same account.
+ * the same account. A repair re-drive also passes over accounts that escalate
+ * repairs (`account-escalation.ts`).
  *
  * The account's vendor chooses the agent a session runs in, so an account
  * is admitted only for a vendor the drive documents a pass command for
@@ -305,6 +306,8 @@ export type LaunchKind = { codex: CodexOptIn } & {
   tier?: Tier;
   /** Whether the launch is an interactive session a person attaches to, which no provider account runs. */
   interactive?: boolean;
+  /** A repair re-drive that passes over accounts that escalate repairs, as a non-escalating one could take it (`account-escalation.ts`). */
+  passOverEscalating?: boolean;
   /** The allow list of the repository the launch works on; absent where no repository is named (a report). */
   allowed?: AllowList;
 };
@@ -352,7 +355,7 @@ function codexProfileArgsRefusal(
  * provider accounts' hold, its vendor, or the repository's allow list;
  * `null` when it may be.
  */
-function accountRefusal(
+export function accountRefusal(
   account: MachineAccount,
   launch: LaunchKind,
 ): string | null {
@@ -747,16 +750,11 @@ export function admitRearm(
     if (!excluded.has(slots.account.name) && closed(slots, launch) === null)
       return { admitted: slots };
   }
-  const unserved = unservedReason(table, launch);
-  const disallowed = unallowed(table, launch, excluded);
-  return {
-    waits:
-      unserved !== null
-        ? `${unserved}: ${describeSlots(table, launch)}`
-        : disallowed !== null
-          ? `${disallowed}: ${describeSlots(table, launch)}`
-          : `${slotWait(table, launch, excluded)}: ${describeSlots(table, launch)}`,
-  };
+  const why =
+    unservedReason(table, launch) ??
+    unallowed(table, launch, excluded) ??
+    slotWait(table, launch, excluded);
+  return { waits: `${why}: ${describeSlots(table, launch)}` };
 }
 
 /**
