@@ -782,14 +782,27 @@ its locks and stops with
 [`INDETERMINATE`](../../protocol/drive-exits.md), for a person to stop the
 process and re-arm. The environment check needs `/proc` (Linux). The driver
 retries unreadable environments for processes that could belong to the pass.
-An ancestry chain that reaches a live process older than the pass can rule
-out a candidate when that ancestor could not have adopted a pass descendant.
-So can a live ancestor started after the pass whose own environment is
+A candidate whose own cgroup is readable and is not the pass's known cgroup
+can be ruled out only once its live ancestry shows no pass: a process
+inherits its cgroup at fork, so nothing the pass starts is born in another
+one, but a helper the pass starts can move itself or its child into one, and
+adoption never moves a cgroup. The ancestry is walked first for a live
+process carrying the pass token or in the pass's process group, and the
+cgroup rules a candidate out only when it also lives in a PID namespace below
+the one the scan reads `/proc` from — the layer a container runtime creates
+for the processes it starts, which no move of a live process can produce. An
+ancestry
+chain that reaches a live process older than the pass can rule
+out a candidate when that ancestor could not have adopted a pass descendant
+(the init process can: a pass descendant survives its parent and is
+reparented to it). So can a live ancestor started after the pass whose own environment is
 readable and well formed (`NAME=value` entries), lacks the pass token and is
 outside the pass's process group and cgroup (both known), such as a desktop app's service restarted
 during the pass whose sandboxed helpers cannot be read. A pass descendant's
 only adopters are the driver and the driver's own ancestors, so such an
-ancestor is not one, and what it starts inherits its environment.
+ancestor is not one, and what it starts inherits its environment. A walk that
+stops at its depth bound read nothing about the links past it, so it rules
+nothing out either.
 If the scan still cannot answer, the driver records a stopped ledger naming
 the failed read and keeps both locks. The dispatcher classifies it as a
 read failure. The doctor report shows the stop. Re-arm from the original
