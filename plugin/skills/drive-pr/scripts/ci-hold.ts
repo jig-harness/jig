@@ -365,7 +365,7 @@ async function ensure(pr: string, expectedPushHead: string): Promise<number> {
       required: policy.requiredChecks,
       apps: policy.requiredApps,
       runs,
-      released: latest?.event === "unlabeled",
+      latest,
     });
   // Refresh immediately before the mutation while the PR-wide mutation fence
   // is held. A same-login human action through another client remains an API

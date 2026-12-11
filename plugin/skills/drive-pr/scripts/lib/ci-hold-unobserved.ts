@@ -18,6 +18,7 @@ import { recoverCancelledOnHead } from "./cancelled-recovery-live.ts";
 import { isTimedOut, recoveryExit } from "./cancelled-recovery-reads.ts";
 import {
   type CheckRunLite,
+  type LabelTransition,
   reportsConflict,
   requiredFailedOnHead,
 } from "./ci-hold.ts";
@@ -48,15 +49,15 @@ interface UnobservedHold {
   required: readonly string[];
   apps: ReadonlyMap<string, readonly number[]> | undefined;
   runs: readonly CheckRunLite[];
-  /** Whether the hold's newest transition is a release (`unlabeled`). */
-  released: boolean;
+  /** The hold's newest transition, `null` when it was never added. */
+  latest: LabelTransition | null;
 }
 
 /** Decide whether a round can push while the hold precondition is unmet. */
 export async function resolveUnobservedHold(
   pr: string,
   head: string,
-  { required, apps, runs, released }: UnobservedHold,
+  { required, apps, runs, latest }: UnobservedHold,
 ): Promise<number> {
   // A conflicting pull request needs a push before its workflows can run.
   if (
@@ -66,6 +67,7 @@ export async function resolveUnobservedHold(
     process.stdout.write("conflicting\n");
     return 0;
   }
+  const released = latest?.event === "unlabeled";
   return waitOnUnobserved(pr, head, required, runs, released, (current) =>
     failedOnHead(current, required, head, apps),
   );
