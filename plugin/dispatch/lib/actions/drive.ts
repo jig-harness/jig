@@ -533,6 +533,12 @@ function driveRecord(
 ): LaunchRecord {
   const kind = isTakeover(action) ? "takeover" : "rearm";
   const clone = readCloneKey(repo.path);
+  // The handoff matches the change a conflict re-drive was recorded at, which
+  // is keyed on the commit SHA; the ledger's own head is the branch name.
+  // Without a SHA the conflict phase stays, so the drive resolves the conflict
+  // itself rather than handing it to a re-drive that may not follow.
+  const headSha =
+    typeof pr.evidence.headSha === "string" ? pr.evidence.headSha : null;
   const holder = takeoverHostDriver(
     action.takeoverHolder,
     state.drivers,
@@ -573,10 +579,12 @@ function driveRecord(
     marker: null,
     round: roundOf(pr),
     redrive: action.redrive ?? null,
-    ...conflictHandoff(state, repo.slug, action, slots, {
-      head: pr.head,
-      ...(excluded === undefined ? {} : { excluded }),
-    }),
+    ...(headSha === null
+      ? {}
+      : conflictHandoff(state, repo.slug, action, slots, {
+          head: headSha,
+          ...(excluded === undefined ? {} : { excluded }),
+        })),
     ...(heads === null ? {} : { heads }),
     ...(typeof pr.evidence.rearmRequestId === "number"
       ? { rearmRequestId: pr.evidence.rearmRequestId }
