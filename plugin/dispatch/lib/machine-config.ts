@@ -194,6 +194,8 @@ export interface MachineAccount {
   stages?: ServedStage[];
   /** The pickup complexity tiers it serves (`account-tiers.ts`); absent, every one. */
   tiers?: Tier[];
+  /** The pass deadline in seconds for this account's drive and follow-up passes (`accounts[].pass_timeout`); absent, the global pass deadline. */
+  passTimeoutSec?: number;
   /** Outside consumers that share this account (`accounts[].outside_consumers`); absent when unshared. */
   outsideConsumers?: string[];
   /** Reserved free share (percent) per usage window (`accounts[].reserve`); absent when none. */

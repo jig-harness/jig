@@ -72,10 +72,16 @@ import { leftBehind } from "./followup-lane.ts";
 import { openRoomWait, takeOpen } from "./open-budget.ts";
 import { type Admitting, type ActYield, slowly } from "../act-yield.ts";
 import type { Reservation } from "../act-reservations.ts";
-import type { LoadKind } from "../dashboard-contract.ts";
+import { loadKindOf } from "./load-kind.ts";
 import { judge, type LoadState, VALIDATION_GAUGES } from "../load.ts";
 import { currentIso, currentMs } from "../../../shared/time.ts";
-import { enforcedDeadlineMs, settleMs, timeLeftMs } from "./launch-deadline.ts";
+import {
+  accountPassDeadlineSec,
+  launchRoom,
+  outOfTime,
+  settleMs,
+  timeLeftMs,
+} from "./launch-deadline.ts";
 import {
   checksStage,
   heldAccounts,
@@ -83,7 +89,14 @@ import {
   type Preflight,
 } from "../preflight.ts";
 
-export { enforcedDeadlineMs, settleMs, timeLeftMs } from "./launch-deadline.ts";
+export {
+  enforcedDeadlineMs,
+  launchRoom,
+  outOfTime,
+  readRoomMs,
+  settleMs,
+  timeLeftMs,
+} from "./launch-deadline.ts";
 export { rotated } from "./launch-rotation.ts";
 
 /** What `--apply` carries across a tick's repositories. */
@@ -140,61 +153,6 @@ export interface ApplyState {
   foreign?: Map<string, Reservation>;
   /** Why this tick admits no further launch: what it read again outside the act lock does not let a slot be told free. */
   halted?: string;
-}
-
-/** The runtime calls one launch makes after its timeout: the mark, the terminal, the run tab and the agent read-back. */
-const LAUNCH_CALLS = 4;
-
-/** The runtime-timeout calls a launch needs before it: the repository lookup and the identity check after the open, beside its admission's identity checks. The open itself runs on the workspace timeout. */
-const PREPARATION_CALLS = 2;
-
-/** The identity checks admission may make: one per account, since each failed check moves on to the next. */
-function admissionChecks(state: Pick<ApplyState, "machine">): number {
-  return Math.max(1, state.machine.accounts.length);
-}
-
-/** What the tick has left for reads that still leaves a runtime launch its preparation and its room; `null` for a tick that keeps no start. `checksAhead`: the identity checks admission may still make, 0 for a read of an admitted launch. */
-export function readRoomMs(
-  state: Pick<ApplyState, "startedAt" | "machine">,
-  checksAhead = admissionChecks(state),
-): number | null {
-  const left = timeLeftMs(state);
-  return left === null
-    ? null
-    : left -
-        settleMs(
-          state.machine.runtimeTimeoutMs,
-          checksAhead + PREPARATION_CALLS + LAUNCH_CALLS,
-        ) -
-        settleMs(state.machine.workspaceTimeoutMs);
-}
-
-/**
- * Why the tick cannot settle a runtime launch now; `null` when it can. The
- * launch is admitted on its settlement bound, not its timeout, and the
- * receipt's reserve is already out of the time left.
- */
-export function launchRoom(state: ApplyState): string | null {
-  const left = timeLeftMs(state);
-  return left !== null &&
-    left < settleMs(state.machine.runtimeTimeoutMs, LAUNCH_CALLS)
-    ? "the tick deadline has no room for the launch and its receipt; a later tick retries this one"
-    : null;
-}
-
-/**
- * Why the tick has no time left to start another launch: the runtime calls
- * of a tick are not bounded by a count, so the deadline its launcher enforces
- * is also checked, less the time its receipt needs. The deadline covers the
- * tick's planning as well, so it is the launcher's, not the smaller budget of
- * its launches. `null` while time remains.
- */
-export function outOfTime(state: ApplyState): string | null {
-  const left = timeLeftMs(state);
-  if (left === null || left > 0) return null;
-  const allowed =
-    enforcedDeadlineMs(state.machine) - state.machine.runtimeTimeoutMs;
-  return `this tick has used the ${Math.ceil(allowed / 1000)}s its timer allows; a later tick starts this one`;
 }
 
 type OpenedWorkspace = Pick<RuntimeReceipt, "cleanupFailure" | "detached"> & {
@@ -627,14 +585,17 @@ async function preflightHolds(
   const late = noPreflightRoom(state);
   if (late !== null)
     return { outcome: waits(action, late, null, "tick-deadline") };
-  const deadlineSec =
-    action.stage === "pickup" || action.stage === "steward"
-      ? pickupDeadlineSec
-      : state.passDeadlineSec;
+  const { stage } = action;
+  const own = stage === "pickup" || stage === "steward";
+  const deadlineSec = own ? pickupDeadlineSec : state.passDeadlineSec;
   const accounts = state.table.map((s) => s.account);
-  const never = new Set(
-    notAdmitted(accounts, deadlineSec, state.codexOptIn).map((n) => n.account),
+  const refused = notAdmitted(
+    accounts,
+    deadlineSec,
+    state.codexOptIn,
+    own ? stage : undefined,
   );
+  const never = new Set(refused.map((n) => n.account));
   let deferred = false;
   const held = await heldAccounts(
     preflight,
@@ -658,14 +619,6 @@ async function preflightHolds(
   return { held, ...(deferred ? { waitsOn: "tick-deadline" as const } : {}) };
 }
 
-/** The kind of launch whose reservation an action counts. */
-export function loadKindOf(action: Action): LoadKind {
-  if (action.stage === "steward") return "steward";
-  if (action.stage === "pickup" || action.stage === "followup")
-    return action.stage;
-  return "drive";
-}
-
 /** The admitted account, unless the host's load holds the launch. */
 function byLoad(
   state: ApplyState,
@@ -675,14 +628,20 @@ function byLoad(
   pickupDeadlineSec: number,
 ): AccountAdmission {
   if (state.load === undefined) return { slots };
+  const kind = loadKindOf(action);
   const held = judge(
     state.load,
-    loadKindOf(action),
+    kind,
     repo,
     action.target,
     pickupDeadlineSec * 1000,
     action.relaunch?.lockWait === true ? VALIDATION_GAUGES : [],
     action.relaunch?.lockWait === true,
+    // A drive pass runs under its account's own deadline, so the validation
+    // forecast must use that window, not the tick's global one.
+    kind === "drive"
+      ? accountPassDeadlineSec(slots.account, state) * 1000
+      : undefined,
   );
   return held === null
     ? { slots }

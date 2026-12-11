@@ -40,6 +40,7 @@ const SETTINGS: Record<string, readonly string[]> = {
     "model",
     "stages",
     "tiers",
+    "pass_timeout",
     "outside_consumers",
     "reserve",
   ],
