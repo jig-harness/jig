@@ -24,6 +24,7 @@ import { swallow } from "../errors.ts";
 import {
   type CodexLogin,
   createdBy,
+  namesTooLittle,
   readCodexLogin,
   rolloutCreator,
 } from "./codex-login.ts";
@@ -355,7 +356,7 @@ function ownRateLimitsBody(
   if (!body.includes('"rate_limits"')) return null;
   const creator = rolloutCreator(path);
   if (creator === undefined) return UNREADABLE;
-  if (creator?.accountId == null) passed.unattributed++;
+  if (creator === null || namesTooLittle(creator, login)) passed.unattributed++;
   else if (!createdBy(creator, login)) passed.foreign++;
   else return body;
   return null;
@@ -404,11 +405,11 @@ function noOwnReadingReason(sessionsDir: string, passed: Passed): string {
   const left: string[] = [];
   if (passed.foreign > 0)
     left.push(
-      `${passed.foreign} newer rollout(s) with rate_limits were created by another login, so ${sessionsDir} is shared with another account`,
+      `${passed.foreign} rollout(s) with rate_limits were created by another login, so ${sessionsDir} is shared with another account`,
     );
   if (passed.unattributed > 0)
     left.push(
-      `${passed.unattributed} newer rollout(s) with rate_limits name no creating login`,
+      `${passed.unattributed} rollout(s) with rate_limits name no creating login, or no user where this login names one`,
     );
   const base = `no Codex rate_limits telemetry from this account's own login found in rollouts under ${sessionsDir}`;
   return left.length === 0

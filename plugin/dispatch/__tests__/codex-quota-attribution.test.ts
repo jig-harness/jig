@@ -161,6 +161,27 @@ describe("a reading whose login cannot be told", () => {
     if (!reading.ok) expect(reading.reason).toContain("name no creating login");
   });
 
+  it("passes over a rollout that names the account but no user, as unattributed", () => {
+    const root = temp();
+    writeCodexLogin(root, LOGIN_A);
+    const noUser = { accountId: LOGIN_A.accountId, userId: null };
+    rollout(join(root, "sessions"), "a.jsonl", noUser, NOW_ISO, 40);
+    const reading = readCodexQuotaWindows(root);
+    expect(reading.ok).toBe(false);
+    if (!reading.ok) {
+      expect(reading.reason).toContain("name no creating login");
+      expect(reading.reason).not.toContain("another login");
+    }
+  });
+
+  it("names an auth.json that is not valid JSON", () => {
+    const root = temp();
+    writeFileSync(join(root, "auth.json"), "{");
+    const login = readCodexLogin(root);
+    expect(login.ok).toBe(false);
+    if (!login.ok) expect(login.reason).toContain("is not valid JSON");
+  });
+
   it("is unread when the directory's own login cannot be read", () => {
     const root = temp();
     rollout(join(root, "sessions"), "a.jsonl", LOGIN_A, NOW_ISO, 40);

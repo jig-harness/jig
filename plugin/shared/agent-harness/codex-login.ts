@@ -63,18 +63,26 @@ export function readCodexLogin(
   configDir: string,
 ): { ok: true; login: CodexLogin } | { ok: false; reason: string } {
   const path = join(configDir, "auth.json");
-  let auth: Record<string, unknown> | null;
+  let text: string;
   try {
-    auth = mapping(JSON.parse(readFileSync(path, "utf8")));
+    text = readFileSync(path, "utf8");
   } catch (error) {
+    swallow(error, `could not read ${path}`);
     const code = (error as NodeJS.ErrnoException).code;
     return {
       ok: false,
       reason:
         code === "ENOENT"
           ? `${path} does not exist`
-          : `${path} could not be read as JSON`,
+          : `${path} could not be read (${code ?? "unknown error"})`,
     };
+  }
+  let auth: Record<string, unknown> | null;
+  try {
+    auth = mapping(JSON.parse(text));
+  } catch (error) {
+    swallow(error, `${path} is not valid JSON`);
+    return { ok: false, reason: `${path} is not valid JSON` };
   }
   const tokens = mapping(auth?.tokens);
   const idToken = nonEmpty(tokens?.id_token);
@@ -163,4 +171,15 @@ export function rolloutCreator(
 export function createdBy(creator: RolloutCreator, login: CodexLogin): boolean {
   if (creator.accountId !== login.accountId) return false;
   return login.userId === null || creator.userId === login.userId;
+}
+
+/** Whether `creator` names too little to tell whether `login` created it: no account, or no user where the login names one. */
+export function namesTooLittle(
+  creator: RolloutCreator | null,
+  login: CodexLogin,
+): boolean {
+  return (
+    creator?.accountId == null ||
+    (login.userId !== null && creator.userId === null)
+  );
 }
