@@ -6,40 +6,12 @@
 import { describe, expect, it } from "bun:test";
 import { resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { record, state } from "./account-fixtures.ts";
+import { mixed, rearm, record, state } from "./account-fixtures.ts";
 import type { Slots } from "../lib/accounts.ts";
 import { conflictHandoff } from "../lib/actions/drive-escalation.ts";
 import { hasNonEscalatingSeat } from "../lib/repair-routing.ts";
-import type { MachineAccount } from "../lib/machine-config.ts";
 import type { ReadRecord } from "../lib/launches.ts";
 import type { Action, StaleCause } from "../lib/types.ts";
-
-const account = (
-  name: string,
-  opts: Partial<MachineAccount> = {},
-): MachineAccount => ({
-  name,
-  vendor: "claude",
-  configDir: `/tmp/config-${name}`,
-  identity: `${name}@example.com`,
-  maxPerAccount: 1,
-  ...opts,
-});
-
-/** A subscription seat (does not escalate) beside a slower account that does. */
-const mixed = () => [
-  account("frontier"),
-  account("slow", { escalateRepairs: true }),
-];
-
-const rearm = (fields: Partial<Action> = {}): Action => ({
-  stage: "rearm",
-  target: "PR #7",
-  record: "forge",
-  reason: "wanted",
-  evidence: {},
-  ...fields,
-});
 
 const HEAD = "abc123";
 

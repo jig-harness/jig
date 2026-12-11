@@ -9,9 +9,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
+  account,
   admitted,
   expectRefused,
+  mixed,
   parsed,
+  rearm,
   record,
   state,
 } from "./account-fixtures.ts";
@@ -150,33 +153,6 @@ describe("dispatch.local.yaml escalate_repairs override", () => {
     expect(config?.accounts[0]?.escalateRepairs).toBe(true);
     expect(config?.localProblem).toContain("escalate_repairs");
   });
-});
-
-const account = (
-  name: string,
-  opts: Partial<MachineAccount> = {},
-): MachineAccount => ({
-  name,
-  vendor: "claude",
-  configDir: `/tmp/config-${name}`,
-  identity: `${name}@example.com`,
-  maxPerAccount: 1,
-  ...opts,
-});
-
-/** A subscription seat (does not escalate) beside a slower account that does. */
-const mixed = () => [
-  account("frontier"),
-  account("slow", { escalateRepairs: true }),
-];
-
-const rearm = (fields: Partial<Action> = {}): Action => ({
-  stage: "rearm",
-  target: "PR #7",
-  record: "forge",
-  reason: "wanted",
-  evidence: {},
-  ...fields,
 });
 
 const redrive = (stop: Partial<StaleCause>): Action =>
