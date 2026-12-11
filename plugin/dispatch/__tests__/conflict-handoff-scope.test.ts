@@ -72,7 +72,7 @@ const slotsOf = (s: Tick, name: string): Slots => {
 const handoff = (
   s: Tick,
   action: Action = rearm(),
-  scope: Parameters<typeof conflictHandoff>[4] = {},
+  scope: Partial<Parameters<typeof conflictHandoff>[4]> = {},
 ) =>
   conflictHandoff(s, "o/r", action, slotsOf(s, "slow"), {
     head: HEAD,
@@ -151,6 +151,10 @@ describe("the conflict handoff in this launch's admission scope", () => {
     expect(
       handoff(state(mixed(), [replaced]), rearm({ takeover: "old" })),
     ).toEqual({});
+  });
+
+  it("is left out for a target that names no pull request, whose re-drives cannot be counted", () => {
+    expect(handoff(state(mixed()), rearm({ target: "#7" }))).toEqual({});
   });
 
   it("applies to a takeover whose replaced record was no conflict re-drive", () => {

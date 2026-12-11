@@ -42,14 +42,14 @@ const DEFAULT_CONFLICT_REDRIVES = 1;
 /** What the launch adds to the handoff's check beyond the tick's state. */
 export interface HandoffScope {
   /** The pull request's head commit the drive starts at. */
-  head?: string;
+  head: string;
   /** The accounts this launch's admission set aside. */
   excluded?: ReadonlySet<string>;
   /** The environment the drive inherits; the process's own when absent. */
   env?: Record<string, string | undefined>;
 }
 
-/** Whether the drive this host starts writes no ledger. */
+/** Whether the drive this host starts writes no ledger; the drive inherits the dispatcher's environment, where it reads the same switch. */
 function ledgerOff(env: Record<string, string | undefined>): boolean {
   return (env.DRIVE_PR_LEDGER ?? "") === "off";
 }
@@ -81,13 +81,14 @@ function conflictRedriveLeft(
   state: Pick<ApplyState, "records" | "conflictRedrives">,
   repo: string,
   action: Pick<Action, "target">,
-  head: string | undefined,
+  head: string,
 ): boolean {
   const allowed =
     state.conflictRedrives?.get(repo) ?? DEFAULT_CONFLICT_REDRIVES;
   if (allowed <= 0) return false;
   const pr = Number(action.target.replace("PR #", ""));
-  if (head === undefined || !Number.isSafeInteger(pr)) return true;
+  // A target that names no pull request cannot be counted: the drive keeps its conflict phase.
+  if (!Number.isSafeInteger(pr)) return false;
   return conflictRedrivesAt(state.records, repo, pr, head) < allowed;
 }
 
@@ -105,7 +106,7 @@ export function conflictHandoff(
   repo: string,
   action: Pick<Action, "redrive" | "takeover" | "target">,
   slots: Slots,
-  scope: HandoffScope = {},
+  scope: HandoffScope,
 ): { escalateConflicts?: true } {
   return redriveOf(state, action)?.conflictStop !== true &&
     escalatesRepairs(slots.account) &&
