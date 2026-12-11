@@ -4,6 +4,8 @@
  * conflict is never stopped for a re-drive that will not come.
  */
 import { describe, expect, it } from "bun:test";
+import { resolve } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { record, state } from "./account-fixtures.ts";
 import type { Slots } from "../lib/accounts.ts";
 import { conflictHandoff } from "../lib/actions/drive-escalation.ts";
@@ -124,6 +126,45 @@ describe("the conflict handoff and the repository's conflict re-drive allowance"
 });
 
 describe("the conflict handoff without a ledger", () => {
+  /**
+   * `conflictHandoff` called with no scope `env`, in a child process whose own
+   * environment is `env`: the default the launch relies on when it passes none
+   * (`driveRecord` does), which an in-process test may not change.
+   */
+  function handoffWithoutEnv(env: Record<string, string | undefined>): unknown {
+    const script = `
+const { slotTable } = await import(${JSON.stringify(resolve(import.meta.dir, "../lib/accounts.ts"))});
+const { currentMs } = await import(${JSON.stringify(resolve(import.meta.dir, "../../shared/time.ts"))});
+const { conflictHandoff } = await import(${JSON.stringify(resolve(import.meta.dir, "../lib/actions/drive-escalation.ts"))});
+const accounts = [
+  { name: "frontier", vendor: "claude", configDir: "/tmp/config-frontier", identity: "frontier@example.com", maxPerAccount: 1 },
+  { name: "slow", vendor: "claude", configDir: "/tmp/config-slow", identity: "slow@example.com", maxPerAccount: 1, escalateRepairs: true },
+];
+const table = slotTable(accounts, [], currentMs(), "/nonexistent-state-root");
+const slots = table.find((s) => s.account.name === "slow");
+const s = { table, last: null, records: [], codexOptIn: { on: true }, passDeadlineSec: 5400 };
+const action = { stage: "rearm", target: "PR #7", record: "forge", reason: "wanted", evidence: {} };
+console.log(JSON.stringify(conflictHandoff(s, "o/r", action, slots, { head: "abc123" })));
+`;
+    const proc = Bun.spawnSync([process.execPath, "-e", script], {
+      env: { ...process.env, ...env },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expectSpawnExit(proc, 0);
+    return JSON.parse(proc.stdout.toString().trim());
+  }
+
+  it("is left out when the dispatcher's own environment runs without a ledger", () => {
+    expect(handoffWithoutEnv({ DRIVE_PR_LEDGER: "off" })).toEqual({});
+  });
+
+  it("applies with the dispatcher's own environment's ledger on", () => {
+    expect(handoffWithoutEnv({ DRIVE_PR_LEDGER: "on" })).toEqual({
+      escalateConflicts: true,
+    });
+  });
+
   it("is left out when the drive runs with DRIVE_PR_LEDGER=off", () => {
     expect(
       handoff(state(mixed()), rearm(), { env: { DRIVE_PR_LEDGER: "off" } }),

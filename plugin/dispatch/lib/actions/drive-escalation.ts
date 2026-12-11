@@ -26,18 +26,15 @@
  */
 import { escalatesRepairs } from "../account-escalation.ts";
 import type { Slots } from "../accounts.ts";
-import { parkedBeforeStage } from "../cancellation.ts";
-import { endedOnLimit } from "../forge-limit-redrive.ts";
 import { isDrive } from "../launch-kind.ts";
 import { type ReadRecord, redrivenChanges } from "../launches.ts";
+import { DEFAULT_REDRIVES } from "../redrive-config.ts";
 import { hasNonEscalatingSeat } from "../repair-routing.ts";
 import type { Action } from "../types.ts";
 import { redriveOf } from "./admission.ts";
+import { spentNoRedrive } from "./drive-hold.ts";
 import { allowListOf } from "./provider-check.ts";
 import type { ApplyState } from "./launch.ts";
-
-/** The conflict re-drives per change when the repository's allowance is not known. */
-const DEFAULT_CONFLICT_REDRIVES = 1;
 
 /** What the launch adds to the handoff's check beyond the tick's state. */
 export interface HandoffScope {
@@ -70,8 +67,7 @@ function conflictRedrivesAt(
       r.record.pr === pr &&
       redrive?.conflictStop === true &&
       redrivenChanges(redrive).some((c) => c.startsWith(prefix)) &&
-      !(r.state.kind === "ended" && endedOnLimit(r.state.exit.code)) &&
-      !parkedBeforeStage(r)
+      !spentNoRedrive(r)
     );
   }).length;
 }
@@ -83,8 +79,7 @@ function conflictRedriveLeft(
   action: Pick<Action, "target">,
   head: string,
 ): boolean {
-  const allowed =
-    state.conflictRedrives?.get(repo) ?? DEFAULT_CONFLICT_REDRIVES;
+  const allowed = state.conflictRedrives?.get(repo) ?? DEFAULT_REDRIVES;
   if (allowed <= 0) return false;
   const pr = Number(action.target.replace("PR #", ""));
   // A target that names no pull request cannot be counted: the drive keeps its conflict phase.
