@@ -18,7 +18,6 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { harnessNamed } from "../../shared/agent-harness/index.ts";
-import { resolveSkill, skillSearch } from "../../shared/skill-resolve.ts";
 import type { MachineAccount } from "../lib/machine-config.ts";
 import { providerHold, providerIdentity } from "../lib/provider-account.ts";
 import { claudeSettingsBaseUrl } from "../lib/provider-default-route.ts";
@@ -28,6 +27,7 @@ import {
 } from "../lib/provider-claude-plugin.ts";
 import {
   claimAccountDirectory,
+  isOwnedAccountDirectory,
   OWNED_MARKER,
   sweepProviderTranscripts,
 } from "../lib/provider-transcripts.ts";
@@ -202,13 +202,14 @@ describe("Claude Code provider profile plugin provisioning", () => {
       }),
     ).toBeNull();
 
-    // Skill resolution succeeds against the isolated CLAUDE_CONFIG_DIR.
+    // Consumer discovery contract: enabled user-scope jig@jig entry resolves skills/.
+    const userJig = installed.plugins["jig@jig"].find(
+      (entry: { scope: string }) => entry.scope === "user",
+    );
+    expect(settings.enabledPlugins["jig@jig"]).toBe(true);
     expect(
-      resolveSkill(
-        "jig:drive-pr",
-        skillSearch(repo, { CLAUDE_CONFIG_DIR: configDir }),
-      ),
-    ).toBe(join(INSTALLED_PLUGIN_ROOT, "skills", "drive-pr", "SKILL.md"));
+      existsSync(join(userJig.installPath, "skills", "drive-pr", "SKILL.md")),
+    ).toBe(true);
   });
 
   it("populates an existing claimed profile whose installed_plugins.json Claude Code initialized empty", () => {
@@ -299,6 +300,7 @@ describe("Claude Code provider profile plugin provisioning", () => {
     writeFileSync(join(otherCache, "marker"), "keep");
 
     const installedObj = JSON.parse(firstInstalled);
+    installedObj.customTopLevel = "keep-me";
     installedObj.plugins["other@other"] = [
       { scope: "user", installPath: "/tmp/other", version: "1.0.0" },
     ];
@@ -311,12 +313,13 @@ describe("Claude Code provider profile plugin provisioning", () => {
     };
     writeFileSync(knownPath, JSON.stringify(knownObj, null, 2));
 
-    // Upgrade to v2 updates Jig entries, preserves installedAt and other plugins, and prunes stale cache.
+    // Upgrade to v2 updates Jig entries, preserves installedAt, top-level keys and other plugins, and prunes stale cache.
     expect(
       provisionClaudeProviderPlugin(configDir, { pluginRoot: v2 }),
     ).toEqual({ ok: true, value: undefined });
 
     const upgraded = JSON.parse(readFileSync(installedPath, "utf8"));
+    expect(upgraded.customTopLevel).toBe("keep-me");
     expect(upgraded.plugins["jig@jig"]).toEqual([
       expect.objectContaining({
         scope: "user",
@@ -458,13 +461,167 @@ describe("Claude Code provider profile plugin provisioning", () => {
       "marketplace.json",
     );
     mkdirSync(dirname(manifestPath), { recursive: true });
-    const customManifest = JSON.stringify({ name: "jig", plugins: [] });
-    writeFileSync(manifestPath, customManifest);
+    // Even an identical marketplace.json without .jig-provider-plugin.json is never silently adopted.
+    const identicalManifest = `${JSON.stringify(
+      {
+        name: "jig",
+        owner: { name: "Jig" },
+        plugins: [{ name: "jig", source: "./", version: INSTALLED_VERSION }],
+      },
+      null,
+      2,
+    )}\n`;
+    writeFileSync(manifestPath, identicalManifest);
     expect(provisionClaudeProviderPlugin(manifestDir)).toMatchObject({
       ok: false,
       failure: { reason: expect.stringContaining("marketplace.json") },
     });
-    expect(readFileSync(manifestPath, "utf8")).toBe(customManifest);
+    expect(readFileSync(manifestPath, "utf8")).toBe(identicalManifest);
+    expect(existsSync(join(manifestDir, MANAGED_PLUGIN_STATE))).toBe(false);
+
+    // Operator edit to autoUpdate in known_marketplaces.json is refused instead of overwritten.
+    const editedKnownDir = join(temp(), "edited-known");
+    expect(claimAccountDirectory(editedKnownDir)).toBe(true);
+    expect(provisionClaudeProviderPlugin(editedKnownDir).ok).toBe(true);
+    const editedKnownPath = join(
+      editedKnownDir,
+      "plugins",
+      "known_marketplaces.json",
+    );
+    const editedKnown = JSON.parse(readFileSync(editedKnownPath, "utf8"));
+    editedKnown.jig.autoUpdate = true;
+    writeFileSync(editedKnownPath, JSON.stringify(editedKnown, null, 2));
+    expect(provisionClaudeProviderPlugin(editedKnownDir)).toMatchObject({
+      ok: false,
+      failure: { reason: expect.stringContaining("known_marketplaces.json") },
+    });
+  });
+
+  it("rejects symlinked configDir, symlinked marker, file-blocked paths, and pre-write cache symlinks without partial writes", () => {
+    const root = temp();
+
+    // Symlinked configDir is refused by claim, ownership, and provisioning.
+    const realDir = join(root, "real-dir");
+    const linkDir = join(root, "link-dir");
+    mkdirSync(realDir, { recursive: true });
+    symlinkSync(realDir, linkDir, "junction");
+    expect(claimAccountDirectory(linkDir)).toBe(false);
+    expect(isOwnedAccountDirectory(linkDir)).toBe(false);
+    expect(provisionClaudeProviderPlugin(linkDir).ok).toBe(false);
+
+    // Symlinked .jig-provider-account marker is refused.
+    const fakeOwned = join(root, "fake-owned");
+    const targetFile = join(root, "marker-target");
+    mkdirSync(fakeOwned, { recursive: true });
+    writeFileSync(targetFile, "not owned\n");
+    symlinkSync(targetFile, join(fakeOwned, OWNED_MARKER));
+    expect(isOwnedAccountDirectory(fakeOwned)).toBe(false);
+    expect(provisionClaudeProviderPlugin(fakeOwned).ok).toBe(false);
+
+    // Regular file at `plugins` causes ENOTDIR: returns Outcome failure with no throw.
+    const fileBlocked = join(root, "file-blocked");
+    expect(claimAccountDirectory(fileBlocked)).toBe(true);
+    writeFileSync(join(fileBlocked, "plugins"), "not-a-dir");
+    const blocked = provisionClaudeProviderPlugin(fileBlocked);
+    expect(blocked.ok).toBe(false);
+    expect(existsSync(join(fileBlocked, "settings.json"))).toBe(false);
+
+    // Symlink inside plugins/cache/jig/jig fails BEFORE mutating settings.json or installed_plugins.json.
+    const badCache = join(root, "bad-cache");
+    const external = join(root, "outside");
+    mkdirSync(external, { recursive: true });
+    expect(claimAccountDirectory(badCache)).toBe(true);
+    mkdirSync(join(badCache, "plugins", "cache", "jig", "jig"), {
+      recursive: true,
+    });
+    symlinkSync(
+      external,
+      join(badCache, "plugins", "cache", "jig", "jig", "0.1.0"),
+      "junction",
+    );
+    const cacheFailed = provisionClaudeProviderPlugin(badCache);
+    expect(cacheFailed.ok).toBe(false);
+    expect(existsSync(join(badCache, "settings.json"))).toBe(false);
+    expect(
+      existsSync(join(badCache, "plugins", "installed_plugins.json")),
+    ).toBe(false);
+  });
+
+  it("recovers cleanly from a mid-upgrade interrupted write and stale lock files", () => {
+    const root = temp();
+    const configDir = join(root, "recover");
+    const v1 = makeFakePlugin(root, "0.400.0");
+    const v2 = makeFakePlugin(root, "0.401.0");
+
+    expect(claimAccountDirectory(configDir)).toBe(true);
+    expect(
+      provisionClaudeProviderPlugin(configDir, { pluginRoot: v1 }),
+    ).toEqual({ ok: true, value: undefined });
+
+    // Simulate a crash after persisting prepared v2 state + marketplace.json, before updating installed_plugins.json.
+    const statePath = join(configDir, MANAGED_PLUGIN_STATE);
+    const v1State = JSON.parse(readFileSync(statePath, "utf8"));
+    const v2Marketplace = `${JSON.stringify(
+      {
+        name: "jig",
+        owner: { name: "Jig" },
+        plugins: [{ name: "jig", source: "./", version: "0.401.0" }],
+      },
+      null,
+      2,
+    )}\n`;
+    writeFileSync(
+      statePath,
+      JSON.stringify(
+        {
+          ...v1State,
+          pluginVersion: "0.401.0",
+          installPath: v2,
+          marketplaceContent: v2Marketplace,
+          previous: {
+            pluginVersion: v1State.pluginVersion,
+            installPath: v1State.installPath,
+            marketplaceLocation: v1State.marketplaceLocation,
+            marketplaceContent: v1State.marketplaceContent,
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    writeFileSync(
+      join(
+        configDir,
+        "plugins",
+        "marketplaces",
+        "jig",
+        ".claude-plugin",
+        "marketplace.json",
+      ),
+      v2Marketplace,
+    );
+    // Also place a stale lock belonging to a dead PID.
+    writeFileSync(join(configDir, ".jig-provider-plugin.lock"), "99999999\n");
+
+    expect(
+      provisionClaudeProviderPlugin(configDir, { pluginRoot: v2 }),
+    ).toEqual({ ok: true, value: undefined });
+    const recoveredInstalled = JSON.parse(
+      readFileSync(
+        join(configDir, "plugins", "installed_plugins.json"),
+        "utf8",
+      ),
+    );
+    expect(recoveredInstalled.plugins["jig@jig"][0]).toMatchObject({
+      scope: "user",
+      installPath: v2,
+      version: "0.401.0",
+    });
+    const finalState = JSON.parse(readFileSync(statePath, "utf8"));
+    expect(finalState.previous).toBeUndefined();
+    expect(existsSync(join(configDir, ".jig-provider-plugin.lock"))).toBe(
+      false,
+    );
   });
 
   it("fails closed on unclaimed directories, symlinks escaping configDir, and write errors", () => {

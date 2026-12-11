@@ -43,7 +43,6 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
-  existsSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -68,6 +67,7 @@ import {
 } from "../../shared/agent-harness/index.ts";
 import type { AgentHarness } from "../../shared/agent-harness/port.ts";
 import { swallow } from "../../shared/errors.ts";
+import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentMs } from "../../shared/time.ts";
 import { forEachDirEntry } from "../../skills/drive-pr/scripts/lib/quota/types.ts";
 import { holds, type LaunchRecord, readLaunches } from "./launches.ts";
@@ -76,9 +76,21 @@ import type { MachineAccount } from "./machine-config.ts";
 /** The file that says a provider account's directory is Jig's own, so its session stores may be removed. */
 export const OWNED_MARKER = ".jig-provider-account";
 
-/** Whether Jig owns `configDir`: it holds the marker. */
+/** Whether Jig owns `configDir`: it is a real directory holding a regular marker file. */
 export function isOwnedAccountDirectory(configDir: string): boolean {
-  return existsSync(join(configDir, OWNED_MARKER));
+  try {
+    const root = resolve(configDir);
+    if (lstatSync(root, { throwIfNoEntry: false })?.isDirectory() !== true)
+      return false;
+    return (
+      lstatSync(join(root, OWNED_MARKER), {
+        throwIfNoEntry: false,
+      })?.isFile() === true
+    );
+  } catch (error) {
+    swallow(error, "provider account directory ownership could not be checked");
+    return false;
+  }
 }
 
 function owned(configDir: string): boolean {
@@ -88,16 +100,20 @@ function owned(configDir: string): boolean {
 /**
  * Before a provider account's stage: mark its directory as Jig's when it is
  * absent or empty, creating it; whether Jig owns it. A directory that holds
- * anything and no marker is someone else's, and stays unmarked.
+ * anything and no marker, or a symlink, is someone else's and stays unmarked.
  */
 export function claimAccountDirectory(configDir: string): boolean {
   try {
-    if (owned(configDir)) return true;
-    if (existsSync(configDir) && readdirSync(configDir).length > 0)
-      return false;
-    mkdirSync(configDir, { recursive: true, mode: 0o700 });
+    const root = resolve(configDir);
+    const rootStat = lstatSync(root, { throwIfNoEntry: false });
+    if (rootStat?.isSymbolicLink()) return false;
+    if (owned(root)) return true;
+    if (rootStat !== undefined) {
+      if (!rootStat.isDirectory() || readdirSync(root).length > 0) return false;
+    }
+    mkdirSync(root, { recursive: true, mode: 0o700 });
     writeFileSync(
-      join(configDir, OWNED_MARKER),
+      join(root, OWNED_MARKER),
       "Jig removes the sessions kept in this provider account's directory.\n",
       { mode: 0o600 },
     );
@@ -108,7 +124,7 @@ export function claimAccountDirectory(configDir: string): boolean {
   }
 }
 
-/** Resolve `rel` strictly beneath `root`, refusing escapes and symlinks. */
+/** Resolve `rel` strictly beneath `root`, refusing escapes, symlinks and unreadable parents. */
 export function safeProfilePath(root: string, rel: string): string | null {
   const parts = rel.split(/[\\/]/);
   if (
@@ -122,10 +138,15 @@ export function safeProfilePath(root: string, rel: string): string | null {
   if (within === "" || within.startsWith("..") || isAbsolute(within))
     return null;
   let cursor = root;
-  for (const part of parts) {
-    cursor = join(cursor, part);
-    if (lstatSync(cursor, { throwIfNoEntry: false })?.isSymbolicLink())
-      return null;
+  try {
+    for (const part of parts) {
+      cursor = join(cursor, part);
+      if (lstatSync(cursor, { throwIfNoEntry: false })?.isSymbolicLink())
+        return null;
+    }
+  } catch (error) {
+    swallow(error, `${rel} beneath the profile could not be inspected`);
+    return null;
   }
   return target;
 }
@@ -133,10 +154,15 @@ export function safeProfilePath(root: string, rel: string): string | null {
 /** A file path beneath the profile, with the same containment checks. */
 export function safePinTarget(root: string, rel: string): string | null {
   const target = safeProfilePath(root, rel);
-  return target === null ||
-    lstatSync(target, { throwIfNoEntry: false })?.isDirectory()
-    ? null
-    : target;
+  if (target === null) return null;
+  try {
+    return lstatSync(target, { throwIfNoEntry: false })?.isDirectory()
+      ? null
+      : target;
+  } catch (error) {
+    swallow(error, `${rel} beneath the profile could not be inspected`);
+    return null;
+  }
 }
 
 /** Write `content` to `target` atomically via a private sibling temp file. */
@@ -174,6 +200,38 @@ function writeAtomicPinFile(
 }
 
 /**
+ * Atomically write profile files beneath a claimed provider account directory,
+ * returning the failing relative path and underlying cause on any error.
+ */
+export function writeProviderPinFiles(
+  configDir: string,
+  files: Readonly<Record<string, string>>,
+  preserveExisting = false,
+): Outcome<void, "pin-write"> {
+  if (!owned(configDir))
+    return failed(
+      "pin-write",
+      "the provider profile directory is not Jig-owned",
+    );
+  const root = resolve(configDir);
+  for (const [rel, content] of Object.entries(files)) {
+    const target = safePinTarget(root, rel);
+    if (target === null)
+      return failed(
+        "pin-write",
+        `${rel} in the claimed profile is not a writable regular file path`,
+      );
+    const written = attempt(
+      "pin-write",
+      `${rel} in the claimed profile could not be written`,
+      () => writeAtomicPinFile(target, content, preserveExisting),
+    );
+    if (!written.ok) return written;
+  }
+  return ok(undefined);
+}
+
+/**
  * Atomically materialize a harness's provider-pin configuration files
  * (`providerPinFiles`) beneath a claimed provider account directory before its
  * stage starts. Refuses unowned directories, escaping paths and symlinks;
@@ -184,19 +242,12 @@ export function materializeProviderPinFiles(
   files: Readonly<Record<string, string>>,
   preserveExisting = false,
 ): boolean {
-  if (!owned(configDir)) return false;
-  const root = resolve(configDir);
-  try {
-    for (const [rel, content] of Object.entries(files)) {
-      const target = safePinTarget(root, rel);
-      if (target === null) return false;
-      writeAtomicPinFile(target, content, preserveExisting);
-    }
-    return true;
-  } catch (error) {
-    swallow(error, "a provider account's pin files could not be written");
+  const written = writeProviderPinFiles(configDir, files, preserveExisting);
+  if (!written.ok) {
+    swallow(written.failure.cause, written.failure.reason);
     return false;
   }
+  return true;
 }
 
 /**
