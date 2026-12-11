@@ -75,7 +75,12 @@ import type { Reservation } from "../act-reservations.ts";
 import { loadKindOf } from "./load-kind.ts";
 import { judge, type LoadState, VALIDATION_GAUGES } from "../load.ts";
 import { currentIso, currentMs } from "../../../shared/time.ts";
-import { enforcedDeadlineMs, settleMs, timeLeftMs } from "./launch-deadline.ts";
+import {
+  accountPassDeadlineSec,
+  enforcedDeadlineMs,
+  settleMs,
+  timeLeftMs,
+} from "./launch-deadline.ts";
 import {
   checksStage,
   heldAccounts,
@@ -670,14 +675,20 @@ function byLoad(
   pickupDeadlineSec: number,
 ): AccountAdmission {
   if (state.load === undefined) return { slots };
+  const kind = loadKindOf(action);
   const held = judge(
     state.load,
-    loadKindOf(action),
+    kind,
     repo,
     action.target,
     pickupDeadlineSec * 1000,
     action.relaunch?.lockWait === true ? VALIDATION_GAUGES : [],
     action.relaunch?.lockWait === true,
+    // A drive pass runs under its account's own deadline, so the validation
+    // forecast must use that window, not the tick's global one.
+    kind === "drive"
+      ? accountPassDeadlineSec(slots.account, state) * 1000
+      : undefined,
   );
   return held === null
     ? { slots }

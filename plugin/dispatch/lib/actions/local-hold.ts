@@ -4,6 +4,7 @@ import { holdsBefore } from "../load.ts";
 import type { Action, LaunchOutcome } from "../types.ts";
 import { currentMs } from "../../../shared/time.ts";
 import { admission } from "./admission.ts";
+import { accountPassDeadlineSec } from "./launch-deadline.ts";
 import { type ApplyState, waits } from "./launch.ts";
 import { loadKindOf } from "./load-kind.ts";
 
@@ -30,12 +31,18 @@ export function localHold(
   const admitted = admission(state, action, new Set(), pickupDeadlineSec);
   if ("waits" in admitted) return waits(action, admitted.waits);
   if (state.load === undefined) return null;
+  const kind = loadKindOf(action);
   const held = holdsBefore(
     state.load,
-    loadKindOf(action),
+    kind,
     repo,
     action.target,
     pickupDeadlineSec * 1000,
+    // A drive pass runs under its account's own deadline, so the validation
+    // forecast must use that window, not the tick's global one.
+    kind === "drive"
+      ? accountPassDeadlineSec(admitted.admitted.account, state) * 1000
+      : undefined,
   );
   return held === null
     ? null

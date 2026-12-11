@@ -475,7 +475,11 @@ interface ValidationRefusal {
   driveRoomGauge?: LineLoadGauge;
 }
 
-/** Why a pass waits and, for drive-room holds, the forecast that held it. */
+/**
+ * Why a pass waits and, for drive-room holds, the forecast that held it. A
+ * drive pass runs under `driveDeadlineMs` when the launch named its own (an
+ * account's `pass_timeout`), else the tick's global pass deadline.
+ */
 export function validationRefusal(
   load: ValidationLoad,
   line: number,
@@ -483,6 +487,7 @@ export function validationRefusal(
   pickupDeadlineMs: number,
   repo?: string,
   immediate = false,
+  driveDeadlineMs?: number | undefined,
 ): ValidationRefusal | null {
   // A launch setting the lock refuses fails validation whatever the lock's
   // occupancy, so it is judged before the occupancy reading.
@@ -497,7 +502,10 @@ export function validationRefusal(
     demand,
     measured: arrivingAt(measurementsFor(load.measured, repo), kind, immediate),
   };
-  const deadline = kind === "pickup" ? pickupDeadlineMs : state.driveDeadlineMs;
+  const deadline =
+    kind === "pickup"
+      ? pickupDeadlineMs
+      : (driveDeadlineMs ?? state.driveDeadlineMs);
   const own = forecast(state, kind, deadline, state.admittedRuns);
   if (own === null) return null;
   if (own.fill === null || own.fill > line)
