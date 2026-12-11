@@ -77,7 +77,8 @@ import { judge, type LoadState, VALIDATION_GAUGES } from "../load.ts";
 import { currentIso, currentMs } from "../../../shared/time.ts";
 import {
   accountPassDeadlineSec,
-  enforcedDeadlineMs,
+  launchRoom,
+  outOfTime,
   settleMs,
   timeLeftMs,
 } from "./launch-deadline.ts";
@@ -88,7 +89,14 @@ import {
   type Preflight,
 } from "../preflight.ts";
 
-export { enforcedDeadlineMs, settleMs, timeLeftMs } from "./launch-deadline.ts";
+export {
+  enforcedDeadlineMs,
+  launchRoom,
+  outOfTime,
+  readRoomMs,
+  settleMs,
+  timeLeftMs,
+} from "./launch-deadline.ts";
 export { rotated } from "./launch-rotation.ts";
 
 /** What `--apply` carries across a tick's repositories. */
@@ -145,61 +153,6 @@ export interface ApplyState {
   foreign?: Map<string, Reservation>;
   /** Why this tick admits no further launch: what it read again outside the act lock does not let a slot be told free. */
   halted?: string;
-}
-
-/** The runtime calls one launch makes after its timeout: the mark, the terminal, the run tab and the agent read-back. */
-const LAUNCH_CALLS = 4;
-
-/** The runtime-timeout calls a launch needs before it: the repository lookup and the identity check after the open, beside its admission's identity checks. The open itself runs on the workspace timeout. */
-const PREPARATION_CALLS = 2;
-
-/** The identity checks admission may make: one per account, since each failed check moves on to the next. */
-function admissionChecks(state: Pick<ApplyState, "machine">): number {
-  return Math.max(1, state.machine.accounts.length);
-}
-
-/** What the tick has left for reads that still leaves a runtime launch its preparation and its room; `null` for a tick that keeps no start. `checksAhead`: the identity checks admission may still make, 0 for a read of an admitted launch. */
-export function readRoomMs(
-  state: Pick<ApplyState, "startedAt" | "machine">,
-  checksAhead = admissionChecks(state),
-): number | null {
-  const left = timeLeftMs(state);
-  return left === null
-    ? null
-    : left -
-        settleMs(
-          state.machine.runtimeTimeoutMs,
-          checksAhead + PREPARATION_CALLS + LAUNCH_CALLS,
-        ) -
-        settleMs(state.machine.workspaceTimeoutMs);
-}
-
-/**
- * Why the tick cannot settle a runtime launch now; `null` when it can. The
- * launch is admitted on its settlement bound, not its timeout, and the
- * receipt's reserve is already out of the time left.
- */
-export function launchRoom(state: ApplyState): string | null {
-  const left = timeLeftMs(state);
-  return left !== null &&
-    left < settleMs(state.machine.runtimeTimeoutMs, LAUNCH_CALLS)
-    ? "the tick deadline has no room for the launch and its receipt; a later tick retries this one"
-    : null;
-}
-
-/**
- * Why the tick has no time left to start another launch: the runtime calls
- * of a tick are not bounded by a count, so the deadline its launcher enforces
- * is also checked, less the time its receipt needs. The deadline covers the
- * tick's planning as well, so it is the launcher's, not the smaller budget of
- * its launches. `null` while time remains.
- */
-export function outOfTime(state: ApplyState): string | null {
-  const left = timeLeftMs(state);
-  if (left === null || left > 0) return null;
-  const allowed =
-    enforcedDeadlineMs(state.machine) - state.machine.runtimeTimeoutMs;
-  return `this tick has used the ${Math.ceil(allowed / 1000)}s its timer allows; a later tick starts this one`;
 }
 
 type OpenedWorkspace = Pick<RuntimeReceipt, "cleanupFailure" | "detached"> & {
