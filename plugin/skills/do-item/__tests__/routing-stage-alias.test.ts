@@ -1,34 +1,11 @@
 /** `routing.stages.drive`: a configuration-only name for the `rearm` stage's row, within one layer and across the merged layers. */
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { loadLayeredConfig } from "../../../shared/config-layers.ts";
+import { describe, expect, it } from "bun:test";
 import { parseRoutingModels } from "../scripts/lib/routing.ts";
 import { RoutingError } from "../scripts/lib/routing-fields.ts";
 import { parseModels, parseStages } from "../scripts/lib/routing-models.ts";
+import { useLayeredConfig } from "./layered-config-fixture.ts";
 
-let dir = "";
-let home = "";
-let repo = "";
-
-beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "routing-stage-alias-"));
-  home = join(dir, "home");
-  repo = join(dir, "repo");
-  mkdirSync(home);
-  mkdirSync(join(repo, ".config"), { recursive: true });
-  mkdirSync(join(repo, ".git"));
-});
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
-
-/** The merged configuration of a host file and a repository file, read as the skills read it. */
-function layered(host: string | null, repository: string | null) {
-  if (host !== null) writeFileSync(join(home, "jig.yaml"), host);
-  if (repository !== null)
-    writeFileSync(join(repo, ".config", "jig.yaml"), repository);
-  return loadLayeredConfig(repo, { JIG_HOME: home }).values;
-}
+const { layered } = useLayeredConfig("routing-stage-alias-");
 
 const DRIVE_ROW = `routing:
   stages:

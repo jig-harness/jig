@@ -6,14 +6,14 @@
  * `routing.family_tiers` configuration reads as before.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, expect, it } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadLayeredConfig } from "../../../shared/config-layers.ts";
 import { deriveRoute, type RouteFacts } from "../scripts/determine_route.ts";
 import { parseRouting, parseRoutingModels } from "../scripts/lib/routing.ts";
 import { parseWorkTypes } from "../scripts/lib/work-types.ts";
+import { useLayeredConfig } from "./layered-config-fixture.ts";
 
 const OUTSIDE = "z-ai/glm-5.3-flash";
 const OTHER = "moonshot/kimi-k3";
@@ -33,31 +33,11 @@ const facts = (over: Partial<RouteFacts> = {}): RouteFacts => ({
 const rules = (config: Record<string, unknown>) =>
   parseRouting(config, parseWorkTypes(config));
 
-let dir = "";
-let home = "";
-let repo = "";
-
-beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "routing-open-vocabulary-"));
-  home = join(dir, "home");
-  repo = join(dir, "repo");
-  mkdirSync(home);
-  mkdirSync(join(repo, ".config"), { recursive: true });
-  mkdirSync(join(repo, ".git"));
-});
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
-
-/** The merged configuration of a host file and a repository file, read as the skills read it. */
-function layered(host: string | null, repository: string | null) {
-  if (host !== null) writeFileSync(join(home, "jig.yaml"), host);
-  if (repository !== null)
-    writeFileSync(join(repo, ".config", "jig.yaml"), repository);
-  return loadLayeredConfig(repo, { JIG_HOME: home }).values;
-}
+const fixture = useLayeredConfig("routing-open-vocabulary-");
 
 describe("a model outside the families", () => {
   it("is routed with the tier the repository file maps it to", () => {
-    const config = layered(
+    const config = fixture.layered(
       null,
       `routing:
   models:
@@ -77,7 +57,7 @@ describe("a model outside the families", () => {
   });
 
   it("is refused, naming the key to set, when no layer maps it", () => {
-    const config = layered(
+    const config = fixture.layered(
       null,
       `routing:\n  models:\n    codex: { complex: "${OUTSIDE}" }\n`,
     );
@@ -297,7 +277,7 @@ describe("the host and the repository layers", () => {
 `;
 
   it("lets a host's mapping serve every repository that sets nothing", () => {
-    const config = layered(HOST, null);
+    const config = fixture.layered(HOST, null);
     expect(parseRoutingModels(config, "steward").codex).toMatchObject({
       complex: OUTSIDE,
       standard: OTHER,
@@ -305,7 +285,7 @@ describe("the host and the repository layers", () => {
   });
 
   it("lets the repository's cell win over the host's for the same stage", () => {
-    const config = layered(
+    const config = fixture.layered(
       HOST,
       `routing:
   stages:
@@ -321,7 +301,7 @@ describe("the host and the repository layers", () => {
   });
 
   it("lets a repository retier a model the host mapped", () => {
-    const config = layered(
+    const config = fixture.layered(
       HOST.slice(0, HOST.indexOf("  stages:")),
       `routing:
   model_tiers:
@@ -336,7 +316,7 @@ describe("the host and the repository layers", () => {
   it("reads a stage's cell over the all-stages cell, whichever layer set each", () => {
     // The host sets the steward's cell; the repository, a higher layer, sets
     // the all-stages cell. The stage's row is the more specific one.
-    const config = layered(
+    const config = fixture.layered(
       HOST,
       `routing:
   models:
@@ -376,7 +356,7 @@ describe("the host and the repository layers", () => {
   });
 
   it("reads a repository's routing: null as a whole-section reset to the defaults", () => {
-    const config = layered(HOST, "routing: null\n");
+    const config = fixture.layered(HOST, "routing: null\n");
     expect(config.routing).toBeNull();
     expect(rules(config).declared).toBe(false);
     expect(parseRoutingModels(config, "steward").codex).toEqual({
@@ -394,7 +374,7 @@ describe("the host and the repository layers", () => {
 
   it("keeps the environment's declaration and drops the host's after a repository null", () => {
     writeFileSync(
-      join(home, "jig.yaml"),
+      join(fixture.home, "jig.yaml"),
       `routing:
   model_tiers:
     codex:
@@ -402,11 +382,11 @@ describe("the host and the repository layers", () => {
 `,
     );
     writeFileSync(
-      join(repo, ".config", "jig.yaml"),
+      join(fixture.repo, ".config", "jig.yaml"),
       "routing:\n  model_tiers: null\n",
     );
-    const config = loadLayeredConfig(repo, {
-      JIG_HOME: home,
+    const config = loadLayeredConfig(fixture.repo, {
+      JIG_HOME: fixture.home,
       JIG__ROUTING__MODEL_TIERS__CODEX__OTHER_HOUSE__TIER: "execution",
       JIG__ROUTING__MODEL_TIERS__CODEX__OTHER_HOUSE__REASON: "from the run",
     }).values;
@@ -423,7 +403,7 @@ describe("the host and the repository layers", () => {
   it("routes a model the environment declares after a repository null, and refuses one only the host declared", () => {
     const run = (selected: string) => {
       writeFileSync(
-        join(home, "jig.yaml"),
+        join(fixture.home, "jig.yaml"),
         `routing:
   models:
     codex:
@@ -434,11 +414,11 @@ describe("the host and the repository layers", () => {
 `,
       );
       writeFileSync(
-        join(repo, ".config", "jig.yaml"),
+        join(fixture.repo, ".config", "jig.yaml"),
         "routing:\n  model_tiers: null\n",
       );
-      return loadLayeredConfig(repo, {
-        JIG_HOME: home,
+      return loadLayeredConfig(fixture.repo, {
+        JIG_HOME: fixture.home,
         JIG__ROUTING__MODEL_TIERS__CODEX__OTHER_HOUSE__TIER: "execution",
         JIG__ROUTING__MODEL_TIERS__CODEX__OTHER_HOUSE__REASON: "from the run",
       }).values;
@@ -453,7 +433,7 @@ describe("the host and the repository layers", () => {
 
   it("routes a model the host declared under family_tiers after a repository resets model_tiers", () => {
     writeFileSync(
-      join(home, "jig.yaml"),
+      join(fixture.home, "jig.yaml"),
       `routing:
   models:
     codex:
@@ -467,11 +447,11 @@ describe("the host and the repository layers", () => {
 `,
     );
     writeFileSync(
-      join(repo, ".config", "jig.yaml"),
+      join(fixture.repo, ".config", "jig.yaml"),
       "routing:\n  model_tiers: null\n",
     );
-    const config = loadLayeredConfig(repo, {
-      JIG_HOME: home,
+    const config = loadLayeredConfig(fixture.repo, {
+      JIG_HOME: fixture.home,
       JIG__ROUTING__MODEL_TIERS__CODEX__OTHER_HOUSE__TIER: "execution",
       JIG__ROUTING__MODEL_TIERS__CODEX__OTHER_HOUSE__REASON: "from the run",
     }).values;
@@ -482,16 +462,16 @@ describe("the host and the repository layers", () => {
   });
 
   it("lets a run's environment win over both files", () => {
-    layered(HOST, null);
-    const config = loadLayeredConfig(repo, {
-      JIG_HOME: home,
+    fixture.layered(HOST, null);
+    const config = loadLayeredConfig(fixture.repo, {
+      JIG_HOME: fixture.home,
       JIG__ROUTING__STAGES__STEWARD__MODELS__CODEX__COMPLEX: "sol",
     }).values;
     expect(parseRoutingModels(config, "steward").codex?.complex).toBe("sol");
   });
 
   it("leaves a stage with no row on the all-stages row", () => {
-    const config = layered(HOST, null);
+    const config = fixture.layered(HOST, null);
     expect(parseRoutingModels(config, "rearm").codex).toEqual({
       simple: "terra",
       standard: "terra",
