@@ -29,12 +29,12 @@
  * is admitted only for a vendor the drive documents a pass command for
  * (`pass-command.ts`); an account of any other vendor is accepted by the
  * machine file, reported, and never admitted. A vendor whose pass has no
- * turn cap of its own (Codex) is admitted for a drive's pass only while the
- * pass deadline the launch runs under is positive, since nothing else would
- * bound a pass that runs on. A Codex account is admitted for any launch only
- * on a host that set `drive.codex_bypass`: a pass needs that bypass to push
- * and write its worktree's git directory, a pickup's session goes on to arm
- * such a pass, and the dispatcher starts them with nobody there to approve.
+ * turn cap of its own (Codex) is admitted for a drive's or follow-up's pass
+ * only while its deadline (its `pass_timeout`, else the launch's) is positive,
+ * since nothing else would bound it. A Codex account is admitted for any
+ * launch only on a host that set `drive.codex_bypass`: a pass needs that
+ * bypass to push and write its worktree's git directory, a pickup's session
+ * goes on to arm such a pass, and the dispatcher starts them unattended.
  * The tick reads that setting once, with `drive.codex_pass_args` (the extra
  * words a Codex pass gets, a value that does not read admitting no Codex
  * account), and a launch record keeps what was judged, so its wrapper never
@@ -309,11 +309,11 @@ export type LaunchKind = { codex: CodexOptIn } & {
   allowed?: AllowList;
 };
 
-/**
- * Why an account of `vendor` is never admitted for `launch`, whatever its
- * slots; `null` when it may be.
- */
-function vendorRefusal(vendor: string, launch: LaunchKind): string | null {
+/** Why `account` is never admitted for `launch` from its vendor, whatever its slots; `null` when it may be. A drive's or follow-up's pass is bound by the account's `pass_timeout` first. */
+function vendorRefusal(
+  { vendor, passTimeoutSec }: Pick<MachineAccount, "vendor" | "passTimeoutSec">,
+  launch: LaunchKind,
+): string | null {
   if (!isPassVendor(vendor))
     return `the drive documents no pass command for its vendor ${vendor}, so it is accepted and not admitted`;
   if (
@@ -321,12 +321,10 @@ function vendorRefusal(vendor: string, launch: LaunchKind): string | null {
     !launch.codex.on
   )
     return `${launch.codex.why}: not admitted`;
-  if (
-    launch.kind === "pass" &&
-    launch.deadlineSec === 0 &&
-    onlyDeadlineBounds(vendor)
-  )
-    return `a ${vendor} pass has no turn cap of its own and the pass deadline (DRIVE_PR_PASS_TIMEOUT) is 0, so nothing would bound it: not admitted for a drive's pass`;
+  const drive = launch.stage !== "pickup" && launch.stage !== "steward";
+  const bound = (drive ? passTimeoutSec : undefined) ?? launch.deadlineSec;
+  if (launch.kind === "pass" && bound === 0 && onlyDeadlineBounds(vendor))
+    return `a ${vendor} pass has no turn cap of its own and the pass deadline (DRIVE_PR_PASS_TIMEOUT) is 0${drive ? " and the account sets no pass_timeout" : ""}, so nothing would bound it: not admitted for a drive's pass`;
   return null;
 }
 
@@ -360,7 +358,7 @@ function accountRefusal(
     providerHold(account) ??
     codexProfileArgsRefusal(account, launch.codex) ??
     interactiveProviderRefusal(account, launch.interactive === true) ??
-    vendorRefusal(account.vendor, launch) ??
+    vendorRefusal(account, launch) ??
     (launch.allowed === undefined
       ? null
       : providerRefusal(account, launch.allowed))
@@ -384,17 +382,19 @@ export interface NotAdmitted {
   reason: string;
 }
 
-/** The accounts a drive's pass under the pass deadline `deadlineSec`, on this host's opt-in, is never admitted on. */
+/** The accounts a pass of `stage` (a drive's, when none) under the deadline `deadlineSec`, on this host's opt-in, is never admitted on. */
 export function notAdmitted(
   accounts: MachineAccount[],
   deadlineSec: number,
   codex: CodexOptIn,
+  stage?: ServedStage | undefined,
 ): NotAdmitted[] {
   return accounts.flatMap((account) => {
     const reason = accountRefusal(account, {
       kind: "pass",
       deadlineSec,
       codex,
+      ...(stage === undefined ? {} : { stage }),
     });
     return reason === null
       ? []

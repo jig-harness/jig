@@ -33,6 +33,8 @@ export interface Account {
   stages?: string[];
   /** The pickup complexity tiers it serves (`accounts[].tiers`); every one when absent. */
   tiers?: string[];
+  /** The account's own pass deadline (`accounts[].pass_timeout`); the global one when absent. */
+  passTimeout?: string | undefined;
 }
 
 export function dispatchState(w: World): string {
@@ -83,6 +85,7 @@ export function machineFile(
         ...(a.max === undefined ? {} : { max_per_account: a.max }),
         ...(a.stages === undefined ? {} : { stages: a.stages }),
         ...(a.tiers === undefined ? {} : { tiers: a.tiers }),
+        ...(a.passTimeout === undefined ? {} : { pass_timeout: a.passTimeout }),
       })),
       ...extra,
     }),

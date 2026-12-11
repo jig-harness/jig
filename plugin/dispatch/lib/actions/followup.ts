@@ -108,6 +108,7 @@ import {
   rotated,
   waits,
 } from "./launch.ts";
+import { accountPassDeadlineSec } from "./launch-deadline.ts";
 import { applyReleases, isRelease } from "./release-claims.ts";
 import {
   joinedWorkspace,
@@ -376,7 +377,7 @@ function newFollowupRecord(
     ...(state.machine.failures?.startupThreshold === undefined
       ? {}
       : { startupFailureThreshold: state.machine.failures.startupThreshold }),
-    passTimeoutSec: state.passDeadlineSec,
+    passTimeoutSec: accountPassDeadlineSec(slots.account, state),
     ...codexLaunchFields(state.codexOptIn),
     replaces: null,
     // A run again of a follow-up that died or stopped on a routine question says so in its facts: a second failure is a person's.

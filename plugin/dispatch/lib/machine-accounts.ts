@@ -46,6 +46,7 @@ const ACCOUNT_KEYS = [
   "max_per_account",
   "stages",
   "tiers",
+  "pass_timeout",
   "outside_consumers",
   "reserve",
 ];

@@ -28,6 +28,7 @@
  * holds nothing, so a host whose load cannot be read admits it.
  */
 import type { NotAdmitted } from "./accounts.ts";
+import type { ServedStage } from "./account-stages.ts";
 import type {
   LineLoad,
   LineLoadGauge,
@@ -91,16 +92,25 @@ function reservationsOf(
   });
 }
 
-/** The account slots of the accounts a launch can be admitted on: those listed, not walled and not refused. */
+/**
+ * The account slots of the accounts a pass of `serving` (every stage when
+ * none) can be admitted on: those listed, not walled, not narrowed away
+ * from every stage named and not refused.
+ */
 export function accountsReading(
   table: ReadonlyArray<{
-    account: { name: string; maxPerAccount: number };
+    account: {
+      name: string;
+      maxPerAccount: number;
+      stages?: readonly ServedStage[] | undefined;
+    };
     held: number;
     wall: unknown;
     wallUnrecorded: boolean;
     weight?: { configured: number | null };
   }>,
   refused: readonly NotAdmitted[],
+  serving?: readonly ServedStage[] | undefined,
 ): AccountsReading {
   const open = table.filter(
     (s) =>
@@ -108,6 +118,9 @@ export function accountsReading(
       s.wall === null &&
       !s.wallUnrecorded &&
       (s.weight === undefined || (s.weight.configured ?? 0) > 0) &&
+      (serving === undefined ||
+        s.account.stages === undefined ||
+        s.account.stages.some((stage) => serving.includes(stage))) &&
       !refused.some((r) => r.account === s.account.name),
   );
   return {
@@ -319,6 +332,7 @@ function validationRefusalOf(
   repo: string,
   pickupDeadlineMs: number,
   immediate: boolean,
+  driveDeadlineMs?: number | undefined,
 ): Refusal | null {
   if (state.validation === undefined || (kind !== "pickup" && kind !== "drive"))
     return null;
@@ -329,6 +343,7 @@ function validationRefusalOf(
     pickupDeadlineMs,
     repo,
     immediate,
+    driveDeadlineMs,
   );
   return refused === null ? null : { gauge: "validation", ...refused };
 }
@@ -428,6 +443,7 @@ function refusal(
   repo: string,
   pickupDeadlineMs: number,
   immediate = false,
+  driveDeadlineMs?: number | undefined,
 ): Refusal | null {
   const mem = memoryRefusal(state, kind);
   if (mem !== null) return mem;
@@ -437,6 +453,7 @@ function refusal(
     repo,
     pickupDeadlineMs,
     immediate,
+    driveDeadlineMs,
   );
   if (validation !== null) return validation;
   for (const g of gauges(state)) {
@@ -454,6 +471,7 @@ function pinnedRefusal(
   pickupDeadlineMs: number,
   pinned: readonly LoadGauge[],
   immediate = false,
+  driveDeadlineMs?: number | undefined,
 ): Refusal | null {
   if (pinned.includes("validation")) {
     const validation = validationRefusalOf(
@@ -462,6 +480,7 @@ function pinnedRefusal(
       repo,
       pickupDeadlineMs,
       immediate,
+      driveDeadlineMs,
     );
     if (validation !== null) return validation;
   }
@@ -512,15 +531,31 @@ export function judge(
   pickupDeadlineMs = 0,
   pinned: readonly LoadGauge[] = [],
   immediate = false,
+  driveDeadlineMs?: number | undefined,
 ): string | null {
   const pinnedHold = state.settings.enforce
     ? null
-    : pinnedRefusal(state, kind, repo, pickupDeadlineMs, pinned, immediate);
+    : pinnedRefusal(
+        state,
+        kind,
+        repo,
+        pickupDeadlineMs,
+        pinned,
+        immediate,
+        driveDeadlineMs,
+      );
   if (pinnedHold !== null) {
     recordHold(state, repo, target, kind, pinnedHold, true);
     return `the host's validation capacity holds it: ${pinnedHold.detail}`;
   }
-  const refused = refusal(state, kind, repo, pickupDeadlineMs, immediate);
+  const refused = refusal(
+    state,
+    kind,
+    repo,
+    pickupDeadlineMs,
+    immediate,
+    driveDeadlineMs,
+  );
   if (refused === null) {
     state.spentBytes += reservation(state, kind);
     state.spentSlots += 1;
@@ -549,6 +584,7 @@ export function holdsReplay(
   pickupDeadlineMs: number,
   pinned: readonly LoadGauge[],
   immediate = false,
+  driveDeadlineMs?: number | undefined,
 ): string | null {
   const { validation } = state;
   const own =
@@ -579,6 +615,7 @@ export function holdsReplay(
     pickupDeadlineMs,
     pinned,
     immediate,
+    driveDeadlineMs,
   );
   if (held === null) return null;
   recordHold(state, repo, target, kind, held, true);
@@ -598,9 +635,17 @@ export function holdsBefore(
   repo: string,
   target: string,
   pickupDeadlineMs = 0,
+  driveDeadlineMs?: number | undefined,
 ): string | null {
   if (!state.settings.enforce) return null;
-  const refused = refusal(state, kind, repo, pickupDeadlineMs);
+  const refused = refusal(
+    state,
+    kind,
+    repo,
+    pickupDeadlineMs,
+    false,
+    driveDeadlineMs,
+  );
   if (refused === null) return null;
   recordHold(state, repo, target, kind, refused, true);
   return `the host's load holds it: ${refused.detail}`;
