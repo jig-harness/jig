@@ -4,10 +4,7 @@
  * (`lib/ci-policy.ts`); every predicate takes them as arguments.
  */
 
-import {
-  type CommitStatus,
-  isFailingStatus,
-} from "../../../../shared/ci-status.ts";
+import type { CommitStatus } from "../../../../shared/ci-status.ts";
 import { swallow } from "../../../../shared/errors.ts";
 import { isGitSha } from "./cli.ts";
 import { parseMs } from "../../../../shared/time.ts";
@@ -603,18 +600,50 @@ const FAILED_CONCLUSIONS = new Set([
   "startup_failure",
 ]);
 
+/** The newest run of each pin of required check `name` that is not a completed skip. */
+function newestJudgedRuns(
+  nonSkips: readonly CheckRunLite[],
+  name: string,
+  head: string,
+  apps: ReadonlyMap<string, readonly number[]> | undefined,
+): (CheckRunLite | undefined)[] {
+  return pinsOf(name, apps).map((appId) =>
+    newestRunFor(nonSkips, name, head, appId),
+  );
+}
+
+const stillRunning = (runs: readonly (CheckRunLite | undefined)[]): boolean =>
+  runs.some((run) => run !== undefined && run.status !== "completed");
+
+/**
+ * Could a commit status show a required check failed? Only for a required
+ * check none of whose newest runs is still queued or running: a status read
+ * for any other check cannot change `requiredFailedOnHead`'s answer.
+ */
+export function statusCouldDecide(
+  runs: readonly CheckRunLite[],
+  required: readonly string[],
+  head: string,
+  apps?: ReadonlyMap<string, readonly number[]>,
+): boolean {
+  const nonSkips = runs.filter((run) => !isCompletedSkip(run));
+  return required.some(
+    (name) => !stillRunning(newestJudgedRuns(nonSkips, name, head, apps)),
+  );
+}
+
 /**
  * Has a required check already failed on `head`? It has when, for a required
  * check (per pinned app), the newest run that is not a completed skip
  * completed with a failing conclusion, or when the newest commit status of a
- * required context is failing (`failure` or `error`; an aborted build is left
- * to the cancelled-run recovery). A newer queued or running run of the same
- * check supersedes either. One failed check is enough, whatever the other
- * required checks show: the head can no longer pass, so a push replacing it
- * may go unheld and the new head runs full CI. A failure from before a
- * release counts too. A status's publisher is not read: a misread costs one
- * unheld push, where a missed failure deadlocks the hold. This evidence is
- * only for pushing unheld; it never meets the hold precondition.
+ * required context reads `failure` or `error`, an aborted build's included:
+ * nothing re-runs a status. A newer queued or running run of the same check
+ * supersedes either. One failed check is enough, whatever the other required
+ * checks show: the head can no longer pass, so a push replacing it may go
+ * unheld and the new head runs full CI. A failure from before a release
+ * counts too. A status's publisher is not read: a misread costs one unheld
+ * push, where a missed failure deadlocks the hold. This evidence is only for
+ * pushing unheld; it never meets the hold precondition.
  */
 export function requiredFailedOnHead(
   runs: readonly CheckRunLite[],
@@ -625,9 +654,7 @@ export function requiredFailedOnHead(
 ): boolean {
   const nonSkips = runs.filter((run) => !isCompletedSkip(run));
   return required.some((name) => {
-    const newest = pinsOf(name, apps).map((appId) =>
-      newestRunFor(nonSkips, name, head, appId),
-    );
+    const newest = newestJudgedRuns(nonSkips, name, head, apps);
     if (
       newest.some(
         (run) =>
@@ -636,13 +663,12 @@ export function requiredFailedOnHead(
       )
     )
       return true;
-    const running = newest.some(
-      (run) => run !== undefined && run.status !== "completed",
-    );
     return (
-      !running &&
+      !stillRunning(newest) &&
       statuses.some(
-        (status) => status.context === name && isFailingStatus(status),
+        (status) =>
+          status.context === name &&
+          (status.state === "failure" || status.state === "error"),
       )
     );
   });

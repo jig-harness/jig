@@ -21,6 +21,7 @@ import {
   type LabelTransition,
   reportsConflict,
   requiredFailedOnHead,
+  statusCouldDecide,
 } from "./ci-hold.ts";
 import { ghCall } from "./proc.ts";
 import { listingStopExit } from "./ci-proof.ts";
@@ -36,7 +37,9 @@ import { DRIVE_EXIT } from "./status/terminal-states.ts";
 /**
  * A job the runner stopped at its time limit is a failure to repair: with no
  * other recovery outstanding and no missing-run wait, the round's push may
- * carry the repair. A missing-run `wait` (including a failed read) outranks it.
+ * carry the repair. A missing-run `wait` (including a failed read) outranks
+ * this escape; a run that concluded `timed_out` still yields to the repair
+ * as a failed required check, since a misread there costs only CI minutes.
  */
 export function timedOutEscape(
   timedOut: boolean,
@@ -75,8 +78,10 @@ export async function resolveUnobservedHold(
 
 /**
  * Whether a required check already failed on `head`, by its check runs or,
- * when they show none, by its commit statuses. A status read that fails
- * leaves the check runs' answer.
+ * when they show none, by its commit statuses. The statuses are read only
+ * when some required check has no run still queued or running, since only
+ * then can one decide. A status read that fails leaves the check runs'
+ * answer.
  */
 async function failedOnHead(
   runs: readonly CheckRunLite[],
@@ -85,6 +90,7 @@ async function failedOnHead(
   apps: ReadonlyMap<string, readonly number[]> | undefined,
 ): Promise<boolean> {
   if (requiredFailedOnHead(runs, [], required, head, apps)) return true;
+  if (!statusCouldDecide(runs, required, head, apps)) return false;
   const statuses = await readCommitStatuses("{owner}", "{repo}", head);
   if (!statuses.ok) {
     console.error(

@@ -6,7 +6,7 @@
  * hold ever added, and one failed check is enough whatever the others show.
  */
 import { describe, expect, it } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -14,6 +14,7 @@ import type { CommitStatus } from "../../../shared/ci-status.ts";
 import {
   type CheckRunLite,
   requiredFailedOnHead,
+  statusCouldDecide,
 } from "../scripts/lib/ci-hold.ts";
 import { RELEASED_TIMELINE } from "./ci-hold-fixtures.ts";
 import { useDrivePrSuite } from "./drive-pr-harness.ts";
@@ -115,13 +116,15 @@ describe("requiredFailedOnHead", () => {
     },
   );
 
-  it("does not read a pending, green or aborted status as failed", () => {
-    for (const s of [
-      status("tests", "pending"),
-      status("tests", "success"),
-      status("tests", "error", "Build was aborted"),
-    ])
+  it("does not read a pending or green status as failed", () => {
+    for (const s of [status("tests", "pending"), status("tests", "success")])
       expect(failed([], [s])).toBe(false);
+  });
+
+  it("reads an aborted build's error status as failed, since nothing re-runs a status", () => {
+    expect(failed([], [status("tests", "error", "Build was aborted")])).toBe(
+      true,
+    );
   });
 
   it("waits on a failed status while a run of the same check is still running", () => {
@@ -136,6 +139,30 @@ describe("requiredFailedOnHead", () => {
     ).toBe(false);
     expect(
       failed([run(1, "tests", "failure", "completed", 11)], [], apps),
+    ).toBe(true);
+  });
+});
+
+describe("statusCouldDecide", () => {
+  it("is false while every required check has a run queued or running", () => {
+    const runs = [
+      run(1, "tests", "failure"),
+      run(2, "tests", null, "queued"),
+      run(3, "Schema gate", null, "in_progress"),
+    ];
+    expect(statusCouldDecide(runs, REQUIRED, HEAD)).toBe(false);
+  });
+
+  it("is true once a required check has no run in flight, or none at all", () => {
+    expect(
+      statusCouldDecide([run(1, "tests", null, "queued")], REQUIRED, HEAD),
+    ).toBe(true);
+    expect(
+      statusCouldDecide(
+        [run(1, "tests", "success"), run(2, "Schema gate", null, "queued")],
+        REQUIRED,
+        HEAD,
+      ),
     ).toBe(true);
   });
 });
@@ -155,6 +182,7 @@ describe("finish-round on a head whose required check already failed", () => {
   };
 
   /** A newer run of each required check, as a label event starts one. */
+  const NEWER = "newer";
   const newerRuns = (
     runs: Runs,
     statusOf: (name: string) => "skipped" | "queued",
@@ -170,6 +198,7 @@ describe("finish-round on a head whose required check already failed", () => {
           conclusion: skipped ? "skipped" : null,
           created_at: LATER,
           started_at: skipped ? LATER : null,
+          [NEWER]: true,
         };
       });
     runs.check_runs = [...newer, ...runs.check_runs];
@@ -222,8 +251,7 @@ describe("finish-round on a head whose required check already failed", () => {
         editRuns(fixtureDir, (runs) => {
           newerRuns(runs, () => "skipped");
           for (const run of runs.check_runs) {
-            if (run.id === 30_000 || run.id === 30_001 || run.id === 30_002)
-              continue;
+            if (run[NEWER] === true) continue;
             if (run.name === "tests") run.conclusion = "failure";
             if (run.name === "Schema gate") run.conclusion = "skipped";
           }
@@ -246,6 +274,25 @@ describe("finish-round on a head whose required check already failed", () => {
       },
     });
     expectUnheldPush(r);
+  });
+
+  it("judges the check runs alone when the commit statuses do not read", async () => {
+    const r = await finishRound({
+      fixture: { threads: [] },
+      seedState: async ({ fixtureDir }) => {
+        editRuns(fixtureDir, (runs) => {
+          newerRuns(runs, () => "skipped");
+          for (const run of runs.check_runs)
+            if (run.name === "tests") run.conclusion = "skipped";
+        });
+        rmSync(join(fixtureDir, "status.json"), { force: true });
+        rmSync(join(fixtureDir, "status-all.json"), { force: true });
+        released(fixtureDir);
+      },
+    });
+    expectSpawnExit(r, 4);
+    expect(r.report.state).toBe("CI_HOLD_WAIT");
+    expect(r.pushed).toBe("");
   });
 
   it("still waits while the failed check's newer run is queued", async () => {
