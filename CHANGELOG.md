@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.405.8] - 2026-12-11
+
+### Fixed
+
+- Provisioned the running Jig plugin (`jig@jig`) in claimed `claude-code` provider-account profiles (`CLAUDE_CONFIG_DIR`) before dispatched stages start, registering `plugins/installed_plugins.json`, `plugins/known_marketplaces.json`, `plugins/marketplaces/jig/.claude-plugin/marketplace.json` and `settings.json` (`enabledPlugins`), keeping upgrades in sync and pruning stale cached versions under `plugins/cache/jig/jig/`, while preserving fail-closed ownership and refusing to overwrite unmanaged operator files. `/jig:*` slash commands and consumer plugin-discovery hooks (`claude plugin list --json`) now resolve inside isolated Claude Code provider profiles without exposing the host's `~/.claude`. **Consumer action:** none.
+
 ## [0.405.7] - 2026-12-11
 
 ### Fixed
@@ -14664,7 +14670,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.405.7...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.405.8...HEAD
+[0.405.8]: https://github.com/jig-harness/jig/compare/v0.405.7...v0.405.8
 [0.405.7]: https://github.com/jig-harness/jig/compare/v0.405.6...v0.405.7
 [0.405.6]: https://github.com/jig-harness/jig/compare/v0.405.5...v0.405.6
 [0.405.5]: https://github.com/jig-harness/jig/compare/v0.405.4...v0.405.5
