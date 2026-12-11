@@ -327,6 +327,30 @@ retired Jig definitions. A definition under a Jig skill's
 name that Jig did not write stops the launch, and is left as it is. The
 account's skills and provider policy stay across idle session sweeps.
 
+**Claude Code plugin provisioning.** A `claude-code` provider account runs
+with `CLAUDE_CONFIG_DIR` isolated to its claimed `config_dir`, so the host's
+`~/.claude` plugins and credentials never enter the pass. Before each stage
+starts (after `claimAccountDirectory` establishes ownership), the wrapper
+registers the running Jig plugin (`jig@jig`, user scope, pointing at the
+running plugin directory) in the profile's `plugins/installed_plugins.json`,
+`plugins/known_marketplaces.json`,
+`plugins/marketplaces/jig/.claude-plugin/marketplace.json` and
+`settings.json` (`enabledPlugins: { "jig@jig": true }`), recording its managed
+metadata in `.jig-provider-plugin.json`. That gives the launched session
+Claude Code's `/jig:*` slash commands, agents and hooks while making
+`claude plugin list --json` in that `CLAUDE_CONFIG_DIR` answer consumer
+plugin-discovery hooks. Re-running on subsequent launches is idempotent,
+updates the registration and prunes the cached versions it registered under
+`plugins/cache/jig/jig/` when the running Jig plugin version changes (a
+directory no managed record names is the operator's and stays), leaves
+other plugins and any operator `settings.json` that already enables `jig@jig`
+intact, replans instead of replacing a shared file another Claude Code
+session or an operator changed after it was read, refuses to overwrite
+unmanaged operator files or an unclaimed
+non-empty directory (failing closed before the stage starts), and stays
+across idle session sweeps. `settings.json` and the other shared files are
+replaced only while they still hold the text the plan read.
+
 **Launch and checkout settings.** The account directory check runs at
 admission. Host-managed settings and host-supplied launch arguments are
 trusted host configuration. The harness also reads the checkout's settings

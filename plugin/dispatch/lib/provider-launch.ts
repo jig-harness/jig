@@ -78,6 +78,7 @@ import {
   materializeProviderPinFiles,
   mirrorHostFiles,
 } from "./provider-transcripts.ts";
+import { provisionProviderPlugin } from "./provider-claude-plugin.ts";
 import { materializeProviderSkills } from "./provider-skills.ts";
 import { forgetEscapedForms } from "./transcript-copy.ts";
 import type { Ran } from "./run-stage.ts";
@@ -201,8 +202,9 @@ function unresolved(
 /**
  * Before the stage starts, write what the account's harness reads from its
  * profile: the provider-pin files (OpenCode 2.x's global policies), the
- * host's files it copies (Git's default ignore and attributes files) and
- * Jig's skill definitions. Why it could not, or `null`; the launch fails
+ * host's files it copies (Git's default ignore and attributes files),
+ * Jig's skill definitions and Jig's plugin registration (Claude Code's
+ * `jig@jig` profile files). Why it could not, or `null`; the launch fails
  * closed on any of them.
  */
 function writeProfile(
@@ -222,12 +224,21 @@ function writeProfile(
       : mirrorHostFiles(account.configDir, hostFiles);
   if (mirrored !== null)
     return `${name}'s copies of the host files its harness reads could not be written: ${mirrored}`;
-  if (environment.skillsDirectory === undefined) return null;
-  const skills = materializeProviderSkills(
-    account.configDir,
-    environment.skillsDirectory,
-  );
-  return skills.ok ? null : `${name}: ${skills.failure.reason}`;
+  if (environment.skillsDirectory !== undefined) {
+    const skills = materializeProviderSkills(
+      account.configDir,
+      environment.skillsDirectory,
+    );
+    if (!skills.ok) return `${name}: ${skills.failure.reason}`;
+  }
+  if (environment.providerPlugin !== undefined) {
+    const plugin = provisionProviderPlugin(
+      account.configDir,
+      environment.providerPlugin,
+    );
+    if (!plugin.ok) return `${name}: ${plugin.failure.reason}`;
+  }
+  return null;
 }
 
 function writeProviderPin(
