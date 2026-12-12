@@ -3,6 +3,12 @@
  * Claude Code and Codex run this guard before every tool call. Claude Code
  * enforces a turn cap, so the guard asks it to wrap up as the cap approaches.
  * Codex has no turn cap and receives only a count. OpenCode runs no guard.
+ * The wrap-up instruction is only for a runtime the transcript has
+ * identified and the harness registry names as capped: a runtime not yet
+ * identified (nothing recognised in the transcript yet) or one the registry
+ * does not know receives the count for information alone, since the guard
+ * cannot vouch that session aborts at a cap and so never tells it to wrap
+ * up against one.
  *
  * The problem. Claude Code caps the agentic turns (API round-trips) one
  * prompt may take, and a session that reaches the cap is aborted at once:
@@ -76,6 +82,10 @@
  */
 import { renameWithRetry } from "../shared/rename-with-retry.ts";
 import {
+  CLAUDE_CODE_RUNTIME,
+  CODEX_RUNTIME,
+} from "../shared/agent-harness/port.ts";
+import {
   closeSync,
   existsSync,
   mkdirSync,
@@ -93,7 +103,7 @@ import {
   refusalFromPayload,
 } from "../shared/drive-pass-guard.ts";
 
-type Runtime = "claude-code" | "codex";
+type Runtime = typeof CLAUDE_CODE_RUNTIME | typeof CODEX_RUNTIME;
 
 export interface State {
   /** The hook payload is shared. The transcript identifies the runtime. */
@@ -207,7 +217,10 @@ const SHAPE: [keyof State, (value: unknown) => boolean][] = [
   ["parserVersion", (value) => value === PARSER_VERSION],
   [
     "runtime",
-    (value) => value === null || value === "codex" || value === "claude-code",
+    (value) =>
+      value === null ||
+      value === CODEX_RUNTIME ||
+      value === CLAUDE_CODE_RUNTIME,
   ],
   ["offset", whole],
   ["count", whole],
@@ -239,11 +252,11 @@ function classifyCodex(type: unknown, payload: unknown): Kind {
     return "unrecognised";
   if (!isRecord(payload)) return undefined;
   if (type === "event_msg" && payload.type === "task_started")
-    return { runtime: "codex", id: null };
+    return { runtime: CODEX_RUNTIME, id: null };
   if (type === "token_usage_record") {
     const id = payload.response_id;
     return typeof id === "string" && id !== ""
-      ? { runtime: "codex", id }
+      ? { runtime: CODEX_RUNTIME, id }
       : "unrecognised";
   }
   return undefined;
@@ -276,10 +289,10 @@ export function classify(line: string): Kind {
   const codex = classifyCodex(type, record.payload);
   if (codex !== undefined) return codex;
   if (type === "assistant" && typeof requestId === "string" && requestId !== "")
-    return { runtime: "claude-code", id: requestId };
+    return { runtime: CLAUDE_CODE_RUNTIME, id: requestId };
   if (type === "assistant") return "unrecognised";
   if (type === "user" && "promptSource" in record)
-    return { runtime: "claude-code", id: null };
+    return { runtime: CLAUDE_CODE_RUNTIME, id: null };
   return undefined;
 }
 
