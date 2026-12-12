@@ -800,6 +800,12 @@ outside the pass's process group and cgroup (both known), such as a desktop app'
 during the pass whose sandboxed helpers cannot be read. A pass descendant's
 only adopters are the driver and the driver's own ancestors, so such an
 ancestor is not one, and what it starts inherits its environment.
+A same-user process in another cgroup, inside a PID namespace below the
+scan's — a container's — is not that evidence: a helper the pass starts can
+move itself or its child between cgroups and create a PID namespace for its
+own children, so neither identifies the pass. A pass that starts a container
+therefore still stops the drive until a dedicated pass identity ships
+([#2988](https://github.com/jig-harness/jig/issues/2988)).
 If the scan still cannot answer, the driver records a stopped ledger naming
 the failed read and keeps both locks. The dispatcher classifies it as a
 read failure. The doctor report shows the stop. Re-arm from the original
