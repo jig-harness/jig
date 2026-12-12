@@ -14,9 +14,9 @@ import {
   it,
   setSystemTime,
 } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isoFromMs, parseMs } from "../../../shared/time.ts";
 import {
   type CircuitLimits,
@@ -39,8 +39,15 @@ const BACKSTOP = "a backstop against a stuck session, not a budget";
 /** A pass deadline no default uses: 1 hour 12 minutes 1 second. */
 const DEADLINE_SEC = 4321;
 
+/** The scratch directories the fake passes wrote to, removed after each test. */
+const scratch: string[] = [];
+
 beforeEach(() => setSystemTime(new Date(NOW)));
-afterEach(() => setSystemTime());
+afterEach(() => {
+  setSystemTime();
+  for (const dir of scratch.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+});
 
 /** A drive first driven `hoursAgo` hours ago under a wall-clock cap of `cap` hours. */
 const limits = (hoursAgo: number, cap: number): CircuitLimits => ({
@@ -89,6 +96,7 @@ describe("the documented pass prompt's deadline line", () => {
 /** A fake pass that writes the arguments it was started with to a file; returns the command and that file. */
 function recordingPass(): { argv: string[]; out: string } {
   const out = join(mkdtempSync(join(tmpdir(), "pass-deadline-")), "argv.json");
+  scratch.push(dirname(out));
   return {
     argv: [
       process.execPath,

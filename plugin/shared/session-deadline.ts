@@ -47,5 +47,7 @@ export function deadlineLine(
   const seconds = Math.ceil(deadlineSec);
   if (seconds <= 0) return null;
   const end = isoFromMs(nowMs + seconds * 1000);
-  return `This session runs under a deadline of ${durationWords(seconds)} (${seconds} seconds), until ${end} (UTC), after which it is stopped. The deadline is a backstop against a stuck session, not a budget to pace the work against: work as the task needs, and plan long steps (a full validation, a push) so they finish before it.`;
+  const words = durationWords(seconds);
+  const exact = seconds < 60 ? "" : ` (${seconds} seconds)`;
+  return `This session runs under a deadline of ${words}${exact}, until ${end} (UTC), after which it is stopped. The deadline is a backstop against a stuck session, not a budget to pace the work against: work as the task needs, and plan long steps (a full validation, a push) so they finish before it.`;
 }
