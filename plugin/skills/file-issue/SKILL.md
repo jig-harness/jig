@@ -224,7 +224,8 @@ a recurring pattern's label.
 
 ### 2. Read the discussion
 
-**judgment** — From the conversation (and `$ARGUMENTS`, when given), extract:
+**judgment** — From the conversation (and the skill's arguments, when given),
+extract:
 the problem and for whom; why it matters now; what done looks like; the
 approach discussed, if any; open questions. Draft a title (imperative, one
 line), the type, any applicable size, a priority,
