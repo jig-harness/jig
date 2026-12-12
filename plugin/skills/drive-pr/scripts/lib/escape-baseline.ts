@@ -448,13 +448,13 @@ export function renderEscapeAnchor(baseline: EscapeBaseline | null): string {
   if (baseline === null) {
     return (
       `  defect-escape anchor: unmeasured for a current window — see ${baselineDocPath()} ` +
-      "before reading the numbers above in isolation (policy: drive-pr SKILL.md § What the loop cost)"
+      "before reading the numbers above in isolation (policy: drive-pr references/loop-cost.md)"
     );
   }
   const rate = ((baseline.escaped / baseline.total) * 100).toFixed(1);
   return (
     `  defect-escape anchor: ${baseline.escaped}/${baseline.total} declined findings escaped ` +
     `(≈${rate}%), measured ${baseline.since} → ${baseline.until} — ${baselineDocPath()} ` +
-    "(policy: drive-pr SKILL.md § What the loop cost)"
+    "(policy: drive-pr references/loop-cost.md)"
   );
 }
