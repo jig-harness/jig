@@ -20,8 +20,10 @@
  *    chat marker and none of the bot's finding shape: no line a severity
  *    format for that login reads as a severity (`lib/severity-formats.ts`).
  *    CodeRabbit's generated-chat marker additionally needs prose made only of
- *    acknowledgement sentences, including a bounded no-further-work
- *    acknowledgement, because it can also appear on prose that reports a new
+ *    acknowledgement clauses from a closed set (thanks, a fix noted, no
+ *    further work, a fix not yet pushed, a check deferred to the push),
+ *    mentions aside, beside at most quoted echoes of the author's outcome
+ *    reply, because the marker also appears on prose that reports a new
  *    finding. Only a recognizer known
  *    to be the bot's can prove that absence: one `review.severity_formats`
  *    declares, or a built-in one.
@@ -229,63 +231,118 @@ export function carriesFindingShape(
     .some((line) => severityOf(line.trim(), login, formats) !== "unknown");
 }
 
+/** Opening words of an acknowledgement, with what it thanks for. */
+const ACK_OPENER =
+  "(?:acknowledged?|confirm(?:ed|ing)?|noted|thanks?(?:\\s+(?:a\\s+lot|so\\s+much))?|thank\\s+you(?:\\s+(?:very|so)\\s+much)?|understood|got\\s+it|sounds\\s+good|makes\\s+sense)(?:\\s+(?:for|on)\\s+(?:the|your)\\s+(?:update|fix|reply|confirmation|clarification|explanation|follow-up))?";
+
+/** A no-further-work statement. */
+const NO_FURTHER =
+  "(?:nothing\\s+further|no\\s+further\\s+(?:action|changes?|feedback|work))(?:\\s+is)?\\s+(?:requested|needed|required)(?:\\s+on\\s+(?:this|the)\\s+thread)?";
+
+/** What a pending-push or verification clause can be about. */
+const SUBJECT =
+  "(?:it|this|that|they|the\\s+(?:fix|change|changes|update|commit)|your\\s+(?:fix|change|changes|update|commit))";
+
+/** When a deferred verification happens: on the push that lands the fix. */
+const ON_PUSH = `(?:(?:once|when|after)\\s+(?:${SUBJECT}\\s*)?(?:(?:is|are|'s|'re|has\\s+been|have\\s+been)\\s+)?(?:pushed|landed|lands?)|(?:on|with|in)\\s+the\\s+next\\s+(?:push|commit|review(?:\\s+(?:pass|round))?))`;
+
 /**
- * Whether a generated chat reply positively says this thread needs no more
- * work. Its generated marker alone is deliberately insufficient: CodeRabbit
- * uses it for findings as well as acknowledgements.
+ * Each clause an acknowledgement may be made of: thanks, a fix noted, no
+ * further work, a fix not yet pushed, a verification deferred to the push.
+ * The set is closed: a clause outside it (a request, a dispute, a remaining
+ * defect, a negated acknowledgement) makes the reply a newer comment.
+ */
+const ACK_CLAUSES: readonly RegExp[] = [
+  ACK_OPENER,
+  `(?:the|your)\\s+(?:fix|change|update|reply)\\s+(?:is|has\\s+been)\\s+(?:noted|acknowledged)`,
+  NO_FURTHER,
+  `(?:(?:since|as)\\s+)?${SUBJECT}\\s+(?:(?:is|are|'s|'re)\\s+(?:still\\s+)?(?:not\\s+(?:yet\\s+)?pushed(?:\\s+yet)?|(?:pending|awaiting)\\s+(?:a\\s+|the\\s+)?(?:next\\s+)?push|yet\\s+to\\s+be\\s+pushed)|(?:has|have)(?:n't|\\s+not)\\s+(?:yet\\s+)?been\\s+pushed(?:\\s+yet)?)`,
+  `I(?:'ll|\\s+will)\\s+(?:re-?check|re-?verify|verify|check|confirm|review|take\\s+(?:a|another)\\s+look(?:\\s+at)?)(?:\\s+${SUBJECT})?(?:\\s+again)?(?:\\s+${ON_PUSH})?`,
+  ON_PUSH,
+].map((p) => new RegExp(`^${p}$`, "iu"));
+
+/**
+ * The pictographs CodeRabbit decorates an acknowledgement with, and their
+ * joiners. Any other pictograph stays in the prose and rejects it, since one
+ * such as a cross mark can say "no" without a word.
+ */
+const DECORATION =
+  /\u{1F407}|\u{1F389}|\u{1F44D}|\u{1F64F}|\u2705|\u{1F60A}|\u{1F642}|\u2728|\u{1F680}|[\u{1F3FB}-\u{1F3FF}]|\uFE0F|\u200D/gu;
+
+/** A GitHub login as a mention, plain or code-formatted. */
+const MENTION =
+  /(^|[\s(,:;])(?:`@[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?`|@[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?)(?=$|[\s),.:;!?])/gmu;
+
+/**
+ * The prose of `body` an acknowledgement is read from: comments removed, code
+ * masked to a NUL, mentions and decorations dropped, and each quote block
+ * that echoes the author's outcome reply (its first line opens with an
+ * outcome token) left out. `null` when the body holds a GitHub alert, a
+ * nested quote or any other quoted text, none of which can stand beside an
+ * acknowledgement.
+ */
+function acknowledgementProse(
+  body: string,
+  qualifyingOutcome: (body: string) => unknown,
+): string | null {
+  const visible = maskCode(body.replace(MENTION, "$1"))
+    .replace(/<!--[\s\S]*?-->/gu, "\n")
+    .replace(DECORATION, "");
+  // A GitHub alert (`> [!WARNING]`) is a substantive finding, never an echo.
+  if (/^\s*(?:>\s*)+\[![A-Za-z]+\]/mu.test(visible)) return null;
+  const prose: string[] = [];
+  let echo = false;
+  for (const raw of visible.split(/\r\n|[\n\r\u2028\u2029]/u)) {
+    const line = raw.trim();
+    if (!line.startsWith(">")) {
+      echo = false;
+      if (line !== "") prose.push(line);
+      continue;
+    }
+    // A quote block is the author's reply echoed when its first line opens
+    // with an outcome token; its continuation lines belong to that echo.
+    if (/^>\s*>/u.test(line)) return null;
+    const quoted = line.replace(/^>\s*/u, "");
+    if (!echo && quoted === "") continue;
+    if (!echo && qualifyingOutcome(quoted) === null) return null;
+    echo = true;
+  }
+  return prose.join(" ");
+}
+
+/**
+ * Whether a generated chat reply only acknowledges the author's reply: every
+ * clause of its prose belongs to the closed set in `ACK_CLAUSES`. Its
+ * generated marker alone is deliberately insufficient: CodeRabbit uses it for
+ * findings as well as acknowledgements.
  */
 export function carriesAcknowledgement(
   body: string,
   qualifyingOutcome: (body: string) => unknown = () => null,
 ): boolean {
-  // Remove only real comment spans; visible text between or after them stays.
-  // A leading code-formatted mention is dropped before code is masked; every
-  // other code construct stays visible as a NUL.
-  const visible = maskCode(
-    body.replace(/^([ \t]*)`@[A-Za-z0-9_./-]+`[ \t]*/gmu, "$1"),
-  ).replace(/<!--[\s\S]*?-->/gu, "\n");
-  // A GitHub alert (`> [!WARNING]`) is a substantive finding, never an echo.
-  if (/^\s*>\s*\[![A-Za-z]+\]/mu.test(visible)) return false;
-  let quotedOther = false;
-  const prose = visible
-    .split(/\r\n|[\n\r\u2028\u2029]/u)
-    .map((line) => line.trim())
-    .filter((line) => line !== "")
-    // A quoted line is ignored only when it echoes the author's outcome
-    // reply; any other quoted line is neither acknowledgement evidence nor
-    // allowed beside it, so it is kept marked and rejects the whole body.
-    .filter(
-      (line) =>
-        !(
-          line.startsWith(">") &&
-          qualifyingOutcome(line.replace(/^[>\s]+/u, "")) !== null
-        ),
-    )
-    .filter((line) => {
-      if (!line.startsWith(">")) return true;
-      quotedOther = true;
-      return false;
-    })
-    .filter((line) => line !== "");
-  const acknowledgement = prose.join(" ");
-  if (quotedOther || acknowledgement === "") return false;
-
-  const noFurther =
-    "(?:nothing further|no further (?:action|changes?|feedback|work))(?:\\s+is)?\\s+(?:requested|needed|required)(?:\\s+on\\s+(?:this|the)\\s+thread)?";
-  const sentences = acknowledgement.match(/[^.!?]+[.!?]?/gu) ?? [];
-  const acknowledgementSentence = new RegExp(
-    `^(?:${noFurther}|(?:acknowledged?|confirm(?:ed|ing)?|noted|thanks?|thank you|understood)(?:\\s+(?:for|on)\\s+(?:the\\s+)?(?:update|fix|reply|confirmation))?(?:[:,]\\s*(?:the\\s+)?(?:fix|change|reply)\\s+is\\s+(?:noted|acknowledged))?(?:\\s*,\\s*and\\s+|\\s*,\\s*|\\s+and\\s+)?${noFurther}|(?:acknowledged?|confirm(?:ed|ing)?|noted|thanks?|thank you|understood)(?:\\s+(?:for|on)\\s+(?:the\\s+)?(?:update|fix|reply|confirmation))?)[.!?]?$`,
-    "iu",
+  const prose = acknowledgementProse(body, qualifyingOutcome)?.replace(
+    /[\u2018\u2019]/gu,
+    "'",
   );
-
+  // A question asks something of the author; an acknowledgement does not.
+  if (
+    prose === undefined ||
+    prose === "" ||
+    prose.length > 400 ||
+    prose.includes("?")
+  )
+    return false;
+  const clauses = (prose.match(/[^.!?]+[.!?]*/gu) ?? [])
+    .flatMap((sentence) =>
+      sentence
+        .replace(/[.!?]+$/u, "")
+        .split(/\s*[,;:\u2013\u2014]\s*|\s+-\s+|\s+and\s+/iu),
+    )
+    .map((clause) => clause.trim().replace(/^and\s+/iu, ""))
+    .filter((clause) => clause !== "");
   return (
-    acknowledgement.length <= 280 &&
-    new RegExp(`\\b${noFurther}\\b`, "iu").test(acknowledgement) &&
-    !new RegExp(`\\b(?:not|never)\\b[^.!?]*\\b${noFurther}\\b`, "iu").test(
-      acknowledgement,
-    ) &&
-    sentences.length > 0 &&
-    sentences.every((sentence) => acknowledgementSentence.test(sentence.trim()))
+    clauses.length > 0 &&
+    clauses.every((clause) => ACK_CLAUSES.some((re) => re.test(clause)))
   );
 }
 
@@ -347,6 +404,11 @@ export function isTransparentFollowUp(
     (!bot.chatNeedsAcknowledgement ||
       carriesAcknowledgement(body, qualifyingOutcome)) &&
     hasSeverityFormat(author, formats) &&
-    !carriesFindingShape(body, author, formats)
+    // A severity line inside a quote (an echo's continuation) is read too.
+    !carriesFindingShape(
+      body.replace(/^[ \t]*(?:>[ \t]?)+/gmu, ""),
+      author,
+      formats,
+    )
   );
 }

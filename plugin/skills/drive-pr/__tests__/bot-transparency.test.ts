@@ -220,6 +220,92 @@ describe("a transparent follow-up", () => {
     ).toBe(false);
   });
 
+  test.each([
+    [
+      "a pending-push acknowledgement",
+      "@example-author Thanks for the update! Since the fix hasn't been pushed yet, I'll verify it once the changes land.",
+    ],
+    [
+      "a verification deferred to the next push",
+      "`@example-author` Understood — I'll re-check this on the next push.",
+    ],
+    [
+      "an unpushed fix noted, with a curly apostrophe",
+      "@example-author Noted, the fix is not yet pushed. I’ll take a look once it’s pushed. 🐇",
+    ],
+    [
+      "a fix awaiting the push",
+      "Got it, @example-author: the change is awaiting the next push and no further action is needed on this thread.",
+    ],
+    [
+      "a plain mention after the acknowledgement",
+      "Thanks, @example-author! Once pushed, I'll confirm the fix.",
+    ],
+    [
+      "a multi-line quoted echo of the held reply",
+      "Acknowledged. I'll verify once the fix is pushed.\n\n> **accepted** — fixed the missing guard;\n> not yet pushed.",
+    ],
+  ])("accepts %s", (_name, prose) => {
+    expect(
+      transparent("coderabbitai", `${CODERABBIT_CHAT_MARKER}\n${prose}`),
+    ).toBe(true);
+  });
+
+  test.each([
+    [
+      "a request for more work once pushed",
+      "Thanks! Once pushed, please also update the second call site.",
+    ],
+    [
+      "a dispute beside the pending push",
+      "Understood, but the fix does not address the root cause.",
+    ],
+    [
+      "a remaining issue after the deferred verification",
+      "I'll verify once pushed; the guard still permits unauthorized requests.",
+    ],
+    [
+      "a verification that names a defect to look for",
+      "I'll check whether the guard still permits unauthorized requests once pushed.",
+    ],
+    ["a negated acknowledgement of the fix", "The fix is not acknowledged."],
+    [
+      "a request joined by and",
+      "Thanks and please add a test for the new branch.",
+    ],
+    ["an echoed commit identifier", "Thanks, the fix in `abc1234` is noted."],
+    [
+      "a quote block that is not the held reply",
+      "Thanks.\n\n> The guard still accepts invalid input.\n> **accepted** — fixed.",
+    ],
+    [
+      "a second quote block after the echo",
+      "Thanks.\n\n> **accepted** — fixed.\n\n> The guard still accepts invalid input.",
+    ],
+    ["a pictograph that says no", "Confirmed ❌"],
+    ["a question", "Thanks for the fix? I'll re-check it."],
+    [
+      "a severity line in the echo's continuation",
+      "Thanks.\n> **accepted** — fixed\n> _⚠️ Potential issue_ | _🟠 Major_ | _⚡ Quick win_",
+    ],
+    [
+      "an alert nested in the echo",
+      "Thanks.\n\n> **accepted** — fixed.\n> > [!WARNING]\n> > The guard is broken.",
+    ],
+    [
+      "a nested quote in the echo",
+      "Thanks.\n\n> **accepted** — fixed.\n> > The guard is broken.",
+    ],
+    [
+      "a mention hiding a backtick that would mask a defect",
+      "Thanks. `@example-author The guard still accepts invalid input.`",
+    ],
+  ])("does not accept %s", (_name, prose) => {
+    expect(
+      transparent("coderabbitai", `${CODERABBIT_CHAT_MARKER}\n${prose}`),
+    ).toBe(false);
+  });
+
   test("a literal mention of the confirmation marker in a code span is not a confirmation", () => {
     expect(
       transparent(
