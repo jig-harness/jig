@@ -245,10 +245,35 @@ describe("a transparent follow-up", () => {
       "a multi-line quoted echo of the held reply",
       "Acknowledged. I'll verify once the fix is pushed.\n\n> **accepted** — fixed the missing guard;\n> not yet pushed.",
     ],
+    ["a bare opener alone", "Noted."],
+    ["a weaker opener alone", "Makes sense."],
+    [
+      "a plain-prose continuation of the echoed reply",
+      // An echo is identified by its first line alone; its continuation
+      // lines carry plain prose in a genuine echo of a multi-line reply,
+      // so they are accepted unread, and only a severity line inside one
+      // is still caught (the rejection row below).
+      "Thanks.\n> **accepted** — fixed\n> but the guard is still broken.",
+    ],
   ])("accepts %s", (_name, prose) => {
     expect(
       transparent("coderabbitai", `${CODERABBIT_CHAT_MARKER}\n${prose}`),
     ).toBe(true);
+  });
+
+  test("the acknowledgement prose cap is 400 characters", () => {
+    const unit = "Thanks for the update.";
+    let short = unit;
+    while (short.length + unit.length + 1 <= 400) short += ` ${unit}`;
+    expect(short.length).toBeLessThanOrEqual(400);
+    expect(
+      transparent("coderabbitai", `${CODERABBIT_CHAT_MARKER}\n${short}`),
+    ).toBe(true);
+    const long = `${short} ${unit}`;
+    expect(long.length).toBeGreaterThan(400);
+    expect(
+      transparent("coderabbitai", `${CODERABBIT_CHAT_MARKER}\n${long}`),
+    ).toBe(false);
   });
 
   test.each([

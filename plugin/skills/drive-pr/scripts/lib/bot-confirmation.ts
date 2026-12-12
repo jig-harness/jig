@@ -20,11 +20,13 @@
  *    chat marker and none of the bot's finding shape: no line a severity
  *    format for that login reads as a severity (`lib/severity-formats.ts`).
  *    CodeRabbit's generated-chat marker additionally needs prose made only of
- *    acknowledgement clauses from a closed set (thanks, a fix noted, no
- *    further work, a fix not yet pushed, a check deferred to the push),
+ *    acknowledgement clauses from a closed set (an opener alone — thanks,
+ *    noted, understood, makes sense — a fix noted, no further work, a fix
+ *    not yet pushed, a check deferred to the push) within 400 characters,
  *    mentions aside, beside at most quoted echoes of the author's outcome
- *    reply, because the marker also appears on prose that reports a new
- *    finding. Only a recognizer known
+ *    reply — an echo identified by its first line alone, its continuation
+ *    lines read only for a severity line — because the marker also appears
+ *    on prose that reports a new finding. Only a recognizer known
  *    to be the bot's can prove that absence: one `review.severity_formats`
  *    declares, or a built-in one.
  *    Jig's format is assumed for the configured reviewer
@@ -279,7 +281,11 @@ const MENTION =
  * that echoes the author's outcome reply (its first line opens with an
  * outcome token) left out. `null` when the body holds a GitHub alert, a
  * nested quote or any other quoted text, none of which can stand beside an
- * acknowledgement.
+ * acknowledgement. An echo is identified by its first line alone: its
+ * continuation lines are accepted unread, because a genuine echo of a
+ * multi-line reply carries plain prose, and only a severity line inside
+ * one is still caught — by the finding-shape check over quote-stripped
+ * lines in `isTransparentFollowUp`.
  */
 function acknowledgementProse(
   body: string,
