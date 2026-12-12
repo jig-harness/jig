@@ -500,9 +500,11 @@ function localMarketplace(
   codexHome?: string,
   localEnv: NodeJS.ProcessEnv = process.env,
 ): { root: string; git: boolean } | null {
-  return tool === "claude"
-    ? readClaudeLocalMarketplace(localEnv)
-    : readCodexLocalMarketplace(codexHome, localEnv);
+  const readers: Record<Tool, () => { root: string; git: boolean } | null> = {
+    claude: () => readClaudeLocalMarketplace(localEnv),
+    codex: () => readCodexLocalMarketplace(codexHome, localEnv),
+  };
+  return readers[tool]();
 }
 
 /**

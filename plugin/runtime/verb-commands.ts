@@ -22,6 +22,10 @@ import {
   string,
 } from "../shared/vendor/optique.mjs";
 import { CHANNELS } from "./harness-source.ts";
+import type { Harness } from "./harness.ts";
+
+/** The harness selected by one of its command-line flags. */
+const harnessFor = <T extends Harness>(flag: `--${T}`): T => flag.slice(2) as T;
 
 /** `jig upgrade`'s command: which harnesses, what a fresh install follows, and the refresh alone. */
 function upgradeCommand() {
@@ -35,13 +39,13 @@ function upgradeCommand() {
             flag("--claude", {
               description: message`Only Claude Code, which must be on PATH.`,
             }),
-            () => "claude" as const,
+            () => harnessFor("--claude"),
           ),
           map(
             flag("--codex", {
               description: message`Only Codex, which must be on PATH.`,
             }),
-            () => "codex" as const,
+            () => harnessFor("--codex"),
           ),
         ),
       ),
