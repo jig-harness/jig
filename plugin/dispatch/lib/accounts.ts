@@ -228,18 +228,20 @@ export function providerPassEnvironment(
 export function providerLaunchOf(
   account: Pick<MachineAccount, "identity" | "provider">,
 ): ProviderLaunch | undefined {
-  if (account.provider === undefined) return undefined;
-  const allowedHosts = providerAllowedHosts(account.provider);
-  return {
-    harness: account.provider.harness,
-    ...(account.provider.protocol === undefined
-      ? {}
-      : { protocol: account.provider.protocol }),
-    provider: account.provider.provider,
-    baseUrl: account.provider.baseUrl,
-    ...(allowedHosts.length === 0 ? {} : { allowedHosts }),
+  const p = account.provider;
+  if (p === undefined) return undefined;
+  const hosts = providerAllowedHosts(p);
+  const launch: ProviderLaunch = {
+    harness: p.harness,
+    provider: p.provider,
+    baseUrl: p.baseUrl,
     identity: account.identity,
   };
+  if (p.protocol !== undefined) launch.protocol = p.protocol;
+  if (hosts.length > 0) launch.allowedHosts = hosts;
+  if (p.model !== undefined) launch.model = p.model;
+  if (p.contextWindow !== undefined) launch.contextWindow = p.contextWindow;
+  return launch;
 }
 
 /** Whether this host opted in to Codex's bypass, with the extra words a Codex pass gets, and why not when it did not. */

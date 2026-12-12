@@ -113,6 +113,7 @@ unknown key in the file is.
 | `spend_cap.per_run` | decimal US dollars, as a string | none | The ceiling of one pass |
 | `spend_cap.timezone` | a time zone name such as `Europe/Amsterdam` | `UTC` | Where the day starts |
 | `model` | string | none | Optional model for dispatched passes. For OpenCode, use `<provider>/<model>` with an optional `#<variant>`, matching the account’s provider. |
+| `context_window` | positive integer | none | Optional model context window in tokens for harnesses with a context-window override (`claude-code`), exported as `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (with `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` when `model` carries `[1m]` and the window is under 1,000,000) so gateway model IDs compact at their real window. Ambient host values are stripped from every launch. |
 | `models` | list of `{id, price}` | none: any model the harness accepts | The models the account may run. Planned: a launch whose route names a model outside a given list is refused with that reason; today a pass on another model is priced only by its own entry and otherwise counts at its reservation. Where the provider reports no cost, `price.input` and `price.output` give what each costs in dollars per million tokens |
 | `config_dir` | absolute path | `~/.local/state/jig/harness/<name>` | The directory the harness runs with: its own state, and none of the host's configuration of that harness |
 | `max_per_account` | whole number | 2 | Slots, as today |
@@ -350,6 +351,21 @@ unmanaged operator files or an unclaimed
 non-empty directory (failing closed before the stage starts), and stays
 across idle session sweeps. `settings.json` and the other shared files are
 replaced only while they still hold the text the plan read.
+
+**Claude Code workspace trust and context window.** Before a `claude-code`
+provider launch starts, the wrapper also ensures `.claude.json` in the claimed
+`config_dir` records `projects["<path>"].hasTrustDialogAccepted: true` for the
+launch's host-configured repository root and workspace path (and their
+canonical real paths when symlinks resolve elsewhere), because Claude Code
+resolves git worktree trust to the primary checkout root and otherwise ignores
+`.claude/settings.json` `permissions.allow` in headless passes. Writes
+serialize per profile, preserve existing keys and unrelated projects, skip
+writes when already trusted, replan on concurrent updates, and fail closed on
+symlinks or malformed JSON; idle sweeps leave `.claude.json` intact. When the
+account declares `context_window`, the launch record carries it and the stage
+environment sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (plus
+`CLAUDE_CODE_DISABLE_1M_CONTEXT=1` when `model` carries `[1m]` and the window
+is under 1,000,000), after stripping ambient host values from every launch.
 
 **Launch and checkout settings.** The account directory check runs at
 admission. Host-managed settings and host-supplied launch arguments are

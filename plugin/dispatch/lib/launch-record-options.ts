@@ -248,6 +248,15 @@ function booleanFlagsShape(value: Record<string, unknown>): boolean {
   );
 }
 
+function optionalProviderExtras(p: Record<string, unknown>): boolean {
+  return (
+    (p.protocol === undefined || typeof p.protocol === "string") &&
+    (p.model === undefined || typeof p.model === "string") &&
+    optionalPositiveInteger(p.contextWindow) &&
+    optionalStrings(p.allowedHosts)
+  );
+}
+
 /** Whether `provider` is absent, or a complete record whose harness is the record's vendor's own. */
 function optionalProvider(value: Record<string, unknown>): boolean {
   const p = value.provider;
@@ -261,10 +270,7 @@ function optionalProvider(value: Record<string, unknown>): boolean {
     typeof p.provider === "string" &&
     typeof p.identity === "string" &&
     (p.baseUrl === null || typeof p.baseUrl === "string") &&
-    (p.protocol === undefined || typeof p.protocol === "string") &&
-    (p.allowedHosts === undefined ||
-      (Array.isArray(p.allowedHosts) &&
-        p.allowedHosts.every((host) => typeof host === "string")))
+    optionalProviderExtras(p)
   );
 }
 

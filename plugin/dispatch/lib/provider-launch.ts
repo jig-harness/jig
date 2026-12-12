@@ -80,6 +80,7 @@ import {
 } from "./provider-transcripts.ts";
 import { provisionProviderPlugin } from "./provider-claude-plugin.ts";
 import { materializeProviderSkills } from "./provider-skills.ts";
+import { provisionWorkspaceTrust } from "./provider-workspace-trust.ts";
 import { forgetEscapedForms } from "./transcript-copy.ts";
 import type { Ran } from "./run-stage.ts";
 import { type UsageGateOptions, usageGate } from "./usage-windows.ts";
@@ -99,6 +100,9 @@ function providerRecordOf(
     ...(allowedHosts.length === 0 ? {} : { allowedHosts }),
     identity: account.identity,
     ...(provider.model === undefined ? {} : { model: provider.model }),
+    ...(provider.contextWindow === undefined
+      ? {}
+      : { contextWindow: provider.contextWindow }),
   };
 }
 
@@ -175,6 +179,7 @@ function admittedAccount(
   return sameProviderRoute(provider, admitted) &&
     account?.identity === admitted.identity &&
     provider.model === admitted.model &&
+    provider.contextWindow === admitted.contextWindow &&
     account?.configDir === record.configDir
     ? account
     : undefined;
@@ -199,19 +204,33 @@ function unresolved(
   }
 }
 
+function provisionProfileTrust(
+  name: string,
+  configDir: string,
+  mode: NonNullable<
+    ReturnType<typeof harnessNamed>
+  >["environment"]["workspaceTrust"],
+  trustPaths: readonly string[],
+): string | null {
+  if (mode === undefined) return null;
+  const trust = provisionWorkspaceTrust(configDir, mode, trustPaths);
+  return trust.ok ? null : `${name}: ${trust.failure.reason}`;
+}
+
 /**
  * Before the stage starts, write what the account's harness reads from its
  * profile: the provider-pin files (OpenCode 2.x's global policies), the
  * host's files it copies (Git's default ignore and attributes files),
- * Jig's skill definitions and Jig's plugin registration (Claude Code's
- * `jig@jig` profile files). Why it could not, or `null`; the launch fails
- * closed on any of them.
+ * Jig's skill definitions, Jig's plugin registration (Claude Code's
+ * `jig@jig` profile files) and workspace trust (Claude Code's `.claude.json`).
+ * Why it could not, or `null`; the launch fails closed on any of them.
  */
 function writeProfile(
   name: string,
   account: Pick<MachineAccount, "vendor" | "configDir" | "provider">,
   provider: string,
   headless: boolean,
+  trustPaths: readonly string[],
 ): string | null {
   const environment = harnessNamed(account.vendor)?.environment;
   if (environment === undefined) return null;
@@ -238,7 +257,12 @@ function writeProfile(
     );
     if (!plugin.ok) return `${name}: ${plugin.failure.reason}`;
   }
-  return null;
+  return provisionProfileTrust(
+    name,
+    account.configDir,
+    environment.workspaceTrust,
+    trustPaths,
+  );
 }
 
 function writeProviderPin(
@@ -297,11 +321,16 @@ async function resolveLaunchCredential(
       "changed",
       `${record.account}'s provider directory cannot be claimed as Jig-owned`,
     );
+  const trustPaths =
+    record.workspace === null
+      ? [record.repoPath]
+      : [record.repoPath, record.workspace.path];
   const profile = writeProfile(
     record.account,
     account,
     account.provider.provider,
     !isInteractive(record),
+    trustPaths,
   );
   if (profile !== null) return failed("changed", profile);
   // A plan whose usage windows are read is parked here when one is spent.
