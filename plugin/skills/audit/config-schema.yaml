@@ -112,17 +112,19 @@ machine_fields:
     type: integer
     min: 1
     default: 4
-    read_by: [worker]
+    read_by: [dispatch]
     since: next
   workers.default_timeout:
     type: string
+    pattern: '^\\d+[smh]$'
     default: "240s"
-    read_by: [worker]
+    read_by: [dispatch]
     since: next
   workers.ttl:
     type: string
+    pattern: '^\\d+[smh]$'
     default: "24h"
-    read_by: [worker]
+    read_by: [dispatch]
     since: next
   workers.roles:
     type: map
@@ -139,7 +141,7 @@ machine_fields:
         timeout: string
         max_concurrency: integer
       optional: [account, accounts, model, effort, timeout, max_concurrency]
-    read_by: [worker]
+    read_by: [dispatch]
     since: next
 strict:
   - gc

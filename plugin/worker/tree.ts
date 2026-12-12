@@ -238,11 +238,13 @@ export async function createPatchWorktree(
     ],
     gitOpts(repoRoot),
   );
-  if (added.code !== 0)
+  if (added.code !== 0) {
+    await removePatchWorktree(repoRoot, worktreePath);
     return failed(
       "git-failed",
       `git worktree add failed: ${oneLine(added.stderrTail || added.stderr)}`,
     );
+  }
   let resolvedPath = worktreePath;
   try {
     resolvedPath = realpathSync(worktreePath);

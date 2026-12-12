@@ -2746,7 +2746,7 @@ load:
     steward: 1
 workers:
   max_concurrency: 4                # host-wide concurrent `jig worker` cap (default: 4)
-  default_timeout: 240s             # per-brief timeout (default: 240s, inside a 5m prompt-cache window)
+  default_timeout: 240s             # per-brief timeout (default: 240s, short enough to return before a parent cache expires)
   ttl: 24h                          # auto-reap time to live for ~/.local/state/jig/workers/<run-id>/ (default: 24h)
   roles:
     scout:
@@ -3011,7 +3011,7 @@ Unknown keys anywhere under `workers` are refused.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `max_concurrency` | `4` | Positive whole number: host-wide concurrent worker cap across all roles. |
-| `default_timeout` | `240s` | Positive duration (`s`, `m` or `h`, at most `24d`): default per-brief hard timeout, sized inside a 5-minute parent prompt-cache window. |
+| `default_timeout` | `240s` | Positive duration (`s`, `m` or `h`, at most `24d`): default per-brief hard timeout, short enough for a worker to return before a parent's cache expires. |
 | `ttl` | `24h` | Positive duration (`s`, `m` or `h`, at most `24d`): time to live for completed run directories under `~/.local/state/jig/workers/<run-id>/` before automatic reaping (runs created with `--keep` or holding a live lease are preserved). |
 | `roles.<role>.account` / `accounts` | — | Required (mutually exclusive): one account name or a non-empty list of distinct account names from `accounts[]`, tried in preference order. |
 | `roles.<role>.model` | account default | Optional model identifier. For provider accounts that declare `models`, must appear in every candidate account's `models` list (and match the provider prefix for harnesses that require `<provider>/<model>`). |

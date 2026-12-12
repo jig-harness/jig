@@ -95,9 +95,11 @@ id="$$-$RANDOM"
 cat > "$FAKE_LOG/$id.stdin"
 for a in "$@"; do printf '[%s]\\n' "$a"; done > "$FAKE_LOG/$id.argv"
 env > "$FAKE_LOG/$id.env"
+date +%s%N > "$FAKE_LOG/$id.started"
 case "$FAKE_MODE" in
   ok)
     if [ -n "$FAKE_SLEEP" ]; then sleep "$FAKE_SLEEP"; fi
+    date +%s%N > "$FAKE_LOG/$id.finished"
     printf '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"result":"Found constant in a.ts:1 and b.ts:1 (token %s)","total_cost_usd":0.025,"usage":{"input_tokens":100,"cache_creation_input_tokens":10,"cache_read_input_tokens":400,"output_tokens":50}}' "$ANTHROPIC_AUTH_TOKEN"
     ;;
   blocked)
@@ -336,7 +338,6 @@ describe("jig worker run end-to-end", () => {
     const b2 = writeBrief(fx.dir, "beta.md", "Inspect b.ts");
     const b3 = writeBrief(fx.dir, "gamma.md", "Inspect both");
 
-    const t0 = currentMs();
     const res = runJig(
       fx,
       [
@@ -355,10 +356,16 @@ describe("jig worker run end-to-end", () => {
       ],
       { FAKE_SLEEP: "1" },
     );
-    const elapsed = currentMs() - t0;
     expectSpawnExit(res, 0, "parallel ro run");
-    // 3 briefs sleeping 1s each in parallel should finish well below serial 3s + overhead.
-    expect(elapsed).toBeLessThan(2900);
+    const starts = readdirSync(fx.logDir)
+      .filter((file) => file.endsWith(".started"))
+      .map((file) => Number(readFileSync(join(fx.logDir, file), "utf8")));
+    const finishes = readdirSync(fx.logDir)
+      .filter((file) => file.endsWith(".finished"))
+      .map((file) => Number(readFileSync(join(fx.logDir, file), "utf8")));
+    expect(starts).toHaveLength(3);
+    expect(finishes).toHaveLength(3);
+    expect(Math.max(...starts)).toBeLessThan(Math.min(...finishes));
 
     const manifest = JSON.parse(res.stdout.toString()) as WorkerManifest;
     expect(manifest.exit_code).toBe(0);

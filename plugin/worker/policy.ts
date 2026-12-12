@@ -188,6 +188,11 @@ async function checkOriginHeadRef(
     }
     return ok(full);
   }
+  if (originHead.code !== 1)
+    return failed(
+      "policy-unreadable",
+      `could not read refs/remotes/origin/HEAD: ${oneLine(originHead.stderrTail || originHead.stderr)}`,
+    );
   // If origin/HEAD exists as a non-symbolic ref, fail closed rather than guessing.
   const direct = await git(
     [
@@ -234,7 +239,12 @@ async function findSoleRemoteHeadRef(
     [...GIT_READ_FLAGS, "symbolic-ref", "--quiet", headRef],
     gitReadOptions(repoRoot),
   );
-  if (sym.code !== 0) return ok(null);
+  if (sym.code === 1) return ok(null);
+  if (sym.code !== 0)
+    return failed(
+      "policy-unreadable",
+      `could not read ${headRef}: ${oneLine(sym.stderrTail || sym.stderr)}`,
+    );
   const target = sym.stdout.trim();
   const expectedPrefix = `refs/remotes/${soleRemote}/`;
   if (!target.startsWith(expectedPrefix)) {

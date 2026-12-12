@@ -354,7 +354,7 @@ function classifyFailedOutput(
       ? redactWorkerText(openCodeParsed.text, secrets).trim()
       : "";
   const outboxBody =
-    partial !== "" && !partial.includes(detail)
+    partial !== "" && (detail === "" || !partial.includes(detail))
       ? `Worker failed: ${error}\n\n---\n\n${partial}`
       : `Worker failed: ${error}`;
   return { status: "failed", error, question: null, outboxBody };
@@ -797,6 +797,10 @@ async function runBriefLifecycle(
     );
   }
 
+  if (input.abortSignal.aborted) {
+    return makeAbortedOutcome(baseResult, input.account, outboxMd, wallStart);
+  }
+
   state.secrets = prepared.value.secrets;
   state.stopForwarder = prepared.value.stop;
   return spawnAndCollectBrief({
@@ -846,6 +850,19 @@ export async function executeBrief(
       configuredModel,
       baseResult,
     });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    writeOutboxMarkdown(outboxMd, `Worker failed: ${message}`, state.secrets);
+    outcome = {
+      result: {
+        ...baseResult,
+        status: "failed",
+        wall_ms: Math.max(0, currentMs() - wallStart),
+        error: message,
+      },
+      account: input.account,
+      secrets: state.secrets,
+    };
   } finally {
     if (state.reservation !== null) {
       settleOrReleaseReservation(state.reservation);

@@ -11,7 +11,6 @@
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import {
-  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -252,12 +251,13 @@ function scanLeasesUnlocked(
   const byRole = new Map<string, number>();
   const activeRunIds = new Set<string>();
   let total = 0;
-  if (!existsSync(dir)) return { total, byAccount, byRole, activeRunIds };
   const here = thisHost();
   let entries: string[];
   try {
     entries = readdirSync(dir);
   } catch (error) {
+    if (errnoCode(error) === "ENOENT")
+      return { total, byAccount, byRole, activeRunIds };
     const msg = error instanceof Error ? error.message : String(error);
     swallow(error, "the worker leases directory could not be read");
     return emptyLeaseSnapshot(
@@ -295,7 +295,7 @@ export function readActiveLeases(
 function readEndedUnrecordedWallIds(
   db: Database,
   ids: readonly string[],
-): Set<string> {
+): { ids: Set<string>; unreadable?: string } {
   const found = new Set<string>();
   for (let i = 0; i < ids.length; i += 500) {
     const chunk = ids.slice(i, i + 500);
@@ -308,14 +308,22 @@ function readEndedUnrecordedWallIds(
       if (typeof row.exit !== "string") continue;
       try {
         const parsed: unknown = JSON.parse(row.exit);
-        if (isMapping(parsed) && parsed.wallUnrecorded === true)
-          found.add(row.id);
+        if (!isMapping(parsed))
+          return {
+            ids: found,
+            unreadable: `dispatcher launch ${row.id} has malformed exit JSON`,
+          };
+        if (parsed.wallUnrecorded === true) found.add(row.id);
       } catch (error) {
         swallow(error, `dispatcher launch ${row.id} exit JSON did not parse`);
+        return {
+          ids: found,
+          unreadable: `dispatcher launch ${row.id} exit JSON did not parse`,
+        };
       }
     }
   }
-  return found;
+  return { ids: found };
 }
 
 function tallyDispatchRecords(
@@ -377,12 +385,18 @@ export async function readDispatchSlots(
       swallow(new Error(reason), reason);
       return { ...empty, unreadable: true, unreadableReason: reason };
     }
-    const endedUnrecordedIds = readEndedUnrecordedWallIds(
+    const endedUnrecorded = readEndedUnrecordedWallIds(
       handle.db,
       read.records.map((r) => r.record.id),
     );
+    if (endedUnrecorded.unreadable !== undefined)
+      return {
+        ...empty,
+        unreadable: true,
+        unreadableReason: endedUnrecorded.unreadable,
+      };
     return {
-      ...tallyDispatchRecords(accounts, read.records, endedUnrecordedIds),
+      ...tallyDispatchRecords(accounts, read.records, endedUnrecorded.ids),
       unreadable: false,
     };
   } catch (error) {

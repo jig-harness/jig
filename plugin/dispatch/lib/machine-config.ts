@@ -75,6 +75,8 @@
  *   enforce: false          # pickups start in the ranking's order: priorities-config.ts
  * progress_review:
  *   enabled: false          # the progress review trial: progress-review-config.ts
+ * workers:
+ *   max_concurrency: 4      # host-wide worker slot cap: workers-config.ts
  * ```
  *
  * An unknown key anywhere is refused, so a misspelt dial never reads as its

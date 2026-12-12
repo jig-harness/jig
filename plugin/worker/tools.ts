@@ -524,8 +524,8 @@ export function buildHarnessCommand(
 
 /**
  * POSIX `timeout -k` safety prefix set slightly past this process's own timeout
- * + kill grace, so a worker cannot outlive the CLI even if the parent is killed
- * with `SIGKILL` before its own timers or signal handlers can run.
+ * + kill grace when the POSIX `timeout` utility is available. Platforms without
+ * that utility still use the process group's own timers and signal handlers.
  */
 export function deadlinePrefix(timeoutMs: number): string[] {
   if (process.platform === "win32") return [];

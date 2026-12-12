@@ -2458,8 +2458,9 @@ jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
   checks whether `<role>` is configured in `$JIG_HOME/dispatch.yaml`, admitted
   by the default-branch `dispatch.allowed_providers` of the repository `--dir`
   points to, free of holds, active walls and spend-cap blocks, and within slot
-  caps — without resolving credentials, touching state files or spawning any
-  worker. It exits `0` when admitted, `3` when unconfigured or refused, and
+  caps — without resolving credentials, creating worker leases or databases,
+  or spawning any worker. Reading the machine configuration may refresh its
+  local last-valid snapshot. It exits `0` when admitted, `3` when unconfigured or refused, and
   `2` on usage or configuration errors.
 - **`jig worker run`** stages each brief under
   `~/.local/state/jig/workers/<run-id>/inbox/<id>.md`, executes briefs in
@@ -2495,8 +2496,8 @@ default branches, malformed files or disallowed providers fail closed with exit
 `3`. Worker environments reuse Jig's provider isolation stack (stripping
 session markers, routing-namespace variables, other providers' keys and
 `credential_env`), additionally strip secret-shaped environment names
-(`*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `*_API_KEY`, `*_KEY`, `*_AUTH*`,
-`*_CREDENTIAL`, askpass helpers and bearer/cookie variables) so parent
+(`*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `*_API_KEY`, `*_KEY`, a standalone
+`AUTH` token, `*_CREDENTIAL`, askpass helpers and bearer/cookie variables) so parent
 connector secrets never reach a worker, bound credential lookups at 30 seconds,
 run per-launch redirect-guard forwarders on guarded routes, and redact resolved
 credentials (including JSON-escaped forms) from streamed output, outbox files,

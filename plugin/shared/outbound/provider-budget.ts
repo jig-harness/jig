@@ -27,8 +27,8 @@
  * unavailable, which the cap refuses on.
  */
 import type { Database } from "bun:sqlite";
-import { existsSync } from "node:fs";
-import { swallow } from "../errors.ts";
+import { statSync } from "node:fs";
+import { errnoCode, swallow } from "../errors.ts";
 import { inTransaction, openDatabase, openReadOnly } from "../records/db.ts";
 import { currentLedgerPath } from "./ledger.ts";
 import { capDay } from "./provider-money.ts";
@@ -266,7 +266,16 @@ export function settleOpenReservation(
   at: number,
   path = currentLedgerPath(),
 ): boolean {
-  if (!existsSync(path)) return true;
+  try {
+    statSync(path);
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return true;
+    swallow(
+      error,
+      "provider budget ledger could not be inspected before settling",
+    );
+    return false;
+  }
   return writing(path, "settle an abandoned reservation", (db) => {
     db.query(
       `UPDATE provider_pass SET source = 'unknown', ended_at = ?
