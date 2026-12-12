@@ -282,6 +282,20 @@ describe("a transparent follow-up", () => {
       "a second quote block after the echo",
       "Thanks.\n\n> **accepted** — fixed.\n\n> The guard still accepts invalid input.",
     ],
+    ["a pictograph that says no", "Confirmed ❌"],
+    ["a question", "Thanks for the fix? I'll re-check it."],
+    [
+      "a severity line in the echo's continuation",
+      "Thanks.\n> **accepted** — fixed\n> _⚠️ Potential issue_ | _🟠 Major_ | _⚡ Quick win_",
+    ],
+    [
+      "an alert nested in the echo",
+      "Thanks.\n\n> **accepted** — fixed.\n> > [!WARNING]\n> > The guard is broken.",
+    ],
+    [
+      "a nested quote in the echo",
+      "Thanks.\n\n> **accepted** — fixed.\n> > The guard is broken.",
+    ],
     [
       "a mention hiding a backtick that would mask a defect",
       "Thanks. `@example-author The guard still accepts invalid input.`",

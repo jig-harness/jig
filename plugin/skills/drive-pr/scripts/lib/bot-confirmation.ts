@@ -261,16 +261,25 @@ const ACK_CLAUSES: readonly RegExp[] = [
   ON_PUSH,
 ].map((p) => new RegExp(`^${p}$`, "iu"));
 
+/**
+ * The pictographs CodeRabbit decorates an acknowledgement with, and their
+ * joiners. Any other pictograph stays in the prose and rejects it, since one
+ * such as a cross mark can say "no" without a word.
+ */
+const DECORATION =
+  /\u{1F407}|\u{1F389}|\u{1F44D}|\u{1F64F}|\u2705|\u{1F60A}|\u{1F642}|\u2728|\u{1F680}|[\u{1F3FB}-\u{1F3FF}]|\uFE0F|\u200D/gu;
+
 /** A GitHub login as a mention, plain or code-formatted. */
 const MENTION =
   /(^|[\s(,:;])(?:`@[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?`|@[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?)(?=$|[\s),.:;!?])/gmu;
 
 /**
  * The prose of `body` an acknowledgement is read from: comments removed, code
- * masked to a NUL, mentions and pictographs dropped, and each quote block
+ * masked to a NUL, mentions and decorations dropped, and each quote block
  * that echoes the author's outcome reply (its first line opens with an
- * outcome token) left out. `null` when the body holds a GitHub alert or any
- * other quoted text, neither of which can stand beside an acknowledgement.
+ * outcome token) left out. `null` when the body holds a GitHub alert, a
+ * nested quote or any other quoted text, none of which can stand beside an
+ * acknowledgement.
  */
 function acknowledgementProse(
   body: string,
@@ -278,9 +287,9 @@ function acknowledgementProse(
 ): string | null {
   const visible = maskCode(body.replace(MENTION, "$1"))
     .replace(/<!--[\s\S]*?-->/gu, "\n")
-    .replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, "");
+    .replace(DECORATION, "");
   // A GitHub alert (`> [!WARNING]`) is a substantive finding, never an echo.
-  if (/^\s*>\s*\[![A-Za-z]+\]/mu.test(visible)) return null;
+  if (/^\s*(?:>\s*)+\[![A-Za-z]+\]/mu.test(visible)) return null;
   const prose: string[] = [];
   let echo = false;
   for (const raw of visible.split(/\r\n|[\n\r\u2028\u2029]/u)) {
@@ -292,7 +301,8 @@ function acknowledgementProse(
     }
     // A quote block is the author's reply echoed when its first line opens
     // with an outcome token; its continuation lines belong to that echo.
-    const quoted = line.replace(/^[>\s]+/u, "");
+    if (/^>\s*>/u.test(line)) return null;
+    const quoted = line.replace(/^>\s*/u, "");
     if (!echo && quoted === "") continue;
     if (!echo && qualifyingOutcome(quoted) === null) return null;
     echo = true;
@@ -314,7 +324,14 @@ export function carriesAcknowledgement(
     /[\u2018\u2019]/gu,
     "'",
   );
-  if (prose === undefined || prose === "" || prose.length > 400) return false;
+  // A question asks something of the author; an acknowledgement does not.
+  if (
+    prose === undefined ||
+    prose === "" ||
+    prose.length > 400 ||
+    prose.includes("?")
+  )
+    return false;
   const clauses = (prose.match(/[^.!?]+[.!?]*/gu) ?? [])
     .flatMap((sentence) =>
       sentence
@@ -387,6 +404,11 @@ export function isTransparentFollowUp(
     (!bot.chatNeedsAcknowledgement ||
       carriesAcknowledgement(body, qualifyingOutcome)) &&
     hasSeverityFormat(author, formats) &&
-    !carriesFindingShape(body, author, formats)
+    // A severity line inside a quote (an echo's continuation) is read too.
+    !carriesFindingShape(
+      body.replace(/^[ \t]*(?:>[ \t]?)+/gmu, ""),
+      author,
+      formats,
+    )
   );
 }
