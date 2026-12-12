@@ -39,6 +39,12 @@ command line would exceed cmd.exe's 8,191-character limit, either as escaped
 or once the npm wrapper expands its own variables, is refused as well; pass
 long input through a file or standard input.
 
+For timing diagnostics through [trace spans](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), set `JIG_TRACE=1` before arming the drive, or set
+`JIG_TRACE_FILE` to a specific JSON lines file. Child processes inherit the
+trace context. Records contain command names, exit codes and timeouts, never
+arguments, standard input or command output. See the human page's
+[timing traces](../README.md#timing-traces) for retention and record fields.
+
 ## Drafts are driven, and marked Ready at the declared round
 
 **exact** — Follow the scripted Ready transition and its guards; do not infer a transition from review counts.
