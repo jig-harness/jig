@@ -80,9 +80,9 @@ how to finish from it is in [Step 7](#a-command-killed-at-its-deadline).
 
 ## Arguments
 
-`$ARGUMENTS` — optional: the base branch to bring the current branch up to
-date with (Step 1). Without it, the skill works on the merge, rebase,
-cherry-pick or revert that has already stopped.
+Optional base branch in the skill's arguments: the base branch to bring the
+current branch up to date with (Step 1). Without it, the skill works on the
+merge, rebase, cherry-pick or revert that has already stopped.
 
 ## Terms
 

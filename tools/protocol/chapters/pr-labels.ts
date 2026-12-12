@@ -133,7 +133,7 @@ export const PR_LABELS: Chapter = {
   check: (root) =>
     checkHeldPhrases(root, "pr-labels", [
       {
-        file: "plugin/skills/drive-pr/SKILL.md",
+        file: "plugin/skills/drive-pr/references/states.md",
         text: `The dispatcher's \`${DEFAULT_LABELS.prefix}${"hold" satisfies keyof typeof COMMAND_LABELS}\` label prevents new launches and re-arms`,
       },
     ]),

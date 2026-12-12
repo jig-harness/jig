@@ -42,7 +42,7 @@ run the repository's own commands.
 
 ## Arguments
 
-`$ARGUMENTS` — optional:
+Optional skill arguments:
 
 - nothing: the latest failed run on the current branch;
 - a run ID, `12345678`: that run;

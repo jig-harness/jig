@@ -8,6 +8,7 @@ import {
   type Git,
   gitVersionProblem,
 } from "../scripts/effective-diff.ts";
+import { lensBrief } from "../scripts/lens-brief.ts";
 import { LensConfigError, parseLens } from "../scripts/lens-file.ts";
 import {
   firstMatch,
@@ -279,5 +280,44 @@ describe("the command lines", () => {
       parseLens(text.replace("id: foo", "id: LENS-004"), "f.md", "repository")
         .id,
     ).toBe("LENS-004");
+  });
+});
+
+describe("lensBrief prefix stability", () => {
+  test("shared change, instructions, and earlier tiers precede per-lens content", () => {
+    const shared = {
+      reviewedRoot: "/repo",
+      touched: ["/repo/src/a.ts"],
+      instructions: ["/base/AGENTS.md"],
+      diff: "diff --git a/src/a.ts b/src/a.ts\n+const x = 1;\n",
+      earlier: "Tier 1: clean",
+    };
+    const a = lensBrief({
+      ...shared,
+      label: "lens-a@1",
+      lensText: "## Look for\nAlpha issues.",
+      evidence: "alpha-proof",
+    });
+    const b = lensBrief({
+      ...shared,
+      label: "lens-b@1",
+      lensText: "## Look for\nBeta issues.",
+      evidence: "beta-proof",
+    });
+    const splitA = a.indexOf("## The lens:");
+    const splitB = b.indexOf("## The lens:");
+    expect(splitA).toBeGreaterThan(0);
+    expect(splitA).toBe(splitB);
+    expect(a.slice(0, splitA)).toBe(b.slice(0, splitB));
+    expect(a.slice(0, splitA)).toContain("## The change");
+    expect(a.slice(0, splitA)).toContain("+const x = 1;");
+    expect(a.slice(0, splitA)).toContain(
+      "## The repository's instruction files",
+    );
+    expect(a.slice(0, splitA)).toContain(
+      "## Findings the earlier tiers reported",
+    );
+    expect(a.slice(splitA)).toContain("## The lens: lens-a@1");
+    expect(b.slice(splitB)).toContain("## The lens: lens-b@1");
   });
 });

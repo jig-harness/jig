@@ -145,7 +145,8 @@ describe("plan", () => {
     expect(out.ignoredByGit).toBe(false);
     expect(out.personas).toHaveLength(8);
     const brief = readFileSync(out.personas[4]?.brief ?? "", "utf8");
-    expect(brief).toContain("# Red-team brief: Plain-language reader");
+    expect(brief).toStartWith("# Red-team brief\n");
+    expect(brief).toContain("## Your point of view: Plain-language reader");
     expect(brief).toContain(join(root, "docs", "prd.md"));
     expect(brief).toContain("**A finding carries:**");
     expect(out.personas[4]?.prompt).toContain(out.personas[4]?.brief ?? "?");
