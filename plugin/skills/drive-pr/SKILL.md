@@ -24,7 +24,10 @@ its recovery detail are one hop away under `references/`, linked from the
 step. Upstream, [`/jig:do-item`](../do-item/SKILL.md) opens the PR and arms
 this drive; a person, or the dispatcher under a
 [delegated merge policy](../../CONFIGURATION.md#delegated-merge), merges.
-The human page is [README.md](README.md).
+A branch that conflicts with its base goes to
+[`/jig:resolve-conflicts`](../resolve-conflicts/SKILL.md) (§ 5).
+The human page is [README.md](README.md). Before changing this skill, read
+[references/consistency.md](references/consistency.md).
 
 ### Read first: a pass of a running drive
 
@@ -166,7 +169,8 @@ The full procedure, with every exit, is in
    `--pass-args "W"`) to it.
 5. **Check the spawn once, a few seconds later.** On
    exit `11` (single-instance lock), a drive is already live: report the
-   holder and do not retry. An exit `0` inside the window → the drive already reached a terminal state:
+   holder and do not retry; a `WEDGED` holder or your own session's lease
+   has its recovery in [§ Arm in full](references/entry.md#arm). An exit `0` inside the window → the drive already reached a terminal state:
    report it. Otherwise report the drive and its handles, and stop.
 
 ### Driver pass: you are headless and one-shot
@@ -238,7 +242,8 @@ bun "${CLAUDE_SKILL_DIR}/scripts/drive-status.ts" [PR] --json --once --bump-atte
 Proceed only on exit `0`. Anything else is the answer for *this* gate's own
 question ("is there new reviewer work") — report it and stop *this round*.
 For a driver pass carrying a `WORKTREE_UNCLEAN` notice, exit `3`
-(`CONVERGED`) still leaves the requested settlement to do. Read the report's
+(`CONVERGED`) still leaves the requested settlement to do, and in an
+interactive round a `CONVERGED` draft may still owe § 7's Ready transition. Read the report's
 advisory fields (`reflectDue`, `structuralEscalationDue`) for § 3
 ([§ 1 in full](references/round-gate.md#1-gate)).
 
@@ -259,7 +264,8 @@ A failed enumeration stops the round. Never act on a human thread in a
 **judgment** — Evaluate each finding against the rubric, scope, and code evidence. The script calls and disposition protocol marked exact below remain binding.
 
 Decide each finding's outcome by the triage rubric, through the decline
-ladder (`triage-ladder.ts` with `--pr <PR> --key <threadId|fingerprint>`);
+ladder (`bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/triage-ladder.ts"`,
+its flags in § 3 in full);
 the agent's decisions are the outcome, the fix and the reason. Fix what is
 accepted, then reply and record in one call:
 

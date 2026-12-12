@@ -437,7 +437,7 @@ have nothing to do with the reviewer ever finishing — a `CONFLICTING` PR that 
 zero `pull_request` CI, or a PR past the reviewer's own round ceiling (§ "When
 the reviewer will not answer" in
 [terminal-states.md](terminal-states.md)) — no pass ever runs, and a
-thread replied to in an earlier, interrupted pass (§ 3 below) would otherwise
+thread replied to in an earlier, interrupted pass ([§ 3](round-triage.md#3-triage-and-act)) would otherwise
 stay unresolved on GitHub for as long as the gate stays stuck, which nothing
 bounds. Because the sweep happens ahead of the
 verdict, a stuck gate reconciles on every pass instead.
@@ -500,7 +500,7 @@ bun "<skill-dir>/scripts/reconcile-replied-threads.ts" --all-open --bots-only
 
 `--all-open` sweeps every open PR in one call, which is the answer to a PR
 nobody is currently driving; the single-PR form is for manual recovery and for
-previewing with `--dry-run`. A `--no-count` gate invocation (§§ 3 and 6 below)
+previewing with `--dry-run`. A `--no-count` gate invocation ([§ 3](round-triage.md#3-triage-and-act) and [§ 6](round-validate.md#6-commit-then-finish-the-round-with-one-command))
 deliberately does **not** sweep — those are re-reads inside a round the entry
 already swept — and `--no-reconcile` opts out explicitly.
 

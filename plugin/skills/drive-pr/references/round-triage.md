@@ -377,7 +377,7 @@ absent because it belongs to whoever holds the epic, not to a pass working one
 PR. Definitions and thresholds live in the repository's fleet-health file
 (`fleet_health.config`, by default `.config/fleet-health.yaml`, described in
 the plugin's [configuration reference](../../../CONFIGURATION.md#the-fleet-health-file));
-§ Ceremony versus progress below describes the sensor.
+[§ Ceremony versus progress](loop-cost.md#ceremony-versus-progress--is-the-loop-still-producing-product) describes the sensor.
 
 **If step 1's report says `structuralEscalationDue: true`, stop patching the
 variant.** The signal means a reviewer finding landed on the same file in two

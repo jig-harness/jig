@@ -535,7 +535,7 @@ and still degrades the whole diagnostics line, same as any other corrupt
 field (`lib/claim.ts`).
 
 The pass command is argv after `--`, executed directly — never through `sh -c`.
-`/jig:drive-pr [PR]` from a session arms this driver for you (§ Entry mode below);
+`/jig:drive-pr [PR]` from a session arms this driver for you ([`SKILL.md` § Entry mode](../SKILL.md#entry-mode-arm-the-driver-or-work-one-round-decide-first));
 a single in-session round is `/jig:drive-pr --interactive [PR]`, and
 `/loop /jig:drive-pr --interactive <PR>` also works and is safe because every guard
 below lives in the scripts, not the session.

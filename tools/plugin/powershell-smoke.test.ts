@@ -179,7 +179,7 @@ function documented(path: string, match: (line: string) => boolean): string {
 
 function expand(command: string, directory: string): string {
   return command.replaceAll(
-    /\$\{CLAUDE_SKILL_DIR\}/g,
+    /\$\{CLAUDE_SKILL_DIR\}|<skill-dir>/g,
     directory.replaceAll("\\", "/"),
   );
 }
@@ -370,7 +370,7 @@ function driverCommand(fixture: Fixture): { argv: string[]; command: string } {
   const base = (
     expand(
       documented(
-        join(fixture.skill, "SKILL.md"),
+        join(fixture.skill, "references/running.md"),
         (line) =>
           line.includes("/scripts/drive.ts") && line.includes(" -- claude -p "),
       ),
@@ -472,9 +472,10 @@ async function awaitExit(driver: Driver, timeoutMs: number): Promise<void> {
 }
 
 async function stopDriver(fixture: Fixture, driver: Driver): Promise<void> {
-  const example = readFileSync(join(fixture.skill, "SKILL.md"), "utf8").match(
-    /bun "\$\{CLAUDE_SKILL_DIR\}\/scripts\/drives\.ts" --stop <PR>/,
-  )?.[0];
+  const example = readFileSync(
+    join(fixture.skill, "references/states.md"),
+    "utf8",
+  ).match(/bun "<skill-dir>\/scripts\/drives\.ts" --stop <PR>/)?.[0];
   if (!example) throw new Error("documented stop command missing");
   expectSpawnExit(
     bun(

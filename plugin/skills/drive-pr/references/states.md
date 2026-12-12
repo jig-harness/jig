@@ -191,7 +191,7 @@ marks it.
 The [drive exits chapter](../../../protocol/drive-exits.md) gives the
 non-terminal and error states as well as the terminal states above. Its
 session-lease and other-worktree refusals have different remedies; the
-[concurrency procedure](round-finish.md#concurrency) explains
+[concurrency procedure](round-finish.md#concurrency-who-may-drive-and-who-may-finish-a-hold) explains
 how to distinguish their holders. The [terminal-state reference](terminal-states.md)
 gives the evidence behind each verdict.
 

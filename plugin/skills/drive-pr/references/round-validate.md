@@ -365,7 +365,7 @@ That is the whole of step 6. It performs, in this exact order:
    --leave-open`) is NOT untriaged — it has a qualifying reply, so this
    refusal does not fire for it — and neither is a thread a human already
    *parked* (`bun "<skill-dir>/scripts/drive-state.ts" park`), including one `triage-thread.ts` itself
-   refused to reply to (e.g. `commentsTruncated` — § 4 below);
+   refused to reply to (e.g. `commentsTruncated` — [§ 4](round-triage.md#4-park-what-needs-a-human));
 2. `bun "<skill-dir>/scripts/ci-hold.ts" ensure` — in a repository with a hold label, after observing
    all required PR-open checks, adds or confirms this drive's durable
    ownership of the label, adopting a live label it holds no record of
@@ -526,7 +526,7 @@ summons are the next gate's to wait for.
 
 The round is done: findings triaged, replies posted, fixes pushed, threads
 resolved. That is the moment the reviewers that skip drafts are worth summoning —
-see § Drafts are driven, above, for why this is here and not at the start.
+see [§ Drafts are driven](states.md#drafts-are-driven-and-marked-ready-at-the-declared-round) for why this is here and not at the start.
 
 Run it every round. It is durably once-only, so every call after the first
 reads the local `ready-marked` record and, finding it non-zero, makes one
@@ -632,7 +632,7 @@ report of its launch. A question for a person and its framed decision reach
 that report only from a park (§ 4), never from a round report.
 
 Your per-round report is qualitative. The quantitative half — what the loop has
-cost so far — is § What the loop cost below, and `drive.ts` prints it for you
+cost so far — is [§ What the loop cost](loop-cost.md#what-the-loop-cost), and `drive.ts` prints it for you
 when the drive stops. A separate, high-signal severity-format warning also
 prints immediately after a round becomes ready and before its pass starts, so a
 reviewer whose every inline bot finding is unreadable is visible while its
