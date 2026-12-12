@@ -404,6 +404,36 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.408.2] - 2026-12-12
+
+### Changed
+
+- A same-user process in another cgroup, inside a PID namespace below the
+  scan's — a container's — still counts as one the pass may have left: a
+  helper the pass starts can move itself or its child between cgroups and
+  create a PID namespace for its own children, so neither identifies the
+  pass. So the scan still fails closed on it, and the drive-pr README now
+  says so. A pass that starts a container therefore still stops the drive
+  until a dedicated pass identity ships
+  ([#2988](https://github.com/jig-harness/jig/issues/2988)).
+
+### Fixed
+
+- `drive-pr` reads CodeRabbit's usual chat replies to a held thread as
+  acknowledgements: a reply that thanks the author, notes the fix is not yet
+  pushed or says it will check again on the next push, with plain
+  `@` mentions or a multi-line quote of the author's outcome reply, no longer
+  counts as a newer comment. Before, such a reply kept the held thread from
+  resolving, and the drive re-answered it each round until it stopped on
+  `divergence-stop`. A reply that asks for more work, disputes the fix or
+  reports a remaining defect is still triaged. The acknowledgement is read
+  as a closed set of clauses within 400 characters of prose, where an
+  opener alone (`Noted.`, `Makes sense.`) is a complete acknowledgement;
+  before, a no-further-work statement was required. A quote block is
+  recognized as the echoed reply by its first line, and its continuation
+  lines are read only for a severity line; before, every quoted line had
+  to carry an outcome token.
+
 ## [0.408.1] - 2026-12-12
 
 ### Fixed
@@ -14756,7 +14786,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.408.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.408.2...HEAD
+[0.408.2]: https://github.com/jig-harness/jig/compare/v0.408.1...v0.408.2
 [0.408.1]: https://github.com/jig-harness/jig/compare/v0.408.0...v0.408.1
 [0.408.0]: https://github.com/jig-harness/jig/compare/v0.407.0...v0.408.0
 [0.407.0]: https://github.com/jig-harness/jig/compare/v0.406.1...v0.407.0
