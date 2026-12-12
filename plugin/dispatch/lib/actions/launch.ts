@@ -145,6 +145,8 @@ export interface ApplyState {
   signInChecks?: SignInChecks;
   /** Each repository's `dispatch.allowed_providers` as this tick read it, by slug; `null`, or a slug it lacks, for none (`provider-allow.ts`). */
   allowedProviders?: Map<string, string[] | null>;
+  /** Each repository's conflict re-drives per change as this host caps them (`redrive-config.ts`), by slug; a slug it lacks allows the default one. */
+  conflictRedrives?: Map<string, number>;
   /** How the tick gives up its act lock around a slow runtime call (`act-yield.ts`); absent: every call runs under it. */
   actYield?: ActYield;
   /** The launch admitted on an account whose record is not yet written, which a reservation holds while its workspace opens. */
@@ -767,8 +769,9 @@ export async function admitAccount(
         target: action.target,
       };
       const admitted = byLoad(state, repo, action, slots, pickupDeadlineSec);
-      if (!("outcome" in admitted)) state.admitting = at;
-      return admitted;
+      if ("outcome" in admitted) return admitted;
+      state.admitting = at;
+      return { ...admitted, excluded: failed };
     }
     const name = slots.account.name;
     refusal ??= refused(action, `identity check: ${identity.reason}`, name);

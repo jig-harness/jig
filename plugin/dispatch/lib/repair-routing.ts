@@ -7,7 +7,9 @@
  * CI-repair budget. While some account that does not escalate repairs could
  * take it (it serves `rearm`, the repository's allow list and the host's
  * opt-in admit it, its weight is positive and its `max_per_account` is above
- * 0, and no preflight or identity check set it aside), the accounts that do
+ * 0, no preflight or identity check set it aside, and no wall it ended on
+ * went unrecorded, which keeps it closed until a person clears it), the
+ * accounts that do
  * escalate are passed over, and the re-drive waits for a non-escalating
  * account's slot when all of them are full, walled or capped. With none that
  * could, it falls back to an escalating account, so the pull request never
@@ -27,7 +29,10 @@ export function isRepairAction(
 
 /**
  * Whether some account that does not escalate repairs could take a `rearm`
- * launch as far as its configuration goes, whatever its slots hold now.
+ * launch as far as its configuration goes, whatever its slots hold now. An
+ * account whose wall went unrecorded is not one: it reopens only when a
+ * person clears its launch record, so a repair waiting for it could wait
+ * forever.
  */
 export function hasNonEscalatingSeat(
   table: readonly Slots[],
@@ -38,6 +43,7 @@ export function hasNonEscalatingSeat(
   return table.some(
     (slots) =>
       !excluded.has(slots.account.name) &&
+      !slots.wallUnrecorded &&
       !escalatesRepairs(slots.account) &&
       serves(slots.account, "rearm") &&
       accountRefusal(slots.account, rearm) === null &&

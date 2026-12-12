@@ -9,9 +9,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
+  account,
   admitted,
   expectRefused,
+  mixed,
   parsed,
+  rearm,
   record,
   state,
 } from "./account-fixtures.ts";
@@ -150,33 +153,6 @@ describe("dispatch.local.yaml escalate_repairs override", () => {
     expect(config?.accounts[0]?.escalateRepairs).toBe(true);
     expect(config?.localProblem).toContain("escalate_repairs");
   });
-});
-
-const account = (
-  name: string,
-  opts: Partial<MachineAccount> = {},
-): MachineAccount => ({
-  name,
-  vendor: "claude",
-  configDir: `/tmp/config-${name}`,
-  identity: `${name}@example.com`,
-  maxPerAccount: 1,
-  ...opts,
-});
-
-/** A subscription seat (does not escalate) beside a slower account that does. */
-const mixed = () => [
-  account("frontier"),
-  account("slow", { escalateRepairs: true }),
-];
-
-const rearm = (fields: Partial<Action> = {}): Action => ({
-  stage: "rearm",
-  target: "PR #7",
-  record: "forge",
-  reason: "wanted",
-  evidence: {},
-  ...fields,
 });
 
 const redrive = (stop: Partial<StaleCause>): Action =>
@@ -341,12 +317,21 @@ describe("the wait a bound repair rearm attributes to a slot", () => {
     expect(waitsForRearmSlot(frontierFull, bound(conflict), new Set())).toBe(
       true,
     );
-    const slowFull = state(mixed(), [record("r1", "slow")]);
-    const s = slowFull;
-    (s.table[0] as (typeof s.table)[number]).wallUnrecorded = true;
+    const s = state(mixed(), [record("r1", "slow")]);
+    (s.table[0] as (typeof s.table)[number]).wall = {
+      until: Date.now() + 3_600_000,
+      source: "test",
+    } as never;
     expect(waitsForRearmSlot(s, bound(conflict), new Set())).toBe(false);
     // An ordinary rearm counts any account's full slot.
     expect(waitsForRearmSlot(s, bound(rearm()), new Set())).toBe(true);
+  });
+
+  it("counts the escalating account's full slot once the non-escalating one's wall went unrecorded", () => {
+    // That account reopens only when a person clears it, so the re-drive falls back.
+    const s = state(mixed(), [record("r1", "slow")]);
+    (s.table[0] as (typeof s.table)[number]).wallUnrecorded = true;
+    expect(waitsForRearmSlot(s, bound(conflict), new Set())).toBe(true);
   });
 });
 
@@ -439,14 +424,9 @@ describe("a takeover of a repair re-drive", () => {
 });
 
 describe("the conflict-skip handoff of a drive on an escalating account", () => {
-  const tick = (accounts: MachineAccount[]) => {
-    const s = state(accounts);
-    return {
-      table: s.table,
-      passDeadlineSec: s.passDeadlineSec,
-      codexOptIn: s.codexOptIn,
-    };
-  };
+  const tick = (accounts: MachineAccount[]) => state(accounts);
+  /** The ledger on, at a head no re-drive spent anything at. */
+  const scope = { head: "h1", env: {} };
   const slots = (accounts: MachineAccount[], name: string) => {
     const found = slotTable(accounts, [], 0, "/nonexistent-state-root").find(
       (s) => s.account.name === name,
@@ -458,10 +438,22 @@ describe("the conflict-skip handoff of a drive on an escalating account", () => 
   it("is recorded when a non-escalating rearm account exists", () => {
     const accounts = mixed();
     expect(
-      conflictHandoff(tick(accounts), "o/r", rearm(), slots(accounts, "slow")),
+      conflictHandoff(
+        tick(accounts),
+        "o/r",
+        rearm(),
+        slots(accounts, "slow"),
+        scope,
+      ),
     ).toEqual({ escalateConflicts: true });
     expect(
-      conflictHandoff(tick(accounts), "o/r", ciRepair, slots(accounts, "slow")),
+      conflictHandoff(
+        tick(accounts),
+        "o/r",
+        ciRepair,
+        slots(accounts, "slow"),
+        scope,
+      ),
     ).toEqual({ escalateConflicts: true });
   });
 
@@ -473,6 +465,7 @@ describe("the conflict-skip handoff of a drive on an escalating account", () => 
         "o/r",
         rearm(),
         slots(accounts, "frontier"),
+        scope,
       ),
     ).toEqual({});
   });
@@ -480,7 +473,13 @@ describe("the conflict-skip handoff of a drive on an escalating account", () => 
   it("is left out for a conflict re-drive, which fell back to this account", () => {
     const accounts = mixed();
     expect(
-      conflictHandoff(tick(accounts), "o/r", conflict, slots(accounts, "slow")),
+      conflictHandoff(
+        tick(accounts),
+        "o/r",
+        conflict,
+        slots(accounts, "slow"),
+        scope,
+      ),
     ).toEqual({});
   });
 
@@ -490,7 +489,13 @@ describe("the conflict-skip handoff of a drive on an escalating account", () => 
       account("slow", { escalateRepairs: true }),
     ];
     expect(
-      conflictHandoff(tick(accounts), "o/r", rearm(), slots(accounts, "slow")),
+      conflictHandoff(
+        tick(accounts),
+        "o/r",
+        rearm(),
+        slots(accounts, "slow"),
+        scope,
+      ),
     ).toEqual({});
     const providerOnly = [
       account("a", { escalateRepairs: true }),
@@ -502,6 +507,7 @@ describe("the conflict-skip handoff of a drive on an escalating account", () => 
         "o/r",
         rearm(),
         slots(providerOnly, "a"),
+        scope,
       ),
     ).toEqual({});
   });
@@ -515,9 +521,9 @@ describe("the conflict-skip handoff of a drive on an escalating account", () => 
       ...tick(accounts),
       allowedProviders: new Map([["o/r", ["openai"]]]),
     };
-    expect(conflictHandoff(s, "o/r", rearm(), slots(accounts, "slow"))).toEqual(
-      {},
-    );
+    expect(
+      conflictHandoff(s, "o/r", rearm(), slots(accounts, "slow"), scope),
+    ).toEqual({});
   });
 });
 

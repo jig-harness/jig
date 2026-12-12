@@ -97,3 +97,32 @@ export function admitted(
   const answer = admission(s, a, new Set(), 10_800);
   return "admitted" in answer ? answer.admitted.account.name : answer;
 }
+
+/** A machine-file account `name`, with `opts` over its kind's fields. */
+export const account = (
+  name: string,
+  opts: Partial<MachineAccount> = {},
+): MachineAccount => ({
+  name,
+  vendor: "claude",
+  configDir: `/tmp/config-${name}`,
+  identity: `${name}@example.com`,
+  maxPerAccount: 1,
+  ...opts,
+});
+
+/** A subscription seat (does not escalate) beside a slower account that does. */
+export const mixed = () => [
+  account("frontier"),
+  account("slow", { escalateRepairs: true }),
+];
+
+/** A rearm of PR #7, with `fields` over its defaults. */
+export const rearm = (fields: Partial<Action> = {}): Action => ({
+  stage: "rearm",
+  target: "PR #7",
+  record: "forge",
+  reason: "wanted",
+  evidence: {},
+  ...fields,
+});
