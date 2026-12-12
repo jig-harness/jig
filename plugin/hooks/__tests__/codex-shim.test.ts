@@ -3,11 +3,24 @@
  * loudly when it cannot.
  */
 import { expect, test } from "bun:test";
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  expectSpawnExit,
+  expectSpawnExitNot,
+} from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { BUNFIG, POINTER } from "../codex-shim.ts";
+import { runGuard } from "../turn-budget-guard.ts";
+
+const realGuard = join(import.meta.dir, "..", "turn-budget-guard.ts");
 
 /** A directory holding a copy of the shim, as `jig upgrade` leaves it. */
 function installed() {
@@ -80,4 +93,81 @@ test("the guard starts without a checkout's bunfig preload or .env", () => {
   expect(result.stdout.toString()).toBe("none");
   rmSync(directory, { recursive: true });
   rmSync(checkout, { recursive: true });
+});
+
+test("the shim runs a guard exporting runGuard in-process without spawning a second Bun VM", async () => {
+  const { directory, shim, pointer } = installed();
+  try {
+    const guard = join(directory, "in-process-guard.ts");
+    writeFileSync(
+      guard,
+      [
+        "export async function runGuard(): Promise<number> {",
+        "  const payload = await Bun.stdin.text();",
+        '  process.stdout.write(process.pid + ":" + payload);',
+        "  return 2;",
+        "}",
+      ].join("\n"),
+    );
+    writeFileSync(pointer, `${guard}\n`);
+    const child = Bun.spawn([process.execPath, shim], {
+      stdin: new TextEncoder().encode("hello"),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [exitCode, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    expectSpawnExit({ exitCode, stdout, stderr }, 2);
+    expect(stdout).toBe(`${child.pid}:hello`);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the shim names the cause and the fix when a guard fails to import in-process", () => {
+  const { directory, shim, pointer } = installed();
+  const guard = join(directory, "unimportable-guard.ts");
+  writeFileSync(
+    guard,
+    [
+      'import { missing } from "./not-there.ts";',
+      "export async function runGuard(): Promise<number> {",
+      "  return missing.value;",
+      "}",
+    ].join("\n"),
+  );
+  writeFileSync(pointer, `${guard}\n`);
+  const result = runShim(shim, "payload");
+  const stderr = result.stderr.toString();
+  expect(stderr).toContain(`cannot import ${guard}`);
+  expect(stderr).toContain("jig upgrade --codex");
+  expectSpawnExitNot(result, 0, "spawn fallback for an unimportable guard");
+  rmSync(directory, { recursive: true, force: true });
+});
+
+test("the shim shows why it cannot read a guard and still tries it as a command", () => {
+  const { directory, shim, pointer } = installed();
+  // A directory in the guard's place reads deterministically as unreadable
+  // for every user, unlike a permissions change, which root ignores.
+  const guard = join(directory, "guard-is-a-directory");
+  mkdirSync(guard);
+  writeFileSync(pointer, `${guard}\n`);
+  const result = runShim(shim, null);
+  const stderr = result.stderr.toString();
+  expect(stderr).toContain(`cannot read ${guard}`);
+  expectSpawnExitNot(result, 0, "spawn attempt for an unreadable guard");
+  rmSync(directory, { recursive: true, force: true });
+});
+
+test("the real guard's entry matches the in-process marker the shim greps its source for", () => {
+  // IN_PROCESS_MARKER names an export of the installed guard's source text;
+  // this pins that the text is a declaration of the live entry the shim
+  // then imports, so renaming or re-shaping it cannot pass unnoticed.
+  expect(readFileSync(realGuard, "utf8")).toContain(
+    "export async function runGuard(",
+  );
+  expect(runGuard.toString().startsWith("async function runGuard")).toBe(true);
 });

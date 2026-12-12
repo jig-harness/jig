@@ -404,6 +404,21 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.409.3] - 2026-12-12
+
+### Changed
+
+- Reused one TypeScript 7 service and memoized unchanged single-file programs across `drive-pr` terminal-state consistency tests (`plugin/skills/drive-pr/__tests__/`) while retaining subprocess-boundary checks in the protocol gate and dispatcher tests. **Consumer action:** none.
+
+## [0.409.2] - 2026-12-12
+
+### Changed
+
+- Removed literal `$ARGUMENTS` placeholders from mid-file prose in `do-item`, `resolve-review-comments`, `resolve-conflicts`, `fix-ci`, and `file-issue` so agent harnesses append invocation arguments at the end instead of invalidating the prompt-cache prefix for the rest of each skill document. **Consumer action:** none.
+- Reordered `/jig:review` lens briefs and `/jig:red-team` persona briefs so shared context and reporting rules precede per-lens and per-persona instructions, allowing parallel reviewers to share a prompt-cache prefix. **Consumer action:** none.
+- Marked the dispatcher-only `steward` skill with `disable-model-invocation: true` to reclaim always-loaded discovery budget, and scoped `github-actions` with `paths:` for workflow and composite action directories. **Consumer action:** none.
+- Removed `turn-budget-guard`'s eager imports of `config-layers` (`js-yaml`) and `drive-pass-guard` (loading the shell parser only when `JIG_DRIVE_PASS_GUARD=1`), and updated `codex-shim` to invoke compatible guards in-process instead of spawning a second Bun runtime on every Codex tool call; a guard whose source cannot be read, or that fails to load in-process, is reported with its cause and the `jig upgrade --codex` fix and still runs as a command. **Consumer action:** none.
+
 ## [0.409.1] - 2026-12-12
 
 ### Fixed
@@ -14805,7 +14820,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.409.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.409.3...HEAD
+[0.409.3]: https://github.com/jig-harness/jig/compare/v0.409.2...v0.409.3
+[0.409.2]: https://github.com/jig-harness/jig/compare/v0.409.1...v0.409.2
 [0.409.1]: https://github.com/jig-harness/jig/compare/v0.409.0...v0.409.1
 [0.409.0]: https://github.com/jig-harness/jig/compare/v0.408.2...v0.409.0
 [0.408.2]: https://github.com/jig-harness/jig/compare/v0.408.1...v0.408.2
