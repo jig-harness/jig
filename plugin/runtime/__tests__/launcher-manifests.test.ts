@@ -195,11 +195,32 @@ test("local readers parse valid Claude and Codex metadata and return null on mal
     git: true,
   });
 
+  // A cache directory alone is not an enabled plugin installation.
+  writeFileSync(
+    join(codexHome, "config.toml"),
+    `[plugins."jig@jig"]\nenabled = false\n\n[marketplaces.jig]\nsource_type = "git"\n`,
+  );
+  expect(readCodexLocalInstall(codexHome, {})).toBeNull();
+  writeFileSync(
+    join(codexHome, "config.toml"),
+    `[plugins."jig@jig"]\nenabled = true\n\n[marketplaces.jig]\nsource_type = "git"\n`,
+  );
+
   // Multiple cached versions are ambiguous -> null so callers ask `codex`.
   mkdirSync(join(codexHome, "plugins", "cache", "jig", "jig", "1.2.4"), {
     recursive: true,
   });
   expect(readCodexLocalInstall(codexHome, {})).toBeNull();
+
+  const nonRegularHome = join(root, "non-regular-codex");
+  mkdirSync(join(nonRegularHome, "config.toml"), { recursive: true });
+  expect(readCodexLocalInstall(nonRegularHome, {})).toBeNull();
+
+  writeFileSync(
+    join(codexHome, "config.toml"),
+    " ".repeat(4 * 1024 * 1024 + 1),
+  );
+  expect(readCodexLocalMarketplace(codexHome, {})).toBeNull();
 });
 
 test.skipIf(POSIX)(
@@ -299,6 +320,62 @@ test.skipIf(POSIX)(
     expectSpawnExit(result, 0);
     expect(readFileSync(log, "utf8").trim()).toBe("gc --scheduled");
     expect(existsSync(marker)).toBe(false);
+  },
+);
+
+test.skipIf(POSIX)(
+  "launcher falls back to Codex when its cache has ambiguous versions",
+  () => {
+    const root = scratch();
+    const log = join(root, "runs.log");
+    const codexHome = join(root, ".codex");
+    const copy = pluginCopy(
+      codexHome,
+      join("plugins", "cache", "jig", "jig", "1.2.3"),
+      log,
+    );
+    const clone = join(codexHome, ".tmp", "marketplaces", "jig");
+    recordRelease(clone, copy);
+    mkdirSync(join(codexHome, "plugins", "cache", "jig", "jig", "1.2.4"), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(codexHome, "config.toml"),
+      `[plugins."jig@jig"]\nenabled = true\n\n[marketplaces.jig]\nsource_type = "git"\n`,
+    );
+    const { launcher, config } = installedLauncher(root);
+    const codex = join(root, "codex");
+    writeFakeProgram(
+      codex,
+      `#!/usr/bin/env bun
+console.log(JSON.stringify({ installed: [{ pluginId: "jig@jig", version: "1.2.3" }] }));
+`,
+    );
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        `--config=${config}`,
+        launcher,
+        `--codex=${codex}`,
+        "--",
+        "gc",
+        "--scheduled",
+      ],
+      {
+        env: {
+          ...process.env,
+          CLAUDE_CONFIG_DIR: join(root, ".claude"),
+          CODEX_HOME: codexHome,
+          JIG_LAUNCHER_ROLE: undefined,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 30_000,
+      },
+    );
+    expectSpawnExit(result, 0);
+    expect(readFileSync(log, "utf8").trim()).toBe("gc --scheduled");
   },
 );
 

@@ -99,7 +99,7 @@ test("pure Optique command modules import no runtime component, CLI, YAML, or SQ
     const inputs = Object.keys(built.metafile.inputs).map((file) =>
       relative(ROOT, resolve(ROOT, file)).replaceAll("\\", "/"),
     );
-    expect(inputs.length).toBeLessThanOrEqual(16);
+    expect(inputs.length).toBeLessThanOrEqual(12);
     for (const pattern of FORBIDDEN_IN_PARSERS) {
       expect(inputs.filter((file) => pattern.test(file))).toEqual([]);
     }
@@ -117,7 +117,7 @@ test("jig --help loads only pure command definitions and zero component implemen
       ),
     ),
   ).toEqual([]);
-  expect(loaded.length).toBeLessThanOrEqual(25);
+  expect(loaded.length).toBeLessThanOrEqual(21);
 });
 
 test("jig budget --help loads only budget's parser, never sibling commands or implementations", () => {

@@ -497,13 +497,15 @@ export async function installedEntry(
   return (await installedCopy(programs, list, codexHome, localEnv)).entry;
 }
 
-const LOCAL_MARKETPLACE: Record<
-  Tool,
-  () => { root: string; git: boolean } | null
-> = {
-  claude: () => readClaudeLocalMarketplace(process.env),
-  codex: () => readCodexLocalMarketplace(undefined, process.env),
-};
+function localMarketplace(
+  tool: Tool,
+  codexHome?: string,
+  localEnv: NodeJS.ProcessEnv = process.env,
+): { root: string; git: boolean } | null {
+  return tool === "claude"
+    ? readClaudeLocalMarketplace(localEnv)
+    : readCodexLocalMarketplace(codexHome, localEnv);
+}
 
 /**
  * Why the installed copy is not a release, or null when it is
@@ -512,9 +514,14 @@ const LOCAL_MARKETPLACE: Record<
 export function checkCopy(
   copy: InstalledCopy,
   signal?: AbortSignal,
+  codexHome?: string,
+  localEnv: NodeJS.ProcessEnv = process.env,
 ): Promise<Refusal | null> {
   return verifyReleased(
-    { ...copy, localMarketplace: LOCAL_MARKETPLACE[copy.tool] },
+    {
+      ...copy,
+      localMarketplace: () => localMarketplace(copy.tool, codexHome, localEnv),
+    },
     captured,
     signal,
   );

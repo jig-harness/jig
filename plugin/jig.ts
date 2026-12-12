@@ -18,7 +18,6 @@
  * `upgrade --scheduled` ticks never load unrelated component code.
  */
 import { fileURLToPath } from "node:url";
-import type { DispatchArguments } from "./dispatch/command.ts";
 import type { CommandComponent, Component } from "./runtime/component.ts";
 import type { VerbArguments } from "./runtime/verb-commands.ts";
 import { ExitError, runMain } from "./shared/cli.ts";
@@ -192,21 +191,22 @@ export async function parseCommandLine(
   return runOptique(await parserFor(argv), argv);
 }
 
-/** Re-parses a command line strictly when its command asks for it (currently `dispatch install --interval`). */
+/** Re-parses a command line strictly when its component asks for it. */
 async function enforceStrict(
   parsed: ParsedCommand,
   argv: readonly string[],
 ): Promise<void> {
-  if ("verb" in parsed || parsed.component !== "dispatch") return;
-  const { strictDispatchArguments, strictDispatchCommand } = await import(
-    "./dispatch/command.ts"
-  );
-  const strict = strictDispatchArguments(
-    parsed.args as DispatchArguments,
-    argv,
-  );
+  if ("verb" in parsed) return;
+  const component = (await loadCommandComponent(parsed.component)) as Component;
+  if (!component.strictArguments) return;
+  const strict = component.strictArguments(parsed.args, argv);
   if (strict === null) return;
-  await runOptique(strictDispatchCommand(), strict);
+  const strictCommand = component.strictCommand;
+  if (!strictCommand) return;
+  await runOptique(
+    typeof strictCommand === "function" ? strictCommand() : strictCommand,
+    strict,
+  );
 }
 
 /** A command line's exit carries its message to standard error; anything else reaches `runMain`. */

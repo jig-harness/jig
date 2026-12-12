@@ -249,6 +249,7 @@ function readBoundedFile(path: string): string | null {
     if (!info.isFile() || info.size > MAX_MANIFEST_BYTES) return null;
     return readFileSync(path, "utf8");
   } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     return debugFallback(error, `cannot read ${path}`);
   }
 }
@@ -358,8 +359,8 @@ export function readCodexLocalInstall(
   const home = codexHomeOf(codexHome, env);
   const config = readCodexToml(home);
   const plugins = mappingOf(config?.plugins);
-  if (plugins === null || mappingOf(plugins[LOCAL_PLUGIN_ID]) === null)
-    return null;
+  const plugin = plugins === null ? null : mappingOf(plugins[LOCAL_PLUGIN_ID]);
+  if (plugin === null || plugin.enabled !== true) return null;
   const jigMarket = mappingOf(mappingOf(config?.marketplaces)?.jig);
   if (jigMarket === null || jigMarket.source_type !== "git") return null;
   const cacheDir = join(home, "plugins", "cache", "jig", "jig");
