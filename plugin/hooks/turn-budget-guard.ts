@@ -86,11 +86,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isMapping as isRecord } from "../shared/config-layers.ts";
-import {
-  PASS_GUARD_ENV,
-  refusalFromPayload,
-} from "../shared/drive-pass-guard.ts";
+import { isRecord } from "../shared/guards.ts";
+
+/** Environment flag enabling drive-pass shell refusal inside this hook. */
+const PASS_GUARD_ENV = "JIG_DRIVE_PASS_GUARD";
 
 export interface State {
   /** Parser semantics that produced this checkpoint; older caches are rescanned. */
@@ -611,7 +610,7 @@ function unreadableLines(state: State, transcript: string): string {
   return `${state.unreported} line(s) of ${transcript} that look like records are not JSON (the last: ${state.unreadable}), so the turn count leaves them out`;
 }
 
-function main(): void {
+async function main(): Promise<number> {
   let payload: unknown;
   if (process.env[PASS_GUARD_ENV] === "1") {
     try {
@@ -621,19 +620,22 @@ function main(): void {
       process.stderr.write(
         `drive pass guard: refusing an unreadable hook payload — ${error.message}\n`,
       );
-      process.exitCode = 2;
-      return;
+      return 2;
     }
+    // Load the shell parser only inside drive passes that enforce the guard.
+    const { refusalFromPayload } = await import(
+      "../shared/drive-pass-guard.ts"
+    );
     const refusal = refusalFromPayload(payload);
     if (refusal !== null) {
       console.error(refusal);
-      process.exitCode = 2;
-      return;
+      return 2;
     }
   }
   const t = thresholds();
-  if (t === undefined) return;
+  if (t === undefined) return 0;
   checkBudget(payload === undefined ? readPayload() : payload, t);
+  return 0;
 }
 
 function checkBudget(payload: unknown, t: Thresholds): void {
@@ -662,14 +664,21 @@ function checkBudget(payload: unknown, t: Thresholds): void {
   else if (problem !== undefined) couldNotCheck(problem);
 }
 
-if (import.meta.main) {
+/**
+ * Run the guard and return its exit code (0 clear/warn, 1 could-not-check,
+ * 2 drive-pass refusal). Exported so `codex-shim.ts` can invoke the guard
+ * in-process without spawning a second Bun runtime.
+ */
+export async function runGuard(): Promise<number> {
   try {
-    main();
+    return await main();
   } catch (error) {
     if (!(error instanceof CouldNotCheck)) throw error;
     process.stderr.write(
       `turn-budget guard: could not check — ${error.message}\n`,
     );
-    process.exitCode = 1;
+    return 1;
   }
 }
+
+if (import.meta.main) process.exitCode = await runGuard();

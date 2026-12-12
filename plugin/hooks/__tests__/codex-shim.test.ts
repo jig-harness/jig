@@ -81,3 +81,35 @@ test("the guard starts without a checkout's bunfig preload or .env", () => {
   rmSync(directory, { recursive: true });
   rmSync(checkout, { recursive: true });
 });
+
+test("the shim runs a guard exporting runGuard in-process without spawning a second Bun VM", async () => {
+  const { directory, shim, pointer } = installed();
+  try {
+    const guard = join(directory, "in-process-guard.ts");
+    writeFileSync(
+      guard,
+      [
+        "export async function runGuard(): Promise<number> {",
+        "  const payload = await Bun.stdin.text();",
+        '  process.stdout.write(process.pid + ":" + payload);',
+        "  return 2;",
+        "}",
+      ].join("\n"),
+    );
+    writeFileSync(pointer, `${guard}\n`);
+    const child = Bun.spawn([process.execPath, shim], {
+      stdin: new TextEncoder().encode("hello"),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [exitCode, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    expectSpawnExit({ exitCode, stdout, stderr }, 2);
+    expect(stdout).toBe(`${child.pid}:hello`);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

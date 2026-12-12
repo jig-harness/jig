@@ -21,6 +21,7 @@
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 /** The file beside the shim that names the installed copy's guard. */
 export const POINTER = "turn-budget-guard.path";
@@ -28,7 +29,10 @@ export const POINTER = "turn-budget-guard.path";
 /** The startup configuration beside the shim, read in place of a checkout's. */
 export const BUNFIG = "bunfig.toml";
 
-function main(): number {
+/** Marker identifying a guard module that can be executed in-process. */
+const IN_PROCESS_MARKER = "export async function runGuard(";
+
+async function main(): Promise<number> {
   const pointer = join(dirname(import.meta.path), POINTER);
   let guard: string;
   try {
@@ -38,6 +42,18 @@ function main(): number {
       `jig turn-budget guard: cannot read ${pointer} (${error instanceof Error ? error.message : String(error)}); run \`jig upgrade --codex\``,
     );
     return 1;
+  }
+  let source: string | null = null;
+  try {
+    source = readFileSync(guard, "utf8");
+  } catch {
+    source = null;
+  }
+  if (source?.includes(IN_PROCESS_MARKER)) {
+    const mod = (await import(pathToFileURL(guard).href)) as {
+      runGuard?: () => Promise<number>;
+    };
+    if (typeof mod.runGuard === "function") return await mod.runGuard();
   }
   const config = join(dirname(import.meta.path), BUNFIG);
   const result = Bun.spawnSync(
@@ -57,4 +73,4 @@ function main(): number {
   return result.exitCode;
 }
 
-if (import.meta.main) process.exitCode = main();
+if (import.meta.main) process.exitCode = await main();

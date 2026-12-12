@@ -30,6 +30,7 @@ import {
   decide,
   freshState,
   parseCall,
+  runGuard,
   scan,
   settle,
   shellWord,
@@ -940,4 +941,58 @@ test("hooks.json registers the guard before every tool call through the plugin r
   const relative = String(match[1]);
   expect(relative).toBe("hooks/turn-budget-guard.ts");
   expect(existsSync(join(import.meta.dir, "..", "..", relative))).toBe(true);
+});
+
+test("normal tool calls do not load config-layers, js-yaml, or drive-pass-guard", () => {
+  const root = mkdtempSync(join(tmpdir(), "turn-budget-minimal-"));
+  roots.push(root);
+  const source = join(import.meta.dir, "..", "..");
+  mkdirSync(join(root, "hooks"), { recursive: true });
+  mkdirSync(join(root, "shared"), { recursive: true });
+  cpSync(
+    join(source, "hooks", "turn-budget-guard.ts"),
+    join(root, "hooks", "turn-budget-guard.ts"),
+  );
+  cpSync(
+    join(source, "shared", "rename-with-retry.ts"),
+    join(root, "shared", "rename-with-retry.ts"),
+  );
+  cpSync(
+    join(source, "shared", "guards.ts"),
+    join(root, "shared", "guards.ts"),
+  );
+  cpSync(
+    join(source, "shared", "outcome.ts"),
+    join(root, "shared", "outcome.ts"),
+  );
+  expect(typeof runGuard).toBe("function");
+  const s = session();
+  turns(s, 5);
+  const result = Bun.spawnSync(
+    [process.execPath, join(root, "hooks", "turn-budget-guard.ts")],
+    {
+      stdin: Buffer.from(
+        JSON.stringify({ session_id: s.id, transcript_path: s.transcript }),
+      ),
+      stdout: "pipe",
+      stderr: "pipe",
+      env: {
+        ...process.env,
+        JIG_DRIVE_PASS_GUARD: "",
+        JIG_TURN_BUDGET: String(BUDGET),
+        JIG_TURN_BUDGET_MARGIN: String(MARGIN),
+        JIG_TURN_BUDGET_STATE_DIR: s.stateDir,
+      },
+    },
+  );
+  expectSpawnExit(
+    {
+      exitCode: result.exitCode,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
+    },
+    0,
+    "minimal copy without yaml or pass guard",
+  );
+  expect(stateOf(s).count).toBe(5);
 });
