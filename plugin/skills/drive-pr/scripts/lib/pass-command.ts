@@ -12,7 +12,9 @@
  * dispatcher uses to arm a drive, so each prompt goes on to state the pass
  * role (`passRole`): an agent that settles its role from the first words it
  * reads takes the right one. `$DRIVE_PR_TARGET` stays the discriminator the
- * skill routes on. Neither command takes a permission of its own. A pass
+ * skill routes on. At each spawn the driver adds the deadline it enforces
+ * on that pass as the prompt's next line (`withPassDeadline`). Neither
+ * command takes a permission of its own. A pass
  * pushes, calls the forge and writes the worktree's git directory, which
  * Codex's sandboxes refuse, and nobody is there to approve, so a Codex pass
  * needs `--dangerously-bypass-approvals-and-sandbox`; a host opts in to it
@@ -22,8 +24,8 @@
  * (`drive.pass_args` for Claude Code, `drive.codex_pass_args` for Codex) by
  * `pass-args.ts`.
  *
- * The turn-budget hook counts Codex responses and warns, but imposes no
- * runtime turn cap. A Codex pass has no turn cap of its own: the pass deadline
+ * The turn-budget hook reports the Codex response count for information.
+ * Codex has no turn cap, so the pass deadline
  * (`DRIVE_PR_PASS_TIMEOUT`, `--pass-timeout`) bounds one that runs on.
  */
 import {
@@ -33,6 +35,7 @@ import {
   isHarnessName,
 } from "../../../../shared/agent-harness/index.ts";
 import type { HarnessName } from "../../../../shared/agent-harness/index.ts";
+import { deadlineLine } from "../../../../shared/session-deadline.ts";
 
 /** The agent tools the drive documents a pass command for: every registered harness. */
 export const PASS_VENDORS: readonly HarnessName[] = harnesses().map(
@@ -73,6 +76,10 @@ export function skillPrompt(vendor: HarnessName, invocation: string): string {
   return harnessFor(vendor).skillPrompt(invocation);
 }
 
+/** How the pass role opens: what marks the argument holding a documented pass's prompt. */
+export const PASS_ROLE_OPENING =
+  "You are a pass: one round of the drive already running on pull request ";
+
 /**
  * What a pass is, in the words its prompt carries after the invocation: one
  * round of the drive already running on `pr`, under the driver that started
@@ -82,7 +89,7 @@ export function skillPrompt(vendor: HarnessName, invocation: string): string {
  */
 export function passRole(pr: number | string): string {
   return (
-    `You are a pass: one round of the drive already running on pull request ${pr}, ` +
+    `${PASS_ROLE_OPENING}${pr}, ` +
     "started by its driver (the process whose id DRIVE_PR_SESSION holds), " +
     "not a request to arm, watch or hand off a drive. " +
     "A drive or lock that the drives.ts listing marks self is that driver, not a competitor; " +
@@ -127,4 +134,30 @@ export function passCommand(
     hostArgs:
       harness.capabilities.hostArgsAt === "admission" ? codexPassArgs : [],
   });
+}
+
+/**
+ * `argv` with the deadline line (`shared/session-deadline.ts`) for a pass
+ * spawned now under `deadlineSec` added, on a line of its own, to the end of
+ * the argument that holds a documented pass's prompt (the one carrying the
+ * pass role), after the skill's invocation. The deadline is the one the
+ * driver enforces on this spawn, after the wall-clock cap's cut. A command
+ * with no documented prompt (a person's own) and a spawn without a deadline
+ * are returned unchanged.
+ */
+export function withPassDeadline(
+  argv: readonly string[],
+  deadlineSec: number | undefined,
+  nowMs?: number,
+): string[] {
+  const out = [...argv];
+  const line = deadlineLine(deadlineSec, nowMs);
+  if (line === null) return out;
+  for (let i = out.length - 1; i >= 0; i--) {
+    const word = out[i] as string;
+    if (!word.includes(PASS_ROLE_OPENING)) continue;
+    out[i] = `${word}\n${line}`;
+    return out;
+  }
+  return out;
 }

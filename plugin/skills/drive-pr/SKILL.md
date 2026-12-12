@@ -4152,11 +4152,10 @@ Under Claude Code, the plugin's turn-budget hook
 (`<plugin-dir>/hooks/turn-budget-guard.ts`, run before every tool call) counts
 round-trips off the transcript and injects a wrap-up instruction some turns
 short of the cap. Under Codex it counts distinct response ids from token
-usage records since the task-start event and warns near the configured budget
-([plugin README § Codex notes](../../README.md#codex-notes)). That warning
-imposes no runtime turn cap: a Codex pass has no turn cap of its own, and
-the pass deadline is what ends one that runs on. **When such a
-warning fires, finish only the step in flight, run `bun "${CLAUDE_SKILL_DIR}/scripts/drive-state.ts" handoff
+usage records since the task-start event and reports the count for information
+([plugin README § Codex notes](../../README.md#codex-notes)). Codex has no
+turn cap. Keep working within the pass deadline. **When Claude Code receives
+a wrap-up warning, finish only the step in flight, run `bun "${CLAUDE_SKILL_DIR}/scripts/drive-state.ts" handoff
 [PR]`, report, and end the turn** — do not open another triage-fix-validate
 cycle inside that margin. Why the counting is an approximation:
 [terminal-states.md](references/terminal-states.md) § The turn budget.
@@ -4523,8 +4522,13 @@ whole with no validator (`fresh`).
 driver's claim heartbeat keeps refreshing from a timer, so a pass that never
 returns would look *live* and healthy indefinitely. `DRIVE_PR_PASS_TIMEOUT`
 (90 minutes) is the backstop against that wedge, not a budget: widen it if a
-real round ever reaches it; do not tighten it to make the loop feel faster. A
-witnessed kill is restarted from, up to `drive.pass_deadline_retries` per
+real round ever reaches it; do not tighten it to make the loop feel faster.
+The prompt of each documented pass the driver spawns under a deadline
+states the deadline it enforces on that spawn, after the wall-clock cap's
+cut, with its end time in UTC, on the line after the pass role (a person's
+own pass command, and a spawn with no deadline, get no line): plan long
+steps (the validation, the push) to finish before it, and do not pace the
+round to it. A witnessed kill is restarted from, up to `drive.pass_deadline_retries` per
 drive (§ Running it). Past that budget it stops with [`PASS_DEADLINE`](../../protocol/drive-exits.md), because
 "ran out of wall clock" and "the pass is broken" call for different next
 actions — and because a killed pass strands whatever it was doing, so the

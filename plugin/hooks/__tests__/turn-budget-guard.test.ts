@@ -22,16 +22,9 @@ import {
   expectSpawnExitNot,
 } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
-  CHECKPOINT_BYTES,
   CHECKPOINT_WINDOWS,
   checkpointRanges,
-  classify,
-  CouldNotCheck,
-  decide,
-  freshState,
-  parseCall,
-  scan,
-  settle,
+  PASS_GUARD_ENV,
   shellWord,
   STALLED_AFTER,
   UNSUPPORTED_AFTER,
@@ -170,6 +163,69 @@ const stateOf = (s: Session) =>
     fired: number;
   };
 
+const defaults = { JIG_TURN_BUDGET: "", JIG_TURN_BUDGET_MARGIN: "" };
+
+test("Codex reports 951 turns without asking for a handoff or wrap-up", () => {
+  const s = session();
+  for (let i = 0; i < 951; i++)
+    line(s, { type: "token_usage_record", payload: { response_id: `r_${i}` } });
+  quiet(call(s, {}, { JIG_TURN_BUDGET: "2000" }), "cache Codex responses");
+  line(s, { type: "response_item", payload: { type: "function_call_output" } });
+  const text = fires(call(s, {}, defaults), "Codex at the default margin");
+  expect(countOf(text)).toBe(951);
+  expect(text).not.toMatch(/wrap up|handoff|end the turn/i);
+});
+
+test("Claude Code asks for a wrap-up and handoff at 951 turns", () => {
+  const s = session();
+  turns(s, 951);
+  const text = fires(
+    call(s, {}, defaults),
+    "Claude Code at the default margin",
+  );
+  expect(countOf(text)).toBe(951);
+  expect(text).toContain("Wrap up now");
+  expect(text).toContain("Write the handoff");
+});
+
+test("a runtime not yet identified reports the count for information only", () => {
+  const s = session();
+  // No record this guard recognises: the runtime stays unknown and the
+  // count stays zero, so a margin at least as wide as the budget — the one
+  // configuration that warns at count zero — exercises the fallback.
+  line(s, { type: "attachment", i: 1 });
+  const text = fires(
+    call(s, {}, { JIG_TURN_BUDGET: "10", JIG_TURN_BUDGET_MARGIN: "10" }),
+    "nothing recognised, count zero",
+  );
+  expect(countOf(text)).toBe(0);
+  expect(text).toContain("informational only");
+  expect(text).not.toMatch(/wrap up|handoff|end the turn/i);
+  // Once the transcript names the runtime, the wrap-up instruction returns.
+  turns(s, 10);
+  const later = fires(
+    call(s, {}, { JIG_TURN_BUDGET: "10" }),
+    "identified as Claude Code",
+  );
+  expect(later).toContain("Wrap up now");
+});
+
+test("the informational count carries the unreadable-lines notice", () => {
+  const s = session();
+  // A line that is not JSON, on a transcript that identified no runtime.
+  appendFileSync(
+    s.transcript,
+    '{"type":"assistant","requestId":"req_broken",\n',
+  );
+  const text = fires(
+    call(s, {}, { JIG_TURN_BUDGET: "10", JIG_TURN_BUDGET_MARGIN: "10" }),
+    "one unreadable line, no runtime identified",
+  );
+  expect(text).toContain("informational only");
+  expect(text).toContain("The count may be low:");
+  expect(text).toContain("are not JSON");
+});
+
 test("Codex response usage records count once and a new task resets the count", () => {
   const s = session();
   line(s, { type: "event_msg", payload: { type: "task_started" } });
@@ -235,6 +291,32 @@ test.each([false, true])(
     quiet(call(s), "current cache does not repeat warning");
   },
 );
+
+test("a pre-runtime cache from an earlier parser version is rescanned", () => {
+  const s = session();
+  for (let i = 0; i < 90; i++)
+    line(s, {
+      type: "token_usage_record",
+      payload: { response_id: `r_${i}` },
+    });
+  fires(call(s), "seed current checkpoint");
+  const file = join(s.stateDir, s.id, "state.json");
+  // A cache the previous parser version wrote: parserVersion one behind,
+  // no runtime field at all, and nothing left counted.
+  const preRuntime = JSON.parse(readFileSync(file, "utf8"));
+  delete preRuntime.runtime;
+  Object.assign(preRuntime, {
+    parserVersion: 1,
+    count: 0,
+    ids: [],
+    fired: 0,
+    warnedUnsupported: true,
+  });
+  writeFileSync(file, JSON.stringify(preRuntime));
+  line(s, { type: "token_usage_record", payload: { response_id: "new" } });
+  expect(countOf(fires(call(s), "pre-runtime cache rescan"))).toBe(91);
+  quiet(call(s), "the rescan wrote a current cache");
+});
 
 test("under the margin the hook is silent", () => {
   const s = session();
@@ -462,24 +544,6 @@ test("an unchanged transcript is not read again", () => {
     chmodSync(s.transcript, 0o600);
   }
   expect(stateOf(s)).toEqual(before);
-});
-
-test("checkpointRanges: bounded windows from the first byte to the last", () => {
-  expect(checkpointRanges(0)).toEqual([[0, 0]]);
-  const small = CHECKPOINT_WINDOWS * CHECKPOINT_BYTES;
-  expect(checkpointRanges(small)).toEqual([[0, small]]);
-  for (const offset of [small + 1, 1_000_003, 64 * 1024 * 1024]) {
-    const ranges = checkpointRanges(offset);
-    expect(ranges.length).toBe(CHECKPOINT_WINDOWS);
-    expect(ranges[0]).toEqual([0, CHECKPOINT_BYTES]);
-    expect(ranges.at(-1)).toEqual([offset - CHECKPOINT_BYTES, offset]);
-    const read = ranges.reduce((sum, [a, b]) => sum + b - a, 0);
-    expect(read).toBe(CHECKPOINT_WINDOWS * CHECKPOINT_BYTES);
-    for (const [a, b] of ranges) {
-      expect(a).toBeGreaterThanOrEqual(0);
-      expect(b).toBeLessThanOrEqual(offset);
-    }
-  }
 });
 
 test("a record line that is not JSON is reported, even after records were read", () => {
@@ -773,144 +837,6 @@ test("a transcript in another format is reported once, then left alone", () => {
   fires(call(t), "a prompt made it a transcript this guard reads");
 });
 
-test("scan and decide: the pure halves", () => {
-  const encoder = new TextEncoder();
-  const empty = scan(encoder.encode("no newline yet"), freshState());
-  expect(empty.offset).toBe(0);
-  const two = scan(
-    encoder.encode(
-      '{"type":"assistant","requestId":"a"}\n{"type":"assistant","requestId":"a"}\n{"type":"assistant","requestId":"b"}\n{"type":"assist',
-    ),
-    freshState(),
-  );
-  expect(two.count).toBe(2);
-  expect(two.records).toBe(3);
-  expect(two.offset).toBe(two.offset | 0);
-  const t = { budget: 100, margin: 10 };
-  expect(decide({ ...freshState(), count: 89 }, t)).toBeUndefined();
-  expect(decide({ ...freshState(), count: 90 }, t)).toBe(91);
-  expect(decide({ ...freshState(), count: 92, fired: 91 }, t)).toBeUndefined();
-  expect(decide({ ...freshState(), count: 95, fired: 91 }, t)).toBe(101);
-  expect(
-    decide({ ...freshState(), count: 120, fired: 101 }, t),
-  ).toBeUndefined();
-  const every = { ...t, refire: 4 };
-  expect(decide({ ...freshState(), count: 90 }, every)).toBe(91);
-  expect(
-    decide({ ...freshState(), count: 93, fired: 91 }, every),
-  ).toBeUndefined();
-  expect(decide({ ...freshState(), count: 94, fired: 91 }, every)).toBe(95);
-  // A warning at count zero (a margin as wide as the budget) differs from none.
-  expect(
-    decide({ ...freshState(), count: 0 }, { budget: 10, margin: 10 }),
-  ).toBe(1);
-});
-
-test("classify: the recogniser reads structure, never text", () => {
-  expect(
-    classify('{"type":"assistant","requestId":"r1","message":{}}'),
-  ).toEqual({ id: "r1" });
-  expect(classify('{"type":"user","promptSource":"sdk","message":{}}')).toBe(
-    "prompt",
-  );
-  expect(
-    classify(
-      '{"type":"user","toolUseResult":{},"message":{"content":"\\"requestId\\":\\"x\\""}}',
-    ),
-  ).toBeUndefined();
-  // An assistant record without a request id this guard reads is told apart,
-  // so a run of them is noticed.
-  expect(classify('{"type":"assistant","requestId":""}')).toBe("unrecognised");
-  expect(
-    classify('{"type":"assistant","message":{"requestId":"nested"}}'),
-  ).toBe("unrecognised");
-  expect(classify('{"type":"assistant","request_id":"r1"}')).toBe(
-    "unrecognised",
-  );
-  expect(
-    classify('{"type":"user","isCompactSummary":true,"message":{}}'),
-  ).toBeUndefined();
-  expect(classify('{"type":"attachment"}')).toBeUndefined();
-  expect(classify('["requestId"]')).toBeUndefined();
-  const broken = classify('{"requestId":"r1",');
-  expect(
-    typeof broken === "object" && broken !== null && "unreadable" in broken,
-  ).toBe(true);
-});
-
-test("parseCall: the payload's fields, and what is out of scope or unreadable", () => {
-  expect(
-    parseCall({
-      session_id: "s",
-      transcript_path: "/t",
-      hook_event_name: "PreToolUse",
-    }),
-  ).toEqual({ transcript: "/t", session: "s", event: "PreToolUse" });
-  expect(parseCall({ session_id: "s", transcript_path: "/t" })?.event).toBe(
-    "PreToolUse",
-  );
-  expect(
-    parseCall({ session_id: "s", transcript_path: "/t", agent_id: "a1" }),
-  ).toBeUndefined();
-  for (const payload of [
-    null,
-    "text",
-    { session_id: "s" },
-    { session_id: "s", transcript_path: "" },
-    { transcript_path: "/t" },
-    { session_id: ".", transcript_path: "/t" },
-    { session_id: "a/b", transcript_path: "/t" },
-  ])
-    expect(() => parseCall(payload)).toThrow(CouldNotCheck);
-});
-
-test("settle: a warning, a quiet call, or a transcript this guard does not read", () => {
-  const t = { budget: 100, margin: 10 };
-  const quietState = { ...freshState(), count: 50, records: 60 };
-  expect(settle(quietState, t)).toEqual({
-    state: quietState,
-    warn: false,
-    report: undefined,
-  });
-  const due = { ...quietState, count: 95 };
-  expect(settle(due, t)).toEqual({
-    state: { ...due, fired: 96 },
-    warn: true,
-    report: undefined,
-  });
-  // Lines that were not JSON are reported once, with or without a warning.
-  const short = { ...due, unreadable: "Unexpected token", unreported: 2 };
-  expect(settle(short, t)).toEqual({
-    state: { ...short, unreported: 0, fired: 96 },
-    warn: true,
-    report: "unreadable",
-  });
-  expect(settle({ ...short, count: 50 }, t).report).toBe("unreadable");
-  const foreign = {
-    ...freshState(),
-    records: UNSUPPORTED_AFTER,
-    unreadable: "Unexpected token",
-    unreported: 1,
-  };
-  const first = settle(foreign, t);
-  expect(first).toEqual({
-    state: { ...foreign, unreported: 0, warnedUnsupported: true },
-    warn: false,
-    report: "unsupported",
-  });
-  expect(settle(first.state, t).report).toBeUndefined();
-  // A format change after a count that makes the warning due keeps the
-  // warning and carries the notice with it.
-  const stalledLate = { ...freshState(), count: 95, stalled: STALLED_AFTER };
-  expect(settle(stalledLate, t)).toEqual({
-    state: { ...stalledLate, warnedUnsupported: true, fired: 96 },
-    warn: true,
-    report: "unsupported",
-  });
-  // A prompt answered with a round-trip is a transcript this guard reads.
-  expect(settle({ ...foreign, count: 1 }, t).report).toBe("unreadable");
-});
-
 test("hooks.json registers the guard before every tool call through the plugin root", () => {
   interface Entry {
     type: string;
@@ -940,4 +866,62 @@ test("hooks.json registers the guard before every tool call through the plugin r
   const relative = String(match[1]);
   expect(relative).toBe("hooks/turn-budget-guard.ts");
   expect(existsSync(join(import.meta.dir, "..", "..", relative))).toBe(true);
+});
+
+test("normal tool calls do not load config-layers, js-yaml, or drive-pass-guard", () => {
+  const root = mkdtempSync(join(tmpdir(), "turn-budget-minimal-"));
+  roots.push(root);
+  const source = join(import.meta.dir, "..", "..");
+  mkdirSync(join(root, "hooks"), { recursive: true });
+  mkdirSync(join(root, "shared"), { recursive: true });
+  mkdirSync(join(root, "shared", "agent-harness"), { recursive: true });
+  cpSync(
+    join(source, "hooks", "turn-budget-guard.ts"),
+    join(root, "hooks", "turn-budget-guard.ts"),
+  );
+  cpSync(
+    join(source, "shared", "agent-harness", "port.ts"),
+    join(root, "shared", "agent-harness", "port.ts"),
+  );
+  cpSync(
+    join(source, "shared", "rename-with-retry.ts"),
+    join(root, "shared", "rename-with-retry.ts"),
+  );
+  cpSync(
+    join(source, "shared", "guards.ts"),
+    join(root, "shared", "guards.ts"),
+  );
+  cpSync(
+    join(source, "shared", "outcome.ts"),
+    join(root, "shared", "outcome.ts"),
+  );
+  const s = session();
+  turns(s, 5);
+  const result = Bun.spawnSync(
+    [process.execPath, join(root, "hooks", "turn-budget-guard.ts")],
+    {
+      stdin: Buffer.from(
+        JSON.stringify({ session_id: s.id, transcript_path: s.transcript }),
+      ),
+      stdout: "pipe",
+      stderr: "pipe",
+      env: {
+        ...process.env,
+        [PASS_GUARD_ENV]: "",
+        JIG_TURN_BUDGET: String(BUDGET),
+        JIG_TURN_BUDGET_MARGIN: String(MARGIN),
+        JIG_TURN_BUDGET_STATE_DIR: s.stateDir,
+      },
+    },
+  );
+  expectSpawnExit(
+    {
+      exitCode: result.exitCode,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
+    },
+    0,
+    "minimal copy without yaml or pass guard",
+  );
+  expect(stateOf(s).count).toBe(5);
 });

@@ -3102,8 +3102,8 @@ them together.
   rewrites that file loses the entry until the next upgrade writes it again.
   `jig uninstall --machine --yes` removes the entry and the shim. The guard
   counts distinct response ids from Codex token usage records, resets at each
-  task-start event, and warns near the configured budget. The warning does not
-  impose a runtime turn cap.
+  task-start event, and reports the count near the configured budget. Codex
+  has no turn cap, so the hook never asks it to wrap up.
 - **An unattended Codex pass skips hooks nobody approved.** Codex runs only
   trusted hooks, and a headless `codex exec` cannot ask. Approve the guard once
   per Codex home before the first unattended pass (`/hooks` in an interactive
@@ -3144,8 +3144,7 @@ them together.
   model, a family alias or a tier from `routing.models.codex`. `drive.pass_model` is Claude Code's. Both
   skills arm Codex through a terminal tab or its managed background command
   tool; where the host ends children with the session, keep it alive until
-  the drive ends or use an external terminal. The turn-budget hook warns
-  under Codex but imposes no runtime turn cap: the pass deadline
+  the drive ends or use an external terminal. The pass deadline
   (`DRIVE_PR_PASS_TIMEOUT`, 90 minutes by default) is what ends one that runs
   on, so keep it on for a Codex drive.
 
@@ -3422,12 +3421,15 @@ they can; a change that needs a configuration edit is a breaking release (see
 [release](#releases)), and the skill's first step names the edit.
 
 The plugin also registers an [agent-runtime hook](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), the
-turn-budget guard (`hooks/turn-budget-guard.ts`): before every tool call it
-counts the session's agentic turns off the transcript and, within 50 turns of
-the runtime's cap of 1000, hands the agent a wrap-up instruction, so an
-unattended session writes its handoff before the runtime aborts it. It reads
-local files only, lets the call through whenever it cannot count (and says so
-as a hook error), and is off with `JIG_TURN_BUDGET=0`; its knobs are in
+turn-budget guard (`hooks/turn-budget-guard.ts`). Before each tool call it
+counts turns from the transcript. On Claude Code it asks the agent to wrap
+up and write a handoff before the turn cap, by default within 50 turns of
+1000. On Codex the count is informational because Codex has no turn cap.
+OpenCode runs no guard because it has no hook support.
+
+The guard reads local files only. If it cannot count, it reports a hook
+error and lets the call through. Set `JIG_TURN_BUDGET=0` to disable counting.
+The settings are in
 [CONFIGURATION.md § Environment variables](CONFIGURATION.md#environment-variables)
 and the practice is [M1's rung](https://github.com/jig-harness/jig/blob/main/modules/M1-gates-enforcement-ladder/README.md#core-pieces).
 
