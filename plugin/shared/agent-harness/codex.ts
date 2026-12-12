@@ -36,6 +36,7 @@ import type {
   SubagentTranscript,
   TranscriptQuery,
 } from "./port.ts";
+import { CODEX_RUNTIME } from "./port.ts";
 
 const NAME = "codex";
 export const CODEX_NAME = NAME;
@@ -564,12 +565,12 @@ export const codex: AgentHarness = {
   name: NAME,
   label: "Codex",
   program: "codex",
-  runtime: "codex",
+  runtime: CODEX_RUNTIME,
   identify: () => ({
     name: NAME,
     label: "Codex",
     program: "codex",
-    runtime: "codex",
+    runtime: CODEX_RUNTIME,
     versions: null,
   }),
   passCommand: (request: PassRequest) => [

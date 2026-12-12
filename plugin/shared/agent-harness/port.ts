@@ -28,6 +28,18 @@ import type { TokenAnatomy } from "./token-anatomy.ts";
  */
 export type HarnessName = string;
 
+/**
+ * The runtimes Claude Code and Codex identify their own sessions' records by,
+ * as the registry's `harnessOfRuntime` reads them: the value each
+ * implementation's `runtime` field carries. A caller that must name a runtime
+ * before it can afford the loaded registry (the turn-budget guard
+ * classifies a transcript's records on every tool call) holds the names
+ * through these
+ * ([ADR-0026](../../../docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)).
+ */
+export const CLAUDE_CODE_RUNTIME = "claude-code";
+export const CODEX_RUNTIME = "codex";
+
 /** Which account a pass bills against, as a harness reads it from its own login state. */
 export interface AccountIdentity {
   /** The resolved identity (an email address, or an account id when no email is available); `null` when nothing resolved. */
