@@ -1,9 +1,16 @@
 #!/usr/bin/env bun
 /**
- * Turn-budget guard: an agent-runtime hook, run before every tool call, that
- * warns the agent before the runtime's turn cap aborts the session.
+ * Claude Code and Codex run this guard before every tool call. Claude Code
+ * enforces a turn cap, so the guard asks it to wrap up as the cap approaches.
+ * Codex has no turn cap and receives only a count. OpenCode runs no guard.
+ * The wrap-up instruction is only for a runtime the transcript has
+ * identified and the harness registry names as capped: a runtime not yet
+ * identified (nothing recognised in the transcript yet) or one the registry
+ * does not know receives the count for information alone, since the guard
+ * cannot vouch that session aborts at a cap and so never tells it to wrap
+ * up against one.
  *
- * The problem. An agent runtime caps the agentic turns (API round-trips) one
+ * The problem. Claude Code caps the agentic turns (API round-trips) one
  * prompt may take, and a session that reaches the cap is aborted at once:
  * mid-action, with no handoff written and no summary produced. An unattended
  * loop that dies there leaves its successor nothing. The runtime does not warn
@@ -75,6 +82,10 @@
  */
 import { renameWithRetry } from "../shared/rename-with-retry.ts";
 import {
+  CLAUDE_CODE_RUNTIME,
+  CODEX_RUNTIME,
+} from "../shared/agent-harness/port.ts";
+import {
   closeSync,
   existsSync,
   mkdirSync,
@@ -95,7 +106,11 @@ import { isRecord } from "../shared/guards.ts";
  */
 export const PASS_GUARD_ENV = "JIG_DRIVE_PASS_GUARD";
 
+type Runtime = typeof CLAUDE_CODE_RUNTIME | typeof CODEX_RUNTIME;
+
 export interface State {
+  /** The hook payload is shared. The transcript identifies the runtime. */
+  runtime: Runtime | null;
   /** Parser semantics that produced this checkpoint; older caches are rescanned. */
   parserVersion: number;
   /** Bytes of the transcript consumed so far. */
@@ -140,7 +155,7 @@ export interface Thresholds {
 
 const DEFAULT_BUDGET = 1000;
 const DEFAULT_MARGIN = 50;
-const PARSER_VERSION = 1;
+const PARSER_VERSION = 2;
 /**
  * Complete records since the last prompt (or the start) after which a
  * transcript that yielded no round-trip in them is reported as a format this
@@ -174,6 +189,7 @@ function couldNotCheck(reason: string): never {
 export function freshState(): State {
   return {
     parserVersion: PARSER_VERSION,
+    runtime: null,
     offset: 0,
     count: 0,
     fired: 0,
@@ -202,6 +218,13 @@ const isString = (value: unknown): boolean => typeof value === "string";
 /** Each field of a stored state and the check its value must pass. */
 const SHAPE: [keyof State, (value: unknown) => boolean][] = [
   ["parserVersion", (value) => value === PARSER_VERSION],
+  [
+    "runtime",
+    (value) =>
+      value === null ||
+      value === CODEX_RUNTIME ||
+      value === CLAUDE_CODE_RUNTIME,
+  ],
   ["offset", whole],
   ["count", whole],
   ["fired", whole],
@@ -222,8 +245,7 @@ function isState(value: unknown): value is State {
 }
 
 export type Kind =
-  | { id: string }
-  | "prompt"
+  | { runtime: Runtime; id: string | null }
   | "unrecognised"
   | { unreadable: string }
   | undefined;
@@ -232,10 +254,13 @@ function classifyCodex(type: unknown, payload: unknown): Kind {
   if (type === "token_usage_record" && !isRecord(payload))
     return "unrecognised";
   if (!isRecord(payload)) return undefined;
-  if (type === "event_msg" && payload.type === "task_started") return "prompt";
+  if (type === "event_msg" && payload.type === "task_started")
+    return { runtime: CODEX_RUNTIME, id: null };
   if (type === "token_usage_record") {
     const id = payload.response_id;
-    return typeof id === "string" && id !== "" ? { id } : "unrecognised";
+    return typeof id === "string" && id !== ""
+      ? { runtime: CODEX_RUNTIME, id }
+      : "unrecognised";
   }
   return undefined;
 }
@@ -267,9 +292,10 @@ export function classify(line: string): Kind {
   const codex = classifyCodex(type, record.payload);
   if (codex !== undefined) return codex;
   if (type === "assistant" && typeof requestId === "string" && requestId !== "")
-    return { id: requestId };
+    return { runtime: CLAUDE_CODE_RUNTIME, id: requestId };
   if (type === "assistant") return "unrecognised";
-  if (type === "user" && "promptSource" in record) return "prompt";
+  if (type === "user" && "promptSource" in record)
+    return { runtime: CLAUDE_CODE_RUNTIME, id: null };
   return undefined;
 }
 
@@ -285,6 +311,7 @@ export function scan(delta: Uint8Array, state: State): State {
   const text = new TextDecoder().decode(delta.subarray(0, consumed));
   const ids = new Set(state.ids);
   let {
+    runtime,
     count,
     fired,
     records,
@@ -308,7 +335,8 @@ export function scan(delta: Uint8Array, state: State): State {
       continue;
     }
     stalled = 0;
-    if (kind === "prompt") {
+    runtime = kind.runtime;
+    if (kind.id === null) {
       // The runtime restarts its own counter at a prompt, so everything
       // counted so far, the id set included, is discarded.
       ids.clear();
@@ -323,6 +351,7 @@ export function scan(delta: Uint8Array, state: State): State {
   }
   return {
     ...state,
+    runtime,
     offset: state.offset + consumed,
     count,
     fired,
@@ -361,12 +390,24 @@ export function shellWord(path: string): string {
   return `'${path.replaceAll("'", `'\\''`)}'`;
 }
 
-function warning(count: number, budget: number, unreadable?: string): string {
+async function warning(
+  { runtime, count }: State,
+  budget: number,
+  unreadable?: string,
+): Promise<string> {
+  // Load the registry only on calls that reach a reporting threshold.
+  const { harnessOfRuntime } = await import("../shared/agent-harness/index.ts");
+  const usage = `TURN BUDGET: about ${count} of ${budget} agentic turns used.`;
+  const notice =
+    unreadable === undefined ? [] : [`The count may be low: ${unreadable}.`];
+  if (!harnessOfRuntime(runtime)?.capabilities.turnCap)
+    return [usage, "This count is informational only.", ...notice].join("\n");
+
   const remaining = budget - count;
   const urgency =
     remaining <= 0
-      ? "The configured budget is reached or passed: where the runtime enforces a turn cap, the next round-trip may be the one that aborts the session."
-      : `About ${remaining} agentic turns remain in the configured budget; where the runtime enforces a turn cap, it aborts the session mid-action at that point.`;
+      ? "The configured budget is reached or passed. The next round-trip may abort the session."
+      : `About ${remaining} agentic turns remain in the configured budget. At the cap, the runtime aborts the session mid-action.`;
   const driveState = join(
     import.meta.dir,
     "..",
@@ -379,16 +420,14 @@ function warning(count: number, budget: number, unreadable?: string): string {
     ? `Under /jig:drive-pr that is \`bun ${shellWord(driveState)} handoff <PR>\`, whose file is the successor's only resumption point; otherwise a short note where the successor session reads first.`
     : "A short note where the successor session reads first.";
   return [
-    `TURN BUDGET: about ${count} of ${budget} agentic turns used. ${urgency}`,
-    "Where a cap is enforced the abort is hard: no handoff is written, no summary is produced, and what this session holds in memory is lost. A runtime with no turn cap (Codex) never aborts on this count; the budget is then advisory, and the wrap-up below is still the safe course.",
+    `${usage} ${urgency}`,
+    "An aborted session loses its working context and leaves no handoff or summary.",
     "Wrap up now rather than starting new work:",
     "  1. Finish only the step already in flight (a push mid-sequence, a reply already promised).",
     `  2. Write the handoff. ${handoff}`,
     "  3. Report what is done, what remains and the decisions taken, and end the turn.",
     "The count is an estimate from the transcript (distinct API round-trips since the last prompt), not the runtime's own counter: leave headroom.",
-    ...(unreadable === undefined
-      ? []
-      : [`The count may be low: ${unreadable}.`]),
+    ...notice,
   ].join("\n");
 }
 
@@ -638,11 +677,11 @@ async function main(): Promise<number> {
   }
   const t = thresholds();
   if (t === undefined) return 0;
-  checkBudget(payload === undefined ? readPayload() : payload, t);
+  await checkBudget(payload === undefined ? readPayload() : payload, t);
   return 0;
 }
 
-function checkBudget(payload: unknown, t: Thresholds): void {
+async function checkBudget(payload: unknown, t: Thresholds): Promise<void> {
   const call = parseCall(payload);
   if (call === undefined) return;
   const stateFile = stateFileFor(call.session);
@@ -661,7 +700,7 @@ function checkBudget(payload: unknown, t: Thresholds): void {
       `${JSON.stringify({
         hookSpecificOutput: {
           hookEventName: call.event,
-          additionalContext: warning(state.count, t.budget, problem),
+          additionalContext: await warning(state, t.budget, problem),
         },
       })}\n`,
     );

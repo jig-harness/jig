@@ -2762,11 +2762,11 @@ the margin remains. `JIG_TURN_BUDGET`, `JIG_TURN_BUDGET_MARGIN` and
 `JIG_TURN_BUDGET_REFIRE` change those, and a budget of `0` turns the guard
 off; its tests are in `hooks/__tests__/`. Under Codex, the guard counts
 distinct response ids from token usage records since the task-start event
-and gives the same budget warnings
+and reports the count for information
 ([plugin README § Codex notes](../../../README.md#codex-notes)). The hook
-imposes no runtime turn cap; keep the pass deadline enabled for a Codex pass.
+leaves Codex running. Keep the pass deadline enabled for a Codex pass.
 
-**When such a warning fires mid-drive, the round is over.** Finish only the
+**When Claude Code receives a wrap-up warning mid-drive, the round is over.** Finish only the
 step in flight — a push already underway, a reply already promised — then
 `bun "<skill-dir>/scripts/drive-state.ts" handoff [PR]`, report, and end the turn. Starting another
 triage-fix-validate cycle inside the margin buys one more finding and risks

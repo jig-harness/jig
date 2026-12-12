@@ -939,8 +939,9 @@ development and shipped as a version.
   (`hooks/hooks.json` for Claude Code; for Codex, an entry `jig upgrade`
   writes into the Codex home): the turn-budget guard
   (`hooks/turn-budget-guard.ts`),
-  which counts a session's turns before every tool call and, near the
-  runtime's cap, hands the agent a wrap-up instruction. It reads local files
+  which counts turns before every tool call. It asks Claude Code to wrap up
+  near its cap and reports the count for information on Codex. OpenCode
+  runs no guard. The guard reads local files
   only and lets the call through whenever it cannot count. A repository's
   own git hooks (in Jig, `lefthook.yml` at the repository root) run its
   checks on commit and push.

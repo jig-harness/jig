@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.409.1] - 2026-12-12
+
+### Fixed
+
+- Long Codex sessions can keep working when the turn-budget hook reports the count. Only Claude Code gets a request to wrap up before its turn cap.
+
 ## [0.409.0] - 2026-12-12
 
 ### Added
@@ -14799,7 +14805,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.409.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.409.1...HEAD
+[0.409.1]: https://github.com/jig-harness/jig/compare/v0.409.0...v0.409.1
 [0.409.0]: https://github.com/jig-harness/jig/compare/v0.408.2...v0.409.0
 [0.408.2]: https://github.com/jig-harness/jig/compare/v0.408.1...v0.408.2
 [0.408.1]: https://github.com/jig-harness/jig/compare/v0.408.0...v0.408.1
