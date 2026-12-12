@@ -1,5 +1,5 @@
 /** Build an explicit clone-scoped override leaf for fixtures that inspect files. */
-import { mkdirSync } from "node:fs";
+import { lstatSync, mkdirSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { gitIdentityEnv } from "../scripts/lib/proc.ts";
@@ -9,15 +9,29 @@ const fixtureTrees = new Map<string, string>();
 export const fixtureStateTree = (dir: string): string =>
   fixtureTrees.get(dir) ?? process.cwd();
 
+function fastCommonDir(cwd: string): string | null {
+  try {
+    const dotGit = join(cwd, ".git");
+    if (lstatSync(dotGit).isDirectory()) return resolve(dotGit);
+  } catch {
+    // Subdirectory or non-standard git dir: fall back to git rev-parse.
+  }
+  return null;
+}
+
 export function scopedStateDir(root: string, cwd = process.cwd()): string {
-  const git = Bun.spawnSync(["git", "rev-parse", "--git-common-dir"], {
-    cwd,
-    env: gitIdentityEnv(),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  expectSpawnExit(git, 0);
-  const key = cloneKey(resolve(cwd, git.stdout.toString().trim()));
+  let commonDir = fastCommonDir(cwd);
+  if (commonDir === null) {
+    const git = Bun.spawnSync(["git", "rev-parse", "--git-common-dir"], {
+      cwd,
+      env: gitIdentityEnv(),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expectSpawnExit(git, 0);
+    commonDir = resolve(cwd, git.stdout.toString().trim());
+  }
+  const key = cloneKey(commonDir);
   const dir = basename(root) === key ? root : join(root, key);
   mkdirSync(dir, { recursive: true });
   fixtureTrees.set(dir, cwd);

@@ -11,7 +11,7 @@
  * The first two record paths alone, as they always have; only the JSON form
  * records the facts.
  */
-import { fail, readStdinAll } from "../cli.ts";
+import { fail, printCliErr, readStdinAll, writeCliStdout } from "../cli.ts";
 import { parseRoundInput, type RoundFacts } from "./churn-facts.ts";
 import {
   foldRoundPaths,
@@ -100,7 +100,7 @@ export async function recordPathsCommand(
   // never wrong about what the cap actually dropped.
   const distinct = normalizeRoundPathsUncapped(raw);
   if (distinct.length > ROUND_PATHS_MAX_PER_ROUND) {
-    console.error(
+    printCliErr(
       `record-paths: #${pr} round ${store.read().state.rounds} has ${distinct.length} distinct anchor path(s), exceeding the ${ROUND_PATHS_MAX_PER_ROUND}-path cap — ${distinct.length - ROUND_PATHS_MAX_PER_ROUND} dropped and will not feed structuralEscalationDue`,
     );
   }
@@ -135,7 +135,7 @@ export async function recordPathsCommand(
     store.read().state.rounds !== expectedRound &&
     !hasFacts(store.read().state)
   ) {
-    console.error(
+    printCliErr(
       `record-paths: #${pr} is at round ${store.read().state.rounds}, not the round ${expectedRound} this write was bound to — the judged round's facts were withdrawn`,
     );
     return 3;
@@ -174,11 +174,11 @@ export async function recordPathsCommand(
     };
   });
   if (stale) {
-    console.error(
+    printCliErr(
       `record-paths: #${pr} is at round ${store.read().state.rounds}, not the round ${expectedRound} this write was bound to — the judged round's facts were withdrawn`,
     );
     return 3;
   }
-  process.stdout.write(`${JSON.stringify(store.read().state.roundPaths)}\n`);
+  writeCliStdout(`${JSON.stringify(store.read().state.roundPaths)}\n`);
   return 0;
 }

@@ -21,7 +21,7 @@
  * state, like `deadlineRetries`: a file written before the field existed
  * reads as no grant.
  */
-import { fail } from "../cli.ts";
+import { fail, printCliOut } from "../cli.ts";
 import type { StateStore } from "./store.ts";
 
 /** `grant-rounds <PR> --set N [--reset-attempts]`: raise the stored grant to N, never lower it; optionally zero the passes counted on the current head. */
@@ -42,7 +42,7 @@ export async function grantRounds(
       ...(resetAttempts ? { attempts: 0, lastReflectedAttempts: 0 } : {}),
     };
   });
-  console.log(granted);
+  printCliOut(granted);
   return 0;
 }
 

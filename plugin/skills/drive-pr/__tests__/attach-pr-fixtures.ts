@@ -16,9 +16,13 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
+import { worktreePathKey } from "../scripts/lib/state/actor.ts";
 import { stateDirIdentityToken } from "../scripts/lib/state/lease.ts";
+import { freshState } from "../scripts/lib/state/schema.ts";
+import { lockNameOfTreeKey } from "../scripts/lib/state/store.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
-import { putLock } from "./state-rows.ts";
+import { copyAttachClone } from "./scratch-repo-templates.ts";
+import { putLock, readState } from "./state-rows.ts";
 
 const SCRIPTS = join(import.meta.dir, "..", "scripts");
 const ATTACH = join(SCRIPTS, "attach-pr.ts");
@@ -130,30 +134,51 @@ function spawn(cwd: string, argv: string[], env: Record<string, string>): Ran {
   };
 }
 
-/** A clone of a fresh remote whose `feature` branch carries PR #42. */
-export function makeClone(): Clone {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "attach-pr-")));
-  const bin = join(root, "bin");
-  mkdirSync(bin);
-  writeFakeProgram(join(bin, "gh"), FAKE_GH);
+let sharedAttachBin: { bin: string; realGit: string } | null = null;
+function attachBin(): { bin: string; realGit: string } {
+  if (sharedAttachBin !== null) return sharedAttachBin;
   const realGit = Bun.which("git");
   if (!realGit) throw new Error("git is required for attach fixtures");
-  writeFakeProgram(
-    join(bin, "git"),
-    `#!/usr/bin/env bun
+  const bin = mkdtempSync(join(tmpdir(), "attach-pr-bin-"));
+  writeFakeProgram(join(bin, "gh"), FAKE_GH);
+  const gitWrapper =
+    process.platform === "win32"
+      ? `#!/usr/bin/env bun
 const args = process.argv.slice(2);
 const child = Bun.spawnSync([${JSON.stringify(realGit)}, ...args], {stdout: "pipe", stderr: "pipe"});
 let output = child.stdout.toString();
-// Only the known fixture destination is represented as a forge URL.
-// Fetches and pushes still run against the real bare repository.
 if (args.includes("get-url") && child.exitCode === 0) {
   output = output.split("\\n").map(line => line === process.env.FAKE_GIT_REMOTE ? "https://github.com/example/app.git" : line).join("\\n");
 }
 process.stdout.write(output);
 process.stderr.write(child.stderr);
 process.exit(child.exitCode);
-`,
-  );
+`
+      : `#!/bin/sh
+for a in "$@"; do
+  if [ "$a" = "get-url" ]; then
+    out=$(${JSON.stringify(realGit)} "$@") || exit $?
+    printf '%s\\n' "$out" | while IFS= read -r line || [ -n "$line" ]; do
+      if [ "$line" = "$FAKE_GIT_REMOTE" ]; then
+        printf '%s\\n' "https://github.com/example/app.git"
+      else
+        printf '%s\\n' "$line"
+      fi
+    done
+    exit 0
+  fi
+done
+exec ${JSON.stringify(realGit)} "$@"
+`;
+  writeFakeProgram(join(bin, "git"), gitWrapper);
+  sharedAttachBin = { bin, realGit };
+  return sharedAttachBin;
+}
+
+/** A clone of a fresh remote whose `feature` branch carries PR #42. */
+export function makeClone(): Clone {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "attach-pr-")));
+  const { bin, realGit } = attachBin();
   const env: Record<string, string> = {
     ...cleanEnv(),
     PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
@@ -178,25 +203,20 @@ process.exit(child.exitCode);
   };
   const remote = join(root, "example", "app.git");
   mkdirSync(join(root, "example"));
-  git(root, "init", "-q", "--bare", "-b", "main", remote);
   const primary = join(root, "clone");
-  git(root, "clone", "-q", remote, primary);
-  git(primary, "config", "core.hooksPath", join(root, "no-hooks"));
-  // A drive writes its handoff under .context/, which a repository ignores.
-  writeFileSync(join(primary, ".git", "info", "exclude"), ".context/\n");
+  const { head } = copyAttachClone(
+    remote,
+    primary,
+    join(root, "no-hooks"),
+    realGit,
+    env,
+  );
   const commit = (cwd: string, file: string): string => {
     writeFileSync(join(cwd, file), `${file}\n`);
     git(cwd, "add", "-A");
     git(cwd, "commit", "-qm", file);
     return git(cwd, "rev-parse", "HEAD");
   };
-  commit(primary, "seed.txt");
-  git(primary, "push", "-q", "origin", "HEAD:main");
-  git(primary, "switch", "-q", "-c", "feature");
-  const head = commit(primary, "feature.txt");
-  git(primary, "push", "-q", "origin", "feature");
-  git(primary, "switch", "-q", "main");
-  git(primary, "branch", "-q", "-D", "feature");
   // As `drive.ts` exports it: the clone's resolved state leaf and its identity.
   const stateDir = scopedStateDir(join(root, "state"), primary);
   env.DRIVE_PR_STATE_DIR = stateDir;
@@ -266,10 +286,15 @@ export function mergeOpenIn(c: Clone, tree: string): boolean {
 }
 
 /** The drive state of PR #42 as the clone at `cwd` reads it. */
-export function driveState(clone: Clone, cwd: string): Record<string, unknown> {
-  const r = clone.script(cwd, "drive-state.ts", "get", "42");
-  expectSpawnExit(r, 0, "drive-state.ts get 42");
-  return JSON.parse(r.stdout) as Record<string, unknown>;
+export function driveState(
+  clone: Clone,
+  _cwd: string,
+): Record<string, unknown> {
+  const dir = clone.env.DRIVE_PR_STATE_DIR as string;
+  return (
+    readState(dir, "42") ??
+    (freshState(42) as unknown as Record<string, unknown>)
+  );
 }
 
 /** The branch `tree` has checked out, or '' on a detached head. */
@@ -288,17 +313,6 @@ export function plantLiveLock(clone: Clone, name: string): void {
 }
 
 /** The worktree lock's name for `tree`, as `drive.ts` there computes it. */
-export function worktreeLock(clone: Clone, tree: string): string {
-  const store = join(SCRIPTS, "lib", "state", "store.ts");
-  const r = spawn(
-    tree,
-    [
-      process.execPath,
-      "-e",
-      `import { worktreeLockName } from ${JSON.stringify(store)}; console.log(await worktreeLockName());`,
-    ],
-    clone.env,
-  );
-  expectSpawnExit(r, 0, "worktreeLockName");
-  return r.stdout.trim();
+export function worktreeLock(_clone: Clone, tree: string): string {
+  return lockNameOfTreeKey(worktreePathKey(tree));
 }

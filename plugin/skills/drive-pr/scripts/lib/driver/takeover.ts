@@ -51,7 +51,8 @@ import type { HeldItem } from "./../state/schema.ts";
 
 import { gatherWorktreeLeftovers } from "./../worktree-leftovers.ts";
 
-import { drives, driveState } from "./paths.ts";
+import { drives } from "./paths.ts";
+import { runDriveState } from "../state/client.ts";
 
 import { type DriveLock, liveHolder } from "./locks.ts";
 
@@ -197,7 +198,7 @@ function refuse(pr: string, row: DoctorRowJson, ...why: string[]): never {
 
 /** The held batch, read before anything is stopped; refuses when unreadable. */
 async function heldSnapshot(pr: string): Promise<HeldItem[]> {
-  const res = await run(tsArgv(driveState, ["held", pr]), {
+  const res = await runDriveState(["held", pr], {
     stderr: "pipe",
     timeoutSec: helperTimeoutSeconds(),
   });

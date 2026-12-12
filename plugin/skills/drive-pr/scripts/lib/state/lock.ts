@@ -35,7 +35,7 @@ import {
   type ProcessIdentity,
 } from "../../../../../shared/liveness.ts";
 import { poll, PollTimeoutError } from "../../../../../shared/retry.ts";
-import { ExitError, sleep, testPacing } from "../cli.ts";
+import { ExitError, printCliErr, sleep, testPacing } from "../cli.ts";
 import { type DriveDb, driveDb } from "./db.ts";
 import { currentIso, currentMs, parseMs } from "../../../../../shared/time.ts";
 
@@ -101,7 +101,7 @@ export async function pollForLock(
     });
   } catch (error) {
     if (!(error instanceof PollTimeoutError)) throw error;
-    for (const line of refusal) console.error(line);
+    for (const line of refusal) printCliErr(line);
     throw new LockAcquireTimeoutError();
   }
 }
@@ -302,7 +302,7 @@ export function createLock(
     try {
       releaseLockRow(driveDb(stateDir), name, mine);
     } catch (error) {
-      console.error(
+      printCliErr(
         `${label}: could not release ${name} (${error instanceof Error ? error.message : String(error)}); it is broken once its holder is seen gone.`,
       );
     }
@@ -318,12 +318,12 @@ export function createLock(
     try {
       if (renewLockRow(driveDb(stateDir), name, token)) return true;
     } catch (error) {
-      console.error(
+      printCliErr(
         `${label}: could not renew ${name} (${error instanceof Error ? error.message : String(error)}); it is broken if the failures last past the staleness window.`,
       );
       return false;
     }
-    console.error(
+    printCliErr(
       `${label}: lost ${name}: another process replaced it while this one held it.`,
     );
     token = null;
@@ -338,7 +338,7 @@ export function createLock(
       const why = staleReason(seen, staleMinutes * 60_000);
       if (why === null) return false;
       replace = seen;
-      console.error(`${label}: broke a stale lock ${name} (${why})`);
+      printCliErr(`${label}: broke a stale lock ${name} (${why})`);
     }
     const mine = randomBytes(12).toString("hex");
     if (

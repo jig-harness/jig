@@ -63,7 +63,8 @@ import { startHeartbeat } from "./identity.ts";
 import { stateDirIdentityToken } from "./../state/lease.ts";
 import { dbPathFor, driveDb } from "./../state/db.ts";
 
-import { driveState, captureIntentChain, driveTs } from "./paths.ts";
+import { captureIntentChain, driveTs } from "./paths.ts";
+import { runDriveState } from "../state/client.ts";
 
 import { runDriverRounds } from "./rounds.ts";
 
@@ -777,7 +778,7 @@ async function announceRoundBudget(
   // An unreadable stored state is a hard stop, not a zero. Defaulting it would
   // restore exactly the fresh-budget-per-restart hole this closes, on the one
   // path where the evidence has already been lost.
-  const resumedRes = await run(tsArgv(driveState, ["rounds", pr]), {
+  const resumedRes = await runDriveState(["rounds", pr], {
     stderr: "inherit",
   });
   if (resumedRes.code !== 0) {
@@ -854,8 +855,7 @@ async function ensureContinuousHandoff(
   // missing that makes it safe. The probe is read-only and returns empty on a
   // fresh drive.
   if (handoffAt === "never") {
-    const probe = await run(tsArgv(driveState, ["held-keys", pr]), {
-      stdout: "ignore",
+    const probe = await runDriveState(["held-keys", pr], {
       stderr: "ignore",
     });
     if (probe.code !== 0) {

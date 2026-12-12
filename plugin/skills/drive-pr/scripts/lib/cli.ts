@@ -22,6 +22,13 @@ export {
   fail,
   failFrom,
   runMain,
+  writeCliStdout,
+  writeCliStderr,
+  printCliOut,
+  printCliErr,
+  runCliInProcess,
+  type InProcessCliOptions,
+  type InProcessCliResult,
 } from "../../../../shared/cli.ts";
 
 /** The value after an argv flag, or a usage error naming that flag. */

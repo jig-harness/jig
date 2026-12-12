@@ -26,7 +26,7 @@
  * abandoned and may be broken.
  */
 import { randomBytes } from "node:crypto";
-import { ExitError } from "../cli.ts";
+import { ExitError, printCliErr } from "../cli.ts";
 import { driveDb } from "./db.ts";
 import type { PathLock } from "./lock.ts";
 import { currentIso, currentMs, parseMs } from "../../../../../shared/time.ts";
@@ -42,26 +42,26 @@ export function claimStaleMin(): number {
   const raw =
     process.env.DRIVE_PR_CLAIM_STALE_MIN ?? `${CLAIM_STALE_MIN_DEFAULT}`;
   if (!/^[0-9]+$/.test(raw)) {
-    console.error(
+    printCliErr(
       `drive-state.ts: DRIVE_PR_CLAIM_STALE_MIN='${raw}' is not a non-negative integer — using the default (${CLAIM_STALE_MIN_DEFAULT}m) instead of letting it silently make every claim un-reclaimable.`,
     );
     return CLAIM_STALE_MIN_DEFAULT;
   }
   if (raw.length > 12) {
-    console.error(
+    printCliErr(
       `drive-state.ts: DRIVE_PR_CLAIM_STALE_MIN='${raw}' has too many digits to compare safely — using the default (${CLAIM_STALE_MIN_DEFAULT}m) instead of letting an out-of-range value bypass the clamp.`,
     );
     return CLAIM_STALE_MIN_DEFAULT;
   }
   const v = Number.parseInt(raw, 10);
   if (v < 1) {
-    console.error(
+    printCliErr(
       `drive-state.ts: DRIVE_PR_CLAIM_STALE_MIN=${v} is below the safe minimum (1m) — clamping to 1m. Any lower and a claim could be reclaimed before its owner finishes dispatching.`,
     );
     return 1;
   }
   if (v > 1440) {
-    console.error(
+    printCliErr(
       `drive-state.ts: DRIVE_PR_CLAIM_STALE_MIN=${v} exceeds the safe maximum (1440m/24h) — clamping to 1440m. Any higher and an abandoned claim could wedge recovery for longer than any legitimate dispatch would ever run.`,
     );
     return 1440;

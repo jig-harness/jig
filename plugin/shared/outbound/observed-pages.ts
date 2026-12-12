@@ -335,7 +335,7 @@ function aborted(path: string, pagesRead?: number): ObservedRun {
 
 /** The repository a path names itself (`repos/<owner>/<name>/…`), or null for `{owner}/{repo}`. */
 export function namedRepository(path: string): string | null {
-  const m = /^\/?repos\/([^/{}?\s]+)\/([^/{}?\s]+)\//.exec(path);
+  const m = /^\/?repos\/([^/{}?\s]+)\/([^/{}?\s]+)(?:\/|\?|$)/.exec(path);
   return m === null ? null : `${m[1]}/${m[2]}`;
 }
 

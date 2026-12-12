@@ -1,0 +1,11 @@
+---
+release: patch
+---
+
+Reduced per-round subprocess overhead and repeated Git and GitHub CLI polling in the `drive-pr` skill and shared GitHub transport.
+
+### Changed
+
+- `drive-pr` now executes internal `drive-state.ts` reads and mutations and sibling helper invocations (`drive-status.ts` round gates, `reconcile-replied-threads.ts`, `list-unresolved-threads.ts`, `summary-findings.ts`, `mark-ready.ts`, `loop-metrics.ts`, `resolve-thread.ts`, and `unresolve-thread.ts`) in-process instead of spawning nested Bun processes, preserving per-call deadlines, stream isolation, lease fencing, and forge rate-limit accounting.
+- Shared conditional GitHub polling memoizes repository scope resolution per working directory against live Git config content and explicit `owner/repo` paths, and `WaitingEvaluationCache` and `FinalCiWait` pass explicit repository names so repeated status polls avoid redundant `git` subprocesses.
+- Read-only `gh api` calls through Jig's governed GitHub runner now use a direct HTTP transport backed by a cached token from `gh auth token` (or environment credentials) when enabled, falling back cleanly to the `gh` CLI for mutations, unsupported flags, test doubles, or when `JIG_GITHUB_TRANSPORT=gh` is set.

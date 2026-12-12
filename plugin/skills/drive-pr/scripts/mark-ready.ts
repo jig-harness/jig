@@ -87,10 +87,17 @@
  */
 
 import { writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { standaloneReadyCleanup } from "./lib/standalone-ready-cleanup.ts";
-import { fail, isDigits, runMain, sleep, testDelaySeconds } from "./lib/cli.ts";
+import {
+  fail,
+  isDigits,
+  printCliErr,
+  printCliOut,
+  runMain,
+  sleep,
+  testDelaySeconds,
+  writeCliStdout,
+} from "./lib/cli.ts";
 import {
   type MarkReady,
   markReadyDueAfterRound,
@@ -100,15 +107,12 @@ import {
   ghCall,
   helperTimeoutSeconds,
   resolvePr,
-  run,
-  tsArgv,
+  type RunResult,
 } from "./lib/proc.ts";
-
-const here = dirname(fileURLToPath(import.meta.url));
-const driveState = join(here, "drive-state.ts");
+import { runDriveState } from "./lib/state/client.ts";
 
 function usage(): void {
-  console.error(`usage: mark-ready.ts [PR] [--reason TEXT] [--round N]
+  printCliErr(`usage: mark-ready.ts [PR] [--reason TEXT] [--round N]
 
   Marks a DRAFT pull request Ready for review, at most once per PR.
   With PR omitted, resolves the current branch's PR.
@@ -233,7 +237,7 @@ async function takeLease(
   | "taken"
   | "error"
 > {
-  const claim = await run(tsArgv(driveState, ["claim-ready-mark", pr]), {
+  const claim = await runDriveState(["claim-ready-mark", pr], {
     stderr: "inherit",
     timeoutSec: helperTimeoutSeconds(),
   });
@@ -242,7 +246,7 @@ async function takeLease(
   if (out === "already") return "taken";
   const m = /^claimed (\S+)$/.exec(out);
   if (m === null) {
-    console.error(
+    printCliErr(
       `mark-ready.ts: claim-ready-mark answered '${out}', which is neither 'already' nor 'claimed <token>'.`,
     );
     return "error";
@@ -257,10 +261,10 @@ async function commitLease(
   token: string,
   releaseStandalone: () => Promise<void>,
 ): Promise<number> {
-  const rc = await run(
-    tsArgv(driveState, ["commit-ready-mark", pr, "--token", token]),
-    { stdout: "ignore", stderr: "inherit", timeoutSec: helperTimeoutSeconds() },
-  );
+  const rc = await runDriveState(["commit-ready-mark", pr, "--token", token], {
+    stderr: "inherit",
+    timeoutSec: helperTimeoutSeconds(),
+  });
   if (rc.code === 0) await releaseStandalone();
   return rc.code;
 }
@@ -283,12 +287,12 @@ async function claimAndCommit(
 }
 
 /** Whether a durable ready-mark read is unusable as a round number. */
-function unusableMark(res: Awaited<ReturnType<typeof run>>): boolean {
+function unusableMark(res: RunResult): boolean {
   return res.code !== 0 || !isDigits(res.stdout.trim());
 }
 
 /** Why a first read of the durable ready-mark was unusable. */
-function unusableMarkWhy(res: Awaited<ReturnType<typeof run>>): string {
+function unusableMarkWhy(res: RunResult): string {
   return res.code === 0
     ? "the durable value was not a round number"
     : `the state helper exited ${res.code}`;
@@ -302,13 +306,13 @@ async function readDurableMark(pr: string): Promise<string> {
   // decision. Retry an unreadable record before deciding whether there is any
   // transition to perform.
   const readMark = () =>
-    run(tsArgv(driveState, ["ready-marked", pr]), {
+    runDriveState(["ready-marked", pr], {
       stderr: "inherit",
       timeoutSec: helperTimeoutSeconds(),
     });
   let markedRes = await readMark();
   if (unusableMark(markedRes)) {
-    console.error(
+    printCliErr(
       `mark-ready.ts: cannot read the durable ready-mark for PR #${pr} (${unusableMarkWhy(markedRes)}); retrying once.`,
     );
     markedRes = await readMark();
@@ -339,7 +343,7 @@ async function confirmDurableMark(
   // request that was marked Ready from one that is still open now.
   let liveness = await readSnapshot(pr);
   if (liveness.kind === "unreadable") {
-    console.error(
+    printCliErr(
       `mark-ready.ts: cannot confirm liveness for PR #${pr} (${liveness.why}); retrying once.`,
     );
     liveness = await readSnapshot(pr);
@@ -354,11 +358,11 @@ async function confirmDurableMark(
     );
   }
   if (liveness.state !== "OPEN") {
-    console.error(
+    printCliErr(
       `mark-ready.ts: PR #${pr} is ${liveness.state} — nothing to mark Ready (it was recorded`,
     );
-    console.error(`  Ready in round ${markedRaw}, but is no longer open).`);
-    process.stdout.write("not-open\n");
+    printCliErr(`  Ready in round ${markedRaw}, but is no longer open).`);
+    writeCliStdout("not-open\n");
     return 5;
   }
   // A prior call may have completed the durable transition just before it
@@ -366,15 +370,23 @@ async function confirmDurableMark(
   // leases behind. Reconcile those leases on the durable-success path; the
   // cleanup verifies their current holder before removing either row.
   await (await standaloneReadyCleanup(pr))();
-  console.error(
+  printCliErr(
     `mark-ready.ts: PR #${pr} was already marked Ready by this drive (round ${markedRaw}) — not re-marking.`,
   );
-  process.stdout.write("already-marked\n");
+  writeCliStdout("already-marked\n");
   return 0;
 }
 
-async function main(): Promise<number> {
-  const a = parseArgs(process.argv.slice(2));
+export function executeMarkReady(
+  argv: readonly string[] = process.argv.slice(2),
+): Promise<number> {
+  return main(argv);
+}
+
+async function main(
+  argv: readonly string[] = process.argv.slice(2),
+): Promise<number> {
+  const a = parseArgs([...argv]);
   if (a.pr !== "" && !isDigits(a.pr)) {
     usage();
     fail(2, `not a PR number: ${a.pr}`);
@@ -387,10 +399,10 @@ async function main(): Promise<number> {
       fail(1, `mark-ready.ts: ${e instanceof Error ? e.message : String(e)}`);
     }
     if (!markReadyDueAfterRound(markReady, a.round)) {
-      console.error(
+      printCliErr(
         `mark-ready.ts: not due after round ${a.round} (pull_requests.mark_ready: ${markReady})`,
       );
-      console.log("not-due");
+      printCliOut("not-due");
       return 0;
     }
   }
@@ -420,10 +432,10 @@ async function main(): Promise<number> {
     );
   }
   if (snap.state !== "OPEN") {
-    console.error(
+    printCliErr(
       `mark-ready.ts: PR #${pr} is ${snap.state} — nothing to mark Ready.`,
     );
-    process.stdout.write("not-open\n");
+    writeCliStdout("not-open\n");
     return 5;
   }
   if (!snap.draft) {
@@ -457,16 +469,16 @@ async function main(): Promise<number> {
       // converts the PR back to draft in the meantime, a later round would
       // see `readyMarkedRound === 0` and undo that decision. Report the
       // uncertainty instead, exactly as the draft path already does.
-      console.error(
+      printCliErr(
         `mark-ready.ts: PR #${pr} is already Ready for review, and another driver holds the record-keeping lease — leaving it to them.`,
       );
-      process.stdout.write("claimed-by-other\n");
+      writeCliStdout("claimed-by-other\n");
       return 0;
     }
-    console.error(
+    printCliErr(
       `mark-ready.ts: PR #${pr} is already Ready for review — nothing to do.`,
     );
-    process.stdout.write("already-ready\n");
+    writeCliStdout("already-ready\n");
     return 0;
   }
 
@@ -479,11 +491,11 @@ async function main(): Promise<number> {
   // stops, with no lease taken and no event fired — the caller's own later,
   // ordinary (non-record-only) call is what actually owns the transition.
   if (a.recordOnly) {
-    console.error(
+    printCliErr(
       `mark-ready.ts: PR #${pr} is a draft as of this read — --record-only never dispatches,`,
     );
-    console.error("  leaving the transition to a later, ordinary call.");
-    process.stdout.write("still-draft\n");
+    printCliErr("  leaving the transition to a later, ordinary call.");
+    writeCliStdout("still-draft\n");
     return 0;
   }
 
@@ -508,14 +520,14 @@ async function main(): Promise<number> {
     // Another driver holds it. Theirs to finish — and if they die instead the
     // lease goes stale and the next round takes it over, which is why this is
     // safe to leave alone rather than wait on.
-    console.error(
+    printCliErr(
       `mark-ready.ts: another driver holds PR #${pr}'s ready-mark lease — leaving it to them.`,
     );
-    console.error(
+    printCliErr(
       "  Nothing is durably recorded until that driver confirms the transition, so a",
       "\n  driver that dies mid-flight loses the lease to staleness rather than wedging it.",
     );
-    process.stdout.write("claimed-by-other\n");
+    writeCliStdout("claimed-by-other\n");
     return 0;
   }
 
@@ -569,10 +581,9 @@ async function main(): Promise<number> {
   // `ready_for_review` fires on the transition and not on the call, so the
   // realistic worst case is one wasted or erroring API call rather than a
   // second summoned review.
-  const renew = await run(
-    tsArgv(driveState, ["renew-ready-mark", pr, "--token", lease.token]),
+  const renew = await runDriveState(
+    ["renew-ready-mark", pr, "--token", lease.token],
     {
-      stdout: "ignore",
       stderr: "inherit",
       timeoutSec: helperTimeoutSeconds(),
     },
@@ -589,10 +600,9 @@ async function main(): Promise<number> {
       // with time. This process still holds a VALID lease — the token was never
       // checked — so release it and surface the real failure instead of
       // abandoning it to expire.
-      const released = await run(
-        tsArgv(driveState, ["release-ready-mark", pr, "--token", lease.token]),
+      const released = await runDriveState(
+        ["release-ready-mark", pr, "--token", lease.token],
         {
-          stdout: "ignore",
           stderr: "inherit",
           timeoutSec: helperTimeoutSeconds(),
         },
@@ -610,13 +620,13 @@ async function main(): Promise<number> {
             ]),
       );
     }
-    console.error(
+    printCliErr(
       `mark-ready.ts: PR #${pr}'s ready-mark lease was reclaimed before this call could use it —`,
     );
-    console.error(
+    printCliErr(
       "  not firing the event. The driver that reclaimed it owns the transition now.",
     );
-    process.stdout.write("claimed-by-other\n");
+    writeCliStdout("claimed-by-other\n");
     return 0;
   }
 
@@ -642,27 +652,26 @@ async function main(): Promise<number> {
     // either way: the transition can never apply to a PR that is no longer
     // open.
     if (after.kind === "ok" && after.state !== "OPEN") {
-      const released = await run(
-        tsArgv(driveState, ["release-ready-mark", pr, "--token", lease.token]),
+      const released = await runDriveState(
+        ["release-ready-mark", pr, "--token", lease.token],
         {
-          stdout: "ignore",
           stderr: "inherit",
           timeoutSec: helperTimeoutSeconds(),
         },
       );
-      console.error(
+      printCliErr(
         `mark-ready.ts: PR #${pr} is ${after.state} — the 'gh pr ready' request cannot have`,
       );
-      console.error(
+      printCliErr(
         "  applied to an open draft that no longer exists. Nothing to mark.",
       );
       if (released.code !== 0) {
-        console.error(
+        printCliErr(
           "  The lease could NOT be released — it will age out on its own; no retry is owed",
         );
-        console.error("  regardless, since the PR is no longer open.");
+        printCliErr("  regardless, since the PR is no longer open.");
       }
-      process.stdout.write("not-open\n");
+      writeCliStdout("not-open\n");
       return 5;
     }
     if (after.kind === "ok" && !after.draft) {
@@ -675,16 +684,16 @@ async function main(): Promise<number> {
           "may re-derive it from the live flag. Re-run once the state store is writable.",
         );
       }
-      console.error(
+      printCliErr(
         `mark-ready.ts: 'gh pr ready ${pr}' exited ${ready.code}, but the PR is Ready — the`,
       );
-      console.error(
+      printCliErr(
         "  request landed and the response did not. Recorded as marked rather than retried,",
       );
-      console.error(
+      printCliErr(
         "  so the event is not fired a second time against reviewers that already saw it.",
       );
-      process.stdout.write("marked\n");
+      writeCliStdout("marked\n");
       return 0;
     }
     const detail = ready.stderr.trim();
@@ -742,14 +751,14 @@ async function main(): Promise<number> {
     );
   }
 
-  console.error(
+  printCliErr(
     `mark-ready.ts: PR #${pr} marked Ready for review${a.reason === "" ? "" : ` — ${a.reason}`}.`,
   );
-  console.error(
+  printCliErr(
     "  Reviewers that skip drafts (CodeRabbit) now see a head this drive has already worked.",
   );
-  process.stdout.write("marked\n");
+  writeCliStdout("marked\n");
   return 0;
 }
 
-runMain("mark-ready.ts", main);
+if (import.meta.main) runMain("mark-ready.ts", () => executeMarkReady());

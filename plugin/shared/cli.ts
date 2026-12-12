@@ -4,10 +4,248 @@
  * point needs. Process spawning lives in `proc.ts`.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { setTimeout as sleepMs } from "node:timers/promises";
 import { failureFields } from "./errors.ts";
 import { guardStderr, log, logEnabled, setLogScript } from "./log.ts";
 import type { Failure } from "./outcome.ts";
+import { currentMs } from "./time.ts";
+
+interface CliIoScope {
+  stdin: string | undefined;
+  deadlineAt: number | undefined;
+  env: NodeJS.ProcessEnv | undefined;
+  onStdout: (chunk: string) => void;
+  onStderr: (chunk: string) => void;
+}
+
+const cliIoStorage = new AsyncLocalStorage<CliIoScope>();
+
+/**
+ * Clamp `timeoutSec` to the active in-process CLI scope's remaining deadline
+ * (if any). Returns `0` when the scope's deadline has already elapsed.
+ */
+function effectiveCliTimeoutSec(
+  timeoutSec: number | undefined,
+): number | undefined {
+  const deadlineAt = cliIoStorage.getStore()?.deadlineAt;
+  if (deadlineAt === undefined) return timeoutSec;
+  const remaining = Math.max(0, Math.ceil((deadlineAt - currentMs()) / 1000));
+  if (remaining === 0) return 0;
+  return timeoutSec === undefined ? remaining : Math.min(timeoutSec, remaining);
+}
+
+/**
+ * Return `env` when explicitly supplied, or the active in-process CLI scope's
+ * inherited environment (if any) so child spawns inside `runCliInProcess`
+ * observe the same environment a subprocess child would.
+ */
+function effectiveCliEnv(
+  env: NodeJS.ProcessEnv | undefined,
+): NodeJS.ProcessEnv | undefined {
+  return env ?? cliIoStorage.getStore()?.env;
+}
+
+/** Write raw text to stdout, or to the active in-process capture scope. */
+export function writeCliStdout(text: string): void {
+  const scope = cliIoStorage.getStore();
+  if (scope !== undefined) {
+    scope.onStdout(text);
+    return;
+  }
+  process.stdout.write(text);
+}
+
+/** Write raw text to stderr, or to the active in-process capture scope. */
+export function writeCliStderr(text: string): void {
+  const scope = cliIoStorage.getStore();
+  if (scope !== undefined) {
+    scope.onStderr(text);
+    return;
+  }
+  guardStderr();
+  try {
+    process.stderr.write(text);
+  } catch {
+    // Standard error is unusable; the exit code still carries the outcome.
+  }
+}
+
+/** Print one line to stdout (`console.log` equivalent), respecting in-process capture. */
+export function printCliOut(line: string | number): void {
+  writeCliStdout(`${line}\n`);
+}
+
+/** Print one line to stderr (`console.error` equivalent), respecting in-process capture. */
+export function printCliErr(...parts: readonly string[]): void {
+  writeCliStderr(`${parts.join(" ")}\n`);
+}
+
+export interface InProcessCliOptions {
+  stdin?: string;
+  stderr?: "pipe" | "inherit" | "ignore";
+  timeoutSec?: number;
+  env?: NodeJS.ProcessEnv;
+}
+
+export interface InProcessCliResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  bufferExceeded: boolean;
+  spawnFailed: boolean;
+  stderrTail: string;
+}
+
+function resolveRunScope<
+  O extends { timeoutSec?: number; env?: NodeJS.ProcessEnv },
+>(
+  rawOpts: O,
+): { expired: true; result: InProcessCliResult } | { expired: false; opts: O } {
+  const effective = effectiveCliTimeoutSec(rawOpts.timeoutSec);
+  if (effective === 0) {
+    return {
+      expired: true,
+      result: {
+        code: 124,
+        stdout: "",
+        stderr: "",
+        timedOut: true,
+        bufferExceeded: false,
+        spawnFailed: false,
+        stderrTail: "",
+      },
+    };
+  }
+  const effectiveEnv = effectiveCliEnv(rawOpts.env);
+  if (effective === rawOpts.timeoutSec && effectiveEnv === rawOpts.env) {
+    return { expired: false, opts: rawOpts };
+  }
+  return {
+    expired: false,
+    opts: {
+      ...rawOpts,
+      ...(effective === undefined ? {} : { timeoutSec: effective }),
+      ...(effectiveEnv === undefined ? {} : { env: effectiveEnv }),
+    },
+  };
+}
+
+/**
+ * Wrap a process or forge runner so calls executed inside `runCliInProcess`
+ * inherit its remaining deadline and scoped environment.
+ */
+export function withRunScope<T, O extends { timeoutSec?: number }>(
+  fn: (argv: string[], opts: O) => Promise<T>,
+): (argv: string[], opts: O) => Promise<T> {
+  return (argv, rawOpts) => {
+    const scoped = resolveRunScope(rawOpts as O & { env?: NodeJS.ProcessEnv });
+    if (scoped.expired) {
+      return Promise.resolve(scoped.result as unknown as T);
+    }
+    return fn(argv, scoped.opts as O);
+  };
+}
+
+function computeScopeDeadline(
+  timeoutSec: number | undefined,
+  parentDeadline: number | undefined,
+): number | undefined {
+  const ownDeadline =
+    timeoutSec === undefined
+      ? undefined
+      : currentMs() + Math.max(0, timeoutSec) * 1000;
+  if (parentDeadline !== undefined && ownDeadline !== undefined) {
+    return Math.min(parentDeadline, ownDeadline);
+  }
+  return ownDeadline ?? parentDeadline;
+}
+
+function makeStderrWriter(
+  stderrMode: "pipe" | "inherit" | "ignore",
+  parentScope: CliIoScope | undefined,
+  errChunks: string[],
+): (chunk: string) => void {
+  if (stderrMode === "ignore") return () => undefined;
+  if (stderrMode === "pipe") return (chunk) => void errChunks.push(chunk);
+  if (parentScope !== undefined) return (chunk) => parentScope.onStderr(chunk);
+  return (chunk) => {
+    guardStderr();
+    try {
+      process.stderr.write(chunk);
+    } catch {
+      // Standard error is unusable; the exit code still carries the outcome.
+    }
+  };
+}
+
+function expiredCliResult(): InProcessCliResult {
+  return {
+    code: 124,
+    stdout: "",
+    stderr: "",
+    timedOut: true,
+    bufferExceeded: false,
+    spawnFailed: false,
+    stderrTail: "",
+  };
+}
+
+/**
+ * Run a CLI entry function in-process with isolated stdout/stderr/stdin
+ * capture via `AsyncLocalStorage` (never mutating `process.stdout`,
+ * `process.stderr`, `process.stdin`, `process.env`, or `process.cwd()`).
+ */
+export async function runCliInProcess(
+  fn: () => Promise<number>,
+  opts: InProcessCliOptions = {},
+): Promise<InProcessCliResult> {
+  const parentScope = cliIoStorage.getStore();
+  const deadlineAt = computeScopeDeadline(
+    opts.timeoutSec,
+    parentScope?.deadlineAt,
+  );
+  if (deadlineAt !== undefined && currentMs() >= deadlineAt) {
+    return expiredCliResult();
+  }
+  const outChunks: string[] = [];
+  const errChunks: string[] = [];
+  const scope: CliIoScope = {
+    stdin: opts.stdin,
+    deadlineAt,
+    env: opts.env ?? parentScope?.env,
+    onStdout: (chunk) => void outChunks.push(chunk),
+    onStderr: makeStderrWriter(opts.stderr ?? "pipe", parentScope, errChunks),
+  };
+  const code = await executeInCliScope(scope, fn);
+  const expired =
+    deadlineAt !== undefined && code !== 0 && currentMs() >= deadlineAt;
+  const stderr = errChunks.join("");
+  return {
+    code: expired ? 124 : code,
+    stdout: outChunks.join(""),
+    stderr,
+    timedOut: expired,
+    bufferExceeded: false,
+    spawnFailed: false,
+    stderrTail: stderr.trimEnd(),
+  };
+}
+
+async function executeInCliScope(
+  scope: CliIoScope,
+  fn: () => Promise<number>,
+): Promise<number> {
+  try {
+    return await cliIoStorage.run(scope, fn);
+  } catch (error) {
+    if (error instanceof ExitError) return error.code;
+    const msg = error instanceof Error ? error.message : String(error);
+    scope.onStderr(`${msg}\n`);
+    return 1;
+  }
+}
 
 /**
  * Exit codes travel as exceptions so `main()` can return them in one place.
@@ -27,6 +265,11 @@ export class ExitError extends Error {
  * that follows must not become a reporting error instead.
  */
 function printLines(lines: readonly string[]): void {
+  const scope = cliIoStorage.getStore();
+  if (scope !== undefined) {
+    for (const line of lines) scope.onStderr(`${line}\n`);
+    return;
+  }
   guardStderr();
   for (const line of lines) {
     try {
@@ -171,6 +414,8 @@ export function shellQuote(s: string): string {
  * defend against.
  */
 export async function readStdinAll(): Promise<string> {
+  const scope = cliIoStorage.getStore();
+  if (scope !== undefined) return scope.stdin ?? "";
   process.stdin.setEncoding("utf8");
   let s = "";
   for await (const chunk of process.stdin) s += chunk;

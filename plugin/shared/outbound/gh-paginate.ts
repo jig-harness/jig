@@ -45,6 +45,7 @@
  */
 import { apiRoute, apiRouteAt, splitHeaders } from "./github-budget.ts";
 import { nextLink } from "./github-answer.ts";
+import { linkNext } from "./paging.ts";
 import { type OutboundFailure, outboundFailure } from "./failure.ts";
 import type { GhRun } from "./github.ts";
 import { isRecord } from "../guards.ts";
@@ -139,6 +140,40 @@ function hostOf(
   return (env.GH_HOST ?? "github.com").toLowerCase();
 }
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+/** Allowed loopback or https override origin for `JIG_GITHUB_API_URL`, or null when unset/invalid. */
+function overrideApiOrigin(
+  env: Record<string, string | undefined>,
+): string | null {
+  const raw = env.JIG_GITHUB_API_URL?.trim() ?? "";
+  if (raw === "" || !URL.canParse(raw)) return null;
+  const at = new URL(raw);
+  if (at.username !== "" || at.password !== "") return null;
+  if (at.protocol === "https:") return at.origin;
+  if (at.protocol === "http:" && LOOPBACK_HOSTS.has(at.hostname)) {
+    return at.origin;
+  }
+  return null;
+}
+
+function nextLinkFor(
+  headers: Headers | null,
+  host: string,
+  env: Record<string, string | undefined>,
+): string | null {
+  const override = overrideApiOrigin(env);
+  if (override !== null) {
+    const url = linkNext(headers);
+    if (url === null || !URL.canParse(url)) return null;
+    const at = new URL(url);
+    return at.origin === override && at.username === "" && at.password === ""
+      ? url
+      : null;
+  }
+  return nextLink(headers, host);
+}
+
 /**
  * The next page a REST answer's `Link` header names, when it is on the API
  * origin of the host a call in `env` sends to (`GH_HOST`, else github.com).
@@ -147,7 +182,7 @@ export function nextPageUrl(
   headers: Headers | null,
   env: Record<string, string | undefined> = process.env,
 ): string | null {
-  return nextLink(headers, hostOf([], env));
+  return nextLinkFor(headers, hostOf([], env), env);
 }
 
 /** The cursor of the next page: the first `pageInfo` in the answer, in document order, when it says there is one. */
@@ -269,7 +304,7 @@ function restPlan(
   return {
     first: [...first, "--include"],
     next: (headers) => {
-      const url = nextLink(headers, host);
+      const url = nextLinkFor(headers, host, env);
       if (url === null) return null;
       const rest = [...args];
       rest[at] = url;
