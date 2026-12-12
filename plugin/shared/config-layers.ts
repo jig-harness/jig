@@ -782,7 +782,7 @@ export function mergeLayers(
 function envLayerKey(env: Env): string {
   const keys = Object.keys(env)
     .filter((name) => name.startsWith(ENV_PREFIX) && env[name] !== undefined)
-    .sort();
+    .sort((left, right) => left.localeCompare(right));
   if (keys.length === 0) return "";
   return keys.map((name) => `${name}=${env[name]}`).join("\0");
 }
