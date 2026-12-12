@@ -111,10 +111,13 @@ export interface Component<A = unknown> extends CommandComponent<A> {
   /** Its command's name (`jig gc`) and its name to the verbs (`jig install gc`). */
   readonly name: string;
   /**
-   * A stricter parser for the same command, for a check that only the winning
-   * value of a repeated option has to meet; with `strictArguments`.
+   * A stricter parser for the same command (or a lazy factory building it on
+   * demand), for a check that only the winning value of a repeated option has
+   * to meet; with `strictArguments`.
    */
-  readonly strictCommand?: Parser<"sync", A, unknown>;
+  readonly strictCommand?:
+    | Parser<"sync", A, unknown>
+    | (() => Parser<"sync", A, unknown>);
   /**
    * The command line to parse again with `strictCommand`, or null when the
    * parsed `args` need no second parse.

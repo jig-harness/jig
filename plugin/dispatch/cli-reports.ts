@@ -3,13 +3,9 @@
  * history: the sweep count (`sweeps-command.ts`) and the capacity report
  * (`capacity-command.ts`); `cli.ts` places them.
  */
-import { type InferValue, or } from "../shared/vendor/optique.mjs";
-import { capacity, capacityMain } from "./capacity-command.ts";
-import { sweeps, sweepsMain } from "./sweeps-command.ts";
-
-export const reports = or(sweeps, capacity);
-
-export type ReportArguments = InferValue<typeof reports>;
+import { capacityMain } from "./capacity-command.ts";
+import type { ReportArguments } from "./command.ts";
+import { sweepsMain } from "./sweeps-command.ts";
 
 /** Run the report `args` names; the exit code. */
 export function reportMain(args: ReportArguments): number {

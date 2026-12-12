@@ -19,20 +19,12 @@ import {
   appTokenDir,
   cachedAppCredentials,
 } from "../skills/do-item/scripts/lib/tracker/linear-app-token.ts";
+import { type BudgetArguments, budgetCommand } from "./command.ts";
 import {
   type ProviderAccountSpend,
   providerAccountSpend,
   providerLine,
 } from "./provider-accounts.ts";
-import {
-  command,
-  type InferValue,
-  message,
-  object,
-  option,
-  optional,
-  string,
-} from "../shared/vendor/optique.mjs";
 
 let applications: Set<string> | undefined;
 
@@ -43,25 +35,6 @@ function labelOf(system: string, credential: string): string | null {
   applications ??= cachedAppCredentials(appTokenDir(process.env));
   return applications.has(credential) ? "the Linear application's token" : null;
 }
-
-const budgetCommand = command(
-  "budget",
-  object({
-    hours: optional(
-      option("--hours", string({ metavar: "HOURS" }), {
-        description: message`Hours of totals to show, from 1 to 168; default 24. Hour buckets that overlap the interval are included.`,
-      }),
-    ),
-    json: option("--json", {
-      description: message`Print balances and operation, caller and repository totals as JSON.`,
-    }),
-  }),
-  {
-    brief: message`Show what outside calls spent, by operation, caller and repository, and each provider account's day against its cap.`,
-  },
-);
-
-type BudgetArguments = InferValue<typeof budgetCommand>;
 
 /** The calls each system had no credential for, with who made them: they spent nothing, so they are no credential's spending. */
 function noCredentialGroups(rows: readonly LedgerRow[]) {
