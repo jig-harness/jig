@@ -18,7 +18,6 @@
  */
 import { createHash } from "node:crypto";
 import {
-  existsSync,
   lstatSync,
   readdirSync,
   readFileSync,
@@ -344,39 +343,6 @@ export function readCodexLocalMarketplace(
   return typeof entry.source === "string" && entry.source !== ""
     ? { root: entry.source, git: false }
     : null;
-}
-
-/**
- * Reads Codex's `jig@jig` cache directory directly when `config.toml`
- * registers both the plugin and a Git `jig` marketplace and the cache holds
- * exactly one version folder; multiple or missing versions return null so
- * callers ask `codex plugin list --json`.
- */
-export function readCodexLocalInstall(
-  codexHome?: string,
-  env: NodeJS.ProcessEnv = process.env,
-): LocalInstall | null {
-  const home = codexHomeOf(codexHome, env);
-  const config = readCodexToml(home);
-  const plugins = mappingOf(config?.plugins);
-  const plugin = plugins === null ? null : mappingOf(plugins[LOCAL_PLUGIN_ID]);
-  if (plugin === null || plugin.enabled !== true) return null;
-  const jigMarket = mappingOf(mappingOf(config?.marketplaces)?.jig);
-  if (jigMarket === null || jigMarket.source_type !== "git") return null;
-  const cacheDir = join(home, "plugins", "cache", "jig", "jig");
-  let versions: string[];
-  try {
-    versions = readdirSync(cacheDir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
-      .map((entry) => entry.name);
-  } catch (error) {
-    return debugFallback(error, `cannot list ${cacheDir}`);
-  }
-  if (versions.length !== 1) return null;
-  const version = versions[0] as string;
-  const directory = join(cacheDir, version);
-  if (!existsSync(join(directory, "jig.ts"))) return null;
-  return { directory, inPlace: false, version };
 }
 
 /** The newest commits whose trailers are read for a recorded version. */

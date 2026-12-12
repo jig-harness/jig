@@ -52,7 +52,6 @@ import {
   type LocalInstall,
   readClaudeLocalInstall,
   readClaudeLocalMarketplace,
-  readCodexLocalInstall,
   readCodexLocalMarketplace,
   type Refusal,
   verifyReleased,
@@ -440,10 +439,9 @@ function candidateSpecs(
     specs.push({
       tool: "codex",
       program: programs.codex,
-      localOf: () =>
-        registryEnv === null
-          ? null
-          : readCodexLocalInstall(codexHome, registryEnv),
+      // config.toml records whether the plugin is enabled, but not which
+      // cached version Codex selected. Ask Codex for that authoritative value.
+      localOf: () => null,
       installOf: (value) => {
         const directory = codexPluginDirectory(value, codexHome);
         // The cache folder is named after the version the tool reports.

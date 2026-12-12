@@ -22,7 +22,6 @@ import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import {
   readClaudeLocalInstall,
   readClaudeLocalMarketplace,
-  readCodexLocalInstall,
   readCodexLocalMarketplace,
 } from "../released-copy.ts";
 
@@ -126,7 +125,7 @@ function writeClaudeManifests(
   );
 }
 
-test("local readers parse valid Claude and Codex metadata and return null on malformed or ambiguous files", () => {
+test("local readers parse valid Claude and Codex marketplace metadata and return null on malformed files", () => {
   const root = scratch();
   const claudeDir = join(root, ".claude");
   const pluginsDir = join(claudeDir, "plugins");
@@ -173,7 +172,7 @@ test("local readers parse valid Claude and Codex metadata and return null on mal
   writeFileSync(join(pluginsDir, "known_marketplaces.json"), "{broken");
   expect(readClaudeLocalMarketplace(env)).toBeNull();
 
-  // Codex: single version directory + git marketplace in config.toml.
+  // Codex config identifies the marketplace, but not the active plugin version.
   const codexHome = join(root, ".codex");
   const codexCopy = join(codexHome, "plugins", "cache", "jig", "jig", "1.2.3");
   mkdirSync(codexCopy, { recursive: true });
@@ -185,36 +184,10 @@ test("local readers parse valid Claude and Codex metadata and return null on mal
     join(codexHome, "config.toml"),
     `[plugins."jig@jig"]\nenabled = true\n\n[marketplaces.jig]\nsource_type = "git"\nsource = "https://github.com/jig-harness/jig.git"\nref = "latest"\n`,
   );
-  expect(readCodexLocalInstall(codexHome, {})).toEqual({
-    directory: codexCopy,
-    inPlace: false,
-    version: "1.2.3",
-  });
   expect(readCodexLocalMarketplace(codexHome, {})).toEqual({
     root: codexClone,
     git: true,
   });
-
-  // A cache directory alone is not an enabled plugin installation.
-  writeFileSync(
-    join(codexHome, "config.toml"),
-    `[plugins."jig@jig"]\nenabled = false\n\n[marketplaces.jig]\nsource_type = "git"\n`,
-  );
-  expect(readCodexLocalInstall(codexHome, {})).toBeNull();
-  writeFileSync(
-    join(codexHome, "config.toml"),
-    `[plugins."jig@jig"]\nenabled = true\n\n[marketplaces.jig]\nsource_type = "git"\n`,
-  );
-
-  // Multiple cached versions are ambiguous -> null so callers ask `codex`.
-  mkdirSync(join(codexHome, "plugins", "cache", "jig", "jig", "1.2.4"), {
-    recursive: true,
-  });
-  expect(readCodexLocalInstall(codexHome, {})).toBeNull();
-
-  const nonRegularHome = join(root, "non-regular-codex");
-  mkdirSync(join(nonRegularHome, "config.toml"), { recursive: true });
-  expect(readCodexLocalInstall(nonRegularHome, {})).toBeNull();
 
   writeFileSync(
     join(codexHome, "config.toml"),
@@ -272,7 +245,7 @@ test.skipIf(POSIX)(
 );
 
 test.skipIf(POSIX)(
-  "launcher verifies and runs a released Codex plugin from local config and cache without spawning codex",
+  "launcher asks Codex for the active version even when its cache has one directory",
   () => {
     const root = scratch();
     const log = join(root, "runs.log");
@@ -289,9 +262,15 @@ test.skipIf(POSIX)(
       `[plugins."jig@jig"]\nenabled = true\n\n[marketplaces.jig]\nsource_type = "git"\nsource = "https://github.com/jig-harness/jig.git"\nref = "latest"\n`,
     );
     const { launcher, config } = installedLauncher(root);
-    const trap = join(root, "codex");
-    const marker = join(root, "trap.log");
-    writeTrapProgram(trap, marker);
+    const codex = join(root, "codex");
+    const marker = join(root, "codex.log");
+    writeFakeProgram(
+      codex,
+      `#!/usr/bin/env bun
+require("node:fs").appendFileSync(${JSON.stringify(marker)}, process.argv.slice(2).join(" ") + "\\n");
+console.log(JSON.stringify({ installed: [{ pluginId: "jig@jig", version: "1.2.3" }] }));
+`,
+    );
 
     const result = Bun.spawnSync(
       [
@@ -299,7 +278,7 @@ test.skipIf(POSIX)(
         "--no-env-file",
         `--config=${config}`,
         launcher,
-        `--codex=${trap}`,
+        `--codex=${codex}`,
         "--",
         "gc",
         "--scheduled",
@@ -319,7 +298,7 @@ test.skipIf(POSIX)(
     );
     expectSpawnExit(result, 0);
     expect(readFileSync(log, "utf8").trim()).toBe("gc --scheduled");
-    expect(existsSync(marker)).toBe(false);
+    expect(readFileSync(marker, "utf8")).toContain("plugin list --json");
   },
 );
 
