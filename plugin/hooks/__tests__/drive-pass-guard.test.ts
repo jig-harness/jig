@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import {
   commandFromPayload,
+  PASS_GUARD_ENV,
   refusalFor,
   refusalFromPayload,
 } from "../../shared/drive-pass-guard.ts";
+import { PASS_GUARD_ENV as HOOK_PASS_GUARD_ENV } from "../turn-budget-guard.ts";
 
 const pass = { JIG_DRIVE_PASS_GUARD: "1" };
 
@@ -469,4 +471,8 @@ test.each([
   'gh api "repos/o/r/pulls?head=$HEAD" -X GET -f state=open',
 ])("reads and readable write targets stay allowed (%s)", (command) => {
   expect(refusalFor(command, pass)).toBeNull();
+});
+
+test("the flag is the one the turn-budget guard reads", () => {
+  expect(PASS_GUARD_ENV).toBe(HOOK_PASS_GUARD_ENV);
 });

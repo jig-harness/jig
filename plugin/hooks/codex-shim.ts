@@ -32,6 +32,32 @@ export const BUNFIG = "bunfig.toml";
 /** Marker identifying a guard module that can be executed in-process. */
 const IN_PROCESS_MARKER = "export async function runGuard(";
 
+/** An error's own message, for the lines this script prints when it fails. */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Run the guard in this process when it can be; null when it cannot, so the
+ * command path below gets the chance it always had.
+ */
+async function inProcessExit(guard: string): Promise<number | null> {
+  try {
+    const mod = (await import(pathToFileURL(guard).href)) as {
+      runGuard?: () => Promise<number>;
+    };
+    if (typeof mod.runGuard === "function") return await mod.runGuard();
+  } catch (error) {
+    // A guard that is present but fails to load would die as an unhandled
+    // rejection with no actionable message, so the cause and the fix are
+    // named here and the command path follows.
+    console.error(
+      `jig turn-budget guard: cannot import ${guard} in-process (${messageOf(error)}); run \`jig upgrade --codex\``,
+    );
+  }
+  return null;
+}
+
 async function main(): Promise<number> {
   const pointer = join(dirname(import.meta.path), POINTER);
   let guard: string;
@@ -39,21 +65,24 @@ async function main(): Promise<number> {
     guard = readFileSync(pointer, "utf8").trim();
   } catch (error) {
     console.error(
-      `jig turn-budget guard: cannot read ${pointer} (${error instanceof Error ? error.message : String(error)}); run \`jig upgrade --codex\``,
+      `jig turn-budget guard: cannot read ${pointer} (${messageOf(error)}); run \`jig upgrade --codex\``,
     );
     return 1;
   }
   let source: string | null = null;
   try {
     source = readFileSync(guard, "utf8");
-  } catch {
+  } catch (error) {
+    // Best effort: the command path below still runs the guard, but the
+    // reason this copy cannot be considered in-process is not swallowed.
+    console.error(
+      `jig turn-budget guard: cannot read ${guard} (${messageOf(error)}); trying it as a command`,
+    );
     source = null;
   }
   if (source?.includes(IN_PROCESS_MARKER)) {
-    const mod = (await import(pathToFileURL(guard).href)) as {
-      runGuard?: () => Promise<number>;
-    };
-    if (typeof mod.runGuard === "function") return await mod.runGuard();
+    const exit = await inProcessExit(guard);
+    if (exit !== null) return exit;
   }
   const config = join(dirname(import.meta.path), BUNFIG);
   const result = Bun.spawnSync(

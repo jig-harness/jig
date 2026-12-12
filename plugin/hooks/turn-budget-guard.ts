@@ -88,8 +88,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isRecord } from "../shared/guards.ts";
 
-/** Environment flag enabling drive-pass shell refusal inside this hook. */
-const PASS_GUARD_ENV = "JIG_DRIVE_PASS_GUARD";
+/**
+ * Environment flag enabling drive-pass shell refusal inside this hook. A
+ * local literal so the hook imports nothing eager for it; a test pins it
+ * equal to the shared constant that sets it.
+ */
+export const PASS_GUARD_ENV = "JIG_DRIVE_PASS_GUARD";
 
 export interface State {
   /** Parser semantics that produced this checkpoint; older caches are rescanned. */

@@ -30,7 +30,7 @@ import {
   decide,
   freshState,
   parseCall,
-  runGuard,
+  PASS_GUARD_ENV,
   scan,
   settle,
   shellWord,
@@ -965,7 +965,6 @@ test("normal tool calls do not load config-layers, js-yaml, or drive-pass-guard"
     join(source, "shared", "outcome.ts"),
     join(root, "shared", "outcome.ts"),
   );
-  expect(typeof runGuard).toBe("function");
   const s = session();
   turns(s, 5);
   const result = Bun.spawnSync(
@@ -978,7 +977,7 @@ test("normal tool calls do not load config-layers, js-yaml, or drive-pass-guard"
       stderr: "pipe",
       env: {
         ...process.env,
-        JIG_DRIVE_PASS_GUARD: "",
+        [PASS_GUARD_ENV]: "",
         JIG_TURN_BUDGET: String(BUDGET),
         JIG_TURN_BUDGET_MARGIN: String(MARGIN),
         JIG_TURN_BUDGET_STATE_DIR: s.stateDir,
