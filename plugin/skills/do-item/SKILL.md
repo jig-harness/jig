@@ -2220,9 +2220,10 @@ report. In such a pass:
 - **Never pick on the person's behalf** to finish unattended: a question
   the pass cannot settle from the repository's rules is the person's.
 - **The pass has a deadline** (`dispatch.pickup_deadline`, 3 hours by
-  default), after which the wrapper stops it: open the pull request and arm
-  its drive as soon as the work allows, and record the result before
-  anything long-running that follows.
+  default), after which the wrapper stops it; its prompt states the value
+  in force and its end time, as a backstop, not a budget: open the pull
+  request and arm its drive as soon as the work allows, and record the
+  result before anything long-running that follows.
 - **The pass has no next turn.** A background task or agent still running
   when its turn ends is lost with it, so run every long step (the
   implementer, a reviewer, the gates) in the foreground and wait for it in

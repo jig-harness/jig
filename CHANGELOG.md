@@ -404,6 +404,25 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.409.1] - 2026-12-12
+
+### Fixed
+
+- Long Codex sessions can keep working when the turn-budget hook reports the count. Only Claude Code gets a request to wrap up before its turn cap.
+
+## [0.409.0] - 2026-12-12
+
+### Added
+
+- Every headless session Jig starts now states its real deadline in its
+  prompt, as a duration and an end time in UTC, and says it is a backstop
+  against a stuck session, not a budget to pace the work against. Pickup,
+  work-batch, follow-up and steward passes state the deadline their wrapper
+  enforces; each drive pass, repair passes included, states the one its
+  driver enforces on that spawn, after the wall-clock cap's cut. The line
+  follows the skill's invocation, so the cached prefix is unchanged; a
+  session with no deadline carries none.
+
 ## [0.408.2] - 2026-12-12
 
 ### Changed
@@ -14786,7 +14805,9 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.408.2...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.409.1...HEAD
+[0.409.1]: https://github.com/jig-harness/jig/compare/v0.409.0...v0.409.1
+[0.409.0]: https://github.com/jig-harness/jig/compare/v0.408.2...v0.409.0
 [0.408.2]: https://github.com/jig-harness/jig/compare/v0.408.1...v0.408.2
 [0.408.1]: https://github.com/jig-harness/jig/compare/v0.408.0...v0.408.1
 [0.408.0]: https://github.com/jig-harness/jig/compare/v0.407.0...v0.408.0
