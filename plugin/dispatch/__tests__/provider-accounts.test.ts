@@ -571,6 +571,10 @@ describe("a subscription account", () => {
         cleared.value.accounts[0]?.provider?.contextWindow,
       ).toBeUndefined();
 
+    expect(refusal([router({ context_window: 200000 })])).toContain(
+      "context_window requires",
+    );
+
     for (const bad of [0, -1, 128000.5, "200000", true]) {
       expect(refusal([router({ context_window: bad })])).toContain(
         "context_window",

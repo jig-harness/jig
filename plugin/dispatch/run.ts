@@ -241,12 +241,16 @@ function driveCommand(record: LaunchRecord, script: string): StageCommand {
       ? effectivePassAt(command, undefined, "rearm", record.provider?.provider)
       : { argv: command };
   const pass = resolved.argv;
+  const resolvedModel = "model" in resolved ? resolved.model : undefined;
   const pinned = !readsLaunchArgs(record) && words.length === 0;
   if (settleTree)
     pass[pass.length - 1] +=
       "\nThe original tree holds uncommitted work. Inspect it: commit and push edits that belong to this change, or discard edits only when they are known disposable. Stop if ownership is unclear. Settle the existing tree before reporting convergence.";
   return {
     ...resolved,
+    ...(resolvedModel === undefined && defaultModel !== undefined
+      ? { model: defaultModel }
+      : {}),
     argv: [
       process.execPath,
       "--no-env-file",
@@ -600,6 +604,15 @@ async function runStageIn(
   } catch (error) {
     return abortBeforeStage(id, record, failureText(error));
   }
+  if (
+    record.provider?.contextWindow !== undefined &&
+    command.model !== record.provider.model
+  )
+    return abortBeforeStage(
+      id,
+      record,
+      `the selected model ${command.model ?? "(the harness default)"} does not match the provider account model ${record.provider.model ?? "(none)"} that declares context_window`,
+    );
   return runWithForwarder(id, record, record.workspace.path, command, owner);
 }
 

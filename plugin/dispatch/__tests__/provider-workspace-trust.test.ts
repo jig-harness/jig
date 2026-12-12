@@ -33,7 +33,7 @@ import {
   provisionWorkspaceTrust,
 } from "../lib/provider-workspace-trust.ts";
 import { closeStateDb } from "../lib/state.ts";
-import { type World, world } from "./fixtures.ts";
+import { checkoutOn, type World, world } from "./fixtures.ts";
 import { earlierRecord } from "./launch-fixtures.ts";
 
 const RUN_TS = resolve(import.meta.dir, "../run.ts");
@@ -161,7 +161,7 @@ describe("Claude Code provider workspace trust provisioning", () => {
     });
   });
 
-  it("preserves existing keys, unrelated projects, and project fields while updating untrusted entries", () => {
+  it("leaves an existing profile unchanged when it needs a trust update", () => {
     const root = temp();
     const configDir = join(root, "profile");
     const repoPath = join(root, "repo");
@@ -192,10 +192,11 @@ describe("Claude Code provider workspace trust provisioning", () => {
       )}\n`,
     );
 
-    expect(provisionClaudeWorkspaceTrust(configDir, [repoPath])).toEqual({
-      ok: true,
-      value: undefined,
-    });
+    const before = readFileSync(join(configDir, ".claude.json"), "utf8");
+    const provisioned = provisionClaudeWorkspaceTrust(configDir, [repoPath]);
+    expect(provisioned.ok).toBe(false);
+    if (!provisioned.ok)
+      expect(provisioned.failure.reason).toContain("will not replace");
 
     const data = JSON.parse(
       readFileSync(join(configDir, ".claude.json"), "utf8"),
@@ -211,10 +212,11 @@ describe("Claude Code provider workspace trust provisioning", () => {
       allowedTools: ["Read"],
     });
     expect(data.projects[resolve(repoPath)]).toEqual({
-      hasTrustDialogAccepted: true,
+      hasTrustDialogAccepted: false,
       allowedTools: ["Bash(bun test)"],
       lastSessionId: "sess-1",
     });
+    expect(readFileSync(join(configDir, ".claude.json"), "utf8")).toBe(before);
   });
 
   it("is idempotent and skips writing when every requested path is already trusted", () => {
@@ -361,7 +363,7 @@ describe("Claude Code provider workspace trust provisioning", () => {
       currentWorld = w;
       const configDir = join(w.root, "config-router");
       const worktree = join(w.root, "worktree-pr42");
-      mkdirSync(worktree, { recursive: true });
+      checkoutOn(w.repo, worktree, "pr42", w.env);
       writeProviderMachine(w, configDir, 200000);
 
       const id = "20261212T100000Z-abcdef01";

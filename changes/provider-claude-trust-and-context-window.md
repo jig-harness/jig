@@ -8,4 +8,4 @@ release: minor
 
 ### Fixed
 
-- Dispatched `claude-code` provider launches now provision workspace trust (`projects["<path>"].hasTrustDialogAccepted: true`) in the claimed profile's `.claude.json` for both the primary repository checkout and the launch workspace before starting a stage, so headless passes honour tracked `.claude/settings.json` permissions without a manual interactive trust step per account and path. **Consumer action:** none.
+- Dispatched `claude-code` provider launches now provision workspace trust (`projects["<path>"].hasTrustDialogAccepted: true`) in a fresh claimed profile's `.claude.json` for both the primary repository checkout and the launch workspace before starting a stage, so headless passes honour tracked `.claude/settings.json` permissions without an interactive trust prompt. Existing profiles are never replaced, because Claude Code can update them without participating in Jig's lock. **Consumer action:** advised. Provision every required path before first use of a provider profile.

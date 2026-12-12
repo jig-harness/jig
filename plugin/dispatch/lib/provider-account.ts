@@ -864,6 +864,8 @@ function providerFields(
     program.value,
   );
   if (!windowTokens.ok) return windowTokens;
+  if (windowTokens.value !== undefined && chosen.value === undefined)
+    return invalid(`${where}.context_window requires ${where}.model`);
   const allowed = models(value.models, where);
   if (!allowed.ok) return allowed;
   return ok({

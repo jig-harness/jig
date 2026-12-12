@@ -31,7 +31,9 @@ import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import { redactExact } from "../../shared/credentials.ts";
 import { Defect, swallow } from "../../shared/errors.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { git, gitIdentityEnv } from "../../shared/proc.ts";
 import { currentIso } from "../../shared/time.ts";
+import { dirname } from "node:path";
 import { passEnvironment, providerPassEnvironment } from "./accounts.ts";
 import {
   isDrive,
@@ -104,6 +106,22 @@ function providerRecordOf(
       ? {}
       : { contextWindow: provider.contextWindow }),
   };
+}
+
+/** The primary checkout Git associates with `path`, including from a linked worktree. */
+async function primaryCheckout(
+  path: string,
+): Promise<Outcome<string, "workspace">> {
+  const common = await git(
+    ["-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+    { env: gitIdentityEnv(), stderr: "pipe", timeoutSec: 10 },
+  );
+  if (common.code !== 0 || common.timedOut)
+    return failed(
+      "workspace",
+      `the primary checkout for ${path} could not be read from Git`,
+    );
+  return ok(dirname(common.stdout.trim()));
 }
 
 /** Stamp `record` with its account's provider launch, or leave it a subscription account's. */
@@ -321,10 +339,12 @@ async function resolveLaunchCredential(
       "changed",
       `${record.account}'s provider directory cannot be claimed as Jig-owned`,
     );
+  const primary = await primaryCheckout(record.repoPath);
+  if (!primary.ok) return failed("changed", primary.failure.reason);
   const trustPaths =
     record.workspace === null
-      ? [record.repoPath]
-      : [record.repoPath, record.workspace.path];
+      ? [primary.value]
+      : [primary.value, record.workspace.path];
   const profile = writeProfile(
     record.account,
     account,
