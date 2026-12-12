@@ -294,6 +294,26 @@ describe("assigned route vs ran-on session model", () => {
       model: null,
     });
   });
+
+  it("keeps every route field empty when stage settings exist without a derived route", () => {
+    const configDir = temp("pass-telemetry-unrouted-");
+    writeClaudeSession(configDir, { sessionModel: "claude-sonnet-4-6" });
+    const root = temp("pass-telemetry-state-");
+    const record = baseLaunch({
+      vendor: "claude",
+      configDir,
+      tier: "standard",
+      model: "claude-sonnet-4-6",
+      effort: "high",
+    });
+    settleProviderEnd(record, { code: 0, output: "" }, { root });
+    expect(passUsageOf(record.id, root)).toMatchObject({
+      routeAgent: null,
+      routeTier: null,
+      routeModel: null,
+      routeEffort: null,
+    });
+  });
 });
 
 describe("pickup delegation recording", () => {
@@ -401,6 +421,26 @@ describe("pickup delegation recording", () => {
     );
     settleProviderEnd(wrapperReported, { code: 1, output: "" }, { root });
     expect(passUsageOf(wrapperReported.id, root)).toMatchObject({
+      delegation: "unknown",
+      delegatedRole: null,
+    });
+  });
+
+  it("records unknown delegation after every closing-report read retry fails", () => {
+    const configDir = temp("pass-telemetry-deleg-read-failure-");
+    writeClaudeSession(configDir, { sessionModel: "claude-sonnet-4-6" });
+    const root = temp("pass-telemetry-state-");
+    const record = baseLaunch({
+      id: "launch-delegation-read-failure",
+      vendor: "claude",
+      configDir,
+    });
+    writeRecord(record, root);
+    stateDb(root).run("DROP TABLE launches");
+
+    settleProviderEnd(record, { code: 1, output: "" }, { root });
+
+    expect(passUsageOf(record.id, root)).toMatchObject({
       delegation: "unknown",
       delegatedRole: null,
     });

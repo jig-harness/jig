@@ -280,7 +280,7 @@ function sayOverCeiling(
   );
 }
 
-/** The pickup delegation the pass's own agent-authored closing report recorded; fails on a database read error so settlement retries instead of committing a permanent `unknown`. */
+/** The pickup delegation the pass's own agent-authored closing report recorded. */
 function reportedDelegation(
   record: Pick<LaunchRecord, "id" | "action">,
   root: string,
@@ -318,9 +318,13 @@ function writeUsage(
     partial: boolean;
   },
   at: { nowMs: number; root: string },
+  fallbackDelegation = false,
 ): PassUsageWrite {
   const delegation = reportedDelegation(record, at.root);
-  if (!delegation.ok) return "unwritten";
+  // Give a transient report read every bounded settlement retry. A persistent
+  // failure must not discard the pass's usage row: `unknown` is the durable
+  // representation for a pickup whose delegation could not be established.
+  if (!delegation.ok && !fallbackDelegation) return "unwritten";
   return recordPassUsage(
     passUsageRow({
       record,
@@ -328,7 +332,7 @@ function writeUsage(
       usage: row.read.usage,
       sessionModel: row.read.sessionModel,
       subagents: row.read.subagents,
-      delegation: delegation.value,
+      delegation: delegation.ok ? delegation.value : null,
       billing: row.billing,
       costMicros: row.costMicros,
       partial: row.partial,
@@ -395,9 +399,12 @@ function settleCost(
   const { read, cost, partial } = costOf(record, account, ran, at);
   const billing = account?.provider?.billing ?? "pay-per-token";
   const row = { read, billing, costMicros: cost.costMicros, partial };
+  let usageAttempts = 0;
   writeAll([
     () => settleBudget(record, account, ran, read.usage, cost, nowMs),
-    () => writeUsage(record, ran, row, at) !== "unwritten",
+    () =>
+      writeUsage(record, ran, row, at, ++usageAttempts === SETTLE_ATTEMPTS) !==
+      "unwritten",
     () =>
       recordPassLedger({
         launch: record.id,
@@ -468,7 +475,17 @@ function settleSubscriptionUsage(
       partial: false,
     };
     const at = { nowMs: currentMs(), root };
-    writeAll([() => writeUsage(record, ran, row, at) !== "unwritten"]);
+    let usageAttempts = 0;
+    writeAll([
+      () =>
+        writeUsage(
+          record,
+          ran,
+          row,
+          at,
+          ++usageAttempts === SETTLE_ATTEMPTS,
+        ) !== "unwritten",
+    ]);
   } catch (error) {
     swallow(error, "the subscription launch's usage was not recorded");
   }

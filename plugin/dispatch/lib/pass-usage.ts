@@ -228,10 +228,21 @@ export function passUsageRow(input: PassUsageInput): PassUsageRow {
       input.skillVariant !== undefined
         ? nonEmpty(input.skillVariant)
         : nonEmpty(record.skillVariant),
-    routeAgent: normalizeRoleKey(record.routeAgent),
-    routeTier: nonEmpty(record.tier),
-    routeModel: nonEmpty(record.model),
-    routeEffort: nonEmpty(record.effort),
+    // Stage settings are not a route. Keep every route column empty unless
+    // routing actually chose an implementer for this launch.
+    ...(normalizeRoleKey(record.routeAgent) === null
+      ? {
+          routeAgent: null,
+          routeTier: null,
+          routeModel: null,
+          routeEffort: null,
+        }
+      : {
+          routeAgent: normalizeRoleKey(record.routeAgent),
+          routeTier: nonEmpty(record.tier),
+          routeModel: nonEmpty(record.model),
+          routeEffort: nonEmpty(record.effort),
+        }),
     ...delegationColumns(record.action, input.delegation),
   };
 }
