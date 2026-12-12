@@ -11,6 +11,7 @@ import { LAUNCH_VARIABLE } from "../../shared/launched-session.ts";
 import {
   type LaunchRecord,
   type ReadRecord,
+  readLaunches,
   readRecord,
   writeRecord,
 } from "../lib/launches.ts";
@@ -198,5 +199,45 @@ describe("notePickupClaim", () => {
     expect(plan.actions).toEqual([
       expect.objectContaining({ target: "#7", cause: "stalled" }),
     ]);
+  });
+
+  it("batches pickup_claims queries in readLaunches without N+1 per-row queries", async () => {
+    const dir = root();
+    const ids = [
+      "20261111T060000Z-aaaaaaa1",
+      "20261111T060001Z-aaaaaaa2",
+      "20261111T060002Z-aaaaaaa3",
+      "20261111T060003Z-aaaaaaa4",
+    ];
+    for (const [index, id] of ids.entries()) {
+      const item = `#${10 + index}`;
+      writeRecord(pickup({ id, item }), dir);
+      notePickupClaim(item, { [LAUNCH_VARIABLE]: id }, dir);
+    }
+    const db = stateDb(dir);
+    const queries: string[] = [];
+    const rawQuery = db.query.bind(db);
+    db.query = ((sql: string) => {
+      queries.push(sql);
+      return rawQuery(sql);
+    }) as typeof db.query;
+    try {
+      const { records } = await readLaunches(dir, undefined, db);
+      expect(records).toHaveLength(4);
+      expect(records.map((entry) => entry.record.claimedItems)).toEqual([
+        ["#10"],
+        ["#11"],
+        ["#12"],
+        ["#13"],
+      ]);
+      expect(
+        queries.filter((sql) => sql.includes("pickup_claims")).length,
+      ).toBeLessThanOrEqual(2);
+      expect(
+        queries.filter((sql) => sql.includes("sqlite_master")).length,
+      ).toBeLessThanOrEqual(1);
+    } finally {
+      db.query = rawQuery;
+    }
   });
 });

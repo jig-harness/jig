@@ -50,7 +50,7 @@ export const queryClient = new QueryClient({
     queries: {
       networkMode: "always",
       refetchInterval: READ_EVERY_MS,
-      refetchIntervalInBackground: true,
+      refetchIntervalInBackground: false,
       refetchOnWindowFocus: true,
       staleTime: 0,
       retry: (count, error) => failureOf(error)?.kind === "gone" && count < 1,
@@ -98,10 +98,12 @@ export function useRowsRead(
   filter: LogFilter,
   token: string,
   timeZone: string | null,
+  poll = true,
 ): Read<RowsAnswer> {
   const query = rowsQuery(filter, timeZone);
   const read = useQuery({
     queryKey: ["rows", query],
+    refetchInterval: poll ? READ_EVERY_MS : false,
     queryFn: async ({ signal }): Promise<RowsAnswer> =>
       answerOf(await readRows(token, query, signal)),
     // A range is a time on the host's clock, so it waits until the host's zone is known.

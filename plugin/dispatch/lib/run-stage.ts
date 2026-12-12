@@ -4,10 +4,10 @@ import type { Readable } from "node:stream";
 import type { Outcome } from "../../shared/outcome.ts";
 import type { PassUsage } from "../../shared/outbound/provider-cost.ts";
 import type { ProviderRefusal } from "../../shared/outbound/provider-refusal.ts";
-import { swallow } from "../../shared/errors.ts";
+import { errnoCode, swallow } from "../../shared/errors.ts";
 import {
   captureIdentity,
-  judge,
+  isAlive,
   thisHost,
   type ProcessIdentity,
 } from "../../shared/liveness.ts";
@@ -81,20 +81,27 @@ export interface RunOptions {
   };
 }
 
-/** Whether a process group still has a member. */
-async function groupAlive(pid: number): Promise<boolean> {
-  const rows = await processTable();
-  if (rows !== null) {
-    const group = rows.find((row) => row.pid === pid)?.pgid ?? pid;
-    return rows.some((row) => row.pgid === group && !row.stat.startsWith("Z"));
-  }
+/** Fast POSIX signal probe on process group `-pid`: `false` means zero processes (including zombies) exist in the group. */
+function groupSignalAnswers(pid: number): boolean {
   try {
     process.kill(-pid, 0);
     return true;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
+    return errnoCode(error) === "EPERM";
   }
 }
+
+/** Whether a process group still has a live (non-zombie) member. */
+async function groupAlive(pid: number): Promise<boolean> {
+  if (!groupSignalAnswers(pid)) return false;
+  const rows = await processTable();
+  if (rows === null) return true;
+  const group = rows.find((row) => row.pid === pid)?.pgid ?? pid;
+  return rows.some((row) => row.pgid === group && !row.stat.startsWith("Z"));
+}
+
+/** Minimum gap between process-table zombie checks while draining a killed group. */
+const GROUP_TABLE_POLL_MS = 100;
 
 /** Kill what is left of a pass's group and wait, briefly, for it to end. */
 async function endGroup(
@@ -104,7 +111,15 @@ async function endGroup(
   if (pid === undefined || !(await groupAlive(pid))) return true;
   signalTree("SIGKILL");
   const gone = currentMs() + DRAIN_MS;
-  while ((await groupAlive(pid)) && currentMs() < gone) await Bun.sleep(20);
+  let lastTableAt = currentMs();
+  while (currentMs() < gone) {
+    if (!groupSignalAnswers(pid)) return true;
+    if (currentMs() - lastTableAt >= GROUP_TABLE_POLL_MS) {
+      lastTableAt = currentMs();
+      if (!(await groupAlive(pid))) return true;
+    }
+    await Bun.sleep(20);
+  }
   return !(await groupAlive(pid));
 }
 
@@ -343,6 +358,8 @@ export function runStage(
   });
 }
 
+const OWNER_POLL_MS = process.platform === "win32" ? 5000 : 1000;
+
 /** Parent death is sampled separately from the stage's deadline. */
 function watchOwner(
   owner: RunOptions["owner"],
@@ -351,19 +368,38 @@ function watchOwner(
 ): ReturnType<typeof setInterval> | null {
   if (owner === undefined) return null;
   let checking = false;
+  let parentConfirmed = false;
   return setInterval(() => {
     if (checking || ended()) return;
+    // On POSIX, once the wrapper's identity is confirmed as our direct parent,
+    // `getppid()` changes immediately on parent exit (including zombies), so
+    // an unchanged `process.ppid` proves the parent lives with zero forks.
+    if (
+      parentConfirmed &&
+      process.platform !== "win32" &&
+      owner.wrapper.pid > 1 &&
+      process.ppid === owner.wrapper.pid
+    )
+      return;
     checking = true;
-    void processTable()
-      .then((rows) => {
-        const verdict = judge(owner.wrapper, rows, thisHost());
-        if (verdict.ok && verdict.value.state === "dead" && !ended())
-          stop("SIGTERM");
+    void isAlive(owner.wrapper, thisHost())
+      .then((verdict) => {
+        if (!verdict.ok) return;
+        if (verdict.value.state === "dead") {
+          if (!ended()) stop("SIGTERM");
+          return;
+        }
+        if (
+          process.platform !== "win32" &&
+          owner.wrapper.pid > 1 &&
+          process.ppid === owner.wrapper.pid
+        )
+          parentConfirmed = true;
       })
       .finally(() => {
         checking = false;
       });
-  }, 1000);
+  }, OWNER_POLL_MS);
 }
 
 /** The asynchronous identity read is bound only while the child handle owns the pid. */

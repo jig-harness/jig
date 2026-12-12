@@ -12,9 +12,10 @@
  * user at a time (`instance.ts`): a start while one runs leaves at once,
  * exit 0, saying nothing.
  */
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname } from "node:path";
+import { localInstalledEntry } from "../../runtime/copy-watch.ts";
 import { installedEntry } from "../../runtime/launcher.ts";
 import { pluginPrograms } from "../../runtime/scheduler.ts";
 import { isMapping } from "../../shared/config-layers.ts";
@@ -127,8 +128,12 @@ function readRecord(): Outcome<InstallRecord, "unreadable"> {
  */
 async function copyChanged(
   own: Outcome<string, "unreadable">,
+  programs: ReturnType<typeof pluginPrograms>,
 ): Promise<Outcome<boolean, "unreadable">> {
-  const entry = await installedEntry(pluginPrograms()).then(
+  if (!own.ok || !existsSync(own.value)) return ok(true);
+  const local = localInstalledEntry();
+  if (local !== null) return ok(local !== own.value);
+  const entry = await installedEntry(programs).then(
     (path) => ok(path),
     (error: unknown) =>
       failed(
@@ -138,7 +143,7 @@ async function copyChanged(
   );
   if (!entry.ok) return entry;
   const installed = attempt("unreadable", "", () => realpathSync(entry.value));
-  return ok(!own.ok || !installed.ok || installed.value !== own.value);
+  return ok(!installed.ok || installed.value !== own.value);
 }
 
 /** Watches for a changed settings file or installed copy, and aborts `stop` when one changes. */
@@ -151,24 +156,31 @@ function watchForChange(
     attempt("unreadable", "", () => readFileSync(settingsPath, "utf8"));
   const first = read();
   const own = attempt("unreadable", "", () => realpathSync(script));
+  const programs = pluginPrograms();
   let nextCopyCheck = currentMs() + COPY_CHECK_MS;
   let lookupFailing = false;
+  let checkingCopy = false;
   const timer = setInterval(async () => {
     const now = read();
     if (!first.ok || !now.ok || now.value !== first.value) {
       stop.abort("the settings changed");
       return;
     }
-    if (currentMs() < nextCopyCheck) return;
+    if (checkingCopy || currentMs() < nextCopyCheck) return;
     nextCopyCheck = currentMs() + COPY_CHECK_MS;
-    const changed = await copyChanged(own);
-    // An unreadable registry is no change: the next check asks again, and the first failure in a row is logged.
-    if (!changed.ok && !lookupFailing)
-      console.error(
-        `jig hub serve: cannot find the installed plugin copy (${changed.failure.reason}); looking again each minute`,
-      );
-    lookupFailing = !changed.ok;
-    if (changed.ok && changed.value) stop.abort("the installed copy changed");
+    checkingCopy = true;
+    try {
+      const changed = await copyChanged(own, programs);
+      // An unreadable registry is no change: the next check asks again, and the first failure in a row is logged.
+      if (!changed.ok && !lookupFailing)
+        console.error(
+          `jig hub serve: cannot find the installed plugin copy (${changed.failure.reason}); looking again each minute`,
+        );
+      lookupFailing = !changed.ok;
+      if (changed.ok && changed.value) stop.abort("the installed copy changed");
+    } finally {
+      checkingCopy = false;
+    }
   }, WATCH_MS);
   return () => clearInterval(timer);
 }

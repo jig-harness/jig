@@ -747,3 +747,42 @@ test("an error at a key a plain field cannot hold names the layer that set it", 
     ).message,
   ).toEndWith(join(home, "jig.yaml"));
 });
+
+test("cached config reads observe rapid same-size overwrites, deletions, env edits, and never cache errors", () => {
+  repository("review:\n  bots: [a]\n");
+  const first = loadLayeredConfig(repo);
+  const second = loadLayeredConfig(repo);
+  expect(second).toBe(first);
+  expect((second.values.review as { bots: string[] }).bots).toEqual(["a"]);
+
+  // Same byte length written immediately after must invalidate the cache.
+  repository("review:\n  bots: [b]\n");
+  const updated = loadLayeredConfig(repo);
+  expect(updated).not.toBe(first);
+  expect((updated.values.review as { bots: string[] }).bots).toEqual(["b"]);
+
+  // Invalid YAML throws and never poisons the cache.
+  repository("review: [unterminated\n");
+  expect(() => loadLayeredConfig(repo)).toThrow();
+  repository("review:\n  bots: [c]\n");
+  expect(
+    (loadLayeredConfig(repo).values.review as { bots: string[] }).bots,
+  ).toEqual(["c"]);
+
+  // Deleting the file clears the repository layer.
+  rmSync(join(repo, ".config/jig.yaml"));
+  expect(loadLayeredConfig(repo).hasRepository).toBe(false);
+
+  // Mutating JIG__* env vars invalidates immediately.
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    JIG__REVIEW__BOTS: '["x"]',
+  };
+  expect(
+    (loadLayeredConfig(repo, env).values.review as { bots: string[] }).bots,
+  ).toEqual(["x"]);
+  env.JIG__REVIEW__BOTS = '["y"]';
+  expect(
+    (loadLayeredConfig(repo, env).values.review as { bots: string[] }).bots,
+  ).toEqual(["y"]);
+});

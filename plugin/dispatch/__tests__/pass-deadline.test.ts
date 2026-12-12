@@ -72,23 +72,18 @@ const steward = {
 } as unknown as LaunchRecord;
 
 const passes: [string, (r: LaunchRecord) => string, LaunchRecord, string][] = [
-  [
-    "pickup",
-    (r) => pickupPassArgv(r, []).at(-1) ?? "",
-    pickup,
-    "/jig:do-item #7",
-  ],
+  ["pickup", (r) => pickupPassArgv(r, []).at(-1) ?? "", pickup, "/jig:do-item"],
   [
     "work-batch",
     (r) => pickupPassArgv(r, []).at(-1) ?? "",
     batch,
-    "/jig:work-batch #7",
+    "/jig:work-batch",
   ],
   [
     "follow-up",
     (r) => followupPassArgv(r, []).at(-1) ?? "",
     followup,
-    "/jig:followup 12",
+    "/jig:followup",
   ],
   [
     "steward",

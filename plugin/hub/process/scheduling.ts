@@ -78,11 +78,17 @@ function checkTiming(job: string, timing: JobTiming): void {
     );
 }
 
+const SHORT_CADENCE_MS = 60_000;
+
 export function processScheduling(deps: SchedulingDeps): ProcessScheduling {
   const { ports, runner, knownJobs } = deps;
   const partition = deps.partition ?? DIRECTORY_PARTITION;
   const schedules = new Map<string, JobSchedule>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const wakes = new Map<
+    string,
+    { at: number; timer: ReturnType<typeof setTimeout> }
+  >();
   const running = new Set<string>();
   let stopped = false;
 
@@ -97,9 +103,17 @@ export function processScheduling(deps: SchedulingDeps): ProcessScheduling {
       ports.observability.event(context, event),
     );
 
+  const disarmWake = (job: string) => {
+    const held = wakes.get(job);
+    if (held === undefined) return;
+    clearTimeout(held.timer);
+    wakes.delete(job);
+  };
+
   /** Hands one run to the runner, unless the job's last run is still going. */
   const launch = (job: string, dueAt: number) => {
     if (running.has(job)) return;
+    disarmWake(job);
     running.add(job);
     void runner.run(job, dueAt).then(async (ran) => {
       running.delete(job);
@@ -111,6 +125,21 @@ export function processScheduling(deps: SchedulingDeps): ProcessScheduling {
           fields: { job, reason: ran.failure.reason },
         });
     });
+  };
+
+  const armWake = (job: string, delayMs: number) => {
+    if (stopped) return;
+    const wait = Math.max(0, Math.min(Math.round(delayMs), MAX_TIMER_MS));
+    const at = ports.clock.now() + wait;
+    const existing = wakes.get(job);
+    if (existing !== undefined && existing.at <= at) return;
+    disarmWake(job);
+    const timer = setTimeout(() => {
+      wakes.delete(job);
+      if (!stopped) launch(job, ports.clock.now());
+    }, wait);
+    timer.unref?.();
+    wakes.set(job, { at, timer });
   };
 
   const disarm = (job: string) => {
@@ -138,6 +167,20 @@ export function processScheduling(deps: SchedulingDeps): ProcessScheduling {
   /** Stores the next run (or forgets a one-time job's), then runs this one. */
   const fire = async (row: JobSchedule) => {
     timers.delete(row.job);
+    // Short-cadence recurring jobs stay in memory across ticks to avoid idle SQLite write storms;
+    // startup re-arms their persisted cadence from `job_schedules`.
+    if (row.everyMs !== null && row.everyMs <= SHORT_CADENCE_MS) {
+      const now = ports.clock.now();
+      const next: JobSchedule = {
+        ...row,
+        nextRunAt: nextOnCadence(row.nextRunAt, row.everyMs, now),
+        updatedAt: now,
+      };
+      schedules.set(row.job, next);
+      arm(next);
+      if (!stopped) launch(row.job, row.nextRunAt);
+      return;
+    }
     const kept = await runUnit(
       ports,
       { name: `schedule:${row.job}`, timeoutMs: FIRE_UNIT_MS },
@@ -211,6 +254,7 @@ export function processScheduling(deps: SchedulingDeps): ProcessScheduling {
     stop: () => {
       stopped = true;
       for (const job of [...timers.keys()]) disarm(job);
+      for (const job of [...wakes.keys()]) disarmWake(job);
     },
     schedule: async (context, job, timing) => {
       const refused = unknown(job);
@@ -257,10 +301,17 @@ export function processScheduling(deps: SchedulingDeps): ProcessScheduling {
       launch(job, ports.clock.now());
       return ok(undefined);
     },
+    wakeAfter: async (_context, job, delayMs) => {
+      const refused = unknown(job);
+      if (refused !== null) return refused;
+      armWake(job, delayMs);
+      return ok(undefined);
+    },
     cancel: async (context, job) => {
       const refused = unknown(job);
       if (refused !== null) return refused;
       disarm(job);
+      disarmWake(job);
       schedules.delete(job);
       const removed = await ports.storage.run(
         context,

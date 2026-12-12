@@ -46,6 +46,12 @@ export interface SchedulingPort {
     context: UnitContext,
     job: string,
   ): Promise<Outcome<void, SchedulingFailureCode>>;
+  /** Runs `job` once after `delayMs` in memory without altering its persisted cadence. */
+  wakeAfter?(
+    context: UnitContext,
+    job: string,
+    delayMs: number,
+  ): Promise<Outcome<void, SchedulingFailureCode>>;
   /** Stops scheduling `job`; a run already started finishes. */
   cancel(
     context: UnitContext,

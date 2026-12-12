@@ -126,6 +126,9 @@ describe("a harness registered only here", () => {
     expect(steward).toContain("--host-word");
     expect(steward).toContain("--fake-model");
     expect(launch(steward)).toStartWith(
+      "Read only the token-bound digest and submit the skill's closed records.",
+    );
+    expect(launch(steward)).toContain(
       "Read the steward skill instructions at ",
     );
     expect(sessionArgv(record).slice(0, 3)).toEqual([

@@ -26,11 +26,11 @@ function prParams(repo: string, pr: string | null) {
   });
 }
 
-function prQuery(repo: string, target: string) {
+function prQuery(repo: string, target: string, supported = true) {
   const pr = prNumber(target);
   return {
     queryKey: ["pr", repo, pr],
-    enabled: pr !== null,
+    enabled: supported && pr !== null,
     queryFn: async ({
       signal,
     }: {
@@ -50,17 +50,23 @@ function prQuery(repo: string, target: string) {
 }
 
 export function usePrFact(repo: string, target: string) {
-  const query = useQuery(prQuery(repo, target));
+  const { line } = useContext(StandingSource);
+  // Hub-sourced dashboards (`line.hosts !== undefined`) serve no `/pr` facts.
+  const supported = line === null || line.hosts === undefined;
+  const query = useQuery(prQuery(repo, target, supported));
   return query.data ?? null;
 }
 
-/** Read decisions even when their panel is collapsed; counts use the same fresh facts. */
-function useNeedFacts(needs: Array<{ repo: string; target: string }>) {
+/** Read PR facts only for re-arm needs that `reconcileNeeds` can retire, and never on hub-sourced dashboards. */
+function useNeedFacts(needs: LineSnapshot["needs"], supported: boolean) {
+  const relevant = supported
+    ? needs.filter((n) => n.stuckRecord == null && n.stage === "rearm")
+    : [];
   const unique = [
-    ...new Map(needs.map((n) => [`${n.repo}#${n.target}`, n])).values(),
+    ...new Map(relevant.map((n) => [`${n.repo}#${n.target}`, n])).values(),
   ];
   const reads = useQueries({
-    queries: unique.map((n) => prQuery(n.repo, n.target)),
+    queries: unique.map((n) => prQuery(n.repo, n.target, supported)),
   });
   const facts = new Map<string, DashboardPr>();
   reads.forEach((r, i) => {
@@ -71,7 +77,8 @@ function useNeedFacts(needs: Array<{ repo: string; target: string }>) {
 }
 
 export function useCurrentLine(line: LineSnapshot | null) {
-  const facts = useNeedFacts(line?.needs ?? []);
+  const supported = line !== null && line.hosts === undefined;
+  const facts = useNeedFacts(line?.needs ?? [], supported);
   return line === null ? null : reconcileNeeds(withDerivedLinks(line), facts);
 }
 

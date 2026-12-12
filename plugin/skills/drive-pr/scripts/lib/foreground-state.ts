@@ -2,6 +2,8 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join as at } from "node:path";
 import {
+  preciseLinuxIdentity,
+  preciseLinuxSubtree,
   processStartMs,
   processTable,
   type ProcessRow as PsRow,
@@ -155,7 +157,12 @@ function liveTree(
 ): boolean {
   const children = new Map<number, PsRow[]>();
   for (const row of rows) {
-    children.set(row.ppid, [...(children.get(row.ppid) ?? []), row]);
+    let list = children.get(row.ppid);
+    if (list === undefined) {
+      list = [];
+      children.set(row.ppid, list);
+    }
+    list.push(row);
   }
   const byPid = new Map(rows.map((r) => [r.pid, r]));
   const stack = [...roots];
@@ -267,24 +274,30 @@ export async function running(
   const snapshotStarted = currentMs();
   // Read records after enumeration. A writer can hand off to a newly recorded
   // runner and exit before enumeration completes.
-  const snapshot = await processTable(undefined, timeZone, true);
-  const rows =
+  const snapshot = await processTable(undefined, timeZone);
+  const rawRows =
     readPidRecord(dir, "launcher.pid")?.timeZone === timeZone ? snapshot : null;
   const roots = recordedPidFiles(dir);
   const terminal = readResult(dir);
   if (terminal !== null) return unresolvedResult(terminal);
+  const rootPids = new Set(roots.map((root) => root.pid));
+  const rows = rawRows === null ? null : preciseLinuxSubtree(rawRows, rootPids);
   if (rows !== null && liveTree(roots, rows, timeZone)) return true;
   const records = recordedPidFiles(dir);
   const probed = (recorded: RecordedPid) => {
-    if (rows === null) return true;
+    if (rows === null || rawRows === null) return true;
     // Do not override a recorded identity mismatch with a successful bare
     // pid probe, even if the record was written just before this snapshot.
+    const row = (rootPids.has(recorded.pid) ? rows : rawRows).find(
+      (candidate) => candidate.pid === recorded.pid,
+    );
+    const inspected =
+      row === undefined || rootPids.has(recorded.pid)
+        ? row
+        : preciseLinuxIdentity(row);
     if (
-      rows.some(
-        (row) =>
-          row.pid === recorded.pid &&
-          reusedAfterRecording(row, recorded, timeZone),
-      )
+      inspected !== undefined &&
+      reusedAfterRecording(inspected, recorded, timeZone)
     )
       return false;
     return (

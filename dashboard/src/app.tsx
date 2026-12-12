@@ -86,12 +86,19 @@ import { WindowPanel } from "./window-panel.tsx";
 /** How often ages move between reads. */
 const AGES_MOVE_MS = 20_000;
 
-/** This device's running clock, moving often enough for ages shown in minutes. */
+/** This device's running clock, moving often enough for ages shown in minutes, paused while hidden. */
 function useMonoNow(): number {
   const [mono, setMono] = useState(() => performance.now());
   useEffect(() => {
-    const timer = setInterval(() => setMono(performance.now()), AGES_MOVE_MS);
-    return () => clearInterval(timer);
+    const tick = () => {
+      if (!document.hidden) setMono(performance.now());
+    };
+    const timer = setInterval(tick, AGES_MOVE_MS);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, []);
   return mono;
 }
@@ -102,17 +109,28 @@ export function App() {
   const [theme, setTheme] = useTheme();
   const scheme = schemeOf(theme);
   const [filter, setFilter] = useFilter();
+  const [pollRows, setPollRows] = useState(false);
   useEffect(() => {
     const forget = () => {
+      if (document.hidden) return;
       forgetOldAnswers(Date.now());
       forgetOldSends(Date.now());
     };
     forget();
     const timer = setInterval(forget, AGES_MOVE_MS);
-    return () => clearInterval(timer);
+    document.addEventListener("visibilitychange", forget);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", forget);
+    };
   }, []);
   const state = useStateRead(token);
-  const rows = useRowsRead(filter, token, state.data?.answer.timeZone ?? null);
+  const rows = useRowsRead(
+    filter,
+    token,
+    state.data?.answer.timeZone ?? null,
+    pollRows,
+  );
   if (state.failure?.kind === "refused" || rows.failure?.kind === "refused")
     return (
       <Refused
@@ -135,6 +153,7 @@ export function App() {
       setFilter={setFilter}
       state={state}
       rows={rows}
+      onHistoryTab={setPollRows}
     />
   );
 }
@@ -282,30 +301,9 @@ function SteeringPalette({ steer }: { steer: ReturnType<typeof useSteering> }) {
   );
 }
 
-function Page({
-  token,
-  theme,
-  setTheme,
-  filter,
-  setFilter,
-  state,
-  rows,
-}: {
-  token: string;
-  theme: Theme;
-  setTheme: (theme: Theme) => void;
-  filter: LogFilter;
-  setFilter: (patch: Partial<LogFilter>) => void;
-  state: Read<StateRead>;
-  rows: Read<RowsAnswer>;
-}) {
-  const [popupRoot, setPopupRoot] = useState<HTMLElement | null>(null);
+function useResolvedView(state: Read<StateRead>, rows: Read<RowsAnswer>) {
   const snapshot = pageView(state, rows, useMonoNow());
-  const view = {
-    ...snapshot,
-    line: useCurrentLine(snapshot.line),
-  };
-  const { line, clock } = view;
+  const line = useCurrentLine(snapshot.line);
   // A pick made before the line kept park times counts for the first park time seen, in whichever view that line arrives.
   useEffect(() => {
     if (line === null) return;
@@ -317,11 +315,46 @@ function Page({
       })),
     );
   }, [line]);
+  return { ...snapshot, line };
+}
+
+function usePageTab(
+  read: boolean,
+  line: PageView["line"],
+  onHistoryTab: (active: boolean) => void,
+) {
   // The opening view waits for the first answer: a failed first read must not settle it.
-  const read = view.answer !== null;
-  const [tab, setTabNow] = useView(
-    read ? openingView(mergeNowCount(line)) : null,
-  );
+  const result = useView(read ? openingView(mergeNowCount(line)) : null);
+  const [tab] = result;
+  useEffect(() => {
+    onHistoryTab(tab === "history");
+  }, [tab, onHistoryTab]);
+  return result;
+}
+
+function Page({
+  token,
+  theme,
+  setTheme,
+  filter,
+  setFilter,
+  state,
+  rows,
+  onHistoryTab,
+}: {
+  token: string;
+  theme: Theme;
+  setTheme: (theme: Theme) => void;
+  filter: LogFilter;
+  setFilter: (patch: Partial<LogFilter>) => void;
+  state: Read<StateRead>;
+  rows: Read<RowsAnswer>;
+  onHistoryTab: (active: boolean) => void;
+}) {
+  const [popupRoot, setPopupRoot] = useState<HTMLElement | null>(null);
+  const view = useResolvedView(state, rows);
+  const { line, clock } = view;
+  const [tab, setTabNow] = usePageTab(view.answer !== null, line, onHistoryTab);
   const counts = tabCounts(line, clock, rows.data?.total ?? null);
   const [flash, dismissFlash] = useFlash(line);
   const [grouping, setGrouping] = useQueueGrouping();
