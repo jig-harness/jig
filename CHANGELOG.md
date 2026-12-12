@@ -404,6 +404,25 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.408.0] - 2026-12-12
+
+### Added
+
+- Configuration may name the pull-request driving stage `drive`: in
+  `repositories[].stages` and `accounts[].stages` (the machine file and
+  `dispatch.local.yaml`) and as a `routing.stages` row, `drive` reads as
+  `rearm`, the stage's name everywhere else (launch records, receipts,
+  `jig send … rearm`). A list or mapping that names both `drive` and
+  `rearm`, or `drive` twice, is refused, naming the field and, for an
+  account, the account ([CONFIGURATION.md](plugin/CONFIGURATION.md)).
+
+### Fixed
+
+- Make the pull request pickup-guard test more reliable on a loaded machine:
+  the probe that answers a park from a pull request comment now finishes its
+  complete driver rounds within the test's own budget. Only internal tests
+  change. **Consumer action:** none.
+
 ## [0.407.0] - 2026-12-11
 
 ### Added
@@ -14719,7 +14738,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.407.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.408.0...HEAD
+[0.408.0]: https://github.com/jig-harness/jig/compare/v0.407.0...v0.408.0
 [0.407.0]: https://github.com/jig-harness/jig/compare/v0.406.1...v0.407.0
 [0.406.1]: https://github.com/jig-harness/jig/compare/v0.406.0...v0.406.1
 [0.406.0]: https://github.com/jig-harness/jig/compare/v0.405.9...v0.406.0
