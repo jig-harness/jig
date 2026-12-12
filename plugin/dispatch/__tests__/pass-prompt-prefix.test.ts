@@ -74,6 +74,11 @@ describe("headless dispatch prompt prefix stability", () => {
       expect(shared).toContain('"schema":"parked-decision/v1"');
       expect(shared).toContain('"schema":"closing-report/v1"');
       expect(shared).toContain("\n---\n");
+      // The static prefix names where the skill's argument lives, so the
+      // invocation can carry none without breaking the skills' contract.
+      expect(shared).toContain(
+        "launch details at the end name the target item (`Target item:`)",
+      );
       expect(shared).not.toContain("aaaaaaa1");
       expect(shared).not.toContain("bbbbbbb2");
       expect(shared).not.toContain("#101");
@@ -132,6 +137,9 @@ describe("headless dispatch prompt prefix stability", () => {
     expect(shared.startsWith("/jig:work-batch\nroute: rules\n")).toBe(true);
     expect(shared).toContain('"schema":"closing-report/v1"');
     expect(shared).toContain("\n---\n");
+    expect(shared).toContain(
+      "for a fixed served batch, its member keys, and that launch details",
+    );
     expect(shared).not.toContain("#1");
     expect(shared).not.toContain("#9");
     expect(shared).not.toContain("deadline of");
@@ -184,6 +192,9 @@ describe("headless dispatch prompt prefix stability", () => {
     expect(shared).toContain('"schema":"parked-decision/v1"');
     expect(shared).toContain('"schema":"closing-report/v1"');
     expect(shared).toContain("\n---\n");
+    expect(shared).toContain(
+      "launch details at the end name the pull request this pass works",
+    );
     expect(shared).not.toContain("1001");
     expect(shared).not.toContain("2002");
     expect(shared).not.toContain("#12");

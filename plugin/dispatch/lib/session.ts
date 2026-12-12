@@ -1,8 +1,9 @@
 /**
  * What a dispatched session runs. A pickup is a headless pass: the
  * account's vendor's non-interactive command (`claude -p`, `codex exec`) on
- * `/jig:do-item <key>`, with the host's permission settings and none the
- * launcher adds. The pass keeps the agent's own model and effort; its
+ * `/jig:do-item`, with the item's key in the prompt's launch details so the
+ * invocation itself stays byte-identical across passes, with the host's
+ * permission settings and none the launcher adds. The pass keeps the agent's own model and effort; its
  * prompt's `route: rules` line has `do-item` forward the item's route to
  * the implementer it delegates to. A pickup an earlier release started as
  * an interactive session ran the agent itself on the route
@@ -405,6 +406,7 @@ function pickupPassPrompt(
     ROUTE_RULES_LINE,
     "",
     "jig dispatch started this headless pass for an item assigned to the factory identity, or for an unassigned item from the repository's ready pool, which your claim assigns; nobody is at the keyboard, and nobody can answer a question while it runs.",
+    "The skill invocation above carries no argument by design: the launch details at the end name the target item (`Target item:`) and, for a fixed served batch, its member keys, and that launch details section is the argument the skill's workflow reads.",
     FOREGROUND_LINE,
     PUSH_BEFORE_VALIDATION_LINE,
     PUSH_AND_RECORD_LINE,
@@ -540,6 +542,7 @@ function followupPrompt(record: LaunchRecord): string {
     skillPrompt(record.vendor, record.command ?? ""),
     "",
     "jig dispatch started this headless pass for the follow-up of a merged pull request; nobody is at the keyboard, and nobody can answer a question while it runs.",
+    "The skill invocation above carries no argument by design: the launch details at the end name the pull request this pass works (`Pull request:`), and that is the argument the skill's workflow reads.",
     FOREGROUND_LINE,
     `The dispatcher claimed the follow-up with the marker comment named in the launch details below on the pull request. That claim is this pass's: post no marker of your own. Before each act that writes outside the pull request (an issue closed, a tag pushed), check that you still hold the claim using ${MARKER_CHECK_CMD} below, and stop on any nonzero exit (an earlier marker, an unreadable forge, a missing marker).`,
     "Leave routine local housekeeping (branch retention, retired workspaces and scratch notes) to periodic cleanup, even when no collector covers a leftover yet. Do not ask a person about it or treat it as an incomplete arm or a failed result. Evidence of unlanded work or an active operational problem still belongs in the follow-up.",

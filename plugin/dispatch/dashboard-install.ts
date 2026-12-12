@@ -229,9 +229,10 @@ async function installedCopyState(
 ): Promise<string | null> {
   const waiting = "waiting for renewal";
   try {
+    const programs = pluginPrograms();
     const installed =
-      localInstalledEntry() ??
-      realpathSync(await installedEntry(pluginPrograms()));
+      localInstalledEntry(programs) ??
+      realpathSync(await installedEntry(programs));
     // A reader whose copy was replaced and removed is not the installed one.
     return readerEntry !== null &&
       existsSync(readerEntry) &&
@@ -404,7 +405,7 @@ export async function scheduledDashboard(script: string): Promise<number> {
       if (!existsSync(ownEntry)) return false;
       if (currentMs() < nextCheck) return true;
       nextCheck = currentMs() + 60_000;
-      const local = localInstalledEntry();
+      const local = localInstalledEntry(programs);
       if (local !== null) return local === ownEntry;
       const entry = await lookupInstalledEntry(programs);
       if (entry === null) return false;

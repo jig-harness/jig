@@ -131,7 +131,7 @@ async function copyChanged(
   programs: ReturnType<typeof pluginPrograms>,
 ): Promise<Outcome<boolean, "unreadable">> {
   if (!own.ok || !existsSync(own.value)) return ok(true);
-  const local = localInstalledEntry();
+  const local = localInstalledEntry(programs);
   if (local !== null) return ok(local !== own.value);
   const entry = await installedEntry(programs).then(
     (path) => ok(path),

@@ -22,6 +22,9 @@ function tempDir(): string {
   return dir;
 }
 
+/** The recorded programs the launcher consults: Claude Code first, then Codex. */
+const CLAUDE = { claude: "/usr/bin/claude" };
+
 describe("localInstalledEntry", () => {
   it("resolves user-scope installed jig.ts from CLAUDE_CONFIG_DIR and observes rapid same-size updates", () => {
     const root = tempDir();
@@ -38,7 +41,7 @@ describe("localInstalledEntry", () => {
     const record = join(pluginsDir, "installed_plugins.json");
     const env = { CLAUDE_CONFIG_DIR: configDir } as NodeJS.ProcessEnv;
 
-    expect(localInstalledEntry(env)).toBeNull();
+    expect(localInstalledEntry(CLAUDE, env)).toBeNull();
 
     writeFileSync(
       record,
@@ -47,7 +50,9 @@ describe("localInstalledEntry", () => {
         plugins: { "jig@jig": [{ scope: "user", installPath: v1 }] },
       }),
     );
-    expect(localInstalledEntry(env)).toBe(realpathSync(join(v1, "jig.ts")));
+    expect(localInstalledEntry(CLAUDE, env)).toBe(
+      realpathSync(join(v1, "jig.ts")),
+    );
 
     // Same-byte-length update written immediately after must be picked up.
     writeFileSync(
@@ -57,7 +62,9 @@ describe("localInstalledEntry", () => {
         plugins: { "jig@jig": [{ scope: "user", installPath: v2 }] },
       }),
     );
-    expect(localInstalledEntry(env)).toBe(realpathSync(join(v2, "jig.ts")));
+    expect(localInstalledEntry(CLAUDE, env)).toBe(
+      realpathSync(join(v2, "jig.ts")),
+    );
   });
 
   it("honors CLAUDE_CODE_PLUGIN_CACHE_DIR and falls back on malformed, non-user, or in-checkout paths", () => {
@@ -78,7 +85,7 @@ describe("localInstalledEntry", () => {
     } as NodeJS.ProcessEnv;
 
     writeFileSync(record, "{bad json");
-    expect(localInstalledEntry(env)).toBeNull();
+    expect(localInstalledEntry(CLAUDE, env)).toBeNull();
 
     writeFileSync(
       record,
@@ -87,7 +94,7 @@ describe("localInstalledEntry", () => {
         plugins: { "jig@jig": [{ scope: "project", installPath: copy }] },
       }),
     );
-    expect(localInstalledEntry(env)).toBeNull();
+    expect(localInstalledEntry(CLAUDE, env)).toBeNull();
 
     writeFileSync(
       record,
@@ -96,7 +103,7 @@ describe("localInstalledEntry", () => {
         plugins: { "jig@jig": [{ scope: "user", installPath: repo }] },
       }),
     );
-    expect(localInstalledEntry(env)).toBeNull();
+    expect(localInstalledEntry(CLAUDE, env)).toBeNull();
 
     writeFileSync(
       record,
@@ -105,6 +112,55 @@ describe("localInstalledEntry", () => {
         plugins: { "jig@jig": [{ scope: "user", installPath: copy }] },
       }),
     );
-    expect(localInstalledEntry(env)).toBe(realpathSync(join(copy, "jig.ts")));
+    expect(localInstalledEntry(CLAUDE, env)).toBe(
+      realpathSync(join(copy, "jig.ts")),
+    );
+  });
+
+  it("prefers an in-place install's readFromFolder, as the launcher does, over its cache installPath", () => {
+    const root = tempDir();
+    const cacheDir = join(root, "plugins");
+    const inPlace = join(root, "local-plugin");
+    const cache = join(root, "cache", "0.409.2");
+    mkdirSync(cacheDir, { recursive: true });
+    mkdirSync(inPlace, { recursive: true });
+    mkdirSync(cache, { recursive: true });
+    writeFileSync(join(inPlace, "jig.ts"), "// in place\n");
+    writeFileSync(join(cache, "jig.ts"), "// cache\n");
+
+    const env = { CLAUDE_CODE_PLUGIN_CACHE_DIR: cacheDir } as NodeJS.ProcessEnv;
+    writeFileSync(
+      join(cacheDir, "installed_plugins.json"),
+      JSON.stringify({
+        version: 2,
+        plugins: {
+          "jig@jig": [
+            { scope: "user", readFromFolder: inPlace, installPath: cache },
+          ],
+        },
+      }),
+    );
+    expect(localInstalledEntry(CLAUDE, env)).toBe(
+      realpathSync(join(inPlace, "jig.ts")),
+    );
+  });
+
+  it("returns null when Claude Code is not a recorded program, leaving a Codex-only host to the CLI listing", () => {
+    const root = tempDir();
+    const cacheDir = join(root, "plugins");
+    const copy = join(root, "cache", "0.409.2");
+    mkdirSync(cacheDir, { recursive: true });
+    mkdirSync(copy, { recursive: true });
+    writeFileSync(join(copy, "jig.ts"), "// copy\n");
+
+    writeFileSync(
+      join(cacheDir, "installed_plugins.json"),
+      JSON.stringify({
+        version: 2,
+        plugins: { "jig@jig": [{ scope: "user", installPath: copy }] },
+      }),
+    );
+    const env = { CLAUDE_CODE_PLUGIN_CACHE_DIR: cacheDir } as NodeJS.ProcessEnv;
+    expect(localInstalledEntry({ codex: "/usr/bin/codex" }, env)).toBeNull();
   });
 });

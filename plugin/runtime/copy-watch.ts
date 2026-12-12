@@ -30,6 +30,7 @@ function installRecordPath(env: NodeJS.ProcessEnv): string {
   return join(dir, "installed_plugins.json");
 }
 
+/** The user-scope install directory, chosen as `launcher.ts`'s `claudeInstall` chooses it: an in-place install's `readFromFolder` over its cache `installPath`. */
 function parseUserInstallPath(rawText: string): string | null {
   let parsed: unknown;
   try {
@@ -43,16 +44,14 @@ function parseUserInstallPath(rawText: string): string | null {
   if (!isRecord(plugins)) return null;
   const entries = plugins[PLUGIN_ID];
   if (!Array.isArray(entries)) return null;
-  for (const entry of entries) {
-    if (
-      isRecord(entry) &&
-      entry.scope === "user" &&
-      typeof entry.installPath === "string" &&
-      entry.installPath !== ""
-    )
-      return entry.installPath;
-  }
-  return null;
+  const entry = entries.find(
+    (candidate: unknown) => isRecord(candidate) && candidate.scope === "user",
+  );
+  if (!isRecord(entry)) return null;
+  const inPlace =
+    typeof entry.readFromFolder === "string" && entry.readFromFolder !== "";
+  const directory = inPlace ? entry.readFromFolder : entry.installPath;
+  return typeof directory === "string" && directory !== "" ? directory : null;
 }
 
 function readRecordText(recordPath: string): string | null {
@@ -87,13 +86,28 @@ function cachedInstallPath(recordPath: string, rawText: string): string | null {
 }
 
 /**
+ * The agent tools a watcher's process was installed with, as `installedCopy`
+ * receives them: only the programs it recorded are consulted, Claude Code
+ * first, then Codex.
+ */
+export interface WatchPrograms {
+  claude?: string;
+  codex?: string;
+}
+
+/**
  * The real path of the installed `jig.ts` read from the local user-scope
- * plugin registry, or `null` when the file is absent, unreadable, invalid, or
- * points inside a checkout so the caller falls back to the CLI listing.
+ * plugin registry, or `null` when the launcher's own selection cannot be
+ * established from that record so the caller falls back to the CLI listing:
+ * the file is absent, unreadable, invalid, or points inside a checkout, or
+ * Claude Code is not one of the recorded programs (its registry is the only
+ * one read here, so a Codex-only host has no fast path).
  */
 export function localInstalledEntry(
+  programs: WatchPrograms,
   env: NodeJS.ProcessEnv = process.env,
 ): string | null {
+  if (programs.claude === undefined) return null;
   const recordPath = installRecordPath(env);
   const rawText = readRecordText(recordPath);
   if (rawText === null) return null;

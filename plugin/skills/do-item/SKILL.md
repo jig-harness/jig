@@ -384,8 +384,10 @@ Never pick on the user's behalf.
 
 ### Step 1: Fetch the issue
 
-**exact** — `$ARGUMENTS` is the issue key, in any form the scripts accept
-([Tracker operations](#tracker-operations)); pass it to them quoted.
+**exact** — The issue key is `$ARGUMENTS`, in any form the scripts accept
+([Tracker operations](#tracker-operations)); pass it to them quoted. A
+dispatched pass's prompt names the skill without an argument and carries the
+key as `Target item:` in its launch details: that value is the argument.
 
 **Renamed configuration section.** If the configuration the scripts read has
 a top-level `do_issue` section, stop before doing anything else and tell the
@@ -2148,12 +2150,13 @@ Without such a runner, ask as in [Asking the user](#asking-the-user).
 
 `jig dispatch` starts this skill as a headless pass for an item assigned to
 the factory identity, or an unassigned one from the repository's ready pool
-(`dispatch.pool`), which Step 4a's claim assigns: `/jig:do-item <KEY>`
-followed by the line
+(`dispatch.pool`), which Step 4a's claim assigns: `/jig:do-item` followed by
+the line
 `route: rules`, with nobody at the keyboard and nobody to answer while it
-runs. Its prompt says so, and names the `jig dispatch result` commands that
-record how it ended and the `jig dispatch report` command for its closing
-report. In such a pass:
+runs. Its prompt says so, and the launch details at its end name the item as
+`Target item: <KEY>`, which is this pass's argument to the skill. It also
+names the `jig dispatch result` commands that record how the pass ended and
+the `jig dispatch report` command for its closing report. In such a pass:
 
 - **The route reaches the implementer, not this session**: forward it as
   [Step 4a item 1](#step-4a-standard-start-no-sub-issues) says.
