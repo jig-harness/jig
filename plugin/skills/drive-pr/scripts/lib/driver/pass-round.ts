@@ -3,7 +3,9 @@
  * starts. Every pass, review or repair, reads its round in `DRIVE_PR_ROUND`
  * and stamps its round report with it (`round-report.ts`); the driver
  * remembers the round and start time of the last pass it started, the only
- * round report its closing report reads, and only when the pass wrote it (`closing-report.ts`). Under the
+ * round report its closing report reads, and only when the pass wrote it (`closing-report.ts`). A
+ * documented pass's prompt also states the deadline of its spawn
+ * (`withPassDeadline`), after the wall-clock cap's cut. Under the
  * dispatcher's wrapper (`shared/driver-report.ts`), the driver records each
  * known session id on the launch record, round by round.
  */
@@ -24,6 +26,7 @@ import { swallow } from "../../../../../shared/errors.ts";
 import { launchOf } from "../../../../../shared/launched-session.ts";
 import { currentIso } from "../../../../../shared/time.ts";
 import { runObservedPass } from "../driver-observation.ts";
+import { withPassDeadline } from "../pass-command.ts";
 import type { RunOptions, RunResult } from "../proc.ts";
 import { readDriveState } from "./rearm.ts";
 import { driverRuntime } from "./runtime.ts";
@@ -258,7 +261,9 @@ export async function runRoundPass(
     options,
     launch === null ? null : keep,
   );
-  const result = await runObservedPass(prepared.argv, {
+  // The prompt states the deadline this spawn runs under, after the cap's cut.
+  const passArgv = withPassDeadline(prepared.argv, options.timeoutSec);
+  const result = await runObservedPass(passArgv, {
     ...options,
     ...(prepared.env === undefined ? {} : { env: prepared.env }),
     stdout: "inherit",
