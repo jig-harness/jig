@@ -14,7 +14,7 @@ pre-commit:
     # Fix-and-stage: format and apply Biome's safe fixes to the staged files,
     # then re-stage them, so a commit goes out formatted.
     biome:
-      glob: "*.{ts,json}"
+      glob: "*.{ts,tsx,json}"
       timeout: 60s
       run: bun x biome check --write --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
       stage_fixed: true
