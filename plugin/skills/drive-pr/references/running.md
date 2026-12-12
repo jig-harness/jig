@@ -61,7 +61,7 @@ arguments) goes after the bypass, before the prompt.
 
 Each round is a **fresh agent process**, so a long converge never depends on one
 session's context surviving. That is the preferred unattended mode. A Codex
-pass has no turn cap of its own (§ Handing off before you degrade): the pass
+pass has no turn cap of its own ([§ Handing off before you degrade](session.md#handing-off-before-you-degrade)): the pass
 deadline (`DRIVE_PR_PASS_TIMEOUT`, `--pass-timeout`, 90 minutes by default)
 is what ends one that runs on, so do not switch the deadline off (`0`) for a
 Codex drive.
@@ -456,7 +456,7 @@ outlives the session that spawned it, so its console is not where you look:
   on label events, so the drive, still holding the pull request, then
   watches that head (`lib/driver/converged-ci.ts`): 31 seconds after the
   write it reads the head's CI again; a cancellation goes to the
-  cancelled-run recovery below, a failure in a first attempt a label write
+  [cancelled-run recovery](states.md#ci-between-review-rounds), a failure in a first attempt a label write
   started (created within 30 seconds after one) is re-run once, claimed in
   the same SQLite table as a label-caused cancellation, and green lets the
   label stand. A failure no label write started, a job the runner stopped
@@ -541,7 +541,7 @@ a single in-session round is `/jig:drive-pr --interactive [PR]`, and
 below lives in the scripts, not the session.
 
 How long one session is allowed to run before handing off is set per drive with
-`--handoff-at` — see § Handing off before you degrade.
+`--handoff-at` — see [§ Handing off before you degrade](session.md#handing-off-before-you-degrade).
 
 When a final CI step exits indeterminate, the drive log and stop record
 name the step and its error. An unanswered pass process scan or takeover

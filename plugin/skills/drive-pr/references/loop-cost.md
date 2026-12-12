@@ -56,7 +56,7 @@ bun "<skill-dir>/scripts/loop-metrics.ts" [PR] [--json]
              post-review 3273+/553- over 22 commits after review started
              post-review share of authored additions: 99.5% (temporal, not causal)
   merged     net diff 2777+/45- across 2 files (net, not churn — not comparable to the churn figures above)
-  defect-escape anchor: N/M declined findings escaped (≈X.X%), measured YYYY-MM-DD → YYYY-MM-DD — <baseline document> (policy: drive-pr SKILL.md § What the loop cost)
+  defect-escape anchor: N/M declined findings escaped (≈X.X%), measured YYYY-MM-DD → YYYY-MM-DD — <baseline document> (policy: drive-pr references/loop-cost.md)
 ```
 
 What is load-bearing about the numbers:

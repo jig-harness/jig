@@ -725,7 +725,7 @@ decisions remain. The stop prints each decision in full, and the handoff file
 and the drive ledger carry them. The park records when it was made: a person
 answers on the item's thread, or in a pull-request comment that names its
 key, and once every parked item is answered the next re-arm unparks them all
-and hands the answers to its passes (§ Picking up a stopped drive).
+and hands the answers to its passes ([§ Picking up a stopped drive](running.md#picking-up-a-stopped-drive)).
 Unpark by hand with
 `bun "<skill-dir>/scripts/drive-state.ts" unpark [PR] --key K` (repeat
 `--key` for several; a key that is not parked unparks none) only for an item a

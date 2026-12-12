@@ -209,7 +209,7 @@ could forge or forget.
    it. `--max-rounds` counts from the durable state, so
    re-arming a PR that has already run rounds resumes it ("at round 4 of 10")
    rather than restarting the budget; only `--rearm-budget` extends a spent
-   one, within the round ceiling (§ Picking up a stopped drive). `--pass-model` names the model each
+   one, within the round ceiling ([§ Picking up a stopped drive](running.md#picking-up-a-stopped-drive)). `--pass-model` names the model each
    pass runs on for this drive (a model id, a Claude Code alias or a routing
    tier) over `drive.pass_model`; the driver log and `drives.ts` name it.
 5. **Check the spawn once, a few seconds later** — not immediately and not in a
@@ -221,7 +221,7 @@ could forge or forget.
      the verdict the refusal names, and do not retry. Do not stop a driver
      that is making progress; when the refusal says the holder is `WEDGED`
      and prints the `--take-over` command, run that command instead
-     (§ Picking up a stopped drive). Read the diagnostics' `pr` field first —
+     ([§ Picking up a stopped drive](running.md#picking-up-a-stopped-drive)). Read the diagnostics' `pr` field first —
      a worktree-lock refusal can name a different PR entirely.
    - a `SESSION_LEASE_HELD` diagnostic naming a **session lease held by your
      own session** (an earlier `--interactive` round or a hand-run

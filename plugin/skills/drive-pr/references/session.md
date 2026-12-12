@@ -150,8 +150,8 @@ and that is the point of distinguishing it at all: a successor on the same
 subscription is behind the same wall, so handing off converts one parked
 drive into two, and `drive.ts` refuses that re-arm itself (exit `16`). A
 successor whose pass bills another account may pick the drive up now; the
-exit names the wall's account and prints the command (§ Picking up a stopped
-drive). (The
+exit names the wall's account and prints the command ([§ Picking up a stopped
+drive](running.md#picking-up-a-stopped-drive)). (The
 `.context/pr-drive-<PR>.md` file is unaffected — it is refreshed at the top of
 every round as a resumption aid, and having it current is exactly what makes
 the eventual re-arm cheap. The thing being suppressed is the decision to hand
