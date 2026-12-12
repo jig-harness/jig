@@ -47,14 +47,7 @@ import {
   withDefault,
 } from "../shared/vendor/optique.mjs";
 import { pickupConditionOptions } from "../shared/pickup-condition-options.ts";
-import { DEFAULT_PORT, dashboardMain } from "./dashboard.ts";
-import { actSettings } from "./lib/dashboard-acts.ts";
-import { dashboardAccess } from "./dashboard-access.ts";
-import {
-  dashboardInstall,
-  dashboardStatus,
-  scheduledDashboard,
-} from "./dashboard-install.ts";
+import { dashboard, dashboardAction } from "./dashboard-command.ts";
 import { attachMain } from "./attach.ts";
 import { checkMain } from "./check-command.ts";
 import { clearMain } from "./clear.ts";
@@ -457,43 +450,6 @@ const attach = command(
   },
 );
 
-/** A port between 1 and 65535. */
-const portValue: ValueParser<"sync", number> = {
-  mode: "sync",
-  metavar: "PORT",
-  placeholder: 1,
-  parse: (input) =>
-    /^[1-9][0-9]*$/.test(input) && Number(input) <= 65_535
-      ? { success: true, value: Number(input) }
-      : {
-          success: false,
-          error: message`Expected a port between 1 and 65535, but got ${input}.`,
-        },
-  format: (value) => String(value),
-};
-
-const dashboard = command(
-  "dashboard",
-  object({
-    action: constant("dashboard"),
-    install: option("--install"),
-    uninstall: option("--uninstall"),
-    confirm: option("--yes"),
-    status: option("--status"),
-    access: option("--access"),
-    scheduled: option("--scheduled"),
-    port: optional(
-      option("--port", portValue, {
-        description: message`The port to listen on. Without it, the port dashboard.listen names, else ${String(DEFAULT_PORT)}.`,
-      }),
-    ),
-  }),
-  {
-    brief: message`Serve one page over the outcome log, filtered by time, repository, stage, account and class.`,
-    description: message`Listens on the machine file's dashboard.listen, an address in the private or loopback ranges, until stopped; prints its URL with the token a request needs. It reads the log when the page asks and writes nothing. --access prints the installed reader's URL, or the token-free address of a front named as dashboard.front with its QR code.`,
-  },
-);
-
 /**
  * `jig dispatch`: one tick by default, with its named commands. `install` and
  * `receipts` preserve their lifecycle-verb behavior, hidden from help.
@@ -769,56 +725,6 @@ function sessionResultMain(
   ]);
 }
 
-/** `jig dispatch dashboard`: the machine file's address and whether it asks for the token. */
-function dashboardCommand(port: number | undefined): Promise<number> {
-  const machine = machineFile();
-  return dashboardMain(
-    machine?.dashboardListen ?? null,
-    port,
-    machineConfigPath(),
-    machine?.dashboardRequireToken ?? true,
-    machine?.dashboardAllowedHosts ?? [],
-    machine?.dashboardSocket ?? null,
-    actSettings(machine),
-    machine?.dashboardHub ?? null,
-  );
-}
-
-function checkDashboardArguments(
-  args: Extract<Subcommand, { action: "dashboard" }>,
-): void {
-  const actions = [
-    args.install,
-    args.uninstall,
-    args.status,
-    args.access,
-    args.scheduled,
-  ].filter(Boolean).length;
-  if (
-    actions > 1 ||
-    (actions > 0 && args.port !== undefined) ||
-    (args.confirm && !args.install && !args.uninstall)
-  )
-    throw new ExitError(
-      USAGE_EXIT,
-      "Choose one dashboard action; --port is for the foreground reader and --yes for install/uninstall",
-    );
-}
-
-/** Route the dashboard lifecycle separately from dispatch's other actions. */
-function dashboardAction(
-  args: Extract<Subcommand, { action: "dashboard" }>,
-  script: string,
-): number | Promise<number> {
-  checkDashboardArguments(args);
-  if (args.install || args.uninstall)
-    return dashboardInstall(args.confirm, args.uninstall, script);
-  if (args.status) return dashboardStatus();
-  if (args.access) return dashboardAccess();
-  if (args.scheduled) return scheduledDashboard(script);
-  return dashboardCommand(args.port);
-}
-
 type RepositoryAction = Extract<
   Subcommand,
   { action: "labels" | "marker" | "check" }
@@ -920,7 +826,8 @@ function subcommandMain(
   if (isLoopAction(args)) return loopMain(args);
   if (args.action === "sweeps" || args.action === "capacity")
     return reportMain(args);
-  if (args.action === "dashboard") return dashboardAction(args, script);
+  if (args.action === "dashboard")
+    return dashboardAction(args, script, machineFile);
   if (isRepositoryAction(args)) return repositoryAction(args);
   return installAction(args, script);
 }

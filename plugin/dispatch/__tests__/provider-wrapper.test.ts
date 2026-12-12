@@ -622,3 +622,120 @@ throw new Error("the OpenCode wrapper did not finish: " + readProcessStartupLog(
     30_000,
   );
 }
+
+it.skipIf(process.platform === "win32")(
+  "provisions Jig's Claude Code plugin in a fresh provider profile and fails closed on unowned or unmanaged profiles",
+  async () => {
+    const w = world();
+    current = w;
+    const baseUrl = "https://openrouter.ai/api";
+    const identity = providerIdentity("openrouter", REFERENCE, baseUrl);
+    const pluginRoot = resolve(import.meta.dir, "../..");
+
+    // 1. Fresh (absent) config_dir: claimed and provisioned before the stage starts.
+    const freshDir = join(w.root, "claude-fresh");
+    providerMachine(w, freshDir, { baseUrl });
+    const freshId = "20261123T080000Z-abcdef31";
+    earlierRecord(w, {
+      id: freshId,
+      account: "router",
+      token: "the-token",
+      configDir: freshDir,
+      provider: {
+        provider: "openrouter",
+        harness: "claude-code",
+        baseUrl,
+        identity,
+      },
+    });
+    writeFileSync(join(w.dir, "drive-env"), "CLAUDE_CONFIG_DIR\n");
+    const fresh = await runWrapper(w, freshId);
+    expectSpawnExit(fresh, 0);
+    expect(existsSync(join(freshDir, OWNED_MARKER))).toBe(true);
+    expect(
+      JSON.parse(readFileSync(join(freshDir, "settings.json"), "utf8")),
+    ).toEqual({ enabledPlugins: { "jig@jig": true } });
+    const installed = JSON.parse(
+      readFileSync(join(freshDir, "plugins", "installed_plugins.json"), "utf8"),
+    ) as {
+      version: number;
+      plugins: Record<string, Array<{ scope: string; installPath: string }>>;
+    };
+    const jigEntry = installed.plugins["jig@jig"]?.[0];
+    expect(jigEntry).toMatchObject({ scope: "user", installPath: pluginRoot });
+    expect(
+      existsSync(
+        join(
+          jigEntry?.installPath ?? "",
+          "skills",
+          "drive-pr",
+          "scripts",
+          "push-hold-recheck.ts",
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      JSON.parse(readFileSync(join(w.dir, "drive-env.json"), "utf8")),
+    ).toEqual({ CLAUDE_CONFIG_DIR: freshDir });
+
+    // 2. Pre-existing non-empty unowned config_dir: refused before the stage starts.
+    const unownedDir = join(w.root, "claude-unowned");
+    mkdirSync(unownedDir, { recursive: true });
+    writeFileSync(join(unownedDir, "operator-file"), "keep");
+    providerMachine(w, unownedDir, { baseUrl });
+    const unownedId = "20261123T080000Z-abcdef32";
+    earlierRecord(w, {
+      id: unownedId,
+      account: "router",
+      token: "the-token",
+      configDir: unownedDir,
+      provider: {
+        provider: "openrouter",
+        harness: "claude-code",
+        baseUrl,
+        identity,
+      },
+    });
+    const unowned = await runWrapper(w, unownedId);
+    expectSpawnExit(unowned, 2);
+    expect(unowned.stderr).toContain(
+      "provider directory cannot be claimed as Jig-owned",
+    );
+    expect(readdirSync(unownedDir)).toEqual(["operator-file"]);
+    expect(driveRuns(w)).toHaveLength(1);
+
+    // 3. Claimed config_dir with unmanaged operator settings.json disabling jig@jig: refused.
+    const unmanagedDir = join(w.root, "claude-unmanaged");
+    mkdirSync(unmanagedDir, { recursive: true });
+    writeFileSync(join(unmanagedDir, OWNED_MARKER), "");
+    const operatorSettings = JSON.stringify({
+      enabledPlugins: { "jig@jig": false },
+    });
+    writeFileSync(join(unmanagedDir, "settings.json"), operatorSettings);
+    providerMachine(w, unmanagedDir, { baseUrl });
+    const unmanagedId = "20261123T080000Z-abcdef33";
+    earlierRecord(w, {
+      id: unmanagedId,
+      account: "router",
+      token: "the-token",
+      configDir: unmanagedDir,
+      provider: {
+        provider: "openrouter",
+        harness: "claude-code",
+        baseUrl,
+        identity,
+      },
+    });
+    const unmanaged = await runWrapper(w, unmanagedId);
+    expectSpawnExit(unmanaged, 2);
+    expect(unmanaged.stderr).toContain("settings.json");
+    expect(readFileSync(join(unmanagedDir, "settings.json"), "utf8")).toBe(
+      operatorSettings,
+    );
+    expect(
+      existsSync(join(unmanagedDir, "plugins", "installed_plugins.json")),
+    ).toBe(false);
+    expect(driveRuns(w)).toHaveLength(1);
+  },
+  60_000,
+);

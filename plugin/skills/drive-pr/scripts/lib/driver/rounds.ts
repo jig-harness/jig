@@ -58,6 +58,7 @@ interface DriverRoundOptions {
   /** What the first pass is told: a takeover, the answers a re-arm read, the stop it was armed after. */
   firstPassNotice: string;
   settleWorktree?: boolean;
+  escalateConflicts?: boolean;
   /** The tree's edits at arm are a stalled or deadline-stopped drive's, which this drive finishes (`stop-pickup.ts`). */
   inheritsEdits?: boolean;
 }
@@ -81,6 +82,7 @@ export async function runDriverRounds({
   deadlineRetryBudget,
   firstPassNotice,
   settleWorktree = false,
+  escalateConflicts = false,
   inheritsEdits = false,
 }: DriverRoundOptions): Promise<number> {
   const passes = 0;
@@ -189,6 +191,7 @@ export async function runDriverRounds({
   const context: DriveRoundContext = {
     backlogVerificationHeads: new Set(),
     settleWorktree,
+    escalateConflicts,
     prevFingerprint,
     noopRounds,
     readyMarkFailures,

@@ -13,6 +13,7 @@ import {
   type Tier,
 } from "../../skills/do-item/scripts/lib/routing-fields.ts";
 import { serves, servedList, type ServedStage } from "./account-stages.ts";
+import { escalationRefusal } from "./account-escalation.ts";
 
 export { TIERS, type Tier };
 
@@ -67,19 +68,21 @@ export function tierRefusal(
     : `serves ${(account.tiers ?? []).join(", ")}, not ${tier}`;
 }
 
-/** Why an account is passed over for `launch`'s stage or (for pickups) complexity tier; `null` when eligible. */
+/** Why an account is passed over for `launch`'s stage, (for pickups) complexity tier, or (for a repair re-drive) escalation; `null` when eligible. */
 export function launchEligibilityRefusal(
   account: {
     stages?: readonly ServedStage[] | undefined;
     tiers?: readonly Tier[] | undefined;
+    escalateRepairs?: boolean | undefined;
+    provider?: unknown;
   },
-  launch: { stage?: ServedStage; tier?: Tier },
+  launch: { stage?: ServedStage; tier?: Tier; passOverEscalating?: boolean },
 ): string | null {
   if (launch.stage !== undefined && !serves(account, launch.stage))
     return `serves ${(account.stages ?? []).join(", ")}, not ${launch.stage}`;
   if (launch.stage === "pickup" && launch.tier !== undefined)
     return tierRefusal(account, launch.tier);
-  return null;
+  return escalationRefusal(account, launch);
 }
 
 /** Why no listed account serves `launch`'s stage or pickup complexity tier at all; `null` when at least one does. */

@@ -276,11 +276,7 @@ export type {
 // ── Candidate pools ────────────────────────────────────────────────────────
 
 /** The state categories of an issue that is finished one way or another. */
-export const CLOSED_STATE_TYPES = [
-  "completed",
-  "canceled",
-  "duplicate",
-] as const;
+export { CLOSED_STATE_TYPES } from "../../../../../shared/linear-queue-selection.ts";
 
 /**
  * An issue as a candidate pool reads it: what deciding whether it may join a

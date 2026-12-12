@@ -47,6 +47,7 @@ import { basename } from "node:path";
 import { formatDisplayValue } from "../../../../shared/config-layers.ts";
 import { swallow } from "../../../../shared/errors.ts";
 import { runtimeModel } from "../../../../shared/model-families.ts";
+import { canonicalStage } from "../../../../shared/stage-aliases.ts";
 import {
   RoutingError,
   routingModelCell,
@@ -201,20 +202,33 @@ function stageCell(
   return cell?.stage === true ? cell : undefined;
 }
 
-/** Whether `routing.stages.<stage>.models.<runtime>` names a standard-tier cell (or its legacy `execution` key), read without validating. */
+/**
+ * Whether `routing.stages.<stage>.models.<runtime>` names a standard-tier
+ * cell (or its legacy `execution` key), read without validating. The row may
+ * be written under a configuration name of the stage (`drive` for `rearm`).
+ */
 function namesStageCell(
   values: Record<string, unknown>,
   runtime: string,
   stage: Stage,
 ): boolean {
-  const walk = (node: unknown, key: string): unknown =>
-    typeof node === "object" && node !== null
-      ? (node as Record<string, unknown>)[key]
-      : undefined;
-  const models = walk(
-    walk(walk(walk(values, "routing"), "stages"), stage),
-    "models",
+  const stages = walk(walk(values, "routing"), "stages");
+  if (typeof stages !== "object" || stages === null) return false;
+  return Object.keys(stages).some(
+    (name) =>
+      canonicalStage(name) === stage &&
+      namesRowCell(walk(walk(stages, name), "models"), runtime),
   );
+}
+
+function walk(node: unknown, key: string): unknown {
+  return typeof node === "object" && node !== null
+    ? (node as Record<string, unknown>)[key]
+    : undefined;
+}
+
+/** Whether one stage row's `models` names a standard-tier cell for `runtime`. */
+function namesRowCell(models: unknown, runtime: string): boolean {
   // A present but malformed `models` or runtime row is routed to validation,
   // which refuses it, rather than read as an absent cell.
   if (models === undefined) return false;

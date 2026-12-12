@@ -430,6 +430,36 @@ describe("jig dispatch --apply on Codex accounts", () => {
   });
 });
 
+describe("a Codex account's pass_timeout", () => {
+  it("bounds its drive pass and admits it while the global pass deadline is 0", async () => {
+    const w = fixture();
+    const c = { ...codexAccount(w, "c", "codex-account-c"), passTimeout: "2h" };
+    machineFile(w, [c]);
+    w.env.DRIVE_PR_PASS_TIMEOUT = "0";
+
+    const receipt = await tick(w);
+    expect(receipt.accountsNotAdmitted).toBeUndefined();
+    expect(launches(receipt)[0]).toMatchObject({
+      outcome: "launched",
+      account: "c",
+    });
+    const id = launchedRecord(receipt);
+    expect(readRecord(id, dispatchState(w))?.passTimeoutSec).toBe(7200);
+    await waitFor("the drive", () => driveRuns(w).length === 1);
+    expect(driveRuns(w)[0]?.argv).toEqual([
+      "7",
+      "--bots-only",
+      "--pass-args",
+      "",
+      "--pass-timeout",
+      "7200",
+      "--",
+      ...CODEX_PASS,
+    ]);
+    await waitFor("the exit", () => exitWritten(w, id));
+  });
+});
+
 const PICKUP_CONFIG = `issue_tracker:
   adapter: github
   github:

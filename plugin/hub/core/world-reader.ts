@@ -28,6 +28,15 @@ import {
 import { filesFact, sameComparison } from "./world-files.ts";
 import { readGitHubIssue, repositoryExtras } from "./world-repository.ts";
 import {
+  connection,
+  LINEAR_ISSUE,
+  type LinearRead,
+  linearRowWrite,
+  readRowsPage,
+  readStates,
+  readTeams,
+} from "./world-linear.ts";
+import {
   checkFact,
   commentFact,
   labelFact,
@@ -69,13 +78,25 @@ export interface WorldReader {
     team: string,
     after: string | null,
   ): Promise<OutboundOutcome<WorldInventoryPage>>;
+  /** One page of a served team's open issues, each with its queue row (`world-linear.ts`). */
+  rows(
+    context: UnitContext,
+    team: string,
+    after: string | null,
+  ): Promise<OutboundOutcome<WorldInventoryPage>>;
+  /** A served team's workflow states, each name with its category; null when they do not fit one page. */
+  states(
+    context: UnitContext,
+    team: string,
+  ): Promise<OutboundOutcome<Record<string, string> | null>>;
+  /** The ids of every team the hub's Linear application sees; null when they are not known whole. */
+  teams(context: UnitContext): Promise<OutboundOutcome<string[] | null>>;
 }
 
 const MAX_PAGES = 100;
 const MAX_TARGET_FACTS = 500;
 const PAGE = 50;
 const LINEAR_FIELDS = `id identifier title updatedAt priority archivedAt state { id } assignee { id } team { key }`;
-const LINEAR_ISSUE = `query HubWorldIssue($id: String!) { issue(id: $id) { ${LINEAR_FIELDS} } }`;
 const LINEAR_INVENTORY = `query HubWorldInventory($team: String!, $after: String) {
   issues(first: ${PAGE}, after: $after, includeArchived: true, orderBy: createdAt, filter: { team: { key: { eq: $team } } }) {
     pageInfo { hasNextPage endCursor }
@@ -124,26 +145,6 @@ function pageCap(
   return partial === true
     ? ok({ items, notModified, capped: true })
     : tooMany("the hub's REST read exceeded its page cap");
-}
-
-function connection(
-  value: unknown,
-): OutboundOutcome<{ nodes: unknown[]; next: string | null }> {
-  const page = record(value);
-  const info = record(page?.pageInfo);
-  if (!Array.isArray(page?.nodes) || typeof info?.hasNextPage !== "boolean")
-    return invalid(
-      "the hub's GraphQL answer lacks a connection or page information",
-    );
-  if (
-    info.hasNextPage &&
-    (typeof info.endCursor !== "string" || info.endCursor === "")
-  )
-    return invalid("the hub's GraphQL answer lacks its next cursor");
-  return ok({
-    nodes: page.nodes,
-    next: info.hasNextPage ? String(info.endCursor) : null,
-  });
 }
 
 /**
@@ -344,6 +345,33 @@ function pullResourceFacts(
   }
   addFilesFact(facts, reading);
   return ok(facts);
+}
+
+/** A Linear issue gone from every team the hub can see: departed, its content cleared. */
+function departedIssue(target: string, version: number): TargetWrite {
+  return {
+    target,
+    kind: "linear",
+    facts: [],
+    placement: { scope: null, departed: true, version },
+  };
+}
+
+/** A Linear issue's read as its write, with its queue row; invalid when it names another issue or lacks its queue, version or row. */
+function issueRowAnswer(
+  issue: unknown,
+  id: string,
+  target: string,
+  queues: readonly string[],
+): OutboundOutcome<WorldReadAnswer> {
+  if (linearIssueId(record(issue)?.id) !== id)
+    return invalid(
+      "the hub's Linear issue answer does not match the requested issue",
+    );
+  const write = linearRowWrite(issue, queues);
+  return write === null || write.target !== target
+    ? invalid("the hub's Linear issue answer lacks its queue, version or row")
+    : ok({ writes: [write], notModified: false });
 }
 
 /** Construct a reader over the caller's ports and the configured Linear queues. */
@@ -858,30 +886,20 @@ export function worldReader(
     );
     if (!answer.ok) return answer;
     const issue = record(answer.value.body)?.issue;
-    if (issue === null) {
-      return ok({
-        writes: [
-          {
-            target,
-            kind: "linear",
-            facts: [],
-            placement: { scope: null, departed: true, version },
-          },
-        ],
-        notModified: false,
-      });
-    }
-    if (linearIssueId(record(issue)?.id) !== id)
-      return invalid(
-        "the hub's Linear issue answer does not match the requested issue",
-      );
-    const write = linearWrite(target, issue, queues);
-    return write === null
-      ? invalid("the hub's Linear issue answer lacks its queue or version")
-      : ok({ writes: [write], notModified: false });
+    return issue === null
+      ? ok({ writes: [departedIssue(target, version)], notModified: false })
+      : issueRowAnswer(issue, id, target, queues);
   }
 
+  const linearRead: LinearRead = (context, operation, query, variables) =>
+    graphql(context, "linear", operation, null, query, variables);
   return {
+    rows: (context, team, after) =>
+      queues.includes(team)
+        ? readRowsPage(linearRead, context, team, after)
+        : Promise.resolve(invalid("the hub does not serve this Linear queue")),
+    states: (context, team) => readStates(linearRead, context, team),
+    teams: (context) => readTeams(linearRead, context),
     read: (context, input) => {
       const partition = parsePartition(input.partition);
       if (

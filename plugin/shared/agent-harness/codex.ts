@@ -24,6 +24,7 @@ import { codexUsage, codexUsageBySource } from "./transcript-usage.ts";
 import { codexSessionFiles } from "./session-files.ts";
 import { codexTelemetryReader } from "./session-telemetry.ts";
 import { readCodexQuotaWindows } from "./codex-quota-windows.ts";
+import { jwtClaims } from "./codex-login.ts";
 import type {
   AccountIdentity,
   AgentHarness,
@@ -58,23 +59,8 @@ function effectiveCodexAuthPath(env: Env): string {
 
 /** The `email` claim of a JWT's payload, read and never verified: a display label, not an authorization decision. */
 function jwtEmailClaim(token: string): string | null {
-  const parts = token.split(".");
-  if (parts.length < 2) return null;
-  const payload = parts[1];
-  if (payload === undefined || payload === "") return null;
-  try {
-    const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
-    const pad =
-      base64.length % 4 === 0 ? "" : "=".repeat(4 - (base64.length % 4));
-    const json = Buffer.from(base64 + pad, "base64").toString("utf8");
-    const claims: unknown = JSON.parse(json);
-    if (typeof claims !== "object" || claims === null) return null;
-    const email = (claims as Record<string, unknown>).email;
-    return typeof email === "string" && email !== "" ? email : null;
-  } catch (error) {
-    swallow(error, "the id token carries no readable email claim");
-    return null;
-  }
+  const email = jwtClaims(token)?.email;
+  return typeof email === "string" && email !== "" ? email : null;
 }
 
 /**

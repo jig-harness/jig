@@ -170,10 +170,14 @@ export function readTickLoad(input: {
       passTimeoutSeconds(),
       input.codexOptIn,
     );
+    // The gauge keeps a slot free for a drive's or follow-up's pass, so it
+    // counts only the accounts one of those passes can be admitted on: an
+    // account narrowed to other stages never holds the slot it keeps, whatever
+    // its own pass deadline.
     const load = loadState(
       machine.load,
       reading,
-      accountsReading(table, refused),
+      accountsReading(table, refused, ["rearm", "followup"]),
       readSamples(),
     );
     load.validation = readValidationLoad(

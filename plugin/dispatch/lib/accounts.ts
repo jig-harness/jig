@@ -23,18 +23,19 @@
  * waits saying so, and a pickup's replay keeps its recorded tier. A takeover whose replaced record's account does not
  * serve its stage is admitted as a new launch of that stage, on a free slot
  * of its own (`admission.ts`): it shares the replaced record's slot only on
- * the same account.
+ * the same account. A repair re-drive also passes over accounts that escalate
+ * repairs (`account-escalation.ts`).
  *
  * The account's vendor chooses the agent a session runs in, so an account
  * is admitted only for a vendor the drive documents a pass command for
  * (`pass-command.ts`); an account of any other vendor is accepted by the
  * machine file, reported, and never admitted. A vendor whose pass has no
- * turn cap of its own (Codex) is admitted for a drive's pass only while the
- * pass deadline the launch runs under is positive, since nothing else would
- * bound a pass that runs on. A Codex account is admitted for any launch only
- * on a host that set `drive.codex_bypass`: a pass needs that bypass to push
- * and write its worktree's git directory, a pickup's session goes on to arm
- * such a pass, and the dispatcher starts them with nobody there to approve.
+ * turn cap of its own (Codex) is admitted for a drive's or follow-up's pass
+ * only while its deadline (its `pass_timeout`, else the launch's) is positive,
+ * since nothing else would bound it. A Codex account is admitted for any
+ * launch only on a host that set `drive.codex_bypass`: a pass needs that
+ * bypass to push and write its worktree's git directory, a pickup's session
+ * goes on to arm such a pass, and the dispatcher starts them unattended.
  * The tick reads that setting once, with `drive.codex_pass_args` (the extra
  * words a Codex pass gets, a value that does not read admitting no Codex
  * account), and a launch record keeps what was judged, so its wrapper never
@@ -305,15 +306,17 @@ export type LaunchKind = { codex: CodexOptIn } & {
   tier?: Tier;
   /** Whether the launch is an interactive session a person attaches to, which no provider account runs. */
   interactive?: boolean;
+  /** A repair re-drive that passes over accounts that escalate repairs, as a non-escalating one could take it (`account-escalation.ts`). */
+  passOverEscalating?: boolean;
   /** The allow list of the repository the launch works on; absent where no repository is named (a report). */
   allowed?: AllowList;
 };
 
-/**
- * Why an account of `vendor` is never admitted for `launch`, whatever its
- * slots; `null` when it may be.
- */
-function vendorRefusal(vendor: string, launch: LaunchKind): string | null {
+/** Why `account` is never admitted for `launch` from its vendor, whatever its slots; `null` when it may be. A drive's or follow-up's pass is bound by the account's `pass_timeout` first. */
+function vendorRefusal(
+  { vendor, passTimeoutSec }: Pick<MachineAccount, "vendor" | "passTimeoutSec">,
+  launch: LaunchKind,
+): string | null {
   if (!isPassVendor(vendor))
     return `the drive documents no pass command for its vendor ${vendor}, so it is accepted and not admitted`;
   if (
@@ -321,12 +324,10 @@ function vendorRefusal(vendor: string, launch: LaunchKind): string | null {
     !launch.codex.on
   )
     return `${launch.codex.why}: not admitted`;
-  if (
-    launch.kind === "pass" &&
-    launch.deadlineSec === 0 &&
-    onlyDeadlineBounds(vendor)
-  )
-    return `a ${vendor} pass has no turn cap of its own and the pass deadline (DRIVE_PR_PASS_TIMEOUT) is 0, so nothing would bound it: not admitted for a drive's pass`;
+  const drive = launch.stage !== "pickup" && launch.stage !== "steward";
+  const bound = (drive ? passTimeoutSec : undefined) ?? launch.deadlineSec;
+  if (launch.kind === "pass" && bound === 0 && onlyDeadlineBounds(vendor))
+    return `a ${vendor} pass has no turn cap of its own and the pass deadline (DRIVE_PR_PASS_TIMEOUT) is 0${drive ? " and the account sets no pass_timeout" : ""}, so nothing would bound it: not admitted for a drive's pass`;
   return null;
 }
 
@@ -352,7 +353,7 @@ function codexProfileArgsRefusal(
  * provider accounts' hold, its vendor, or the repository's allow list;
  * `null` when it may be.
  */
-function accountRefusal(
+export function accountRefusal(
   account: MachineAccount,
   launch: LaunchKind,
 ): string | null {
@@ -360,7 +361,7 @@ function accountRefusal(
     providerHold(account) ??
     codexProfileArgsRefusal(account, launch.codex) ??
     interactiveProviderRefusal(account, launch.interactive === true) ??
-    vendorRefusal(account.vendor, launch) ??
+    vendorRefusal(account, launch) ??
     (launch.allowed === undefined
       ? null
       : providerRefusal(account, launch.allowed))
@@ -384,17 +385,19 @@ export interface NotAdmitted {
   reason: string;
 }
 
-/** The accounts a drive's pass under the pass deadline `deadlineSec`, on this host's opt-in, is never admitted on. */
+/** The accounts a pass of `stage` (a drive's, when none) under the deadline `deadlineSec`, on this host's opt-in, is never admitted on. */
 export function notAdmitted(
   accounts: MachineAccount[],
   deadlineSec: number,
   codex: CodexOptIn,
+  stage?: ServedStage | undefined,
 ): NotAdmitted[] {
   return accounts.flatMap((account) => {
     const reason = accountRefusal(account, {
       kind: "pass",
       deadlineSec,
       codex,
+      ...(stage === undefined ? {} : { stage }),
     });
     return reason === null
       ? []
@@ -747,16 +750,11 @@ export function admitRearm(
     if (!excluded.has(slots.account.name) && closed(slots, launch) === null)
       return { admitted: slots };
   }
-  const unserved = unservedReason(table, launch);
-  const disallowed = unallowed(table, launch, excluded);
-  return {
-    waits:
-      unserved !== null
-        ? `${unserved}: ${describeSlots(table, launch)}`
-        : disallowed !== null
-          ? `${disallowed}: ${describeSlots(table, launch)}`
-          : `${slotWait(table, launch, excluded)}: ${describeSlots(table, launch)}`,
-  };
+  const why =
+    unservedReason(table, launch) ??
+    unallowed(table, launch, excluded) ??
+    slotWait(table, launch, excluded);
+  return { waits: `${why}: ${describeSlots(table, launch)}` };
 }
 
 /**

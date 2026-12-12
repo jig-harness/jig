@@ -79,6 +79,9 @@ export interface TranscriptQuery {
 /** The environment a launch starts from, as the host gave it. */
 export type HostEnvironment = Record<string, string | undefined>;
 
+/** How a claimed provider profile registers Jig's installed plugin. */
+export type ProviderPluginMode = "claude-plugin";
+
 /** What a launch carries and removes for this harness. */
 export interface HarnessEnvironment {
   /** The variable naming the account's configuration directory. */
@@ -125,6 +128,12 @@ export interface HarnessEnvironment {
   ): Readonly<Record<string, string>> | null;
   /** A provider profile's skill discovery directory, relative to configDir. */
   skillsDirectory?: string;
+  /**
+   * How a claimed provider profile registers Jig's installed plugin so the
+   * harness resolves plugin-namespaced slash commands and plugin discovery.
+   * Absent for harnesses that use `skillsDirectory` or need none.
+   */
+  providerPlugin?: ProviderPluginMode;
   /**
    * Files of the host a provider account's launch copies beneath
    * `configDir` before it starts: each path relative to `configDir`, to the

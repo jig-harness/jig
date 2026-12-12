@@ -19,6 +19,12 @@
  *   (`first: 1`), since the probe only asks whether anything changed.
  */
 
+import {
+  inQueueOrder,
+  NATIVE_EXTRA,
+  QUEUE_PAGE,
+  queueNodeFields,
+} from "../../../../../shared/linear-queue-selection.ts";
 import { demandOf } from "./dispatch-source.ts";
 import { batch as readBatches } from "../../../../../shared/outbound/batch.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
@@ -137,8 +143,6 @@ export function keyGroups(
   }));
 }
 
-const RELATED = "identifier state { type }";
-
 /** The issues one batch page holds, matching the `first` of `batchQuery`. */
 const BATCH_PAGE = 50;
 
@@ -163,16 +167,6 @@ function boundedBatch(
   };
 }
 
-/**
- * The queue's page sizes, kept so one page stays under Linear's complexity
- * limit for a single query (10,000 points, a connection multiplying its
- * nodes' cost by its page size): 25 issues, each with its labels, up to 20
- * relations each way and its parent, cost about 9,000. An issue with more
- * relations is read with `listRelations` instead.
- */
-const QUEUE_PAGE = 25;
-const RELATION_PAGE = 20;
-
 function queueQuery(extra: string): string {
   return queueQueryOf("TrackerQueue", extra, "");
 }
@@ -182,17 +176,19 @@ function queueByKeyQuery(extra: string): string {
   return queueQueryOf("TrackerQueueByKey", extra, "includeArchived: true, ");
 }
 
+/**
+ * Queue issues read in pages of `QUEUE_PAGE`: each node as
+ * `shared/linear-queue-selection.ts` selects it, the selection the hub's
+ * copy of a queue holds too. An issue with more than 20
+ * relations either way (`shared/linear-queue-selection.ts`'s relation page)
+ * is read with `listRelations` instead.
+ */
 function queueQueryOf(name: string, extra: string, args: string): string {
-  const fields = poolFields(extra);
   return `
 query ${name}($filter: IssueFilter!, $after: String) {
   issues(first: ${QUEUE_PAGE}, after: $after, ${args}filter: $filter) {
     pageInfo { hasNextPage endCursor }
-    nodes {
-      ${fields}
-      relations(first: ${RELATION_PAGE}) { pageInfo { hasNextPage } nodes { type relatedIssue { ${RELATED} } } }
-      inverseRelations(first: ${RELATION_PAGE}) { pageInfo { hasNextPage } nodes { type issue { ${RELATED} } } }
-      parent { ${fields} description parent { identifier } }
+    nodes {${queueNodeFields(extra)}
     }
   }
 }`;
@@ -207,6 +203,28 @@ query TrackerPoolIssues($filter: IssueFilter!, $after: String) {
   }
 }`;
 }
+
+/** Every team the key sees, by id, in pages of 50. */
+const TEAMS_QUERY = `
+query TrackerTeams($after: String) {
+  teams(first: 50, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes { id }
+  }
+}`;
+
+/**
+ * The users the queue read's assignee clause matches for `who`: by email or
+ * display name, ignoring case, deactivated ones included, since an issue
+ * can stay assigned to one.
+ */
+const USERS_QUERY = `
+query TrackerAssignees($who: String!) {
+  users(first: 50, includeDisabled: true, filter: { or: [{ email: { eqIgnoreCase: $who } }, { displayName: { eqIgnoreCase: $who } }] }) {
+    pageInfo { hasNextPage }
+    nodes { id }
+  }
+}`;
 
 const CHANGES_QUERY = `
 query TrackerChanges($filter: IssueFilter!) {
@@ -380,6 +398,52 @@ async function readByKey<T extends { identifier: string }>(
   return found;
 }
 
+/** The ids of every team the key sees, sorted. */
+async function readTeamIds(
+  transport: LinearTransport,
+  pageAll: Pager,
+  options?: FacetReadOptions,
+): Promise<string[]> {
+  const signal = readSignal(options);
+  refuseStopped(signal);
+  const nodes = await pageAll(
+    transport,
+    TEAMS_QUERY,
+    {},
+    (d) => d.teams,
+    "the teams the key sees",
+    signal,
+  );
+  return nodes
+    .map((node, i) => str(record(node, `teams[${i}]`).id, `teams[${i}]`))
+    .sort((a, b) => a.localeCompare(b));
+}
+
+/** The user ids the queue read's assignee clause matches for `identity`, sorted; null past one page. */
+async function readAssignees(
+  transport: LinearTransport,
+  identity: string,
+  options?: FacetReadOptions,
+): Promise<string[] | null> {
+  const signal = readSignal(options);
+  refuseStopped(signal);
+  const data = record(
+    await transport(USERS_QUERY, { who: identity }, signal),
+    "data",
+  );
+  const users = record(data.users, "users");
+  if (
+    !Array.isArray(users.nodes) ||
+    !isRecord(users.pageInfo) ||
+    typeof users.pageInfo.hasNextPage !== "boolean"
+  )
+    throw new ShapeError("users: unreadable");
+  if (users.pageInfo.hasNextPage) return null;
+  return users.nodes
+    .map((node, i) => str(record(node, `users[${i}]`).id, `users[${i}]`))
+    .sort((a, b) => a.localeCompare(b));
+}
+
 type QueueOperations = Required<
   Pick<
     CoreTracker,
@@ -397,7 +461,7 @@ export function queueOperations(opts: QueueOptions): QueueOperations {
   const queue = queueQuery(opts.extra);
   const queueByKey = queueByKeyQuery(opts.extra);
   const batch = batchQuery(opts.extra);
-  const rawOptions = { ...opts, extra: "estimate" };
+  const rawOptions = { ...opts, extra: NATIVE_EXTRA };
   const requirements = [
     "triage",
     "backlog",
@@ -410,7 +474,7 @@ export function queueOperations(opts: QueueOptions): QueueOperations {
     .filter((name): name is string => name != null)
     .map((name) => `queue-state:${name}`);
   const demand = demandOf(requirements);
-  const rawQuery = queueQuery("estimate").replace(
+  const rawQuery = queueQuery(NATIVE_EXTRA).replace(
     "query TrackerQueue(",
     "query TrackerNativeQueue(",
   );
@@ -475,8 +539,13 @@ export function queueOperations(opts: QueueOptions): QueueOperations {
           `the native queue of ${identity}`,
           signal,
         );
-        return nodes.map(rawOf);
+        return inQueueOrder(nodes).map(rawOf);
       },
+      rawRow: rawOf,
+      teams: (options?: FacetReadOptions) =>
+        readTeamIds(transport, pageAll, options),
+      assignees: (identity: string, options?: FacetReadOptions) =>
+        readAssignees(transport, identity, options),
       async issue(key: string, options?: FacetReadOptions) {
         const signal = readSignal(options);
         refuseStopped(signal);

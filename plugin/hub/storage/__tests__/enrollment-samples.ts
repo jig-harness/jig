@@ -149,7 +149,7 @@ export function enrollmentSamples(
         partition: HOST,
         input: { incarnation: "test-incarnation", repository: "acme/widgets" },
         searches: [
-          "hub_reports USING INDEX sqlite_autoindex_hub_reports_1 (partition=? AND incarnation=? AND repository=? AND kind=?)",
+          "hub_reports USING INDEX hub_reports_projection (partition=? AND incarnation=? AND repository=? AND kind=?)",
         ],
       },
     ],

@@ -223,3 +223,57 @@ test("recording prunes samples beyond the retained population", () => {
   );
   expect(readdirSync(scratch.samples)).toHaveLength(10_000);
 });
+
+test("the reader includes slotted lock samples for slots 1 through 63 and excludes invalid slot names", () => {
+  const scratch = fixture();
+  const now = 1_800_000_000_000;
+  const write = (name: string, offsetMs: number) => {
+    recordResourceLockSample(
+      {
+        name,
+        workspace: scratch.workspace,
+        requestedAt: isoFromMs(now - offsetMs - 1_000),
+        waitMs: 0,
+        holdMs: 1_000 + offsetMs,
+      },
+      now - offsetMs,
+      scratch.env,
+    );
+  };
+  write("heavy", 10);
+  write("heavy-slot-1", 20);
+  write("heavy-slot-63", 30);
+  write("heavy-slot-0", 40);
+  write("heavy-slot-01", 50);
+  write("heavy-slot-64", 60);
+  write("heavy-slot-abc", 70);
+  write("heavy-other", 80);
+  write("web-slot-1", 90);
+
+  const samples = readResourceLockSamples("heavy", now, scratch.env);
+  expect(samples).toHaveLength(3);
+  expect(samples.every((s) => s.name === "heavy")).toBe(true);
+  expect(samples.map((s) => s.holdMs).sort((a, b) => a - b)).toEqual([
+    1_010, 1_020, 1_030,
+  ]);
+});
+
+test("a spawned run taking an explicit numbered slot is readable under the base lock name", () => {
+  const scratch = fixture();
+  const child = runLock(
+    scratch,
+    "--lock",
+    "heavy-slot-1",
+    "--",
+    process.execPath,
+    "-e",
+    "process.exitCode = 0;",
+  );
+  expectSpawnExit(child, 0);
+  const samples = readResourceLockSamples("heavy", undefined, scratch.env);
+  expect(samples).toHaveLength(1);
+  expect(samples[0]).toMatchObject({
+    name: "heavy",
+    workspace: scratch.workspace,
+  });
+});

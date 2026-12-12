@@ -72,6 +72,7 @@ export const PORTABLE_ROOTS: readonly string[] = [
 export const PORTABLE_SHARED: readonly string[] = [
   "plugin/shared/author-association.ts",
   "plugin/shared/closed-work.ts",
+  "plugin/shared/linear-queue-selection.ts",
   "plugin/shared/outcome.ts",
   "plugin/shared/outbound/budget-governor.ts",
   "plugin/shared/outbound/budget-shape.ts",

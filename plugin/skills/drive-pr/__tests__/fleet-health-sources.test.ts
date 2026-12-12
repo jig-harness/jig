@@ -32,7 +32,6 @@ import {
   fetchPrFiles,
   fetchReviewedHeads,
   type Gh,
-  GITHUB_FILE_CAP,
   graphqlBudget,
   listCandidatePrs,
   makeClassifier,
@@ -404,12 +403,33 @@ describe("graphqlBudget", () => {
   });
 });
 
+/** A `gh api -i` answer: the status line, an ETag, and the body. */
+function http(body: unknown, status = 200) {
+  return ok(
+    `HTTP/2.0 ${status} OK\r\nEtag: "e"\r\n\r\n${typeof body === "string" ? body : JSON.stringify(body)}`,
+  );
+}
+/** The REST path a conditional read asked for: its last argument. */
+const pathOf = (args: string[]) => args[args.length - 1] ?? "";
+const pageOf = (args: string[]) =>
+  Number(/[&?]page=(\d+)/.exec(pathOf(args))?.[1]);
+const file = (i: number) => ({
+  filename: `f${i}.ts`,
+  additions: 1,
+  deletions: 0,
+});
+
 describe("fetchPrFiles", () => {
   it("parses added and deleted lines per file", async () => {
     const files = await fetchPrFiles(
       REPO,
       7,
-      gh(() => ok("a.ts\t3\t1\nb/c.md\t0\t9\n")),
+      gh(() =>
+        http([
+          { filename: "a.ts", additions: 3, deletions: 1 },
+          { filename: "b/c.md", additions: 0, deletions: 9 },
+        ]),
+      ),
     );
     expect(files).toEqual([
       { path: "a.ts", additions: 3, deletions: 1 },
@@ -418,34 +438,39 @@ describe("fetchPrFiles", () => {
   });
 
   it("fails at GitHub's file cap, where the list is a truncated prefix", async () => {
-    const rows = Array.from(
-      { length: GITHUB_FILE_CAP },
-      (_, i) => `f${i}.ts\t1\t0`,
-    ).join("\n");
-    await expect(
-      fetchPrFiles(
-        REPO,
-        7,
-        gh(() => ok(rows)),
-      ),
-    ).rejects.toThrow(/truncated/);
+    // GitHub stops listing a pull request's files at 3,000. Those counts are
+    // written here as the external fact they are, never read from the constant
+    // under test: a fake that answers a full page forever, or one sized from
+    // the cap itself, passes whatever that cap became.
+    const listing = (count: number) => (args: string[]) => {
+      const first = (pageOf(args) - 1) * 100;
+      return http(
+        Array.from({ length: Math.min(100, count - first) }, (_, i) =>
+          file(first + i),
+        ),
+      );
+    };
+    await expect(fetchPrFiles(REPO, 7, gh(listing(3000)))).rejects.toThrow(
+      /truncated/,
+    );
+    expect(await fetchPrFiles(REPO, 7, gh(listing(2999)))).toHaveLength(2999);
   });
 
   it("fails on an unreadable row or command rather than skipping it", async () => {
-    await expect(
-      fetchPrFiles(
-        REPO,
-        7,
-        gh(() => ok("a.ts\tx\t1")),
-      ),
-    ).rejects.toThrow(/unreadable file row/);
-    // An empty numstat field is 0 to `Number('')`, so it must be refused by shape.
-    for (const row of ["a.ts\t\t1", "a.ts\t1\t", "a.ts\t-\t-", "a.ts\t 1\t1"]) {
+    for (const row of [
+      { filename: "a.ts", additions: "x", deletions: 1 },
+      { filename: "a.ts", deletions: 1 },
+      { filename: "a.ts", additions: 1, deletions: null },
+      { filename: "a.ts", additions: -1, deletions: 1 },
+      { filename: "a.ts", additions: 1.5, deletions: 1 },
+      { filename: "", additions: 1, deletions: 1 },
+      { additions: 1, deletions: 1 },
+    ]) {
       await expect(
         fetchPrFiles(
           REPO,
           7,
-          gh(() => ok(row)),
+          gh(() => http([row])),
         ),
       ).rejects.toThrow(/unreadable file row/);
     }
@@ -456,6 +481,13 @@ describe("fetchPrFiles", () => {
         gh(() => bad()),
       ),
     ).rejects.toThrow(/could not list/);
+    await expect(
+      fetchPrFiles(
+        REPO,
+        7,
+        gh(() => http("{}")),
+      ),
+    ).rejects.toThrow(/could not list.*not a list/);
   });
 
   it("reads files a page at a time, charging each page, with no unbounded --paginate", async () => {
@@ -467,17 +499,15 @@ describe("fetchPrFiles", () => {
       },
     };
     const sawPaginate: boolean[] = [];
-    const row = (i: number) => `f${i}.ts\t1\t0`;
     const files = await fetchPrFiles(
       REPO,
       7,
       gh((args) => {
         sawPaginate.push(args.includes("--paginate"));
-        const page = Number(/[&?]page=(\d+)/.exec(args[1] ?? "")?.[1]);
-        return ok(
-          page === 1
-            ? Array.from({ length: 100 }, (_, i) => row(i)).join("\n")
-            : [row(100), row(101)].join("\n"),
+        return http(
+          pageOf(args) === 1
+            ? Array.from({ length: 100 }, (_, i) => file(i))
+            : [file(100), file(101)],
         );
       }),
       gate,
@@ -504,10 +534,8 @@ describe("fetchPrFiles", () => {
         REPO,
         7,
         gh((args) => {
-          asked.push(Number(/[&?]page=(\d+)/.exec(args[1] ?? "")?.[1]));
-          return ok(
-            Array.from({ length: 100 }, (_, i) => `f${i}.ts\t1\t0`).join("\n"),
-          );
+          asked.push(pageOf(args));
+          return http(Array.from({ length: 100 }, (_, i) => file(i)));
         }),
         gate,
       ),
@@ -520,6 +548,9 @@ describe("fetchPrFiles", () => {
 const permit: RestSpendReservation = { settled: () => undefined };
 
 describe("fetchReviewedHeads (REST, a page at a time)", () => {
+  const reviews = (ids: ReadonlyArray<string | null>) =>
+    ids.map((commit_id, i) => ({ id: i + 1, commit_id }));
+
   it("unions commit ids across pages and stops at a short page, with no unbounded --paginate", async () => {
     const charges: number[] = [];
     const gate: RestSpendGate = {
@@ -535,13 +566,13 @@ describe("fetchReviewedHeads (REST, a page at a time)", () => {
       7,
       gh((args) => {
         sawPaginate.push(args.includes("--paginate"));
-        const page = Number(/[&?]page=(\d+)/.exec(args[1] ?? "")?.[1]);
+        const page = pageOf(args);
         asked.push(page);
-        return ok(
+        return http(
           page === 1
             ? // A full page: 100 ids over 50 distinct commits.
-              Array.from({ length: 100 }, (_, i) => `c${i % 50}`).join("\n")
-            : "c0\nc100\nc101",
+              reviews(Array.from({ length: 100 }, (_, i) => `c${i % 50}`))
+            : reviews(["c0", "c100", "c101"]),
         );
       }),
       gate,
@@ -550,6 +581,38 @@ describe("fetchReviewedHeads (REST, a page at a time)", () => {
     expect(asked).toEqual([1, 2]);
     expect(charges).toEqual([1, 1]);
     expect(heads).toBe(52);
+  });
+
+  it("is unreadable when a page or a row does not read", async () => {
+    expect(
+      await fetchReviewedHeads(
+        REPO,
+        7,
+        gh(() => bad()),
+      ),
+    ).toBeNull();
+    expect(
+      await fetchReviewedHeads(
+        REPO,
+        7,
+        gh(() => http("{}")),
+      ),
+    ).toBeNull();
+    expect(
+      await fetchReviewedHeads(
+        REPO,
+        7,
+        gh(() => http([{ id: 1, commit_id: 5 }])),
+      ),
+    ).toBeNull();
+    // GitHub's `null` commit is one commit of its own, not a failure.
+    expect(
+      await fetchReviewedHeads(
+        REPO,
+        7,
+        gh(() => http(reviews([null, null, "c1"]))),
+      ),
+    ).toBe(2);
   });
 
   it("stops at the floor before a page is requested: the refusal spends no request", async () => {
@@ -568,8 +631,8 @@ describe("fetchReviewedHeads (REST, a page at a time)", () => {
         REPO,
         7,
         gh((args) => {
-          asked.push(Number(/[&?]page=(\d+)/.exec(args[1] ?? "")?.[1]));
-          return ok(Array.from({ length: 100 }, (_, i) => `c${i}`).join("\n"));
+          asked.push(pageOf(args));
+          return http(reviews(Array.from({ length: 100 }, (_, i) => `c${i}`)));
         }),
         gate,
       ),
@@ -708,12 +771,13 @@ describe("malformed source fields fail the read instead of reading as empty", ()
       fetchPrBody(
         REPO,
         1,
-        gh(() => ok(stdout)),
+        gh(() => http(stdout)),
       );
     expect(await read('{"body":null}')).toBe("");
     expect(await read('{"body":"x"}')).toBe("x");
     expect(await read('{"body":7}')).toBeNull();
     expect(await read("{}")).toBeNull();
+    expect(await read("[]")).toBeNull();
   });
 
   it("reads a PR body from the resolved repository, never the working directory's remotes", async () => {
@@ -723,12 +787,10 @@ describe("malformed source fields fail the read instead of reading as empty", ()
       7,
       gh((args) => {
         seen = args;
-        return ok('{"body":"x"}');
+        return http('{"body":"x"}');
       }),
     );
-    const at = seen.indexOf("--repo");
-    expect(at).toBeGreaterThan(-1);
-    expect(seen[at + 1]).toBe("o/r");
+    expect(pathOf(seen)).toBe("repos/o/r/pulls/7");
   });
 
   it("refuses an issue with a malformed completedAt or an unreadable state type", () => {

@@ -1590,6 +1590,36 @@ never print it. The access record is owner-only and invalidated on renewal.
 The server routes still only read the dispatch records; availability state
 and the private access record live under `~/.local/state/jig/dispatch/dashboard/`.
 
+A dashboard that runs where it cannot read the dispatcher's state database
+(as a service user of its own, or in a container with a read-only root)
+serves a snapshot of it instead. The dispatcher's user writes one on a
+schedule with `jig dispatch dashboard --snapshot <file>`: the whole schema,
+the rows of the tables the page reads (the newest tick's line, the local
+view, the outcome log and the launches) and of the two an opener checks (the
+database's meta row and migration history), read in one transaction, brought
+up to the writing plugin's schema, written beside `<file>` and renamed over
+it, in a form SQLite reads from read-only storage. The directory holding
+`<file>` must exist, and a `<file>` that is the dispatcher's own database,
+or one of the files SQLite keeps beside it while the dispatcher uses it (its
+write-ahead log, the shared-memory index beside it, and a rollback journal),
+is refused, through a link or a `..` segment too: neither the live database
+nor a file its connection is writing is ever replaced by the trimmed copy. The copy holds the dispatcher's records, so it
+is written owner-only (`0600`), whatever the writer's umask says. A dashboard
+that runs as another user is given read access by the deployment, on the file
+itself: a shared group (`chgrp`, then `chmod 0640`, with the directory
+holding it setgid so the group stays) lets that user read every later
+snapshot, since each one keeps the mode of the file it replaces. The dashboard
+serving it is started through
+`serveDashboard` with `snapshot: true` and `root` set to the directory
+holding it as `state.sqlite`: it reads the file in place, read-only, never
+copies, creates or migrates it, reads a newer snapshot renamed over it on its
+next request, and takes no acts. Its memory follows what the page shows, not
+the size of the database: served from a 515 MiB snapshot under a 256 MiB
+memory limit, the page answered every view with a peak of about 200 MiB. Keep
+the snapshot on a disk-backed path: a file on a tmpfs (a file system held in
+memory, such as a container's `/tmp` or a home folder on a read-only root)
+counts against the service's memory limit.
+
 With a private-network front named as `dashboard.front`, `--access` prints
 that front's token-free HTTPS address instead, and on a terminal draws a
 [QR code](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) (a

@@ -7,8 +7,16 @@
  * One that lists them is passed over, before weights, turns, walls and slots
  * are weighed, for an action of any other stage: a re-arm, a takeover and a
  * re-drive (a conflict re-drive among them) are the `rearm` stage's.
+ *
+ * Either list may name `rearm` as `drive`, its configuration-only name
+ * (`shared/stage-aliases.ts`); both read it as `rearm`.
  */
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import {
+  aliasHint,
+  canonicalStage,
+  repeatedStage,
+} from "../../shared/stage-aliases.ts";
 
 /** The stages a machine file can enable. */
 const MACHINE_STAGES = [
@@ -36,27 +44,34 @@ function invalid(reason: string): Checked<never> {
   return failed("invalid", reason);
 }
 
-/** A repository's stages: a list, possibly empty, of distinct machine stages. */
+/** A repository's stages: a list, possibly empty, of distinct machine stages, `drive` read as `rearm`. */
 export function machineStages(
   value: unknown,
   where: string,
 ): Checked<MachineStage[]> {
   if (value === undefined || value === null) return ok([]);
   if (!Array.isArray(value)) return invalid(`${where} must be a list`);
-  if (
-    value.some((s) => !(MACHINE_STAGES as readonly unknown[]).includes(s)) ||
-    new Set(value).size !== value.length
-  )
-    return invalid(
-      `${where} must list distinct stages from ${MACHINE_STAGES.join(", ")}`,
-    );
-  return ok(value as MachineStage[]);
+  const written = new Map<string, string>();
+  for (const name of value) {
+    const stage = typeof name === "string" ? canonicalStage(name) : name;
+    if (!(MACHINE_STAGES as readonly unknown[]).includes(stage))
+      return invalid(
+        `${where} must list distinct stages from ${MACHINE_STAGES.join(", ")}${aliasHint()}`,
+      );
+    const earlier = written.get(stage as string);
+    if (earlier !== undefined)
+      return invalid(repeatedStage(where, earlier, name as string));
+    written.set(stage as string, name as string);
+  }
+  return ok([...written.keys()] as MachineStage[]);
 }
 
 /**
  * An account's list of the `noun`s it serves: `undefined` when left out
  * (every one), else a nonempty list of distinct names from `names`. `refused`
- * gives the reason for a name that gets its own; `where` names the account.
+ * gives the reason for a name that gets its own; `canonical` reads a name
+ * written another way as the one it stands for, which two entries may not
+ * share; `where` names the account.
  */
 export function servedList<T extends string>(
   value: unknown,
@@ -64,6 +79,7 @@ export function servedList<T extends string>(
   noun: string,
   names: readonly T[],
   refused: (name: string) => string | null = () => null,
+  canonical: (name: string) => string = (name) => name,
 ): Checked<T[] | undefined> {
   if (value === undefined) return ok(undefined);
   const known = names.join(", ");
@@ -73,31 +89,44 @@ export function servedList<T extends string>(
     return invalid(
       `${where} is empty: list the ${noun}s the account serves from ${known}, or leave it out to serve every one`,
     );
-  const seen = new Set<unknown>();
+  const written = new Map<string, string>();
   for (const name of value) {
     if (typeof name !== "string")
       return invalid(`${where} must list ${noun} names from ${known}`);
     const own = refused(name);
     if (own !== null) return invalid(own);
-    if (!(names as readonly unknown[]).includes(name))
+    const read = canonical(name);
+    if (!(names as readonly unknown[]).includes(read))
       return invalid(
         `${where} names an unknown ${noun} ${name}: an account serves ${known}`,
       );
-    if (seen.has(name)) return invalid(`${where} lists ${name} twice`);
-    seen.add(name);
+    const earlier = written.get(read);
+    if (earlier !== undefined)
+      return invalid(
+        earlier === name
+          ? `${where} lists ${name} twice`
+          : repeatedStage(where, earlier, name),
+      );
+    written.set(read, name);
   }
-  return ok([...(value as T[])]);
+  return ok([...written.keys()] as T[]);
 }
 
-/** An account's stages: launching stages only (`servedList`). */
+/** An account's stages: launching stages only (`servedList`), `drive` read as `rearm`. */
 export function accountStages(
   value: unknown,
   where: string,
 ): Checked<ServedStage[] | undefined> {
-  return servedList(value, where, "stage", SERVED_STAGES, (stage) =>
-    SESSIONLESS.includes(stage)
-      ? `${where} names ${stage}, a stage that launches no session: an account serves ${SERVED_STAGES.join(", ")}`
-      : null,
+  return servedList(
+    value,
+    where,
+    "stage",
+    SERVED_STAGES,
+    (stage) =>
+      SESSIONLESS.includes(stage)
+        ? `${where} names ${stage}, a stage that launches no session: an account serves ${SERVED_STAGES.join(", ")}`
+        : null,
+    canonicalStage,
   );
 }
 

@@ -96,6 +96,25 @@ const page = (nodes: unknown[]) => ({
 export class FakeLinear {
   readonly issues = new Map<string, FakeIssue>();
   readonly requests: string[] = [];
+  /** The ids of the teams the key sees. */
+  teams = ["team-eng"];
+
+  /**
+   * The queue rows a hub's copy of the team would answer: each open issue
+   * assigned to one of `assignees` (a user's id is the name it is assigned
+   * by) in one of `states`, as the queue read selects it.
+   */
+  queueRows(assignees: readonly string[], states: readonly string[]) {
+    return [...this.issues.values()]
+      .filter(
+        (i) =>
+          i.assignee !== null &&
+          assignees.includes(i.assignee) &&
+          states.includes(i.state.name) &&
+          !["completed", "canceled"].includes(i.state.type),
+      )
+      .map((i) => this.queueNode(i));
+  }
 
   add(issue: Partial<FakeIssue> & { identifier: string }): void {
     this.issues.set(issue.identifier, {
@@ -436,6 +455,14 @@ export class FakeLinear {
             assignee: i.assignee === null ? null : { name: i.assignee },
             project: null,
           },
+        };
+      }
+      case "TrackerTeams":
+        return { teams: page(this.teams.map((id) => ({ id }))) };
+      case "TrackerAssignees": {
+        const who = String(variables.who);
+        return {
+          users: page(all.some((i) => i.assignee === who) ? [{ id: who }] : []),
         };
       }
       case "TrackerUsers": {

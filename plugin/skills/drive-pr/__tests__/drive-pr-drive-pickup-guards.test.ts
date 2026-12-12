@@ -53,6 +53,10 @@ useDrivePrSuite();
 
 const NOOP = ["sh", "-c", ": pass for 999"];
 
+// Complete driver rounds spawn several helpers; allow their startup under
+// parallel test execution without changing the driver's own deadlines.
+const MULTI_ROUND_TIMEOUT_MS = 60_000;
+
 /** `drives.ts --doctor --json`'s rows for the fixture's state directory. */
 async function doctorRows(
   stateDir: string,
@@ -190,19 +194,26 @@ describe("what answers a parked item", () => {
     expect(r.stderr).toContain("still waiting on thread PRRT_p");
   });
 
-  it("reads a pull-request comment only in the stated answer form", async () => {
-    const mention = await rearm(
-      await parked([], [owner("Looked at PRRT_p, will decide tomorrow.")]),
-    );
-    expectSpawnExit({ ...mention, stdout: null }, 8);
-    const answered = await rearm(
-      await parked([], [owner("Decisions:\nanswer PRRT_p: go with option B")]),
-    );
-    expectSpawnExit({ ...answered, stdout: null }, 6);
-    expect(answered.stderr).toContain(
-      "every parked item on PR #999 is answered",
-    );
-  });
+  it(
+    "reads a pull-request comment only in the stated answer form",
+    async () => {
+      const mention = await rearm(
+        await parked([], [owner("Looked at PRRT_p, will decide tomorrow.")]),
+      );
+      expectSpawnExit({ ...mention, stdout: null }, 8);
+      const answered = await rearm(
+        await parked(
+          [],
+          [owner("Decisions:\nanswer PRRT_p: go with option B")],
+        ),
+      );
+      expectSpawnExit({ ...answered, stdout: null }, 6);
+      expect(answered.stderr).toContain(
+        "every parked item on PR #999 is answered",
+      );
+    },
+    MULTI_ROUND_TIMEOUT_MS,
+  );
 });
 
 describe("re-arming a quota-parked drive on the wall's own account", () => {

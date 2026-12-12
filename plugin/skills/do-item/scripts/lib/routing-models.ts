@@ -43,6 +43,11 @@ import {
   type M0Tier,
 } from "../../../../shared/model-families.ts";
 import {
+  canonicalStage,
+  repeatedStage,
+  STAGE_ALIASES,
+} from "../../../../shared/stage-aliases.ts";
+import {
   declarationToken,
   LEGACY_TIERS,
   mapping,
@@ -466,7 +471,9 @@ function stageRow(entry: unknown, at: string): Partial<ModelRow> {
  * `routing.stages`: for each launch stage, the model each runtime's tiers run
  * on there. A stage's cell is more specific than the all-stages cell of
  * `routing.models` and replaces it for that stage, so a cell it leaves out
- * falls through to the all-stages row.
+ * falls through to the all-stages row. A `drive` row is the `rearm` stage's,
+ * under its configuration-only name (`shared/stage-aliases.ts`), and is
+ * stored as `rearm`; a mapping that names both is refused.
  */
 export function parseStages(raw: unknown): StageModels {
   const out: StageModels = Object.create(null);
@@ -480,9 +487,19 @@ export function parseStages(raw: unknown): StageModels {
     "routing.stages",
     `map a stage (${STAGES.join(", ")}) to its models`,
   );
-  refuseUnknownKeys(section, STAGES, "routing.stages");
-  for (const [stage, entry] of Object.entries(section)) {
-    const at = `routing.stages.${stage}`;
+  refuseUnknownKeys(
+    section,
+    [...STAGES, ...Object.keys(STAGE_ALIASES)],
+    "routing.stages",
+  );
+  const written = new Map<string, string>();
+  for (const [name, entry] of Object.entries(section)) {
+    const stage = canonicalStage(name);
+    const earlier = written.get(stage);
+    if (earlier !== undefined)
+      throw new RoutingError(repeatedStage("routing.stages", earlier, name));
+    written.set(stage, name);
+    const at = `routing.stages.${name}`;
     const fields = mapping(entry, at, "be a mapping with a models field");
     refuseUnknownKeys(fields, STAGE_FIELDS, at);
     if (fields.models === null)
@@ -507,6 +524,24 @@ export function parseStages(raw: unknown): StageModels {
     out[stage] = runtimes;
   }
   return out;
+}
+
+/**
+ * The name each stage was written under in `routing.stages`, by the stage it
+ * stands for. `parseStages` stores a row under its canonical stage, but a
+ * cell error should name the field as the configuration wrote it, so a row
+ * written as `drive` is reported as `routing.stages.drive…`, not the `rearm`
+ * it is stored as.
+ */
+function writtenStageNames(raw: unknown): Map<string, string> {
+  const names = new Map<string, string>();
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw))
+    return names;
+  for (const name of Object.keys(raw)) {
+    const stage = canonicalStage(name);
+    if (!names.has(stage)) names.set(stage, name);
+  }
+  return names;
 }
 
 /**
@@ -538,10 +573,12 @@ export function parseModels(
     checkRow(runtime, row, familyTiers),
   );
   const stages = parseStages(stagesRaw);
-  for (const [stage, runtimes] of Object.entries(stages))
+  const written = writtenStageNames(stagesRaw);
+  for (const [stage, runtimes] of Object.entries(stages)) {
+    const writtenName = written.get(stage) ?? stage;
     for (const [runtime, cells] of Object.entries(runtimes)) {
       const at = (tier: Tier) =>
-        `routing.stages.${stage}.models.${formatField([runtime])}.${tier}`;
+        `routing.stages.${writtenName}.models.${formatField([runtime])}.${tier}`;
       // The row the stage runs on: its cells over the all-stages row.
       const effective = { ...models[runtime], ...cells };
       reported.push(
@@ -550,6 +587,7 @@ export function parseModels(
         ),
       );
     }
+  }
   for (const [runtime, families] of Object.entries(familyTiers))
     for (const [family, { tier, reason, key }] of Object.entries(families))
       reported.push(

@@ -427,7 +427,10 @@ the file modes are not.
   the records a report changed, so a snapshot reads projections rather than
   folding every host's history on every read; the projection is a cache of
   the fold, never a state of its own, and is rebuilt from records when its
-  fold library changes.
+  fold library changes. A projection holds the newest rows of each kind
+  (the limits are in `plugin/hub/core/feed-fold.ts`), not the whole
+  retained history, so its size and the cost of rebuilding it stay the same
+  however long a host has reported.
   Its world view holds the forge's and the tracker's facts as they were
   last told or read, each with its version, never a state the hub decided.
 - **No server timer rewrites a host's work.** A lapsed lease releases the
@@ -473,7 +476,7 @@ the file modes are not.
 | --- | --- | --- |
 | The change log of target versions | 24 hours | A subscriber away longer resyncs with conditional reads ([The change feed](#the-change-feed)) |
 | Admitted delivery ids | 7 days | Longer than GitHub keeps a delivery for redelivery (3 days) and Linear retries one, so a late duplicate is still recognized |
-| A delivery's body | Until it is applied, then 24 hours | Each partition budgets 100 MiB for bodies awaiting application. A new body that would exceed that budget is admitted by id and marked for an authoritative re-read. Applying a delivery frees budget immediately. An unapplied delivery keeps its rows, and a delivery's row stays as long as its body |
+| A delivery's body | Until it is applied, when it is cleared; the row without its body ages out 24 hours after it was applied or 7 days after it arrived, whichever ends first, so a delivery applied after seven days goes at the next trim | Each partition budgets 100 MiB for bodies awaiting application. A new body that would exceed that budget is admitted by id and marked for an authoritative re-read. Applying a delivery clears its body and frees budget immediately. An unapplied delivery keeps its rows, and a delivery's row stays as long as its body |
 | Bodies and validators of conditional reads | 24 hours since last use, as the drive's read cache keeps them | A validator older than that rarely matches |
 | World-view facts of closed work | 7 days after the work closed | The dashboard's recent-closed view, and the 7 days every host looks back for merges that want a follow-up, so the copy's listing can cover that look-back |
 | A split line's part whose generation was never published | 6 hours after the hub accepted it, reclaimed when the line is next written and by the trimming job | A host sends a generation within a few ticks; one it abandoned would otherwise hold the line's staging quota. A host whose generation expired stages the line again |
@@ -502,9 +505,9 @@ adapter leaves those pages in the database file so the hourly job can
 trim in small transactions without rebuilding the file. The file can
 retain its previous high-water size after the shorter window takes effect.
 
-The pending body budget bounds one part of a partition's size. To size
-the database, also allow for the volume of applied bodies retained over
-24 hours and the other retained rows. The trimming job runs hourly
+The pending body budget bounds the bodies a partition holds, since an
+applied body is cleared at once. To size the database, also allow for the
+other retained rows. The trimming job runs hourly
 through the scheduling port.
 - **No relationship store.** Links between items live in the tracker
   ([ADR-0015](../docs/adr/ADR-0015-relationships-live-in-the-tracker.md)),
@@ -784,7 +787,11 @@ hub serves the copies the hosts reported.
 - **Deliveries for one target collapse into one read.** A target marked to
   be read is read 10 seconds after the first mark, once, whatever else
   arrived for it meanwhile, and at most 3 times a minute; a mark that
-  arrives past the cap waits for the next minute. A push to a pull request
+  arrives past the cap waits for the next minute, and a mark for a target
+  already marked, claimed or deferred moves its read no earlier. A host's
+  read-through leaves such a target to that read instead of starting
+  another it cannot finish, so a stale copy cannot spend the forge's calls
+  on every tick. A push to a pull request
   whose checks run as a matrix of tens of jobs sends tens of deliveries
   over some minutes, and costs the hub a handful of reads of that pull
   request, where a host polling on its own every few minutes spent one a
@@ -799,8 +806,9 @@ hub serves the copies the hosts reported.
   read, so it never leaves a sweep unconfirmed. A marked read whose
   upstream request times out, or whose target the forge does not find,
   retries after one minute, doubling the delay for that target up to 15
-  minutes, while the job reads the other due targets. A new mark resets
-  the delay.
+  minutes, while the job reads the other due targets. A read the forge
+  rate-limits waits for the reset time it names, backing off like a
+  timeout when it names none. A new mark resets the delay.
 - **Every delivery is verified, then admitted, then applied.** The hub
   checks the delivery's signature with the secret its configuration holds
   (GitHub's and Linear's both sign the body with a shared secret) and
@@ -1666,9 +1674,24 @@ external monitor for the stopped-host notice.
    the held listing is under 5 minutes old, and always refreshed by the hourly
    sweep), and each issue target holds its `dispatchRow` (1 request and
    1 GraphQL point on a single-issue read-through; launch-time checks at use,
-   including a live open-blocker re-check before pickup, stay direct). Linear
-   queues remain open under
-   [#2405](https://github.com/jig-harness/jig/issues/2405). The enrolled
+   including a live open-blocker re-check before pickup, stay direct).
+   The hub also serves Linear queues when it can show a queue whole and
+   equal to what the host's own key reads: the hourly sweep keeps each open
+   issue of a served team as the native queue read selects it from one
+   shared selection (measured at 1 request and 203 Linear complexity points
+   per 25-issue page of `HubWorldRows`, plus 1 request (~121 points by shape)
+   for workflow states (`HubWorldStates`) and 1 per 50 teams (~56 points by
+   shape) for the teams the application sees (`HubWorldTeams`)), and each issue
+   webhook marks its issue to be read (about 200 points) and refreshes up
+   to 100 dependent rows (past that, marking the team's rows stale until
+   the next hourly inventory). Because Linear grants access by team, an
+   enrolled host serves a queue from `queue-rows` only while the teams the
+   hub's application sees equal those its own key sees (read once a day and
+   kept under the key's local fingerprint) and only for email identities; a
+   display-name identity, or any capped, behind, foreign, finished-state or
+   unreadable copy, reads directly on Linear and records `tracker` under
+   `hubNotServed`. Launch-time checks at use (including live open-blocker
+   re-checks) stay direct on Linear. The enrolled
    dispatcher keeps GitHub Issues project-board queues, Jira queues pending a
    hub service account, and the forge login, which it caches for up to an hour
    while it can identify

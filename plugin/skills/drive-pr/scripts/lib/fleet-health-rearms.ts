@@ -10,7 +10,7 @@ import {
   type RestSpendGate,
   type RestSpendReservation,
 } from "./fleet-health-budget.ts";
-import { ghCall } from "./proc.ts";
+import { pageRows, type RestGet, restGet } from "./fleet-health-reads.ts";
 import { heldLedgerSnapshot } from "./state/ledger-forge.ts";
 import type { LedgerSnapshot } from "./state/ledger.ts";
 
@@ -74,40 +74,39 @@ async function chargeOne(
  * The pull request's comments, one charged page at a time: a paginated
  * shared reader spends pages no single charge can see, so the run reads the
  * listing itself and every page is charged against its reserve before it is
- * asked for, exactly as the sensor's own listings are. A short page ends the
- * walk.
+ * asked for, exactly as the sensor's own listings are. Each page is a
+ * conditional request (`fleet-health-reads.ts`), so a page unchanged since an
+ * earlier run costs no primary rate limit. A short page ends the walk.
  */
 async function commentPages(
   pr: number,
   repo: string,
   signal: AbortSignal | undefined,
   gate: RestSpendGate | undefined,
+  get: RestGet,
 ): Promise<unknown[][] | string> {
   const pages: unknown[][] = [];
   for (let page = 1; ; page++) {
     if (signal?.aborted) return DEADLINE;
     const charge = await chargeOne(gate);
-    const r = await ghCall(
-      ["api", `repos/${repo}/issues/${pr}/comments?per_page=100&page=${page}`],
-      { stderr: "pipe", env: ghRepoEnvFor(repo) },
+    const r = await get(
+      `repos/${repo}/issues/${pr}/comments?per_page=100&page=${page}`,
+      { repository: repo, env: ghRepoEnvFor(repo) },
     );
     charge?.settled();
-    if (r.code !== 0)
-      return `the comments could not be read (gh exited ${r.code}${r.stderrTail === "" ? "" : `: ${r.stderrTail}`})`;
-    let rows: unknown;
-    try {
-      rows = JSON.parse(r.stdout);
-    } catch {
-      return "the comments could not be read (the answer is not JSON)";
-    }
-    if (!Array.isArray(rows))
-      return "the comments could not be read (the answer is not a list)";
+    const rows = pageRows(r);
+    if (typeof rows === "string")
+      return `the comments could not be read (${rows})`;
     pages.push(rows);
     if (rows.length < 100) return pages;
   }
 }
 
-export function forgeRearmReader(repo: string): RearmReader {
+/** `get` is the conditional page read; drive-pr's bounded transport and fleet-health's cache unless a test injects its own. */
+export function forgeRearmReader(
+  repo: string,
+  get: RestGet = restGet(),
+): RearmReader {
   let login: Promise<string | null> | undefined;
   let trust: RepositoryAuthorTrust | undefined;
   /** The run's spend gate; one reserve serves a run, so each call sets the same one. */
@@ -148,7 +147,9 @@ export function forgeRearmReader(repo: string): RearmReader {
           }),
     });
     const listing =
-      held === undefined ? await commentPages(pr, repo, signal, gate) : held;
+      held === undefined
+        ? await commentPages(pr, repo, signal, gate, get)
+        : held;
     if (typeof listing === "string") return listing;
     return rearmsFromSnapshot(
       await heldLedgerSnapshot(listing.flat(), selfLogin, repo, trust, signal),

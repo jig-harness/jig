@@ -59,7 +59,8 @@ import { hostTimeZone } from "./lib/host-time.ts";
 import { currentMs } from "../shared/time.ts";
 import { readLine } from "./lib/line-store.ts";
 import { authorityAllowed, isLoopback, type Listen } from "./lib/listen.ts";
-import { existingStateDb } from "./lib/state.ts";
+import { readInPlace } from "../shared/records/db.ts";
+import { existingStateDb, statePath } from "./lib/state.ts";
 import { bindSocket } from "./dashboard-socket.ts";
 import {
   ACT_PATHS,
@@ -359,6 +360,36 @@ export interface Dashboard {
   stop(): void;
 }
 
+/** The database file the dashboard reads in place, when it serves a snapshot; such a dashboard takes no acts and reads no other source. */
+function snapshotPath(
+  options: {
+    snapshot?: boolean;
+    acts?: unknown;
+    hub?: unknown;
+    source?: unknown;
+  },
+  root: string,
+): string | null {
+  if (options.snapshot !== true) return null;
+  if (options.acts !== undefined)
+    throw new ExitError(
+      USAGE_EXIT,
+      "a dashboard that reads a snapshot of the state database takes no acts",
+    );
+  if (options.hub !== undefined || options.source !== undefined)
+    throw new ExitError(
+      USAGE_EXIT,
+      "a dashboard reads a snapshot of the state database in place, or a hub or a supplied source, not both",
+    );
+  return statePath(root);
+}
+
+/** Read `path` in place until the returned call, when the dashboard serves a snapshot; nothing to undo otherwise. */
+function readSnapshotInPlace(path: string | null): () => void {
+  if (path !== null) return readInPlace(path);
+  return () => undefined;
+}
+
 function resolveDashboardSource(
   root: string,
   source: DashboardSource | undefined,
@@ -407,6 +438,13 @@ export function serveDashboard(options: {
   readChecks?: ChecksReader;
   /** Who may act through the private socket (`dashboard.acts`) and the front's address; no act route when absent. */
   acts?: Omit<ActsOptions, "root" | "now">;
+  /**
+   * Read `root`'s database in place as a snapshot another process writes and
+   * replaces whole (`readInPlace`): read-only, from read-only storage too,
+   * with no copy kept. A dashboard that reads a snapshot takes no acts, and
+   * reads no hub or supplied source.
+   */
+  snapshot?: boolean;
   /** Hub source configuration (`dashboard.hub`); when set, the dashboard reads every enrolled host through the hub's `/feed`. */
   hub?: DashboardHub;
   /** Custom data source (overrides `hub` and local SQLite; primarily for tests). */
@@ -419,6 +457,7 @@ export function serveDashboard(options: {
   checkDashboardTokenPolicy(token, options.listen, options.hub);
   const fronts = (options.allowedHosts ?? []).map((name) => name.toLowerCase());
   const root = options.root ?? stateRoot();
+  const snapshot = snapshotPath(options, root);
   const now = options.now ?? currentMs;
   const page = readPage("index.html");
   const refused = readPage("refused.html");
@@ -434,7 +473,8 @@ export function serveDashboard(options: {
   const acts =
     options.acts !== undefined &&
     options.socket !== undefined &&
-    options.hub === undefined
+    options.hub === undefined &&
+    snapshot === null
       ? actRoute({ ...options.acts, root, now })
       : null;
 
@@ -565,6 +605,8 @@ export function serveDashboard(options: {
       cause: socket.failure.cause,
     });
   }
+  // Set before any request is answered, and only once serving began.
+  const inPlace = readSnapshotInPlace(snapshot);
   const host = options.listen.host.includes(":")
     ? `[${options.listen.host}]`
     : options.listen.host;
@@ -573,6 +615,7 @@ export function serveDashboard(options: {
     stop: () => {
       stopActChildren();
       server.stop(true);
+      inPlace();
       if (socket?.ok) socket.value.stop();
     },
   };

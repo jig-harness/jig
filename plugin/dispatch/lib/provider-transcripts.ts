@@ -43,7 +43,6 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
-  existsSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -67,7 +66,8 @@ import {
   withAccountDirectory,
 } from "../../shared/agent-harness/index.ts";
 import type { AgentHarness } from "../../shared/agent-harness/port.ts";
-import { swallow } from "../../shared/errors.ts";
+import { errnoCode, swallow } from "../../shared/errors.ts";
+import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { currentMs } from "../../shared/time.ts";
 import { forEachDirEntry } from "../../skills/drive-pr/scripts/lib/quota/types.ts";
 import { holds, type LaunchRecord, readLaunches } from "./launches.ts";
@@ -76,24 +76,44 @@ import type { MachineAccount } from "./machine-config.ts";
 /** The file that says a provider account's directory is Jig's own, so its session stores may be removed. */
 export const OWNED_MARKER = ".jig-provider-account";
 
-/** Whether Jig owns `configDir`: it holds the marker. */
+/** Whether Jig owns `configDir`: it is a real directory holding a regular marker file. */
+export function isOwnedAccountDirectory(configDir: string): boolean {
+  try {
+    const root = resolve(configDir);
+    if (lstatSync(root, { throwIfNoEntry: false })?.isDirectory() !== true)
+      return false;
+    return (
+      lstatSync(join(root, OWNED_MARKER), {
+        throwIfNoEntry: false,
+      })?.isFile() === true
+    );
+  } catch (error) {
+    swallow(error, "provider account directory ownership could not be checked");
+    return false;
+  }
+}
+
 function owned(configDir: string): boolean {
-  return existsSync(join(configDir, OWNED_MARKER));
+  return isOwnedAccountDirectory(configDir);
 }
 
 /**
  * Before a provider account's stage: mark its directory as Jig's when it is
  * absent or empty, creating it; whether Jig owns it. A directory that holds
- * anything and no marker is someone else's, and stays unmarked.
+ * anything and no marker, or a symlink, is someone else's and stays unmarked.
  */
 export function claimAccountDirectory(configDir: string): boolean {
   try {
-    if (owned(configDir)) return true;
-    if (existsSync(configDir) && readdirSync(configDir).length > 0)
-      return false;
-    mkdirSync(configDir, { recursive: true, mode: 0o700 });
+    const root = resolve(configDir);
+    const rootStat = lstatSync(root, { throwIfNoEntry: false });
+    if (rootStat?.isSymbolicLink()) return false;
+    if (owned(root)) return true;
+    if (rootStat !== undefined) {
+      if (!rootStat.isDirectory() || readdirSync(root).length > 0) return false;
+    }
+    mkdirSync(root, { recursive: true, mode: 0o700 });
     writeFileSync(
-      join(configDir, OWNED_MARKER),
+      join(root, OWNED_MARKER),
       "Jig removes the sessions kept in this provider account's directory.\n",
       { mode: 0o600 },
     );
@@ -102,6 +122,95 @@ export function claimAccountDirectory(configDir: string): boolean {
     swallow(error, "a provider account's directory could not be marked");
     return false;
   }
+}
+
+/**
+ * Resolve `rel` strictly beneath `root`, distinguishing unsafe paths (escapes,
+ * symlinks) from filesystem inspection failures (`ENOTDIR`, `EACCES`, etc.).
+ */
+export function resolveSafeProfilePath(
+  root: string,
+  rel: string,
+): Outcome<string, "unsafe-path" | "io"> {
+  const parts = rel.split(/[\\/]/);
+  if (
+    rel === "" ||
+    isAbsolute(rel) ||
+    parts.some((part) => part === "" || part === "." || part === "..")
+  )
+    return failed("unsafe-path", `${rel} is not a relative profile path`);
+  const target = resolve(root, rel);
+  const within = relative(root, target);
+  if (within === "" || within.startsWith("..") || isAbsolute(within))
+    return failed("unsafe-path", `${rel} escapes the claimed profile`);
+  let cursor = root;
+  for (const part of parts) {
+    cursor = join(cursor, part);
+    const stat = attempt(
+      "io",
+      `${rel} in the claimed profile could not be inspected`,
+      () => lstatSync(cursor, { throwIfNoEntry: false }),
+    );
+    if (!stat.ok) return stat;
+    if (stat.value?.isSymbolicLink())
+      return failed(
+        "unsafe-path",
+        `${rel} in the claimed profile crosses a symbolic link`,
+      );
+  }
+  return ok(target);
+}
+
+/** A regular-file target beneath `root`, distinguishing unsafe paths from I/O errors. */
+export function resolveSafePinTarget(
+  root: string,
+  rel: string,
+): Outcome<string, "unsafe-path" | "io"> {
+  const resolved = resolveSafeProfilePath(root, rel);
+  if (!resolved.ok) return resolved;
+  const stat = attempt(
+    "io",
+    `${rel} in the claimed profile could not be inspected`,
+    () => lstatSync(resolved.value, { throwIfNoEntry: false }),
+  );
+  if (!stat.ok) return stat;
+  if (stat.value?.isDirectory())
+    return failed(
+      "unsafe-path",
+      `${rel} in the claimed profile is a directory`,
+    );
+  if (stat.value !== undefined && !stat.value.isFile())
+    return failed(
+      "unsafe-path",
+      `${rel} in the claimed profile is not a regular file`,
+    );
+  return resolved;
+}
+
+/**
+ * What `rel` beneath a claimed profile holds now, or `null` when it is absent.
+ * Refuses what `resolveSafePinTarget` refuses, so a FIFO or device where a file
+ * belongs can never block the read.
+ */
+export function readProfileText(
+  root: string,
+  rel: string,
+): Outcome<string | null, "pin-write"> {
+  const target = resolveSafePinTarget(root, rel);
+  if (!target.ok)
+    return failed("pin-write", target.failure.reason, target.failure.cause);
+  return attempt(
+    "pin-write",
+    `${rel} in the claimed profile could not be read`,
+    () => {
+      try {
+        return readFileSync(target.value, "utf8");
+      } catch (error) {
+        if (errnoCode(error) === "ENOENT") return null;
+        throw error;
+      }
+    },
+  );
 }
 
 /** Resolve `rel` strictly beneath `root`, refusing escapes and symlinks. */
@@ -135,12 +244,70 @@ function safePinTarget(root: string, rel: string): string | null {
     : target;
 }
 
-/** Write `content` to `target` atomically via a private sibling temp file. */
+/** What publishing a profile file did: written, or refused because another writer changed it. */
+type PinPublication = "written" | "conflict";
+
+/** What `target` holds now, or `null` when it is absent. */
+function currentPinText(target: string): string | null {
+  try {
+    return readFileSync(target, "utf8");
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return null;
+    throw error;
+  }
+}
+
+/** Whether `target` already holds exactly `content`. */
+function holdsPinText(target: string, content: string | Uint8Array): boolean {
+  return (
+    typeof content === "string" &&
+    lstatSync(target, { throwIfNoEntry: false })?.isFile() === true &&
+    readFileSync(target, "utf8") === content
+  );
+}
+
+/**
+ * Link `tmp` at `target` only if nothing is there. `EEXIST` is the ordinary
+ * "another writer got there first": a file already holding `content` counts as
+ * written, a differing one is a conflict when `strict` and rethrows otherwise.
+ */
+function publishNewPinFile(
+  tmp: string,
+  target: string,
+  content: string | Uint8Array,
+  strict: boolean,
+): PinPublication {
+  try {
+    linkSync(tmp, target);
+    return "written";
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if (holdsPinText(target, content)) return "written";
+    if (strict) return "conflict";
+    throw error;
+  }
+}
+
+/**
+ * Write `content` to `target` atomically via a private sibling temp file.
+ *
+ * `expected` is the text its writer planned from: `null` for a file it planned
+ * to create, a string for one it planned to replace. An absent file is
+ * created exclusively (`link`), so one another writer creates is never
+ * replaced: the create itself is the test. An existing file is compared
+ * immediately before its atomic replacement; the comparison and the rename
+ * are still two operations, since the platform offers no compare-and-rename,
+ * so a writer that takes no lock can land between them. Jig's own writers are
+ * serialized by the profile lock. `undefined` writes unconditionally, unless
+ * `preserveExisting` makes the create tolerant of the file already holding
+ * `content`.
+ */
 function writeAtomicPinFile(
   target: string,
   content: string | Uint8Array,
+  expected?: string | null,
   preserveExisting = false,
-): void {
+): PinPublication {
   const parent = dirname(target);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
   const tmp = join(
@@ -149,24 +316,68 @@ function writeAtomicPinFile(
   );
   try {
     writeFileSync(tmp, content, { mode: 0o600 });
-    if (preserveExisting) {
-      linkSync(tmp, target);
-      rmSync(tmp);
-    } else {
+    if (expected === undefined && !preserveExisting) {
       renameSync(tmp, target);
+      return "written";
     }
-  } catch (error) {
+    if (expected !== null && expected !== undefined) {
+      if (currentPinText(target) !== expected) return "conflict";
+      renameSync(tmp, target);
+      return "written";
+    }
+    return publishNewPinFile(tmp, target, content, expected === null);
+  } finally {
     rmSync(tmp, { force: true });
-    if (
-      preserveExisting &&
-      (error as NodeJS.ErrnoException).code === "EEXIST" &&
-      typeof content === "string" &&
-      lstatSync(target, { throwIfNoEntry: false })?.isFile() === true &&
-      readFileSync(target, "utf8") === content
-    )
-      return;
-    throw error;
   }
+}
+
+/**
+ * Atomically write profile files beneath a claimed provider account directory,
+ * returning the failing relative path and underlying cause on any error.
+ *
+ * `expected` makes each replacement conditional: the file's current text must
+ * still be the text its writer planned from (`null` for a file it planned to
+ * create). A file another writer changed in the meantime is left as it is and
+ * the write fails as `pin-write-conflict`, so a harness session or an operator
+ * updating the same file is never silently overwritten; the caller replans
+ * from the new contents and writes again. An absent file is created
+ * exclusively, so one another writer creates after planning is never replaced;
+ * an existing file is compared immediately before its atomic replacement.
+ */
+export function writeProviderPinFiles(
+  configDir: string,
+  files: Readonly<Record<string, string>>,
+  preserveExisting = false,
+  expected?: Readonly<Record<string, string | null>>,
+): Outcome<void, "pin-write" | "pin-write-conflict"> {
+  if (!owned(configDir))
+    return failed(
+      "pin-write",
+      "the provider profile directory is not Jig-owned",
+    );
+  const root = resolve(configDir);
+  for (const [rel, content] of Object.entries(files)) {
+    const target = resolveSafePinTarget(root, rel);
+    if (!target.ok)
+      return failed("pin-write", target.failure.reason, target.failure.cause);
+    const planned =
+      expected !== undefined && Object.hasOwn(expected, rel)
+        ? expected[rel]
+        : undefined;
+    const written = attempt(
+      "pin-write",
+      `${rel} in the claimed profile could not be written`,
+      () =>
+        writeAtomicPinFile(target.value, content, planned, preserveExisting),
+    );
+    if (!written.ok) return written;
+    if (written.value === "conflict")
+      return failed(
+        "pin-write-conflict",
+        `${rel} in the claimed profile changed after Jig planned its update; the file was left as it is`,
+      );
+  }
+  return ok(undefined);
 }
 
 /**
@@ -180,19 +391,12 @@ export function materializeProviderPinFiles(
   files: Readonly<Record<string, string>>,
   preserveExisting = false,
 ): boolean {
-  if (!owned(configDir)) return false;
-  const root = resolve(configDir);
-  try {
-    for (const [rel, content] of Object.entries(files)) {
-      const target = safePinTarget(root, rel);
-      if (target === null) return false;
-      writeAtomicPinFile(target, content, preserveExisting);
-    }
-    return true;
-  } catch (error) {
-    swallow(error, "a provider account's pin files could not be written");
+  const written = writeProviderPinFiles(configDir, files, preserveExisting);
+  if (!written.ok) {
+    swallow(written.failure.cause, written.failure.reason);
     return false;
   }
+  return true;
 }
 
 /**

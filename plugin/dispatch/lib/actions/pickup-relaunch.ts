@@ -42,11 +42,11 @@ import type {
   DispatchSection,
 } from "../types.ts";
 import { admittedVendor, codexLaunchFields } from "../accounts.ts";
+import { loadKindOf } from "./load-kind.ts";
 import {
   accountBlock,
   admitAccount,
   type ApplyState,
-  loadKindOf,
   outOfTime,
   replay,
   replayable,

@@ -16,8 +16,10 @@ import {
 } from "../../core/partitions.ts";
 import type { UnitContext } from "../../core/unit.ts";
 import {
+  completeDueRead,
   queueTarget,
   readWorldTargets,
+  takeDueRead,
   writeWorld,
   type TargetWrite,
 } from "../../core/world-operations.ts";
@@ -25,6 +27,7 @@ import { stepWorldInventory } from "../../core/world-inventory.ts";
 import { withWorldReadLease } from "../../core/world-read-lease.ts";
 import { MARKED_JOB, markedHandler } from "../../core/world-marked.ts";
 import { worldReader, type WorldReader } from "../../core/world-reader.ts";
+import { NO_LINEAR_ROWS } from "./linear-stubs.ts";
 import { ACTIVE_INTERVAL_MS } from "../../core/world-refresh.ts";
 import {
   ACTIVE_JOB,
@@ -99,6 +102,7 @@ test("a stopped sweep resumes at its last completed pull batch", async () => {
     const reads: string[] = [];
     const halt = new AbortController();
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (_context, input) => {
         reads.push(input.target);
         expect(input.active).toBe(false);
@@ -157,6 +161,7 @@ test("dropped active and inactive changes are found on their own cadence and cou
     let inactiveDraft = false;
     const readers: string[] = [];
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (_context, input) => {
         readers.push(input.target);
         if (input.kind === "repo")
@@ -230,6 +235,7 @@ test("the sweep re-reads a merged pull request the copy still holds, one whose m
     expect((await put([pull(1, false), merged, unmerged, lost])).ok).toBe(true);
     const reads: string[] = [];
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (_context, input) => {
         reads.push(input.target);
         const write =
@@ -261,6 +267,7 @@ test("an unreachable target leaves the sweep stale while later targets are read,
   try {
     expect((await put([pull(1, false), pull(2, false)])).ok).toBe(true);
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (_context, input) => {
         if (input.target === "pull:001")
           return failed("unreachable", "the fixture refused one target");
@@ -389,6 +396,7 @@ test("active reconciliation uses the current running ledger regardless of the la
     await report("second", "second-v1", [[2, 2, "stopped"]]);
     const reads: string[] = [];
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (_context, input) => {
         reads.push(input.target);
         expect(input.active).toBe(true);
@@ -424,6 +432,7 @@ test("a host read-through resumes a sweep's inventory without repeating a page",
   try {
     const seen: (string | null)[] = [];
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async () => ok({ writes: [], notModified: true }),
       inventory: async (_context, _team, cursor) => {
         seen.push(cursor);
@@ -465,6 +474,7 @@ test("a marked read that fails stays due, and is taken again once its claim laps
     let refuse = true;
     const reads: string[] = [];
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (_context, input) => {
         reads.push(input.target);
         if (refuse) return failed("unreachable", "the fixture refused a read");
@@ -557,6 +567,7 @@ test.each(["facts", "threads"])(
         [],
       );
       const reader: WorldReader = {
+        ...NO_LINEAR_ROWS,
         ...forge,
         read: (unit, input) =>
           input.kind === "repo"
@@ -631,6 +642,7 @@ test("marked upstream timeouts back off per target", async () => {
   try {
     const reads: string[] = [];
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (context, input) => {
         reads.push(input.target);
         expect(context.deadlineAt - ports.clock.now()).toBe(25_000);
@@ -664,6 +676,188 @@ test("marked upstream timeouts back off per target", async () => {
   }
 });
 
+test("a marked read the forge rate-limited defers to its reset, then backs off exponentially without one", async () => {
+  const { close, context, ports, put } = fixture();
+  try {
+    const events: Array<{ name: string; code?: string; fields?: unknown }> = [];
+    const observed = {
+      ...ports,
+      observability: {
+        ...ports.observability,
+        event: (unit: UnitContext, event: (typeof events)[number]) => {
+          events.push(event);
+          return ports.observability.event(unit, event as never);
+        },
+      },
+    } as typeof ports;
+    const until = START + 310_000;
+    let reset: number | undefined = until;
+    const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
+      read: async () =>
+        reset === undefined
+          ? failed("rate-limited", "the fixture held its quota")
+          : {
+              ok: false,
+              failure: {
+                code: "rate-limited",
+                reason: "the fixture held its quota",
+                until: reset,
+              },
+            },
+      inventory: async () => ok({ writes: [], next: null }),
+    };
+    const handler = markedHandler(observed, reader, () => ok([REPOSITORY]));
+    const run = () =>
+      handler(context(), { job: MARKED_JOB, dueAt: ports.clock.now() });
+    const due = async () => {
+      const held = await ports.storage.run(
+        context(),
+        PARTITION,
+        readWorldTargets,
+        { targets: ["pull:001"] },
+      );
+      return held.ok ? (held.value[0]?.readDueAt ?? null) : "unreadable";
+    };
+
+    expect((await put([{ ...pull(1, false), mark: true }])).ok).toBe(true);
+    ports.advance(10_000);
+    expect(await run()).toEqual(ok(undefined));
+    expect(await due()).toBe(until);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        name: "hub.world.marked-read-failed",
+        code: "rate-limited",
+        fields: expect.objectContaining({ retryBudgetExpired: false }),
+      }),
+    );
+    // The next due time is the reset, not the 30 s claim's expiry.
+    ports.advance(until - ports.clock.now());
+    expect(
+      await ports.storage.run(context(), PARTITION, takeDueRead, {
+        now: until - 1,
+      }),
+    ).toEqual(ok(null));
+    expect(
+      await ports.storage.run(context(), PARTITION, takeDueRead, {
+        now: until,
+        recoverAt: until + 30_000,
+      }),
+    ).toEqual(ok({ target: "pull:001", kind: "pull" }));
+
+    // Without a reset time, the failure backs off like a timeout.
+    reset = undefined;
+    ports.advance(30_000);
+    expect(await run()).toEqual(ok(undefined));
+    expect(await due()).toBe(until + 90_000);
+    expect(
+      await ports.storage.run(context(), PARTITION, takeDueRead, {
+        now: until + 89_999,
+      }),
+    ).toEqual(ok(null));
+    expect(
+      await ports.storage.run(context(), PARTITION, takeDueRead, {
+        now: until + 90_000,
+      }),
+    ).toEqual(ok({ target: "pull:001", kind: "pull" }));
+  } finally {
+    close();
+  }
+});
+
+test.each([310_000, undefined])(
+  "a rate limit with reset offset %s defers a target marked during its read",
+  async (resetOffset) => {
+    const { close, context, ports, put } = fixture();
+    try {
+      const until = resetOffset === undefined ? undefined : START + resetOffset;
+      const nextDue = until ?? START + 70_000;
+      let marked = false;
+      const reader: WorldReader = {
+        ...NO_LINEAR_ROWS,
+        read: async () => {
+          // A comment delivery marks the target while the hub reads it.
+          if (!marked) {
+            marked = true;
+            expect((await put([{ ...pull(1, false), mark: true }])).ok).toBe(
+              true,
+            );
+          }
+          return {
+            ok: false,
+            failure: {
+              code: "rate-limited",
+              reason: "the fixture held its quota",
+              ...(until === undefined ? {} : { until }),
+            },
+          };
+        },
+        inventory: async () => ok({ writes: [], next: null }),
+      };
+      const handler = markedHandler(ports, reader, () => ok([REPOSITORY]));
+      expect((await put([{ ...pull(1, false), mark: true }])).ok).toBe(true);
+      ports.advance(10_000);
+      expect(
+        await handler(context(), { job: MARKED_JOB, dueAt: ports.clock.now() }),
+      ).toEqual(ok(undefined));
+      const due = async () => {
+        const held = await ports.storage.run(
+          context(),
+          PARTITION,
+          readWorldTargets,
+          { targets: ["pull:001"] },
+        );
+        return held.ok ? (held.value[0]?.readDueAt ?? null) : "unreadable";
+      };
+      // The delivery's mark does not leave the read at its claim's expiry.
+      expect(await due()).toBe(nextDue);
+      ports.advance(nextDue - ports.clock.now());
+      expect(
+        await ports.storage.run(context(), PARTITION, takeDueRead, {
+          now: nextDue,
+        }),
+      ).toEqual(ok({ target: "pull:001", kind: "pull" }));
+    } finally {
+      close();
+    }
+  },
+);
+
+test("a late reset leaves a newer marked read claim in place", async () => {
+  const { close, context, ports, put } = fixture();
+  try {
+    expect((await put([{ ...pull(1, false), mark: true }])).ok).toBe(true);
+    ports.advance(10_000);
+    const claim = (now: number, recoverAt: number) =>
+      ports.storage.run(context(), PARTITION, takeDueRead, { now, recoverAt });
+    const firstExpiry = ports.clock.now() + 30_000;
+    const secondExpiry = firstExpiry + 30_000;
+    const target = "pull:001";
+    expect(await claim(ports.clock.now(), firstExpiry)).toEqual(
+      ok({ target, kind: "pull" }),
+    );
+    ports.advance(30_000);
+    expect(await claim(firstExpiry, secondExpiry)).toEqual(
+      ok({ target, kind: "pull" }),
+    );
+    expect(
+      await ports.storage.run(context(), PARTITION, completeDueRead, {
+        target,
+        recoverAt: firstExpiry,
+        notBefore: secondExpiry + 300_000,
+      }),
+    ).toEqual(ok({ completed: false }));
+    expect(
+      await ports.storage.run(context(), PARTITION, completeDueRead, {
+        target,
+        recoverAt: secondExpiry,
+      }),
+    ).toEqual(ok({ completed: true }));
+  } finally {
+    close();
+  }
+});
+
 test("a burst of slow marked reads yields before the job deadline and resumes", async () => {
   const { close, context, ports, put } = fixture();
   try {
@@ -677,6 +871,7 @@ test("a burst of slow marked reads yields before the job deadline and resumes", 
     ports.advance(10_000);
     const reads: string[] = [];
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (unit, input) => {
         reads.push(input.target);
         ports.advance(unit.deadlineAt - ports.clock.now());
@@ -712,6 +907,7 @@ test("marked reads leave excess work for the next pass through a partition", asy
     ports.advance(10_000);
     const reads: string[] = [];
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (_unit, input) => {
         reads.push(input.target);
         return ok({ writes: [], notModified: true });
@@ -743,6 +939,7 @@ test("marked reads yield before claiming a target that would get a shortened bud
     ports.advance(10_000);
     const reads: [string, number][] = [];
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (unit, input) => {
         reads.push([input.target, unit.deadlineAt - ports.clock.now()]);
         if (input.target === "pull:001") ports.advance(24_900);
@@ -775,6 +972,7 @@ test("marked reads preserve an authorization failure at the target deadline", as
       "the fixture refused its credential",
     );
     const reader: WorldReader = {
+      ...NO_LINEAR_ROWS,
       read: async (unit) => {
         ports.advance(unit.deadlineAt - ports.clock.now());
         return refusal;

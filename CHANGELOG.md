@@ -404,6 +404,250 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.408.1] - 2026-12-12
+
+### Fixed
+
+- A drive on an account with `escalate_repairs` no longer skips its own
+  conflict repair when no conflict re-drive could follow its stop: when the
+  repository allows none (`dispatch.redrive.conflict` or the host's
+  `redrive_max` is `0`), when this host already spent that allowance at the
+  pull request's head, when the drive runs without its ledger
+  (`DRIVE_PR_LEDGER=off`), when the only non-escalating account was set
+  aside by this launch's preflight or identity check, or when the drive takes
+  over a conflict re-drive whose record carried the cause. Before, such a
+  conflict stopped with exit `9` and waited for a person.
+- A repair re-drive no longer waits for a non-escalating account whose wall
+  went unrecorded: that account reopens only when a person clears it, so the
+  re-drive falls back to an escalating account as when no non-escalating
+  account is eligible.
+
+## [0.408.0] - 2026-12-12
+
+### Added
+
+- Configuration may name the pull-request driving stage `drive`: in
+  `repositories[].stages` and `accounts[].stages` (the machine file and
+  `dispatch.local.yaml`) and as a `routing.stages` row, `drive` reads as
+  `rearm`, the stage's name everywhere else (launch records, receipts,
+  `jig send … rearm`). A list or mapping that names both `drive` and
+  `rearm`, or `drive` twice, is refused, naming the field and, for an
+  account, the account ([CONFIGURATION.md](plugin/CONFIGURATION.md)).
+
+### Fixed
+
+- Make the pull request pickup-guard test more reliable on a loaded machine:
+  the probe that answers a park from a pull request comment now finishes its
+  complete driver rounds within the test's own budget. Only internal tests
+  change. **Consumer action:** none.
+
+## [0.407.0] - 2026-12-11
+
+### Added
+
+- `accounts[].escalate_repairs` in `dispatch.yaml` and `dispatch.local.yaml`
+  keeps conflict and CI-repair re-drives off slower or bounded accounts. It
+  defaults to `true` for a `kind: provider` account and `false` for a
+  subscription account, and `null` in `dispatch.local.yaml` goes back to that
+  default. While an account with `escalate_repairs: false` could take a repair
+  re-drive for the repository, accounts that escalate are passed over and the
+  re-drive waits for a free seat on the other; with no such account it runs
+  on an escalating one, so no pull request strands. A drive running on an
+  escalating account in that situation skips its own conflict-resolution pass
+  and stops `PR_CONFLICTING` (`9`) so the next tick re-drives the conflict on
+  a non-escalating account. See [CONFIGURATION.md](plugin/CONFIGURATION.md#the-machines-dispatch-file).
+
+## [0.406.1] - 2026-12-11
+
+### Fixed
+
+- A `claude-code` provider account no longer refuses every launch after one pass ran in a repository whose settings enable `jig@jig`. Claude Code adds a project-scoped `jig@jig` entry to the profile's `plugins/installed_plugins.json` for that repository, which Jig read as someone else's declaration. Jig now accepts project-scoped entries that name an install it made, moves them to the new install with its own entry on an upgrade, and still refuses an entry naming another install, an entry of another scope, or a second user-scoped entry. **Consumer action:** none.
+
+## [0.406.0] - 2026-12-11
+
+A dispatch host can now give each account its own pass deadline.
+
+### Added
+
+- `accounts[].pass_timeout` in `dispatch.yaml`, or `accounts.<name>.pass_timeout` in `dispatch.local.yaml` (whose accounts are a mapping keyed by account name, not a list), sets the pass deadline of one account's drive and follow-up passes, as a duration such as `3h` or `10800s`. A host that mixes fast subscription seats with slower `kind: provider` accounts no longer has to pick one deadline for all of them: an account without it keeps the global `DRIVE_PR_PASS_TIMEOUT`, and `pass_timeout: null` in the local file clears a base value. Re-arms, takeovers and follow-ups record the account's deadline, a Codex account with a `pass_timeout` stays admitted for them even when the global deadline is `0`, and pickup and steward passes keep their own deadlines. See [CONFIGURATION.md](plugin/CONFIGURATION.md).
+
+### Changed
+
+- The load factor's accounts gauge (`load.enforce`) counts an account's slots toward the drive or follow-up pass it keeps them free for only when the account serves that stage, so a pickup no longer takes the last slot a drive could use while the gauge believed an account narrowed to other stages held one. The validation forecast judges a drive pass by the deadline it runs under, its account's `pass_timeout` where it sets one, not the global pass deadline.
+
+## [0.405.9] - 2026-12-11
+
+### Fixed
+
+- A drive under a CI hold no longer stops with `CI_HOLD_DEADLOCK` (exit 14)
+  when a required check has already failed on the pull request's head and the
+  drive holds a local fix. `ci-hold.ts ensure` now lets the repair push go out
+  unheld (`required-check-failed`) when any one required check failed on the
+  head, read from its check runs (`failure`, `timed_out`, `action_required`,
+  `startup_failure`) or from its commit status (`failure`, `error`), whether
+  or not the hold was released before and whether or not the other required
+  checks have finished. A newer queued or running run of the failed check
+  still waits, and a cancelled run's recovery and a missing run's park still
+  come first.
+
+## [0.405.8] - 2026-12-11
+
+### Fixed
+
+- Provisioned the running Jig plugin (`jig@jig`) in claimed `claude-code` provider-account profiles (`CLAUDE_CONFIG_DIR`) before dispatched stages start, registering `plugins/installed_plugins.json`, `plugins/known_marketplaces.json`, `plugins/marketplaces/jig/.claude-plugin/marketplace.json` and `settings.json` (`enabledPlugins`), keeping upgrades in sync and pruning stale cached versions under `plugins/cache/jig/jig/`, while preserving fail-closed ownership and refusing to overwrite unmanaged operator files. `/jig:*` slash commands and consumer plugin-discovery hooks (`claude plugin list --json`) now resolve inside isolated Claude Code provider profiles without exposing the host's `~/.claude`. **Consumer action:** none.
+
+## [0.405.7] - 2026-12-11
+
+### Fixed
+
+- `jig dispatch` takes a Codex account's usage reading only from rollouts its own login created: the login a rollout's `session_meta` record names must be the one the account's `auth.json` signs in as. Two accounts whose `sessions` resolve to one directory no longer show each other's usage, so a shared account's reserve is judged on its own login. An account whose line reports its usage — a shared account, or one with a reserve — whose own login has no reading there, whose rollouts name no creating login, or whose `auth.json` cannot be read is unread, held at its reserve, and the line says why ([configuration reference](plugin/CONFIGURATION.md)).
+
+## [0.405.6] - 2026-12-10
+
+### Fixed
+
+- Read large changelogs in the branch check, release tag planner and status report, and report Git read failures with their diagnostics.
+- Clear the caller's pathspec settings (`GIT_LITERAL_PATHSPECS` and its kin) around the revision lookups, so an environment that exports them no longer reads the base's changelog configuration as missing.
+
+## [0.405.5] - 2026-12-10
+
+Fixes the release tag planner and the release pull request check for a changelog larger than 1 MiB.
+
+Fixes four measurement blind spots in the resource-lock sample reader and the dispatcher's validation-capacity forecast.
+
+### Fixed
+
+- The release tag planner and the release pull request check read git's output whole past the 1 MiB default output buffer, so a large `CHANGELOG.md` is no longer reported as unreadable, and the changelog scripts no longer accept a truncated read. **Consumer action:** none.
+- `readResourceLockSamples` now reads numbered slot samples (`<name>-slot-1` through `<name>-slot-63`, matching `MAX_SLOTS`) alongside slot 0 (`<name>`), normalizing them to `<name>` so consumer wrappers that acquire individual slots contribute to observed concurrency, completed-run credit, and per-repository run times. **Consumer action:** none.
+- Runs admitted earlier in the same dispatch tick retain their repository's measured run time (including when undone by `shiftOutstanding`) in both the candidate forecast and its drive-room reserve, rather than falling back to the host-wide run time. **Consumer action:** none.
+- Validation refusals and the validation gauge now report when an unmeasured repository (zero or fewer than five attributed lock samples) falls back to the host-wide measured run time, and the short-wait-window warning compares against the candidate repository's run time instead of the host-wide figure. **Consumer action:** none.
+- `timeToValidationMs` is now measured per repository once a repository has at least three attributed passes of a kind, governing both in-flight arrival estimates and deadline-capped wait windows for that repository. **Consumer action:** none.
+
+## [0.405.4] - 2026-12-10
+
+### Fixed
+
+- `drive-pr`'s fleet-health run no longer spends several hundred GitHub REST
+  requests on pull requests it already read. Where the hub holds no usable
+  copy, it reads each pull request's reviews, comments, changed files and
+  body as conditional requests, kept in `fleet-health/` under the GitHub
+  cache directory (`JIG_GH_CACHE_DIR`), so a run over a window an earlier
+  run covered is answered `304 Not Modified` for every unchanged page,
+  which costs no primary rate limit. A pull request's body is now read
+  over REST rather than GraphQL.
+
+## [0.405.3] - 2026-12-10
+
+### Fixed
+
+- A host's report no longer stalls the hub for seconds while it rebuilds the
+  host's dashboard projection from all retained history: a projection keeps
+  the newest rows of each kind, so a busy host costs the hub the same on its
+  thirtieth day as on its first. Stored projections rebuild once on upgrade.
+- The hub clears a webhook delivery's body as soon as it is applied, instead
+  of keeping it a day, so applied bodies no longer add gigabytes to its
+  database on a busy host. The database file keeps its earlier size until
+  compacted, since freed pages are reused rather than returned to the disk.
+  The first start after the upgrade builds a new index over the host
+  reports, which can take some seconds on a large database before the hub
+  answers.
+- The changelog branch check reads whole files out of the base revision, and
+  stopped reading at `spawnSync`'s 1 MiB default. A base changelog past that
+  size read as missing, so the check and the gates that run it failed
+  intermittently once a repository's changelog crossed the line. The read
+  now accepts up to 64 MiB, and a regression test reads a changelog an
+  order above the old limit.
+
+## [0.405.2] - 2026-12-10
+
+### Fixed
+
+- A hub-served read of a pull request, GitHub issue or repository that
+  already waits on the hub's background read no longer starts another
+  read-through inside the call. Before, a stale copy whose GitHub requests
+  could not finish inside the reply bound spent installation REST quota on
+  every host tick and discarded the partial result; the answer now returns
+  the held copy with `refresh-pending` as its `failures` entry's `cause`
+  while the scheduled background read refreshes it.
+- A mark no longer moves a target's next read earlier than a pending mark,
+  a claim or a failed read's backoff, and `world:marked` waits for the reset
+  time GitHub names when it rate-limits a read instead of retrying every 30
+  seconds until the window resets. Without a reset time it backs off like a
+  timed-out read.
+
+## [0.405.1] - 2026-12-10
+
+### Added
+
+- `jig dispatch dashboard --snapshot <file>` writes the dashboard's snapshot of the state database, for a dashboard that cannot read the host's own: the whole schema and the rows of the tables the page reads (and of the database's meta row and migration history), read in one transaction and renamed into place. Written owner-only, and never over the state database, nor over the files SQLite keeps beside it while the dispatcher uses them. On a host whose database held 348 MiB, the snapshot holds 150 MiB.
+
+### Fixed
+
+- A dashboard serving a snapshot of the state database no longer needs a private copy of it. Started through `serveDashboard` with `snapshot: true`, it reads the snapshot in place, read-only (from read-only storage too), and reads a newer one renamed over it on its next request. Its memory no longer grows with the database: served from a 515 MiB snapshot it answered every view within a 256 MiB memory limit. The plugin's README says what the dashboard needs and where to keep the snapshot.
+
+## [0.405.0] - 2026-12-10
+
+### Added
+
+- An enrolled host's dispatcher tick now reads its Linear queues through the
+  hub when, and only when, the hub can show a queue whole and equal to what
+  the host's own key would read. Linear grants access by team, so the host
+  serves a queue only while the teams the hub's Linear application sees
+  equal the teams its own key sees, which it reads once a day and keeps
+  under the key's local fingerprint (never sent to the hub). It resolves
+  each email identity it serves to the Linear users its queue read matches,
+  also once a day, asks the hub for those users' rows in the queue's
+  states, and takes them apart with the Linear adapter's own parser. A
+  display-name identity, which another user may come to match within that
+  day, reads its queue directly. A queue the copy cannot show whole and
+  current is read on Linear that tick, the reason logged and recorded under
+  `hubNotServed`: more than 250 rows, a row or an answer too large, an
+  issue a row names that is owed a read, gone or known by another key, a
+  finished state, a row naming an issue of a team outside the host's
+  approved scope (whose rows the hub withholds), a row that does not parse,
+  an identity that does not resolve, or a hub that stops. A served queue's
+  change probe answers from the hub's copy where it holds the queue whole,
+  and goes to Linear otherwise, so the original probe and queue calls cost
+  what they did before; eligibility lookups can add cold-cache calls.
+  Launch-time checks at use, including the live open-blocker
+  re-check before pickup, always run directly against Linear. A queue read
+  through the Linear command-line client, GitHub Issues queues that name a
+  project board, and Jira queues stay the host's own reads.
+- The hub keeps each served Linear team's queue rows: every open issue as
+  the dispatcher's queue read selects it (one shared selection), read
+  hourly in pages of 25 (203 Linear points a page measured, whatever its
+  size; Linear's documented rule prices a page of 25 at about 9,000, the
+  bound the page size keeps under its single-query limit) and on each issue
+  delivery, which now marks its issue to be read (about 200 points a read).
+  A row whose issue changed, or whose parent or child moved, marks the rows
+  that name it to be read again; a change more than 100 rows carry (an epic
+  with many children) leaves them to the next hourly inventory, their queue
+  reading as behind meanwhile. A row past 32 KiB is kept as a stand-in that
+  makes its queue read directly. Linear documents no webhook for a relation
+  added or removed, so hourly reconciliation is the expected path and the
+  75-minute value is the dispatcher's acceptance bound; a blocker the copy
+  misses never starts work, since a pickup's
+  fresh read re-reads its relations on Linear. It reads the team's workflow
+  states and the teams its application sees hourly too. `read` answers
+  `{kind: "teams"}` and `{kind: "queue-rows", queue, assignees, states}`
+  from the copy alone (refusing the watch credential), for a hub whose
+  `hello` names `read-linear-queues-v1`.
+
+### Changed
+
+- The dispatcher's Linear queue read, with a hub or without, now orders the
+  issues newest created first with the issue key breaking a tie, the order
+  Linear gives a list that names none; it differs from before only for
+  issues created in the same millisecond. A hub's copy of a queue comes back
+  in that same order, since a queue's order can change what a tick picks up.
+
+### Fixed
+
+- A host whose approved hub scope names a Linear queue as its
+  `serve_defaults` namespace (`linear:eng`) is now covered for that team's
+  reads and change feed `scope: true` subscriptions, as one named by its
+  key (`ENG`) is.
+
 ## [0.404.0] - 2026-12-10
 
 Serve a multi-host dispatch dashboard through the hub's source feed (`/feed`), filtered per viewer grant, showing every host's work stamped with its host and the hub's health beside its enrolled hosts.
@@ -14512,7 +14756,22 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.404.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.408.1...HEAD
+[0.408.1]: https://github.com/jig-harness/jig/compare/v0.408.0...v0.408.1
+[0.408.0]: https://github.com/jig-harness/jig/compare/v0.407.0...v0.408.0
+[0.407.0]: https://github.com/jig-harness/jig/compare/v0.406.1...v0.407.0
+[0.406.1]: https://github.com/jig-harness/jig/compare/v0.406.0...v0.406.1
+[0.406.0]: https://github.com/jig-harness/jig/compare/v0.405.9...v0.406.0
+[0.405.9]: https://github.com/jig-harness/jig/compare/v0.405.8...v0.405.9
+[0.405.8]: https://github.com/jig-harness/jig/compare/v0.405.7...v0.405.8
+[0.405.7]: https://github.com/jig-harness/jig/compare/v0.405.6...v0.405.7
+[0.405.6]: https://github.com/jig-harness/jig/compare/v0.405.5...v0.405.6
+[0.405.5]: https://github.com/jig-harness/jig/compare/v0.405.4...v0.405.5
+[0.405.4]: https://github.com/jig-harness/jig/compare/v0.405.3...v0.405.4
+[0.405.3]: https://github.com/jig-harness/jig/compare/v0.405.2...v0.405.3
+[0.405.2]: https://github.com/jig-harness/jig/compare/v0.405.1...v0.405.2
+[0.405.1]: https://github.com/jig-harness/jig/compare/v0.405.0...v0.405.1
+[0.405.0]: https://github.com/jig-harness/jig/compare/v0.404.0...v0.405.0
 [0.404.0]: https://github.com/jig-harness/jig/compare/v0.403.0...v0.404.0
 [0.403.0]: https://github.com/jig-harness/jig/compare/v0.402.1...v0.403.0
 [0.402.1]: https://github.com/jig-harness/jig/compare/v0.402.0...v0.402.1

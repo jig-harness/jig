@@ -53,6 +53,79 @@ it("does not charge held slots of zero-cap accounts against other accounts", () 
   ).toBeNull();
 });
 
+it("counts for the gauge only the accounts that serve the stages it keeps a slot for", () => {
+  // An account narrowed to pickup only never holds the slot the gauge keeps
+  // for a drive or follow-up, whatever its own pass deadline; one that serves
+  // rearm or followup does, narrowed or not.
+  expect(
+    accountsReading(
+      [
+        {
+          account: {
+            name: "pickup-only",
+            maxPerAccount: 2,
+            stages: ["pickup"],
+          },
+          held: 1,
+          wall: null,
+          wallUnrecorded: false,
+        },
+        {
+          account: { name: "drives", maxPerAccount: 2 },
+          held: 0,
+          wall: null,
+          wallUnrecorded: false,
+        },
+        {
+          account: {
+            name: "narrowed",
+            maxPerAccount: 2,
+            stages: ["pickup", "followup"],
+          },
+          held: 0,
+          wall: null,
+          wallUnrecorded: false,
+        },
+      ],
+      [],
+      ["rearm", "followup"],
+    ),
+  ).toEqual({ held: 0, capacity: 4 });
+});
+
+it("holds the pickup that would take the last slot a drive could use, beside pickup-only slots", () => {
+  // One slot held of the two a drive-serving account offers: a pickup that
+  // would take the other is held, though the pickup-only account has a free
+  // slot no drive or follow-up can land on.
+  const accounts = accountsReading(
+    [
+      {
+        account: { name: "pickup-only", maxPerAccount: 2, stages: ["pickup"] },
+        held: 0,
+        wall: null,
+        wallUnrecorded: false,
+      },
+      {
+        account: { name: "drives", maxPerAccount: 2 },
+        held: 1,
+        wall: null,
+        wallUnrecorded: false,
+      },
+    ],
+    [],
+    ["rearm", "followup"],
+  );
+  expect(accounts).toEqual({ held: 1, capacity: 2 });
+  expect(
+    judge(
+      state({}, { enforce: true }, new Map(), accounts),
+      "pickup",
+      "o/r",
+      "#12",
+    ),
+  ).toContain("accounts bind: the pickup would take the last free slot");
+});
+
 function reading(fields: Partial<LoadReading> = {}): LoadReading {
   return {
     host: { load1: 2, cores: 8, availableBytes: 10 * GIB },
@@ -239,6 +312,41 @@ describe("admission by the host's load", () => {
       "accounts bind: the pickup would take the last free slot",
     );
     expect(judge(load, "drive", "o/r", "PR #7")).toBeNull();
+  });
+
+  it("judges a drive pass by the deadline it runs under, not the tick's global one, in both directions", () => {
+    const minute = 60_000;
+    const validationOf = (driveDeadlineMs: number) => ({
+      measured: measureValidation([], []),
+      demand: { atLock: 0, toArrive: 3 },
+      ...passLockWait({ LOCK_TIMEOUT: "10800" }),
+      driveDeadlineMs,
+      admittedRuns: 0,
+    });
+    // Three runs ahead of the pass's own: a 30-minute window admits none of
+    // them (capacity 2), a two-hour one does. A short account pass_timeout
+    // must not be admitted on the strength of the longer global window, and a
+    // long one must not be held by the shorter global forecast.
+    const shortAccount = state({}, { validation: 1, enforce: true });
+    shortAccount.validation = validationOf(3 * 60 * minute);
+    expect(
+      judge(shortAccount, "drive", "o/r", "PR #7", 0, [], false, 90 * minute),
+    ).toContain("waits on validation capacity");
+
+    const longAccount = state({}, { validation: 1, enforce: true });
+    longAccount.validation = validationOf(90 * minute);
+    expect(
+      judge(
+        longAccount,
+        "drive",
+        "o/r",
+        "PR #7",
+        0,
+        [],
+        false,
+        3 * 60 * minute,
+      ),
+    ).toBeNull();
   });
 
   it("holds every kind while the disk or the forge budget is past its line", () => {

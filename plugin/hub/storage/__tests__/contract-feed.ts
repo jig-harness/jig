@@ -63,7 +63,9 @@ export const FEED_SAMPLES: Record<string, readonly Sample[]> = {
         now: T0,
       },
       searches: [
-        "hub_reports USING INDEX sqlite_autoindex_hub_reports_1 (partition=? AND incarnation=? AND repository=? AND kind=?)",
+        "hub_reports USING INDEX hub_reports_projection (partition=? AND incarnation=? AND repository=? AND kind=?)",
+        "hub_reports USING INDEX hub_reports_projection (partition=? AND incarnation=? AND repository=? AND kind=?)",
+        "hub_reports USING INDEX sqlite_autoindex_hub_reports_1 (partition=? AND incarnation=?)",
       ],
     },
     {
@@ -74,7 +76,9 @@ export const FEED_SAMPLES: Record<string, readonly Sample[]> = {
         now: T0,
       },
       searches: [
-        "hub_reports USING INDEX hub_reports_incarnation_rev (partition=? AND incarnation=?)",
+        "hub_reports USING INDEX hub_reports_projection (partition=? AND incarnation=? AND repository=? AND kind=?)",
+        "hub_reports USING INDEX hub_reports_projection (partition=? AND incarnation=? AND repository=? AND kind=?)",
+        "hub_reports USING INDEX sqlite_autoindex_hub_reports_1 (partition=? AND incarnation=?)",
       ],
     },
   ],

@@ -54,6 +54,12 @@ import { bumpStatements } from "./change-log.ts";
 import { isTime, LISTED, MOST, refuse, writeWorldImpl } from "./world-write.ts";
 
 import {
+  clearUnseenRowsImpl,
+  markRowDependentsImpl,
+  readEmbeddedIssuesImpl,
+  readQueueRowsImpl,
+} from "./world-rows.ts";
+import {
   completeDueReadImpl,
   markByHeadImpl,
   takeDueReadImpl,
@@ -447,6 +453,7 @@ function heldTarget(
     departed: row.departed === 1,
     copiedAt: row.copiedAt,
     confirmedAt: row.confirmedAt,
+    ...(row.readDueAt === null ? {} : { readDueAt: row.readDueAt }),
     facts: {},
   };
 }
@@ -631,6 +638,10 @@ export const WORLD_IMPLEMENTATIONS = [
   removeUnsweptImpl,
   readWorldTargetsImpl,
   takeWorldRateImpl,
+  clearUnseenRowsImpl,
+  markRowDependentsImpl,
+  readEmbeddedIssuesImpl,
+  readQueueRowsImpl,
 ] as unknown as Implementation<unknown, unknown>[];
 
 /** The world tables a retention rule may trim, and the time column of each. */

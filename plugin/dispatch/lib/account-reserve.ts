@@ -4,10 +4,10 @@
  *
  * An account that declares outside consumers or a reserve holds back new
  * launches before its usage reaches `100% - reserve` in any reserved window,
- * and resumes once that window resets. When a shared account's harness has a
- * local quota-window source and that telemetry cannot be read, admission fails
- * closed by holding the account at its reserve until readable telemetry
- * returns.
+ * and resumes once that window resets. When a shared account, or one with a
+ * reserve, has a harness with a local quota-window source and that telemetry
+ * cannot be read, admission fails closed by holding the account at its
+ * reserve until readable telemetry returns.
  */
 import { harnessNamed } from "../../shared/agent-harness/index.ts";
 import type { LiveQuotaWindow } from "../../shared/agent-harness/port.ts";
@@ -37,7 +37,7 @@ export interface ReserveBreach {
 /** Outcome of evaluating an account's reserve against its current usage reading. */
 export interface ReserveEvaluation {
   breaches: ReserveBreach[];
-  /** Non-null when a shared account whose harness has a usage source could not be read. */
+  /** Non-null when a shared account, or one with a reserve, whose harness has a usage source could not be read. */
   unreadHold: string | null;
   /** Wall that holds admission while any breach or unread hold stands; `null` when open. */
   wall: Wall | null;
@@ -149,7 +149,10 @@ function unreadEvaluation(
   nowMs: number,
   wallBackoffMs: number,
 ): ReserveEvaluation {
-  if (!isSharedAccount(account) || !hasLocalUsageSource(account))
+  if (
+    (!isSharedAccount(account) && !hasReserve(account)) ||
+    !hasLocalUsageSource(account)
+  )
     return { breaches: [], unreadHold: null, wall: null };
   const who = consumerPhrase(account.outsideConsumers);
   const source = `usage unread (held at reserve${who === "" ? "" : `, ${who}`}): ${reason}`;
