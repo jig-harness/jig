@@ -384,8 +384,9 @@ Never pick on the user's behalf.
 
 ### Step 1: Fetch the issue
 
-**exact** — `$ARGUMENTS` is the issue key, in any form the scripts accept
-([Tracker operations](#tracker-operations)); pass it to them quoted.
+**exact** — The issue key passed in the skill's arguments (in any form the
+scripts accept; see [Tracker operations](#tracker-operations)) is quoted
+whenever it is passed to them.
 
 **Renamed configuration section.** If the configuration the scripts read has
 a top-level `do_issue` section, stop before doing anything else and tell the

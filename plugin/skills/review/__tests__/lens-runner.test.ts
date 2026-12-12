@@ -59,7 +59,8 @@ test("a selected lens's brief holds the lens, the diff, the touched files and th
   ]);
   expectSpawnExit(written, 0);
   const brief = readFileSync(written.stdout.trim(), "utf8");
-  expect(brief).toStartWith("# Review lens run: jig.swallowed-failure@1\n");
+  expect(brief).toStartWith("# Review lens run\n");
+  expect(brief).toContain("## The lens: jig.swallowed-failure@1\n");
   expect(brief).toContain(
     readFileSync(
       resolve(import.meta.dir, "../lenses/jig.swallowed-failure.md"),
