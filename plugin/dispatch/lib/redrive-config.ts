@@ -25,7 +25,7 @@ export interface RedriveCounts {
 }
 
 /** The re-drives per change when nothing sets them, and the host's cap when its file names none. */
-const DEFAULT_REDRIVES = 1;
+export const DEFAULT_REDRIVES = 1;
 
 const KINDS = ["stalled", "conflict", "ci"] as const;
 

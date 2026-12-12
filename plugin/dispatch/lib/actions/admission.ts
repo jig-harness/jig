@@ -36,7 +36,8 @@ import type { AllowList } from "../provider-allow.ts";
 import type { Action, LaunchOutcome } from "../types.ts";
 
 export type AccountAdmission =
-  | { slots: Slots }
+  /** `excluded`: the accounts admission set aside on its way to `slots` (a preflight hold, a failed identity check). */
+  | { slots: Slots; excluded?: ReadonlySet<string> }
   | { outcome: LaunchOutcome; capacity?: "accounts" | "load" };
 
 /** What admission reads of a tick's state. */
@@ -104,9 +105,9 @@ function passLaunch(
  * record a takeover replaces. A takeover planned from a silent ledger carries
  * no cause of its own, while the record it replaces kept the drive's.
  */
-function redriveOf(
-  state: AdmissionState,
-  action: Action,
+export function redriveOf(
+  state: Pick<AdmissionState, "records">,
+  action: Pick<Action, "redrive" | "takeover">,
 ): Action["redrive"] | undefined {
   if (action.redrive !== undefined) return action.redrive;
   if (action.takeover === undefined) return undefined;

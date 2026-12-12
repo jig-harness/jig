@@ -30,7 +30,6 @@ import {
   recoveryReplayReading,
   startCheckedRecovery,
 } from "../steward-recovery.ts";
-import { workspaceOfTree } from "../stall-tree.ts";
 import type {
   Action,
   DetachedCheckout,
@@ -40,6 +39,7 @@ import type {
   RepoTarget,
 } from "../types.ts";
 import { factsOf } from "./drive-hold.ts";
+import { provenWorkspace, unproven, workspaceFor } from "./drive-workspace.ts";
 import { conflictHandoff } from "./drive-escalation.ts";
 import {
   EARLIER_REARM,
@@ -66,7 +66,6 @@ import {
   type LaunchClaimer,
   type Opened,
   openedFor,
-  openWithinBudget,
   outOfTime,
   timeLeftMs,
   replay,
@@ -418,55 +417,6 @@ async function replayWorkspace(
   );
 }
 
-/** Proof of a pull request's checkout leaves the worktree intact. */
-async function unproven(
-  state: ApplyState,
-  repo: RepoTarget,
-  workspace: { id: string; path: string },
-  pr: number,
-  head: string,
-): Promise<{ why: string; structural: boolean } | null> {
-  const late = outOfTime(state);
-  if (late !== null) return { why: late, structural: false };
-  let why: string | null;
-  try {
-    why = await state.runtime.verifyWorkspace(
-      repo,
-      workspace,
-      { pr, head },
-      timeLeftMs(state) ?? undefined,
-    );
-  } catch (error) {
-    return { why: failureText(error), structural: false };
-  }
-  if (why === null) return null;
-  // A failed forge or Git proof establishes no checkout mismatch. Only a
-  // completed clone or ancestry comparison may age a rearm toward retirement.
-  const structural =
-    why.includes(" belongs to the clone at ") ||
-    why.includes(" neither the pull request head ") ||
-    why.includes("origin does not point at the head repository ");
-  return {
-    why: `the workspace ${workspace.path} is not proven to be PR #${pr}'s checkout, so nothing runs in it and its work stays as it is: ${why}`,
-    structural,
-  };
-}
-
-/** An existing workspace the launch runs in once it is proven, or its refusal. */
-async function provenWorkspace(
-  state: ApplyState,
-  repo: RepoTarget,
-  pr: number,
-  head: string,
-  found: { id: string; path: string },
-): Promise<Opened> {
-  const workspace = { id: found.id, path: found.path };
-  const proof = await unproven(state, repo, workspace, pr, head);
-  return proof === null
-    ? { workspace }
-    : { refused: proof.why, structural: proof.structural };
-}
-
 /**
  * Why a pending record's launch no longer acts on the class its ledger reads
  * now; `null` when it does. A takeover of a driver no launch started stands
@@ -547,86 +497,6 @@ function stillWanted(
   return changedStale(action.redrive, fresh);
 }
 
-/** A stall or a deadline that left work runs where the work is, or not at all: a fresh tree would not carry it. */
-function workTree(
-  state: ApplyState,
-  repo: RepoTarget,
-  pr: number,
-  head: string,
-  sessions: SessionsReport,
-  tree: string,
-): Promise<Opened> {
-  const own = sessions.ok
-    ? workspaceOfTree(sessions.workspaces, tree)
-    : undefined;
-  return own === undefined
-    ? Promise.resolve({
-        refused: `the stop left work in its tree (${tree}), which no open workspace holds now; a fresh tree would not carry it`,
-      })
-    : provenWorkspace(state, repo, pr, head, own);
-}
-
-/**
- * The workspace a drive launch runs in: an existing one (the tree a stop left
- * work in, the stopped driver's original tree, or the one workspace joined to
- * the pull request on its head branch), proven before it is used, or one the
- * runtime opens.
- */
-async function workspaceFor(
-  state: ApplyState,
-  repo: RepoTarget,
-  pr: number,
-  head: string,
-  sessions: SessionsReport,
-  named: Dispatched,
-  tree: string | undefined,
-  originalActor: string | null,
-  originalClone: string,
-  verify = true,
-): Promise<Opened & { missingOriginal?: true }> {
-  if (tree !== undefined && originalActor === null)
-    return workTree(state, repo, pr, head, sessions, tree);
-  const candidates = sessions.ok
-    ? sessions.workspaces.filter(
-        (w) =>
-          w.prs.includes(pr) && (originalActor !== null || w.branch === head),
-      )
-    : [];
-  const verified = await Promise.all(
-    candidates.map((w) =>
-      originalActor === null
-        ? Promise.resolve(null)
-        : originalTree(w.path, originalActor, originalClone),
-    ),
-  );
-  const matched = candidates.filter((_, i) => verified[i] === null);
-  const mismatched = verified.filter((v) => v !== null);
-  const held = matched[0];
-  if (matched.length === 1 && held !== undefined)
-    return verify
-      ? provenWorkspace(state, repo, pr, head, held)
-      : { workspace: held };
-  if (originalActor !== null)
-    return {
-      ...(sessions.ok && originalGone(candidates.length, mismatched)
-        ? { missingOriginal: true }
-        : {}),
-      waits: `recovery requires exactly one existing tree linked to the pull request and matching the stopped driver's actor and clone; no replacement workspace is opened${mismatched.length === 0 ? "" : `: ${mismatched.map((v) => v.why).join("; ")}`}`,
-    };
-  return openWithinBudget(state, repo, { pr, head, dispatched: named });
-}
-
-/** Whether no listed workspace could be the stopped driver's tree: none is linked, or every one is proven another. */
-function originalGone(
-  candidates: number,
-  mismatched: { proven: boolean }[],
-): boolean {
-  return (
-    candidates === 0 ||
-    (mismatched.length === candidates && mismatched.every((v) => v.proven))
-  );
-}
-
 /** The ledger's round, which the launch's outcome row counts its rounds from; `null` when the ledger does not say. */
 function roundOf(pr: DrivenPr): number | null {
   const round = pr.evidence.round;
@@ -659,9 +529,16 @@ function driveRecord(
   id: string,
   named: Dispatched,
   heads: string | null,
+  excluded?: ReadonlySet<string>,
 ): LaunchRecord {
   const kind = isTakeover(action) ? "takeover" : "rearm";
   const clone = readCloneKey(repo.path);
+  // The handoff matches the change a conflict re-drive was recorded at, which
+  // is keyed on the commit SHA; the ledger's own head is the branch name.
+  // Without a SHA the conflict phase stays, so the drive resolves the conflict
+  // itself rather than handing it to a re-drive that may not follow.
+  const headSha =
+    typeof pr.evidence.headSha === "string" ? pr.evidence.headSha : null;
   const holder = takeoverHostDriver(
     action.takeoverHolder,
     state.drivers,
@@ -702,7 +579,12 @@ function driveRecord(
     marker: null,
     round: roundOf(pr),
     redrive: action.redrive ?? null,
-    ...conflictHandoff(state, repo.slug, action, slots),
+    ...(headSha === null
+      ? {}
+      : conflictHandoff(state, repo.slug, action, slots, {
+          head: headSha,
+          ...(excluded === undefined ? {} : { excluded }),
+        })),
     ...(heads === null ? {} : { heads }),
     ...(typeof pr.evidence.rearmRequestId === "number"
       ? { rearmRequestId: pr.evidence.rearmRequestId }
@@ -721,7 +603,9 @@ async function admitTracked(
   repo: RepoTarget,
   action: Action,
   track: ReturnType<typeof rearmTrack>,
-): Promise<{ outcome: LaunchOutcome } | { slots: Slots }> {
+): Promise<
+  { outcome: LaunchOutcome } | { slots: Slots; excluded?: ReadonlySet<string> }
+> {
   const admitted = await admitAccount(
     state,
     repo.slug,
@@ -741,6 +625,8 @@ async function admitTracked(
 /** An admitted launch's account slot and workspace, and the checkout its open detached, if any. */
 type Admitted = {
   slots: Slots;
+  /** The accounts admission set aside on its way to `slots`. */
+  excluded?: ReadonlySet<string>;
   workspace: { id: string; path: string };
   detached: DetachedCheckout | undefined;
 };
@@ -779,11 +665,21 @@ async function admitAndOpen(
   }
   const admitted = await admitTracked(state, repo, action, track);
   if ("outcome" in admitted) return admitted;
-  const { slots } = admitted;
+  const { slots, excluded } = admitted;
   const candidate = await (original && "workspace" in original
     ? provenWorkspace(state, repo, pr.number, pr.head, original.workspace)
     : (original ?? open(true)));
-  return openAdmitted(state, action, slots, candidate, track, original);
+  const got = await openAdmitted(
+    state,
+    action,
+    slots,
+    candidate,
+    track,
+    original,
+  );
+  return "outcome" in got || excluded === undefined
+    ? got
+    : { ...got, excluded };
 }
 
 /** The admitted slot's workspace, once the tree a rearm waits on is proven or refused. */
@@ -839,7 +735,7 @@ async function launchOne(
     named,
   );
   if ("outcome" in got) return got.outcome;
-  const { slots, workspace, detached } = got;
+  const { slots, workspace, detached, excluded } = got;
   const pastDeadline = outOfTime(state);
   if (pastDeadline !== null)
     return leftBehind(
@@ -852,7 +748,18 @@ async function launchOne(
   const result = await startCheckedRecovery(
     state,
     action,
-    driveRecord(state, repo, action, pr, slots, workspace, id, named, heads),
+    driveRecord(
+      state,
+      repo,
+      action,
+      pr,
+      slots,
+      workspace,
+      id,
+      named,
+      heads,
+      excluded,
+    ),
     slots,
     {
       claimer: drive.claimer,

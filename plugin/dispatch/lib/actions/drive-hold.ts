@@ -225,6 +225,17 @@ function stoppedOnLimit(r: ReadRecord): boolean {
   return r.state.kind === "ended" && endedOnLimit(r.state.exit.code);
 }
 
+/**
+ * Whether a launch spent no re-drive of its change: the forge's limit stopped
+ * it, or its wrapper refused it before its stage because the account was
+ * parked or held. Such a launch is passed over when counting re-drives
+ * (`ownRedrives` here, and the conflict handoff's count in
+ * `drive-escalation.ts`).
+ */
+export function spentNoRedrive(r: ReadRecord): boolean {
+  return stoppedOnLimit(r) || parkedBeforeStage(r);
+}
+
 /** The latest launch ended on the forge's spent rate limit, on the ledger facts as they are now, less than an hour ago: the next waits. */
 function limitedLaunch(
   pr: DrivenPr,
@@ -336,11 +347,7 @@ function redrivesOf(pr: DrivenPr, mine: ReadRecord[]): ReadRecord[] {
 /** How many times this machine re-drove a stale ledger for the change it shows now; a launch the forge's limit stopped spent none. */
 export function ownRedrives(pr: DrivenPr, records: ReadRecord[]): number {
   const mine = records.filter(
-    (r) =>
-      isDrive(r.record) &&
-      r.record.pr === pr.number &&
-      !stoppedOnLimit(r) &&
-      !parkedBeforeStage(r),
+    (r) => isDrive(r.record) && r.record.pr === pr.number && !spentNoRedrive(r),
   );
   return redrivesOf(pr, mine).length;
 }

@@ -108,6 +108,7 @@ import type {
   RepoTarget,
 } from "./types.ts";
 import { currentMs } from "../../shared/time.ts";
+import { redriveAllowanceOf } from "./redrive-config.ts";
 
 /**
  * The apply state of a tick run with `--apply` and a machine file; why it was
@@ -205,6 +206,12 @@ export async function actObserved(
   // Every launch for this repository is checked against its own allow list, as its default branch holds it.
   apply.allowedProviders ??= new Map();
   apply.allowedProviders.set(repo.slug, section.allowedProviders ?? null);
+  // A drive's conflict handoff applies only while a conflict re-drive can follow it.
+  apply.conflictRedrives ??= new Map();
+  apply.conflictRedrives.set(
+    repo.slug,
+    redriveAllowanceOf(section, context.options.machine).conflict,
+  );
   // A steward resume can launch a pickup before the ordinary pickup stage, so
   // it meets the same unreadable-serialization boundary; its other records
   // (follow-ups, needs, facets, causes, re-arms) do not launch pickups.
