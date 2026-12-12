@@ -93,12 +93,8 @@ import {
   type DashboardHub,
   dashboardSettings,
 } from "./dashboard-config.ts";
-import {
-  DEFAULT_STARTUP_THRESHOLD,
-  FAILURE_DEFAULTS,
-  type FailureGrouping,
-  type FailureSettings,
-} from "./failures.ts";
+import { FAILURE_DEFAULTS, type FailureSettings } from "./failures.ts";
+import { parseFailures } from "./failures-config.ts";
 import type { Listen } from "./listen.ts";
 import { type LoadSettings, loadSettings } from "./load-config.ts";
 import {
@@ -167,6 +163,7 @@ import {
   processSettings,
   type ProcessSettings,
 } from "./runtime/process-environment.ts";
+import { type WorkersSettings, workersSettings } from "./workers-config.ts";
 
 export { duration };
 
@@ -316,6 +313,8 @@ export interface MachineConfig {
   credentials?: CredentialSettings;
   /** What the open detaches beyond an idle holder without asking (`detach_idle_holders`, `rescue_unpushed`): `holder-config.ts`. */
   holders?: HolderPolicy;
+  /** Host worker pool defaults and role-to-account bindings (`workers`, `workers-config.ts`). */
+  workers?: WorkersSettings;
 }
 
 const DEFAULTS = {
@@ -370,15 +369,8 @@ const TOP_KEYS = [
   "credential_env",
   "provider_hosts",
   "provider_profiles",
+  "workers",
   ...HOLDER_KEYS,
-];
-const FAILURES_KEYS = [
-  "backoff",
-  "backoff_max",
-  "notify_after",
-  "rerun_died",
-  "startup_threshold",
-  "group",
 ];
 const RECORDS_KEYS = ["shared"];
 const REPOSITORY_KEYS = ["path", "stages", "followup_since", "owner"];
@@ -619,9 +611,11 @@ function parseMachineHub(value: unknown): Checked<MachineHub | undefined> {
 }
 
 /** The host's credential settings and the accounts validated against them. */
-function accountSettings(
-  top: Record<string, unknown>,
-): Checked<{ accounts: MachineAccount[]; credentials: CredentialSettings }> {
+function accountSettings(top: Record<string, unknown>): Checked<{
+  accounts: MachineAccount[];
+  credentials: CredentialSettings;
+  workers?: WorkersSettings;
+}> {
   const credentials = credentialSettings(top);
   if (!credentials.ok) return credentials;
   const accounts = machineAccounts(
@@ -630,7 +624,13 @@ function accountSettings(
     DEFAULTS.maxPerAccount,
   );
   if (!accounts.ok) return accounts;
-  return ok({ accounts: accounts.value, credentials: credentials.value });
+  const workers = workersSettings(top.workers, accounts.value);
+  if (!workers.ok) return workers;
+  return ok({
+    accounts: accounts.value,
+    credentials: credentials.value,
+    ...(workers.value === undefined ? {} : { workers: workers.value }),
+  });
 }
 
 /** Host policies beyond limits and surfaces: load, steward, priorities, tracker, re-drives and holders. */
@@ -822,7 +822,7 @@ function surfaces(
     | "localLoop"
   >
 > {
-  const failureSettings = failures(top.failures);
+  const failureSettings = parseFailures(top.failures);
   if (!failureSettings.ok) return failureSettings;
   const dash = dashboardSettings(top.dashboard);
   if (!dash.ok) return dash;
@@ -857,62 +857,6 @@ function records(value: unknown): Checked<SharedMedium> {
       `records.shared must be one of ${SHARED_MEDIA.join(", ")}: ${String(shared)}`,
     );
   return ok(shared as SharedMedium);
-}
-
-/** The `failures` settings, each defaulted; a longest wait shorter than the first is refused. */
-function failures(value: unknown): Checked<FailureSettings> {
-  if (value === undefined || value === null) return ok({ ...FAILURE_DEFAULTS });
-  if (!isMapping(value)) return invalid("failures must be a mapping");
-  const known = only(value, FAILURES_KEYS, "failures");
-  if (!known.ok) return known;
-  const backoffMs = optionalDuration(
-    value.backoff,
-    "failures.backoff",
-    FAILURE_DEFAULTS.backoffMs,
-  );
-  if (!backoffMs.ok) return backoffMs;
-  const backoffMaxMs = optionalDuration(
-    value.backoff_max,
-    "failures.backoff_max",
-    FAILURE_DEFAULTS.backoffMaxMs,
-  );
-  if (!backoffMaxMs.ok) return backoffMaxMs;
-  const notifyAfter = count(
-    value.notify_after,
-    "failures.notify_after",
-    FAILURE_DEFAULTS.notifyAfter,
-  );
-  if (!notifyAfter.ok) return notifyAfter;
-  const startupThreshold = count(
-    value.startup_threshold,
-    "failures.startup_threshold",
-    DEFAULT_STARTUP_THRESHOLD,
-  );
-  if (!startupThreshold.ok) return startupThreshold;
-  const rerunDied = value.rerun_died ?? FAILURE_DEFAULTS.rerunDied;
-  // A run again never earns another, so the bound is one or none.
-  if (rerunDied !== 0 && rerunDied !== 1)
-    return invalid("failures.rerun_died must be 0 or 1");
-  if (backoffMaxMs.value < backoffMs.value)
-    return invalid("failures.backoff_max must be at least failures.backoff");
-  const group = failureGrouping(value.group);
-  if (!group.ok) return group;
-  return ok({
-    backoffMs: backoffMs.value,
-    backoffMaxMs: backoffMaxMs.value,
-    notifyAfter: notifyAfter.value,
-    rerunDied,
-    startupThreshold: startupThreshold.value,
-    group: group.value,
-  });
-}
-
-/** `failures.group`: `cause` when absent. */
-function failureGrouping(value: unknown): Checked<FailureGrouping> {
-  if (value === undefined || value === null) return ok("cause");
-  return value === "cause" || value === "scope"
-    ? ok(value)
-    : invalid(`failures.group must be cause or scope: ${String(value)}`);
 }
 
 /** The machine file's `failures` settings, the defaults where it has none. */

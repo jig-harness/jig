@@ -108,6 +108,39 @@ machine_fields:
           nonempty: true
     read_by: [dispatch]
     since: 0.381.0
+  workers.max_concurrency:
+    type: integer
+    min: 1
+    default: 4
+    read_by: [worker]
+    since: next
+  workers.default_timeout:
+    type: string
+    default: "240s"
+    read_by: [worker]
+    since: next
+  workers.ttl:
+    type: string
+    default: "24h"
+    read_by: [worker]
+    since: next
+  workers.roles:
+    type: map
+    values_type:
+      type: map
+      fields:
+        account: string
+        accounts:
+          type: list
+          items: string
+          nonempty: true
+        model: string
+        effort: string
+        timeout: string
+        max_concurrency: integer
+      optional: [account, accounts, model, effort, timeout, max_concurrency]
+    read_by: [worker]
+    since: next
 strict:
   - gc
   - changelog

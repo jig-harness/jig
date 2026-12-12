@@ -9,7 +9,8 @@
  * uninstall, upgrade, doctor, status, receipts, run) act on them through one
  * interface. Beside them it registers the commands that run and exit with
  * nothing to install, `jig ask` (`ask/component.ts`), `jig send`
- * (`send/component.ts`) and `jig budget` (`budget/component.ts`). All of
+ * (`send/component.ts`), `jig budget` (`budget/component.ts`) and
+ * `jig worker` (`worker/component.ts`). All of
  * it is one Optique parser, so `jig --help`, `jig help <command>`,
  * `<command> --help` and `jig completion <shell>` come from the same
  * definitions that parse.
@@ -21,6 +22,7 @@ import { askComponent } from "./ask/component.ts";
 import { budgetComponent } from "./budget/component.ts";
 import { hubComponent } from "./hub/component.ts";
 import { sendComponent } from "./send/component.ts";
+import { workerComponent } from "./worker/component.ts";
 import { runMain as dispatchRun } from "./dispatch/run.ts";
 import type { CommandComponent, Component } from "./runtime/component.ts";
 import { runVerb, verbCommands } from "./runtime/verbs.ts";
@@ -42,6 +44,7 @@ const COMMANDS: readonly CommandComponent[] = [
   askComponent,
   sendComponent,
   budgetComponent,
+  workerComponent,
 ];
 
 const verbs = verbCommands(COMPONENTS.map((component) => component.name));
@@ -83,7 +86,7 @@ export function parseCommandLine(
   parser: typeof program = program,
 ) {
   return runParser(parser, "jig", argv, {
-    brief: message`Jig's machine-level tools: resource collection and the dispatcher, the commands that install, upgrade, check, remove, report on and run them, asking a station of the line where it stands, and telling it what to do.`,
+    brief: message`Jig's machine-level tools: resource collection and the dispatcher, the commands that install, upgrade, check, remove, report on and run them, asking a station of the line where it stands, telling it what to do, and running isolated one-shot worker briefs.`,
     showChoices: true,
     help: {
       command: true,

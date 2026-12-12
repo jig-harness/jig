@@ -27,6 +27,7 @@
  * unavailable, which the cap refuses on.
  */
 import type { Database } from "bun:sqlite";
+import { existsSync } from "node:fs";
 import { swallow } from "../errors.ts";
 import { inTransaction, openDatabase, openReadOnly } from "../records/db.ts";
 import { currentLedgerPath } from "./ledger.ts";
@@ -256,6 +257,21 @@ export function givePassBack(launch: string, path = currentLedgerPath()): void {
     db.query(
       "DELETE FROM provider_pass WHERE launch = ? AND source = 'reserved'",
     ).run(launch);
+  });
+}
+
+/** Settle an open reservation whose process died before settling, keeping its reserved amount on that day only. */
+export function settleOpenReservation(
+  launch: string,
+  at: number,
+  path = currentLedgerPath(),
+): boolean {
+  if (!existsSync(path)) return true;
+  return writing(path, "settle an abandoned reservation", (db) => {
+    db.query(
+      `UPDATE provider_pass SET source = 'unknown', ended_at = ?
+       WHERE launch = ? AND source = 'reserved'`,
+    ).run(at, launch);
   });
 }
 
