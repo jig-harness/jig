@@ -4152,11 +4152,10 @@ Under Claude Code, the plugin's turn-budget hook
 (`<plugin-dir>/hooks/turn-budget-guard.ts`, run before every tool call) counts
 round-trips off the transcript and injects a wrap-up instruction some turns
 short of the cap. Under Codex it counts distinct response ids from token
-usage records since the task-start event and warns near the configured budget
-([plugin README § Codex notes](../../README.md#codex-notes)). That warning
-imposes no runtime turn cap: a Codex pass has no turn cap of its own, and
-the pass deadline is what ends one that runs on. **When such a
-warning fires, finish only the step in flight, run `bun "${CLAUDE_SKILL_DIR}/scripts/drive-state.ts" handoff
+usage records since the task-start event and reports the count for information
+([plugin README § Codex notes](../../README.md#codex-notes)). Codex has no
+turn cap. Keep working within the pass deadline. **When Claude Code receives
+a wrap-up warning, finish only the step in flight, run `bun "${CLAUDE_SKILL_DIR}/scripts/drive-state.ts" handoff
 [PR]`, report, and end the turn** — do not open another triage-fix-validate
 cycle inside that margin. Why the counting is an approximation:
 [terminal-states.md](references/terminal-states.md) § The turn budget.
