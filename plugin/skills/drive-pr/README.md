@@ -38,6 +38,16 @@ When a conflict repair leaves a merge it started unfinished, the driver aborts
 it, removes the repair's new untracked files and verifies that the worktree is
 clean. The stop reports any merge or files it could not clear.
 
+A drive the dispatcher starts with `--escalate-conflicts` (it runs on an
+account with `escalate_repairs` while another account without it could take
+the pull request's conflict re-drive, and that re-drive is still allowed, see
+[CONFIGURATION.md](../../CONFIGURATION.md#the-machines-dispatch-file)) does not
+spend its conflict-resolution budget: it starts no merge, leaves the tree as
+it is, says conflict resolution is escalated and stops
+[`PR_CONFLICTING`](../../protocol/drive-exits.md) (`9`), and the dispatcher's
+next tick re-drives the conflict on an account that does not escalate. `--dry-run`
+reports the same skip.
+
 ## Installation
 
 The skill ships in the `jig` plugin, installed once per machine for
@@ -782,27 +792,20 @@ its locks and stops with
 [`INDETERMINATE`](../../protocol/drive-exits.md), for a person to stop the
 process and re-arm. The environment check needs `/proc` (Linux). The driver
 retries unreadable environments for processes that could belong to the pass.
-A candidate whose own cgroup is readable and is not the pass's known cgroup
-can be ruled out only once its live ancestry shows no pass: a process
-inherits its cgroup at fork, so nothing the pass starts is born in another
-one, but a helper the pass starts can move itself or its child into one, and
-adoption never moves a cgroup. The ancestry is walked first for a live
-process carrying the pass token or in the pass's process group, and the
-cgroup rules a candidate out only when it also lives in a PID namespace below
-the one the scan reads `/proc` from — the layer a container runtime creates
-for the processes it starts, which no move of a live process can produce. An
-ancestry
-chain that reaches a live process older than the pass can rule
-out a candidate when that ancestor could not have adopted a pass descendant
-(the init process can: a pass descendant survives its parent and is
-reparented to it). So can a live ancestor started after the pass whose own environment is
+An ancestry chain that reaches a live process older than the pass can rule
+out a candidate when that ancestor could not have adopted a pass descendant.
+So can a live ancestor started after the pass whose own environment is
 readable and well formed (`NAME=value` entries), lacks the pass token and is
 outside the pass's process group and cgroup (both known), such as a desktop app's service restarted
 during the pass whose sandboxed helpers cannot be read. A pass descendant's
 only adopters are the driver and the driver's own ancestors, so such an
-ancestor is not one, and what it starts inherits its environment. A walk that
-stops at its depth bound read nothing about the links past it, so it rules
-nothing out either.
+ancestor is not one, and what it starts inherits its environment.
+A same-user process in another cgroup, inside a PID namespace below the
+scan's — a container's — is not that evidence: a helper the pass starts can
+move itself or its child between cgroups and create a PID namespace for its
+own children, so neither identifies the pass. A pass that starts a container
+therefore still stops the drive until a dedicated pass identity ships
+([#2988](https://github.com/jig-harness/jig/issues/2988)).
 If the scan still cannot answer, the driver records a stopped ledger naming
 the failed read and keeps both locks. The dispatcher classifies it as a
 read failure. The doctor report shows the stop. Re-arm from the original

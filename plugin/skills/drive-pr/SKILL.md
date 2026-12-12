@@ -573,6 +573,15 @@ is unambiguous either way.
 
 ## Running it
 
+`drive.ts` takes `--escalate-conflicts` only from the dispatcher, for a drive
+on an account that escalates repairs while an account that does not could take
+the pull request's conflict re-drive, and that re-drive is still allowed: the
+conflict phase then starts no `conflict-resolve` pass and no merge, leaves the
+tree untouched and stops
+[`PR_CONFLICTING`](../../protocol/drive-exits.md) (`9`), whatever
+`DRIVE_PR_CONFLICT_REPAIR_ROUNDS` says; `--dry-run` previews the same skip.
+Never pass it by hand.
+
 A [`WORKTREE_UNCLEAN`](../../protocol/drive-exits.md) recovery may pass `--settle-worktree` to `drive.ts`, in the
 existing tree that holds the leftovers. It requests one review pass even
 when the review is already converged. The pass notice tells it to inspect
@@ -1611,28 +1620,11 @@ restarted, with or without work in the tree, with a notice that starts
 another POSIX host only a process still in the pass's process group is
 found, and on Windows none is, so never rely on that cleanup there. On
 Linux, the driver retries unreadable environments only for possible pass
-descendants. A candidate whose own cgroup is readable and is not the pass's
-known cgroup can be ruled out only once its live ancestry shows no pass: a
-process inherits its cgroup at fork, so nothing the pass starts is born in
-another one, but a helper the pass starts can move itself or its child into
-another cgroup, and adoption never moves a cgroup. So the ancestry is walked
-first for a live process that carries the pass token or is in the pass's
-process group; only when it finds none does the cgroup rule a candidate out,
-and only for a candidate that also lives in a PID namespace below the one the
-scan reads `/proc` from — the layer a container runtime creates for the
-processes it starts, which no move of a live process can produce. A live,
-older ancestor outside the driver's pre-pass parent
+descendants. A live, older ancestor outside the driver's pre-pass parent
 chain can rule out a candidate, and so can a younger ancestor reached
-before any of the driver's ancestors, outside the pass's known process
-group and cgroup. That younger ancestor must have a well-formed environment
-without the pass token. An environment that cannot prove the token's
-absence — unreadable, empty, zeroed or malformed — never rules a candidate
-out on its own: a different real user ID on such an ancestor is only a lead,
-since a command the pass ran with elevated privileges has one too. Nor does
-a chain that ends at the init process, even with such an ancestor below it:
-when a pass or intermediate process exits, Linux reparents its surviving
-descendants to init. Nor does a walk that stops at its depth bound: it read
-nothing about the links past it, so it cannot rule anything out. The original clone repeats the same check when re-arming a retained pass. If the scan still cannot answer, the driver
+before any of the driver's ancestors whose readable, well-formed
+environment lacks the pass token and which is outside the pass's process group and cgroup, both known. The original
+clone repeats the same check when re-arming a retained pass. If the scan still cannot answer, the driver
 retains both locks, records the program names and read errors in its stop,
 and reports `LIVENESS_READ_FAILED`. Re-arm from the original clone once its
 scan shows no remaining pass processes. Another clone cannot clear that
@@ -3583,10 +3575,14 @@ That is the whole of step 6. It performs, in this exact order:
    they cannot run, prints `conflicting` and holds nothing; with a required
    check that never ran on the head, parks `missing-required-run`, or prints
    `workflow-change` and holds nothing when this push changes the workflows).
-   After a release, a completed required failure behind newer skips permits
-   an unheld repair push (`required-check-failed`) when the other required
-   checks meet the hold precondition. A newer queued or running check still
-   waits. Final CI and verification still require success;
+   A required check that already failed on the head permits an unheld repair
+   push (`required-check-failed`), with or without an earlier release and
+   whether or not the other required checks have finished: its newest run
+   that is not a skip concluded `failure`, `timed_out`, `action_required` or
+   `startup_failure`, or its commit status reads `failure` or `error`. The
+   cancelled-run recovery and the missing-run park still come first. A newer
+   queued or running run of the failed check still waits. Final CI and
+   verification still require success;
 3. `bun "${CLAUDE_SKILL_DIR}/scripts/guarded-push.ts"` — the push, with the PR's liveness re-checked at the
    instant of the push and an explicit refspec at its own head branch;
 4. `bun "${CLAUDE_SKILL_DIR}/scripts/drive-state.ts" stamp-held` — stamps the pushed SHA onto the holds *this*
@@ -4110,7 +4106,11 @@ and stops sampling after a run of consecutive failures — see
 `fleet-health.ts`. On a host enrolled with a hub, it reads each
 pull request's reviews and drive ledger from the hub's copy when that copy is
 whole and current, and asks GitHub only for the
-rest; a hub it cannot read is a caveat in the report, never a gap.
+rest; a hub it cannot read is a caveat in the report, never a gap. What it
+asks GitHub for a pull request (its reviews, comments, changed files and
+body) it asks as conditional requests, each page revalidated with the ETag
+an earlier run kept (`scripts/lib/fleet-health-reads.ts`), so a page that
+did not change since costs no primary rate limit.
 
 ## Handing off before you degrade
 

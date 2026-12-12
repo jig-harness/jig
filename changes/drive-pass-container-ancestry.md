@@ -2,20 +2,13 @@
 release: patch
 ---
 
-### Fixed
+### Changed
 
-- A review drive can continue when a same-user process with an unreadable
-  environment belongs to a container: a candidate whose own cgroup is
-  readable and is not the pass's is no longer mistaken for a background task
-  a pass left behind (a process inherits its cgroup at fork, and adoption
-  does not move it) — once it also lives in a PID namespace below the scan's,
-  the layer a container runtime creates for the processes it starts, and its
-  live ancestry shows no process carrying the pass token or in the pass's
-  process group. A helper the pass starts can move itself or its child into
-  another cgroup, so the cgroup alone never rules a candidate out; a move
-  cannot put a live process into another PID namespace. A live ancestor older
-  than the pass, or a readable token-free ancestor outside the pass's process
-  group and cgroup, rules a candidate out too. An unreadable environment is
-  never proof by itself, and neither is a chain that ends at the init process,
-  which can adopt a pass descendant whose parent exited, nor one that stops at
-  the ancestry walk's depth bound.
+- A same-user process in another cgroup, inside a PID namespace below the
+  scan's — a container's — still counts as one the pass may have left: a
+  helper the pass starts can move itself or its child between cgroups and
+  create a PID namespace for its own children, so neither identifies the
+  pass. So the scan still fails closed on it, and the drive-pr README now
+  says so. A pass that starts a container therefore still stops the drive
+  until a dedicated pass identity ships
+  ([#2988](https://github.com/jig-harness/jig/issues/2988)).
