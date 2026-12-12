@@ -19,16 +19,15 @@ function counted(count: number, unit: string): string {
   return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
-/** `seconds` in words, in whole hours, minutes and seconds: `3 hours`, `1 hour 30 minutes`, `45 seconds`. */
-function durationWords(seconds: number): string {
-  const whole = Math.max(0, Math.round(seconds));
+/** `whole` positive seconds in words: `3 hours`, `1 hour 30 minutes`, `45 seconds`. */
+function durationWords(whole: number): string {
   const hours = Math.floor(whole / 3600);
   const minutes = Math.floor((whole % 3600) / 60);
   const secs = whole % 60;
   const parts = [
     hours > 0 ? counted(hours, "hour") : null,
     minutes > 0 ? counted(minutes, "minute") : null,
-    secs > 0 || whole === 0 ? counted(secs, "second") : null,
+    secs > 0 ? counted(secs, "second") : null,
   ].filter((part) => part !== null);
   return parts.join(" ");
 }

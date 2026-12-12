@@ -126,10 +126,13 @@ describe("a dispatched pass's deadline line", () => {
     });
 
     it(`${name}: carries no line without a deadline`, () => {
-      for (const passTimeoutSec of [0, undefined, null])
-        expect(
-          prompt({ ...record, passTimeoutSec } as LaunchRecord),
-        ).not.toContain("deadline of");
+      const withDeadline = prompt(record);
+      for (const passTimeoutSec of [0, undefined, null]) {
+        const text = prompt({ ...record, passTimeoutSec } as LaunchRecord);
+        expect(text).not.toContain("deadline of");
+        expect(text).not.toBe(withDeadline);
+        expect(withDeadline.length).toBeGreaterThan(text.length);
+      }
     });
   }
 });
