@@ -3055,11 +3055,9 @@ with a clear message when none is found:
    loaded in place from a local marketplace), otherwise `installPath`; append
    `/skills` and check that the directory exists. A missing or malformed
    registration falls back to `claude plugin list --json`.
-3. Codex: its local `config.toml` registration for an enabled `jig@jig`
-   plugin and the single version in
-   `${CODEX_HOME:-~/.codex}/plugins/cache/jig/jig/`; append `/skills`.
-   Missing, malformed or ambiguous local records fall back to
-   `codex plugin list --json`.
+3. Codex: `codex plugin list --json`. Codex's local `config.toml` can confirm
+   that `jig@jig` is enabled, but does not identify its active cached version,
+   so the command is authoritative for the installed copy.
 
 The modules more than one skill uses (the configuration reader, process
 runner, retry and polling policies, cleanup registry, timing traces and YAML
