@@ -28,8 +28,8 @@ type Job = {
 const stepsOf = (job: Job | undefined): Step[] =>
   (job?.steps ?? []).filter(isRecord);
 
-const hasBunCacheStep = (job: Job | undefined): boolean =>
-  stepsOf(job).some((step) => {
+const bunCacheStepIndex = (job: Job | undefined): number =>
+  stepsOf(job).findIndex((step) => {
     const uses = String(step.uses ?? "");
     const withBlock = isRecord(step.with) ? step.with : {};
     return (
@@ -37,6 +37,22 @@ const hasBunCacheStep = (job: Job | undefined): boolean =>
       String(withBlock.path ?? "").includes(".bun/install/cache")
     );
   });
+
+const bunInstallStepIndex = (job: Job | undefined): number =>
+  stepsOf(job).findIndex(
+    (step) => typeof step.run === "string" && step.run.includes("bun install"),
+  );
+
+const hasBunCacheStep = (job: Job | undefined): boolean =>
+  bunCacheStepIndex(job) !== -1;
+
+const expectBunCacheBeforeInstall = (job: Job | undefined): void => {
+  const cache = bunCacheStepIndex(job);
+  const install = bunInstallStepIndex(job);
+  expect(cache).toBeGreaterThanOrEqual(0);
+  expect(install).toBeGreaterThanOrEqual(0);
+  expect(cache).toBeLessThan(install);
+};
 
 const hasRootBunInstall = (job: Job | undefined): boolean =>
   stepsOf(job).some(
@@ -57,6 +73,8 @@ test("gates.yml fetches Claude Code only on checks and caches Bun packages", () 
   expect(claudeStep?.if).toBe("matrix.part == 'checks'");
   expect(hasBunCacheStep(wf.jobs["gate-set"])).toBe(true);
   expect(hasBunCacheStep(wf.jobs["drive-pr-suite"])).toBe(true);
+  expectBunCacheBeforeInstall(wf.jobs["gate-set"]);
+  expectBunCacheBeforeInstall(wf.jobs["drive-pr-suite"]);
 });
 
 test("nightly.yml runs Windows non-test checks once, caches Bun packages, and skips root install for website", () => {
@@ -76,6 +94,10 @@ test("nightly.yml runs Windows non-test checks once, caches Bun packages, and sk
   expect(hasBunCacheStep(wf.jobs["drive-pr-suite"])).toBe(true);
   expect(hasBunCacheStep(wf.jobs["drive-pr-suite-windows"])).toBe(true);
   expect(hasBunCacheStep(wf.jobs.website)).toBe(true);
+  expectBunCacheBeforeInstall(platform);
+  expectBunCacheBeforeInstall(wf.jobs["drive-pr-suite"]);
+  expectBunCacheBeforeInstall(wf.jobs["drive-pr-suite-windows"]);
+  expectBunCacheBeforeInstall(wf.jobs.website);
   expect(hasRootBunInstall(wf.jobs.website)).toBe(false);
 });
 

@@ -6,6 +6,7 @@ import {
   cachedSingleFileProgram,
   clearSingleFileProgramCache,
   requireFreshModule,
+  withinProgramBuildDeadline,
 } from "./terminal-states-ts-service.ts";
 
 afterEach(clearSingleFileProgramCache);
@@ -76,6 +77,17 @@ describe("cachedSingleFileProgram", () => {
     );
     expect(attempts).toBe(2);
     expect(recovered).toEqual({ ok: true });
+  });
+
+  test("rejects a build that outlives its deadline", async () => {
+    await expect(
+      withinProgramBuildDeadline(
+        new Promise<never>(() => {
+          // Intentionally never settles: the deadline owns completion.
+        }),
+        1,
+      ),
+    ).rejects.toThrow("TypeScript program build timed out after 1ms");
   });
 });
 

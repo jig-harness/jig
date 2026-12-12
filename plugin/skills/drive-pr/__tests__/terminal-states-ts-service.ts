@@ -5,8 +5,8 @@
  *   `buildSingleFileProgram` runs with `noResolve` and `noLib`, so memoizing
  *   by `(basename, source)` avoids rebuilding identical unchanged repository
  *   files across mutation runs. Cleared by `closeTypeScriptService`.
- * - Dynamic fixture modules clear `require.cache` before loading so tests that
- *   reuse a temporary path observe fresh exports in-process.
+ * - Dynamic fixture entry modules clear `require.cache` before loading so
+ *   tests that rewrite that module at a temporary path observe fresh exports.
  */
 import { basename } from "node:path";
 import * as ts from "typescript/unstable/ast";
@@ -100,10 +100,38 @@ const VIRTUAL_ROOT = "/terminal-states-consistency";
 
 let service: TypeScriptService | undefined;
 let programCount = 0;
+const PROGRAM_BUILD_TIMEOUT_MS = 120_000;
 /** Programs are built one at a time: each one opens and then closes its own
  * project on the shared server, and an overlapping build would read a
  * snapshot another build is still changing. */
 let programQueue: Promise<unknown> = Promise.resolve();
+
+/** Bounds one compiler-service request so a wedged server cannot hold the
+ * serialized queue and its cache entry forever. */
+export function withinProgramBuildDeadline<T>(
+  build: Promise<T>,
+  timeoutMs = PROGRAM_BUILD_TIMEOUT_MS,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timeout = setTimeout(
+      () =>
+        reject(
+          new Error(`TypeScript program build timed out after ${timeoutMs}ms`),
+        ),
+      timeoutMs,
+    );
+    void build.then(
+      (value) => {
+        clearTimeout(timeout);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timeout);
+        reject(error);
+      },
+    );
+  });
+}
 
 function typeScriptService(): TypeScriptService {
   if (service === undefined) {
@@ -158,10 +186,16 @@ export function createSingleFileProgram(
   source: string,
 ): Promise<{ checker: FileChecker; sourceFile: ts.SourceFile }> {
   return cachedSingleFileProgram(fileName, source, () => {
-    const build = programQueue.then(() =>
+    const queued = programQueue.then(() =>
       buildSingleFileProgram(fileName, source),
     );
+    const build = withinProgramBuildDeadline(queued);
     programQueue = build.catch(() => undefined);
+    void build.catch(() => {
+      // A timed-out request may still be alive in its old virtual filesystem.
+      // Drop that service reference so the next queued build gets a fresh one.
+      if (service !== undefined) service = undefined;
+    });
     return build;
   });
 }

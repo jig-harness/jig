@@ -229,8 +229,8 @@ jobs:
           # otherwise prefer; the AppArmor profile above attaches to Chrome's
           # own executable alone, so they launch that one.
           JIG_TEST_CHROMIUM: /opt/google/chrome/chrome
-          # And Claude Code is fetched above, so the plugin check fails
-          # without its validator instead of skipping it.
+          # The checks leg fetches Claude Code above, so its plugin check
+          # fails without the validator instead of skipping it.
           JIG_REQUIRE_CLAUDE: "1"
         run: bun run gates
       # The website steps run after a failed gate set too, so one run reports

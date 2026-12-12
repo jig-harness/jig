@@ -8,9 +8,8 @@
 # website dependencies installed. The drive-pr suite runs in its own jobs, one
 # per platform, split into parallel shards; the do-item suite runs inside the
 # gate set on both. On Windows the gate script leaves out only the POSIX-only
-# suites (POSIX_ONLY_SUITES in scripts/gates.ts, and the separate suites the
-# change-area catalog marks), and the gate set runs as parallel jobs, each
-# taking a part of the test files.
+# and separate suites. Its test legs each take one part of the test files,
+# while the dedicated checks leg runs the non-test gates once.
 # Before its gates, Windows exercises the documented pickup and drive
 # commands in PowerShell against local fake services. The normal gate set
 # runs the same smoke with native argument arrays.
@@ -70,8 +69,8 @@ jobs:
           - { os: windows, runner: windows-latest, part: tests, shard: 6/7 }
           - { os: windows, runner: windows-latest, part: tests, shard: 7/7 }
     runs-on: ${{ matrix.runner }}
-    # A Windows part takes the longest, up to about 17 minutes on the
-    # standard image.
+    # A Windows test shard takes the longest, up to about 17 minutes on the
+    # standard image. The checks leg also fits in this budget.
     timeout-minutes: 25
     env:
       # The drive-pr-suite, drive-pr-suite-windows and website jobs below run
