@@ -862,6 +862,7 @@ export async function executeBrief(
       },
       account: input.account,
       secrets: state.secrets,
+      worktreeRemoved: true,
     };
   } finally {
     if (state.reservation !== null) {

@@ -116,13 +116,13 @@ machine_fields:
     since: next
   workers.default_timeout:
     type: string
-    pattern: '^\\d+[smh]$'
+    pattern: "^\\d+[smh]$"
     default: "240s"
     read_by: [dispatch]
     since: next
   workers.ttl:
     type: string
-    pattern: '^\\d+[smh]$'
+    pattern: "^\\d+[smh]$"
     default: "24h"
     read_by: [dispatch]
     since: next
