@@ -404,6 +404,24 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.408.1] - 2026-12-12
+
+### Fixed
+
+- A drive on an account with `escalate_repairs` no longer skips its own
+  conflict repair when no conflict re-drive could follow its stop: when the
+  repository allows none (`dispatch.redrive.conflict` or the host's
+  `redrive_max` is `0`), when this host already spent that allowance at the
+  pull request's head, when the drive runs without its ledger
+  (`DRIVE_PR_LEDGER=off`), when the only non-escalating account was set
+  aside by this launch's preflight or identity check, or when the drive takes
+  over a conflict re-drive whose record carried the cause. Before, such a
+  conflict stopped with exit `9` and waited for a person.
+- A repair re-drive no longer waits for a non-escalating account whose wall
+  went unrecorded: that account reopens only when a person clears it, so the
+  re-drive falls back to an escalating account as when no non-escalating
+  account is eligible.
+
 ## [0.408.0] - 2026-12-12
 
 ### Added
@@ -14738,7 +14756,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.408.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.408.1...HEAD
+[0.408.1]: https://github.com/jig-harness/jig/compare/v0.408.0...v0.408.1
 [0.408.0]: https://github.com/jig-harness/jig/compare/v0.407.0...v0.408.0
 [0.407.0]: https://github.com/jig-harness/jig/compare/v0.406.1...v0.407.0
 [0.406.1]: https://github.com/jig-harness/jig/compare/v0.406.0...v0.406.1
