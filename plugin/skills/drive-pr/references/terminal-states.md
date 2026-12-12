@@ -1074,7 +1074,7 @@ than its park, using its comment's last edit time when edited. A validated
 explicit dispatch re-arm also accepts an already-resolved review thread
 with no answer evidence to preserve. Each person's latest answer counts.
 A disputed item stays parked. The
-[structured answer rules](../SKILL.md#picking-up-a-stopped-drive) define when
+[structured answer rules](running.md#picking-up-a-stopped-drive) define when
 choices and notes agree and when answers stay free. A park records when it
 was made; an older park without that time is never read as answered.
 A digest-bearing answer must also name the park's stored decision digest;
@@ -2724,7 +2724,7 @@ rather than glossed.** Nothing here can observe a session's context usage, so th
 dial is an agent-side instruction in the same shape as `$DRIVE_PR_REFLECT_DUE` —
 `drive.ts` exports it, SKILL.md makes acting on it part of the round, and a shell
 script cannot check that it happened. It belongs in the same register as
-SKILL.md § Session-budget honesty's refusal to pace against the unobservable
+[§ Session-budget honesty](session.md#session-budget-honesty)'s refusal to pace against the unobservable
 5-hour usage window. A programmatic context measure in the harness is the upgrade
 path; this becomes a real guard when one exists, and not before.
 

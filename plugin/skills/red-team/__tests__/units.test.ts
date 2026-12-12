@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Defect } from "../../../shared/errors.ts";
+import { renderBrief } from "../scripts/lib/brief.ts";
 import {
   detectKind,
   kindOption,
@@ -261,5 +262,54 @@ describe("a report table cell", () => {
 
   test("folds whitespace onto one line", () => {
     expect(cell("one\n  two")).toBe("one two");
+  });
+});
+
+describe("renderBrief prefix stability", () => {
+  test("shared rules, sources, and reporting rubric precede per-persona sections", () => {
+    const personas = loadPersonas();
+    const p1 = personas[0];
+    const p2 = personas[1];
+    if (!p1 || !p2) throw new Error("expected at least two personas");
+    const plan = {
+      kind: "architecture" as const,
+      kindFrom: "frontmatter",
+      document: "/repo/docs/arch.md",
+      display: "docs/arch.md",
+      companion: "/repo/docs/prd.md",
+      title: "Architecture",
+      sha256: "0".repeat(64),
+      date: "2026-01-01",
+      directory: "/repo/.context/red-team/arch",
+      report: "/repo/.context/red-team/arch/report.md",
+      personas: [],
+    };
+    const b1 = renderBrief(plan, p1, {
+      id: p1.id,
+      name: p1.name,
+      brief: "/repo/.context/red-team/arch/brief-1.md",
+      output: "/repo/.context/red-team/arch/findings-1.json",
+      reply: "/repo/.context/red-team/arch/reply-1.txt",
+      findings: "/repo/.context/red-team/arch/checked-1.json",
+      feedback: "/repo/.context/red-team/arch/feedback-1.txt",
+    });
+    const b2 = renderBrief(plan, p2, {
+      id: p2.id,
+      name: p2.name,
+      brief: "/repo/.context/red-team/arch/brief-2.md",
+      output: "/repo/.context/red-team/arch/findings-2.json",
+      reply: "/repo/.context/red-team/arch/reply-2.txt",
+      findings: "/repo/.context/red-team/arch/checked-2.json",
+      feedback: "/repo/.context/red-team/arch/feedback-2.txt",
+    });
+    const split1 = b1.indexOf("## Your point of view:");
+    const split2 = b2.indexOf("## Your point of view:");
+    expect(split1).toBeGreaterThan(0);
+    expect(split1).toBe(split2);
+    expect(b1.slice(0, split1)).toBe(b2.slice(0, split2));
+    expect(b1.slice(0, split1)).toContain("## What to read");
+    expect(b1.slice(0, split1)).toContain("## How to report");
+    expect(b1.slice(split1)).toContain(`## Your point of view: ${p1.name}`);
+    expect(b2.slice(split2)).toContain(`## Your point of view: ${p2.name}`);
   });
 });

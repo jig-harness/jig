@@ -20,7 +20,9 @@ recurring defect. When touching this skill, check:
   terminal-state set in `scripts/lib/status/terminal-states.ts`.
   The [drive end states and exit codes](../../../protocol/drive-exits.md)
   chapter is generated from that table. Its gate checks the held operational
-  restatement in `SKILL.md`, the code's emitters and the dispatcher's reads;
+  restatement in `SKILL.md` and in the references a held phrase moved to
+  with its section (each chapter's held list names the file), the code's
+  emitters and the dispatcher's reads;
   the `__tests__/terminal-states*.test.ts` mutation suites exercise that gate.
   If a change touches a state or timeout, verify its actual consumers and
   documentation.

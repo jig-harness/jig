@@ -50,18 +50,24 @@
 
 import { driverSourceFiles } from "./terminal-state-source-files.ts";
 import {
+  CORPUS_FILES,
+  type CorpusFile,
+  type CorpusRole,
+} from "./terminal-states-corpus.ts";
+import {
   checkDispatchFiles,
   dispatchFileCount,
 } from "./terminal-states-dispatch.ts";
-import { existsSync, readFileSync } from "node:fs";
-import { basename, delimiter, relative, resolve } from "node:path";
-import * as ts from "typescript/unstable/ast";
 import {
-  API,
-  type Symbol as CheckerSymbol,
-  type NodeHandle,
-} from "typescript/unstable/async";
-import { createVirtualFileSystem } from "typescript/unstable/fs";
+  closeTypeScriptService,
+  createSingleFileProgram,
+  type FileChecker,
+  type ResolvedSymbol,
+  requireFreshModule,
+} from "./terminal-states-ts-service.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { delimiter, relative, resolve } from "node:path";
+import * as ts from "typescript/unstable/ast";
 import {
   type DriverOnlyStateName,
   driverOnlyExitCode,
@@ -70,104 +76,9 @@ import {
   TERMINAL_STATES,
 } from "../scripts/lib/status/terminal-states.ts";
 
+export { closeTypeScriptService, createSingleFileProgram, type FileChecker };
+
 const SKILL_ROOT = resolve(import.meta.dir, "..");
-
-type CorpusRole =
-  | "drive-status-header"
-  | "skill-md-table"
-  | "pipe-table-exit-first";
-
-interface CorpusFile {
-  readonly path: string;
-  readonly role: CorpusRole;
-  /**
-   * Population floor for THIS file (a scan that finds too few pairs fails
-   * rather than passing vacuously).
-   * Defaults to `DEFAULT_MIN_PAIRS` for a file whose table is built out of
-   * bare state identifiers; `README.md`'s table is deliberately
-   * human-prose ("what you do now" — see its own section heading)
-   * and only NAMES its canonical state inline (see EXTRACTION STRATEGY
-   * above) for the rows that document a real, `evaluate.ts`-bound state or
-   * class label — the driver-only rows stay unannotated, matching
-   * `references/terminal-states.md`'s own convention — so its floor is set
-   * to match what a healthy scan of THAT file actually finds, not lowered
-   * globally and weakening the check everywhere else.
-   *
-   * A LOWER BOUND ONLY — it catches a table reformatted into nothing this
-   * extractor recognizes, but not a single real row silently disappearing
-   * (renamed, deleted, turned into unrecognized prose) while the file's
-   * total row count stays at or above this number: on the real corpus
-   * today every file's true population is `requiredIdentifiers.length`,
-   * which is `>=` this floor for every real entry below, so there is slack
-   * to lose a row into and still clear it (measured: 2 rows' worth of slack
-   * on the header, 1 on `references/terminal-states.md`).
-   * `requiredIdentifiers` below is what actually closes that gap; this field
-   * stays as the cheap belt-and-suspenders population floor, and as
-   * the ONLY completeness check a `DRIVE_PR_TERMINAL_STATES_TEST_FILES`
-   * fixture gets unless it also sets the companion
-   * `DRIVE_PR_TERMINAL_STATES_TEST_REQUIRED` env var (see
-   * `testRequiredIdentifiers`).
-   */
-  readonly minPairs?: number;
-  /**
-   * The EXACT set of state/class-label identifiers this file is expected to
-   * document — every one of them must survive extraction, not merely enough
-   * pairs to clear `minPairs`. This is the fix for the gap `minPairs` alone
-   * leaves open (see its own doc comment): a row that silently vanishes
-   * while the file's total count stays above the floor is invisible to a
-   * count-only check but not to a set-membership one. Pinned verbatim
-   * against each file's own current,
-   * known-good content — computed once by running the real extractor over
-   * the real file and reading back its output, not re-derived from
-   * `TERMINAL_STATES` by a formula, because which subset of the vocabulary
-   * each file chooses to document is a per-file editorial decision (e.g.
-   * `SKILL.md` names `PASS_DEADLINE`/`QUOTA_PARKED` despite them being
-   * `driver-only`, while `README.md` does not) that no formula can
-   * safely re-derive without guessing at intent. `undefined` on every real
-   * `CORPUS_FILES` entry means "skip this check for this file" — never true
-   * for a real entry today, since every one below sets it. A
-   * `DRIVE_PR_TERMINAL_STATES_TEST_FILES` fixture leaves it unset too UNLESS
-   * the companion `DRIVE_PR_TERMINAL_STATES_TEST_REQUIRED` env var is also
-   * set (see `testRequiredIdentifiers()`) — that is how
-   * `terminal-states-required-identifiers.test.ts` exercises this check end to end
-   * through `runCheck()`, on a synthetic fixture, without touching the real
-   * corpus files at all.
-   */
-  readonly requiredIdentifiers?: readonly string[];
-  /**
-   * Bound a pipe-table extraction to the SECTION starting at this exact
-   * (trimmed) heading line, up to the next level-2 (`## `) heading or EOF.
-   * Without a bound, `extractPipeTable` scans every pipe-table row in the
-   * whole file — an unrelated table elsewhere in the same file whose first
-   * cells are bare small numbers could gain a row pairing a number with an
-   * ALL-CAPS token, which would be silently absorbed as a false pair. Unused
-   * by `drive-status-header`, whose own regex already only matches the doc
-   * comment's tightly-aligned rows and needs no section bound.
-   */
-  readonly heading?: string;
-  /**
-   * This file/section documents `drive.ts`'s OWN operator-facing exit for a
-   * state `drive.ts` remaps (today only `CONVERGED`, which `drive-status.ts`
-   * itself exits `3` for but `drive.ts` remaps to `0` — see
-   * `TERMINAL_STATES.CONVERGED.additionalExitCodes`'s own doc comment).
-   * `README.md` is an operator-facing doc that shows ONLY the remapped
-   * code for such a state, never `drive-status.ts`'s raw one — so for it
-   * `runCheck` validates against `additionalExitCodes` (falling back to
-   * `exitCode` for every state that has none). Every OTHER file
-   * (`drive-status.ts`'s own header, `SKILL.md`, `references/
-   * terminal-states.md`) documents `drive-status.ts`'s own contract — for
-   * those, `runCheck` is STRICT: only the bare `exitCode` is valid, so a
-   * remapped state's PRIMARY cell must still carry `drive-status.ts`'s own
-   * exit (an annotation naming the remap, like SKILL.md's own
-   * `` 3 (`drive.ts`: 0) ``, does not change what the PRIMARY code must be —
-   * `EXIT_CELL` reads only the primary code, never the annotation). Leaving
-   * this false (the default) is what catches a corrupted `CONVERGED` row
-   * whose primary cell was accidentally replaced by the bare remapped value
-   * with the annotation dropped — the exact defect this field exists to
-   * catch.
-   */
-  readonly documentsDriveTsRemap?: boolean;
-}
 
 const DEFAULT_MIN_PAIRS = 3;
 
@@ -203,59 +114,6 @@ function sectionText(text: string, heading: string | undefined): Section {
   }
   return { text: lines.slice(start, end).join("\n"), lineOffset: start };
 }
-
-/**
- * The prose restatements of the exit-code pairing, by row shape:
- * `drive-status.ts`'s doc-comment format, `SKILL.md`'s `| State | Exit | … |`
- * table and the others' `| Exit | State | … |`. `requiredIdentifiers` is the
- * pinned set `CorpusFile` explains, read back from this file's extractor run
- * against the real corpus, not hand-counted from the prose.
- */
-const CORPUS_FILES: readonly CorpusFile[] = [
-  {
-    path: "scripts/drive-status.ts",
-    role: "drive-status-header",
-    minPairs: 14,
-    requiredIdentifiers: [
-      "ROUND_READY",
-      "CONVERGED",
-      "NOT_SETTLED",
-      "PR_NOT_OPEN",
-      "RETIRED",
-      "REVIEWER_FAILED",
-      "HITL_PARKED",
-      "PR_CONFLICTING",
-      "REVIEW_SKIPPED",
-      "SESSION_LEASE_HELD",
-      "DRIVE_HELD_BY_OTHER_WORKTREE",
-      "INDETERMINATE",
-      "UNSUPPORTED_CLI",
-      "PASS_DEADLINE",
-      "QUOTA_PARKED",
-      "MAILBOX_STOPPED",
-      "MAILBOX_PAUSE_TIMEOUT",
-      "TAKEN_OVER",
-    ],
-  },
-  {
-    path: "SKILL.md",
-    role: "skill-md-table",
-    heading: "## Terminal states",
-    minPairs: 6,
-    requiredIdentifiers: [
-      "CONVERGED",
-      "PR_NOT_OPEN",
-      "HITL_PARKED",
-      "PR_CONFLICTING",
-      "REVIEW_SKIPPED",
-      "PASS_DEADLINE",
-      "QUOTA_PARKED",
-      "MAILBOX_STOPPED",
-      "MAILBOX_PAUSE_TIMEOUT",
-      "TAKEN_OVER",
-    ],
-  },
-];
 
 export interface DocumentedPair {
   readonly file: string;
@@ -704,7 +562,7 @@ function loadExitBindings(
     readonly stateName: string;
   }>,
 ): readonly DriverOnlyExitBinding[] {
-  const mod = require(modulePath) as Record<string, unknown>;
+  const mod = requireFreshModule(modulePath);
   return names.map(({ constantName, stateName }) => ({
     constantName,
     stateName,
@@ -758,247 +616,6 @@ export function findExitConstantMismatches(
     }
   }
   return mismatches;
-}
-
-/**
- * A checker symbol, with its declarations already resolved to nodes of the
- * scanned file (the program holds no other file, so every declaration is
- * one). There is exactly one object per symbol, so two references to the
- * same binding compare equal with `===` and a `Set` of these deduplicates
- * by binding, never by spelling.
- */
-interface ResolvedSymbol {
-  readonly declarations: readonly ts.Node[];
-  readonly valueDeclaration: ts.Node | undefined;
-}
-
-/**
- * The three questions the checks below ask the TypeScript checker, answered
- * for one source file: which binding an identifier reference denotes, which
- * binding a shorthand property inside a destructuring assignment writes
- * (`({ alias } = holder)`), and which declaration the `outOfBand` property of
- * an element access's object type has. `createSingleFileProgram` asks the
- * checker every one of them for every node they can be asked about before
- * any scan starts, so the scans stay plain synchronous tree walks. A
- * question about a node outside that set throws rather than answering "no
- * symbol": a scan that silently resolved nothing would pass vacuously.
- */
-export interface FileChecker {
-  getSymbolAtLocation(node: ts.Node): ResolvedSymbol | undefined;
-  getShorthandAssignmentValueSymbol(
-    node: ts.ShorthandPropertyAssignment,
-  ): ResolvedSymbol | undefined;
-  getOutOfBandPropertyOfType(node: ts.Expression): ResolvedSymbol | undefined;
-}
-
-/**
- * The TypeScript compiler runs as a separate server process that the
- * checker talks to; starting it costs a few hundred milliseconds, so one
- * process serves every program this module builds, over a virtual file
- * system that holds each scanned source and its tsconfig only while that
- * program is being read. Started on first use; `closeTypeScriptService`
- * stops it.
- */
-interface TypeScriptService {
-  readonly api: API;
-  readonly writeFile: (path: string, content: string) => void;
-  readonly removeFile: (path: string) => void;
-}
-
-/** Root of the virtual file system — never a real directory on disk. */
-const VIRTUAL_ROOT = "/terminal-states-consistency";
-
-let service: TypeScriptService | undefined;
-let programCount = 0;
-/** Programs are built one at a time: each one opens and then closes its own
- * project on the shared server, and an overlapping build would read a
- * snapshot another build is still changing. */
-let programQueue: Promise<unknown> = Promise.resolve();
-
-function typeScriptService(): TypeScriptService {
-  if (service === undefined) {
-    const files = createVirtualFileSystem({});
-    const { writeFile, removeFile } = files;
-    if (writeFile === undefined || removeFile === undefined) {
-      throw new Error("the virtual file system cannot add or remove files");
-    }
-    service = {
-      api: new API({ cwd: VIRTUAL_ROOT, fs: files }),
-      writeFile,
-      removeFile,
-    };
-  }
-  return service;
-}
-
-/** Stops the TypeScript server process, if one is running. A later program
- * build starts a new one. */
-export async function closeTypeScriptService(): Promise<void> {
-  await programQueue;
-  const running = service;
-  service = undefined;
-  await running?.api.close();
-}
-
-/**
- * Builds a one-file TypeScript program so the checks below can ask the real
- * TypeScript binder "what declaration does this identifier reference denote"
- * and "what module was this name imported from", instead of re-implementing
- * name/scope resolution by hand. `noResolve` and `noLib` with a virtual file
- * system that holds only this one file mean no module is ever actually
- * loaded — module specifiers stay unresolved — but the binder still creates
- * a real symbol for every local declaration and import specifier, and the
- * checker still walks lexical scope correctly for all of them. That
- * scope-correctness is what `findConstantProvenanceMismatches` and
- * `resolveIdentifierLiteral` below need to stop matching on bare identifier
- * SPELLING — which is what let a same-named decoy declaration elsewhere in
- * the file "rescue" a reverted constant, or let block-scope shadowing
- * "steal" the wrong declaration for a scope-blind name walk.
- *
- * The checker answers over a request/response channel, one round trip per
- * question, so this asks every question the scans can ask in a few batched
- * requests up front (see `FileChecker`) and resolves each symbol's
- * declaration handles back to nodes of the returned `sourceFile` — the same
- * node objects a walk of that tree visits, so a declaration found through a
- * symbol and the same node reached by walking compare equal with `===`.
- */
-export function createSingleFileProgram(
-  fileName: string,
-  source: string,
-): Promise<{ checker: FileChecker; sourceFile: ts.SourceFile }> {
-  const build = programQueue.then(() =>
-    buildSingleFileProgram(fileName, source),
-  );
-  programQueue = build.catch(() => undefined);
-  return build;
-}
-
-async function buildSingleFileProgram(
-  fileName: string,
-  source: string,
-): Promise<{ checker: FileChecker; sourceFile: ts.SourceFile }> {
-  const { api, writeFile, removeFile } = typeScriptService();
-  programCount += 1;
-  const directory = `${VIRTUAL_ROOT}/${programCount}`;
-  const configPath = `${directory}/tsconfig.json`;
-  const sourcePath = `${directory}/${basename(fileName)}`;
-  writeFile(
-    configPath,
-    JSON.stringify({
-      compilerOptions: {
-        target: "esnext",
-        module: "esnext",
-        noResolve: true,
-        noLib: true,
-        types: [],
-      },
-      files: [basename(fileName)],
-    }),
-  );
-  writeFile(sourcePath, source);
-  const snapshot = await api.updateSnapshot({ openProjects: [configPath] });
-  try {
-    const project = snapshot.getProject(configPath);
-    const sourceFile = await project?.program.getSourceFile(sourcePath);
-    if (project === undefined || sourceFile === undefined) {
-      throw new Error(`TypeScript did not load ${fileName} into a program`);
-    }
-    const { checker } = project;
-
-    const names: ts.Node[] = [];
-    const shorthands: ts.ShorthandPropertyAssignment[] = [];
-    const elementAccessObjects: ts.Expression[] = [];
-    const collect = (node: ts.Node): void => {
-      if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) {
-        names.push(node);
-      } else if (ts.isShorthandPropertyAssignment(node)) {
-        shorthands.push(node);
-      } else if (ts.isElementAccessExpression(node)) {
-        elementAccessObjects.push(node.expression);
-      }
-      node.forEachChild(collect);
-    };
-    collect(sourceFile);
-
-    const nameSymbols = await checker.getSymbolAtLocation(names);
-    const shorthandSymbols = await Promise.all(
-      shorthands.map((node) => checker.getShorthandAssignmentValueSymbol(node)),
-    );
-    const objectTypes = await checker.getTypeAtLocation(elementAccessObjects);
-    const outOfBandProperties = await Promise.all(
-      objectTypes.map((type) =>
-        type === undefined
-          ? undefined
-          : checker.getPropertyOfType(type, "outOfBand"),
-      ),
-    );
-
-    const resolveHandle = async (
-      handle: NodeHandle,
-    ): Promise<ts.Node | undefined> => handle.resolve(project);
-    const resolved = new Map<CheckerSymbol, ResolvedSymbol>();
-    for (const symbol of [
-      ...nameSymbols,
-      ...shorthandSymbols,
-      ...outOfBandProperties,
-    ]) {
-      if (symbol === undefined || resolved.has(symbol)) continue;
-      const declarations = await Promise.all(
-        symbol.declarations.map(resolveHandle),
-      );
-      resolved.set(symbol, {
-        declarations: declarations.filter(
-          (node): node is ts.Node => node !== undefined,
-        ),
-        valueDeclaration:
-          symbol.valueDeclaration === undefined
-            ? undefined
-            : await resolveHandle(symbol.valueDeclaration),
-      });
-    }
-    const table = <K extends ts.Node>(
-      keys: readonly K[],
-      symbols: readonly (CheckerSymbol | undefined)[],
-    ): Map<ts.Node, ResolvedSymbol | undefined> =>
-      new Map(
-        keys.map((key, i) => {
-          const symbol = symbols[i];
-          return [key, symbol === undefined ? undefined : resolved.get(symbol)];
-        }),
-      );
-    const lookup =
-      (answers: Map<ts.Node, ResolvedSymbol | undefined>, question: string) =>
-      (node: ts.Node): ResolvedSymbol | undefined => {
-        if (!answers.has(node)) {
-          throw new Error(
-            `${question} was not resolved for a ${ts.SyntaxKind[node.kind]} node`,
-          );
-        }
-        return answers.get(node);
-      };
-    return {
-      sourceFile,
-      checker: {
-        getSymbolAtLocation: lookup(
-          table(names, nameSymbols),
-          "getSymbolAtLocation",
-        ),
-        getShorthandAssignmentValueSymbol: lookup(
-          table(shorthands, shorthandSymbols),
-          "getShorthandAssignmentValueSymbol",
-        ),
-        getOutOfBandPropertyOfType: lookup(
-          table(elementAccessObjects, outOfBandProperties),
-          "getOutOfBandPropertyOfType",
-        ),
-      },
-    };
-  } finally {
-    await api.updateSnapshot({ closeProjects: [configPath] });
-    await snapshot.dispose();
-    removeFile(sourcePath);
-    removeFile(configPath);
-  }
 }
 
 /**
@@ -4003,8 +3620,9 @@ function reportCorpusProblems({
     console.error("documenting states at all. Either way the green verdict");
     console.error("below would be meaningless. Fix the extractor in");
     console.error(
-      "__tests__/terminal-states-consistency.ts, or update CORPUS_FILES if",
+      "__tests__/terminal-states-consistency.ts, or update CORPUS_FILES",
     );
+    console.error("(__tests__/terminal-states-corpus.ts) if");
     console.error("the file genuinely no longer documents this vocabulary.");
     return 1;
   }

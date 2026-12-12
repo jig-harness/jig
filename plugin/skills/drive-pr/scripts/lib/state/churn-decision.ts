@@ -3,7 +3,7 @@
  * (`parked-decision/v1`): which files churned in which rounds, and three ways
  * on for a person to choose from. Never a silent defer-all: the drive stops
  * and a person decides. What the next pass does for each option is stated in
- * the option itself and in drive-pr's SKILL.md § "The structural-churn park".
+ * the option itself and in drive-pr's references/round-triage.md § "The structural-churn park".
  */
 import type { ParkedDecision } from "../../../../../shared/decisions/park.ts";
 import { CHURN_CLASS, type ChurnTrip } from "./churn.ts";

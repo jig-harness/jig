@@ -56,8 +56,8 @@ values.
 
 ## Arguments
 
-`$ARGUMENTS` — optional PR number. Omitted → the PR for the current branch
-(resolved by the Bun command in Step 1).
+Optional PR number in the skill's arguments. Omitted → the PR for the current
+branch (resolved by the Bun command in Step 1).
 
 Flags:
 
@@ -96,9 +96,9 @@ through the GraphQL scripts, always.
 
 ### 1. Resolve the target PR
 
-An explicit PR number — the first bare all-digits token in `$ARGUMENTS` — takes
-precedence; the branch lookup is the fallback. Strip flags first so a flag is
-never mistaken for the PR.
+An explicit PR number — the first bare all-digits token in the skill's
+arguments — takes precedence; the branch lookup is the fallback. Strip flags
+first so a flag is never mistaken for the PR.
 
 Use the explicit number when supplied. Otherwise read the number from:
 

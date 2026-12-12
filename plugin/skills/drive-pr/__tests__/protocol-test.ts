@@ -1,13 +1,12 @@
 /**
- * Compatibility surface for the existing mutation corpus. Helper tests use
- * the proven parser directly; every runCheck mutation runs Chapter.check,
- * including its process boundary, rather than bypassing the chapter gate.
+ * Compatibility surface for the terminal-states mutation suites. Runs the
+ * chapter check in-process so each test file shares one TypeScript 7 language
+ * server (closed in `afterAll(closeTypeScriptService)`), while
+ * `terminal-states-dispatch.test.ts` and `tools/protocol/drive-exit-gate.ts`
+ * cover the subprocess boundary through `protocol-check.ts`.
  */
-import { resolve } from "node:path";
-import { checkDriveExitChapter } from "../../../../tools/protocol/drive-exit-gate.ts";
+import { runCheck } from "./terminal-states-consistency.ts";
 
 export async function runChapterCheck(): Promise<number> {
-  return checkDriveExitChapter(resolve(import.meta.dir, "../../../..")).length
-    ? 1
-    : 0;
+  return runCheck();
 }

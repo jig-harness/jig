@@ -384,8 +384,9 @@ Never pick on the user's behalf.
 
 ### Step 1: Fetch the issue
 
-**exact** — `$ARGUMENTS` is the issue key, in any form the scripts accept
-([Tracker operations](#tracker-operations)); pass it to them quoted.
+**exact** — The issue key passed in the skill's arguments (in any form the
+scripts accept; see [Tracker operations](#tracker-operations)) is quoted
+whenever it is passed to them.
 
 **Renamed configuration section.** If the configuration the scripts read has
 a top-level `do_issue` section, stop before doing anything else and tell the
@@ -1706,8 +1707,8 @@ implementation. Skip this check for issues about the repository's own code.
         and the doctor verdict the refusal names; do not retry. Do not stop a
         driver that is making progress; when the refusal says it is `WEDGED`
         and prints the `--take-over` command, run that command instead
-        (`${CLAUDE_SKILL_DIR}/../drive-pr/SKILL.md` § Picking up a stopped
-        drive).
+        (`${CLAUDE_SKILL_DIR}/../drive-pr/references/running.md` § Picking up a
+        stopped drive).
       - Exit `11` on the **worktree** lock → read the diagnostics. The same
         PR means already armed (report as above); a different PR means this
         worktree is busy with other work (report the conflict; do not retry

@@ -383,19 +383,19 @@ function held(root: string) {
   };
   return checkHeldPhrases(root, "needs-and-answers", [
     {
-      file: "plugin/skills/drive-pr/SKILL.md",
+      file: "plugin/skills/drive-pr/references/running.md",
       text: `\`${ANSWER} <key>: ${ANSWER_FORMS.approve.written}\` for the recommended option`,
     },
     {
-      file: "plugin/skills/drive-pr/SKILL.md",
+      file: "plugin/skills/drive-pr/references/running.md",
       text: `\`${ANSWER} <key>: ${ANSWER_FORMS.choose.written}\` for another option`,
     },
     {
-      file: "plugin/skills/drive-pr/SKILL.md",
+      file: "plugin/skills/drive-pr/references/running.md",
       text: `\`${NOTE}\` may add a condition of at most ${DECISION_LIMITS["answer-text"].value} characters`,
     },
     {
-      file: "plugin/skills/drive-pr/SKILL.md",
+      file: "plugin/skills/drive-pr/references/running.md",
       text: `the first ${DECISION_LIMITS.digest.value} hexadecimal characters of its canonical decision's SHA-256`,
     },
     ...(Object.keys(STATION_KEYS) as (keyof typeof STATION_KEYS)[]).map(
