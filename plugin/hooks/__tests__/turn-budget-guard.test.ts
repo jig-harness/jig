@@ -170,6 +170,31 @@ const stateOf = (s: Session) =>
     fired: number;
   };
 
+const defaults = { JIG_TURN_BUDGET: "", JIG_TURN_BUDGET_MARGIN: "" };
+
+test("Codex reports 951 turns without asking for a handoff or wrap-up", () => {
+  const s = session();
+  for (let i = 0; i < 951; i++)
+    line(s, { type: "token_usage_record", payload: { response_id: `r_${i}` } });
+  quiet(call(s, {}, { JIG_TURN_BUDGET: "2000" }), "cache Codex responses");
+  line(s, { type: "response_item", payload: { type: "function_call_output" } });
+  const text = fires(call(s, {}, defaults), "Codex at the default margin");
+  expect(countOf(text)).toBe(951);
+  expect(text).not.toMatch(/wrap up|handoff|end the turn/i);
+});
+
+test("Claude Code asks for a wrap-up and handoff at 951 turns", () => {
+  const s = session();
+  turns(s, 951);
+  const text = fires(
+    call(s, {}, defaults),
+    "Claude Code at the default margin",
+  );
+  expect(countOf(text)).toBe(951);
+  expect(text).toContain("Wrap up now");
+  expect(text).toContain("Write the handoff");
+});
+
 test("Codex response usage records count once and a new task resets the count", () => {
   const s = session();
   line(s, { type: "event_msg", payload: { type: "task_started" } });
@@ -809,9 +834,9 @@ test("scan and decide: the pure halves", () => {
 test("classify: the recogniser reads structure, never text", () => {
   expect(
     classify('{"type":"assistant","requestId":"r1","message":{}}'),
-  ).toEqual({ id: "r1" });
-  expect(classify('{"type":"user","promptSource":"sdk","message":{}}')).toBe(
-    "prompt",
+  ).toEqual({ runtime: "claude-code", id: "r1" });
+  expect(classify('{"type":"user","promptSource":"sdk","message":{}}')).toEqual(
+    { runtime: "claude-code", id: null },
   );
   expect(
     classify(

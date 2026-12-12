@@ -22,8 +22,8 @@
  * (`drive.pass_args` for Claude Code, `drive.codex_pass_args` for Codex) by
  * `pass-args.ts`.
  *
- * The turn-budget hook counts Codex responses and warns, but imposes no
- * runtime turn cap. A Codex pass has no turn cap of its own: the pass deadline
+ * The turn-budget hook reports the Codex response count for information.
+ * Codex has no turn cap, so the pass deadline
  * (`DRIVE_PR_PASS_TIMEOUT`, `--pass-timeout`) bounds one that runs on.
  */
 import {
