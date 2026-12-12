@@ -1074,7 +1074,7 @@ than its park, using its comment's last edit time when edited. A validated
 explicit dispatch re-arm also accepts an already-resolved review thread
 with no answer evidence to preserve. Each person's latest answer counts.
 A disputed item stays parked. The
-[structured answer rules](../SKILL.md#picking-up-a-stopped-drive) define when
+[structured answer rules](running.md#picking-up-a-stopped-drive) define when
 choices and notes agree and when answers stay free. A park records when it
 was made; an older park without that time is never read as answered.
 A digest-bearing answer must also name the park's stored decision digest;

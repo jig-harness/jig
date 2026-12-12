@@ -254,6 +254,24 @@ const CORPUS_FILES: readonly CorpusFile[] = [
       "MAILBOX_PAUSE_TIMEOUT",
       "TAKEN_OVER",
     ],
+  }, // The same table with each state's meaning in full, one hop from SKILL.md.
+  {
+    path: "references/states.md",
+    role: "skill-md-table",
+    heading: "## Terminal states",
+    minPairs: 6,
+    requiredIdentifiers: [
+      "CONVERGED",
+      "PR_NOT_OPEN",
+      "HITL_PARKED",
+      "PR_CONFLICTING",
+      "REVIEW_SKIPPED",
+      "PASS_DEADLINE",
+      "QUOTA_PARKED",
+      "MAILBOX_STOPPED",
+      "MAILBOX_PAUSE_TIMEOUT",
+      "TAKEN_OVER",
+    ],
   },
 ];
 
