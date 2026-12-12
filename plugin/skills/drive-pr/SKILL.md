@@ -4523,8 +4523,13 @@ whole with no validator (`fresh`).
 driver's claim heartbeat keeps refreshing from a timer, so a pass that never
 returns would look *live* and healthy indefinitely. `DRIVE_PR_PASS_TIMEOUT`
 (90 minutes) is the backstop against that wedge, not a budget: widen it if a
-real round ever reaches it; do not tighten it to make the loop feel faster. A
-witnessed kill is restarted from, up to `drive.pass_deadline_retries` per
+real round ever reaches it; do not tighten it to make the loop feel faster.
+The prompt of each documented pass the driver spawns under a deadline
+states the deadline it enforces on that spawn, after the wall-clock cap's
+cut, with its end time in UTC, on the line after the pass role (a person's
+own pass command, and a spawn with no deadline, get no line): plan long
+steps (the validation, the push) to finish before it, and do not pace the
+round to it. A witnessed kill is restarted from, up to `drive.pass_deadline_retries` per
 drive (§ Running it). Past that budget it stops with [`PASS_DEADLINE`](../../protocol/drive-exits.md), because
 "ran out of wall clock" and "the pass is broken" call for different next
 actions — and because a killed pass strands whatever it was doing, so the
