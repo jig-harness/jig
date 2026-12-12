@@ -281,6 +281,25 @@ describe("a Codex subagent's rollout", () => {
       },
     ]) as { parentSession: string | null };
     expect(own.parentSession).toBeNull();
+    const bySpawn = read(codexTelemetryReader(WINDOW), [
+      {
+        type: "session_meta",
+        timestamp: at(0),
+        payload: {
+          id: CHILD,
+          source: {
+            subagent: {
+              thread_spawn: {
+                parent_thread_id: PARENT,
+                depth: 1,
+                agent_role: "explorer",
+              },
+            },
+          },
+        },
+      },
+    ]) as { parentSession: string | null };
+    expect(bySpawn.parentSession).toBe(PARENT);
   });
 });
 

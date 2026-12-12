@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { swallow } from "../errors.ts";
 import { failed } from "../outcome.ts";
 import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
+import { normalizeRoleKey } from "./role-key.ts";
 import { routeWords } from "./route-words.ts";
 import {
   claudeCodeUsage,
@@ -195,10 +196,7 @@ function transcript(query: TranscriptQuery): string | null {
 /** The most entries a session's subagent directory is read for. */
 const SUBAGENT_ENTRIES = 1000;
 
-/** The longest subagent role kept; a longer one is no identifier and is not kept. */
-const ROLE_CHARS = 100;
-
-/** The role a subagent's metadata beside its transcript names (`agentType`); `null` when none is read. */
+/** The role a subagent's metadata beside its transcript names (`agentType`), normalized to a bounded printable key; `null` when absent or unreadable. */
 function subagentRole(path: string): string | null {
   try {
     const meta: unknown = JSON.parse(
@@ -208,11 +206,7 @@ function subagentRole(path: string): string | null {
       typeof meta === "object" && meta !== null && "agentType" in meta
         ? meta.agentType
         : null;
-    return typeof role === "string" &&
-      role.length <= ROLE_CHARS &&
-      /^[\w.:@/-]+$/.test(role)
-      ? role
-      : null;
+    return normalizeRoleKey(role);
   } catch (error) {
     swallow(error, "a subagent's metadata names no role that reads");
     return null;

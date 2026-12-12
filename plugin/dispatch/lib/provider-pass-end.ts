@@ -33,7 +33,12 @@
  */
 import { listedProviderModel } from "./provider-account.ts";
 import { harnessNamed } from "../../shared/agent-harness/index.ts";
+import {
+  isPickupDelegation,
+  type PickupDelegation,
+} from "../../shared/closing-report.ts";
 import { swallow } from "../../shared/errors.ts";
+import { failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { settlePass } from "../../shared/outbound/provider-budget.ts";
 import {
   type PassCost,
@@ -46,7 +51,9 @@ import { dollarsText, microsOf } from "../../shared/outbound/provider-money.ts";
 import { classifyProviderRefusal } from "../../shared/outbound/provider-refusal.ts";
 import { currentMs, parseMs } from "../../shared/time.ts";
 import { stateRoot } from "../receipts.ts";
+import { readKeptReport } from "./closing-report-store.ts";
 import { isDrive, type LaunchRecord } from "./launches.ts";
+import { existingStateDb } from "./state.ts";
 import {
   type MachineAccount,
   type MachineConfig,
@@ -158,7 +165,12 @@ function usageOf(
   root: string,
 ): LaunchUsageRead {
   // A null collector result must never fall back to the bounded diagnostic tail.
-  if (ran.usage !== undefined) return { usage: ran.usage, subagents: null };
+  if (ran.usage !== undefined)
+    return {
+      usage: ran.usage,
+      sessionModel: ran.usage?.model ?? null,
+      subagents: null,
+    };
   const read = launchUsageRead(
     record,
     launchSessions(record, printedSession(record, ran), root),
@@ -174,6 +186,7 @@ function usageOf(
   const printed = harnessNamed(record.vendor)?.usage(ran.output);
   return {
     usage: printed?.ok === true ? printed.value : null,
+    sessionModel: printed?.ok === true ? printed.value.model : null,
     subagents: null,
   };
 }
@@ -267,6 +280,33 @@ function sayOverCeiling(
   );
 }
 
+/** The pickup delegation the pass's own agent-authored closing report recorded; fails on a database read error so settlement retries instead of committing a permanent `unknown`. */
+function reportedDelegation(
+  record: Pick<LaunchRecord, "id" | "action">,
+  root: string,
+): Outcome<PickupDelegation | null, "read-failed"> {
+  if (record.action !== "pickup") return ok(null);
+  let reportJson: string | null | undefined;
+  try {
+    const row = existingStateDb(root)
+      ?.query("SELECT report FROM launches WHERE id = ?")
+      .get(record.id) as { report: string | null } | null | undefined;
+    reportJson = row?.report;
+  } catch (error) {
+    swallow(error, "a pickup's closing report was not read for delegation");
+    return failed(
+      "read-failed",
+      "a pickup's closing report could not be read for delegation",
+      error,
+    );
+  }
+  const kept = readKeptReport(reportJson);
+  if (kept?.by !== "agent") return ok(null);
+  return ok(
+    isPickupDelegation(kept.report.delegation) ? kept.report.delegation : null,
+  );
+}
+
 /** Write the launch's pass-usage row once (`pass-usage.ts`). */
 function writeUsage(
   record: LaunchRecord,
@@ -279,12 +319,16 @@ function writeUsage(
   },
   at: { nowMs: number; root: string },
 ): PassUsageWrite {
+  const delegation = reportedDelegation(record, at.root);
+  if (!delegation.ok) return "unwritten";
   return recordPassUsage(
     passUsageRow({
       record,
       ran,
       usage: row.read.usage,
+      sessionModel: row.read.sessionModel,
       subagents: row.read.subagents,
+      delegation: delegation.value,
       billing: row.billing,
       costMicros: row.costMicros,
       partial: row.partial,
@@ -417,16 +461,14 @@ function settleSubscriptionUsage(
 ): void {
   try {
     const read = usageOf(record, ran, root);
-    const row = { read, billing: "subscription" as const, costMicros: null };
-    writeUsage(
-      record,
-      ran,
-      { ...row, partial: false },
-      {
-        nowMs: currentMs(),
-        root,
-      },
-    );
+    const row = {
+      read,
+      billing: "subscription" as const,
+      costMicros: null,
+      partial: false,
+    };
+    const at = { nowMs: currentMs(), root };
+    writeAll([() => writeUsage(record, ran, row, at) !== "unwritten"]);
   } catch (error) {
     swallow(error, "the subscription launch's usage was not recorded");
   }

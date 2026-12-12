@@ -83,6 +83,8 @@ describe("a pass's closing report", () => {
     expect(prompt.indexOf("dispatch result")).toBeLessThan(
       prompt.indexOf("dispatch report"),
     );
+    expect(prompt).toContain('"mode":"delegated"');
+    expect(prompt).toContain('"mode":"in-session"');
   });
 });
 
