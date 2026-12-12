@@ -14,7 +14,7 @@ pre-commit:
     # Fix-and-stage: format and apply Biome's safe fixes to the staged files,
     # then re-stage them, so a commit goes out formatted.
     biome:
-      glob: "*.{ts,json}"
+      glob: "*.{ts,tsx,json}"
       timeout: 60s
       run: bun x biome check --write --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
       stage_fixed: true
@@ -44,6 +44,7 @@ pre-commit:
         - "plugin/skills/drive-pr/scripts/lib/state/lease.ts"
         - "plugin/skills/drive-pr/scripts/lib/state/lease-model.ts"
         - "plugin/skills/drive-pr/__tests__/terminal-states-consistency.ts"
+        - "plugin/skills/drive-pr/__tests__/terminal-states-ts-service.ts"
         - "plugin/skills/drive-pr/__tests__/terminal-states-dispatch.ts"
         - "plugin/skills/drive-pr/__tests__/terminal-state-source-files.ts"
         - "plugin/skills/drive-pr/__tests__/protocol-check.ts"
