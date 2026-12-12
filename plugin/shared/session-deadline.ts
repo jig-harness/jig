@@ -20,7 +20,7 @@ function counted(count: number, unit: string): string {
 }
 
 /** `seconds` in words, in whole hours, minutes and seconds: `3 hours`, `1 hour 30 minutes`, `45 seconds`. */
-export function durationWords(seconds: number): string {
+function durationWords(seconds: number): string {
   const whole = Math.max(0, Math.round(seconds));
   const hours = Math.floor(whole / 3600);
   const minutes = Math.floor((whole % 3600) / 60);
