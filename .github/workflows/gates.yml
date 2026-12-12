@@ -256,8 +256,10 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     runs-on: ubuntu-latest
-    # A shard takes a few minutes.
-    timeout-minutes: 20
+    # The slowest shard carries the spawn-heavy drive.ts suites and takes
+    # up to about twenty minutes on a slow runner, so the bound leaves
+    # headroom over that instead of cancelling a green shard at the wire.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
