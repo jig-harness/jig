@@ -9,14 +9,20 @@
  * light/dark adaptive) and falling back to PNG.
  *
  * Every read is contained within the repository root, and the containment is
- * re-established at the open: the candidate is resolved after following links,
- * and then, with its descriptor open, the path is resolved again and must
- * still lead inside the root to that very file. A directory anywhere in the
- * path — a parent as much as the final component — swapped for a link in the
- * window between the two resolutions is therefore refused rather than
- * followed out of the repository. Reads are capped at 64 KiB and checked to
- * be valid SVG markup or PNG bytes, so an unconfigured or broken path never
- * breaks a tick and can never exfiltrate files outside the repository.
+ * decided on the open descriptor itself: the candidate is resolved after
+ * following links, and then, with its descriptor open, the file the
+ * descriptor refers to is resolved from the descriptor and must be inside the
+ * root. A directory anywhere in the path — a parent as much as the final
+ * component — swapped for a link in any window before that resolution is
+ * therefore outside the root and refused rather than followed out of the
+ * repository. A platform that exposes no view of an open file's path binds
+ * the descriptor's device and inode to those of the path resolved inside the
+ * root before the open instead, which a swap can only redirect to another
+ * file. The open is nonblocking, so a FIFO put in the path's place is
+ * refused by its descriptor's type rather than waited on. Reads are capped
+ * at 64 KiB and checked to be valid SVG markup or PNG bytes, so an
+ * unconfigured or broken path never breaks a tick and can never exfiltrate
+ * files outside the repository.
  */
 import {
   closeSync,
@@ -26,6 +32,7 @@ import {
   openSync,
   readSync,
   realpathSync,
+  type Stats,
 } from "node:fs";
 import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { isMapping } from "./config-layers.ts";
@@ -120,6 +127,8 @@ function isInsideRoot(rootReal: string, fileReal: string): boolean {
 interface ContainedCandidate {
   rootReal: string;
   fileReal: string;
+  /** The identity the contained path had before the open. */
+  stat: Stats;
 }
 
 /**
@@ -138,48 +147,67 @@ function resolveContainedFile(
   const stat = attempt("stat", "cannot stat icon", () => lstatSync(fileReal));
   if (!stat.ok || !stat.value.isFile()) return null;
   return stat.value.size > 0 && stat.value.size <= MAX_REPO_ICON_BYTES
-    ? { rootReal, fileReal }
+    ? { rootReal, fileReal, stat: stat.value }
     : null;
 }
 
 /**
  * Open the icon without following a link that took the final component's
- * place since the containment above resolved `fileReal`, or `null`. A link
- * that took a parent component's place is followed here and refused by the
- * check after the open, which resolves the path again.
+ * place since the containment above resolved `fileReal`, and without waiting
+ * for a writer where the path now names a FIFO, or `null`. A link that took
+ * a parent component's place is followed here and refused by the check after
+ * the open, which resolves the descriptor's own file.
  */
 function openContained(fileReal: string): number | null {
   const attempted = attempt("open", "cannot open icon", () =>
-    openSync(fileReal, constants.O_RDONLY | constants.O_NOFOLLOW),
+    openSync(
+      fileReal,
+      constants.O_RDONLY |
+        (constants.O_NOFOLLOW ?? 0) |
+        (constants.O_NONBLOCK ?? 0),
+    ),
   );
   return attempted.ok ? attempted.value : null;
 }
 
 /**
- * Whether the open descriptor is the regular file that `fileReal` leads to
- * inside `rootReal`, resolved again here (same identity, within the size
- * bound). The resolution is repeated rather than carried over from the
- * containment above, so a link put in the path's place before the open —
- * which the open followed — is either outside the root or another file than
- * the descriptor's, and is refused.
+ * The path an open descriptor refers to, resolved from the descriptor itself
+ * rather than from a pathname, so the platform's view of the open file
+ * cannot be redirected by a directory swapped on a path after the open; or
+ * `null` where the platform exposes no such view.
+ */
+function descriptorPath(fd: number): string | null {
+  for (const view of ["/proc/self/fd", "/dev/fd"]) {
+    const resolved = realPath(`${view}/${fd}`);
+    if (resolved !== null) return resolved;
+  }
+  return null;
+}
+
+/**
+ * Whether the open descriptor is the regular file inside `rootReal` that the
+ * containment above decided on, within the size bound — authorized while it
+ * is open, never by a pathname resolved after the open. Where the platform
+ * resolves a descriptor's own path, that path must be inside the root. Where
+ * it exposes no such view, the descriptor's device and inode must be the
+ * ones the contained path had before the open: a swap can redirect that
+ * path only to another or an outside file, never to the descriptor's file,
+ * so the read stays bound to the file that was verified inside.
  */
 function stillOneRegularFile(
-  rootReal: string,
-  fileReal: string,
   opened: ReturnType<typeof fstatSync>,
+  rootReal: string,
+  candidate: ContainedCandidate,
+  fd: number,
 ): boolean {
   if (!opened.isFile() || opened.size <= 0) return false;
   if (opened.size > MAX_REPO_ICON_BYTES) return false;
-  const nowReal = realPath(fileReal);
-  if (nowReal === null || !isInsideRoot(rootReal, nowReal)) return false;
-  const stillThere = attempt("stat", "cannot stat icon", () =>
-    lstatSync(nowReal),
-  );
+  const fromDescriptor = descriptorPath(fd);
+  if (fromDescriptor !== null) return isInsideRoot(rootReal, fromDescriptor);
   return (
-    stillThere.ok &&
-    stillThere.value.isFile() &&
-    stillThere.value.dev === opened.dev &&
-    stillThere.value.ino === opened.ino
+    candidate.stat.isFile() &&
+    candidate.stat.dev === opened.dev &&
+    candidate.stat.ino === opened.ino
   );
 }
 
@@ -202,19 +230,21 @@ function readBounded(fd: number): Uint8Array | null {
 /**
  * Read the icon file through one descriptor, so the checks describe the file
  * that is actually read rather than a path that could change underneath.
- * `hooks.beforeOpen` is for tests: it runs inside the window between the
- * containment resolution and the open, which is where the path can change.
+ * The hooks are for tests: `beforeOpen` runs inside the window between the
+ * containment resolution and the open, which is where the path can change,
+ * and `afterOpen` runs between the open and the check, which is where a path
+ * put back inside could otherwise hide the file the open followed.
  */
 function readContainedBytes(
-  rootReal: string,
-  fileReal: string,
+  candidate: ContainedCandidate,
   hooks: RepoIconReadHooks,
 ): Uint8Array | null {
-  hooks.beforeOpen?.(fileReal);
-  const fd = openContained(fileReal);
+  hooks.beforeOpen?.(candidate.fileReal);
+  const fd = openContained(candidate.fileReal);
   if (fd === null) return null;
   try {
-    return stillOneRegularFile(rootReal, fileReal, fstatSync(fd))
+    hooks.afterOpen?.(candidate.fileReal);
+    return stillOneRegularFile(fstatSync(fd), candidate.rootReal, candidate, fd)
       ? readBounded(fd)
       : null;
   } catch {
@@ -233,10 +263,13 @@ function iconMime(ext: ".svg" | ".png", bytes: Uint8Array): string | null {
 /**
  * A hook into one icon read. `beforeOpen` is for tests: it runs after the
  * containment resolution and before the open, so a test can put a link in the
- * path's place inside that window.
+ * path's place inside that window. `afterOpen` is for tests too: it runs
+ * after the open and before the check, so a test can put the path back where
+ * it was and show that the read is still decided on the descriptor.
  */
 export interface RepoIconReadHooks {
   beforeOpen?: (fileReal: string) => void;
+  afterOpen?: (fileReal: string) => void;
 }
 
 /**
@@ -259,7 +292,7 @@ export function readRepoIconFile(
   const resolved = resolveContainedFile(repoRoot, candidate);
   if (resolved === null) return null;
 
-  const bytes = readContainedBytes(resolved.rootReal, resolved.fileReal, hooks);
+  const bytes = readContainedBytes(resolved, hooks);
   if (bytes === null) return null;
   const mime = iconMime(ext, bytes);
   if (mime === null) return null;

@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import {
+  linkSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -179,6 +181,77 @@ describe("resolveRepoIcon", () => {
       realpathSync.native(join(outside, "favicon.svg")),
     );
   });
+
+  test("refuses the outside file when the path is put back inside after the open", () => {
+    const repo = tempRepo();
+    const outside = tempRepo();
+    writeFileSync(join(outside, "favicon.svg"), VALID_SVG);
+    mkdirSync(join(repo, "public"));
+    writeFileSync(join(repo, "public", "favicon.svg"), VALID_SVG);
+
+    // The window the open leaves open for a path resolved again: the parent
+    // is put back inside after the open followed the link out, so a path
+    // resolved now leads inside to a different file than the descriptor's.
+    const uri = readRepoIconFile(repo, "public/favicon.svg", {
+      beforeOpen: () => {
+        renameSync(join(repo, "public"), join(repo, "hidden"));
+        symlinkSync(outside, join(repo, "public"));
+      },
+      afterOpen: () => {
+        renameSync(join(repo, "public"), join(repo, "away"));
+        renameSync(join(repo, "hidden"), join(repo, "public"));
+      },
+    });
+
+    expect(uri).toBeNull();
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "refuses the outside path an open descriptor names, even when the file is also linked inside the root",
+    () => {
+      // Windows exposes no view of an open file's path, so the read is bound
+      // by the file's identity there instead; this pins the descriptor view
+      // where the platform has one.
+      const repo = tempRepo();
+      const outside = tempRepo();
+      const secret = join(outside, "favicon.svg");
+      writeFileSync(secret, VALID_SVG);
+      mkdirSync(join(repo, "public"));
+      // The same file, linked inside the root before the call, so its device
+      // and inode are the ones the contained path had.
+      linkSync(secret, join(repo, "public", "favicon.svg"));
+
+      const uri = readRepoIconFile(repo, "public/favicon.svg", {
+        beforeOpen: () => {
+          renameSync(join(repo, "public"), join(repo, "hidden"));
+          symlinkSync(outside, join(repo, "public"));
+        },
+      });
+
+      // The descriptor's own path is outside, so the read is refused even
+      // though the opened file's identity matches a file the root held.
+      expect(uri).toBeNull();
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "refuses a FIFO put in the path's place before the open, without waiting for a writer",
+    () => {
+      // A named pipe needs mkfifo, which Windows has no equivalent of.
+      const repo = tempRepo();
+      writeFileSync(join(repo, "favicon.svg"), VALID_SVG);
+
+      const uri = readRepoIconFile(repo, "favicon.svg", {
+        beforeOpen: (fileReal) => {
+          rmSync(fileReal);
+          const made = spawnSync("mkfifo", [fileReal]);
+          expect(made.status).toBe(0);
+        },
+      });
+
+      expect(uri).toBeNull();
+    },
+  );
 
   test("rejects oversized files and invalid image contents", () => {
     const repo = tempRepo();
