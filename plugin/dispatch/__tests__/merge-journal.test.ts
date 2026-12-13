@@ -475,3 +475,35 @@ switch (process.argv[2]) {
     w.close();
   }
 }, 30_000);
+
+test("a mismatch event fences an attempt even if a refusal event is also present on the same key", async () => {
+  const w = world();
+  try {
+    const script = entry(
+      w,
+      `
+const app = "review-merger[bot]";
+const attempt = armMergeVerification(repo, 13, app, admitted, base, null);
+if (attempt === null) process.exit(1);
+recordMergeMismatch(repo, attempt, "observed mismatch", false);
+recordMergeRefusal(repo, attempt, "late unsent refusal");
+console.log(JSON.stringify({
+  previouslyAttempted: previouslyAttempted(repo, 13, head),
+  rearmed: armMergeVerification(repo, 13, app, admitted, base, null) !== null,
+  pendingPreserved: pendingMergeVerification()?.reason === "observed mismatch",
+  otherTargetBlocked: armMergeVerification(repo, 14, app, admitted, base, null) === null,
+}));
+`,
+    );
+    const out = await w.dispatch([], script);
+    expectSpawnExit(out, 0);
+    expect(JSON.parse(out.stdout)).toEqual({
+      previouslyAttempted: true,
+      rearmed: false,
+      pendingPreserved: true,
+      otherTargetBlocked: true,
+    });
+  } finally {
+    w.close();
+  }
+}, 30_000);
