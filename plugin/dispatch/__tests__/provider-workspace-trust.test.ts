@@ -167,6 +167,39 @@ function seedProfile(configDir: string, text: string): string {
   return path;
 }
 
+/** Launch `workspace` on a profile seeded with `existing`; the wrapper must refuse and leave the profile untouched. */
+async function expectRefusedUntouched(
+  w: World,
+  id: string,
+  configDir: string,
+  workspace: string,
+  existing: string,
+): Promise<void> {
+  writeProviderMachine(w, configDir, 200000);
+  const claudeJson = seedProfile(configDir, existing);
+  recordProviderLaunch(w, id, configDir, workspace);
+  const ran = await runWrapper(w, id);
+  expectSpawnExit(ran, 2);
+  expect(ran.stderr).toContain("will not replace");
+  expect(readFileSync(claudeJson, "utf8")).toBe(existing);
+}
+
+/** Create an unrelated checkout at `dir`, optionally with a separate Git directory. */
+function initSeparateCheckout(
+  w: World,
+  dir: string,
+  separateGitDir?: string,
+): void {
+  mkdirSync(dir, { recursive: true });
+  const args = ["git", "init", "-q"];
+  if (separateGitDir) args.push(`--separate-git-dir=${separateGitDir}`);
+  args.push(dir);
+  expectSpawnExit(
+    Bun.spawnSync(args, { env: w.env, stdout: "pipe", stderr: "pipe" }),
+    0,
+  );
+}
+
 describe("Claude Code provider workspace trust provisioning", () => {
   it("declares workspaceTrust on the Claude Code harness environment", () => {
     expect(harnessNamed("claude")?.environment.workspaceTrust).toBe(
@@ -541,14 +574,13 @@ describe("Claude Code provider workspace trust provisioning", () => {
         ],
       ];
       for (const [id, existing] of cases) {
-        const configDir = join(w.root, `config-${id}`);
-        writeProviderMachine(w, configDir, 200000);
-        const claudeJson = seedProfile(configDir, existing);
-        recordProviderLaunch(w, id, configDir, worktree);
-        const ran = await runWrapper(w, id);
-        expectSpawnExit(ran, 2);
-        expect(ran.stderr).toContain("will not replace");
-        expect(readFileSync(claudeJson, "utf8")).toBe(existing);
+        await expectRefusedUntouched(
+          w,
+          id,
+          join(w.root, `config-${id}`),
+          worktree,
+          existing,
+        );
       }
     },
   );
@@ -560,25 +592,14 @@ describe("Claude Code provider workspace trust provisioning", () => {
       currentWorld = w;
       const configDir = join(w.root, "config-router");
       const separate = join(w.root, "separate-checkout");
-      mkdirSync(separate, { recursive: true });
-      expectSpawnExit(
-        Bun.spawnSync(["git", "init", "-q", separate], {
-          env: w.env,
-          stdout: "pipe",
-          stderr: "pipe",
-        }),
-        0,
+      initSeparateCheckout(w, separate);
+      await expectRefusedUntouched(
+        w,
+        "20261213T100500Z-abcdef16",
+        configDir,
+        separate,
+        claudeJsonTrusting({ [w.repo]: true }),
       );
-      writeProviderMachine(w, configDir, 200000);
-      const existing = claudeJsonTrusting({ [w.repo]: true });
-      const claudeJson = seedProfile(configDir, existing);
-
-      const id = "20261213T100500Z-abcdef16";
-      recordProviderLaunch(w, id, configDir, separate);
-      const ran = await runWrapper(w, id);
-      expectSpawnExit(ran, 2);
-      expect(ran.stderr).toContain("will not replace");
-      expect(readFileSync(claudeJson, "utf8")).toBe(existing);
     },
   );
 
@@ -589,27 +610,20 @@ describe("Claude Code provider workspace trust provisioning", () => {
       currentWorld = w;
       const configDir = join(w.root, "config-router");
       const separate = join(w.root, "separate-gitdir-checkout");
-      mkdirSync(separate, { recursive: true });
       // Both common directories live directly under one parent, which is what
       // a parent-of-common-dir comparison would wrongly call one checkout.
-      const gitDir = join(dirname(join(w.repo, ".git")), "other.git");
-      expectSpawnExit(
-        Bun.spawnSync(
-          ["git", "init", "-q", `--separate-git-dir=${gitDir}`, separate],
-          { env: w.env, stdout: "pipe", stderr: "pipe" },
-        ),
-        0,
+      initSeparateCheckout(
+        w,
+        separate,
+        join(dirname(join(w.repo, ".git")), "other.git"),
       );
-      writeProviderMachine(w, configDir, 200000);
-      const existing = claudeJsonTrusting({ [w.repo]: true });
-      const claudeJson = seedProfile(configDir, existing);
-
-      const id = "20261213T100600Z-abcdef17";
-      recordProviderLaunch(w, id, configDir, separate);
-      const ran = await runWrapper(w, id);
-      expectSpawnExit(ran, 2);
-      expect(ran.stderr).toContain("will not replace");
-      expect(readFileSync(claudeJson, "utf8")).toBe(existing);
+      await expectRefusedUntouched(
+        w,
+        "20261213T100600Z-abcdef17",
+        configDir,
+        separate,
+        claudeJsonTrusting({ [w.repo]: true }),
+      );
     },
   );
 });
