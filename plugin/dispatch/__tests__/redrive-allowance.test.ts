@@ -339,15 +339,12 @@ describe("a stop on a conflict that still stands, counted at its head across eve
       ...state(mixed(), earlier()),
       conflictRedrives: new Map([[SLUG, conflict]]),
     });
-    const handoff = (conflict: number) =>
-      conflictHandoff(
-        tick(conflict),
-        SLUG,
-        rearm(),
-        tick(conflict).table.find((t) => t.account.name === "slow") ??
-          tick(conflict).table[0]!,
-        { head: HEAD, env: {} },
-      );
+    const handoff = (conflict: number) => {
+      const s = tick(conflict);
+      const slow = s.table.find((t) => t.account.name === "slow");
+      if (slow === undefined) throw new Error("no escalating account");
+      return conflictHandoff(s, SLUG, rearm(), slow, { head: HEAD, env: {} });
+    };
     const pr = conflicting(BASE);
     // Spent: the handoff keeps the drive's own conflict phase, and its stop would go to a person.
     expect(handoff(1)).toEqual({});
