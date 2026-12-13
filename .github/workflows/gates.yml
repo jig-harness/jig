@@ -287,6 +287,33 @@ jobs:
       - name: Run this shard of the drive-pr suite
         run: bun run test --shard=${{ matrix.shard }}/4 ./plugin/skills/drive-pr/
 
+  formal-proofs:
+    name: formal proofs (linux)
+    needs: areas
+    if: ${{ contains(needs.areas.outputs.areas, '"formal"') && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - name: Install locked dependencies, scripts off
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Fetch pinned Lean 4 toolchain
+        run: |
+          set -euo pipefail
+          toolchain=$(tr -d '[:space:]' < formal/lean-toolchain)
+          tag=${toolchain##*:}
+          version=${tag#v}
+          dir="$RUNNER_TEMP/lean4"
+          mkdir -p "$dir"
+          curl -fsSL "https://releases.lean-lang.org/lean4/${tag}/lean-${version}-linux.tar.zst" -o "$dir/lean.tar.zst"
+          tar --zstd -xf "$dir/lean.tar.zst" -C "$dir"
+          echo "$dir/lean-${version}-linux/bin" >> "$GITHUB_PATH"
+      - name: Verify Lean 4 proofs and vector freshness
+        env:
+          JIG_REQUIRE_LEAN: "1"
+        run: bun tools/formal/check-formal.ts --check
+
   # Branch protection requires a check named `gates`; this job reports it,
   # passing only when the areas resolved, the gate set passed, and the
   # drive-pr suite passed or was not needed. It runs on `!cancelled()`, not
@@ -308,7 +335,7 @@ jobs:
   # its deadline, which outlasts the longest real run and ends inside the job's
   # timeout.
   gates:
-    needs: [areas, gate-set, drive-pr-suite]
+    needs: [areas, gate-set, drive-pr-suite, formal-proofs]
     if: ${{ !cancelled() }}
     runs-on: ${{ github.event.label.name && github.event.label.name != 'ci:hold' && 'ubuntu-latest' || 'ubuntu-slim' }}
     timeout-minutes: ${{ github.event.label.name && github.event.label.name != 'ci:hold' && 50 || 5 }}
@@ -394,6 +421,8 @@ jobs:
           GATE_SET: ${{ needs.gate-set.result }}
           DRIVE_PR: ${{ needs.drive-pr-suite.result }}
           DRIVE_PR_SELECTED: ${{ contains(needs.areas.outputs.areas, '"drive-pr"') }}
+          FORMAL: ${{ needs.formal-proofs.result }}
+          FORMAL_SELECTED: ${{ contains(needs.areas.outputs.areas, '"formal"') }}
         run: |
           failed=""
           [ "$AREAS" = success ] || failed="$failed areas($AREAS)"
@@ -402,6 +431,11 @@ jobs:
             [ "$DRIVE_PR" = success ] || failed="$failed drive-pr-suite($DRIVE_PR)"
           else
             [ "$DRIVE_PR" = skipped ] || failed="$failed drive-pr-suite($DRIVE_PR)"
+          fi
+          if [ "$FORMAL_SELECTED" = true ]; then
+            [ "$FORMAL" = success ] || failed="$failed formal-proofs($FORMAL)"
+          else
+            [ "$FORMAL" = skipped ] || failed="$failed formal-proofs($FORMAL)"
           fi
           if [ -n "$failed" ]; then
             echo "::error::required jobs did not pass:$failed"

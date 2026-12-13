@@ -123,7 +123,7 @@ export function previouslyAttempted(
   const unsentOnly = keys.every(
     (key) =>
       hasState(key, "refused") &&
-      !["closed", "merged", "audited", "exhausted"].some((state) =>
+      !["closed", "merged", "audited", "exhausted", "mismatch"].some((state) =>
         hasState(key, state),
       ),
   );

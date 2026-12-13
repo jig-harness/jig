@@ -1,0 +1,4096 @@
+{
+  "policyCases": [
+    {
+      "name": "admit_baseline",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": true,
+        "className": "small-unflagged",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "method": "squash"
+      }
+    },
+    {
+      "name": "admit_approved_unstable",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "UNSTABLE",
+          "mergeQueue": false,
+          "reviewDecision": "APPROVED",
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": true,
+        "className": "small-unflagged",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "method": "squash"
+      }
+    },
+    {
+      "name": "admit_has_hooks",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "HAS_HOOKS",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": true,
+        "className": "small-unflagged",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "method": "squash"
+      }
+    },
+    {
+      "name": "admit_breaking_commit_selector",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix!: breaking fix"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": true,
+        "className": "small-unflagged",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "method": "squash"
+      }
+    },
+    {
+      "name": "admit_scoped_chore_dispatch",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["chore(dispatch): tighten lock"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": true,
+        "className": "small-unflagged",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "method": "squash"
+      }
+    },
+    {
+      "name": "admit_no_tracker_within_lines",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": null,
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 200,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": true,
+        "className": "small-unflagged",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "method": "squash"
+      }
+    },
+    {
+      "name": "admit_newer_check_id_overrides_old_failure",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "failure",
+              "id": 5,
+              "startedAt": 90,
+              "completedAt": 95
+            },
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 80,
+              "completedAt": 85
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": true,
+        "className": "small-unflagged",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "method": "squash"
+      }
+    },
+    {
+      "name": "admit_required_legacy_status_trusted",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": null,
+              "required": true,
+              "state": "success",
+              "id": null,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": true,
+        "className": "small-unflagged",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "method": "squash"
+      }
+    },
+    {
+      "name": "refuse_host_paused",
+      "input": {
+        "killed": true,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "host-paused"
+      }
+    },
+    {
+      "name": "refuse_missing_certificate",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": null,
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "uncertified-head"
+      }
+    },
+    {
+      "name": "refuse_invalid_cert_head",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "not-a-sha",
+          "headValid": false,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "uncertified-head"
+      }
+    },
+    {
+      "name": "refuse_invalid_cert_time",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": false
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "uncertified-head"
+      }
+    },
+    {
+      "name": "refuse_moved_head_facts",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "moved-head"
+      }
+    },
+    {
+      "name": "refuse_moved_head_listed",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "moved-head"
+      }
+    },
+    {
+      "name": "refuse_partial_forge",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": "checks truncated"
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "forge-unreadable"
+      }
+    },
+    {
+      "name": "refuse_partial_labels",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": true,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "forge-unreadable"
+      }
+    },
+    {
+      "name": "refuse_missing_author",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": null,
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "forge-unreadable"
+      }
+    },
+    {
+      "name": "refuse_fork_true",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": true,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "fork"
+      }
+    },
+    {
+      "name": "refuse_fork_unknown",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": null,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "fork"
+      }
+    },
+    {
+      "name": "refuse_wrong_base",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "release",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "wrong-base"
+      }
+    },
+    {
+      "name": "refuse_hold_label",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": ["JIG:HOLD"],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "held"
+      }
+    },
+    {
+      "name": "refuse_ci_hold_label",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": ["ci:hold"],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "held"
+      }
+    },
+    {
+      "name": "refuse_draft",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": true,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "forge-blocked"
+      }
+    },
+    {
+      "name": "refuse_unresolved_threads",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 1,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "forge-blocked"
+      }
+    },
+    {
+      "name": "refuse_merge_queue",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": true,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "forge-blocked"
+      }
+    },
+    {
+      "name": "refuse_conflicting",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "CONFLICTING",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "forge-blocked"
+      }
+    },
+    {
+      "name": "refuse_merge_state_behind",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "BEHIND",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "forge-blocked"
+      }
+    },
+    {
+      "name": "refuse_review_required",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": "REVIEW_REQUIRED",
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "forge-blocked"
+      }
+    },
+    {
+      "name": "refuse_changes_requested",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": "CHANGES_REQUESTED",
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "forge-blocked"
+      }
+    },
+    {
+      "name": "refuse_tracker_unreadable",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": "unreadable",
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "tracker-unreadable"
+      }
+    },
+    {
+      "name": "refuse_files_none",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": null,
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "paths-unreadable"
+      }
+    },
+    {
+      "name": "refuse_files_empty",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": [],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "paths-unreadable"
+      }
+    },
+    {
+      "name": "refuse_files_invalid",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": false,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "paths-unreadable"
+      }
+    },
+    {
+      "name": "refuse_protected_config",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": [".config/jig.yaml"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "protected-path"
+      }
+    },
+    {
+      "name": "refuse_protected_custom",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["security-policy/rules.yaml"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "protected-path"
+      }
+    },
+    {
+      "name": "refuse_workflow_path",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": [".github/workflows/ci.yml"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "protected-path"
+      }
+    },
+    {
+      "name": "refuse_author_external",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "CONTRIBUTOR",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "no-class"
+      }
+    },
+    {
+      "name": "refuse_author_bot_not_own",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "helper[bot]",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "no-class"
+      }
+    },
+    {
+      "name": "refuse_commits_none",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": null,
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "commits-unreadable"
+      }
+    },
+    {
+      "name": "refuse_commits_mismatch_scope",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["chore(other): unrelated"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "no-class"
+      }
+    },
+    {
+      "name": "refuse_hitl_pr_label",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": ["hitl"],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "excluded-label"
+      }
+    },
+    {
+      "name": "refuse_hitl_prefix_tracker",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": ["HITL:design"],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "excluded-label"
+      }
+    },
+    {
+      "name": "refuse_class_refuse_label_tracker",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": ["Security"],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "excluded-label"
+      }
+    },
+    {
+      "name": "refuse_excluded_path",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["migrations/001.sql"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "excluded-path"
+      }
+    },
+    {
+      "name": "refuse_size_large",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "large"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "size"
+      }
+    },
+    {
+      "name": "refuse_size_unknown",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "gigantic"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "size"
+      }
+    },
+    {
+      "name": "refuse_size_lines_over",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": null,
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 201,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "size"
+      }
+    },
+    {
+      "name": "refuse_merge_method_disallowed",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": false,
+            "merge": true,
+            "rebase": true
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "merge-method"
+      }
+    },
+    {
+      "name": "refuse_untrusted_legacy_status",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": null,
+              "required": false,
+              "state": "success",
+              "id": null,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "required-check"
+      }
+    },
+    {
+      "name": "refuse_ambiguous_app_check_ids_fail_closed",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "failure",
+              "id": null,
+              "startedAt": 90,
+              "completedAt": 95
+            },
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "required-check"
+      }
+    },
+    {
+      "name": "refuse_extra_forge_required_check_failing",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            },
+            {
+              "name": "build",
+              "app": "checks",
+              "required": true,
+              "state": "failure",
+              "id": 30,
+              "startedAt": 100,
+              "completedAt": 110
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "required-check"
+      }
+    },
+    {
+      "name": "refuse_reviewer_wrong_app",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix(dispatch): report a missing session"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "other-app",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "reviewer-check"
+      }
+    }
+  ],
+  "journalScenarios": [
+    {
+      "name": "bounded_three_unsent_refusals",
+      "steps": [
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 101,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "refuseUnsent"
+          },
+          "accepted": true,
+          "pending": false,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": false,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 101,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "refuseUnsent"
+          },
+          "accepted": true,
+          "pending": false,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": false,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 101,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "refuseUnsent"
+          },
+          "accepted": true,
+          "pending": false,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 101,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": false,
+          "pending": false,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        }
+      ]
+    },
+    {
+      "name": "unsent_refusal_then_success_fences_target",
+      "steps": [
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 101,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "refuseUnsent"
+          },
+          "accepted": true,
+          "pending": false,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": false,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 101,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "sendAndVerifyOk"
+          },
+          "accepted": true,
+          "pending": false,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 101,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": false,
+          "pending": false,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 102,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": true
+        }
+      ]
+    },
+    {
+      "name": "mismatch_pause_release_keeps_target_fenced_unblocks_other",
+      "steps": [
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 101,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "sendAndMismatch",
+            "pauseWriteOk": true
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": true,
+          "pauseFile": true,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 102,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": false,
+          "pending": true,
+          "pendingStopped": true,
+          "pauseFile": true,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "recoverTick",
+            "repo": "owner/repo",
+            "pauseWriteOk": true
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": true,
+          "pauseFile": true,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 102,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": false,
+          "pending": true,
+          "pendingStopped": true,
+          "pauseFile": true,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "operatorRemovePause"
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": true,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "recoverTick",
+            "repo": "owner/repo",
+            "pauseWriteOk": true
+          },
+          "accepted": true,
+          "pending": false,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 101,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": false,
+          "pending": false,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 102,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": true
+        }
+      ]
+    },
+    {
+      "name": "failed_pause_write_stays_blocked_until_written_and_removed",
+      "steps": [
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 101,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "sendAndMismatch",
+            "pauseWriteOk": false
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 102,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": false,
+          "pending": true,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "recoverTick",
+            "repo": "other/repo",
+            "pauseWriteOk": false
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 102,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": false,
+          "pending": true,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "recoverTick",
+            "repo": "other/repo",
+            "pauseWriteOk": true
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": true,
+          "pauseFile": true,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 102,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": false,
+          "pending": true,
+          "pendingStopped": true,
+          "pauseFile": true,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "operatorRemovePause"
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": true,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "recoverTick",
+            "repo": "other/repo",
+            "pauseWriteOk": true
+          },
+          "accepted": true,
+          "pending": false,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 101,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": false,
+          "pending": false,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 102,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": true
+        }
+      ]
+    },
+    {
+      "name": "crash_after_arm_recovers_pauses_and_fences_target",
+      "steps": [
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 101,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "crashWhilePending",
+            "sent": true
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 102,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": false,
+          "pending": true,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "recoverTick",
+            "repo": "owner/repo",
+            "pauseWriteOk": true
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": true,
+          "pauseFile": true,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 102,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": false,
+          "pending": true,
+          "pendingStopped": true,
+          "pauseFile": true,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "operatorRemovePause"
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": true,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "recoverTick",
+            "repo": "owner/repo",
+            "pauseWriteOk": true
+          },
+          "accepted": true,
+          "pending": false,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 101,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": false,
+          "pending": false,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": false
+        },
+        {
+          "event": {
+            "op": "arm",
+            "slug": "owner/repo",
+            "pr": 102,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "accepted": true,
+          "pending": true,
+          "pendingStopped": false,
+          "pauseFile": false,
+          "t1PreviouslyAttempted": true,
+          "t2PreviouslyAttempted": true
+        }
+      ]
+    }
+  ]
+}

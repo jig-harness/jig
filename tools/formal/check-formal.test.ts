@@ -1,0 +1,88 @@
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  checkFormal,
+  findProofPlaceholders,
+  formatVectorsJson,
+} from "./check-formal.ts";
+
+describe("tools/formal/check-formal", () => {
+  test("detects sorry and axiom placeholders in Lean files and ignores .lake", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-formal-test-"));
+    try {
+      mkdirSync(join(dir, ".lake"), { recursive: true });
+      mkdirSync(join(dir, "Mod"), { recursive: true });
+      writeFileSync(
+        join(dir, ".lake", "Ignored.lean"),
+        "theorem x : True := sorry\n",
+      );
+      writeFileSync(
+        join(dir, "Mod", "Clean.lean"),
+        "theorem ok : True := trivial\n",
+      );
+      expect(findProofPlaceholders(dir)).toEqual([]);
+
+      writeFileSync(
+        join(dir, "Mod", "BadSorry.lean"),
+        "theorem bad : True := by\n  sorry\n",
+      );
+      writeFileSync(join(dir, "Mod", "BadAxiom.lean"), "axiom cheat : False\n");
+      expect(findProofPlaceholders(dir)).toEqual([
+        join("Mod", "BadAxiom.lean"),
+        join("Mod", "BadSorry.lean"),
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("formats emitted JSON deterministically with trailing newline", () => {
+    expect(formatVectorsJson('{"a":1,"b":[2,3]}')).toBe(
+      '{\n  "a": 1,\n  "b": [\n    2,\n    3\n  ]\n}\n',
+    );
+  });
+
+  test("fails closed (exit 2) when formal/ directory is missing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-formal-missing-"));
+    try {
+      expect(checkFormal(dir, { env: { PATH: "", HOME: dir } })).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("skips with exit 0 when lake is missing and JIG_REQUIRE_LEAN is unset, fails closed when set", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-formal-nolake-"));
+    try {
+      mkdirSync(join(dir, "formal"), { recursive: true });
+      writeFileSync(
+        join(dir, "formal", "Clean.lean"),
+        "theorem ok : True := trivial\n",
+      );
+      expect(checkFormal(dir, { env: { PATH: "", HOME: dir } })).toBe(0);
+      expect(
+        checkFormal(dir, {
+          env: { PATH: "", HOME: dir, JIG_REQUIRE_LEAN: "1" },
+        }),
+      ).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("fails with exit 1 when a Lean file contains sorry even without lake", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-formal-sorry-"));
+    try {
+      mkdirSync(join(dir, "formal"), { recursive: true });
+      writeFileSync(
+        join(dir, "formal", "Bad.lean"),
+        "theorem bad : False := by\n  sorry\n",
+      );
+      expect(checkFormal(dir, { env: { PATH: "", HOME: dir } })).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
