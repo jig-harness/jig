@@ -601,6 +601,14 @@ async function refreshArchiveReferences(
     run.facts.remote,
     run.facts.integrationBranch,
   );
+  if (
+    run.facts.configOrigin === "integration branch" &&
+    settings.origin !== "integration branch"
+  )
+    stop(
+      1,
+      `the configuration at ${settings.ref} cannot be read, so the archive-reference check does not use working-tree settings`,
+    );
   const config = trackerConfigFrom(settings.values);
   if (config.adapter !== "linear") return null;
   const tracker = openTracker(config);
