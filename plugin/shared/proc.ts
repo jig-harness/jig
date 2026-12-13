@@ -51,8 +51,8 @@ export { GIT_LOCATION_VARS, gitIdentityEnv } from "./git-env.ts";
  */
 
 import type { SpawnOptions } from "node:child_process";
-import { traceEnv, traceGhRunner, traceRunner } from "./trace.ts";
 import { fail } from "./cli.ts";
+import { traceEnv, traceGhRunner, traceRunner } from "./trace.ts";
 import { errnoCode, JigError } from "./errors.ts";
 import { detachedTreeRecord } from "./driven-tree.ts";
 import type { OutboundFailure } from "./outbound/failure.ts";
@@ -512,6 +512,7 @@ export const ghCall = traceGhRunner<RunResult, RunOptions>(
   ghCallTimeoutSeconds,
   {},
   heldRun,
+  true,
 );
 
 /** What a `gh` call this run holds answers: a failed run that sent nothing, its error output the failure's reason. */

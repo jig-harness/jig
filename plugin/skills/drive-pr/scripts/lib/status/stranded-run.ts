@@ -3,7 +3,7 @@
  * (`evaluate.ts`), and the reviewer service's recovery timings its age floor
  * is derived from.
  */
-import { run, tsArgv } from "../proc.ts";
+import { runDriveState } from "../state/client.ts";
 import { reviewerLabel } from "../overlay.ts";
 import type { EvaluateContext, StatusReport } from "./evaluate.ts";
 import {
@@ -172,10 +172,10 @@ export async function strandedRunNote(
 async function countedRounds(
   ctx: Pick<EvaluateContext, "pr" | "driveStateScript">,
 ): Promise<number> {
-  const countedRes = await run(
-    tsArgv(ctx.driveStateScript, ["rounds", ctx.pr]),
-    { stderr: "inherit" },
-  );
+  const countedRes = await runDriveState(["rounds", ctx.pr], {
+    stderr: "inherit",
+    scriptPath: ctx.driveStateScript,
+  });
   return countedRes.code === 0
     ? Number.parseInt(countedRes.stdout.trim(), 10)
     : Number.NaN;

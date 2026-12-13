@@ -40,7 +40,7 @@ describe("runCheck — the outOfBand coverage cross-check catches a real call si
       '            "DRIVE_HELD_BY_OTHER_WORKTREE",',
       '            "another live working tree is driving this PR — refusing to reconcile threads on its behalf",',
       "          );",
-      "          if (admit.stderr) process.stderr.write(admit.stderr);",
+      "          if (admit.stderr) writeCliStderr(admit.stderr);",
       "          await emit(code);",
       "          return code;",
       "        }",
@@ -55,7 +55,7 @@ describe("runCheck — the outOfBand coverage cross-check catches a real call si
       '            "DRIVE_HELD_BY_OTHER_WORKTREE",',
       '            "another live working tree is driving this PR — refusing to reconcile threads on its behalf",',
       "          );",
-      "          if (admit.stderr) process.stderr.write(admit.stderr);",
+      "          if (admit.stderr) writeCliStderr(admit.stderr);",
       "          await emit(code);",
       "          return code;",
       "        }",
@@ -508,7 +508,7 @@ describe("findBareLiteralExits — the reporter is identified by structural posi
     const block = [
       '              "another live session in this working tree holds the drive lease for this PR",',
       "            );",
-      "            if (bump.stderr) process.stderr.write(bump.stderr);",
+      "            if (bump.stderr) writeCliStderr(bump.stderr);",
       "            await emit(code);",
       "            return code;",
     ].join("\n");

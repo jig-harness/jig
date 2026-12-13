@@ -36,11 +36,11 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
 import { gitIdentityEnv } from "../scripts/lib/proc.ts";
 import { type Ledger, renderLedger } from "../scripts/lib/state/ledger.ts";
+import { copyEmptyRepo } from "./scratch-repo-templates.ts";
 
 export const SCRIPTS = join(import.meta.dir, "..", "scripts");
 
@@ -262,43 +262,29 @@ function cleanEnv(): Record<string, string> {
   return env;
 }
 
+let sharedLedgerBin: string | null = null;
+function ledgerBinDir(): string {
+  if (sharedLedgerBin === null) {
+    sharedLedgerBin = mkdtempSync(join(tmpdir(), "drive-ledger-bin-"));
+    writeFakeProgram(join(sharedLedgerBin, "gh"), FAKE_GH);
+  }
+  return sharedLedgerBin;
+}
+
 export function fakeForge(
   comments: unknown[],
   opts: { login?: string } = {},
 ): FakeForge {
   const root = mkdtempSync(join(tmpdir(), "drive-ledger-"));
   const dir = join(root, "forge");
-  const bin = join(root, "bin");
+  const bin = ledgerBinDir();
   const repo = join(root, "repo");
   mkdirSync(dir, { recursive: true });
-  mkdirSync(bin, { recursive: true });
-  mkdirSync(repo, { recursive: true });
   writeFileSync(join(dir, "comments.json"), JSON.stringify(comments));
   writeFileSync(join(dir, "calls.log"), "");
   if (opts.login !== undefined) writeFileSync(join(dir, "login"), opts.login);
-  writeFakeProgram(join(bin, "gh"), FAKE_GH);
   const env = cleanEnv();
-  for (const args of [
-    ["init", "-q", "-b", "main"],
-    [
-      "-c",
-      "user.name=Probe",
-      "-c",
-      "user.email=probe@example.invalid",
-      "commit",
-      "--allow-empty",
-      "-qm",
-      "seed",
-    ],
-  ]) {
-    const r = Bun.spawnSync(["git", ...args], {
-      cwd: repo,
-      env,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expectSpawnExit(r, 0);
-  }
+  copyEmptyRepo(repo, env, true);
   const stateDir = join(root, "state");
   return {
     dir,

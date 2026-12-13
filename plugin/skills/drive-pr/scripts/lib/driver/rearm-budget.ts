@@ -9,12 +9,12 @@
  * the park's override answer) raises the ceiling by one block.
  */
 import { fail, isDigits } from "./../cli.ts";
-import { ghCall, helperTimeoutSeconds, run, tsArgv } from "./../proc.ts";
+import { ghCall, helperTimeoutSeconds } from "./../proc.ts";
 import { swallow } from "../../../../../shared/errors.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
 import { rearmGrant, type SpentRounds } from "./../state/round-grant.ts";
 import { HANDOFF_TELLS_REFUSED } from "./../state/ledger-mirror.ts";
-import { driveState } from "./paths.ts";
+import { runDriveState } from "../state/client.ts";
 import { openStore } from "./../state/store.ts";
 import { driverRuntime } from "./runtime.ts";
 import { isWorkOwningStop } from "./stop-pickup.ts";
@@ -73,8 +73,8 @@ async function headCountedFor(
   spentHeads: number,
   opts: RunOpts,
 ): Promise<boolean> {
-  const next = await run(
-    tsArgv(driveState, ["prospective-round", pr, "--head", head]),
+  const next = await runDriveState(
+    ["prospective-round", pr, "--head", head],
     opts,
   );
   const answer = next.stdout.trim();
@@ -101,8 +101,8 @@ async function spentRounds(
     stderr: "inherit",
     timeoutSec: helperTimeoutSeconds(),
   };
-  const rounds = await run(tsArgv(driveState, ["rounds", pr]), opts);
-  const got = await run(tsArgv(driveState, ["get", pr]), opts);
+  const rounds = await runDriveState(["rounds", pr], opts);
+  const got = await runDriveState(["get", pr], opts);
   const state = parseState(got);
   const rec = isRecord(state) ? state : {};
   const roundsRaw = rounds.stdout.trim();
@@ -146,8 +146,7 @@ async function spentRounds(
 
 /** Publishes the stored grant to the drive ledger, so a takeover keeps it; a refusal stops the drive. */
 async function publishGrant(pr: string, required = true): Promise<void> {
-  const published = await run(tsArgv(driveState, ["handoff", pr]), {
-    stdout: "ignore",
+  const published = await runDriveState(["handoff", pr], {
     stderr: "inherit",
     timeoutSec: helperTimeoutSeconds(),
     // A drive run without the ledger has nothing to publish to, so a
@@ -312,15 +311,15 @@ async function grantRearm(g: GrantInputs): Promise<RoundLimits | number> {
     );
     return limits(grant.granted);
   }
-  const res = await run(
-    tsArgv(driveState, [
+  const res = await runDriveState(
+    [
       "grant-rounds",
       pr,
       "--set",
       String(grant.granted),
       ...(grant.resetAttempts ? ["--reset-attempts"] : []),
-    ]),
-    { stdout: "ignore", stderr: "inherit", timeoutSec: helperTimeoutSeconds() },
+    ],
+    { stderr: "inherit", timeoutSec: helperTimeoutSeconds() },
   );
   if (res.code !== 0)
     return fail(

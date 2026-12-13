@@ -1,5 +1,12 @@
 # Audit methodology
 
+## Contents
+
+- [1. Fan out parallel surveys](#1-fan-out-parallel-surveys)
+- [2. Detect the stack and repository-host enforcement](#2-detect-the-stack-and-repository-host-enforcement)
+- [3. Score modules on the enforcement ladder](#3-score-modules-on-the-enforcement-ladder)
+- [4. Synthesize the report](#4-synthesize-the-report)
+
 Four steps, executable by any capable agent runtime with read access to the
 target repo. Terms: [GLOSSARY.md](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md).
 

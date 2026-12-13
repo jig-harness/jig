@@ -114,7 +114,7 @@ import {
   repositoryAuthorTrust,
   verifyGitHubComments,
 } from "../../../shared/trusted-authors.ts";
-import { runMain } from "../../../shared/cli.ts";
+import { printCliErr, runMain, writeCliStdout } from "../../../shared/cli.ts";
 import { attachedTreePr } from "../../../shared/proc.ts";
 import { codeScanningOf } from "./lib/code-scanning.ts";
 import { ghOrExit, repoViewOrExit } from "./lib/gh.ts";
@@ -187,7 +187,7 @@ function parseArgs(args: string[]): { pr: string; flags: Set<string> } | null {
   for (const a of args) {
     if ((FLAGS as readonly string[]).includes(a)) flags.add(a);
     else if (a.startsWith("--")) {
-      console.error(`unknown flag: ${a}`);
+      printCliErr(`unknown flag: ${a}`);
       return null;
     } else pr = a;
   }
@@ -205,8 +205,16 @@ async function currentPr(): Promise<string> {
   );
 }
 
-async function main(): Promise<number> {
-  const parsed = parseArgs(process.argv.slice(2));
+export function executeListUnresolvedThreads(
+  argv: readonly string[] = process.argv.slice(2),
+): Promise<number> {
+  return main(argv);
+}
+
+async function main(
+  argv: readonly string[] = process.argv.slice(2),
+): Promise<number> {
+  const parsed = parseArgs([...argv]);
   if (parsed === null) return 2;
   let { pr } = parsed;
   let botsOnly = parsed.flags.has("--bots-only");
@@ -229,10 +237,10 @@ async function main(): Promise<number> {
   // channel sidesteps that, exactly as $DRIVE_PR_TARGET does for drive-pr.
   const target = process.env.RRC_TARGET_PR ?? "";
   if (target !== "" && target !== pr) {
-    console.error(
+    printCliErr(
       `list-unresolved-threads: the run is working PR #${target}, but this pass resolved PR #${pr}.`,
     );
-    console.error(
+    printCliErr(
       "Enumerating here would hand the pass thread ids on a different pull request.",
     );
     return 2;
@@ -248,7 +256,7 @@ async function main(): Promise<number> {
   // there rather than after. `resolve-thread.ts`
   // passes its id through `-f`, which is literal, so it needs no counterpart.
   if (!/^[0-9]+$/.test(pr)) {
-    console.error(`list-unresolved-threads: PR must be a number (got '${pr}')`);
+    printCliErr(`list-unresolved-threads: PR must be a number (got '${pr}')`);
     return 2;
   }
 
@@ -306,7 +314,7 @@ async function main(): Promise<number> {
   try {
     pages = JSON.parse(pagesRaw);
   } catch {
-    console.error("list-unresolved-threads: gh returned unparsable JSON");
+    printCliErr("list-unresolved-threads: gh returned unparsable JSON");
     return 1;
   }
   const pageList = Array.isArray(pages) ? pages : [pages];
@@ -330,18 +338,17 @@ async function main(): Promise<number> {
     // script can give: it reports a finished review of a pull request it never
     // looked at. Refuse loudly instead.
     if (shaped?.data?.repository == null) {
-      console.error(
+      printCliErr(
         `list-unresolved-threads: repository ${owner}/${repo} could not be read — refusing to report zero threads`,
       );
       return 1;
     }
     if (shaped.data.repository.pullRequest == null) {
-      console.error(
+      printCliErr(
         `list-unresolved-threads: PR #${pr} does not exist in ${owner}/${repo} — refusing to report zero threads.`,
       );
-      console.error(
-        "Check the number, and check that $GH_REPO / `gh repo set-default` agree with",
-        "the repository the PR actually lives in.",
+      printCliErr(
+        "Check the number, and check that $GH_REPO / `gh repo set-default` agree with the repository the PR actually lives in.",
       );
       return 1;
     }
@@ -403,7 +410,7 @@ async function main(): Promise<number> {
               trusted,
               (c) => c.author != null,
             );
-      process.stdout.write(
+      writeCliStdout(
         `${JSON.stringify({
           threadId: historyOnly ? null : t.id,
           redacted: historyOnly || undefined,
@@ -450,4 +457,5 @@ async function main(): Promise<number> {
   return 0;
 }
 
-if (import.meta.main) runMain("list-unresolved-threads", main);
+if (import.meta.main)
+  runMain("list-unresolved-threads", () => executeListUnresolvedThreads());

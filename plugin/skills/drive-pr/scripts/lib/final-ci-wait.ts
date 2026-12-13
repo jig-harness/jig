@@ -29,55 +29,98 @@ export interface FinalCiWaitDeps extends Pick<Clock, "now"> {
   deferPoll?: ReturnType<typeof optionalPollPacing>;
 }
 
-async function signals(pr: string): Promise<FinalCiSignals | null> {
-  const observedAt = currentMs();
-  const pull = await ghConditionalGet(`repos/{owner}/{repo}/pulls/${pr}`);
-  if (!pull.ok) return null;
-  let value: Record<string, unknown>;
+function baseRepository(value: Record<string, unknown>): string | undefined {
+  const base = value.base as
+    | { repo?: { full_name?: unknown } }
+    | null
+    | undefined;
+  const full = base?.repo?.full_name;
+  return typeof full === "string" && /^[^/{}\s]+\/[^/{}\s]+$/.test(full)
+    ? full
+    : undefined;
+}
+
+function parseJsonObject(body: string): Record<string, unknown> | null {
   try {
-    const parsed: unknown = JSON.parse(pull.body);
+    const parsed: unknown = JSON.parse(body);
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
       return null;
-    value = parsed as Record<string, unknown>;
+    return parsed as Record<string, unknown>;
   } catch {
     return null;
   }
-  const head = value.head as { sha?: unknown } | null | undefined;
-  if (
-    value.state !== "open" ||
-    value.merged === true ||
-    typeof head?.sha !== "string" ||
-    !/^[0-9a-f]{40,64}$/.test(head.sha)
-  )
+}
+
+function parseOpenPull(
+  body: string,
+): { headSha: string; value: Record<string, unknown> } | null {
+  const value = parseJsonObject(body);
+  if (value === null || value.state !== "open" || value.merged === true) {
     return null;
+  }
+  const head = value.head as { sha?: unknown } | null | undefined;
+  const sha = typeof head?.sha === "string" ? head.sha : "";
+  return /^[0-9a-f]{40,64}$/.test(sha) ? { headSha: sha, value } : null;
+}
+
+async function probeFollowUpUnchanged(
+  pr: string,
+  headSha: string,
+  followRepo: string | undefined,
+): Promise<boolean> {
+  const followPath = followRepo ?? "{owner}/{repo}";
+  const followCtx = followRepo === undefined ? {} : { repository: followRepo };
   // Review/label events can change without changing the pull resource. These
   // are detectors only; the authoritative readers still paginate every page.
   const [checks, comments, reviews, timeline] = await Promise.all([
-    checkSignalsUnchanged(head.sha),
+    checkSignalsUnchanged(headSha, followCtx),
     ghConditionalProbe(
-      `repos/{owner}/{repo}/issues/${pr}/comments?per_page=100`,
+      `repos/${followPath}/issues/${pr}/comments?per_page=100`,
+      followCtx,
     ),
     ghConditionalProbe(
-      `repos/{owner}/{repo}/pulls/${pr}/comments?per_page=100`,
+      `repos/${followPath}/pulls/${pr}/comments?per_page=100`,
+      followCtx,
     ),
     ghConditionalProbe(
-      `repos/{owner}/{repo}/issues/${pr}/timeline?per_page=100`,
+      `repos/${followPath}/issues/${pr}/timeline?per_page=100`,
+      followCtx,
     ),
   ]);
+  return (
+    checks &&
+    comments.ok &&
+    !comments.changed &&
+    reviews.ok &&
+    !reviews.changed &&
+    timeline.ok &&
+    !timeline.changed
+  );
+}
+
+async function signals(
+  pr: string,
+  repository?: string,
+): Promise<FinalCiSignals | null> {
+  const observedAt = currentMs();
+  const pullRepo = repository ?? "{owner}/{repo}";
+  const pullCtx = repository === undefined ? {} : { repository };
+  const pull = await ghConditionalGet(`repos/${pullRepo}/pulls/${pr}`, pullCtx);
+  if (!pull.ok) return null;
+  const open = parseOpenPull(pull.body);
+  if (open === null) return null;
+  const unchanged = await probeFollowUpUnchanged(
+    pr,
+    open.headSha,
+    repository ?? baseRepository(open.value),
+  );
   return {
-    head: head.sha,
+    head: open.headSha,
     observedAt,
     // Compare to THIS driver's own body, not the shared disk cache's changed
     // flag: another process may have refreshed the ETag since our last read.
     pull: pull.body,
-    unchanged:
-      checks &&
-      comments.ok &&
-      !comments.changed &&
-      reviews.ok &&
-      !reviews.changed &&
-      timeline.ok &&
-      !timeline.changed,
+    unchanged,
   };
 }
 
@@ -101,12 +144,13 @@ export class FinalCiWait {
     maxAgeMs = ghCacheDir() === null ? 0 : waitingChecksMaxAgeMs(),
     deps?: FinalCiWaitDeps,
     witnessUnitMs = 10_000,
+    repository?: string,
   ) {
     this.pr = pr;
     this.maxAgeMs = maxAgeMs;
     this.deps = deps ?? {
       now: systemClock.now,
-      signals,
+      signals: (pullNumber) => signals(pullNumber, repository),
       deferPoll: optionalPollPacing(
         readStatusPolling(readConfig()),
         "drive final CI",

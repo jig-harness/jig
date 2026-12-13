@@ -22,7 +22,7 @@ const skills = join(plugin, "skills");
 
 /** The skills that take part, with the file that holds their instructions. */
 const PARTICIPANTS: [string, string][] = [
-  ["do-item", join(skills, "do-item", "SKILL.md")],
+  ["do-item", join(skills, "do-item", "references", "review-and-arm.md")],
   ["drive-pr", join(skills, "drive-pr", "SKILL.md")],
   [
     "resolve-review-comments",

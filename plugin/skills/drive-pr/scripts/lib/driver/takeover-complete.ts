@@ -17,13 +17,14 @@
  * the record; the first gate's own sweep runs it again.
  */
 
-import { helperTimeoutSeconds, run, tsArgv } from "./../proc.ts";
+import { helperTimeoutSeconds } from "./../proc.ts";
 
 import { accountHash, resolveAccountIdentity } from "./../identity.ts";
 
 import type { DriveState, HeldItem } from "./../state/schema.ts";
 
-import { driveState, reconcileRepliedThreads } from "./paths.ts";
+import { runReconcileRepliedThreads } from "../in-process-scripts.ts";
+import { runDriveState } from "../state/client.ts";
 
 import {
   admitAnsweredParks,
@@ -45,7 +46,7 @@ async function driveStateRun(
   args: string[],
   stdin?: string,
 ): Promise<{ code: number; stdout: string }> {
-  return run(tsArgv(driveState, args), {
+  return runDriveState(args, {
     stderr: "inherit",
     timeoutSec: helperTimeoutSeconds(),
     ...(stdin === undefined ? {} : { stdin }),
@@ -186,9 +187,9 @@ export async function completeTakeover(
   botsOnly: boolean,
 ): Promise<string> {
   const atStartup = await heldAtStartup(pr);
-  const reconcile = await run(
-    tsArgv(reconcileRepliedThreads, [pr, ...(botsOnly ? ["--bots-only"] : [])]),
-    { stdout: "pipe", stderr: "inherit", timeoutSec: helperTimeoutSeconds() },
+  const reconcile = await runReconcileRepliedThreads(
+    [pr, ...(botsOnly ? ["--bots-only"] : [])],
+    { stderr: "inherit", timeoutSec: helperTimeoutSeconds() },
   );
   const reconciled = reconcile.code === 0;
   console.error(

@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { measure } from "./ratchet.ts";
-import { repo } from "./ratchet-test-support.ts";
+import { measure, parseJsonc, type RatchetConfig } from "./ratchet.ts";
+import { expectApproved, repo } from "./ratchet-test-support.ts";
 
 const counter = {
   name: "source-size",
@@ -126,6 +128,25 @@ describe("source file line ratchet", () => {
     check(r, 0);
   });
 
+  test("dropping per-file comparison from the wiring fails without a trailer", () => {
+    const perFile = { ...counter, per: "file" as const };
+    const r = repo(
+      { "large.ts": lines(5) },
+      { counters: [perFile], configs: [] },
+    );
+    r.write(
+      "ratchet.json",
+      JSON.stringify({
+        counters: [{ ...perFile, per: undefined }],
+        configs: [],
+      }),
+    );
+    r.commit("compare totals");
+    const out = check(r, 1);
+    expect(out).toContain("ratchet wiring: counter source-size");
+    expectApproved(r, out);
+  });
+
   test("a scope that matches no file is a configuration error, not a clean tree", () => {
     for (const changed of [
       { files: "\\.tss$" },
@@ -168,5 +189,59 @@ describe("source file line ratchet", () => {
       );
       check(r, 2);
     }
+  });
+
+  test("Jig's skill-body-size ratchet counter fails when a SKILL.md grows past its threshold", () => {
+    const configPath = resolve(
+      import.meta.dir,
+      "../../../../tools/quality/ratchet.jsonc",
+    );
+    const config = parseJsonc(
+      readFileSync(configPath, "utf8"),
+    ) as RatchetConfig;
+    const skillCounter = config.counters.find(
+      (c) => c.name === "skill-body-size",
+    );
+    expect(skillCounter).toBeDefined();
+    expect(skillCounter?.format).toBe("file-lines");
+    if (skillCounter?.format !== "file-lines") return;
+    const skillWiring = { counters: [skillCounter], configs: [] };
+    const r = repo(
+      {
+        "plugin/skills/sample/SKILL.md": "line\n".repeat(skillCounter.limit),
+        "plugin/skills/sample/references/detail.md": "line\n".repeat(
+          skillCounter.limit + 200,
+        ),
+      },
+      skillWiring,
+    );
+    check(r, 0);
+    r.write(
+      "plugin/skills/sample/SKILL.md",
+      "line\n".repeat(skillCounter.limit + 5),
+    );
+    expect(check(r, 1)).toContain("plugin/skills/sample/SKILL.md (0 → 5)");
+  });
+
+  test("Jig's skill-body-size counter compares each skill independently", () => {
+    const config = parseJsonc(
+      readFileSync(
+        resolve(import.meta.dir, "../../../../tools/quality/ratchet.jsonc"),
+        "utf8",
+      ),
+    ) as RatchetConfig;
+    const counter = config.counters.find((c) => c.name === "skill-body-size");
+    if (counter?.format !== "file-lines")
+      throw new Error("skill-body-size must be file-lines");
+    const r = repo(
+      {
+        "plugin/skills/one/SKILL.md": "line\n".repeat(counter.limit + 4),
+        "plugin/skills/two/SKILL.md": "line\n".repeat(counter.limit + 4),
+      },
+      { counters: [counter], configs: [] },
+    );
+    r.write("plugin/skills/one/SKILL.md", "line\n".repeat(counter.limit + 5));
+    r.write("plugin/skills/two/SKILL.md", "line\n".repeat(counter.limit + 3));
+    expect(check(r, 1)).toContain("plugin/skills/one/SKILL.md (4 → 5)");
   });
 });
