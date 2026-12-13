@@ -1,11 +1,12 @@
 /-
   Executable Conformance Vector Generator
-  Evaluates the machine-checked Lean 4 models (`DelegatedMerge.Policy` and
-  `DelegatedMerge.Journal`) and emits deterministic JSON vectors to be
+  Evaluates the machine-checked Lean 4 models (the delegated-merge and
+  Drive-PR lease models) and emits deterministic JSON vectors to be
   replayed directly against Jig's TypeScript implementation in Bun.
 -/
 import JigFormal.DelegatedMerge.Policy
 import JigFormal.DelegatedMerge.Journal
+import JigFormal.DrivePr.Vectors
 
 open JigFormal.DelegatedMerge.Policy
 open JigFormal.DelegatedMerge.Journal
@@ -337,8 +338,15 @@ def serializeJournalScenario (name : String) (evs : List JigFormal.DelegatedMerg
     [ ("name", jsonEscape name)
     , ("steps", jsonList stepsJson) ]
 
-def main : IO Unit := do
-  let out := jsonObj
-    [ ("policyCases", jsonList (policyCases.map fun (n, i) => serializePolicyCase n i))
-    , ("journalScenarios", jsonList (journalScenarios.map fun (n, es) => serializeJournalScenario n es)) ]
-  IO.println out
+def main (args : List String) : IO Unit := do
+  match args with
+  | [] | ["delegated-merge"] =>
+    let out := jsonObj
+      [ ("policyCases", jsonList (policyCases.map fun (n, i) => serializePolicyCase n i))
+      , ("journalScenarios", jsonList (journalScenarios.map fun (n, es) => serializeJournalScenario n es)) ]
+    IO.println out
+  | ["drive-pr-lease"] =>
+    IO.println JigFormal.DrivePr.Vectors.emitJson
+  | _ =>
+    IO.eprintln s!"unknown vector suite: {String.intercalate " " args}"
+    IO.Process.exit 2

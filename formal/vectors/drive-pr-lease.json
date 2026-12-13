@@ -1,0 +1,772 @@
+{
+  "fenceCases": [
+    {
+      "name": "fence_equal_gen",
+      "expectedGen": 3,
+      "actualGen": 3,
+      "outcome": "ok"
+    },
+    {
+      "name": "fence_superseded",
+      "expectedGen": 3,
+      "actualGen": 4,
+      "outcome": "superseded"
+    },
+    {
+      "name": "fence_regressed",
+      "expectedGen": 3,
+      "actualGen": 2,
+      "outcome": "regressed"
+    },
+    {
+      "name": "fence_zero_to_one",
+      "expectedGen": 0,
+      "actualGen": 1,
+      "outcome": "superseded"
+    },
+    {
+      "name": "fence_one_to_zero",
+      "expectedGen": 1,
+      "actualGen": 0,
+      "outcome": "regressed"
+    },
+    {
+      "name": "fence_zero_equal",
+      "expectedGen": 0,
+      "actualGen": 0,
+      "outcome": "ok"
+    }
+  ],
+  "staleCases": [
+    {
+      "name": "stale_dead_before_expiry",
+      "expiresAtSec": 2000,
+      "nowSec": 1000,
+      "verdict": "dead",
+      "expectedStale": true
+    },
+    {
+      "name": "stale_dead_unreadable_expiry",
+      "expiresAtSec": null,
+      "nowSec": 1000,
+      "verdict": "dead",
+      "expectedStale": true
+    },
+    {
+      "name": "fresh_alive_before_expiry",
+      "expiresAtSec": 2000,
+      "nowSec": 1000,
+      "verdict": "alive",
+      "expectedStale": false
+    },
+    {
+      "name": "stale_alive_at_exact_expiry",
+      "expiresAtSec": 2000,
+      "nowSec": 2000,
+      "verdict": "alive",
+      "expectedStale": true
+    },
+    {
+      "name": "stale_alive_past_expiry",
+      "expiresAtSec": 2000,
+      "nowSec": 2500,
+      "verdict": "alive",
+      "expectedStale": true
+    },
+    {
+      "name": "fresh_foreign_before_expiry",
+      "expiresAtSec": 2000,
+      "nowSec": 1000,
+      "verdict": "foreign",
+      "expectedStale": false
+    },
+    {
+      "name": "stale_foreign_past_expiry",
+      "expiresAtSec": 2000,
+      "nowSec": 2001,
+      "verdict": "foreign",
+      "expectedStale": true
+    },
+    {
+      "name": "fresh_unreadable_before_expiry",
+      "expiresAtSec": 2000,
+      "nowSec": 1000,
+      "verdict": "unreadable",
+      "expectedStale": false
+    },
+    {
+      "name": "fresh_unverifiable_before_expiry",
+      "expiresAtSec": 2000,
+      "nowSec": 1000,
+      "verdict": "unverifiable",
+      "expectedStale": false
+    },
+    {
+      "name": "fresh_unreadable_expiry_alive",
+      "expiresAtSec": null,
+      "nowSec": 5000,
+      "verdict": "alive",
+      "expectedStale": false
+    },
+    {
+      "name": "fresh_no_verdict_before_expiry",
+      "expiresAtSec": 2000,
+      "nowSec": 1999,
+      "verdict": null,
+      "expectedStale": false
+    },
+    {
+      "name": "stale_no_verdict_at_expiry",
+      "expiresAtSec": 2000,
+      "nowSec": 2000,
+      "verdict": null,
+      "expectedStale": true
+    }
+  ],
+  "ownershipCases": [
+    {
+      "name": "session_exact_match",
+      "lease": {
+        "pr": "42",
+        "actor": "wt-a",
+        "holder": "session",
+        "pid": 1234,
+        "host": "host-a",
+        "generation": 5,
+        "sessionStarted": "2026-12-05T12:00:00.000Z"
+      },
+      "session": {
+        "pid": 1234,
+        "host": "host-a",
+        "sessionStarted": "2026-12-05T12:00:00.000Z"
+      },
+      "callerActor": "wt-a",
+      "callerPr": "42",
+      "admitted": {
+        "pid": 1234,
+        "host": "host-a",
+        "generation": 5
+      },
+      "expected": {
+        "isMine": true,
+        "treeIsMine": true,
+        "isRecycledPid": false,
+        "sameAdmission": true
+      }
+    },
+    {
+      "name": "session_same_owner_different_tree",
+      "lease": {
+        "pr": "42",
+        "actor": "wt-a",
+        "holder": "session",
+        "pid": 1234,
+        "host": "host-a",
+        "generation": 5,
+        "sessionStarted": "2026-12-05T12:00:00.000Z"
+      },
+      "session": {
+        "pid": 1234,
+        "host": "host-a",
+        "sessionStarted": "2026-12-05T12:00:00.000Z"
+      },
+      "callerActor": "wt-b",
+      "callerPr": "42",
+      "admitted": {
+        "pid": 1234,
+        "host": "host-a",
+        "generation": 5
+      },
+      "expected": {
+        "isMine": true,
+        "treeIsMine": true,
+        "isRecycledPid": false,
+        "sameAdmission": true
+      }
+    },
+    {
+      "name": "session_recycled_pid_strictly_newer_token",
+      "lease": {
+        "pr": "42",
+        "actor": "wt-a",
+        "holder": "session",
+        "pid": 1234,
+        "host": "host-a",
+        "generation": 5,
+        "sessionStarted": "2026-12-05T12:00:00.000Z"
+      },
+      "session": {
+        "pid": 1234,
+        "host": "host-a",
+        "sessionStarted": "2026-12-05T12:05:00.000Z"
+      },
+      "callerActor": "wt-a",
+      "callerPr": "42",
+      "admitted": {
+        "pid": 1234,
+        "host": "host-a",
+        "generation": 4
+      },
+      "expected": {
+        "isMine": false,
+        "treeIsMine": false,
+        "isRecycledPid": true,
+        "sameAdmission": false
+      }
+    },
+    {
+      "name": "session_older_caller_token_not_recycled",
+      "lease": {
+        "pr": "42",
+        "actor": "wt-a",
+        "holder": "session",
+        "pid": 1234,
+        "host": "host-a",
+        "generation": 5,
+        "sessionStarted": "2026-12-05T12:05:00.000Z"
+      },
+      "session": {
+        "pid": 1234,
+        "host": "host-a",
+        "sessionStarted": "2026-12-05T12:00:00.000Z"
+      },
+      "callerActor": "wt-a",
+      "callerPr": "42",
+      "admitted": {
+        "pid": 1234,
+        "host": "host-a",
+        "generation": 6
+      },
+      "expected": {
+        "isMine": false,
+        "treeIsMine": false,
+        "isRecycledPid": false,
+        "sameAdmission": false
+      }
+    },
+    {
+      "name": "session_non_strict_iso_not_recycled",
+      "lease": {
+        "pr": "42",
+        "actor": "wt-a",
+        "holder": "session",
+        "pid": 1234,
+        "host": "host-a",
+        "generation": 5,
+        "sessionStarted": "2026-12-05T12:00:00Z"
+      },
+      "session": {
+        "pid": 1234,
+        "host": "host-a",
+        "sessionStarted": "2026-12-05T12:05:00.000Z"
+      },
+      "callerActor": "wt-a",
+      "callerPr": "42",
+      "admitted": {
+        "pid": 1234,
+        "host": "host-a",
+        "generation": 5
+      },
+      "expected": {
+        "isMine": false,
+        "treeIsMine": false,
+        "isRecycledPid": false,
+        "sameAdmission": true
+      }
+    },
+    {
+      "name": "session_tokenless_both_mine",
+      "lease": {
+        "pr": "42",
+        "actor": "wt-a",
+        "holder": "session",
+        "pid": 1234,
+        "host": "host-a",
+        "generation": 5,
+        "sessionStarted": ""
+      },
+      "session": {
+        "pid": 1234,
+        "host": "host-a",
+        "sessionStarted": ""
+      },
+      "callerActor": "wt-a",
+      "callerPr": "42",
+      "admitted": {
+        "pid": 1234,
+        "host": "host-a",
+        "generation": 5
+      },
+      "expected": {
+        "isMine": true,
+        "treeIsMine": true,
+        "isRecycledPid": false,
+        "sameAdmission": true
+      }
+    },
+    {
+      "name": "session_tokenless_caller_tokenized_lease_not_mine",
+      "lease": {
+        "pr": "42",
+        "actor": "wt-a",
+        "holder": "session",
+        "pid": 1234,
+        "host": "host-a",
+        "generation": 5,
+        "sessionStarted": "2026-12-05T12:00:00.000Z"
+      },
+      "session": {
+        "pid": 1234,
+        "host": "host-a",
+        "sessionStarted": ""
+      },
+      "callerActor": "wt-a",
+      "callerPr": "42",
+      "admitted": {
+        "pid": 1234,
+        "host": "host-a",
+        "generation": 5
+      },
+      "expected": {
+        "isMine": false,
+        "treeIsMine": false,
+        "isRecycledPid": false,
+        "sameAdmission": true
+      }
+    },
+    {
+      "name": "session_tokenized_caller_tokenless_lease_not_mine",
+      "lease": {
+        "pr": "42",
+        "actor": "wt-a",
+        "holder": "session",
+        "pid": 1234,
+        "host": "host-a",
+        "generation": 5,
+        "sessionStarted": ""
+      },
+      "session": {
+        "pid": 1234,
+        "host": "host-a",
+        "sessionStarted": "2026-12-05T12:00:00.000Z"
+      },
+      "callerActor": "wt-a",
+      "callerPr": "42",
+      "admitted": {
+        "pid": 1234,
+        "host": "host-a",
+        "generation": 5
+      },
+      "expected": {
+        "isMine": false,
+        "treeIsMine": false,
+        "isRecycledPid": false,
+        "sameAdmission": true
+      }
+    },
+    {
+      "name": "session_different_pid",
+      "lease": {
+        "pr": "42",
+        "actor": "wt-a",
+        "holder": "session",
+        "pid": 1234,
+        "host": "host-a",
+        "generation": 5,
+        "sessionStarted": "2026-12-05T12:00:00.000Z"
+      },
+      "session": {
+        "pid": 9999,
+        "host": "host-a",
+        "sessionStarted": "2026-12-05T12:00:00.000Z"
+      },
+      "callerActor": "wt-a",
+      "callerPr": "42",
+      "admitted": {
+        "pid": 9999,
+        "host": "host-a",
+        "generation": 5
+      },
+      "expected": {
+        "isMine": false,
+        "treeIsMine": false,
+        "isRecycledPid": false,
+        "sameAdmission": false
+      }
+    },
+    {
+      "name": "session_different_host",
+      "lease": {
+        "pr": "42",
+        "actor": "wt-a",
+        "holder": "session",
+        "pid": 1234,
+        "host": "host-a",
+        "generation": 5,
+        "sessionStarted": "2026-12-05T12:00:00.000Z"
+      },
+      "session": {
+        "pid": 1234,
+        "host": "host-b",
+        "sessionStarted": "2026-12-05T12:00:00.000Z"
+      },
+      "callerActor": "wt-a",
+      "callerPr": "42",
+      "admitted": {
+        "pid": 1234,
+        "host": "host-b",
+        "generation": 5
+      },
+      "expected": {
+        "isMine": false,
+        "treeIsMine": false,
+        "isRecycledPid": false,
+        "sameAdmission": false
+      }
+    },
+    {
+      "name": "worktree_same_actor_same_pr",
+      "lease": {
+        "pr": "42",
+        "actor": "wt-a",
+        "holder": "worktree",
+        "pid": 0,
+        "host": "host-a",
+        "generation": 5,
+        "sessionStarted": ""
+      },
+      "session": {
+        "pid": 0,
+        "host": "host-a",
+        "sessionStarted": ""
+      },
+      "callerActor": "wt-a",
+      "callerPr": "42",
+      "admitted": {
+        "pid": 0,
+        "host": "host-a",
+        "generation": 5
+      },
+      "expected": {
+        "isMine": true,
+        "treeIsMine": true,
+        "isRecycledPid": false,
+        "sameAdmission": true
+      }
+    },
+    {
+      "name": "worktree_same_actor_different_pr",
+      "lease": {
+        "pr": "42",
+        "actor": "wt-a",
+        "holder": "worktree",
+        "pid": 0,
+        "host": "host-a",
+        "generation": 5,
+        "sessionStarted": ""
+      },
+      "session": {
+        "pid": 0,
+        "host": "host-a",
+        "sessionStarted": ""
+      },
+      "callerActor": "wt-a",
+      "callerPr": "99",
+      "admitted": {
+        "pid": 0,
+        "host": "host-a",
+        "generation": 5
+      },
+      "expected": {
+        "isMine": true,
+        "treeIsMine": false,
+        "isRecycledPid": false,
+        "sameAdmission": true
+      }
+    },
+    {
+      "name": "worktree_no_pr_never_tree_mine",
+      "lease": {
+        "pr": "42",
+        "actor": "wt-a",
+        "holder": "worktree",
+        "pid": 0,
+        "host": "host-a",
+        "generation": 5,
+        "sessionStarted": ""
+      },
+      "session": {
+        "pid": 0,
+        "host": "host-a",
+        "sessionStarted": ""
+      },
+      "callerActor": "wt-a",
+      "callerPr": null,
+      "admitted": {
+        "pid": 0,
+        "host": "host-a",
+        "generation": 5
+      },
+      "expected": {
+        "isMine": true,
+        "treeIsMine": false,
+        "isRecycledPid": false,
+        "sameAdmission": true
+      }
+    },
+    {
+      "name": "worktree_different_actor",
+      "lease": {
+        "pr": "42",
+        "actor": "wt-a",
+        "holder": "worktree",
+        "pid": 0,
+        "host": "host-a",
+        "generation": 5,
+        "sessionStarted": ""
+      },
+      "session": {
+        "pid": 0,
+        "host": "host-a",
+        "sessionStarted": ""
+      },
+      "callerActor": "wt-b",
+      "callerPr": "42",
+      "admitted": {
+        "pid": 0,
+        "host": "host-a",
+        "generation": 5
+      },
+      "expected": {
+        "isMine": false,
+        "treeIsMine": true,
+        "isRecycledPid": false,
+        "sameAdmission": true
+      }
+    }
+  ],
+  "driveScenarios": [
+    {
+      "name": "foreign_tree_blocks_claim_until_stale_or_killed",
+      "steps": [
+        {
+          "event": {
+            "op": "claimLease",
+            "pr": "42",
+            "actor": "wt-a",
+            "holder": "session",
+            "pid": 1001,
+            "host": "host-a",
+            "sessionStarted": "2026-12-05T12:00:00.000Z"
+          },
+          "accepted": true,
+          "treeAPresent": true,
+          "treeARev": 1,
+          "pr42AGen": 2,
+          "pr42BGen": null,
+          "remoteAllowedForB": false,
+          "ledgerStopped": false
+        },
+        {
+          "event": {
+            "op": "claimLease",
+            "pr": "42",
+            "actor": "wt-b",
+            "holder": "session",
+            "pid": 2002,
+            "host": "host-a",
+            "sessionStarted": "2026-12-05T12:05:00.000Z"
+          },
+          "accepted": false,
+          "treeAPresent": true,
+          "treeARev": 1,
+          "pr42AGen": 2,
+          "pr42BGen": null,
+          "remoteAllowedForB": false,
+          "ledgerStopped": false
+        },
+        {
+          "event": {
+            "op": "killSession",
+            "pid": 1001,
+            "host": "host-a",
+            "started": "2026-12-05T12:00:00.000Z"
+          },
+          "accepted": true,
+          "treeAPresent": true,
+          "treeARev": 1,
+          "pr42AGen": 2,
+          "pr42BGen": null,
+          "remoteAllowedForB": true,
+          "ledgerStopped": false
+        },
+        {
+          "event": {
+            "op": "claimLease",
+            "pr": "42",
+            "actor": "wt-b",
+            "holder": "session",
+            "pid": 2002,
+            "host": "host-a",
+            "sessionStarted": "2026-12-05T12:05:00.000Z"
+          },
+          "accepted": true,
+          "treeAPresent": true,
+          "treeARev": 1,
+          "pr42AGen": 2,
+          "pr42BGen": 4,
+          "remoteAllowedForB": true,
+          "ledgerStopped": false
+        }
+      ]
+    },
+    {
+      "name": "rollback_restores_when_revision_matches_and_skips_when_superseded",
+      "steps": [
+        {
+          "event": {
+            "op": "claimLease",
+            "pr": "42",
+            "actor": "wt-a",
+            "holder": "session",
+            "pid": 1001,
+            "host": "host-a",
+            "sessionStarted": "2026-12-05T12:00:00.000Z"
+          },
+          "accepted": true,
+          "treeAPresent": true,
+          "treeARev": 1,
+          "pr42AGen": 2,
+          "pr42BGen": null,
+          "remoteAllowedForB": false,
+          "ledgerStopped": false
+        },
+        {
+          "event": {
+            "op": "rollbackTree",
+            "actor": "wt-a",
+            "wroteRev": 99,
+            "restoreBefore": false
+          },
+          "accepted": false,
+          "treeAPresent": true,
+          "treeARev": 1,
+          "pr42AGen": 2,
+          "pr42BGen": null,
+          "remoteAllowedForB": false,
+          "ledgerStopped": false
+        },
+        {
+          "event": {
+            "op": "rollbackTree",
+            "actor": "wt-a",
+            "wroteRev": 1,
+            "restoreBefore": false
+          },
+          "accepted": true,
+          "treeAPresent": false,
+          "treeARev": null,
+          "pr42AGen": 2,
+          "pr42BGen": null,
+          "remoteAllowedForB": false,
+          "ledgerStopped": false
+        }
+      ]
+    },
+    {
+      "name": "operator_stop_requires_exact_published_owner",
+      "steps": [
+        {
+          "event": {
+            "op": "operatorStop",
+            "actor": "wt-a",
+            "started": "2026-12-05T12:00:00.000Z",
+            "markerAt": 500
+          },
+          "accepted": false,
+          "treeAPresent": false,
+          "treeARev": null,
+          "pr42AGen": null,
+          "pr42BGen": null,
+          "remoteAllowedForB": true,
+          "ledgerStopped": false
+        },
+        {
+          "event": {
+            "op": "publishLedger",
+            "actor": "wt-a",
+            "started": "2026-12-05T12:00:00.000Z",
+            "recoveryVersion": 0
+          },
+          "accepted": true,
+          "treeAPresent": false,
+          "treeARev": null,
+          "pr42AGen": null,
+          "pr42BGen": null,
+          "remoteAllowedForB": true,
+          "ledgerStopped": false
+        },
+        {
+          "event": {
+            "op": "operatorStop",
+            "actor": "wt-a",
+            "started": "2026-12-05T12:00:00.000Z",
+            "markerAt": 500
+          },
+          "accepted": false,
+          "treeAPresent": false,
+          "treeARev": null,
+          "pr42AGen": null,
+          "pr42BGen": null,
+          "remoteAllowedForB": true,
+          "ledgerStopped": false
+        },
+        {
+          "event": {
+            "op": "publishLedger",
+            "actor": "wt-a",
+            "started": "2026-12-05T12:00:00.000Z",
+            "recoveryVersion": 1
+          },
+          "accepted": true,
+          "treeAPresent": false,
+          "treeARev": null,
+          "pr42AGen": null,
+          "pr42BGen": null,
+          "remoteAllowedForB": true,
+          "ledgerStopped": false
+        },
+        {
+          "event": {
+            "op": "operatorStop",
+            "actor": "wt-a",
+            "started": "2026-12-05T12:05:00.000Z",
+            "markerAt": 500
+          },
+          "accepted": false,
+          "treeAPresent": false,
+          "treeARev": null,
+          "pr42AGen": null,
+          "pr42BGen": null,
+          "remoteAllowedForB": true,
+          "ledgerStopped": false
+        },
+        {
+          "event": {
+            "op": "operatorStop",
+            "actor": "wt-a",
+            "started": "2026-12-05T12:00:00.000Z",
+            "markerAt": 500
+          },
+          "accepted": true,
+          "treeAPresent": false,
+          "treeARev": null,
+          "pr42AGen": null,
+          "pr42BGen": null,
+          "remoteAllowedForB": true,
+          "ledgerStopped": true
+        }
+      ]
+    }
+  ]
+}
