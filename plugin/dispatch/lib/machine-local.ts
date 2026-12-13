@@ -40,6 +40,7 @@ const SETTINGS: Record<string, readonly string[]> = {
   accounts: [
     "max_per_account",
     "model",
+    "context_window",
     "stages",
     "tiers",
     "pass_timeout",
