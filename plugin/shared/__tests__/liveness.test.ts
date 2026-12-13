@@ -3,12 +3,16 @@
  * recorded holder by, on synthetic process tables for the rules and on real
  * processes for the probes.
  */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "bun:test";
 import {
   expectSpawnExit,
   expectSpawnExited,
 } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import {
   captureIdentity,
   decodeIdentity,
@@ -291,4 +295,63 @@ describe("the lease", () => {
     expect(MUTEX_EXPIRY_MIN).toBeLessThan(LEDGER_WINDOW_MIN);
     expect(LEDGER_WINDOW_MIN).toBeLessThan(SESSION_LEASE_MIN);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "isAlive skips ps on a dead pid and uses /proc on Linux after confirmation",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "jig-liveness-nops-"));
+      try {
+        const psLog = join(dir, "ps.log");
+        const realPs = Bun.which("ps") ?? "/bin/ps";
+        writeFakeProgram(
+          join(dir, "ps"),
+          `#!/bin/sh
+printf '%s\\n' "$*" >> ${JSON.stringify(psLog)}
+exec ${JSON.stringify(realPs)} "$@"
+`,
+        );
+        const child = Bun.spawnSync(
+          [
+            process.execPath,
+            "-e",
+            `
+import { readFileSync, existsSync } from "node:fs";
+import { captureIdentity, isAlive } from ${JSON.stringify(fileURLToPath(new URL("../liveness.ts", import.meta.url)))};
+const own = await captureIdentity(process.pid);
+if (!own.ok) throw new Error("capture failed");
+const dead = await isAlive({ ...own.value, pid: 999999999 });
+const countBefore = existsSync(${JSON.stringify(psLog)}) ? readFileSync(${JSON.stringify(psLog)}, "utf8").trim().split("\\n").filter(Boolean).length : 0;
+const alive1 = await isAlive(own.value);
+const alive2 = await isAlive(own.value);
+const lines = existsSync(${JSON.stringify(psLog)}) ? readFileSync(${JSON.stringify(psLog)}, "utf8").trim().split("\\n").filter(Boolean) : [];
+console.log(JSON.stringify({ dead, alive1, alive2, countBefore, totalCalls: lines.length, usedPsA: lines.some((l) => l.includes("-A")) }));
+`,
+          ],
+          {
+            env: {
+              ...process.env,
+              PATH: `${dir}${delimiter}${process.env.PATH ?? ""}`,
+            },
+            stdout: "pipe",
+            stderr: "pipe",
+          },
+        );
+        expectSpawnExit(child, 0);
+        const seen = JSON.parse(child.stdout.toString().trim());
+        expect(seen.dead).toEqual({
+          ok: true,
+          value: { state: "dead", reason: "no process has pid 999999999 now" },
+        });
+        expect(seen.alive1.ok && seen.alive1.value.state).toBe("alive");
+        expect(seen.alive2.ok && seen.alive2.value.state).toBe("alive");
+        // captureIdentity uses single-pid `ps -p` (1 call), dead pid uses 0 calls,
+        // first isAlive uses single-pid `ps -p` (1 call), second hits confirmed cache (0 calls).
+        expect(seen.countBefore).toBe(1);
+        expect(seen.totalCalls).toBe(2);
+        expect(seen.usedPsA).toBe(false);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });

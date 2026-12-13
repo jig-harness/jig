@@ -58,14 +58,12 @@ import { failureText } from "./lib/text.ts";
 import { wakeTickHere } from "./lib/wake-tick.ts";
 import { trackerConfigOf } from "./lib/section.ts";
 import { openTracker } from "../skills/do-item/scripts/lib/tracker/index.ts";
+import type { PROBE_COMMAND_SERVICES } from "./lib/command-constants.ts";
 
 /** The name the forge probe's wakes carry, which each tick it wakes records as what started it. */
 const PROBE_REQUESTER = "probe:forge";
 /** The name the Linear probe's wakes carry. */
 const LINEAR_REQUESTER = "probe:linear";
-
-/** The services `--service` names, the forge's first: the default. */
-export const PROBE_COMMAND_SERVICES = ["forge", "linear"] as const;
 
 /** Exit when the forge did not read and nothing was woken. */
 const PROBE_UNREAD_EXIT = 1;

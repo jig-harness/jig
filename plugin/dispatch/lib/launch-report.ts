@@ -13,6 +13,7 @@ import {
   type LaunchClaim,
   recordOf,
 } from "./launches.ts";
+import { allPickupClaims } from "./pickup-claim-table.ts";
 import { stateRoot } from "../receipts.ts";
 import { existingStateDb, statePath } from "./state.ts";
 import { isoFromMs } from "../../shared/time.ts";
@@ -67,13 +68,22 @@ export function markedSince(
        ORDER BY id`,
     )
     .all(isoFromMs(since)) as LaunchRow[];
+  const claims =
+    all.length === 0 ? new Map<string, string[]>() : allPickupClaims(db);
   const records: Array<{ record: LaunchRecord; launch: LaunchSeen }> = [];
   const unreadable: string[] = [];
   for (const row of all) {
     let identityMismatch = false;
-    const record = recordOf(row, root, new Map(), db, () => {
-      identityMismatch = true;
-    });
+    const record = recordOf(
+      row,
+      root,
+      new Map(),
+      db,
+      () => {
+        identityMismatch = true;
+      },
+      claims,
+    );
     if (record === null) {
       unreadable.push(
         `launch record ${row.id} in ${statePath(root)}${identityMismatch ? ": indexed identity does not match" : ""}`,

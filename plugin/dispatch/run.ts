@@ -63,7 +63,8 @@
  * that is where a pass that needs a person states its question.
  *
  * A pickup's record starts a headless pass the same way, on
- * `/jig:do-item <key>` (`lib/session.ts`), under the pickup's own deadline
+ * `/jig:do-item` with the item's key in the prompt's launch details
+ * (`lib/session.ts`), under the pickup's own deadline
  * the record names (`dispatch.pickup_deadline`), its last `Question:` line
  * kept as a follow-up's is. The pass keeps the agent's own model and
  * effort; `do-item` forwards the item's route to the implementer it

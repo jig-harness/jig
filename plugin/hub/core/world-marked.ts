@@ -4,7 +4,7 @@ import {
   clearsByWaiting,
   outboundOf,
 } from "../../shared/outbound/failure.ts";
-import { runJob } from "./jobs.ts";
+import { readJobProgress, runJob } from "./jobs.ts";
 import { DIRECTORY_PARTITION, repositoryPartition } from "./partitions.ts";
 import type { JobHandler } from "./scheduling.ts";
 import type { UnitContext } from "./unit.ts";
@@ -173,13 +173,50 @@ async function readMarked(
   return completed.ok ? ok(undefined) : completed;
 }
 
+const CHUNK_RESUME_MS = 2_000;
+
+async function hasPendingMarkedWork(
+  ports: WorldJobPorts,
+  context: UnitContext,
+  job: string,
+  repositories: (context: UnitContext) => Outcome<readonly string[]>,
+  hasDueDirectory: (context: UnitContext) => Outcome<boolean>,
+): Promise<Outcome<boolean>> {
+  const held = await readJobProgress<Progress>(
+    ports,
+    context,
+    DIRECTORY_PARTITION,
+    job,
+  );
+  if (!held.ok) return held;
+  if (held.value !== null) return ok(true);
+  const dueRepos = repositories(context);
+  if (!dueRepos.ok) return dueRepos;
+  if (dueRepos.value.length > 0) return ok(true);
+  return hasDueDirectory(context);
+}
+
 /** Read a due mark once. A crash or failed resource read leaves its recovery mark due. */
 export function markedHandler(
   ports: WorldJobPorts,
   reader: WorldReader,
   repositories: (context: UnitContext) => Outcome<readonly string[]>,
+  hasDueDirectory?: (context: UnitContext) => Outcome<boolean>,
 ): JobHandler {
   return async (context, run) => {
+    // Skip taking a write lease when no checkpoint is open and no partition has a due mark.
+    if (hasDueDirectory !== undefined) {
+      const pending = await hasPendingMarkedWork(
+        ports,
+        context,
+        run.job,
+        repositories,
+        hasDueDirectory,
+      );
+      if (!pending.ok) return pending;
+      if (!pending.value) return ok(undefined);
+    }
+    let yielded = false;
     const ran = await runJob<Progress, string>(
       ports,
       {
@@ -212,8 +249,10 @@ export function markedHandler(
         const now = ports.clock.now();
         const deadlineAt = now + READ_TIMEOUT_MS;
         // Yield without claiming the target if the next read cannot get a full budget.
-        if (deadlineAt + SETTLE_MS > unit.deadlineAt)
+        if (deadlineAt + SETTLE_MS > unit.deadlineAt) {
+          yielded = true;
           return ok({ progress, done: false, yield: true });
+        }
         if (reads >= READS_PER_PARTITION)
           return ok({ progress: advance, done: false });
 
@@ -236,6 +275,8 @@ export function markedHandler(
           : read;
       },
     );
+    if (ran.ok && yielded)
+      void ports.scheduling?.wakeAfter?.(context, run.job, CHUNK_RESUME_MS);
     return ran.ok ? ok(undefined) : ran;
   };
 }

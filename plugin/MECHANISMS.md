@@ -209,10 +209,11 @@ development and shipped as a version.
   (`runtime/scheduler.ts` joins the job's state root, which
   `dispatch/install.ts` sets for the dispatcher's job), and the `jig`
   command runs its own copy under `~/.local/state/jig/launcher/`. At each
-  run the launcher asks the agent tool (`claude plugin list --json` or
-  `codex plugin list --json`) for the installed plugin copy, so an update
-  reaches the job and the command without a new install
-  (`runtime/launcher.ts`). It refuses to run a script that lives inside a git
+  run the launcher reads the agent tool's local plugin registration and cache
+  for the installed plugin copy, falling back to `claude plugin list --json`
+  or `codex plugin list --json` when those local records are missing,
+  malformed or ambiguous. An update therefore reaches the job and command
+  without a new install (`runtime/launcher.ts`). It refuses to run a script that lives inside a git
   checkout, which a worktree cleanup could remove. For a job it also checks
   that the copy is a released one before the job runs anything from it
   (`runtime/released-copy.ts`, copied beside the launcher). It computes the
@@ -370,8 +371,9 @@ development and shipped as a version.
   headless pass on the follow-up command, with the host's `drive.pass_args`
   (a Codex account's: `drive.codex_bypass` and `drive.codex_pass_args`, as
   the launch record keeps them) and under the pass deadline; for a pickup it starts the account's agent
-  as a headless pass on `/jig:do-item <key>` (or `work-batch` for a served
-  batch), keeping its served-person claim context. It records the exit
+  as a headless pass on `/jig:do-item` (or `work-batch` for a served
+  batch), with the item's key in the prompt's launch details, keeping its
+  served-person claim context. It records the exit
   every way, with the last question of a follow-up pass that stopped short
   of done; first it records what the pass used, one row per launch, its
   tokens by kind read through the harness's `usage` operation, on a

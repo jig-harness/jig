@@ -73,6 +73,7 @@ export function wakingWorker(
   setup: Omit<WorkerData, "database" | "jobs">,
   recheckMs = RECHECK_MS,
   onTelemetry?: (message: TelemetryMessage) => void,
+  onWake?: (job: string, delayMs?: number) => void,
 ): { readonly changes: ChangeWaitPort; readonly runner: JobRunner } {
   const changes = processChanges(ports, recheckMs);
   const runner = workerRunner(
@@ -81,6 +82,7 @@ export function wakingWorker(
     setup,
     changes.moved,
     onTelemetry,
+    onWake,
   );
   return { changes, runner };
 }

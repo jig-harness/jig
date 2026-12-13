@@ -804,8 +804,9 @@ it("tells a follow-up's pass how to record an arm still pending", () => {
   });
   const prompt = followupPassArgv(record, []).at(-1) ?? "";
   expect(prompt).toContain(
-    `dispatch result ${record.id} earlier-token waits --until <when to look again> --reason pending --arm`,
+    "<result-cmd> waits --until <when to look again> --reason pending --arm",
   );
+  expect(prompt).toContain(`dispatch result ${record.id} earlier-token`);
   expect(prompt).toContain("dispatch.followup_within");
   expect(prompt).toContain(
     "the link of the deploy run it waits for (https://github.com/<owner>/<repo>/actions/runs/<id>)",
@@ -842,7 +843,9 @@ it("runs the plugin's follow-up skill where the follow-up stage is on and the re
   const record = readRecord(String(launched?.record), dispatchState(w));
   expect(record?.command).toBe(DEFAULT_FOLLOWUP_COMMAND);
   await waitFor("the pass", () => claudeRuns(w).length === 1);
-  expect(claudeRuns(w)[0]?.argv.at(-1)).toContain("/jig:followup 9");
+  const prompt = claudeRuns(w)[0]?.argv.at(-1) ?? "";
+  expect(prompt.startsWith("/jig:followup\n")).toBe(true);
+  expect(prompt).toContain("Pull request: #9");
   expect(mergedListings(w).length).toBeGreaterThan(0);
 }, 240_000);
 

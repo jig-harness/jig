@@ -89,6 +89,9 @@ export async function startDriverObservation(
   active = { path, value };
 }
 
+const CAPTURE_POLL_MS = 250;
+const STEADY_POLL_MS = 2000;
+
 /** Persist the unknown spawn interval before run() can start any child. */
 export async function runObservedPass(
   argv: string[],
@@ -98,18 +101,24 @@ export async function runObservedPass(
   const acquisition = active;
   if (acquisition === null) return run(argv, options);
   acquisition.value.pending = true;
+  let lastPublished = JSON.stringify(acquisition.value);
   publish(acquisition.path, acquisition.value);
+  const publishIfChanged = (): void => {
+    const next = JSON.stringify(acquisition.value);
+    if (next === lastPublished) return;
+    publish(acquisition.path, acquisition.value);
+    lastPublished = next;
+  };
   let childPid: number | undefined;
   let childGone = false;
   let captured = false;
+  let stopped = false;
   let sampling: Promise<void> | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
   const sample = (): Promise<void> => {
     if (sampling !== null) return sampling;
     sampling = (async () => {
       if (childPid === undefined) return;
-      // Keep the previous snapshot unusable throughout a new read or publication.
-      acquisition.value.pending = true;
-      publish(acquisition.path, acquisition.value);
       const rows = await table();
       if (rows === null) {
         acquisition.value.uncertain = true;
@@ -123,22 +132,33 @@ export async function runObservedPass(
         acquisition.value.pending = !captured;
         // An absent root cannot clear a launch we never captured.
       }
-      publish(acquisition.path, acquisition.value);
+      publishIfChanged();
     })().finally(() => {
       sampling = null;
     });
     return sampling;
   };
-  const timer = setInterval(() => {
-    void sample().catch((error) => {
-      acquisition.value.uncertain = true;
-      swallow(
-        error,
-        "pass observation could not be refreshed; crash recovery remains unknown",
-      );
-    });
-  }, 250);
-  timer.unref();
+  const schedule = (): void => {
+    if (stopped) return;
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(
+      () => {
+        timer = null;
+        void sample()
+          .catch((error) => {
+            acquisition.value.uncertain = true;
+            publishIfChanged();
+            swallow(
+              error,
+              "pass observation could not be refreshed; crash recovery remains unknown",
+            );
+          })
+          .finally(schedule);
+      },
+      captured ? STEADY_POLL_MS : CAPTURE_POLL_MS,
+    );
+    timer.unref();
+  };
   try {
     return await run(argv, {
       ...options,
@@ -147,19 +167,23 @@ export async function runObservedPass(
         void handle.exited.then(() => {
           childGone = true;
         });
-        void sample().catch((error) => {
-          acquisition.value.uncertain = true;
-          swallow(error, "pass identity could not be retained");
-        });
         options.onSpawn?.(handle);
+        void sample()
+          .catch((error) => {
+            acquisition.value.uncertain = true;
+            publishIfChanged();
+            swallow(error, "pass identity could not be retained");
+          })
+          .finally(schedule);
       },
     });
   } finally {
-    clearInterval(timer);
+    stopped = true;
+    if (timer !== null) clearTimeout(timer);
     if (sampling !== null) await sampling;
     if (childPid !== undefined && !captured) {
       acquisition.value.uncertain = true;
-      publish(acquisition.path, acquisition.value);
+      publishIfChanged();
     }
   }
 }

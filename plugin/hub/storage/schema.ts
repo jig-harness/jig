@@ -293,6 +293,11 @@ export const webhookDeliveries = sqliteTable(
       table.bodyHash,
     ),
     index("webhook_deliveries_received").on(table.partition, table.receivedAt),
+    // Cross-partition covering index for health source recency queries (`GROUP BY source`).
+    index("webhook_deliveries_source_received").on(
+      table.source,
+      table.receivedAt,
+    ),
   ],
 );
 
