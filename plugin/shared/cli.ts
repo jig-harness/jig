@@ -279,6 +279,9 @@ async function executeInCliScope(
   }
 }
 
+/** The exit code of a command line the parser refuses. */
+export const USAGE_EXIT = 2;
+
 /**
  * Exit codes travel as exceptions so `main()` can return them in one place.
  * `cause` keeps the failure that led to the exit, for `JIG_LOG=debug`.

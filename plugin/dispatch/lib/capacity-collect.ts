@@ -40,10 +40,9 @@ import {
 import { readReviewUsage } from "./review-usage-db.ts";
 import { readUsageReading } from "./usage-windows.ts";
 import { accountWall } from "./walls.ts";
+import { CAPACITY_DAYS } from "./command-constants.ts";
 
 const DAY_MS = 86_400_000;
-/** The window's default length, in days. */
-export const CAPACITY_DAYS = 14;
 
 export type CapacityCode =
   | "unreadable"

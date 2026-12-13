@@ -17,7 +17,14 @@
  * from the process supervisor, a bounded way to run a command.
  */
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import {
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  statSync,
+} from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 
 /** A step of the check that could not be done; it ends as the refusal `unverifiable`. */
@@ -51,6 +58,8 @@ export interface CopyToCheck {
   version?: string;
   /** The tool loads the plugin from a local folder, not from a release. */
   inPlace: boolean;
+  /** Optional local marketplace reader supplied by the launcher to avoid a tool-CLI spawn. */
+  localMarketplace?: () => { root: string; git: boolean } | null;
 }
 
 /** What a finished command printed. */
@@ -183,6 +192,157 @@ function jigMarketplace(list: unknown): { root: string; git: boolean } | null {
     entry.source === "github" ||
     entry.marketplaceSource?.sourceType === "git";
   return { root, git };
+}
+
+/** Where an install's plugin lives; in place when Claude Code loads it from a local folder. */
+export type LocalInstall = {
+  directory: string;
+  inPlace: boolean;
+  version?: string;
+};
+
+const LOCAL_PLUGIN_ID = "jig@jig";
+const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
+
+/** Standalone plain-object check: `released-copy.ts` is copied beside `launcher.ts` with `node:` imports only. */
+function mappingOf(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/** Records why a local manifest read fell back to the agent CLI when `JIG_DEBUG` is set. */
+function debugFallback(error: unknown, why: string): null {
+  if (process.env.JIG_DEBUG) {
+    const detail = error instanceof Error ? error.message : String(error);
+    console.error(`jig launcher: ${why} (${detail}); falling back to CLI`);
+  }
+  return null;
+}
+
+function homeOf(env: NodeJS.ProcessEnv): string {
+  return (
+    (process.platform === "win32" ? env.USERPROFILE || env.HOME : env.HOME) ||
+    homedir()
+  );
+}
+
+function claudePluginsDir(env: NodeJS.ProcessEnv): string {
+  return (
+    env.CLAUDE_CODE_PLUGIN_CACHE_DIR ||
+    join(env.CLAUDE_CONFIG_DIR || join(homeOf(env), ".claude"), "plugins")
+  );
+}
+
+function codexHomeOf(
+  codexHome: string | undefined,
+  env: NodeJS.ProcessEnv,
+): string {
+  return codexHome || env.CODEX_HOME || join(homeOf(env), ".codex");
+}
+
+/** Reads a regular file up to `MAX_MANIFEST_BYTES`; non-regular files (e.g. FIFOs) return null instead of blocking. */
+function readBoundedFile(path: string): string | null {
+  try {
+    const info = statSync(path);
+    if (!info.isFile() || info.size > MAX_MANIFEST_BYTES) return null;
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    return debugFallback(error, `cannot read ${path}`);
+  }
+}
+
+function readBoundedJson(path: string): Record<string, unknown> | null {
+  const text = readBoundedFile(path);
+  if (text === null) return null;
+  try {
+    return mappingOf(JSON.parse(text));
+  } catch (error) {
+    return debugFallback(error, `${path} is not valid JSON`);
+  }
+}
+
+function readCodexToml(home: string): Record<string, unknown> | null {
+  const path = join(home, "config.toml");
+  const text = readBoundedFile(path);
+  if (text === null || typeof Bun === "undefined") return null;
+  try {
+    return mappingOf(Bun.TOML.parse(text));
+  } catch (error) {
+    return debugFallback(error, `${path} is not valid TOML`);
+  }
+}
+
+/** Reads Claude Code's `known_marketplaces.json` directly; null when absent, malformed or missing `jig`. */
+export function readClaudeLocalMarketplace(
+  env: NodeJS.ProcessEnv = process.env,
+): { root: string; git: boolean } | null {
+  const data = readBoundedJson(
+    join(claudePluginsDir(env), "known_marketplaces.json"),
+  );
+  const entry = mappingOf(data?.jig);
+  if (entry === null) return null;
+  const root = entry.installLocation;
+  const source = mappingOf(entry.source)?.source;
+  if (typeof root !== "string" || !root || typeof source !== "string")
+    return null;
+  return { root, git: source === "git" || source === "github" };
+}
+
+/**
+ * Reads Claude Code's user-scope `jig@jig` install directly from
+ * `installed_plugins.json` (version 2). Requires `known_marketplaces.json` to
+ * confirm a Git marketplace unless `readFromFolder` is recorded directly, so
+ * a local-folder marketplace falls back to `claude plugin list --json`.
+ */
+export function readClaudeLocalInstall(
+  env: NodeJS.ProcessEnv = process.env,
+): LocalInstall | null {
+  const data = readBoundedJson(
+    join(claudePluginsDir(env), "installed_plugins.json"),
+  );
+  const plugins = data?.version === 2 ? mappingOf(data.plugins) : null;
+  if (plugins === null) return null;
+  const entries = plugins[LOCAL_PLUGIN_ID];
+  if (!Array.isArray(entries)) return null;
+  const entry = mappingOf(
+    entries.find((item) => mappingOf(item)?.scope === "user"),
+  );
+  if (entry === null) return null;
+  const version =
+    typeof entry.version === "string" && entry.version
+      ? { version: entry.version }
+      : {};
+  if (typeof entry.readFromFolder === "string" && entry.readFromFolder !== "")
+    return { directory: entry.readFromFolder, inPlace: true, ...version };
+  if (typeof entry.installPath !== "string" || entry.installPath === "")
+    return null;
+  const marketplace = readClaudeLocalMarketplace(env);
+  if (marketplace === null || !marketplace.git) return null;
+  return { directory: entry.installPath, inPlace: false, ...version };
+}
+
+/** Reads Codex's `jig` marketplace from `config.toml` and its cached clone; null falls back to the Codex CLI. */
+export function readCodexLocalMarketplace(
+  codexHome?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): { root: string; git: boolean } | null {
+  const home = codexHomeOf(codexHome, env);
+  const config = readCodexToml(home);
+  const entry = mappingOf(mappingOf(config?.marketplaces)?.jig);
+  if (entry === null || typeof entry.source_type !== "string") return null;
+  if (entry.source_type === "git") {
+    const candidate = join(home, ".tmp", "marketplaces", "jig");
+    try {
+      return isClone(candidate) ? { root: candidate, git: true } : null;
+    } catch (error) {
+      return debugFallback(error, `cannot inspect ${candidate}`);
+    }
+  }
+  return typeof entry.source === "string" && entry.source !== ""
+    ? { root: entry.source, git: false }
+    : null;
 }
 
 /** The newest commits whose trailers are read for a recorded version. */
@@ -333,18 +493,21 @@ async function marketplaceClone(
   run: Run,
   signal?: AbortSignal,
 ): Promise<string | Refusal> {
-  const { code, stdout, stderr } = await run(
-    [copy.program, "plugin", "marketplace", "list", "--json"],
-    30_000,
-    4 * 1024 * 1024,
-    undefined,
-    signal,
-  );
-  if (code !== 0)
-    throw new ReleaseCheckError(
-      `${copy.program} plugin marketplace list exited ${code}: ${stderr.trim()}`,
+  let marketplace = copy.localMarketplace?.() ?? null;
+  if (marketplace === null) {
+    const { code, stdout, stderr } = await run(
+      [copy.program, "plugin", "marketplace", "list", "--json"],
+      30_000,
+      4 * 1024 * 1024,
+      undefined,
+      signal,
     );
-  const marketplace = jigMarketplace(JSON.parse(stdout));
+    if (code !== 0)
+      throw new ReleaseCheckError(
+        `${copy.program} plugin marketplace list exited ${code}: ${stderr.trim()}`,
+      );
+    marketplace = jigMarketplace(JSON.parse(stdout));
+  }
   const missing = (why: string) =>
     refuse("no-release-record", `${why} for version ${version}; ${FIX}`);
   if (marketplace === null)

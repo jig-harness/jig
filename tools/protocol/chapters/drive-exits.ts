@@ -346,10 +346,12 @@ export function checkDriveExitPhrases(root: string) {
         [
           `**exit \`${DRIVE_EXIT.QUOTA_PARKED}\`,\n  QUOTA_PARKED**`,
           "## Session-budget honesty",
+          "references/session.md",
         ],
         [
           `\`drive.ts\` refuses that re-arm itself (exit \`${DRIVE_EXIT.QUOTA_PARKED}\`)`,
           "## Session-budget honesty",
+          "references/session.md",
         ],
         [
           `exit \`${DRIVE_EXIT.CONVERGED}\` inside the window → the drive already reached a terminal state`,
@@ -358,24 +360,28 @@ export function checkDriveExitPhrases(root: string) {
         [
           `| \`${TERMINAL_STATES.SESSION_LEASE_HELD?.exitCode}\` | Another live **session in your tree** holds the drive lease`,
           "### 6. Commit, then finish the round with *one* command",
+          "references/round-validate.md",
         ],
         [
           `| \`${TERMINAL_STATES.DRIVE_HELD_BY_OTHER_WORKTREE?.exitCode}\` | Another live **working tree** is driving this PR`,
           "### 6. Commit, then finish the round with *one* command",
+          "references/round-validate.md",
         ],
         [
           `| \`${TERMINAL_STATES.SESSION_LEASE_HELD?.exitCode}\` | Another live session holds this working tree's tree lease`,
           "### 5. Sync the base, then validate the cumulative tree — every round",
+          "references/round-validate.md",
         ],
         [
           `also refuses (exit \`${TERMINAL_STATES.PUSH_HELD?.exitCode}\`) while a mailbox \`hold-push\` directive`,
           "## Guardrails",
+          "references/guardrails.md",
         ],
       ] as const
-    ).map(([text, section]) => ({
-      file: "plugin/skills/drive-pr/SKILL.md",
-      text,
-      section,
-    })),
+    ).map((entry: readonly string[]) => {
+      // The third field names the reference a phrase's section lives in.
+      const [text = "", section = "", file = "SKILL.md"] = entry;
+      return { file: `plugin/skills/drive-pr/${file}`, text, section };
+    }),
   ]);
 }

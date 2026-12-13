@@ -13,9 +13,11 @@
 import { join } from "node:path";
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
-import { duration } from "./duration.ts";
+import { LOCAL_LOOP_DEFAULT_MS, localInterval } from "./duration.ts";
 import { type Checked, invalid, only } from "./machine-values.ts";
 import { stateRoot } from "../receipts.ts";
+
+export { LOCAL_LOOP_DEFAULT_MS };
 
 /** The local loop's settings. */
 export interface LocalLoopSettings {
@@ -25,33 +27,10 @@ export interface LocalLoopSettings {
   intervalMs: number;
 }
 
-/** How often the local loop runs when the file says nothing. */
-export const LOCAL_LOOP_DEFAULT_MS = 30_000;
-/** The shortest interval the loop takes: each run reads every launch record and the process table. */
-const LOCAL_LOOP_MIN_MS = 10_000;
-/** The longest: an hour, the longest step a crontab line keeps for an interval under a day that is not a divisor of one. */
-const LOCAL_LOOP_MAX_MS = 3_600_000;
-
 const DEFAULTS: LocalLoopSettings = {
   enabled: true,
   intervalMs: LOCAL_LOOP_DEFAULT_MS,
 };
-
-/** An interval for the loop, `where` naming the setting or option it came from: whole seconds, minutes or hours, from 10s to 1h. */
-export function localInterval(value: unknown, where: string): Checked<number> {
-  const ms = duration(value, where);
-  if (!ms.ok)
-    return invalid(
-      `${where} must be whole seconds, minutes or hours, such as 30s or 1m: ${String(value)}`,
-    );
-  if (ms.value < LOCAL_LOOP_MIN_MS)
-    return invalid(
-      `${where} must be at least ${LOCAL_LOOP_MIN_MS / 1000}s: ${String(value)}`,
-    );
-  if (ms.value > LOCAL_LOOP_MAX_MS)
-    return invalid(`${where} must be at most 1h: ${String(value)}`);
-  return ok(ms.value);
-}
 
 /** `local_loop` read: a flag, or a mapping with its `interval`. */
 export function localLoopSettings(value: unknown): Checked<LocalLoopSettings> {

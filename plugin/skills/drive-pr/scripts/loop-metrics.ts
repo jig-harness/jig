@@ -27,7 +27,7 @@
  * counterweight: the recorded, human-adjudicated defect-escape figure (or an
  * explicit "unmeasured" marker), pulled from `lib/escape-baseline.ts`.
  * A speed number surfacing alone invites optimizing convergence speed at the
- * expense of escaped defects — see `SKILL.md` § What the loop cost for the policy
+ * expense of escaped defects — see `references/loop-cost.md` for the policy
  * this enforces.
  *
  * Usage:
@@ -340,7 +340,7 @@ async function withConversationReversals(
  * unreadable root or a doc `readRecordedEscapeBaseline` cannot parse both
  * degrade to `null`, which `renderEscapeAnchor` turns into the explicit
  * "unmeasured" marker rather than an absent line. Speed numbers never print
- * without this pairing — see the module header and `SKILL.md` § What the loop cost.
+ * without this pairing — see the module header and `references/loop-cost.md`.
  */
 export async function resolveEscapeBaseline(): Promise<EscapeBaseline | null> {
   const r = await git(["rev-parse", "--show-toplevel"], { stderr: "ignore" });

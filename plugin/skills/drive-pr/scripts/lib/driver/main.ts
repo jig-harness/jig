@@ -553,8 +553,8 @@ async function drive(ctx: DriveContext): Promise<number> {
 
   // The dial reaches the pass the same way $DRIVE_PR_REFLECT_DUE does, and for
   // the same reason: nothing here can read a session's context usage, so this
-  // is an INSTRUCTION to the agent, not a guard over it. SKILL.md § Handing
-  // off before you degrade makes acting on it part of the round; a control
+  // is an INSTRUCTION to the agent, not a guard over it. references/session.md §
+  // Handing off before you degrade makes acting on it part of the round; a control
   // loop cannot.
   process.env.DRIVE_PR_HANDOFF_AT = handoffAt;
 

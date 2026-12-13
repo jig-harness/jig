@@ -33,6 +33,23 @@ import {
   upgradesFirst,
 } from "../launcher.ts";
 
+/** Keeps launcher tests from reading the host's real Claude/Codex registries or Jig state. */
+function isolatedEnv(
+  root: string,
+  extra: NodeJS.ProcessEnv = {},
+): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    HOME: root,
+    USERPROFILE: root,
+    JIG_HOME: join(root, ".jig"),
+    CLAUDE_CONFIG_DIR: join(root, ".claude"),
+    CLAUDE_CODE_PLUGIN_CACHE_DIR: undefined,
+    CODEX_HOME: join(root, ".codex"),
+    ...extra,
+  };
+}
+
 /** The launcher as install leaves it: its file, the release check beside it and its startup config, alone. */
 function installedLauncher(root: string): { launcher: string; config: string } {
   const directory = join(root, "launcher");
@@ -471,7 +488,7 @@ test.skipIf(skipsOnWindows("powershell", "signals are POSIX"))(
         "--",
         "gc",
       ],
-      { stdout: "pipe", stderr: "pipe" },
+      { env: isolatedEnv(root), stdout: "pipe", stderr: "pipe" },
     );
     const tool = Number(await readWhenWritten(pidFile));
     const started = Date.now();
@@ -564,7 +581,12 @@ test.skipIf(
           "gc",
           "--scheduled",
         ],
-        { stdout: "pipe", stderr: "pipe", timeout: 30000 },
+        {
+          env: isolatedEnv(root),
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 30000,
+        },
       );
     };
     const first = start(before);
@@ -597,7 +619,12 @@ test.skipIf(
       "--",
       "gc",
     ],
-    { stdout: "pipe", stderr: "pipe", timeout: 30000 },
+    {
+      env: isolatedEnv(root),
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 30000,
+    },
   );
   expectSpawnExit(result, 1);
   expect(result.stderr.toString()).toContain("run jig install again");
@@ -649,12 +676,11 @@ test.skipIf(
           "--scheduled",
         ],
         {
-          env: {
-            ...process.env,
+          env: isolatedEnv(root, {
             JIG_LAUNCHER_ROLE: role,
             JIG_SCHEDULED_UPGRADE:
               '{"outcome":"updated","detail":"stale","at":"x"}',
-          },
+          }),
           stdout: "pipe",
           stderr: "pipe",
           timeout: 30000,
@@ -736,12 +762,11 @@ else require("node:fs").appendFileSync(${JSON.stringify(log)}, (process.env.JIG_
             ...job,
           ],
           {
-            env: {
-              ...process.env,
+            env: isolatedEnv(root, {
               JIG_LAUNCHER_ROLE: undefined,
               JIG_STARTED_BY: undefined,
               ...env,
-            },
+            }),
             stdout: "pipe",
             stderr: "pipe",
             timeout: 30000,
@@ -809,7 +834,12 @@ else fs.appendFileSync(${JSON.stringify(log)}, (process.env.JIG_SCHEDULED_UPGRAD
           "gc",
           "--scheduled",
         ],
-        { stdout: "pipe", stderr: "pipe", timeout: 30000 },
+        {
+          env: isolatedEnv(root),
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 30000,
+        },
       );
       expectSpawnExit(result, 0);
       const raw = readFileSync(log, "utf8").trim().split("\n").at(-1) as string;

@@ -30,6 +30,23 @@ const POSIX = skipsOnWindows(
   "modes, links and signals are POSIX",
 );
 
+/** Keeps launcher tests from reading the host's real Claude/Codex registries or Jig state. */
+function isolatedEnv(
+  root: string,
+  extra: NodeJS.ProcessEnv = {},
+): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    HOME: root,
+    USERPROFILE: root,
+    JIG_HOME: join(root, ".jig"),
+    CLAUDE_CONFIG_DIR: join(root, ".claude"),
+    CLAUDE_CODE_PLUGIN_CACHE_DIR: undefined,
+    CODEX_HOME: join(root, ".codex"),
+    ...extra,
+  };
+}
+
 /** A scratch directory, resolved so every path a child prints is the one a test names. */
 function scratch(): string {
   return realpathSync(mkdtempSync(join(tmpdir(), "released-copy-")));
@@ -131,7 +148,7 @@ function scene(channel = true): Scene {
           "--scheduled",
         ],
         {
-          env: { ...process.env, JIG_LAUNCHER_ROLE: role },
+          env: isolatedEnv(root, { JIG_LAUNCHER_ROLE: role }),
           stdout: "pipe",
           stderr: "pipe",
           timeout: 60_000,
@@ -269,7 +286,12 @@ test.skipIf(POSIX)(
         "gc",
         "--scheduled",
       ],
-      { stdout: "pipe", stderr: "pipe", timeout: 60_000 },
+      {
+        env: isolatedEnv(s.root),
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 60_000,
+      },
     );
     expectSpawnExit(result, 1);
     expect(stderrOf(result)).toContain("refused loaded-in-place");
@@ -464,15 +486,14 @@ test.skipIf(POSIX)(
         "--scheduled",
       ],
       {
-        env: {
-          ...process.env,
+        env: isolatedEnv(s.root, {
           GIT_DIR: elsewhere,
           GIT_INDEX_FILE: join(elsewhere, "index"),
           GIT_CONFIG_COUNT: "1",
           GIT_CONFIG_KEY_0: "core.bare",
           GIT_CONFIG_VALUE_0: "nonsense",
           GIT_OBJECT_DIRECTORY: elsewhere,
-        },
+        }),
         stdout: "pipe",
         stderr: "pipe",
         timeout: 60_000,

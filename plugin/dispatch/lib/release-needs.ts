@@ -6,6 +6,9 @@ import { inTransaction, stateDb } from "./state.ts";
 import { SHARED_RELEASE_LIMIT } from "../../shared/records/release-tags.ts";
 import { releaseActions, type ReleasePolicy } from "./release-groups.ts";
 import type { Action, MarkedPr } from "./types.ts";
+import type { OwedPlanState } from "./command-constants.ts";
+
+export type { OwedPlanState };
 
 /** The prefix of the repository's release tags, as the changelog skill reads it: `changelog.tag_prefix`, else `v`. */
 export function tagPrefixOf(values: Record<string, unknown>): string {
@@ -22,20 +25,6 @@ export function releasePolicyOf(
     noReruns: valueAt(values, "changelog.release.rerun_failed_gates") === 0,
   };
 }
-
-/**
- * The tag plan's states (`tag.ts`) a follow-up records a version owed under:
- * every required check passed (`ready`), one failed with no retry left
- * (`failed`), or the version is outside automatic tagging (`manual`,
- * `imported`).
- */
-export const OWED_PLAN_STATES = [
-  "ready",
-  "failed",
-  "manual",
-  "imported",
-] as const;
-export type OwedPlanState = (typeof OWED_PLAN_STATES)[number];
 
 export interface ReleaseNeed {
   tag: string;
