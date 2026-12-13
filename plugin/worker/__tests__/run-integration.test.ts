@@ -817,6 +817,9 @@ describe("jig worker run end-to-end", () => {
     expect(codexArgv).toContain(
       '[-c]\n[shell_environment_policy.inherit="core"]',
     );
+    // The account configuration's own `shell_environment_policy.set` applies
+    // after `inherit`, so the core set is also the policy's whitelist.
+    expect(codexArgv).toContain("shell_environment_policy.include_only=");
     expect(codexArgv).not.toContain("dangerously-bypass");
     // Codex declares a read-only sandbox, so its read-only worker has a shell.
     const codexPrompt = readFileSync(

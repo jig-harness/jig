@@ -19,8 +19,8 @@ release: minor
 ### Fixed
 
 - A read-only Codex worker's shell no longer inherits the worker's
-  environment, which could carry a provider credential: it gets Codex's core
-  variables (`HOME`, `PATH`, the user's and temporary directory's names) and
-  whatever the account's own Codex configuration sets in its shell policy,
-  which Jig reads as host configuration. Files the user can read stay
-  readable to it, as they are to a `Read` tool.
+  environment, which could carry a provider credential: it gets only Codex's
+  core variables (`HOME`, `PATH`, the user's and temporary directory's
+  names). The shell policy's whitelist is that same set, so a value the
+  account's own Codex configuration adds to its shell policy is refused too.
+  Files the user can read stay readable to it, as they are to a `Read` tool.

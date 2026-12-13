@@ -500,11 +500,64 @@ function buildClaudeCommand(input: HarnessCommandInput): HarnessCommandSpec {
 }
 
 /**
- * In `--mode ro` the worker's shell inherits only Codex's core variables
- * (`HOME`, `PATH`, the user's and temporary directory's names), never the
- * process's own environment, which can carry a provider credential.
+ * Codex's core variables, the ones `shell_environment_policy.inherit="core"`
+ * keeps on this platform: `HOME`, `PATH`, the user's and temporary
+ * directory's names, and the shell's locale, plus on Windows the variables
+ * its sandbox keeps.
+ *
+ * `inherit="core"` alone does not keep the account configuration out: Codex
+ * applies that configuration's own `shell_environment_policy.set` after the
+ * inherited set, so a credential a host sets there would reach the shell.
+ * `include_only` is a whitelist over everything the policy would pass, so
+ * naming the core set here gives the shell those variables and nothing else.
  */
-const CODEX_RO_SHELL_ENV = 'shell_environment_policy.inherit="core"';
+const CODEX_CORE_VARIABLES: readonly string[] =
+  process.platform === "win32"
+    ? [
+        "ALLUSERSPROFILE",
+        "APPDATA",
+        "COMMONPROGRAMFILES",
+        "COMMONPROGRAMFILES(X86)",
+        "COMPUTERNAME",
+        "COMSPEC",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "LOCALAPPDATA",
+        "NUMBER_OF_PROCESSORS",
+        "OS",
+        "PATH",
+        "PATHEXT",
+        "PROCESSOR_ARCHITECTURE",
+        "PROGRAMDATA",
+        "PROGRAMFILES",
+        "PROGRAMFILES(X86)",
+        "PUBLIC",
+        "SYSTEMDRIVE",
+        "SYSTEMROOT",
+        "TEMP",
+        "TMP",
+        "USERDOMAIN",
+        "USERNAME",
+        "USERPROFILE",
+        "WINDIR",
+      ]
+    : [
+        "HOME",
+        "LANG",
+        "LOGNAME",
+        "PATH",
+        "SHELL",
+        "USER",
+        "TMPDIR",
+        "TMP",
+        "TEMP",
+      ];
+
+/** In `--mode ro` the worker's shell gets Codex's core variables and no other. */
+const CODEX_RO_SHELL_ENV = [
+  'shell_environment_policy.inherit="core"',
+  `shell_environment_policy.include_only=[${CODEX_CORE_VARIABLES.map((name) => JSON.stringify(name)).join(", ")}]`,
+] as const;
 
 function buildCodexCommand(input: HarnessCommandInput): HarnessCommandSpec {
   // Never pass `--dangerously-bypass-approvals-and-sandbox` in `--mode ro`:
@@ -517,7 +570,11 @@ function buildCodexCommand(input: HarnessCommandInput): HarnessCommandSpec {
     input.mode === "ro" ? "read-only" : "workspace-write",
   ];
   if (input.mode === "ro")
-    argv.push("-c", "mcp_servers={}", "-c", CODEX_RO_SHELL_ENV);
+    argv.push(
+      "-c",
+      "mcp_servers={}",
+      ...CODEX_RO_SHELL_ENV.flatMap((setting) => ["-c", setting]),
+    );
   if (input.model !== null) argv.push("-m", input.model);
   if (input.effort !== null)
     argv.push("-c", `model_reasoning_effort="${input.effort}"`);

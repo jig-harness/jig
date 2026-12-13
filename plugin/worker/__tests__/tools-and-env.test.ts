@@ -168,6 +168,16 @@ describe("per-harness command and policy builders", () => {
     expect(spec.argv).not.toContain(
       "--dangerously-bypass-approvals-and-sandbox",
     );
+    // The account configuration can add variables to the shell
+    // (`shell_environment_policy.set`), so the read-only worker names the
+    // core set as the policy's whitelist.
+    const includeOnly = spec.argv.find((arg) =>
+      arg.startsWith("shell_environment_policy.include_only="),
+    );
+    expect(includeOnly).toBeDefined();
+    expect(includeOnly).toContain('"HOME"');
+    expect(includeOnly).toContain('"PATH"');
+    expect(includeOnly).not.toContain('"*"');
     expect(spec.argv.at(-1)).toBe("-");
     expect(spec.stdin).toBe("inspect foo");
   });

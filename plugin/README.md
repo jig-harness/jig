@@ -2506,13 +2506,12 @@ shell is given only where something other than the tool list stops writes.
 Each harness declares whether it has such a sandbox (its `readOnlySandbox`
 capability), as it declares its other capabilities; the worker reads the
 declaration, and only a harness whose worker command starts in that sandbox
-is given the shell. On Codex the shell inherits Codex's core variables
-(`HOME`, `PATH`, and the user's and temporary directory's names) and
-whatever the account's own Codex configuration sets in its shell policy,
-never the worker's own environment, so the credential Jig injects for a
-provider account does not reach it through the environment. Files the user
-can read stay readable to the shell, as they are to a `Read` tool, and the
-sandbox turns networking off. On every harness the clean-tree check still
+is given the shell. On Codex the shell inherits only Codex's core variables
+(`HOME`, `PATH`, and the user's and temporary directory's names), never the
+worker's own environment and never a value the account's own Codex
+configuration sets in its shell policy, so no credential reaches it through
+the environment. Files the user can read stay readable to the shell, as they
+are to a `Read` tool, and the sandbox turns networking off. On every harness the clean-tree check still
 runs after the worker and fails a run that changed a tracked or non-ignored
 untracked file, gitignored caches aside: it is the backstop behind the
 sandbox and the tool list alike.
