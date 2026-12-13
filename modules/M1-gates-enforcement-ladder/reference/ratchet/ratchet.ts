@@ -30,7 +30,6 @@
 // grew or a rule was loosened, 2 could not check: a usage or configuration
 // error, or no merge base in CI.
 import {
-  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -39,10 +38,10 @@ import {
   symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
+import { delimiter, join, relative, resolve, sep } from "node:path";
 import { cli } from "../../../../lib/cli.ts";
 import { couldNotCheck } from "../../../../lib/findings.ts";
-import { LEAKY_GIT_ENV } from "../../../../plugin/shared/guarded-git-spawn.ts";
+import { lostCounts } from "./ratchet-json.ts";
 
 export { parseCountsJson } from "./ratchet-json.ts";
 export {
@@ -118,17 +117,6 @@ export function parseTsc(stdout: string): Counts {
   return counts;
 }
 
-function cleanEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env))
-    if (
-      v !== undefined &&
-      !(LEAKY_GIT_ENV as readonly string[]).includes(k.toUpperCase())
-    )
-      env[k] = v;
-  return env;
-}
-
 /**
  * Run a command in `cwd`. Like a package script, a bare command name is found
  * in the tree's `node_modules/.bin` before `PATH`.
@@ -165,46 +153,25 @@ function listedFiles(tree: string, options: string[]): string[] {
   return [...new Set(r.stdout.split("\0").filter(Boolean))];
 }
 
-function grepCounts(
+function measureOne(
   tree: string,
-  patterns: Record<string, string>,
-  files?: string,
-): Counts {
-  const counts: Counts = new Map();
-  const listed = listedFiles(tree, ["-co", "--exclude-standard"]);
-  const res = Object.entries(patterns).map(
-    ([rule, re]) => [rule, new RegExp(re, "g")] as const,
-  );
-  const only = new RegExp(files ?? "");
-  const candidates = listed.filter(
-    (f) =>
-      f &&
-      only.test(f) &&
-      !f.includes("/fixtures/") &&
-      !f.startsWith("node_modules/"),
-  );
-  for (const file of candidates) {
-    const text = readable(tree, file) ?? "";
-    for (const [rule, re] of res) {
-      const n = text.match(re)?.length ?? 0;
-      if (n) add(counts, rule, file, n);
-    }
-  }
-  return counts;
-}
-
-function measureOne(tree: string, c: Counter, historical: boolean): Measured {
+  c: Counter,
+  historical: boolean,
+  getListed: () => string[],
+  textCache: Map<string, string>,
+): Measured {
   if (c.format === "file-lines") {
-    const counts = fileLineCounts(
-      tree,
-      listedFiles(tree, ["-co", "--exclude-standard"]),
-      c,
-      historical,
-    );
+    const counts = fileLineCounts(tree, getListed(), c, historical);
     return { ratcheted: counts, all: counts };
   }
   if (c.format === "grep") {
-    const counts = grepCounts(tree, c.patterns, c.files);
+    const counts = grepCountsWithCache(
+      tree,
+      getListed(),
+      c.patterns,
+      c.files,
+      textCache,
+    );
     return { ratcheted: counts, all: counts };
   }
   // A json command is told it measures a merge base, which may predate the
@@ -214,27 +181,7 @@ function measureOne(tree: string, c: Counter, historical: boolean): Measured {
     tree,
     c.format === "json" && historical ? { RATCHET_HISTORICAL: "1" } : {},
   );
-  if (c.format === "json") {
-    if (r.code !== 0)
-      throw new CountsError(
-        `${c.name}: ${c.command.join(" ")} exited ${r.code}:\n${r.stdout}${r.stderr}`,
-      );
-    const counts = parseCountsJson(r.stdout);
-    return { ratcheted: counts, all: counts };
-  }
-  if (c.format === "biome-json") {
-    if (!r.stdout.trim())
-      throw new Error(`${c.name}: no output from ${c.command.join(" ")}`);
-    return parseBiome(r.stdout);
-  }
-  const counts = parseTsc(r.stdout);
-  // A configuration error (an unknown project, a bad option) also exits
-  // non-zero, but names no file; read as zero findings it would pass forever.
-  if (r.code !== 0 && counts.size === 0)
-    throw new Error(
-      `${c.name}: ${c.command.join(" ")} failed without findings:\n${r.stdout}${r.stderr}`,
-    );
-  return { ratcheted: counts, all: counts };
+  return interpretCommandResult(c, r, parseBiome, parseTsc);
 }
 
 /**
@@ -246,14 +193,33 @@ export function measure(
   counters: Counter[],
   historical = false,
 ): Map<string, Measured> {
+  let cached: string[] | undefined;
+  const getListed = () =>
+    (cached ??= listedFiles(tree, ["-co", "--exclude-standard"]));
+  const textCache = new Map<string, string>();
   return new Map(
-    counters.map((c) => [c.name, measureOne(tree, c, historical)]),
+    counters.map((c) => [
+      c.name,
+      measureOne(tree, c, historical, getListed, textCache),
+    ]),
   );
 }
 
+import {
+  canShortCircuitSameTree,
+  cleanEnv,
+  configOrSupportChanged,
+  copyHeadConfiguration,
+  EXPORT_HEAD_ENV,
+  grepCountsWithCache,
+  HEAD_CACHE_ENV,
+  interpretCommandResult,
+  measureTreeAsync,
+  ownMeasurementCounters,
+  runAsync,
+} from "./ratchet-fast.ts";
 import { fileLineCounts } from "./ratchet-file-lines.ts";
-import { CountsError, lostCounts, parseCountsJson } from "./ratchet-json.ts";
-import { readable, record } from "./ratchet-common.ts";
+import { record } from "./ratchet-common.ts";
 import {
   loosened,
   ordering,
@@ -529,58 +495,56 @@ interface BaseMeasurement {
   ordering: Map<string, Map<string, string[]> | undefined>;
 }
 
-function measureOwn(
+async function measureAllAsync(
   tree: string,
   counters: Counter[],
-): Map<string, Measured | Error> {
-  const out = new Map<string, Measured | Error>();
-  for (const c of counters) {
-    try {
-      out.set(c.name, measureOne(tree, c, true));
-    } catch (error) {
-      out.set(
-        c.name,
-        error instanceof Error ? error : new Error(String(error)),
-      );
-    }
-  }
-  return out;
+  historical: boolean,
+  headCacheDir?: string,
+  exportHeadDir?: string,
+): Promise<Map<string, Measured>> {
+  const raw = await measureTreeAsync(tree, counters, {
+    historical,
+    catchErrors: false,
+    headCacheDir,
+    exportHeadDir,
+    listedFiles: (dir) => listedFiles(dir, ["-co", "--exclude-standard"]),
+    parseBiome,
+    parseTsc,
+  });
+  return raw as Map<string, Measured>;
 }
 
-/** Give `tree` the head's configuration and support files. */
-function copyHeadConfiguration(
-  root: string,
+async function measureOwn(
   tree: string,
-  config: RatchetConfig,
-) {
-  const paths = [
-    ...config.configs.map((c) => c.path),
-    ...(config.support ?? []),
-  ];
-  for (const p of paths) {
-    rmSync(join(tree, p), { recursive: true, force: true });
-    if (!existsSync(join(root, p))) continue;
-    mkdirSync(dirname(join(tree, p)), { recursive: true });
-    cpSync(join(root, p), join(tree, p), { recursive: true });
-  }
+  counters: Counter[],
+): Promise<Map<string, Measured | Error>> {
+  return measureTreeAsync(tree, ownMeasurementCounters(counters), {
+    historical: true,
+    catchErrors: true,
+    listedFiles: (dir) => listedFiles(dir, ["-co", "--exclude-standard"]),
+    parseBiome,
+    parseTsc,
+  });
 }
 
 /**
- * Check out `commit` beside the repository and measure it twice: with its own
- * configuration, then with the head's configuration, support files and
- * dependencies. Repository hooks and large-file filters do not run.
+ * Check out `commit` beside the repository and measure it with the head's
+ * configuration, support files and dependencies — and before copying them,
+ * with its own configuration whenever any config or support path changed.
+ * Repository hooks and large-file filters do not run.
  */
-function measureBase(
+async function measureBase(
   root: string,
   commit: string,
   config: RatchetConfig,
-): BaseMeasurement {
+  needOwn: boolean,
+): Promise<BaseMeasurement> {
   const scratch = mkdtempSync(join(tmpdir(), "ratchet-"));
   const tree = join(scratch, "base");
   const hooks = join(scratch, "no-hooks");
   mkdirSync(hooks);
   git(["worktree", "prune"], root);
-  const added = run(
+  const added = await runAsync(
     [
       "git",
       "-c",
@@ -614,10 +578,18 @@ function measureBase(
     const orderingMap = new Map(
       config.configs.map((c) => [c.path, ordering(c.kind, tree, c.path)]),
     );
-    const own = measureOwn(tree, config.counters);
-    copyHeadConfiguration(root, tree, config);
+    let own: Map<string, Measured | Error>;
+    let counts: Map<string, Measured>;
+    if (needOwn) {
+      own = await measureOwn(tree, config.counters);
+      copyHeadConfiguration(root, tree, config);
+      counts = await measureAllAsync(tree, config.counters, true);
+    } else {
+      counts = await measureAllAsync(tree, config.counters, true);
+      own = new Map(counts);
+    }
     return {
-      counts: measure(tree, config.counters, true),
+      counts,
       own,
       strictness: strictnessMap,
       unranked: unrankedMap,
@@ -915,7 +887,11 @@ function baseOf(root: string, baseRef: string): string | undefined {
   return git(["merge-base", baseRef, ...heads], root);
 }
 
-function main(args: string[]): number {
+function passLine(mergeBase: string, config: RatchetConfig): string {
+  return `ratchet: no count grew and no rule loosened without a Ratchet-Loosen trailer against ${mergeBase.slice(0, 12)} (${config.counters.length} counters: ${config.counters.map((c) => c.name).join(", ")})`;
+}
+
+async function main(args: string[]): Promise<number> {
   const opts = options(args);
   const top = git(["rev-parse", "--show-toplevel"], process.cwd());
   if (!top) throw new Error("not inside a git repository");
@@ -924,15 +900,31 @@ function main(args: string[]): number {
   const root = resolve(top);
   const configPath = resolve(opts.configPath);
   const config = loadConfig(configPath);
-  const head = measure(root, config.counters);
   if (opts.report) {
-    printReport(head);
+    printReport(await measureAllAsync(root, config.counters, false));
     return 0;
   }
   const mergeBase = baseOf(root, opts.baseRef);
   if (!mergeBase) return missingBase(opts.baseRef);
 
-  const base = measureBase(root, mergeBase, config);
+  const headCacheDir = process.env[HEAD_CACHE_ENV];
+  const exportHeadDir = process.env[EXPORT_HEAD_ENV];
+  if (canShortCircuitSameTree(root, mergeBase, configPath, git)) {
+    await measureAllAsync(
+      root,
+      config.counters,
+      false,
+      headCacheDir,
+      exportHeadDir,
+    );
+    console.log(passLine(mergeBase, config));
+    return 0;
+  }
+  const needOwn = configOrSupportChanged(root, mergeBase, config, git);
+  const [head, base] = await Promise.all([
+    measureAllAsync(root, config.counters, false, headCacheDir, exportHeadDir),
+    measureBase(root, mergeBase, config, needOwn),
+  ]);
   const ratcheted = (m: Map<string, Measured>) =>
     new Map([...m].map(([name, v]) => [name, v.ratcheted]));
   const tsc = config.counters
@@ -986,9 +978,7 @@ function main(args: string[]): number {
 
   report({ promote, waived, grew, loose });
   if (grew.length || loose.length) return 1;
-  console.log(
-    `ratchet: no count grew and no rule loosened without a Ratchet-Loosen trailer against ${mergeBase.slice(0, 12)} (${config.counters.length} counters: ${config.counters.map((c) => c.name).join(", ")})`,
-  );
+  console.log(passLine(mergeBase, config));
   return 0;
 }
 

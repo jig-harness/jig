@@ -65,6 +65,8 @@ export interface Parsed {
   destructures: Set<string>;
   /** Every string literal it holds, and those of the JSON data it imports: the titles a computed title may take. */
   strings: Set<string>;
+  /** Identifier names present in the parsed file, for skipping fruitless declaration walks. */
+  identifiers: Set<string>;
 }
 
 const escapeRegex = (text: string) =>
@@ -112,16 +114,22 @@ const isNode = (value: unknown): value is AstNode =>
   value !== null &&
   typeof (value as { type?: unknown }).type === "string";
 
-/** A node's child nodes, in source order. */
-const childrenOf = (node: AstNode): AstNode[] =>
-  Object.entries(node)
-    .filter(([key]) => key !== "parent")
-    .flatMap(([, value]) => (Array.isArray(value) ? value : [value]))
-    .filter(isNode);
+/** Visit each child AST node of `node` in source order without intermediate array allocations. */
+function forEachChild(node: AstNode, visit: (child: AstNode) => void): void {
+  for (const key in node) {
+    if (key === "parent") continue;
+    const value = node[key];
+    if (Array.isArray(value)) {
+      for (const item of value) if (isNode(item)) visit(item);
+    } else if (isNode(value)) {
+      visit(value);
+    }
+  }
+}
 
 function walk(node: AstNode, visit: (node: AstNode) => void): void {
   visit(node);
-  for (const child of childrenOf(node)) walk(child, visit);
+  forEachChild(node, (child) => walk(child, visit));
 }
 
 const identifier = (node: unknown): string | undefined =>
@@ -302,8 +310,11 @@ export function parse(source: string, file = "source.ts"): Parsed {
     declarators: [] as AstNode[],
     properties: [] as AstNode[],
     strings: new Set<string>(),
+    identifiers: new Set<string>(),
   };
   walk(program, (node) => {
+    if (node.type === "Identifier" && typeof node.name === "string")
+      read.identifiers.add(node.name);
     const parts = literalParts(node);
     if (parts?.length === 1) read.strings.add(parts[0] as string);
     read.imported.push(...importedDeclarers(node));
@@ -393,7 +404,7 @@ class Collector {
         ? declares(node.callee, this.bound)
         : undefined;
     if (kind) this.declaration(node, kind, within);
-    else for (const child of childrenOf(node)) this.visit(child, within);
+    else forEachChild(node, (child) => this.visit(child, within));
   }
 
   /** The arguments in a declarer's callee (`.each`'s rows, `.if`'s condition): a modifier's own call declares nothing. */
@@ -432,9 +443,17 @@ class Collector {
     this.callee(node.callee, scope);
     for (const argument of [first, ...rest].filter(isNode))
       if (argument !== first && FUNCTIONS.has(argument.type))
-        for (const child of childrenOf(argument)) this.visit(child, inner);
+        forEachChild(argument, (child) => this.visit(child, inner));
       else this.visit(argument, scope);
   }
+}
+
+function referencesAny(
+  identifiers: ReadonlySet<string>,
+  bound: ReadonlyMap<string, Kind>,
+): boolean {
+  for (const name of bound.keys()) if (identifiers.has(name)) return true;
+  return false;
 }
 
 /**
@@ -446,10 +465,9 @@ export function declarations(
   parsed: Parsed,
   runnerKeys: RunnerKeys = new Map(),
 ): Declaration[] {
-  const collector = new Collector(
-    declarers(parsed, runnerKeys),
-    parsed.strings,
-  );
+  const resolved = declarers(parsed, runnerKeys);
+  if (!referencesAny(parsed.identifiers, resolved.bound)) return [];
+  const collector = new Collector(resolved, parsed.strings);
   collector.visit(parsed.program, { chain: [], floating: false });
   return collector.found;
 }

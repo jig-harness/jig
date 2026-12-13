@@ -349,6 +349,8 @@ export function inScope(path: string): boolean {
  * a construct over several lines is reported at the line it starts on.
  */
 export function violations(path: string, text: string): Finding[] {
+  // Every token and CLI run pattern requires the case-insensitive word "linear".
+  if (!/linear/i.test(text)) return [];
   const findings: { line: number; order: number; finding: Finding }[] = [];
   const tokens = [
     ...TOKENS.map((t) => ({

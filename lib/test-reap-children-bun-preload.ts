@@ -20,6 +20,7 @@
 // which one process-table read and the reap's own deadline can outlast.
 import { afterAll, afterEach } from "bun:test";
 import { swallow } from "../plugin/shared/errors.ts";
+import { fixtureObserverActive } from "../plugin/shared/fixture-observer.ts";
 import {
   recordDescendants,
   reapSurvivingDescendants,
@@ -31,8 +32,28 @@ const HOOK_TIMEOUT_MS = 30_000;
 const captured = new Map<string, { pid: number; start: string }>();
 let lastCapture = 0;
 let capturing: Promise<unknown> | null = null;
+let sampler: ReturnType<typeof setInterval> | null = null;
+let captureCalls = 0;
+
+interface SpawnActivityState {
+  installed: boolean;
+  hasSpawned: boolean;
+  liveAsyncChildren: number;
+  onActivity: () => void;
+}
+
+const activityKey = Symbol.for("jig.test-reap.spawn-activity");
+const globals = globalThis as typeof globalThis & {
+  [activityKey]?: SpawnActivityState;
+};
+
+function hasActiveWork(): boolean {
+  return activity.liveAsyncChildren > 0 || captured.size > 0;
+}
 
 function capture(): Promise<unknown> {
+  if (!hasActiveWork()) return Promise.resolve();
+  captureCalls++;
   capturing ??= recordDescendants(process.pid, captured)
     .catch((error) =>
       swallow(error, "a missed capture is retried next interval"),
@@ -40,18 +61,106 @@ function capture(): Promise<unknown> {
     .finally(() => {
       lastCapture = currentMs();
       capturing = null;
+      if (!hasActiveWork() && sampler !== null) {
+        clearInterval(sampler);
+        sampler = null;
+      }
     });
   return capturing;
 }
 
-const sampler = setInterval(() => void capture(), CAPTURE_INTERVAL_MS);
-sampler.unref();
+function ensureSampler(): void {
+  if (sampler !== null || !hasActiveWork()) return;
+  sampler = setInterval(() => void capture(), CAPTURE_INTERVAL_MS);
+  sampler.unref();
+}
+
+const activity: SpawnActivityState = globals[activityKey] ?? {
+  installed: false,
+  hasSpawned: false,
+  liveAsyncChildren: 0,
+  onActivity: ensureSampler,
+};
+activity.onActivity = ensureSampler;
+globals[activityKey] = activity;
+
+function trackAsyncPromise(promise: unknown): void {
+  if (
+    promise === null ||
+    typeof promise !== "object" ||
+    typeof (promise as { then?: unknown }).then !== "function"
+  )
+    return;
+  activity.liveAsyncChildren++;
+  activity.onActivity();
+  const done = () => {
+    activity.liveAsyncChildren = Math.max(0, activity.liveAsyncChildren - 1);
+  };
+  (promise as PromiseLike<unknown>).then(done, done);
+}
+
+type ShellCallable = (...args: unknown[]) => unknown;
+function observeShell(shell: ShellCallable): ShellCallable {
+  return new Proxy(shell, {
+    apply(target, receiver, args) {
+      const result: unknown = Reflect.apply(target, receiver, args);
+      if (!fixtureObserverActive()) {
+        activity.hasSpawned = true;
+        trackAsyncPromise(result);
+      }
+      return result;
+    },
+    get(target, property) {
+      const value: unknown = Reflect.get(target, property, target);
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]) => {
+        const configured: unknown = Reflect.apply(value, target, args);
+        return typeof configured === "function"
+          ? observeShell(configured as ShellCallable)
+          : configured;
+      };
+    },
+  });
+}
+
+function installSpawnObserver(): void {
+  if (activity.installed) return;
+  activity.installed = true;
+  const origSpawn = Bun.spawn.bind(Bun);
+  const origSpawnSync = Bun.spawnSync.bind(Bun);
+  Bun.spawn = ((...args: Parameters<typeof Bun.spawn>) => {
+    const child = origSpawn(...args);
+    if (!fixtureObserverActive()) {
+      activity.hasSpawned = true;
+      trackAsyncPromise(child?.exited);
+    }
+    return child;
+  }) as typeof Bun.spawn;
+  Bun.spawnSync = ((...args: Parameters<typeof Bun.spawnSync>) => {
+    if (!fixtureObserverActive()) activity.hasSpawned = true;
+    return origSpawnSync(...args);
+  }) as typeof Bun.spawnSync;
+  Bun.$ = observeShell(Bun.$ as unknown as ShellCallable) as typeof Bun.$;
+}
+
+installSpawnObserver();
 
 // What the captures have recorded so far, read-only: a test that orphans a
 // process on purpose waits until the record names it rather than for a
 // fixed time.
 Object.defineProperty(globalThis, Symbol.for("jig.test-reap.captured"), {
+  configurable: true,
   value: () => [...captured.values()],
+});
+
+// Read-only telemetry for tests asserting idle workers skip process-table polls.
+Object.defineProperty(globalThis, Symbol.for("jig.test-reap.stats"), {
+  configurable: true,
+  value: () => ({
+    hasSpawned: activity.hasSpawned,
+    liveAsyncChildren: activity.liveAsyncChildren,
+    captureCalls,
+  }),
 });
 
 // Drop what a capture recorded about one pid, for a test that needs the
@@ -60,6 +169,7 @@ Object.defineProperty(globalThis, Symbol.for("jig.test-reap.captured"), {
 // would put the pid back; a capture started after it reads the table as the
 // caller left it. Callers await it.
 Object.defineProperty(globalThis, Symbol.for("jig.test-reap.forget"), {
+  configurable: true,
   value: async (pid: number) => {
     await capturing;
     for (const [key, entry] of captured)
@@ -68,12 +178,17 @@ Object.defineProperty(globalThis, Symbol.for("jig.test-reap.forget"), {
 });
 
 afterEach(async () => {
-  if (currentMs() - lastCapture >= CAPTURE_INTERVAL_MS) await capture();
+  if (hasActiveWork() && currentMs() - lastCapture >= CAPTURE_INTERVAL_MS)
+    await capture();
 }, HOOK_TIMEOUT_MS);
 
 afterAll(async () => {
-  clearInterval(sampler);
+  if (sampler !== null) {
+    clearInterval(sampler);
+    sampler = null;
+  }
   await capturing;
+  if (!activity.hasSpawned && captured.size === 0) return;
   const report = await reapSurvivingDescendants(process.pid, {}, [
     ...captured.values(),
   ]);

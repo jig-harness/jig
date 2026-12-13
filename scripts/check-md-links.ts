@@ -7,7 +7,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { cli } from "../lib/cli.ts";
 import { markdownFiles } from "../lib/files.ts";
-import { decode, markdownLinks } from "../lib/markdown-links.ts";
+import {
+  decode,
+  markdownLinks,
+  markdownLinkTargets,
+} from "../lib/markdown-links.ts";
 import {
   couldNotCheck,
   type Finding,
@@ -16,6 +20,12 @@ import {
 } from "../lib/findings.ts";
 
 const RULE = "md-links";
+
+function isBrokenRelative(file: string, target: string): boolean {
+  if (/^([a-z][a-z0-9+.-]*:|#)/i.test(target)) return false;
+  const path = target.split(/[?#]/)[0] ?? "";
+  return Boolean(path) && !existsSync(join(dirname(file), decode(path)));
+}
 
 export function checkLinks(root = "."): number {
   const files = markdownFiles(root, [
@@ -29,10 +39,12 @@ export function checkLinks(root = "."): number {
   const findings: Finding[] = [];
   for (const file of files) {
     const content = readFileSync(file, "utf8");
+    // Fast single-pass scan: only run the full line-locating CommonMark pass
+    // when a file actually contains a broken relative link.
+    if (!markdownLinkTargets(content).some((t) => isBrokenRelative(file, t)))
+      continue;
     for (const { target, line } of markdownLinks(content)) {
-      if (/^([a-z][a-z0-9+.-]*:|#)/i.test(target)) continue;
-      const path = target.split(/[?#]/)[0] ?? "";
-      if (path && !existsSync(join(dirname(file), decode(path))))
+      if (isBrokenRelative(file, target))
         findings.push({
           rule: RULE,
           file: repoPath(root, file),

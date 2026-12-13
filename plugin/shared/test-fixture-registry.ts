@@ -82,8 +82,9 @@ function publish(file: string, value: unknown): void {
       mode: 0o600,
     });
     renameSync(temporary, file);
-  } finally {
+  } catch (error) {
     rmSync(temporary, { force: true });
+    throw error;
   }
 }
 /** A child keeps its parent's machine store even when its fixture changes HOME. */

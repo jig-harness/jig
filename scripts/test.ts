@@ -48,6 +48,12 @@ export const TEST_ARGS = ["test", "--timeout", "30000"];
 /** How long one run waits for another worktree's run, in seconds. */
 export const DEFAULT_LOCK_TIMEOUT = "3600";
 
+/** Optional per-file duration JSON path(s) (comma-separated) for balanced sharding and scheduling. */
+export const TIMINGS_ENV = "JIG_TEST_TIMINGS";
+
+/** Set to "1" alongside JIG_TEST_TIMINGS to write measured timings back to the first timings file. */
+export const UPDATE_TIMINGS_ENV = "JIG_TEST_UPDATE_TIMINGS";
+
 /** How many test files one run executes at once. */
 export function workers(platform = process.platform): number {
   return platform === "win32" ? 1 : 4;
@@ -77,6 +83,7 @@ const VALUE_OPTIONS = new Set([
   "--max-concurrency",
   "--shard",
   "--seed",
+  "--timings",
 ]);
 
 /** The worker count `bun test` ends up with: the caller's own `--parallel`, else the default. */
@@ -103,13 +110,51 @@ export function effectiveWorkers(
   return count;
 }
 
+/** `--timings` / `--update-timings` flags derived from `env` when not already set in `extra`. */
+export function timingsArgs(
+  extra: readonly string[],
+  env: Record<string, string | undefined>,
+): string[] {
+  const end = extra.indexOf("--");
+  const options = end < 0 ? extra : extra.slice(0, end);
+  const hasTimings = options.some(
+    (arg) => arg === "--timings" || arg.startsWith("--timings="),
+  );
+  const raw = env[TIMINGS_ENV]?.trim() ?? "";
+  const files = raw
+    ? raw
+        .split(",")
+        .map((p) => p.trim())
+        .filter(Boolean)
+    : [];
+  const args: string[] = [];
+  if (!hasTimings) for (const file of files) args.push(`--timings=${file}`);
+  const update =
+    env[UPDATE_TIMINGS_ENV] === "1" &&
+    (hasTimings || files.length > 0) &&
+    !options.includes("--update-timings");
+  if (update) args.push("--update-timings");
+  return args;
+}
+
 /** The command `bun run test [extra…]` runs under the lock. */
 export function testCommand(
   extra: readonly string[],
   bun = process.execPath,
   platform = process.platform,
+  env: Record<string, string | undefined> = {},
 ): string[] {
-  return [bun, ...TEST_ARGS, `--parallel=${workers(platform)}`, ...extra];
+  const split = extra.indexOf("--");
+  const options = split < 0 ? extra : extra.slice(0, split);
+  const passthrough = split < 0 ? [] : extra.slice(split);
+  return [
+    bun,
+    ...TEST_ARGS,
+    `--parallel=${workers(platform)}`,
+    ...timingsArgs(extra, env),
+    ...options,
+    ...passthrough,
+  ];
 }
 
 /** The lock's environment: the caller's, with this suite's default wait and run cost. */
@@ -141,12 +186,17 @@ if (import.meta.main)
       const split = extra.indexOf("--");
       const options = split < 0 ? extra : extra.slice(0, split);
       const passthrough = split < 0 ? [] : extra.slice(split);
-      const command = testCommand([
-        ...options,
-        "--reporter=junit",
-        `--reporter-outfile=${report}`,
-        ...passthrough,
-      ]);
+      const command = testCommand(
+        [
+          ...options,
+          "--reporter=junit",
+          `--reporter-outfile=${report}`,
+          ...passthrough,
+        ],
+        process.execPath,
+        process.platform,
+        process.env,
+      );
       const ran = await withResourceLock(
         nightly ? capturedCommand(command, tail) : command,
         lockEnv(process.env, process.platform, extra),

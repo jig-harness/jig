@@ -43,6 +43,7 @@
 //
 // Usage: run-generated-checks.ts [--list] <inventory.yaml>
 import { existsSync, realpathSync, statSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { isAbsolute, posix, relative, resolve, sep } from "node:path";
 import { runShell } from "../../../../lib/bounded-shell.ts";
 import { cli } from "../../../../lib/cli.ts";
@@ -340,34 +341,54 @@ export interface CheckResult {
   reason?: string | undefined;
 }
 
+interface ExecutedCheck {
+  result: Omit<CheckResult, "check" | "entries">;
+  stdout: string;
+  stderr: string;
+}
+
 /** One check's result; an error starting it is a result, not an exception. */
 async function runCheck(
   check: string,
   cwd: string,
-): Promise<Omit<CheckResult, "check" | "entries">> {
+  echo: boolean,
+): Promise<ExecutedCheck> {
   try {
-    const result = await runShell(check, { cwd, echo: true });
+    const result = await runShell(check, { cwd, echo });
     const outcome = outcomeOf(result.exitCode, result.stderr, result);
     const reason = result.timedOut
       ? "timed out"
       : result.cannotParse
         ? "the shell cannot parse it"
         : undefined;
-    return { exitCode: result.exitCode, outcome, reason };
+    return {
+      result: { exitCode: result.exitCode, outcome, reason },
+      stdout: echo ? "" : result.stdout,
+      stderr: echo ? "" : result.stderr,
+    };
   } catch (error) {
     return {
-      exitCode: -1,
-      outcome: "cannot-start",
-      reason: error instanceof Error ? error.message : String(error),
+      result: {
+        exitCode: -1,
+        outcome: "cannot-start",
+        reason: error instanceof Error ? error.message : String(error),
+      },
+      stdout: "",
+      stderr: "",
     };
   }
 }
 
+function flushBufferedOutput(executed: ExecutedCheck): void {
+  if (executed.stdout) process.stdout.write(executed.stdout);
+  if (executed.stderr) process.stderr.write(executed.stderr);
+}
+
 /**
- * Run every distinct check once, in declaration order, from `cwd`, showing
- * its output. Every check runs whatever the earlier ones did, a check that
- * cannot start or times out included, so one run reports every stale
- * artifact.
+ * Run every distinct check once with bounded concurrency from `cwd`, printing
+ * each check's output and verdict in declaration order. Every check runs
+ * whatever the earlier ones did, a check that cannot start or times out
+ * included, so one run reports every stale artifact.
  */
 export async function runChecks(
   entries: GeneratedEntry[],
@@ -376,12 +397,39 @@ export async function runChecks(
   const byCheck = new Map<string, GeneratedEntry[]>();
   for (const entry of entries)
     byCheck.set(entry.check, [...(byCheck.get(entry.check) ?? []), entry]);
+  const items = [...byCheck.entries()];
+  const concurrency = Math.max(
+    1,
+    Math.min(4, availableParallelism(), items.length),
+  );
+  if (concurrency === 1) {
+    const results: CheckResult[] = [];
+    for (const [check, owners] of items) {
+      console.log(`[${results.length + 1}/${items.length}] ${check}`);
+      const executed = await runCheck(check, cwd, true);
+      console.log(`  ${describe(executed.result)}`);
+      results.push({ check, entries: owners, ...executed.result });
+    }
+    return results;
+  }
+  const completed: Array<ExecutedCheck | undefined> = new Array(items.length);
+  let nextIndex = 0;
+  const worker = async (): Promise<void> => {
+    while (nextIndex < items.length) {
+      const index = nextIndex++;
+      const [check] = items[index] as [string, GeneratedEntry[]];
+      completed[index] = await runCheck(check, cwd, false);
+    }
+  };
+  await Promise.all(Array.from({ length: concurrency }, worker));
   const results: CheckResult[] = [];
-  for (const [check, owners] of byCheck) {
-    console.log(`[${results.length + 1}/${byCheck.size}] ${check}`);
-    const result = await runCheck(check, cwd);
-    console.log(`  ${describe(result)}`);
-    results.push({ check, entries: owners, ...result });
+  for (let i = 0; i < items.length; i++) {
+    const [check, owners] = items[i] as [string, GeneratedEntry[]];
+    const executed = completed[i] as ExecutedCheck;
+    console.log(`[${i + 1}/${items.length}] ${check}`);
+    flushBufferedOutput(executed);
+    console.log(`  ${describe(executed.result)}`);
+    results.push({ check, entries: owners, ...executed.result });
   }
   return results;
 }

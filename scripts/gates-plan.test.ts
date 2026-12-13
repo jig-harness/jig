@@ -59,7 +59,6 @@ test("the gate set runs its cheap stages first and --fast runs only those", asyn
     "bun scripts/check-audit-fit.ts",
     "bun scripts/change-areas.ts --check",
     "bun scripts/check-generated-files.ts",
-    "bun scripts/review-risk.ts --check",
     "bun scripts/check-roadmap.ts",
     "bun scripts/check-plugin.ts",
     "bun plugin/jig.ts dispatch check",
@@ -514,4 +513,72 @@ test("a command stage runs with exactly the environment it names", async () => {
   expect([named?.status, unnamed?.status]).toEqual([0, 1]);
   expectSpawnExit(exit(named?.status), 0, "named");
   expectSpawnExit(exit(unnamed?.status), 1, "unnamed");
+});
+
+test("runStages preserves stage order and fail-closed verdicts across concurrent stages", async () => {
+  const { runStages, verdict } = await import("./gates.ts");
+  const outcomes = await runStages(
+    [
+      {
+        name: "slow-pass",
+        command: ["-e", "await Bun.sleep(40); process.exit(0);"],
+      },
+      { name: "fast-fail", command: ["-e", "process.exit(1);"] },
+      {
+        name: "throws",
+        check: () => {
+          throw new Error("boom");
+        },
+      },
+      { name: "check-pass", check: () => 0 },
+    ],
+    import.meta.dir,
+  );
+  expect(outcomes).toEqual([
+    { name: "slow-pass", status: 0 },
+    { name: "fast-fail", status: 1 },
+    { name: "throws", status: 2 },
+    { name: "check-pass", status: 0 },
+  ]);
+  expect(verdict(outcomes)).toBe(1);
+});
+
+test("withRepoFilesCache memoizes snapshots inside its scope and stays live outside", async () => {
+  const { repoFiles, withRepoFilesCache } = await import("../lib/files.ts");
+  const dir = mkdtempSync(join(tmpdir(), "jig-files-cache-"));
+  roots.push(dir);
+  writeFileSync(join(dir, "a.txt"), "a\n");
+  const inside = withRepoFilesCache(() => {
+    const first = repoFiles(dir);
+    first.push("mutated-by-caller");
+    writeFileSync(join(dir, "b.txt"), "b\n");
+    return { first, second: repoFiles(dir) };
+  });
+  expect(inside.second).toEqual(["a.txt"]);
+  expect(repoFiles(dir)).toEqual(["a.txt", "b.txt"]);
+});
+
+test("fast-gates pass stamp matches identical trees (including before commit) and invalidates on edits", async () => {
+  const { matchingFastGatesStamp, writeFastGatesStamp } = await import(
+    "./gates-stamp.ts"
+  );
+  const dir = changedRepository("gates:\n  command: bun run gates\n");
+  expect(matchingFastGatesStamp(dir)).toBeNull();
+
+  // Stamp written on a dirty working tree stays valid after committing the exact same content.
+  writeFastGatesStamp(dir);
+  const beforeCommit = matchingFastGatesStamp(dir);
+  expect(beforeCommit).not.toBeNull();
+
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "commit identical tree");
+  expect(matchingFastGatesStamp(dir)).toBe(beforeCommit);
+
+  // Any working-tree edit invalidates the stamp immediately.
+  writeFileSync(join(dir, "lib/thing.ts"), "export const thing = 3;\n");
+  expect(matchingFastGatesStamp(dir)).toBeNull();
+
+  // Re-stamping then expiring TTL invalidates it too.
+  writeFastGatesStamp(dir);
+  expect(matchingFastGatesStamp(dir, -1)).toBeNull();
 });

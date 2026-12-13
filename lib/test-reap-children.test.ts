@@ -713,3 +713,39 @@ test("orphans a grandchild at once", async () => {
   },
   90_000,
 );
+
+test("a test process that spawns no children skips idle process-table polling", async () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), "jig-test-reap-idle-"));
+  const statsFile = join(dir, "stats.json");
+  const probe = join(dir, "idle.test.ts");
+  writeFileSync(
+    probe,
+    `import { expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+test("runs pure JS past the capture interval without polling ps", async () => {
+  await Bun.sleep(2_300);
+  const stats = globalThis[Symbol.for("jig.test-reap.stats")]();
+  writeFileSync(${JSON.stringify(statsFile)}, JSON.stringify(stats));
+  expect(stats.hasSpawned).toBe(false);
+  expect(stats.captureCalls).toBe(0);
+}, 15_000);
+`,
+  );
+  try {
+    const run = Bun.spawnSync([process.execPath, "test", probe], {
+      cwd: root,
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 30_000,
+    });
+    expectSpawnExit(run, 0);
+    const stats = JSON.parse(readFileSync(statsFile, "utf8")) as {
+      hasSpawned: boolean;
+      captureCalls: number;
+    };
+    expect(stats).toMatchObject({ hasSpawned: false, captureCalls: 0 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 45_000);

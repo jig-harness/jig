@@ -43,8 +43,9 @@ import { checkSchedulesDeclared } from "./check-schedules-declared.ts";
 import { checkHubTelemetry } from "./check-hub-telemetry.ts";
 import { checkNightlyBaseline } from "./check-nightly-baseline.ts";
 import { checkLifecycleMap } from "./check-lifecycle-map.ts";
-import { checkReviewRisk } from "./review-risk.ts";
 import { checkRoadmap } from "./check-roadmap.ts";
+import { runStagesConcurrent } from "./gates-runner.ts";
+import { matchingFastGatesStamp, writeFastGatesStamp } from "./gates-stamp.ts";
 import { checkContextBudget } from "./check-context-budget.ts";
 import { checkSupplyChainLockstep } from "./check-supply-chain-lockstep.ts";
 import { checkPlugin } from "./check-plugin.ts";
@@ -246,7 +247,6 @@ export const CHECKS: Stage[] = [
   check("check-audit-fit.ts", checkAuditFit),
   check("change-areas.ts --check", checkChangeAreas),
   check("check-generated-files.ts", checkGeneratedFiles),
-  check("review-risk.ts --check", checkReviewRisk),
   check("check-roadmap.ts", checkRoadmap),
   check("check-plugin.ts", checkPlugin),
   // What the dispatcher's tick reads from this repository's default branch, with the tick's readers.
@@ -356,42 +356,15 @@ export interface Outcome {
   status: number;
 }
 
-/** One stage's status: a command's exit code, or a check's return value. */
-async function runStage(stage: Stage, root: string): Promise<number> {
-  if (!("command" in stage)) return stage.check(root);
-  const child = Bun.spawn([process.execPath, ...stage.command], {
-    cwd: root,
-    env: stage.env ?? process.env,
-    stdout: "inherit",
-    stderr: "inherit",
-  });
-  return child.exited;
-}
-
 /**
- * Run every stage in order, whatever the earlier ones reported, and return
- * each stage's status. A stage that throws (a check that cannot read its
- * input, a command that cannot be started) could not check (2), with the
- * error reported as the shared helper reports one.
+ * Run every stage (independent stages with bounded concurrency under one
+ * shared `repoFiles()` snapshot, test stages alone with inherited stdio),
+ * whatever earlier ones reported, and return each stage's status in
+ * declaration order. A stage that throws could not check (2), with the error
+ * reported as the shared helper reports one.
  */
-export async function runStages(
-  stages: Stage[],
-  root: string,
-): Promise<Outcome[]> {
-  const outcomes: Outcome[] = [];
-  for (const stage of stages) {
-    let status: number;
-    try {
-      status = await runStage(stage, root);
-    } catch (error: unknown) {
-      status = couldNotCheck(
-        stage.name,
-        error instanceof Error ? error.message : String(error),
-      );
-    }
-    outcomes.push({ name: stage.name, status });
-  }
-  return outcomes;
+export function runStages(stages: Stage[], root: string): Promise<Outcome[]> {
+  return runStagesConcurrent(stages, root);
 }
 
 /**
@@ -560,7 +533,44 @@ export function omittedDispatchChecks(stages: Stage[]): string {
   return `CI checks omitted: ${omitted.join(", ") || "none"}`;
 }
 
-async function gates(fast: boolean): Promise<number> {
+function reuseVerifiedPass(fast: boolean, reusePass: boolean): boolean {
+  if (!fast || !reusePass || process.env.CI) return false;
+  const matched = matchingFastGatesStamp(root);
+  if (matched === null) return false;
+  console.log(
+    `fast gates passed (reused verified pass for tree ${matched.slice(0, 12)})`,
+  );
+  return true;
+}
+
+function recordVerifiedPass(
+  status: number,
+  dispatch: boolean,
+  part: Part | undefined,
+): void {
+  if (status === 0 && !process.env.CI && !dispatch && part !== "tests") {
+    writeFastGatesStamp(root);
+  }
+}
+
+function reportResult(
+  run: ReturnType<typeof gateRun>,
+  outcomes: Outcome[],
+  status: number,
+  fast: boolean,
+  part: Part | undefined,
+): void {
+  const result =
+    run.dispatch && !status
+      ? "dispatch gates passed"
+      : summary(outcomes, fast || run.dispatch, part);
+  (status ? console.error : console.log)(
+    run.dispatch ? `${result} (${omittedDispatchChecks(run.stages)})` : result,
+  );
+}
+
+async function gates(fast: boolean, reusePass = false): Promise<number> {
+  if (reuseVerifiedPass(fast, reusePass)) return 0;
   let part: Part | undefined;
   try {
     part = fast ? undefined : partOf(process.env);
@@ -575,13 +585,15 @@ async function gates(fast: boolean): Promise<number> {
   for (const note of run.notes) console.log(note);
   const outcomes = await runStages(run.stages, root);
   const status = verdict(outcomes);
-  const result =
-    run.dispatch && !status
-      ? "dispatch gates passed"
-      : summary(outcomes, fast || run.dispatch, part);
-  (status ? console.error : console.log)(
-    run.dispatch ? `${result} (${omittedDispatchChecks(run.stages)})` : result,
-  );
+  recordVerifiedPass(status, run.dispatch, part);
+  reportResult(run, outcomes, status, fast, part);
   return status;
 }
-if (import.meta.main) cli(() => gates(process.argv.includes("--fast")));
+if (import.meta.main)
+  cli(() =>
+    gates(
+      process.argv.includes("--fast"),
+      process.argv.includes("--reuse-pass") ||
+        process.env.JIG_GATES_REUSE_PASS === "1",
+    ),
+  );

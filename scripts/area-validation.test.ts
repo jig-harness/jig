@@ -327,8 +327,17 @@ test("an own-test directory with no test file is reported, one beside a live dir
 // The acceptance cases, on Jig's own catalog and files.
 const jig = validDocument(root);
 const tracked = repoFiles(root);
+const rawReader = fileReader(root);
+const textCache = new Map<string, string>();
+const cachedReader = (file: string): string => {
+  const hit = textCache.get(file);
+  if (hit !== undefined) return hit;
+  const text = rawReader(file);
+  textCache.set(file, text);
+  return text;
+};
 const planOf = (...files: string[]) =>
-  planChange(files, jig, tracked, fileReader(root));
+  planChange(files, jig, tracked, cachedReader);
 const testLegs = (...files: string[]) => testsOf(planOf(...files).matrix);
 const wholeSuite = testsOf(fullMatrix());
 
@@ -392,10 +401,46 @@ test("on Jig's catalog an unmatched file, or code no own tests cover, runs every
     seedAreas: [],
     unmatched: ["stray-file.xyz"],
   });
-  for (const change of [unmatched, planOf("plugin/runtime/upgrade-record.ts")])
+  for (const change of [unmatched, planOf("plugin/jig.ts")])
     expect(change.areas).toEqual(
       expect.arrayContaining(["drive-pr", "website"]),
     );
+});
+
+test("on Jig's catalog an isolated plugin sub-area stays in the area profile without triggering website or drive-pr", () => {
+  for (const [file, ownDir] of [
+    [
+      "plugin/skills/plan-epic/scripts/plan-epic.ts",
+      "./plugin/skills/plan-epic/",
+    ],
+    ["plugin/skills/fix-ci/scripts/parse-log.ts", "./plugin/skills/fix-ci/"],
+    ["plugin/skills/followup/scripts/followup.ts", "./plugin/skills/followup/"],
+  ] as const) {
+    const plan = planOf(file);
+    expect(plan.validation).toMatchObject({ profiles: ["area"] });
+    expect(plan.areas).not.toContain("website");
+    expect(plan.areas).not.toContain("drive-pr");
+    const legs = testsOf(plan.matrix);
+    expect(legs).not.toEqual(wholeSuite);
+    expect(legs[0]?.paths?.split(" ")).toContain(ownDir);
+  }
+});
+
+test("on Jig's catalog pruned site-sources do not trigger website for audit tests or sheet-kit, while website inputs still do", () => {
+  for (const file of [
+    "plugin/skills/audit/__tests__/score.test.ts",
+    "plugin/skills/decide/scripts/sheet-kit/html.ts",
+  ]) {
+    const plan = planOf(file);
+    expect(plan.validation).toMatchObject({ profiles: ["area"] });
+    expect(plan.areas).not.toContain("website");
+  }
+  expect(planOf("plugin/skills/audit/profiles.yaml").areas).toContain(
+    "website",
+  );
+  expect(planOf("plugin/skills/audit/scripts/lib/criteria.ts").areas).toContain(
+    "website",
+  );
 });
 
 test("on Jig's catalog a test preload runs every shard and every separate suite", () => {

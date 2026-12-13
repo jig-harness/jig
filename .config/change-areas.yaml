@@ -120,15 +120,13 @@ areas:
       profile: area
       ownTests: "bun run test ./plugin/skills/do-item/ ./plugin/shared/__tests__/"
 
-  # The areas below name the tracker's other `area:` labels, so
-  # `/jig:work-batch` can draw a batch from them (do_item.agents.codearea_areas
-  # in jig.yaml). They sit inside `plugin` and add no CI job of their own:
+  # The areas below sit inside `plugin` and add no CI job of their own:
   # only `website` and `drive-pr` select one, and no edge below leads to
   # either; their own tests join the gate set's test legs. Each lists the
   # areas whose changes should also run its own tests; a test that imports a
-  # changed file runs whether listed or not. An area the catalog does not name
-  # (`adr`, `docs`, `change-areas`) is reached through `plugin`, whose files no
-  # own tests cover, so a change to them runs the whole gate set.
+  # changed file runs whether listed or not (scripts/test-reach.ts). Top-level
+  # plugin code with no narrower area (such as `plugin/jig.ts`) is reached
+  # through `plugin` alone and falls back to the deepest profile.
   dispatch:
     title: "The dispatcher (jig dispatch) and its dashboard server"
     category: skill
@@ -303,6 +301,226 @@ areas:
       profile: area
       ownTests: "bun run test ./plugin/skills/work-batch/ ./plugin/shared/__tests__/"
 
+  hub:
+    title: "The hub server (jig hub)"
+    category: skill
+    paths: ["plugin/hub/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/hub/"
+
+  runtime:
+    title: "The jig command lifecycle runtime"
+    category: library
+    paths: ["plugin/runtime/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/runtime/"
+
+  ask:
+    title: "Operator queries (jig ask)"
+    category: skill
+    paths: ["plugin/ask/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/ask/"
+
+  send:
+    title: "Operator commands (jig send)"
+    category: skill
+    paths: ["plugin/send/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/send/"
+
+  hooks:
+    title: "Plugin lifecycle hooks"
+    category: tooling
+    paths: ["plugin/hooks/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/hooks/"
+
+  chat:
+    title: "Plugin chat transport helpers"
+    category: library
+    paths: ["plugin/chat/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/chat/"
+
+  plan-epic:
+    title: "plan-epic skill"
+    category: skill
+    paths: ["plugin/skills/plan-epic/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/skills/plan-epic/"
+
+  docs-skill:
+    title: "docs skill"
+    category: skill
+    paths: ["plugin/skills/docs/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/skills/docs/"
+
+  followup:
+    title: "followup skill"
+    category: skill
+    paths: ["plugin/skills/followup/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/skills/followup/"
+
+  change-areas:
+    title: "change-areas skill"
+    category: skill
+    paths: ["plugin/skills/change-areas/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/skills/change-areas/"
+
+  fix-ci:
+    title: "fix-ci skill"
+    category: skill
+    paths: ["plugin/skills/fix-ci/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/skills/fix-ci/"
+
+  red-team:
+    title: "red-team skill"
+    category: skill
+    paths: ["plugin/skills/red-team/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/skills/red-team/"
+
+  design-brief-builder:
+    title: "design-brief-builder skill"
+    category: skill
+    paths: ["plugin/skills/design-brief-builder/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/skills/design-brief-builder/"
+
+  descar:
+    title: "descar skill"
+    category: skill
+    paths: ["plugin/skills/descar/**"]
+    workspace: []
+    impliedBy: [shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/skills/descar/"
+
+  orchestrate:
+    title: "orchestrate skill"
+    category: skill
+    paths: ["plugin/skills/orchestrate/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/skills/orchestrate/"
+
+  priorities:
+    title: "priorities skill"
+    category: skill
+    paths: ["plugin/skills/priorities/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/skills/priorities/"
+
+  adr:
+    title: "adr skill"
+    category: skill
+    paths: ["plugin/skills/adr/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/skills/adr/"
+
+  jig:
+    title: "jig router skill"
+    category: skill
+    paths: ["plugin/skills/jig/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/skills/jig/"
+
+  steward:
+    title: "steward skill"
+    category: skill
+    paths: ["plugin/skills/steward/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/skills/steward/"
+
+  operator:
+    title: "operator skill"
+    category: skill
+    paths: ["plugin/skills/operator/**"]
+    workspace: []
+    impliedBy: [plugin-shared, shared-lib, toolchain]
+    deployTier: plugin
+    validation:
+      profile: area
+      ownTests: "bun run test ./plugin/skills/operator/"
+
   modules:
     title: "The practice modules: reference, templates and module pages"
     category: docs
@@ -424,7 +642,7 @@ areas:
           - "plugin/shared/vendor/js-yaml.LICENSE"
         source: ["package.json", "bun.lock", ".config/vendored-sources.yaml", "scripts/vendored-sources.ts"]
         command: "bun scripts/vendored-sources.ts verify js-yaml --file dist/js-yaml.mjs --file LICENSE && cp node_modules/js-yaml/dist/js-yaml.mjs plugin/shared/vendor/js-yaml.mjs && cp node_modules/js-yaml/LICENSE plugin/shared/vendor/js-yaml.LICENSE"
-        check: "bun scripts/vendored-sources.ts verify js-yaml --file dist/js-yaml.mjs --file LICENSE && git diff --no-index --exit-code node_modules/js-yaml/dist/js-yaml.mjs plugin/shared/vendor/js-yaml.mjs && git diff --no-index --exit-code node_modules/js-yaml/LICENSE plugin/shared/vendor/js-yaml.LICENSE"
+        check: "bun scripts/vendored-sources.ts verify js-yaml --file dist/js-yaml.mjs --file LICENSE && git diff --no-index --exit-code node_modules/js-yaml/dist/js-yaml.mjs plugin/shared/vendor/js-yaml.mjs && git diff --no-index --exit-code node_modules/js-yaml/LICENSE plugin/shared/vendor/js-yaml.LICENSE && git diff --no-index --exit-code node_modules/js-yaml/dist/js-yaml.mjs lib/vendor/js-yaml.mjs && git diff --no-index --exit-code node_modules/js-yaml/LICENSE lib/vendor/js-yaml.LICENSE"
         notes: >-
           The plugin runs from a copy without node_modules, so the plugin ships
           js-yaml's own build, byte for byte (no generated header: the file
@@ -525,7 +743,7 @@ areas:
       - outputs: ["lib/vendor/js-yaml.mjs", "lib/vendor/js-yaml.LICENSE"]
         source: ["package.json", "bun.lock", ".config/vendored-sources.yaml", "scripts/vendored-sources.ts"]
         command: "bun scripts/vendored-sources.ts verify js-yaml --file dist/js-yaml.mjs --file LICENSE && cp node_modules/js-yaml/dist/js-yaml.mjs lib/vendor/js-yaml.mjs && cp node_modules/js-yaml/LICENSE lib/vendor/js-yaml.LICENSE"
-        check: "bun scripts/vendored-sources.ts verify js-yaml --file dist/js-yaml.mjs --file LICENSE && git diff --no-index --exit-code node_modules/js-yaml/dist/js-yaml.mjs lib/vendor/js-yaml.mjs && git diff --no-index --exit-code node_modules/js-yaml/LICENSE lib/vendor/js-yaml.LICENSE"
+        check: "bun scripts/vendored-sources.ts verify js-yaml --file dist/js-yaml.mjs --file LICENSE && git diff --no-index --exit-code node_modules/js-yaml/dist/js-yaml.mjs plugin/shared/vendor/js-yaml.mjs && git diff --no-index --exit-code node_modules/js-yaml/LICENSE plugin/shared/vendor/js-yaml.LICENSE && git diff --no-index --exit-code node_modules/js-yaml/dist/js-yaml.mjs lib/vendor/js-yaml.mjs && git diff --no-index --exit-code node_modules/js-yaml/LICENSE lib/vendor/js-yaml.LICENSE"
         notes: >-
           A second copy of the plugin's vendored parser, because lib/ is
           vendored without plugin/; lib/module-gates.test.ts compares both
@@ -958,8 +1176,7 @@ areas:
     title: "What the website reads from the rest of the repository"
     # Part of `docs`, `plugin` and the module areas: the documents the site
     # renders or parses (website/src/content.config.ts and
-    # website/src/lib/data/index.ts), and the audit skill with the code its
-    # renderer imports, whose criteria, profiles and fixtures the build
+    # website/src/lib/data/index.ts), the audit criteria and profiles the build
     # renders the module pages with, and the code-stats skill's script with
     # the configuration it reads, which the build runs for the code
     # statistics page. A document's
@@ -988,9 +1205,8 @@ areas:
       - "plugin/protocol/**"
       - "plugin/skills/*/SKILL.md"
       - "plugin/skills/*/README.md"
-      - "plugin/skills/audit/**"
-      - "plugin/skills/decide/scripts/sheet-kit/**"
-      - "plugin/skills/adr/scripts/locate.ts"
+      - "plugin/skills/audit/criteria/*.yaml"
+      - "plugin/skills/audit/profiles.yaml"
       - "plugin/skills/code-stats/scripts/**"
       - ".config/jig.yaml"
       - "plugin/agents/*.md"

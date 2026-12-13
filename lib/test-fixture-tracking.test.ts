@@ -454,3 +454,23 @@ test.skipIf(
   },
   45000,
 );
+
+test("repeated opaque native spawns reuse one durable opaque node instead of churning lock files", async () => {
+  const f = fixture();
+  runFixtureSource(
+    f,
+    `for (let i = 0; i < 15; i++) {
+      const r = Bun.spawnSync([process.execPath, '--version'], { stdout: 'ignore', stderr: 'ignore' });
+      if (r.exitCode !== 0) process.exit(1);
+    }`,
+  );
+  const scope = firstScope(f.store);
+  const nodeFiles = readdirSync(join(scope.registry, "nodes")).filter((n) =>
+    n.endsWith(".json"),
+  );
+  // Root registered node + one reused opaque node (not 15 separate opaque files).
+  expect(nodeFiles.length).toBe(2);
+  const proof = await proveFixtureScope(scope.root, scope.registry);
+  expect(proof.state).toBe("unverified");
+  expect(proof.reason).toContain("opaque native launch");
+}, 30000);
