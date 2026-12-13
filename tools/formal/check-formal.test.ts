@@ -31,6 +31,14 @@ describe("tools/formal/check-formal", () => {
       );
       writeFileSync(join(dir, "Mod", "BadAxiom.lean"), "axiom cheat : False\n");
       writeFileSync(
+        join(dir, "Mod", "BadAdmit.lean"),
+        "theorem bad : False := by admit\n",
+      );
+      writeFileSync(
+        join(dir, "Mod", "BadSorryAx.lean"),
+        "theorem bad : False := sorryAx False true\n",
+      );
+      writeFileSync(
         join(dir, "Mod", "InlineSorry.lean"),
         "theorem bad : True := by sorry\n",
       );
@@ -79,8 +87,10 @@ describe("tools/formal/check-formal", () => {
         'def r : String := r"\\"\ntheorem bad : False := by sorry\n',
       );
       expect(findProofPlaceholders(dir)).toEqual([
+        join("Mod", "BadAdmit.lean"),
         join("Mod", "BadAxiom.lean"),
         join("Mod", "BadSorry.lean"),
+        join("Mod", "BadSorryAx.lean"),
         join("Mod", "CharLiteralBare.lean"),
         join("Mod", "CharLiteralEscaped.lean"),
         join("Mod", "GluedBlockComment.lean"),

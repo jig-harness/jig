@@ -1,8 +1,8 @@
 // Verifies the Lean 4 formal models under `formal/` and checks (or updates)
 // the generated conformance vectors in `formal/vectors/delegated-merge.json`.
 //
-// Exit 0 when all proofs compile with zero `sorry`/custom `axiom` declarations
-// and the emitted vectors match the committed file byte-for-byte.
+// Exit 0 when all proofs compile with zero `sorry`/`admit`/custom `axiom`
+// declarations and the emitted vectors match the committed file byte-for-byte.
 // Exit 1 when proofs fail, a proof placeholder exists, or vectors are stale.
 // Exit 2 when `lake` is missing under `JIG_REQUIRE_LEAN=1` (CI), an input
 // cannot be read, or a required child (Lean, the vector generator, Biome)
@@ -29,7 +29,11 @@ const VECTORS_REL = "formal/vectors/delegated-merge.json";
 const BUILD_DEADLINE_MS = 15 * 60_000;
 const EMIT_DEADLINE_MS = 2 * 60_000;
 const FORMAT_DEADLINE_MS = 60_000;
-const PLACEHOLDERS = new Set(["sorry", "axiom"]);
+/** Every spelling of an unproved proof: `sorry` and its `admit` synonym, an
+    `axiom` declaration, and `sorryAx`, the axiom `sorry` compiles to. A
+    token scan sees only these names, so each spelling it must catch is one
+    entry here. */
+const PLACEHOLDERS = new Set(["admit", "axiom", "sorry", "sorryAx"]);
 const IDENTIFIER = /[\p{L}_][\p{L}\p{N}_']*/gu;
 const IDENTIFIER_START = /[\p{L}_]/u;
 const IDENTIFIER_PART = /[\p{L}\p{N}_'!?]/u;
@@ -535,7 +539,7 @@ export function checkFormal(
   const placeholders = findProofPlaceholders(formalDir);
   if (placeholders.length > 0) {
     console.error(
-      `${RULE}: proof placeholder (sorry/axiom) found in: ${placeholders.join(", ")}`,
+      `${RULE}: proof placeholder (sorry/admit/axiom) found in: ${placeholders.join(", ")}`,
     );
     return 1;
   }
