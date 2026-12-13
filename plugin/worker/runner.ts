@@ -104,12 +104,15 @@ function newWorkerRunId(nowMs = currentMs()): string {
 
 /** Derive a deterministic, safe brief ID (`01-<slug>`), avoiding a duplicate 1-2 digit prefix. */
 export function deriveBriefId(index: number, briefPath: string): string {
-  const rawSlug = basename(briefPath)
-    .replace(/\.[^.]*$/, "")
+  const stem = basename(briefPath).replace(/\.[^.]*$/, "");
+  const rawSlug = stem
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
-  const deduped = rawSlug.replace(/^\d{1,2}-(?=[a-z0-9])/, "");
+  const numberedStem = /^\d{1,2}[-_ ]+(?=.+)/.test(stem);
+  const deduped = numberedStem
+    ? rawSlug.replace(/^\d{1,2}-(?=[a-z0-9])/, "")
+    : rawSlug;
   const slug = (deduped || rawSlug || "brief").slice(0, 40).replace(/-$/, "");
   return `${String(index + 1).padStart(2, "0")}-${slug || "brief"}`;
 }
@@ -547,6 +550,7 @@ function finalizeBriefEntry(params: {
   };
   if (
     treeClean === false &&
+    allWorktreesRemoved &&
     (brief.status === "ok" || brief.status === "blocked")
   ) {
     brief.status = "failed";

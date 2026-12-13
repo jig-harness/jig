@@ -168,6 +168,18 @@ describe("the schema's own format", () => {
       "type:dispatch.overlap.quiet_after",
       "type:dispatch.stalled_after",
     ]);
+    const patienceFindings = checkConfig(
+      {
+        dispatch: { overlap: { patience: { high: "0d", low: "25d" } } },
+      },
+      schema,
+    );
+    expect(
+      patienceFindings
+        .filter((f) => f.severity === "error")
+        .map((f) => f.id)
+        .sort(),
+    ).toEqual(["type:dispatch.overlap.patience"]);
     for (const name of ["workers.default_timeout", "workers.ttl"]) {
       const pattern = schema.machineFields?.find(
         (f) => f.path === name,

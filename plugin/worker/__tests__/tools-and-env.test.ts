@@ -442,6 +442,7 @@ describe("brief ID derivation and lifecycle teardown edge cases", () => {
     expect(deriveBriefId(1, "/tmp/01-a.md")).toBe("02-a");
     expect(deriveBriefId(0, "/tmp/2026-audit.md")).toBe("01-2026-audit");
     expect(deriveBriefId(0, "/tmp/3034-worker.md")).toBe("01-3034-worker");
+    expect(deriveBriefId(0, "/tmp/3.14-audit.md")).toBe("01-3-14-audit");
     expect(deriveBriefId(0, "/tmp/01.md")).toBe("01-01");
     expect(deriveBriefId(0, "/tmp/---.md")).toBe("01-brief");
     expect(deriveBriefId(0, `/tmp/01-${"a".repeat(39)}-b.md`)).toBe(

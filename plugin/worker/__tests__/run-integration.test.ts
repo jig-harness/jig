@@ -490,11 +490,11 @@ describe("jig worker run end-to-end", () => {
       "--role",
       "scout",
       "--timeout",
-      "7d",
+      "24d",
       "--brief",
       b,
     ]);
-    expectSpawnExit(run, 0, "ro with --timeout 7d and 01- brief");
+    expectSpawnExit(run, 0, "ro with --timeout 24d and 01- brief");
     const manifest = JSON.parse(run.stdout.toString()) as WorkerManifest;
     expect(manifest.briefs[0]?.id).toBe("01-smoke");
 

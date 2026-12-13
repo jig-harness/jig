@@ -696,6 +696,7 @@ async function placeBriefCwd(
   const created = await createWorktree(input.repoRoot, input.targetDir, wtPath);
   if (!created.ok) {
     const cleaned = created.failure.code !== "worktree-cleanup-failed";
+    if (!cleaned) input.activeWorktrees.add(wtPath);
     writeOutboxMarkdown(
       outboxMd,
       `Worker failed: ${created.failure.reason}`,
@@ -816,6 +817,8 @@ async function runBriefLifecycle(
   });
   const prepared = await prepareBriefLaunch(input, command.argv, execCwd);
   if (!prepared.ok) {
+    if (input.abortSignal.aborted)
+      return makeAbortedOutcome(baseResult, input.account, outboxMd, wallStart);
     const code: RefusalCode =
       prepared.failure.code === "launch-failed"
         ? "provider-held"

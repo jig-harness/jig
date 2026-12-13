@@ -263,6 +263,12 @@ function recordDispatchPassUsageBestEffort(input: UsageSettlementInput): void {
   const provider = input.account.provider;
   const billing: PassUsageRow["billing"] =
     provider === undefined ? "subscription" : provider.billing;
+  let release: string | null = null;
+  try {
+    release = releaseOf() ?? null;
+  } catch (error) {
+    swallow(error, "worker plugin release could not be read");
+  }
   try {
     recordPassUsage(
       {
@@ -286,7 +292,7 @@ function recordDispatchPassUsageBestEffort(input: UsageSettlementInput): void {
         outcome: outcomeOfStatus(input.brief.status, input.brief.exit_code),
         exitCode: input.brief.exit_code,
         recordedAt: isoFromMs(input.nowMs),
-        release: releaseOf() ?? null,
+        release,
         skillVariant: null,
         routeAgent: null,
         routeTier: null,
