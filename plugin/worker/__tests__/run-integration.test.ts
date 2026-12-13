@@ -4,7 +4,8 @@
  * and fake credential commands. Covers parallel `ro`/`patch`, `inplace`,
  * gitignored-safe `tree_clean`, worktree teardown on success/error/timeout,
  * process-group teardown, env stripping & redaction, `blocked` (exit 4),
- * telemetry schema, `pass_usage` best-effort write, and TTL auto-reaping.
+ * telemetry schema, `pass_usage` best-effort write, TTL auto-reaping, and the
+ * resolved per-brief timeout stated as the prompt's closing deadline line.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import {
@@ -19,7 +20,7 @@ import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { passUsageOf } from "../../dispatch/lib/pass-usage.ts";
 import { closeStateDb, stateDb } from "../../dispatch/lib/state.ts";
-import { currentMs } from "../../shared/time.ts";
+import { currentMs, parseMs } from "../../shared/time.ts";
 import { KEEP_MARKER } from "../reaper.ts";
 import { MAX_PROMPT_BYTES } from "../tools.ts";
 import type {
@@ -105,10 +106,12 @@ describe("jig worker run end-to-end", () => {
       // Every prompt keeps the shared execution contract, profiled or not.
       expect(prompt).toContain("This is a one-shot run");
       expect(prompt).toContain("Mode: ");
-      expect(prompt).toContain("Deadline: ");
+      expect(prompt).toContain("runs under a deadline of ");
       expect(prompt).toContain("BLOCKED: ");
       // The profile has a section of its own; the marker introduces the brief.
-      expect(prompt.split("--- BRIEF ---\n\n")[1]).toBe("Inspect a.ts\n");
+      expect(
+        prompt.split("--- BRIEF ---\n\n")[1]?.split("--- END OF BRIEF ---")[0],
+      ).toBe("Inspect a.ts\n\n");
       expect(prompt.includes("--- BRIEF PROFILE ---")).toBe(expected !== "");
       if (expected !== "")
         expect(prompt).toContain(
@@ -536,6 +539,72 @@ describe("jig worker run end-to-end", () => {
         "utf8",
       ),
     ).toContain("Which module owns the schema?");
+  });
+
+  /**
+   * Runs one brief with `args` and returns the prompt the fake harness read
+   * on standard input, with the times just before and after the run.
+   */
+  function promptOfRun(args: string[]): {
+    prompt: string;
+    beforeMs: number;
+    afterMs: number;
+  } {
+    const fx = createFixture();
+    const b = writeBrief(fx.dir, "deadline.md", "Find where a is defined.");
+    const beforeMs = currentMs();
+    const res = runJig(fx, ["worker", "run", ...args, "--brief", b]);
+    const afterMs = currentMs();
+    expectSpawnExit(res, 0, `worker run ${args.join(" ")}`);
+    const stdinFiles = readdirSync(fx.logDir).filter((f) =>
+      f.endsWith(".stdin"),
+    );
+    expect(stdinFiles).toHaveLength(1);
+    const prompt = readFileSync(
+      join(fx.logDir, must(stdinFiles[0], "stdin file")),
+      "utf8",
+    );
+    return { prompt, beforeMs, afterMs };
+  }
+
+  function expectDeadlineLine(
+    run: { prompt: string; beforeMs: number; afterMs: number },
+    words: string,
+    seconds: number,
+  ): void {
+    const last = must(run.prompt.trimEnd().split("\n").at(-1), "last line");
+    expect(last).toStartWith(
+      `This worker runs under a deadline of ${words} (${seconds} seconds), until `,
+    );
+    expect(last).toContain(
+      "The deadline is a backstop against a stuck worker, not a budget to pace the work against:",
+    );
+    const end = must(/until (\S+) \(UTC\)/.exec(last)?.[1], "end time");
+    expect(end).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+    const endMs = parseMs(end);
+    expect(endMs).toBeGreaterThanOrEqual(run.beforeMs + seconds * 1000);
+    expect(endMs).toBeLessThanOrEqual(run.afterMs + seconds * 1000);
+    // The line follows the static preamble and the brief, so both stay a
+    // prefix that workers of the same brief share in the prompt cache.
+    const briefAt = run.prompt.indexOf("Find where a is defined.");
+    const briefEndAt = run.prompt.indexOf("--- END OF BRIEF ---");
+    expect(briefAt).toBeGreaterThan(run.prompt.indexOf("--- BRIEF ---"));
+    expect(briefEndAt).toBeGreaterThan(briefAt);
+    expect(run.prompt.indexOf("runs under a deadline")).toBeGreaterThan(
+      briefEndAt,
+    );
+    // Not the machine default (`workers.default_timeout: 30s`).
+    expect(run.prompt).not.toContain("deadline of 30 seconds");
+  }
+
+  test("states a non-default --timeout as the prompt's closing deadline line", () => {
+    const run = promptOfRun(["--role", "scout", "--timeout", "4m"]);
+    expectDeadlineLine(run, "4 minutes", 240);
+  });
+
+  test("states a role's own timeout as the prompt's closing deadline line", () => {
+    const run = promptOfRun(["--role", "timed_scout", "--mode", "ro"]);
+    expectDeadlineLine(run, "1 minute 30 seconds", 90);
   });
 
   test("tears down entire process group on timeout and preserves partial output", () => {

@@ -249,6 +249,9 @@ workers:
       account: sub-codex
     oc_scout:
       account: router-oc
+    timed_scout:
+      account: router-claude
+      timeout: 90s
 `,
   );
 

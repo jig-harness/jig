@@ -21,6 +21,8 @@ gc:
     - ../../orca/workspaces/jig
     - .claude/worktrees # Claude Code's isolated subagent worktrees, inside the clone
 dispatch:
+  # The factory identity: issues assigned to this login are pickups, and handing an issue to the factory assigns it here.
+  identity: liqweed
   allowed_providers: [anthropic, openai, melious, opencode-go, openscale]
   # `openscale` is the machine file's profile name (one protocol per name) and is
   # permitted only for accounts with zero data retention enabled in OpenScale's
@@ -307,6 +309,9 @@ code_stats:
     - name: tools
       description: Gates, scripts and test helpers that develop Jig and do not ship
       paths: ["tools/**", "scripts/**", "lib/**"]
+    - name: formal
+      description: Lean 4 formal models, proofs and conformance vectors
+      paths: ["formal/**"]
     - name: design
       description: Design records and the design prototypes
       paths: ["design/**"]
@@ -325,8 +330,8 @@ code_stats:
   default_area: production
   kinds:
     docs: ["**/LICENSE*", "**/NOTICE"]
-    # Built from dashboard/src by `bun dashboard/build.ts`.
-    generated: ["plugin/dispatch/dashboard-page/**"]
+    # Built from dashboard/src by `bun dashboard/build.ts`, and Lean vectors from `formal/`.
+    generated: ["plugin/dispatch/dashboard-page/**", "formal/vectors/**"]
   # The plugin's skills and runtime components, each practice module, and the
   # root folders that are a unit of their own.
   modules:

@@ -1,9 +1,14 @@
 /** The answer read shared by ask, send and the drive's classifier. */
 import {
   parkAnswers,
-  threadComments,
   type ThreadComments,
 } from "../../skills/drive-pr/scripts/lib/driver/rearm.ts";
+import {
+  THREAD_BATCH_SIZE,
+  threadCommentsBatch,
+  verifyParkComments,
+} from "../../skills/drive-pr/scripts/lib/thread-comments.ts";
+import type { RepositoryAuthorTrust } from "../../shared/trusted-authors.ts";
 import type { ParkReading } from "../../dispatch/lib/sources/ledgers.ts";
 import type { Ledger } from "../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import type { PendingAnswer } from "../../skills/drive-pr/scripts/lib/state/pass-handoff.ts";
@@ -42,51 +47,74 @@ export function parkedQuestions(
   }));
 }
 
-export async function readParkThread(
-  ctx: AskContext,
-  key: string,
-): Promise<ThreadComments | null> {
-  const record = `park-answer-thread:${key}`;
-  const sec = ctx.reading.sourceSec();
-  if (sec === 0) {
-    ctx.reading.note({ record, read: false, detail: PAST_DEADLINE });
-    return null;
+export type ParkContext = AskContext & { trust: RepositoryAuthorTrust };
+
+/** Count each batch once and report completeness separately for every key. */
+export async function readParkThreads(
+  ctx: ParkContext,
+  pr: number,
+  keys: readonly string[],
+): Promise<Map<string, ThreadComments>> {
+  const found = new Map<string, ThreadComments>();
+  const unique = [...new Set(keys)];
+  for (let i = 0; i < unique.length; i += THREAD_BATCH_SIZE) {
+    const batch = unique.slice(i, i + THREAD_BATCH_SIZE);
+    const sec = ctx.reading.sourceSec();
+    const got = await within(sec, () => {
+      ctx.reading.forgeCall();
+      return threadCommentsBatch(batch, ctx.address.repo, pr, sec);
+    });
+    const detail =
+      sec === 0
+        ? PAST_DEADLINE
+        : got === null
+          ? `the thread read exceeded its ${sec} s deadline`
+          : "the thread comments did not read";
+    await Promise.all(
+      batch.map(async (key) => {
+        const thread = got?.value.threads.get(key);
+        const record = `park-answer-thread:${key}`;
+        if (thread === undefined) {
+          ctx.reading.note({
+            record,
+            read: false,
+            detail: got?.value.failures.get(key) ?? detail,
+          });
+          return;
+        }
+        ctx.reading.note({ record, read: true });
+        const comments = await verifyParkComments(
+          thread.comments,
+          ctx.trust,
+          ctx.login,
+        );
+        found.set(key, { ...thread, comments });
+      }),
+    );
   }
-  ctx.reading.forgeCall();
-  const got = await within(sec, () =>
-    threadComments(key, sec, undefined, ctx.address.repo),
-  );
-  const comments = got?.value ?? null;
-  ctx.reading.note({
-    record,
-    read: comments !== null,
-    ...(comments !== null
-      ? {}
-      : {
-          detail:
-            got === null
-              ? `the thread read exceeded its ${sec} s deadline`
-              : "the thread comments did not read",
-        }),
-  });
-  return comments;
+  return found;
 }
 
 /** The same thread reads as the re-arm, counted and bounded by this answer's deadline. */
 export async function readParkAnswers(
-  ctx: AskContext,
+  ctx: ParkContext,
   pr: number,
   ledger: Ledger,
   listing: readonly unknown[] | null,
 ): Promise<ParkAnswers> {
   if (listing === null) return { unreadable: "the pull request's comments" };
+  const threads = await readParkThreads(
+    ctx,
+    pr,
+    ledger.parked.filter((p) => p.kind === "thread").map((p) => p.key),
+  );
   const found = await parkAnswers(
     pr,
     ledger.parked,
     ctx.address.repo,
     listing,
     {
-      threadComments: (key) => readParkThread(ctx, key),
+      threadComments: async (key) => threads.get(key) ?? null,
     },
   );
   const complete = !("unreadable" in found) && found.unread.length === 0;

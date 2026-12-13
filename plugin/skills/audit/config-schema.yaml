@@ -783,6 +783,19 @@ fields:
     read_by: [drive-pr, do-item, fix-ci, resolve-conflicts, work-batch, file-issue, reflect, gc, jig]
     since: 0.94.0
 
+  repository.icon:
+    type: path
+    exists: expected
+    # A repository-relative SVG or PNG file: no absolute path, no `~`, no
+    # `..` segment, an `.svg` or `.png` suffix — the contract the dispatcher's
+    # icon reader enforces, so the fit check reports a value the reader would
+    # silently ignore.
+    pattern: "^(?![~/])(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n]+\\.(?:svg|png)$"
+    file: true
+    repository_only: true
+    read_by: [dispatch]
+    since: 0.413.0
+
   pull_requests.stacking:
     type: enum
     values: [none, native, branch]

@@ -125,7 +125,7 @@ Command-line flags, where a script has them, override all three.
   [environment variables](#environment-variables)) still work and override
   all three layers.
 - **Fields only a repository sets.** `gates.command`,
-  `repository.base_branch`, `issue_tracker.team`, `issue_tracker.jira.site`,
+  `repository.base_branch`, `repository.icon`, `issue_tracker.team`, `issue_tracker.jira.site`,
   `issue_tracker.jira.api_base`, `review.repo_slug`,
   `review.repo_label`, `ci.required_checks`, `ci.hold_sentinels`,
   `ci.advisory_checks`, `ci.rerun_failed_once`, `ci.log_command`, `docs.root`, `docs.schema`,
@@ -183,6 +183,7 @@ field only to override the derivation:
 | Fact | Where it is read | Used for | Override |
 |------|------------------|----------|----------|
 | Integration branch (the branch pull requests land on) | The clone's `origin/HEAD` (drive-pr and do-item: the `HEAD` of `repository.remote`), else GitHub's default branch | Pull-request base, round diffs, CI policy | `repository.base_branch`, `DRIVE_PR_BASE_BRANCH` |
+| Repository icon | The first valid SVG or PNG (≤ 64 KiB) at `favicon.svg`, `public/favicon.svg`, `apple-touch-icon.png`, `public/apple-touch-icon.png`, `favicon.png`, `public/favicon.png`, `icon.svg`, `public/icon.svg`, `icon.png`, `public/icon.png`, `logo.svg`, `public/logo.svg`, `logo.png`, or `public/logo.png` | Identifying the repository in the dispatch dashboard and hub | `repository.icon` |
 | Pull-request template | `pull_request_template.md` (or `.txt`, any letter case) in the root, `.github/` or `docs/`, and the files of a `PULL_REQUEST_TEMPLATE/` folder there | The body an agent fills in | none: edit the template |
 | Title convention | A commitlint configuration (`commitlint.config.*`, `.commitlintrc*`, `commitlint` in `package.json`) that names the Conventional Commits rules, such as `@commitlint/config-conventional`; else at least 80% of the last 30 non-merge trunk commit subjects following [Conventional Commits](https://www.conventionalcommits.org/), and at least five such subjects to judge from | Whether titles take `type(scope): summary` | `pull_requests.title_format` |
 | Delete head branches on merge | GitHub repository settings | Warning for `branch` stacking: without it GitHub does not retarget the layer above a merged one | none: change the setting |
@@ -283,6 +284,7 @@ is a complete example.
 |-------|------|-------------|---------|--------------|
 | `repository.base_branch` | branch name, without the remote's prefix (`origin/`) | Derived: the clone's `origin/HEAD` (drive-pr, do-item and gc: the `HEAD` of `repository.remote`), else GitHub's default branch | drive-pr, do-item, review, descar, changelog, docs | The integration branch: where pull requests land, unless `pull_requests.base_rules` names another base for an item. A round diffs against its pull request's own base, so a stacked layer's round covers that layer alone; it diffs against this branch only on a branch with no pull request, and refuses when the pull request's base cannot be read or fetched, or the remote (`repository.remote`) is not the pull request's repository. The required checks come from the protection of the pull request's base and, for a stacked layer, of the branch the stack's bottom layer targets; a walk down the stack stops at this branch, and an unknown integration branch is an error. Set it when that is not the default branch (a `develop` flow). `DRIVE_PR_BASE_BRANCH` overrides it. changelog: the integration branch its release, tag plan, status and `release-access.ts` work on. docs: the base its `last_updated` check compares a branch with, and against which it finds the documents a branch adds; a value that resolves neither as `origin/<branch>` nor as `<branch>` stops the pass (exit 2). Without the field docs does not ask GitHub for the default branch: it takes the first of `origin/HEAD`, `origin/main`, `main`, `origin/master` and `master` that resolves, and skips the `last_updated` check when none does, so set the field when the default branch is named otherwise and `origin/HEAD` is unset |
 | `repository.remote` | git remote name: ASCII letters, digits, `.`, `_`, `-` and `/`; no leading `-`, and none of the sequences a ref name refuses (`..`, `//`, a leading or trailing `/`, a trailing `.`, a component starting with `.` or ending in `.lock`) | `origin` | drive-pr, do-item, fix-ci, resolve-conflicts, work-batch, file-issue, reflect, gc, jig | The git remote of the clone the skills push to and fetch from. drive-pr: it fetches the pull request's head branch from it to attach the pull request to a working tree (and to place one), fetches the pull request's base from it, diffs against `<remote>/<base>`, derives the integration branch from `<remote>/HEAD`, pushes the round's commits to it, and refuses to fetch or push when the remote's addresses do not name the pull request's repository; the conflict fix it prints names it. do-item: `pr-plan.ts open` measures the change against `<remote>/<base>` and prints the remote (`remote:`) the branch is pushed to. fix-ci: the default of `probe-base.ts --remote`. resolve-conflicts: `<remote>/HEAD` names the default branch, and its merge commands fetch from it. gc: the `worktrees` kind reads a worktree's pull requests and its integration branch (`<remote>/HEAD`) through it, and a detached tree a drive attached through the remote its record names. do-item, work-batch, file-issue, reflect: with GitHub Issues and no `issue_tracker.github.repository`, the remote's address names the repository. Set it when the clone names that remote otherwise (`upstream`, or a fork setup where `origin` is the fork). A person may set it in the user file for every clone; an unusable name, `null` included, is an error naming where it was set, and so is a `repository` section that is `null` or not a mapping |
+| `repository.icon` | path to an SVG or PNG file (≤ 64 KiB), relative to the repository root | Derived from the first conventional icon file (`favicon.svg`, `public/favicon.svg`, `apple-touch-icon.png`, `public/apple-touch-icon.png`, `favicon.png`, `public/favicon.png`, `icon.svg`, `public/icon.svg`, `icon.png`, `public/icon.png`, `logo.svg`, `public/logo.svg`, `logo.png`, `public/logo.png`) | dispatch | The visual icon identifying this repository in multi-repository views (the dispatch dashboard and hub). Set it only when the repository keeps its icon at a non-standard path (for example under a monorepo package or brand folder). Paths outside the repository root, links escaping the repository, oversized files and unreadable or non-SVG/PNG files are ignored rather than failing a tick, and the read is authorized by the open file itself, so a platform that exposes no view of an open file's path reads no icon; a declared but invalid value — a blank string, a wrong type, an absolute or parent-climbing path, another suffix — is reported by the audit's fit check and shows no icon rather than falling back to a conventional one |
 
 ## `pull_requests`
 
@@ -3084,10 +3086,13 @@ refuse.
 Using `jig worker` is always optional and chosen by the parent session: it
 pays for self-contained briefs, parallel fan-outs and answers the parent will
 not need to re-verify, and does not pay when the task depends on the parent's
-conversation context or would be re-checked anyway. Reserve `review` for one
-final check on a finished diff (not step-by-step review), and split parallel
-`implement` patch briefs by context (independent files or areas) rather than
-by job (tests vs code vs docs).
+conversation context or would be re-checked anyway. The review skill runs its
+read-only lens and design reviewers on the role `review`, and those of a
+high-risk review on `review-high-risk`, which keeps them in the session
+until a host configures it (a custom role, so the skill passes `--mode ro`).
+Reserve `review` for one final check on a finished diff (not step-by-step
+review), and split parallel `implement` patch briefs by context (independent
+files or areas) rather than by job (tests vs code vs docs).
 
 ### Provider accounts
 
@@ -4018,6 +4023,7 @@ review:
 repository:
   base_branch: develop                   # default: the repository's default branch
   remote: upstream                       # default: origin
+  icon: assets/icon.svg                  # default: auto-detected from favicon.svg / apple-touch-icon.png / ...
 pull_requests:
   stacking: branch                       # none | native | branch
   max_stack_depth: 4
