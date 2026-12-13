@@ -4,8 +4,9 @@
  * and fake credential commands. Covers parallel `ro`/`patch`, `inplace`,
  * gitignored-safe `tree_clean`, worktree teardown on success/error/timeout,
  * process-group teardown, env stripping & redaction, `blocked` (exit 4),
- * telemetry schema, `pass_usage` best-effort write, TTL auto-reaping, and the
- * resolved per-brief timeout stated as the prompt's closing deadline line.
+ * telemetry schema, `pass_usage` best-effort write and TTL auto-reaping. The
+ * prompt's closing deadline line is covered in `deadline-integration.test.ts`;
+ * the fixture both run against is in `run-fixtures.ts`.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import {
@@ -30,6 +31,7 @@ import type {
   WorkerTelemetryRecord,
 } from "../types.ts";
 import {
+  allTextUnder,
   BUNFIG,
   cleanupTempDirs,
   createFixture,
@@ -40,23 +42,11 @@ import {
   SECRET_KEY,
   writeBrief,
   writeProfile,
-} from "./harness-fixture.ts";
+} from "./run-fixtures.ts";
 
-afterEach(cleanupTempDirs);
-
-function allTextUnder(root: string): string {
-  if (!existsSync(root)) return "";
-  const chunks: string[] = [];
-  const walk = (d: string) => {
-    for (const entry of readdirSync(d, { withFileTypes: true })) {
-      const p = join(d, entry.name);
-      if (entry.isDirectory()) walk(p);
-      else chunks.push(readFileSync(p, "utf8"));
-    }
-  };
-  walk(root);
-  return chunks.join("\n");
-}
+afterEach(() => {
+  cleanupTempDirs();
+});
 
 describe("jig worker run end-to-end", () => {
   for (const [model, roleProfile, expected] of [
@@ -713,7 +703,24 @@ describe("jig worker run end-to-end", () => {
     );
     const codexArgv = readFileSync(join(fx.logDir, codexArgvFile), "utf8");
     expect(codexArgv).toContain("[--sandbox]\n[read-only]");
+    expect(codexArgv).toContain(
+      '[-c]\n[shell_environment_policy.inherit="core"]',
+    );
+    // The account configuration's own `shell_environment_policy.set` applies
+    // after `inherit`, so the core set is also the policy's whitelist and
+    // each kept name is set after it from the worker's own environment.
+    expect(codexArgv).toContain("shell_environment_policy.include_only=");
+    expect(codexArgv).toContain(
+      `[shell_environment_policy.set.HOME=${JSON.stringify(fx.home)}]`,
+    );
     expect(codexArgv).not.toContain("dangerously-bypass");
+    // Codex declares a read-only sandbox, so its read-only worker has a shell.
+    const codexPrompt = readFileSync(
+      join(fx.logDir, codexArgvFile.replace(/\.argv$/, ".stdin")),
+      "utf8",
+    );
+    expect(codexPrompt).toContain("git log, git blame and rg");
+    expect(codexPrompt).not.toContain("Allowed tools:");
 
     const ocRes = runJig(fx, [
       "worker",
@@ -751,6 +758,47 @@ describe("jig worker run end-to-end", () => {
       resource: "shell:*",
       effect: "deny",
     });
+  });
+
+  test("a read-only run that changes the tree fails with tree_clean: false on the sandbox and the allowlist path", () => {
+    const fx = createFixture();
+    const b = writeBrief(fx.dir, "b.md", "Inspect a.ts");
+
+    // Sandbox path: Codex runs in its read-only sandbox with a shell.
+    const sandboxRun = runJig(
+      fx,
+      ["worker", "run", "--role", "codex_scout", "--mode", "ro", "--brief", b],
+      { FAKE_MODE: "mutate-tracked" },
+    );
+    expectSpawnExit(sandboxRun, 1, "codex ro tracked mutation");
+    const sandboxManifest = JSON.parse(
+      sandboxRun.stdout.toString(),
+    ) as WorkerManifest;
+    expect(sandboxManifest.tree_clean).toBe(false);
+    expect(sandboxManifest.briefs[0]?.status).toBe("failed");
+    gitSync(fx.repo, "checkout", "--", "a.ts");
+
+    // Allowlist path: Claude Code keeps its read-only tool list.
+    const allowlistRun = runJig(
+      fx,
+      ["worker", "run", "--role", "scout", "--brief", b],
+      { FAKE_MODE: "mutate-tracked" },
+    );
+    expectSpawnExit(allowlistRun, 1, "claude ro tracked mutation");
+    const allowlistManifest = JSON.parse(
+      allowlistRun.stdout.toString(),
+    ) as WorkerManifest;
+    expect(allowlistManifest.tree_clean).toBe(false);
+    expect(allowlistManifest.briefs[0]?.status).toBe("failed");
+    const claudePrompt = must(
+      readdirSync(fx.logDir).find(
+        (f) => !f.startsWith("codex-") && f.endsWith(".stdin"),
+      ),
+      "claude prompt file",
+    );
+    expect(readFileSync(join(fx.logDir, claudePrompt), "utf8")).toContain(
+      "Do not edit files or run commands. Allowed tools: Read, Grep, Glob.",
+    );
   });
 
   test("parent SIGTERM tears down detached worker process group and removes ephemeral patch worktrees", async () => {

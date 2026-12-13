@@ -10,6 +10,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { providerLaunchOf } from "../dispatch/lib/accounts.ts";
+import { withheldNames } from "../dispatch/lib/credential-env.ts";
 import type {
   MachineAccount,
   MachineConfig,
@@ -44,6 +45,7 @@ import {
   buildWorkerPrompt,
   deadlinePrefix,
   extractCitedPaths,
+  hasReadOnlyShell,
   type OpenCodeParsed,
   parseBlockedResponse,
   parseClaudeJsonOutput,
@@ -551,6 +553,7 @@ async function spawnAndCollectBrief(params: {
   const prompt = buildWorkerPrompt({
     mode,
     tools: input.tools,
+    readOnlyShell: hasReadOnlyShell(mode, account.vendor),
     timeoutMs,
     startedMs: spawnStart,
     briefText: input.briefText,
@@ -818,6 +821,8 @@ async function runBriefLifecycle(
     effort: input.roleConfig.effort ?? null,
     title: `jig worker ${input.role} ${input.briefId}`,
     prompt: WORKER_PROMPT_TOKEN,
+    baseEnv: input.baseEnv ?? process.env,
+    withheld: withheldNames(input.machine),
   });
   const prepared = await prepareBriefLaunch(input, command.argv, execCwd);
   if (!prepared.ok) {

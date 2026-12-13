@@ -792,7 +792,9 @@ function finalizeRunManifest(params: {
 /**
  * Why a brief rendered with the longest selected profile cannot be one process
  * argument, or null. Rendering each brief before any of them starts keeps an
- * over-limit prompt a usage error rather than a failed launch.
+ * over-limit prompt a usage error rather than a failed launch. No account is
+ * chosen yet, so whether a read-only worker gets a shell is unknown: both
+ * wordings are rendered and each must fit.
  */
 function promptBudgetProblem(params: {
   briefs: ReadonlyArray<{ path: string; text: string }>;
@@ -807,16 +809,19 @@ function promptBudgetProblem(params: {
       profile = guidance;
   const startedMs = currentMs();
   for (const brief of params.briefs) {
-    const prompt = buildWorkerPrompt({
-      mode: params.mode,
-      tools: params.tools,
-      timeoutMs: params.timeoutMs,
-      startedMs,
-      briefText: brief.text,
-      ...(profile === undefined ? {} : { profile }),
-    });
-    const problem = promptProblem(prompt);
-    if (problem !== null) return `--brief ${brief.path}: ${problem}`;
+    for (const readOnlyShell of [false, true]) {
+      const prompt = buildWorkerPrompt({
+        mode: params.mode,
+        tools: params.tools,
+        readOnlyShell,
+        timeoutMs: params.timeoutMs,
+        startedMs,
+        briefText: brief.text,
+        ...(profile === undefined ? {} : { profile }),
+      });
+      const problem = promptProblem(prompt);
+      if (problem !== null) return `--brief ${brief.path}: ${problem}`;
+    }
   }
   return null;
 }

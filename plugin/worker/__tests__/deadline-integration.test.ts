@@ -8,9 +8,11 @@ import {
   createFixture,
   runJig,
   writeBrief,
-} from "./harness-fixture.ts";
+} from "./run-fixtures.ts";
 
-afterEach(cleanupTempDirs);
+afterEach(() => {
+  cleanupTempDirs();
+});
 
 function promptOfRun(args: string[]) {
   const fx = createFixture();

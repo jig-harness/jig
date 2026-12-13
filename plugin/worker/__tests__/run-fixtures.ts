@@ -1,12 +1,17 @@
 /**
- * The harness fixture the `jig worker` integration suites share: a temporary
- * host, repository and log directory, fake harness programs, and the helpers
- * that run the command from a copy outside any repository.
+ * Fixture for the `jig worker run` end-to-end suites: a throwaway home and
+ * state directory, a seeded repository with a git remote, fake harness
+ * binaries, fake credentials and the parent's own secrets in the environment,
+ * with the helpers that run the CLI against it. A test file calls
+ * `cleanupTempDirs` after each test to remove the directories it made.
  */
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -32,7 +37,6 @@ function makeTempDir(): string {
   return dir;
 }
 
-/** Remove every temporary directory a fixture created. */
 export function cleanupTempDirs(): void {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
@@ -149,7 +153,15 @@ id="codex-$$"
 cat > "$FAKE_LOG/$id.stdin"
 for a in "$@"; do printf '[%s]\\n' "$a"; done > "$FAKE_LOG/$id.argv"
 env > "$FAKE_LOG/$id.env"
-printf 'Codex scout saw a.ts:1\\n'
+case "$FAKE_MODE" in
+  mutate-tracked)
+    echo "export const a = 999;" > a.ts
+    printf 'edited a.ts:1\\n'
+    ;;
+  *)
+    printf 'Codex scout saw a.ts:1\\n'
+    ;;
+esac
 `;
 
 const FAKE_OPENCODE = `#!/bin/sh
@@ -161,7 +173,7 @@ printf '{"type":"text","sessionID":"ses_1234567890","part":{"text":"OpenCode che
 printf '{"type":"step_finish","sessionID":"ses_1234567890","part":{"cost":0.012,"tokens":{"input":80,"output":30,"reasoning":5,"cache":{"read":200,"write":10}}}}\\n'
 `;
 
-export interface HarnessFixture {
+interface HarnessFixture {
   dir: string;
   home: string;
   jigHome: string;
@@ -322,4 +334,18 @@ export function writeProfile(dir: string, name: string, text: string): string {
   const path = writeBrief(dir, name, text);
   chmodSync(path, 0o600);
   return path;
+}
+
+export function allTextUnder(root: string): string {
+  if (!existsSync(root)) return "";
+  const chunks: string[] = [];
+  const walk = (d: string) => {
+    for (const entry of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, entry.name);
+      if (entry.isDirectory()) walk(p);
+      else chunks.push(readFileSync(p, "utf8"));
+    }
+  };
+  walk(root);
+  return chunks.join("\n");
 }
