@@ -37,7 +37,15 @@ import {
   type Stats,
   statSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  dirname,
+  isAbsolute,
+  join,
+  parse,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { failed, ok, type Outcome } from "./outcome.ts";
 
 /** The largest file the reader reads: a declaration file is a few kilobytes. */
@@ -145,8 +153,10 @@ function absentOutcome(
 
 /** The first symbolic link or junction among the existing components of `path`, or `null`. */
 function linkOnTheWay(path: string): string | null {
-  let at: string = sep;
-  for (const part of componentsOf(resolve(path))) {
+  const full = resolve(path);
+  // The walk starts at the path's own root: a drive or a share on Windows.
+  let at = parse(full).root;
+  for (const part of componentsOf(full.slice(at.length))) {
     at = join(at, part);
     let stats: Stats;
     try {
