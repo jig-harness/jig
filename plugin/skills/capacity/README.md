@@ -57,6 +57,7 @@ collector is a function another program can import:
 | [Token anatomy](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), models | each session file the account's [agent harness](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) lists, read through its optional `telemetry` operation from [ADR-0026](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0026-the-agent-harness-is-an-interface.md) |
 | [Coupling ratios](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), concurrency | the launch records: each stage's launches per pickup, and how many launches ran at once, sampled every 5 minutes |
 | `ai-review` | the review-usage exports given |
+| `workers` | the `jig worker` telemetry file, `telemetry.jsonl` in the `workers` directory beside the dispatcher's state directory (`~/.local/state/jig/workers/`): one record per brief, read for the briefs whose time falls in the window |
 
 A session's tokens go to the stage of the launch that names it (a pickup's
 or follow-up's own session, a drive's round passes, with their subagents,
@@ -85,12 +86,33 @@ existing one is a new schema.
 | `coupling` | `pickups`, `rearmPerPickup`, `followupPerPickup`, `takeoverPerPickup`, `reviewPerPickup`, `concurrency` (`p50` to `p99`, `max`), `openLaunches` |
 | `findings[]` | `kind`, `subject`, `model`, `valuePct`, `thresholdPct` |
 | `unread` | receipts, launch records, startup rows and session files or directories that did not read |
+| `workers` | present when `jig worker` briefs ran in the window, or the file left lines out that it could not count (or the telemetry file did not read): `telemetry` (`read`, or `unreadable` and nothing else), `total`, `roles[]` (with `role`), `models[]` (with `account`, `provider`, `model`, `tier`), `recordsLeftOut`; each group holds `briefs`, `outcomes` (`ok`, `blocked`, `failed`, `timeout`, `refused`), `usage` (`complete`, `partial`, `unavailable`), `tokens` (`input`, `cacheWrite`, `cacheRead`, `output`), `costMicros`, `pricedBriefs`, `wallMs` |
 
 The check before it prints refuses a field the schema does not name, at
 any level. `tokens` is a token anatomy:
 `uncached`, `cacheWrite`, `cacheRead`, `output` (reasoning left out) and
 `reasoning`. A model's `tier` is its M0 tier from Jig's model families, or
 `null` for a model outside them.
+
+`workers` reports what `jig worker` briefs spent and how they ended,
+grouped by role and by account, provider and model. It stands beside the
+stages and accounts and is never added to them: a brief is counted from its
+telemetry record alone, never again from the `pass_usage` row the worker
+also writes, and a brief run on a dispatch account whose session files the
+report reads may appear in that account's `interactive` tokens too, so add
+the two only knowing that. A worker token count is the sum over the briefs
+that reported it, and `null` when none did; a group whose `usage` is not all
+`complete` has a total that is a floor. `costMicros` is in millionths of a
+US dollar over the `pricedBriefs`, and `null` when no brief was priced. A
+line of the file in the window that cannot be counted as a worker brief is
+left out and counted in `recordsLeftOut`, and named on standard error like
+any other input left out; so is a line whose time does not read, which may be in the
+window. An absent file, or one with nothing in the window, leaves `workers`
+out, so such a report is the one an earlier release made; a file that is
+there and does not read makes it `{"telemetry": "unreadable"}`.
+A reader of an earlier release refuses a report that carries `workers`
+(its check refuses a field it does not name); render such a report with
+this release or later.
 
 The findings:
 
@@ -129,6 +151,9 @@ the tests run.
   hit and its model tiers.
 - **Incomplete**: what the report could not read, when anything; the
   scenario's results are then marked partial.
+- **Worker briefs**: when the report has a `workers` section, its roles and
+  models with their outcomes, tokens and cost, beside the stages and
+  outside the scenario; a dash is a count no brief reported.
 - **Scenario**: a development multiplier (0.75× to 2.5×) multiplies the
   measured tokens of pickups and of the stages a pickup brings (re-arms,
   follow-ups, takeovers, reviews), and holds steward and interactive work
