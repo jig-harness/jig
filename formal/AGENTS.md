@@ -29,7 +29,7 @@ integration tests cover those better.
   everything in seconds from the single pinned toolchain in
   [lean-toolchain](lean-toolchain).
 - **Keep Lake build output out of `formal/`.** [lakefile.toml](lakefile.toml)
-  routes `buildDir` into `.context/formal-lake`, which `.gitignore`, Biome,
+  routes `buildDir` into a `formal-lake` directory under `.context`, which `.gitignore`, Biome,
   TypeScript, and Fallow already ignore. Never commit Lake build directories or
   loosen repository linter configs for Lean artifacts.
 - **Zero unproved obligations.** Every theorem must compile cleanly with no
