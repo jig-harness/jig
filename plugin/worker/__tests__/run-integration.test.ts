@@ -178,7 +178,7 @@ printf '{"type":"text","sessionID":"ses_1234567890","part":{"text":"OpenCode che
 printf '{"type":"step_finish","sessionID":"ses_1234567890","part":{"cost":0.012,"tokens":{"input":80,"output":30,"reasoning":5,"cache":{"read":200,"write":10}}}}\\n'
 `;
 
-interface HarnessFixture {
+export interface HarnessFixture {
   dir: string;
   home: string;
   jigHome: string;
@@ -189,7 +189,7 @@ interface HarnessFixture {
   baseEnv: Record<string, string>;
 }
 
-function createFixture(
+export function createFixture(
   options: { jigYaml?: string; credScript?: string } = {},
 ): HarnessFixture {
   const dir = makeTempDir();
@@ -291,7 +291,7 @@ workers:
   return { dir, home, jigHome, binDir, logDir, repo, stateDir, baseEnv };
 }
 
-function runJig(
+export function runJig(
   fx: HarnessFixture,
   args: string[],
   envOverrides: Record<string, string> = {},
@@ -307,7 +307,7 @@ function runJig(
   );
 }
 
-function writeBrief(dir: string, name: string, text: string): string {
+export function writeBrief(dir: string, name: string, text: string): string {
   const path = join(dir, name);
   writeFileSync(path, text);
   return path;
