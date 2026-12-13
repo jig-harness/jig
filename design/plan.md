@@ -210,11 +210,12 @@ epics across all open/parked states, launch `epic-accept` under `ADR-0021`
 bounds and a shared tracker claim with exit settlement, crash lease expiry and
 request consumption recorded in the claim before launch, and surface framed
 needs for human-confirmed closure, follow-up settlement or `REJECT` gap
-approval (plus `jig send ... accept` for explicit re-runs). Wave 2 adds bounded read-only `jig ask --epic <KEY>`,
-extracts `plugin/shared/notebook.ts`, widens `/jig:operator`'s standing grant
-with mutually exclusive epic ownership, and ships line-steering `/jig:do-epic`
-with clean local degradation when no dispatcher runs. Opt-in deterministic
-`epic-close` waits on item 40 credential isolation.
+approval (plus `jig send ... accept` for explicit re-runs). Wave 2 adds
+bounded read-only `jig ask --epic <KEY>`, extracts `plugin/shared/notebook.ts`,
+widens `/jig:operator`'s standing grant with mutually exclusive epic
+ownership, and ships line-steering `/jig:do-epic` with clean local degradation
+when no dispatcher runs. Opt-in deterministic `epic-close` waits on item 40
+credential isolation.
 
 Done when a finished-but-open or tail-only epic on an owner dispatch host
 triggers one `/jig:accept-epic` pass per watermark, a clean `ACCEPT` surfaces

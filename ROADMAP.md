@@ -84,7 +84,8 @@ close the epic or file gaps. Only a clean `ACCEPT` closes an epic: after
 removes the epic's plan and roadmap entries, then a fresh review must
 `ACCEPT`. A re-run a person asks for is recorded before its review starts,
 so a host crash repeats only a review that never finished. Opt-in automatic
-closure on a clean `ACCEPT` waits on [the pass trust boundary](#40-the-pass-trust-boundary-as-mechanisms). Next,
+closure on a clean `ACCEPT` waits on
+[the pass trust boundary](#40-the-pass-trust-boundary-as-mechanisms). Next,
 `jig ask --epic` combines one epic's tracker and line state. `/jig:do-epic`
 then lets a person steer one epic from planning to closure, on a dispatch
 host or locally without one.
