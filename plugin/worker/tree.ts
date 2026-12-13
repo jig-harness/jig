@@ -334,7 +334,7 @@ export async function exportWorktreePatch(
     );
   const touchedFiles = [
     ...new Set(names.stdout.split("\0").filter((entry) => entry !== "")),
-  ].sort();
+  ].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
   return ok({ patch: diff.stdout, touchedFiles });
 }
