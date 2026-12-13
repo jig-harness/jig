@@ -316,7 +316,8 @@ const COUNTER_SHAPES: Record<string, (c: Record<string, unknown>) => boolean> =
       Number.isSafeInteger(c.limit) &&
       c.limit > 0 &&
       typeof c.files === "string" &&
-      optionalString(c.exclude),
+      optionalString(c.exclude) &&
+      (c.per === undefined || c.per === "file"),
     json: (c) => hasCommand(c) && (c.per === undefined || c.per === "file"),
     grep: (c) =>
       typeof c.patterns === "object" &&
@@ -939,7 +940,10 @@ function main(args: string[]): number {
     .filter((c) => c.format === "tsc")
     .map((c) => c.name);
   const perFile = config.counters
-    .filter((c) => c.format === "json" && c.per === "file")
+    .filter(
+      (c) =>
+        (c.format === "json" || c.format === "file-lines") && c.per === "file",
+    )
     .map((c) => c.name);
   // File-size limits and counting commands have no linter rule to promote.
   const noPromotion = config.counters

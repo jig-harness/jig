@@ -203,4 +203,26 @@ describe("source file line ratchet", () => {
     );
     expect(check(r, 1)).toContain("plugin/skills/sample/SKILL.md (0 → 5)");
   });
+
+  test("Jig's skill-body-size counter compares each skill independently", () => {
+    const config = parseJsonc(
+      readFileSync(
+        resolve(import.meta.dir, "../../../../tools/quality/ratchet.jsonc"),
+        "utf8",
+      ),
+    ) as RatchetConfig;
+    const counter = config.counters.find((c) => c.name === "skill-body-size");
+    if (counter?.format !== "file-lines")
+      throw new Error("skill-body-size must be file-lines");
+    const r = repo(
+      {
+        "plugin/skills/one/SKILL.md": "line\n".repeat(counter.limit + 4),
+        "plugin/skills/two/SKILL.md": "line\n".repeat(counter.limit + 4),
+      },
+      { counters: [counter], configs: [] },
+    );
+    r.write("plugin/skills/one/SKILL.md", "line\n".repeat(counter.limit + 5));
+    r.write("plugin/skills/two/SKILL.md", "line\n".repeat(counter.limit + 3));
+    expect(check(r, 1)).toContain("plugin/skills/one/SKILL.md (4 → 5)");
+  });
 });

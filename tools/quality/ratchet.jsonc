@@ -9,7 +9,7 @@
 // The skill-authoring counter holds each of the plugin's skill files to its
 // own count per rule (M0's skill-authoring check); its script is a support
 // path, so the base is measured with the head's version of it.
-// The skill-body-size counter holds the sum of lines above the 500-line
+// The skill-body-size counter holds each file's lines above the 500-line
 // execution-core limit across SKILL.md files (plugin/skills and .claude/skills)
 // so decomposed skills cannot silently grow back; references/ stay outside it
 // because they are loaded on demand.
@@ -43,6 +43,7 @@
     {
       "name": "skill-body-size",
       "format": "file-lines",
+      "per": "file",
       "limit": 500,
       "files": "^(plugin|\\.claude)/skills/[^/]+/SKILL\\.md$"
     },

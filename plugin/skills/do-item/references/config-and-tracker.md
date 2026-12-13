@@ -142,6 +142,6 @@ sent once more inside the call; a write never is.
 | Error | Solution |
 |-------|----------|
 | Issue not found | Check the key against the tracker's form ([Tracker operations](#tracker-operations)); list the tracker's issues (Linear: `linear issue list --team <issue_tracker.team>`; GitHub Issues: `gh issue list` on the configured repository) |
-| Tracker unreachable on one transport | Use the other transport recorded in Step 1 |
+| Tracker unreachable on one transport | Establish the alternate transport only before a write; after an ambiguous write, read the item first and retry only an operation the live state proves safe. Record the successful transport for later calls. |
 | A tracker script exits `6` to `11` | The failure class names the cause ([Tracker failure classes](#tracker-failure-classes)); `6`, `7` and `8` clear by waiting |
 | Missing tracker credential | Set the adapter's credential (Linear: `LINEAR_API_KEY` or `LINEAR_API_TOKEN`, or log in to the `linear` command-line client; GitHub Issues: sign in with `gh auth login`, and add the `project` scope with `gh auth refresh` when the states are on a board; Jira: `JIRA_BEARER_TOKEN`, `JIRA_TOKEN_COMMAND`, or `JIRA_EMAIL` and `JIRA_API_TOKEN`, an error naming `JIRA_TOKEN_COMMAND` meaning that command failed), or use the harness's native integration |

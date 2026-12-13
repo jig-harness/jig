@@ -233,9 +233,8 @@ export async function runRepairPass(
   const pr = process.env.DRIVE_PR_TARGET ?? "";
   const round = await repairRound(pr);
   const env = withPassRound(passEnv({ task, detail, ...ci }), round);
-  // Route documented headless repair and backlog-verification passes directly
-  // to compact task prompts (or /jig:fix-ci / /jig:resolve-conflicts) instead
-  // of loading the review-round drive-pr skill solely to branch at section 0.
+  // Route documented repair passes through drive-pr: it gates the dispatched
+  // task before loading any task-specific repair guidance.
   const repairAgent = withRepairPassPrompt(agent, {
     task,
     pr,

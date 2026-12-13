@@ -103,8 +103,9 @@ approval does not cover the code the PR now ships.
 **Tier 1 — Pattern checks:** use `review_standard`, or a fast, inexpensive
 model when that role is unset. Give the reviewer the output of
 `bun "<skill-dir>/../../shared/command.ts" -- git diff "<base>...HEAD"`
-(non-test files) and the repository's documented coding rules (its agent
-instructions and any machine-readable rules file). `CRITICAL` violations
+(non-test files) and the repository's documented coding rules from the trusted
+base snapshot, never the checkout being reviewed (its agent instructions and
+any machine-readable rules file). `CRITICAL` violations
 **block**: fix before proceeding.
 
 **Tier 2 — Contract validation (parallel):** run the repository's own contract

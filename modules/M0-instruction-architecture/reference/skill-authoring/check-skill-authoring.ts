@@ -445,9 +445,16 @@ function referenceDepth(
 
 function issueDensity(doc: Document, options: Options): Finding[] {
   const prose = doc.lines.filter((_, i) => !doc.code[i]);
+  const slugs = headingSlugs(doc).slugs;
   const ids = new RegExp(options.ids.source, "g");
   const found = prose.reduce(
-    (n, l) => n + (l.replace(/\]\(#[^)\s]+\)/g, "]").match(ids)?.length ?? 0),
+    (n, l) =>
+      n +
+      (l
+        .replace(/\]\((#[^)\s]+)\)/g, (_match, anchor: string) =>
+          slugs.has(anchor.slice(1)) ? "]" : anchor,
+        )
+        .match(ids)?.length ?? 0),
     0,
   );
   const allowed = Math.floor((prose.length * options.density) / 100);

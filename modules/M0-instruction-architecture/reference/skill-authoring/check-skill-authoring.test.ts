@@ -203,12 +203,28 @@ describe("issue-density", () => {
     const body = [
       "## Contents",
       "",
+      "## 00 intromd",
+      "## 01 partmd",
+      "## 02 partmd",
+      "## 03 partmd",
+      "",
       "- [`00-intro.md`](#00-intromd)",
       "- [`01-part.md`](#01-partmd)",
       "- [`02-part.md`](#02-partmd)",
       "- [`03-part.md`](#03-partmd)",
     ].join("\n");
     expect(counts(skills({ "SKILL.md": skillFile(`${body}\n`) }))).toEqual({});
+  });
+
+  test("only destinations matching an actual heading are exempt", () => {
+    const body = [
+      "## 00 intro",
+      "",
+      "[heading](#00-intro) [literal](#99-missing) `[#88-code]`",
+    ].join("\n");
+    expect(counts(skills({ "SKILL.md": skillFile(`${body}\n`) }))).toEqual({
+      "issue-density": { "SKILL.md": 1 },
+    });
   });
 
   test("the id pattern and the density are options", () => {

@@ -168,20 +168,12 @@ export function withPassDeadline(
   return out;
 }
 
-/** The skill slash command a repair task loads directly, or null when no skill is needed. */
+/** The drive skill owns task admission; repair skills are guidance after its gate. */
 function repairSkillInvocation(
-  task: RepairTask,
-  repairSkill?: string,
-): string | null {
-  switch (task) {
-    case "ci-repair":
-    case "ci-diagnose":
-      return repairSkill ? `/${repairSkill}` : "/jig:fix-ci";
-    case "conflict-resolve":
-      return "/jig:resolve-conflicts";
-    case "backlog-verify":
-      return null;
-  }
+  _task: RepairTask,
+  _repairSkill?: string,
+): string {
+  return "/jig:drive-pr";
 }
 
 /** Compact one-line role and pass footer for a non-review task, carrying `PASS_ROLE_OPENING`. */
@@ -201,11 +193,11 @@ function repairPassRole(
         "failed runs in DRIVE_PR_ROUND_FAILED_RUNS, statuses in DRIVE_PR_ROUND_FAILED_STATUSES, " +
         "repair skill in DRIVE_PR_ROUND_REPAIR_SKILL). " +
         "Do not run background tasks or arm another drive. " +
-        `First run the round gate: bun ${scripts}/drive-status.ts ${pr} --json --once --bump-attempt ` +
+        `First run the round gate: bun "${scripts}/drive-status.ts" ${pr} --json --once --bump-attempt ` +
         "and proceed only on CONVERGED (any other exit stands down cleanly without pushing). " +
         "Triage logs with parse-ci-log.ts; for infra failures rerun only runs listed in DRIVE_PR_ROUND_FAILED_RUNS and stop; " +
-        `for code failures run ${scripts}/base-sync.ts, fix the checks, validate with ${scripts}/round-plan.ts, ` +
-        `commit, push via ${scripts}/finish-round.ts${bots}, never mark Ready, and end with ${scripts}/round-report.ts. ` +
+        `for code failures run "${scripts}/base-sync.ts", perform its dependency check before reproducing, then load DRIVE_PR_ROUND_REPAIR_SKILL or /jig:fix-ci as guidance; before any inner repair delegation resolve ci_repair from the trusted base and stop on failure. Run every check emitted by "${scripts}/round-plan.ts", ` +
+        `commit, push via "${scripts}/finish-round.ts"${bots}, never mark Ready, and end with "${scripts}/round-report.ts". ` +
         `Full edge cases: ${refs}/round-gate.md section 0.`
       );
     case "ci-diagnose":
@@ -213,21 +205,20 @@ function repairPassRole(
         `${header} (DRIVE_PR_ROUND_TASK=ci-diagnose; failing checks in DRIVE_PR_ROUND_TASK_DETAIL, ` +
         "head in DRIVE_PR_CI_DIAGNOSIS_HEAD, receipt path in DRIVE_PR_CI_DIAGNOSIS_REPORT). " +
         "Do not run background tasks or arm another drive. " +
-        `First run the round gate: bun ${scripts}/drive-status.ts ${pr} --json --once --bump-attempt ` +
+        `First run the round gate: bun "${scripts}/drive-status.ts" ${pr} --json --once --bump-attempt ` +
         "(on non-CONVERGED write standDown receipt and stop; on moved head write staleHead receipt and stop). " +
         `Follow ${refs}/round-gate.md section 0 ci-diagnose to compare earlier attempts, file or park the cause, ` +
-        `repair and push via ${scripts}/finish-round.ts${bots}, write the JSON receipt to DRIVE_PR_CI_DIAGNOSIS_REPORT, ` +
-        `never mark Ready, and end with ${scripts}/round-report.ts.`
+        `repair and push via "${scripts}/finish-round.ts"${bots}, write the JSON receipt to DRIVE_PR_CI_DIAGNOSIS_REPORT, ` +
+        `never mark Ready, and end with "${scripts}/round-report.ts".`
       );
     case "conflict-resolve":
       return (
         `${header} (DRIVE_PR_ROUND_TASK=conflict-resolve; base branch in DRIVE_PR_ROUND_TASK_DETAIL). ` +
         "Do not run background tasks or arm another drive. " +
-        `First run the round gate: bun ${scripts}/drive-status.ts ${pr} --json --once --bump-attempt ` +
+        `First run the round gate: bun "${scripts}/drive-status.ts" ${pr} --json --once --bump-attempt ` +
         "and proceed only on PR_CONFLICTING (any other exit stands down cleanly without pushing). " +
-        `Run ${scripts}/base-sync.ts, resolve conflicts with the resolve-conflicts procedure, ` +
-        `validate with ${scripts}/round-plan.ts, conclude the merge, push via ${scripts}/finish-round.ts${bots}, ` +
-        `never mark Ready, and end with ${scripts}/round-report.ts. ` +
+        `Run "${scripts}/base-sync.ts". On its exit 9 start resolve-conflicts Step 1 with DRIVE_PR_ROUND_TASK_DETAIL as the base; only an inherited MERGE_HEAD uses its recovery path. Run every check emitted by "${scripts}/round-plan.ts", conclude the merge, push via "${scripts}/finish-round.ts"${bots}, ` +
+        `never mark Ready, and end with "${scripts}/round-report.ts". ` +
         `Full edge cases: ${refs}/round-gate.md section 0.`
       );
     case "backlog-verify":
@@ -235,10 +226,10 @@ function repairPassRole(
         `${header} (DRIVE_PR_ROUND_TASK=backlog-verify; expected head in DRIVE_PR_ROUND_TASK_DETAIL, ` +
         "finding fingerprints in DRIVE_PR_BACKLOG_VERIFY_KEYS). " +
         "Do not run background tasks, edit files, commit, push, or arm another drive. " +
-        `First run the round gate: bun ${scripts}/drive-status.ts ${pr} --json --once --no-count --backlog-verify ` +
+        `First run the round gate: bun "${scripts}/drive-status.ts" ${pr} --json --once --no-count --backlog-verify ` +
         "and proceed only on ROUND_READY when work.backlogVerification.head equals DRIVE_PR_ROUND_TASK_DETAIL. " +
         "Verify only the fingerprints in DRIVE_PR_BACKLOG_VERIFY_KEYS against committed content, " +
-        `post supported answers with ${scripts}/answer-summary-finding.ts, and end with ${scripts}/round-report.ts. ` +
+        `post an answer only with the required pushed-sha and fixing/removal evidence (or the held-finding claim); leave inconclusive evidence unanswered. Use "${scripts}/answer-summary-finding.ts" and end with "${scripts}/round-report.ts". ` +
         `Details: ${refs}/round-gate.md section 0 and section 2.`
       );
   }
@@ -265,7 +256,6 @@ export function repairPassPrompt(
     botsOnly: options.botsOnly ?? true,
     skillDir: options.skillDir ?? DRIVE_PR_SKILL_DIR,
   });
-  if (invocation === null) return role;
   const prefix = vendor === null ? invocation : skillPrompt(vendor, invocation);
   return `${prefix} ${role}`;
 }
@@ -292,8 +282,8 @@ export function withRepairPassPrompt(
   const out = [...argv];
   for (let i = out.length - 1; i >= 0; i--) {
     const word = out[i] as string;
-    if (!word.includes(PASS_ROLE_OPENING)) continue;
     const harness = harnessOfProgram(argv[0]);
+    if (!word.includes(PASS_ROLE_OPENING) || harness === null) continue;
     const pr =
       String(options.pr).trim() !== ""
         ? options.pr
