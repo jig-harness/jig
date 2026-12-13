@@ -214,7 +214,13 @@ export async function createPatchWorktree(
   repoRoot: string,
   targetDir: string,
   worktreePath: string,
-): Promise<Outcome<EphemeralWorktree, "git-failed">> {
+  removeWorktree: (
+    repo: string,
+    path: string,
+  ) => Promise<boolean> = removePatchWorktree,
+): Promise<
+  Outcome<EphemeralWorktree, "git-failed" | "worktree-cleanup-failed">
+> {
   const head = await git(
     [...GIT_READ_FLAGS, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
     gitOpts(repoRoot),
@@ -239,11 +245,14 @@ export async function createPatchWorktree(
     gitOpts(repoRoot),
   );
   if (added.code !== 0) {
-    await removePatchWorktree(repoRoot, worktreePath);
-    return failed(
-      "git-failed",
-      `git worktree add failed: ${oneLine(added.stderrTail || added.stderr)}`,
-    );
+    const cleaned = await removeWorktree(repoRoot, worktreePath);
+    const addReason = `git worktree add failed: ${oneLine(added.stderrTail || added.stderr)}`;
+    if (!cleaned)
+      return failed(
+        "worktree-cleanup-failed",
+        `${addReason}; partial ephemeral worktree at ${worktreePath} could not be removed`,
+      );
+    return failed("git-failed", addReason);
   }
   let resolvedPath = worktreePath;
   try {

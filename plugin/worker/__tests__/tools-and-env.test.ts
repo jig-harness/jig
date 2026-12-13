@@ -15,12 +15,17 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { parseMachineConfigText } from "../../dispatch/lib/machine-config.ts";
 import { openSecretScope, rememberSecret } from "../../shared/credentials.ts";
 import { lockIdentity } from "../../shared/liveness.ts";
+import { failed, ok } from "../../shared/outcome.ts";
 import { currentIso, currentMs, isoFromMs } from "../../shared/time.ts";
 import { redactWorkerText, stripSecretNamedVariables } from "../env.ts";
+import { executeBrief } from "../execute.ts";
 import { leasesDir } from "../leases.ts";
 import { KEEP_MARKER, reapExpiredRuns } from "../reaper.ts";
+import { deriveBriefId } from "../runner.ts";
 import {
   buildHarnessCommand,
   buildOpenCodePolicy,
@@ -34,6 +39,7 @@ import {
   resolveWorkerMode,
   resolveWorkerTools,
 } from "../tools.ts";
+import { createPatchWorktree } from "../tree.ts";
 
 const tempDirs: string[] = [];
 
@@ -468,5 +474,245 @@ describe("environment stripping, redaction, and TTL reaper", () => {
     expect(remaining).toContain("20261212T000000Z-dddd4444");
     expect(remaining).toContain("telemetry.jsonl");
     expect(remaining).toContain("leases");
+  });
+});
+
+function makeTestLease(dir: string, briefId: string, onRelease: () => void) {
+  return {
+    record: {
+      version: 1 as const,
+      id: `lease-${briefId}`,
+      run_id: "20261213T060000Z-abcdef01",
+      brief_id: briefId,
+      role: "scout",
+      account: "router-claude",
+      acquired_at: currentIso(),
+      holder: lockIdentity(process.pid),
+    },
+    path: join(dir, `lease-${briefId}.json`),
+    release: onRelease,
+  };
+}
+
+describe("brief ID derivation and lifecycle teardown edge cases", () => {
+  test("deduplicates leading 1-2 digit filename prefixes while preserving years, issue numbers, and uniqueness", () => {
+    expect(deriveBriefId(0, "/tmp/01-smoke.md")).toBe("01-smoke");
+    expect(deriveBriefId(1, "/tmp/02-tests.md")).toBe("02-tests");
+    expect(deriveBriefId(0, "/tmp/1-alpha.md")).toBe("01-alpha");
+    expect(deriveBriefId(0, "/tmp/01-a.md")).toBe("01-a");
+    expect(deriveBriefId(1, "/tmp/01-a.md")).toBe("02-a");
+    expect(deriveBriefId(0, "/tmp/2026-audit.md")).toBe("01-2026-audit");
+    expect(deriveBriefId(0, "/tmp/3034-worker.md")).toBe("01-3034-worker");
+    expect(deriveBriefId(0, "/tmp/3.14-audit.md")).toBe("01-3-14-audit");
+    expect(deriveBriefId(0, "/tmp/01.md")).toBe("01-01");
+    expect(deriveBriefId(0, "/tmp/---.md")).toBe("01-brief");
+    expect(deriveBriefId(0, `/tmp/01-${"a".repeat(39)}-b.md`)).toBe(
+      `01-${"a".repeat(39)}`,
+    );
+  });
+
+  test("createPatchWorktree distinguishes worktree-cleanup-failed from git-failed when worktree add fails", async () => {
+    const dir = makeTempDir();
+    const repo = join(dir, "repo");
+    mkdirSync(repo, { recursive: true });
+    const runGit = (...args: string[]) => {
+      const res = Bun.spawnSync(
+        [
+          "git",
+          "-c",
+          "user.name=t",
+          "-c",
+          "user.email=t@example.invalid",
+          ...args,
+        ],
+        { cwd: repo, stdout: "pipe", stderr: "pipe" },
+      );
+      expectSpawnExit(res, 0, `git ${args.join(" ")}`);
+    };
+    runGit("init", "-b", "main");
+    writeFileSync(join(repo, "a.ts"), "export const a = 1;\n");
+    runGit("add", "a.ts");
+    runGit("commit", "-m", "init");
+
+    // Pre-create a regular file at worktreePath so `git worktree add` fails.
+    const occupied = join(dir, "occupied-wt");
+    writeFileSync(occupied, "blocker");
+    let removeCalled = false;
+    const failedCleanup = await createPatchWorktree(
+      repo,
+      repo,
+      occupied,
+      async () => {
+        removeCalled = true;
+        return false;
+      },
+    );
+    expect(removeCalled).toBe(true);
+    expect(failedCleanup.ok).toBe(false);
+    if (!failedCleanup.ok) {
+      expect(failedCleanup.failure.code).toBe("worktree-cleanup-failed");
+      expect(failedCleanup.failure.reason).toContain("could not be removed");
+    }
+
+    const cleanFailure = await createPatchWorktree(
+      repo,
+      repo,
+      occupied,
+      async () => true,
+    );
+    expect(cleanFailure.ok).toBe(false);
+    if (!cleanFailure.ok) {
+      expect(cleanFailure.failure.code).toBe("git-failed");
+      expect(cleanFailure.failure.reason).not.toContain("could not be removed");
+    }
+  });
+
+  test("executeBrief stops a live forwarder and keeps secrets when aborted during prepareWorkerLaunch", async () => {
+    const dir = makeTempDir();
+    const runDir = join(dir, "run");
+    const outboxDir = join(runDir, "outbox");
+    mkdirSync(outboxDir, { recursive: true });
+    const parsed = parseMachineConfigText(
+      `credential_command: [/bin/true]
+accounts:
+  - name: router-claude
+    kind: provider
+    harness: claude-code
+    provider: openrouter
+    base_url: https://openrouter.ai/api
+    credential: op://Test/router/credential
+    billing: flat-rate
+    max_per_account: 2
+workers:
+  roles:
+    scout:
+      account: router-claude
+`,
+      join(dir, "dispatch.yaml"),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const account = parsed.value.accounts[0];
+    const roleConfig = parsed.value.workers?.roles.scout;
+    expect(account).toBeDefined();
+    expect(roleConfig).toBeDefined();
+    if (!account || !roleConfig) return;
+
+    const ac = new AbortController();
+    let forwarderStopped = false;
+    let leaseReleased = false;
+    const outcome = await executeBrief({
+      runId: "20261213T060000Z-abcdef01",
+      briefId: "01-abort",
+      briefPath: join(dir, "abort.md"),
+      inboxPath: join(runDir, "inbox", "01-abort.md"),
+      briefText: "Inspect",
+      runDir,
+      outboxDir,
+      role: "scout",
+      roleConfig,
+      mode: "ro",
+      tools: null,
+      timeoutMs: 30_000,
+      repoRoot: dir,
+      targetDir: dir,
+      repo: "example/repo",
+      account,
+      machine: parsed.value,
+      lease: makeTestLease(dir, "01-abort", () => {
+        leaseReleased = true;
+      }),
+      parentSession: null,
+      abortSignal: ac.signal,
+      activeWorktrees: new Set(),
+      activeReservations: new Set(),
+      removeWorktree: async () => true,
+      prepareLaunch: async () => {
+        ac.abort();
+        return ok({
+          env: {},
+          argv: ["true"],
+          secrets: ["sk-abort-secret-value"],
+          forwarder: null,
+          stop: async () => {
+            forwarderStopped = true;
+          },
+        });
+      },
+    });
+
+    expect(forwarderStopped).toBe(true);
+    expect(leaseReleased).toBe(true);
+    expect(outcome.result.status).toBe("timeout");
+    expect(outcome.secrets).toContain("sk-abort-secret-value");
+  });
+
+  test("executeBrief propagates worktreeRemoved=false when patch worktree setup leaves an uncleaned worktree", async () => {
+    const dir = makeTempDir();
+    const runDir = join(dir, "run");
+    const outboxDir = join(runDir, "outbox");
+    mkdirSync(outboxDir, { recursive: true });
+    const parsed = parseMachineConfigText(
+      `credential_command: [/bin/true]
+accounts:
+  - name: router-claude
+    kind: provider
+    harness: claude-code
+    provider: openrouter
+    base_url: https://openrouter.ai/api
+    credential: op://Test/router/credential
+    billing: flat-rate
+    max_per_account: 2
+workers:
+  roles:
+    implement:
+      account: router-claude
+`,
+      join(dir, "dispatch.yaml"),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const account = parsed.value.accounts[0];
+    const roleConfig = parsed.value.workers?.roles.implement;
+    expect(account).toBeDefined();
+    expect(roleConfig).toBeDefined();
+    if (!account || !roleConfig) return;
+
+    const ac = new AbortController();
+    const outcome = await executeBrief({
+      runId: "20261213T060000Z-abcdef02",
+      briefId: "01-patch",
+      briefPath: join(dir, "patch.md"),
+      inboxPath: join(runDir, "inbox", "01-patch.md"),
+      briefText: "Edit a.ts",
+      runDir,
+      outboxDir,
+      role: "implement",
+      roleConfig,
+      mode: "patch",
+      tools: null,
+      timeoutMs: 30_000,
+      repoRoot: dir,
+      targetDir: dir,
+      repo: "example/repo",
+      account,
+      machine: parsed.value,
+      lease: makeTestLease(dir, "01-patch", () => {
+        /* no-op release for unit test */
+      }),
+      parentSession: null,
+      abortSignal: ac.signal,
+      activeWorktrees: new Set(),
+      activeReservations: new Set(),
+      removeWorktree: async () => true,
+      createWorktree: async () =>
+        failed(
+          "worktree-cleanup-failed",
+          "git worktree add failed; partial ephemeral worktree could not be removed",
+        ),
+    });
+
+    expect(outcome.result.status).toBe("failed");
+    expect(outcome.worktreeRemoved).toBe(false);
   });
 });

@@ -124,6 +124,8 @@ export interface BriefExecutionInput {
   activeWorktrees: Set<string>;
   activeReservations: Set<ActiveReservation>;
   removeWorktree: (worktreePath: string) => Promise<boolean>;
+  prepareLaunch?: typeof prepareWorkerLaunch;
+  createWorktree?: typeof createPatchWorktree;
 }
 
 export interface BriefExecutionOutcome {
@@ -666,9 +668,10 @@ function makeAbortedOutcome(
   account: MachineAccount,
   outboxMd: string,
   wallStart: number,
+  secrets: readonly string[] = [],
 ): BriefExecutionOutcome {
   const error = "worker interrupted by parent signal";
-  writeOutboxMarkdown(outboxMd, `Worker timed out: ${error}`, []);
+  writeOutboxMarkdown(outboxMd, `Worker timed out: ${error}`, secrets);
   return {
     result: {
       ...baseResult,
@@ -677,7 +680,7 @@ function makeAbortedOutcome(
       error,
     },
     account,
-    secrets: [],
+    secrets,
     worktreeRemoved: true,
   };
 }
@@ -701,12 +704,11 @@ async function placeBriefCwd(
     };
   }
   const wtPath = join(input.runDir, "worktrees", input.briefId);
-  const created = await createPatchWorktree(
-    input.repoRoot,
-    input.targetDir,
-    wtPath,
-  );
+  const createWorktree = input.createWorktree ?? createPatchWorktree;
+  const created = await createWorktree(input.repoRoot, input.targetDir, wtPath);
   if (!created.ok) {
+    const cleaned = created.failure.code !== "worktree-cleanup-failed";
+    if (!cleaned) input.activeWorktrees.add(wtPath);
     writeOutboxMarkdown(
       outboxMd,
       `Worker failed: ${created.failure.reason}`,
@@ -722,13 +724,35 @@ async function placeBriefCwd(
         },
         account: input.account,
         secrets: [],
-        worktreeRemoved: true,
+        worktreeRemoved: cleaned,
       },
     };
   }
   state.worktree = created.value;
   input.activeWorktrees.add(created.value.path);
   return { cwd: created.value.cwd };
+}
+
+function prepareBriefLaunch(
+  input: BriefExecutionInput,
+  argv: string[],
+  cwd: string,
+) {
+  const fn = input.prepareLaunch ?? prepareWorkerLaunch;
+  return fn({
+    account: input.account,
+    machine: input.machine,
+    mode: input.mode,
+    tools: input.tools,
+    argv,
+    cwd,
+    repoRoot: input.repoRoot,
+    ...(input.dispatchRoot === undefined
+      ? {}
+      : { dispatchRoot: input.dispatchRoot }),
+    briefConfigDir: join(input.runDir, "harness-config", input.briefId),
+    ...(input.baseEnv === undefined ? {} : { baseEnv: input.baseEnv }),
+  });
 }
 
 async function runBriefLifecycle(
@@ -796,21 +820,10 @@ async function runBriefLifecycle(
     title: `jig worker ${input.role} ${input.briefId}`,
     prompt: WORKER_PROMPT_TOKEN,
   });
-  const prepared = await prepareWorkerLaunch({
-    account: input.account,
-    machine: input.machine,
-    mode: input.mode,
-    tools: input.tools,
-    argv: command.argv,
-    cwd: execCwd,
-    repoRoot: input.repoRoot,
-    ...(input.dispatchRoot === undefined
-      ? {}
-      : { dispatchRoot: input.dispatchRoot }),
-    briefConfigDir: join(input.runDir, "harness-config", input.briefId),
-    ...(input.baseEnv === undefined ? {} : { baseEnv: input.baseEnv }),
-  });
+  const prepared = await prepareBriefLaunch(input, command.argv, execCwd);
   if (!prepared.ok) {
+    if (input.abortSignal.aborted)
+      return makeAbortedOutcome(baseResult, input.account, outboxMd, wallStart);
     const code: RefusalCode =
       prepared.failure.code === "launch-failed"
         ? "provider-held"
@@ -825,12 +838,18 @@ async function runBriefLifecycle(
     );
   }
 
-  if (input.abortSignal.aborted) {
-    return makeAbortedOutcome(baseResult, input.account, outboxMd, wallStart);
-  }
-
   state.secrets = prepared.value.secrets;
   state.stopForwarder = prepared.value.stop;
+
+  if (input.abortSignal.aborted) {
+    return makeAbortedOutcome(
+      baseResult,
+      input.account,
+      outboxMd,
+      wallStart,
+      state.secrets,
+    );
+  }
   return spawnAndCollectBrief({
     input,
     prepared: prepared.value,
@@ -919,6 +938,6 @@ export async function executeBrief(
       account: input.account,
       secrets: state.secrets,
     }),
-    worktreeRemoved,
+    worktreeRemoved: worktreeRemoved && (outcome?.worktreeRemoved ?? true),
   };
 }
