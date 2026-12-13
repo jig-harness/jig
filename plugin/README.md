@@ -2512,8 +2512,8 @@ present) and liveness-backed slot leases under
 Workers spawn detached in their own process group. Where the Portable
 Operating System Interface (POSIX) `timeout` utility is on `PATH`, it wraps
 each worker as a backstop that ends it even when the `jig` process itself is
-killed with `SIGKILL`; macOS does not ship `timeout` (it comes with GNU
-coreutils), and on Windows or a host without it only the `jig` process's own
+killed with `SIGKILL`. macOS does not ship `timeout` by default,
+and on Windows or any host without it only the `jig` process's own
 timers and signal handlers end the worker, so a `SIGKILL` of `jig` there can
 leave it running until it finishes. On `--timeout` expiry or parent
 `SIGINT`/`SIGTERM`, the entire process group is terminated (`SIGTERM` then
