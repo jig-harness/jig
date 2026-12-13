@@ -15,8 +15,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { registerHarness } from "../../shared/agent-harness/index.ts";
 import { openSecretScope, rememberSecret } from "../../shared/credentials.ts";
 import { lockIdentity } from "../../shared/liveness.ts";
+import { fakeHarness } from "../../shared/__tests__/fake-harness.ts";
 import { currentIso, currentMs } from "../../shared/time.ts";
 import { redactWorkerText, stripSecretNamedVariables } from "../env.ts";
 import { leasesDir } from "../leases.ts";
@@ -197,6 +199,19 @@ describe("per-harness command and policy builders", () => {
     expect(hasReadOnlyShell("ro", "codex")).toBe(true);
     expect(hasReadOnlyShell("patch", "codex")).toBe(false);
     expect(hasReadOnlyShell("ro", "claude")).toBe(false);
+
+    // A registered harness that declares the sandbox does not get the shell:
+    // `buildHarnessCommand` starts OpenCode for it, not its own sandbox.
+    const remove = registerHarness({
+      ...fakeHarness,
+      capabilities: { ...fakeHarness.capabilities, readOnlySandbox: true },
+    });
+    try {
+      expect(readOnlyBoundary(fakeHarness.name)).toBe("allowlist");
+      expect(hasReadOnlyShell("ro", fakeHarness.name)).toBe(false);
+    } finally {
+      remove();
+    }
 
     // Without a sandbox the read-only allowlist stays: Claude Code is denied
     // its shell, OpenCode's policy denies its shell action.

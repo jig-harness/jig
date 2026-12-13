@@ -101,12 +101,17 @@ const KILL_GRACE_SEC = 5;
 /**
  * What keeps a `--mode ro` worker read-only on `vendor`: the harness's own
  * read-only sandbox, in which the worker is given a shell whose writes the
- * sandbox refuses, where the harness declares one (`readOnlySandbox`);
- * otherwise the read-only tool allowlist. The clean-tree check runs after
- * the worker on both paths.
+ * sandbox refuses, where the harness declares one (`readOnlySandbox`); otherwise
+ * the read-only tool allowlist. The clean-tree check runs after the worker on
+ * both paths.
+ *
+ * Only the harness whose command `buildHarnessCommand` runs in such a sandbox
+ * counts: a declaration from any other harness would promise its worker a shell
+ * that command never starts, so it keeps the allowlist instead.
  */
 export function readOnlyBoundary(vendor: string): "sandbox" | "allowlist" {
-  return harnessNamed(vendor)?.capabilities.readOnlySandbox === true
+  return harnessNamed(vendor) === codex &&
+    codex.capabilities.readOnlySandbox === true
     ? "sandbox"
     : "allowlist";
 }
