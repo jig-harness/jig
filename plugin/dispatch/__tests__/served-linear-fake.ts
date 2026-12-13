@@ -430,6 +430,7 @@ export class FakeLinear {
             description: i.description,
             url: null,
             updatedAt: i.updatedAt,
+            archivedAt: null,
             priority: 2,
             state: i.state,
             labels: {
