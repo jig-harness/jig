@@ -10,9 +10,9 @@ Faster gate runs, quality ratchets, and test preloads.
   stages run with bounded concurrency under one memoized `repoFiles()`
   snapshot, and a stage that exceeds its command deadline is ended with its
   descendants. Test stages keep running alone with inherited stdio, and
-  outcomes, output and verdicts keep their declaration order. The duplicate
-  `review-risk.ts --check` stage is dropped, and a test holds its catalog
-  binding. **Consumer action:** none.
+  outcomes, output and verdicts keep their declaration order. The
+  `review-risk.ts --check` stage stays explicitly wired, and a test also
+  holds its catalog binding. **Consumer action:** none.
 - [M1 quality ratchet](../modules/M1-gates-enforcement-ladder/reference/ratchet/README.md):
   subprocess counters run concurrently with a bounded pool, a shared listing
   and file-text cache, and a per-command deadline; a fatal counter stops

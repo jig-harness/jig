@@ -44,6 +44,7 @@ import { checkHubTelemetry } from "./check-hub-telemetry.ts";
 import { checkNightlyBaseline } from "./check-nightly-baseline.ts";
 import { checkLifecycleMap } from "./check-lifecycle-map.ts";
 import { checkRoadmap } from "./check-roadmap.ts";
+import { checkReviewRisk } from "./review-risk.ts";
 import { runStagesConcurrent } from "./gates-runner.ts";
 import { checkContextBudget } from "./check-context-budget.ts";
 import { checkSupplyChainLockstep } from "./check-supply-chain-lockstep.ts";
@@ -248,6 +249,9 @@ export const CHECKS: Stage[] = [
   check("check-audit-fit.ts", checkAuditFit),
   check("change-areas.ts --check", checkChangeAreas),
   check("check-generated-files.ts", checkGeneratedFiles),
+  // Independent of the catalog binding: the fast gate runs no tests, so a
+  // catalog edit must not be the only thing that keeps this control plane.
+  check("review-risk.ts --check", checkReviewRisk),
   check("check-roadmap.ts", checkRoadmap),
   check("check-plugin.ts", checkPlugin),
   // What the dispatcher's tick reads from this repository's default branch, with the tick's readers.
