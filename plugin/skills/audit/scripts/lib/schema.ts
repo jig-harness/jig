@@ -41,6 +41,10 @@ export type TypeSpec =
       values_type?: TypeSpec;
       pattern?: string;
       nonempty?: boolean;
+      /** list: entries must be distinct. */
+      distinct?: boolean;
+      /** `null` is a value the skill reads as not set. */
+      nullable?: boolean;
       fields?: Record<string, TypeSpec>;
       optional?: string[];
       /** enum: the allowed values. */
@@ -142,6 +146,8 @@ const SPEC_KEYS = new Set([
   "values_type",
   "pattern",
   "nonempty",
+  "distinct",
+  "nullable",
   "fields",
   "optional",
   "values",
@@ -169,7 +175,20 @@ function validNested(spec: Record<string, unknown>): boolean {
     spec.type === "list"
       ? spec.nonempty === undefined || typeof spec.nonempty === "boolean"
       : spec.nonempty === undefined;
-  return items && values && nonempty && validMappingFields(spec);
+  const distinct =
+    spec.type === "list"
+      ? spec.distinct === undefined || typeof spec.distinct === "boolean"
+      : spec.distinct === undefined;
+  const nullable =
+    spec.nullable === undefined || typeof spec.nullable === "boolean";
+  return (
+    items &&
+    values &&
+    nonempty &&
+    distinct &&
+    nullable &&
+    validMappingFields(spec)
+  );
 }
 
 /** Whether `spec` is a type name, or a list or map spec with typed entries. */
@@ -547,9 +566,9 @@ function enumProblem(value: unknown, field?: Field): string | null {
 
 /** What is wrong with a value of a nested type spec, or null. */
 function specProblem(value: unknown, spec: TypeSpec): string | null {
-  return typeof spec === "string"
-    ? typeProblem(value, spec)
-    : typeProblem(value, spec.type, spec as Field);
+  if (typeof spec === "string") return typeProblem(value, spec);
+  if (value === null && spec.nullable === true) return null;
+  return typeProblem(value, spec.type, spec as Field);
 }
 
 type MappingFields = {

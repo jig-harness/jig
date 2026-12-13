@@ -56,6 +56,10 @@ export interface HostFileOptions {
   platform?: NodeJS.Platform;
   uid?: number;
   git?: string;
+  /** The largest file read, `MAX_BYTES` by default. */
+  maxBytes?: number;
+  /** Read as UTF-8 that must be valid, so a file that is not is refused. */
+  strict?: boolean;
 }
 
 /** The file at `path`: its text, `null` when nothing is there, or why it is refused. */
@@ -135,6 +139,11 @@ function danglingAbove(path: string): string | null {
   }
 }
 
+/** The largest file `options` reads. */
+function limitOf(options: HostFileOptions): number {
+  return options.maxBytes ?? MAX_BYTES;
+}
+
 function readOpen(
   fd: number,
   path: string,
@@ -144,8 +153,9 @@ function readOpen(
   const opened = fstatSync(fd);
   if (!opened.isFile())
     return unsafe(`${realPath} is not a regular file, so it is not read`);
-  if (opened.size > MAX_BYTES)
-    return unsafe(`${realPath} is larger than ${MAX_BYTES} bytes`);
+  const limit = limitOf(options);
+  if (opened.size > limit)
+    return unsafe(`${realPath} is larger than ${limit} bytes`);
   const uid = options.uid ?? process.getuid?.() ?? -1;
   const owner = ownershipProblem(realPath, opened, uid);
   if (owner !== null) return unsafe(owner);
@@ -155,33 +165,40 @@ function readOpen(
   if (tracked !== null) return unsafe(tracked);
   const after = identityProblem(realPath, opened);
   if (after !== null) return after;
-  return readBounded(fd, path, realPath);
+  return readBounded(fd, path, realPath, limit, options.strict === true);
 }
 
-/** The open file's text, refused when it holds more than `MAX_BYTES`, however much it grew since it was opened. */
+/** The open file's text, refused when it holds more than `limit` bytes, however much it grew since it was opened. */
 function readBounded(
   fd: number,
   path: string,
   realPath: string,
+  limit: number,
+  strict: boolean,
 ): Outcome<HostFile, HostFileCode> {
-  const buffer = Buffer.alloc(MAX_BYTES + 1);
+  const buffer = Buffer.alloc(limit + 1);
   let length = 0;
   try {
     for (;;) {
       const read = readSync(fd, buffer, length, buffer.length - length, null);
       if (read === 0) break;
       length += read;
-      if (length > MAX_BYTES)
-        return unsafe(`${realPath} is larger than ${MAX_BYTES} bytes`);
+      if (length > limit)
+        return unsafe(`${realPath} is larger than ${limit} bytes`);
     }
   } catch (error) {
     return unreadable(`${realPath} cannot be read: ${message(error)}`);
   }
-  return ok({
-    path,
-    realPath,
-    text: buffer.subarray(0, length).toString("utf8"),
-  });
+  const bytes = buffer.subarray(0, length);
+  let text: string;
+  try {
+    text = strict
+      ? new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+      : bytes.toString("utf8");
+  } catch (error) {
+    return unreadable(`${realPath} is not valid UTF-8 text: ${message(error)}`);
+  }
+  return ok({ path, realPath, text });
 }
 
 /** Why the open file is no longer the one at its resolved path, or `null`. */

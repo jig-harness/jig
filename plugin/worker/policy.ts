@@ -26,6 +26,7 @@ import {
   providerRefusal,
 } from "../dispatch/lib/provider-allow.ts";
 import { capRefusal, spendOf } from "../dispatch/lib/provider-spend.ts";
+import { resolvedModelFor } from "../dispatch/lib/worker-profiles.ts";
 import type { WorkerRoleConfig } from "../dispatch/lib/workers-config.ts";
 import { stateRoot as dispatchStateRoot } from "../dispatch/receipts.ts";
 import { claudeCode } from "../shared/agent-harness/claude-code.ts";
@@ -426,14 +427,6 @@ export function accountProviderName(account: MachineAccount): string {
 export function accountHarnessName(account: MachineAccount): string {
   if (account.provider !== undefined) return account.provider.harness;
   return harnessNamed(account.vendor)?.runtime ?? account.vendor;
-}
-
-/** Resolved model for a role + account combination (`role.model ?? account.provider?.model ?? null`). */
-export function resolvedModelFor(
-  roleConfig: WorkerRoleConfig,
-  account: MachineAccount,
-): string | null {
-  return roleConfig.model ?? account.provider?.model ?? null;
 }
 
 const REFUSAL_PROGRESS_ORDER: Readonly<Record<RefusalCode, number>> = {

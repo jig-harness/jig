@@ -133,9 +133,14 @@ machine_fields:
       fields:
         models:
           type: list
-          items: string
+          items:
+            type: string
+            pattern: "^(?!-)[^\\x00-\\x20\\x7f-\\x9f,;=\\u202A-\\u202E\\u2066-\\u2069]+$"
           nonempty: true
-        profile: path
+          distinct: true
+        profile:
+          type: path
+          pattern: "^(?:/|~/)"
     read_by: [dispatch]
     since: next
   workers.roles:
@@ -149,7 +154,10 @@ machine_fields:
           items: string
           nonempty: true
         model: string
-        profile: path
+        profile:
+          type: path
+          pattern: "^(?:/|~/)"
+          nullable: true
         effort: string
         timeout: string
         max_concurrency: integer

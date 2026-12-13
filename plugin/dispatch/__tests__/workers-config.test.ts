@@ -284,14 +284,15 @@ workers:
   test("rejects ambiguous model families, malformed profiles and unknown fields", () => {
     const dir = makeTempDir();
     const profile = `profile: ${dir}/second.md`;
-    for (const entry of [
-      `models: [other], unknown: true, ${profile}`,
-      `models: [shared], ${profile}`,
-      `models: [], ${profile}`,
-      `models: [bad model], ${profile}`,
-      "models: [other], profile: relative.md",
-      "models: [other]",
-    ]) {
+    for (const [entry, reason] of [
+      [`models: [other], unknown: true, ${profile}`, "unknown key"],
+      [`models: [shared], ${profile}`, "model listed twice: shared"],
+      [`models: [], ${profile}`, "must list at least one model"],
+      [`models: [bad model], ${profile}`, "must list valid model identifiers"],
+      ["models: [other], profile: relative.md", "must be an absolute path"],
+      ["models: [other], profile: null", "must be a nonempty string"],
+      ["models: [other]", "must be a nonempty string"],
+    ] as const) {
       const parsed = parseMachineConfigText(
         `${baseAccountsYaml(dir)}
 workers:
@@ -302,11 +303,30 @@ workers:
         "dispatch.yaml",
       );
       expect(parsed.ok).toBe(false);
-      if (!parsed.ok)
+      if (!parsed.ok) {
         expect(parsed.failure.reason).toContain(
           "workers.model_families.second",
         );
+        expect(parsed.failure.reason).toContain(reason);
+      }
     }
+
+    // Distinct families list distinct identifiers and each keep their profile.
+    const valid = parseMachineConfigText(
+      `${baseAccountsYaml(dir)}
+workers:
+  model_families:
+    first: { models: [shared], profile: ${dir}/first.md }
+    second: { models: [other], profile: ${dir}/second.md }
+`,
+      "dispatch.yaml",
+    );
+    expect(valid.ok).toBe(true);
+    if (valid.ok && valid.value !== null)
+      expect(valid.value.workers?.modelProfiles).toEqual({
+        shared: join(dir, "first.md"),
+        other: join(dir, "second.md"),
+      });
   });
 
   const localTest = process.platform === "win32" ? test.skip : test;
@@ -329,6 +349,7 @@ workers:
     scout:
       account: router-claude
       timeout: 180s
+      profile: ${dir}/machine.md
 `,
       );
       writeFileSync(
@@ -363,6 +384,23 @@ workers:
         "small-a": join(dir, "small.md"),
         "small-b": join(dir, "small.md"),
       });
+
+      // `profile: null` clears the machine file's profile, as the other
+      // optional role fields read `null` as unset.
+      writeFileSync(
+        localFile,
+        `workers:
+  roles:
+    scout:
+      profile: null
+`,
+      );
+      chmodSync(localFile, 0o600);
+      const cleared = readMachineConfig(machineFile);
+      expect(cleared.ok).toBe(true);
+      if (!cleared.ok || cleared.value === null) return;
+      expect(cleared.value.localProblem).toBeUndefined();
+      expect(cleared.value.workers?.roles.scout?.profile).toBeUndefined();
 
       // Unknown key in dispatch.local.yaml under workers.roles.<role> is refused cleanly.
       writeFileSync(

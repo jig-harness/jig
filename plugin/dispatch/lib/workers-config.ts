@@ -202,13 +202,14 @@ function roleEffort(
   return ok(value);
 }
 
+/** A role's prompt settings; `null` is unset, so `dispatch.local.yaml` can clear an inherited profile. */
 function rolePrompt(
   value: Record<string, unknown>,
   where: string,
   candidates: readonly MachineAccount[],
 ): Checked<Pick<WorkerRoleConfig, "profile" | "model" | "effort">> {
   const profile =
-    value.profile === undefined
+    value.profile === undefined || value.profile === null
       ? ok(undefined)
       : path(value.profile, `${where}.profile`);
   if (!profile.ok) return profile;

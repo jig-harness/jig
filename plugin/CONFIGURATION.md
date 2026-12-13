@@ -3016,9 +3016,9 @@ Unknown keys anywhere under `workers` are refused.
 | `ttl` | `24h` | Positive duration (`s`, `m` or `h`, at most `24d`): time to live for completed run directories under `~/.local/state/jig/workers/<run-id>/` before automatic reaping (runs created with `--keep` or holding a live lease are preserved). |
 | `roles.<role>.account` / `accounts` | — | Required (mutually exclusive): one account name or a non-empty list of distinct account names from `accounts[]`, tried in preference order. |
 | `roles.<role>.model` | account default | Optional model identifier. For provider accounts that declare `models`, must appear in every candidate account's `models` list (and match the provider prefix for harnesses that require `<provider>/<model>`). |
-| `roles.<role>.profile` | none | Absolute path to a brief profile for this role. |
+| `roles.<role>.profile` | none | Absolute path (or `~/…`) to a brief profile for this role; `null` clears it. |
 | `model_families.<name>.models` | — | Required for each family. List the exact model identifiers that share guidance. Each identifier may appear only once across all lists. |
-| `model_families.<name>.profile` | — | Required for each family. Absolute path to its brief profile. |
+| `model_families.<name>.profile` | — | Required for each family. Absolute path (or `~/…`) to its brief profile. |
 | `roles.<role>.effort` | harness default | Optional reasoning effort token (for example `low`, `medium`, `high`). |
 | `roles.<role>.timeout` | `default_timeout` | Optional per-role duration override. |
 | `roles.<role>.max_concurrency` | `max_concurrency` | Optional per-role positive whole-number cap. |
@@ -3027,8 +3027,25 @@ A [brief profile](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
 is a plain text file with extra guidance, such as the headings to use for
 findings. Include any citation requirements in the profile. For example,
 you can ask for a file and line number for each finding. Jig puts the
-guidance between the shared execution rules and the caller's brief. The
-worker receives the file's contents, so keep secrets out of it.
+guidance in its own `--- BRIEF PROFILE ---` section between the shared
+execution rules and the caller's `--- BRIEF ---` task, so the task marker
+still introduces only the brief. The worker receives the file's contents,
+so keep secrets out of it.
+
+The profile is the host's own file. Jig reads it failing closed, as it
+reads the host's other host-local declarations
+([ADR-0028](https://github.com/jig-harness/jig/blob/main/docs/adr/ADR-0028-a-person-profile-stays-on-the-host.md)):
+it refuses a path that is not a regular file, a file Git tracks in a
+working tree, and a file, or a directory above it up to the filesystem
+root, that anyone but the reader's user or `root` owns or that its group
+or everyone may write. It opens the file once and every byte comes from
+that open file, whose device and inode it compares with the resolved
+path's before and after the Git check. On Windows a present profile is
+refused, since its owner and permissions are not checked there yet. Jig
+also refuses a profile over 64 KiB, one that holds a NUL byte, one that is
+empty or not valid UTF-8 text, and a brief whose rendered prompt with the
+profile is more than one process argument. The commands refuse before a
+worker starts.
 
 ```yaml
 workers:
@@ -3050,15 +3067,19 @@ Here `scout` gets the compact guidance. **The role profile wins** when both
 match, so `review` gets only the review guidance. Jig matches the role's
 `model` if set, otherwise the selected account's configured provider model.
 If the harness chooses its own model, only a role profile can apply.
-Without a match the prompt stays unchanged, including the default request
-for `file:line` citations.
+A family lists the model token the role or account configures, so a
+harness that launches an effort variant of that model (OpenCode's
+`model#effort`) still receives its family's guidance. Without a match the
+prompt stays unchanged, including the default request for `file:line`
+citations. In `dispatch.local.yaml`, `profile: null` clears a profile the
+machine file sets, as the other optional role fields read `null` as unset.
 
 Family names start with a lowercase letter and can contain lowercase letters,
-digits, hyphens and underscores. Profile paths can start with `~/` for the
-host user's home directory. Both `jig worker check` and `jig worker run`
-check the profiles the requested role could use across its candidate accounts.
-If any is unreadable, empty or invalid UTF-8 text, the command refuses before
-launching a worker.
+digits, hyphens and underscores. Profile paths must be absolute or start
+with `~/` for the host user's home directory. Both `jig worker check` and
+`jig worker run` check the profiles the requested role could use across its
+candidate accounts, and `jig audit` reports a profile both commands would
+refuse.
 
 Using `jig worker` is always optional and chosen by the parent session: it
 pays for self-contained briefs, parallel fan-outs and answers the parent will

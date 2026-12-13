@@ -168,8 +168,10 @@ export interface WorkerPromptInput {
 
 /**
  * Build the one-shot worker prompt preamble.
- * A host profile replaces the default citation guidance. Every worker still
- * receives the mode limits, deadline and one-shot blocking instructions.
+ * A host profile replaces the default citation guidance, in a section of its
+ * own so the `--- BRIEF ---` marker still introduces the caller's task.
+ * Every worker receives the mode limits, deadline and one-shot blocking
+ * instructions.
  */
 export function buildWorkerPrompt(input: WorkerPromptInput): string {
   const timeoutSec = Math.max(1, Math.round(input.timeoutMs / 1000));
@@ -189,12 +191,34 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
       : []),
     'If the brief is too ambiguous to act on, reply with a single line starting with "BLOCKED: " followed by the question whose answer you need, and nothing else.',
     "",
+    ...(input.profile === undefined
+      ? []
+      : ["--- BRIEF PROFILE ---", "", input.profile, ""]),
     "--- BRIEF ---",
     "",
-    ...(input.profile === undefined ? [] : [input.profile, ""]),
     input.briefText.trimEnd(),
     "",
   ].join("\n");
+}
+
+/**
+ * The largest prompt one process argument carries: the Linux per-argument
+ * limit, which every platform Jig launches workers on stays under.
+ */
+export const MAX_PROMPT_BYTES = 128 * 1024 - 1;
+
+/**
+ * Why `prompt` cannot be passed as one process argument, or null: a NUL byte
+ * cannot be carried in an argument at all, and an argument over the limit
+ * fails the launch rather than the worker.
+ */
+export function promptProblem(prompt: string): string | null {
+  if (prompt.includes("\0"))
+    return "the rendered prompt holds a NUL byte, which no process argument can carry";
+  const bytes = Buffer.byteLength(prompt);
+  return bytes > MAX_PROMPT_BYTES
+    ? `the rendered prompt is ${bytes} bytes, more than one process argument carries (${MAX_PROMPT_BYTES})`
+    : null;
 }
 
 const BLOCKED_HEADER =

@@ -6,13 +6,9 @@
  */
 import { randomBytes } from "node:crypto";
 import {
-  closeSync,
-  constants,
   copyFileSync,
   existsSync,
-  fstatSync,
   mkdirSync,
-  openSync,
   readFileSync,
   statSync,
   writeFileSync,
@@ -22,11 +18,8 @@ import {
   type MachineConfig,
   readMachineConfig,
 } from "../dispatch/lib/machine-config.ts";
-import {
-  WORKERS_DEFAULTS,
-  type WorkerRoleConfig,
-  type WorkersSettings,
-} from "../dispatch/lib/workers-config.ts";
+import { loadBriefProfiles } from "../dispatch/lib/worker-profiles.ts";
+import { WORKERS_DEFAULTS } from "../dispatch/lib/workers-config.ts";
 import { stateRoot as dispatchStateRoot } from "../dispatch/receipts.ts";
 import { openSecretScope } from "../shared/credentials.ts";
 import { failed, ok, type Outcome } from "../shared/outcome.ts";
@@ -36,7 +29,6 @@ import {
   type AdmittedRolePlan,
   evaluateRoleAdmission,
   resolveRepoContext,
-  resolvedModelFor,
 } from "./policy.ts";
 import {
   makeUnspawnedBriefResult,
@@ -46,7 +38,12 @@ import {
 } from "./pool.ts";
 import { KEEP_MARKER, reapExpiredRuns } from "./reaper.ts";
 import { appendWorkerTelemetry, buildTelemetryRecord } from "./telemetry.ts";
-import { resolveWorkerMode, resolveWorkerTools } from "./tools.ts";
+import {
+  buildWorkerPrompt,
+  promptProblem,
+  resolveWorkerMode,
+  resolveWorkerTools,
+} from "./tools.ts";
 import { snapshotTree } from "./tree.ts";
 import {
   defaultModeForRole,
@@ -196,33 +193,6 @@ function validateTargetDirectory(
   return ok(dir);
 }
 
-function readProfile(file: string): Outcome<string, "usage"> {
-  try {
-    const fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-    try {
-      if (!fstatSync(fd).isFile())
-        return failed(
-          "usage",
-          `worker profile must be a regular file: ${file}`,
-        );
-      const guidance = new TextDecoder("utf-8", { fatal: true })
-        .decode(readFileSync(fd))
-        .trimEnd();
-      return guidance
-        ? ok(guidance)
-        : failed("usage", `empty worker profile: ${file}`);
-    } finally {
-      closeSync(fd);
-    }
-  } catch (error) {
-    return failed(
-      "usage",
-      `cannot read worker profile ${file}: ${(error as Error).message}`,
-      error,
-    );
-  }
-}
-
 interface WorkerSettings {
   machine: MachineConfig | null;
   profiles: ReadonlyMap<string, string>;
@@ -246,32 +216,13 @@ function readWorkerSettings(
   const role = workers?.roles[options.role];
   if (!machine || !workers || !role)
     return ok({ machine, profiles: new Map() });
-  return loadProfiles(machine, role, workers.modelProfiles);
-}
-
-function loadProfiles(
-  machine: MachineConfig,
-  role: WorkerRoleConfig,
-  modelProfiles: WorkersSettings["modelProfiles"],
-): Outcome<WorkerSettings, "usage"> {
-  const profiles = new Map<string, string>();
-  const files = new Map<string, string>();
-  for (const account of machine.accounts) {
-    if (!role.accounts.includes(account.name)) continue;
-    const model = resolvedModelFor(role, account);
-    const file =
-      role.profile ?? (model === null ? undefined : modelProfiles?.[model]);
-    if (file === undefined) continue;
-    let guidance = files.get(file);
-    if (guidance === undefined) {
-      const profile = readProfile(file);
-      if (!profile.ok) return profile;
-      guidance = profile.value;
-      files.set(file, guidance);
-    }
-    profiles.set(account.name, guidance);
-  }
-  return ok({ machine, profiles });
+  const selected = loadBriefProfiles(
+    machine,
+    role,
+    options.role,
+    workers.modelProfiles,
+  );
+  return selected.ok ? ok({ machine, profiles: selected.value }) : selected;
 }
 
 function unconfiguredRoleReason(
@@ -833,6 +784,38 @@ function finalizeRunManifest(params: {
 }
 
 /**
+ * Why a brief rendered with the longest selected profile cannot be one process
+ * argument, or null. Rendering each brief before any of them starts keeps an
+ * over-limit prompt a usage error rather than a failed launch.
+ */
+function promptBudgetProblem(params: {
+  briefs: ReadonlyArray<{ path: string; text: string }>;
+  profiles: ReadonlyMap<string, string>;
+  mode: WorkerMode;
+  tools: readonly string[] | null;
+  timeoutMs: number;
+}): string | null {
+  let profile: string | undefined;
+  for (const guidance of params.profiles.values())
+    if (profile === undefined || guidance.length > profile.length)
+      profile = guidance;
+  const startedMs = currentMs();
+  for (const brief of params.briefs) {
+    const prompt = buildWorkerPrompt({
+      mode: params.mode,
+      tools: params.tools,
+      timeoutMs: params.timeoutMs,
+      startedMs,
+      briefText: brief.text,
+      ...(profile === undefined ? {} : { profile }),
+    });
+    const problem = promptProblem(prompt);
+    if (problem !== null) return `--brief ${brief.path}: ${problem}`;
+  }
+  return null;
+}
+
+/**
  * Execute `jig worker run`: validate CLI flags, check default-branch policy
  * and account admission, stage inbox/outbox outside the repo, execute briefs
  * with bounded concurrency and process-group teardown, verify `tree_clean`,
@@ -886,6 +869,19 @@ export async function runWorkerCommand(
 
     const { plan } = admitted;
     const { repoRoot, repo } = plan.repoContext;
+    const briefs = briefPaths.map((src) => ({
+      path: src,
+      text: readFileSync(src, "utf8"),
+    }));
+    const overBudget = promptBudgetProblem({
+      briefs,
+      profiles: validated.value.profiles,
+      mode,
+      tools,
+      timeoutMs: cliTimeoutMs ?? plan.timeoutMs,
+    });
+    if (overBudget !== null)
+      return { exitCode: WORKER_EXITS.USAGE, usageError: overBudget };
     mkdirSync(ctx.inboxDir, { recursive: true, mode: 0o700 });
     mkdirSync(ctx.outboxDir, { recursive: true, mode: 0o700 });
     if (ctx.keep) writeFileSync(join(runDir, KEEP_MARKER), "", { mode: 0o600 });
@@ -895,7 +891,7 @@ export async function runWorkerCommand(
       copyFileSync(briefPaths[i] as string, dest);
       return dest;
     });
-    const briefTexts = briefPaths.map((src) => readFileSync(src, "utf8"));
+    const briefTexts = briefs.map((brief) => brief.text);
 
     let beforeFingerprint: string | null = null;
     if (mode !== "inplace") {
