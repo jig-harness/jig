@@ -1,8 +1,11 @@
 # Formal Verification Models (Lean 4)
 
 Machine-checked [Lean 4](https://lean-lang.org/) specifications for Jig's
-highest-stakes state machines and safety boundaries, paired with executable
-conformance vectors replayed against the TypeScript implementation.
+highest-stakes state machines and safety boundaries. The two delegated-merge
+models carry executable conformance vectors replayed against the TypeScript
+implementation; the three park-settlement models are design-level proofs of
+[design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line)
+with no runtime replay of their own.
 
 ## Why these models live here
 
@@ -22,10 +25,10 @@ the `jig` plugin ([ADR-0001](../docs/adr/ADR-0001-bun-typescript-toolchain.md)).
 | Model | Targets | Key proved invariants |
 |---|---|---|
 | [DelegatedMerge/Policy.lean](JigFormal/DelegatedMerge/Policy.lean) | [ADR-0030](../docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md), [merge-policy.ts](../plugin/dispatch/lib/merge-policy.ts), [merge-policy-checks.ts](../plugin/dispatch/lib/merge-policy-checks.ts) | Admission requires unpaused host, certified pinned head, same-repo default branch, zero unresolved threads, no hold or HITL labels, readable tracker/files, no protected or workflow paths, trusted required checks, reviewer check pass, and fail-closed ambiguous app-check ordering |
-| [DelegatedMerge/Journal.lean](JigFormal/DelegatedMerge/Journal.lean) | [merge-journal.ts](../plugin/dispatch/lib/merge-journal.ts), [merge-pause.ts](../plugin/dispatch/lib/merge-pause.ts), [tick-merge.ts](../plugin/dispatch/lib/tick-merge.ts) | No second arm while pending; sent or crashed targets are permanently fenced across restarts and operator stop-file removal; failed `merge.pause` writes keep the host blocked; retries stay bounded at 3; `refused` and `mismatch` never coexist under the act lock; interlock releases only after an acknowledged stop |
+| [DelegatedMerge/Journal.lean](JigFormal/DelegatedMerge/Journal.lean) | [merge-journal.ts](../plugin/dispatch/lib/merge-journal.ts), [merge-pause.ts](../plugin/dispatch/lib/merge-pause.ts), [tick-merge.ts](../plugin/dispatch/lib/tick-merge.ts) | No second arm while pending; sent or crashed targets are permanently fenced across restarts and operator stop-file removal; failed `merge.pause` writes keep the host blocked; attempts stay bounded at 3 in total (the first attempt plus two retries); `refused` and `mismatch` never coexist under the act lock; interlock releases only after an acknowledged stop |
 | [ParkSettlement/ExpiryFence.lean](JigFormal/ParkSettlement/ExpiryFence.lean) | [design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line) | Pending expiry activates only after the compatibility fence is on and in-flight legacy writers drain; at most one terminal outcome per occurrence; immutable atomic fence winner; occurrence-bound answer isolation; crash recovery preserves authoritative shared state |
 | [ParkSettlement/GrantRevocation.lean](JigFormal/ParkSettlement/GrantRevocation.lean) | [design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line) | Stale revision confirmations, superseded handshake generations, and retired authority instances are always rejected; expired laptop grants hide all rows (including offline); expired hub grants hide all hub-backed rows; every visible row satisfies live dual-authority scope and expiry |
-| [ParkSettlement/AuthorityEpoch.lean](JigFormal/ParkSettlement/AuthorityEpoch.lean) | [design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line), [design/dispatch-dashboard.md](../design/dispatch-dashboard.md#the-source-feed-from-a-host-to-a-dashboard) | Former owners cannot submit reports after handoff; delayed replay of accepted settlements survives arbitrary later handoffs; accepted settlements are unique and never replaced; incomplete reads, scope invalidations, `history-pending`, and `history-exhausted` never settle an occurrence |
+| [ParkSettlement/AuthorityEpoch.lean](JigFormal/ParkSettlement/AuthorityEpoch.lean) | [design/plan.md §42](../design/plan.md#42-the-dispatch-dashboard-one-place-to-watch-and-steer-the-line), [design/dispatch-dashboard.md](../design/dispatch-dashboard.md#the-source-feed-from-a-host-to-a-dashboard) | An attestation recording an older epoch than the current one (`att.epoch ≤ s.currentEpoch`) is rejected after a handoff, and the replay check binds its host to that epoch's authority record; delayed replay of accepted settlements survives arbitrary later handoffs; accepted settlements are unique and never replaced; incomplete reads, scope invalidations, `history-pending`, and `history-exhausted` never settle an occurrence |
 
 ## Protocol preconditions surfaced by the proofs
 

@@ -298,16 +298,28 @@ jobs:
       - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
       - name: Install locked dependencies, scripts off
         run: bun install --frozen-lockfile --ignore-scripts
+      # The archive is a 579 MB download, so keep the verified toolchain
+      # between runs: the key holds the pinned version and digest.
+      - name: Restore the pinned Lean 4 toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.context/lean4
+          key: lean4-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lean-toolchain.sha256') }}
       - name: Fetch pinned Lean 4 toolchain
         run: |
           set -euo pipefail
           toolchain=$(tr -d '[:space:]' < formal/lean-toolchain)
           tag=${toolchain##*:}
           version=${tag#v}
-          dir="$RUNNER_TEMP/lean4"
-          mkdir -p "$dir"
-          curl -fsSL "https://releases.lean-lang.org/lean4/${tag}/lean-${version}-linux.tar.zst" -o "$dir/lean.tar.zst"
-          tar --zstd -xf "$dir/lean.tar.zst" -C "$dir"
+          expected=$(tr -d '[:space:]' < formal/lean-toolchain.sha256)
+          dir="$GITHUB_WORKSPACE/.context/lean4"
+          if [ ! -d "$dir/lean-${version}-linux" ]; then
+            mkdir -p "$dir"
+            curl -fsSL "https://releases.lean-lang.org/lean4/${tag}/lean-${version}-linux.tar.zst" -o "$dir/lean.tar.zst"
+            printf '%s  %s\n' "$expected" "$dir/lean.tar.zst" | sha256sum -c -
+            tar --zstd -xf "$dir/lean.tar.zst" -C "$dir"
+            rm "$dir/lean.tar.zst"
+          fi
           echo "$dir/lean-${version}-linux/bin" >> "$GITHUB_PATH"
       - name: Verify Lean 4 proofs and vector freshness
         env:

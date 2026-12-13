@@ -12,6 +12,10 @@ open JigFormal.DelegatedMerge.Journal
 
 /-! ## Minimal JSON serializer (zero dependencies) -/
 
+def jsonHex4 (n : Nat) : String :=
+  let digits := Nat.toDigits 16 n
+  String.ofList (List.replicate (4 - digits.length) '0' ++ digits)
+
 def jsonEscape (s : String) : String :=
   let chars := s.toList.flatMap fun c =>
     match c with
@@ -20,7 +24,14 @@ def jsonEscape (s : String) : String :=
     | '\n' => ['\\', 'n']
     | '\r' => ['\\', 'r']
     | '\t' => ['\\', 't']
-    | _ => [c]
+    | '\x08' => ['\\', 'b']
+    | '\x0c' => ['\\', 'f']
+    -- Every remaining control character is escaped too: emitted bare, it
+    -- makes the document invalid JSON for the replay harness.
+    | _ =>
+      if c.toNat < 0x20 || c.toNat == 0x7f then
+        ("\\u" ++ jsonHex4 c.toNat).toList
+      else [c]
   "\"" ++ String.ofList chars ++ "\""
 
 def jsonBool (b : Bool) : String := if b then "true" else "false"
@@ -103,6 +114,13 @@ def policyCases : List (String × MergeInput) :=
   , ("admit_breaking_commit_selector", { baseInput with commits := some ["fix!: breaking fix"] })
   , ("admit_scoped_chore_dispatch", { baseInput with commits := some ["chore(dispatch): tighten lock"] })
   , ("admit_no_tracker_within_lines", { baseInput with tracker := .none, changedLines := some 200 })
+  -- The separator is the first `": "` and the subject after it begins with a
+  -- non-space character, so a second `": "` belongs to the subject.
+  , ("admit_subject_after_separator", { baseInput with commits := some ["fix: : subject"] })
+  -- A separator followed by a space is not the production grammar's separator.
+  , ("refuse_commit_subject_after_blank", { baseInput with commits := some ["fix:  padded"] })
+  -- The type token is lowercase letters only.
+  , ("refuse_commit_type_uppercase", { baseInput with commits := some ["Fix: subject"] })
   , ("admit_newer_check_id_overrides_old_failure",
       withFacts (fun f => { f with checks :=
         [ { name := "gates", app := some "checks", required := true, state := .failure, id := some 5, startedAt := some 90, completedAt := some 95 }

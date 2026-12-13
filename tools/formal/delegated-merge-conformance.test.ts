@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
-  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -112,7 +112,44 @@ interface VectorsFile {
   journalScenarios: JournalScenario[];
 }
 
-const vectors = JSON.parse(readFileSync(VECTORS_PATH, "utf8")) as VectorsFile;
+/** The vectors, checked at their boundary: a file that parsed but carried no
+    cases would let both replay loops register no test at all. */
+function readVectors(raw: string): VectorsFile {
+  const parsed: unknown = JSON.parse(raw);
+  const isRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === "object" && value !== null && !Array.isArray(value);
+  if (!isRecord(parsed)) throw new Error("the vectors are not an object");
+  const { policyCases, journalScenarios } = parsed;
+  if (!Array.isArray(policyCases) || policyCases.length === 0)
+    throw new Error("the vectors carry no policy cases");
+  if (!Array.isArray(journalScenarios) || journalScenarios.length === 0)
+    throw new Error("the vectors carry no journal scenarios");
+  for (const [index, vec] of policyCases.entries()) {
+    if (!isRecord(vec) || typeof vec.name !== "string" || vec.name === "")
+      throw new Error(`policy case ${index} has no name`);
+    if (!isRecord(vec.expected) || typeof vec.expected.ok !== "boolean")
+      throw new Error(`policy case ${vec.name} has no expected outcome`);
+  }
+  for (const [index, scenario] of journalScenarios.entries()) {
+    if (
+      !isRecord(scenario) ||
+      typeof scenario.name !== "string" ||
+      scenario.name === ""
+    )
+      throw new Error(`journal scenario ${index} has no name`);
+    if (!Array.isArray(scenario.steps) || scenario.steps.length === 0)
+      throw new Error(`journal scenario ${scenario.name} has no steps`);
+  }
+  const names = [
+    ...policyCases.map((vec: PolicyVector) => vec.name),
+    ...journalScenarios.map((scenario: JournalScenario) => scenario.name),
+  ];
+  if (new Set(names).size !== names.length)
+    throw new Error("the vectors repeat a case name");
+  return { policyCases, journalScenarios };
+}
+
+const vectors = readVectors(readFileSync(VECTORS_PATH, "utf8"));
 
 const parsedPolicy = parseMergePolicy({
   pull_requests: {
@@ -224,7 +261,7 @@ describe("Lean 4 conformance: evaluateMergePolicy", () => {
 });
 
 const JOURNAL_RUNNER = `
-import { chmodSync, existsSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   armMergeVerification,
@@ -243,7 +280,11 @@ import { tickComments } from ${JSON.stringify(join(REPO_ROOT, "plugin/dispatch/l
 
 const steps = JSON.parse(process.env.STEPS_JSON ?? "[]");
 const jigHome = process.env.JIG_HOME;
-const pausePath = join(jigHome, "merge.pause");
+// A failed pause write is injected by pointing JIG_HOME under a regular file:
+// creating the directory then fails for every user, where a mode cannot stop
+// a privileged container.
+const blockedHome = process.env.BLOCKED_JIG_HOME;
+const pausePath = () => join(process.env.JIG_HOME, "merge.pause");
 const HEAD = "a".repeat(40);
 const BASE = { name: "main", head: "c".repeat(40) };
 
@@ -300,7 +341,7 @@ for (const step of steps) {
     }
   } else if (ev.op === "sendAndMismatch") {
     if (liveUnsent && currentAttempt !== null) {
-      if (!ev.pauseWriteOk) chmodSync(jigHome, 0o500);
+      if (!ev.pauseWriteOk) process.env.JIG_HOME = blockedHome;
       try {
         const { stopped } = mergeVerificationNeed(
           currentSlug,
@@ -311,7 +352,7 @@ for (const step of steps) {
         );
         recordMergeMismatch(currentSlug, currentAttempt, "mismatch", stopped);
       } finally {
-        if (!ev.pauseWriteOk) chmodSync(jigHome, 0o700);
+        process.env.JIG_HOME = jigHome;
       }
       liveUnsent = false;
       accepted = true;
@@ -324,17 +365,26 @@ for (const step of steps) {
     }
   } else if (ev.op === "recoverTick") {
     if (!liveUnsent && pendingMergeVerification() !== null) {
-      if (!ev.pauseWriteOk) chmodSync(jigHome, 0o500);
+      if (!ev.pauseWriteOk) process.env.JIG_HOME = blockedHome;
       try {
         recoverMergeVerification(ev.repo);
       } finally {
-        if (!ev.pauseWriteOk) chmodSync(jigHome, 0o700);
+        process.env.JIG_HOME = jigHome;
       }
       accepted = true;
     }
+  } else if (ev.op === "pauseReadError") {
+    // A directory where the stop file belongs reads back as unreadable: the
+    // host stop then reports that it could not be read, which stops merges too.
+    mkdirSync(pausePath(), { recursive: true });
+    accepted = hostStop() !== null && hostStop()?.read === false;
   } else if (ev.op === "operatorRemovePause") {
-    if (existsSync(pausePath)) rmSync(pausePath);
+    if (existsSync(pausePath())) rmSync(pausePath(), { recursive: true, force: true });
     accepted = true;
+  } else {
+    // A step the harness does not implement must fail loudly: falling through
+    // would record accepted as false and compare it as if the event had refused.
+    throw new Error("unsupported journal step: " + ev.op);
   }
 
   const pend = pendingMergeVerification();
@@ -343,7 +393,7 @@ for (const step of steps) {
     accepted,
     pending: pend !== null,
     pendingStopped: pend?.stopped ?? false,
-    pauseFile: existsSync(pausePath),
+    pauseFile: existsSync(pausePath()),
     t1PreviouslyAttempted: previouslyAttempted("owner/repo", 101, HEAD),
     t2PreviouslyAttempted: previouslyAttempted("owner/repo", 102, HEAD),
   });
@@ -351,25 +401,19 @@ for (const step of steps) {
 console.log(JSON.stringify(results));
 `;
 
-function needsChmod(scenario: JournalScenario): boolean {
-  return scenario.steps.some(
-    (s) =>
-      (s.event.op === "sendAndMismatch" || s.event.op === "recoverTick") &&
-      !s.event.pauseWriteOk,
-  );
-}
-
 describe("Lean 4 conformance: merge-journal & merge-pause", () => {
   for (const scenario of vectors.journalScenarios) {
-    // POSIX chmod 0500 cannot make a directory read-only on native Windows.
-    const runner =
-      process.platform === "win32" && needsChmod(scenario) ? test.skip : test;
-    runner(scenario.name, () => {
+    test(scenario.name, () => {
       const dir = mkdtempSync(join(tmpdir(), "jig-lean-journal-"));
       const jigHome = join(dir, "jig-home");
       const xdgState = join(dir, "xdg-state");
+      // A regular file at this path makes creating `blocked-home` fail with
+      // ENOTDIR, whatever user (or container) runs the suite.
+      const blocker = join(dir, "blocker");
+      const blockedHome = join(blocker, "jig-home");
       mkdirSync(jigHome, { recursive: true });
       mkdirSync(xdgState, { recursive: true });
+      writeFileSync(blocker, "");
       try {
         const proc = spawnSync(
           process.execPath,
@@ -379,7 +423,11 @@ describe("Lean 4 conformance: merge-journal & merge-pause", () => {
             env: {
               ...withoutLeakyGitEnv(process.env),
               HOME: dir,
+              // Windows' home-directory contract reads USERPROFILE, so the
+              // child's state must be redirected there as well.
+              USERPROFILE: dir,
               JIG_HOME: jigHome,
+              BLOCKED_JIG_HOME: blockedHome,
               XDG_STATE_HOME: xdgState,
               STEPS_JSON: JSON.stringify(scenario.steps),
             },
@@ -416,9 +464,6 @@ describe("Lean 4 conformance: merge-journal & merge-pause", () => {
           });
         }
       } finally {
-        if (process.platform !== "win32") {
-          chmodSync(jigHome, 0o700);
-        }
         rmSync(dir, { recursive: true, force: true });
       }
     });

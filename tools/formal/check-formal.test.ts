@@ -29,9 +29,18 @@ describe("tools/formal/check-formal", () => {
         "theorem bad : True := by\n  sorry\n",
       );
       writeFileSync(join(dir, "Mod", "BadAxiom.lean"), "axiom cheat : False\n");
+      writeFileSync(
+        join(dir, "Mod", "InlineSorry.lean"),
+        "theorem bad : True := by sorry\n",
+      );
+      writeFileSync(
+        join(dir, "Mod", "Prose.lean"),
+        "/-- Never leave a `sorry` or an `axiom` behind. -/\n-- not sorry at all\ntheorem ok : True := trivial\n",
+      );
       expect(findProofPlaceholders(dir)).toEqual([
         join("Mod", "BadAxiom.lean"),
         join("Mod", "BadSorry.lean"),
+        join("Mod", "InlineSorry.lean"),
       ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });

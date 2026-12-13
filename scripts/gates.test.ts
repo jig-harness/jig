@@ -1617,6 +1617,46 @@ test("every suite the gate job leaves out runs in a CI job of its own or a selec
   expect(jobs.gates?.needs).toEqual(required);
 });
 
+type WorkflowStep = {
+  env?: Record<string, string>;
+  run?: string;
+};
+
+async function gatesJobs(): Promise<
+  Record<
+    string,
+    { if?: string; needs?: string | string[]; steps?: WorkflowStep[] }
+  >
+> {
+  const { load } = await import("js-yaml");
+  const workflow = readFileSync(
+    join(root, ".github/workflows/gates.yml"),
+    "utf8",
+  );
+  return (load(workflow) as { jobs: Record<string, never> }).jobs;
+}
+
+test("the formal proof job runs only for the formal area, under the CI hold's exclusions", async () => {
+  const formal = (await gatesJobs())["formal-proofs"];
+  expect(formal?.needs).toBe("areas");
+  expect(formal?.if).toContain('"formal"');
+  expect(formal?.if).toContain("ci:hold");
+});
+
+test("a selected formal proof job must pass, and cannot skip its Lean requirement", async () => {
+  const jobs = await gatesJobs();
+  const formal = jobs["formal-proofs"];
+  const proof = (formal?.steps ?? []).find(
+    (step) => step.env?.JIG_REQUIRE_LEAN === "1",
+  );
+  expect(proof?.run).toBe("bun tools/formal/check-formal.ts --check");
+  const status = (jobs.gates?.steps ?? []).find((step) =>
+    (step.run ?? "").includes("required jobs did not pass"),
+  );
+  expect(status?.run).toContain("formal-proofs($FORMAL)");
+  expect(status?.env?.FORMAL_SELECTED).toContain('"formal"');
+});
+
 test("the workflow selects jobs by area names the change-area catalog defines", async () => {
   const { CATALOG, readCatalog } = await import("./change-areas.ts");
   const { load } = await import("js-yaml");

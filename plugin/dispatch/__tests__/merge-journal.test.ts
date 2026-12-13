@@ -490,6 +490,8 @@ recordMergeRefusal(repo, attempt, "late unsent refusal");
 console.log(JSON.stringify({
   previouslyAttempted: previouslyAttempted(repo, 13, head),
   rearmed: armMergeVerification(repo, 13, app, admitted, base, null) !== null,
+  pendingPreserved: pendingMergeVerification()?.reason === "observed mismatch",
+  otherTargetBlocked: armMergeVerification(repo, 14, app, admitted, base, null) === null,
 }));
 `,
     );
@@ -498,6 +500,8 @@ console.log(JSON.stringify({
     expect(JSON.parse(out.stdout)).toEqual({
       previouslyAttempted: true,
       rearmed: false,
+      pendingPreserved: true,
+      otherTargetBlocked: true,
     });
   } finally {
     w.close();

@@ -109,6 +109,15 @@ function hasState(intentKey: string, state: string): boolean {
   );
 }
 
+/** Whether this attempt already recorded `state`, found by its own key. */
+function attemptHasState(
+  slug: string,
+  attempt: Attempt,
+  state: string,
+): boolean {
+  return hasState(`${keyOf(slug, attempt)}:intent`, state);
+}
+
 /**
  * Sent and uncertain attempts stay fenced forever. Only a history made
  * entirely of definite unsent refusals earns one of the bounded retries.
@@ -334,7 +343,12 @@ export function recordMergeRefusal(
 ): void {
   stateDb().transaction(() => {
     save(slug, attempt, "refused", reason);
-    clearVerification(slug, attempt);
+    // A refusal is the definite unsent outcome, so it releases the host's own
+    // interlock. An attempt a mismatch already fenced was sent, though, and its
+    // pending record is the only host-wide stop the later tick can replay when
+    // the pause write failed: keep it, or another target could arm in between.
+    if (!attemptHasState(slug, attempt, "mismatch"))
+      clearVerification(slug, attempt);
   })();
 }
 

@@ -54,9 +54,10 @@ def attemptsFor (s : HostState) (t : Target) : List AttemptRecord :=
   s.attempts.filter (fun a => a.target == t)
 
 /-- Matches `previouslyAttempted` in `plugin/dispatch/lib/merge-journal.ts`.
-    Notice TS checks `refused && !(closed || merged || audited || exhausted)`,
-    relying on the reachable-state invariant that `refused` and `mismatch`
-    never coexist on the same attempt. -/
+    Both check `refused && !(closed || merged || audited || exhausted || mismatch)`,
+    so a recorded mismatch fences the attempt on its own; the single-writer
+    assumption is what additionally rules out `refused` and `mismatch`
+    coexisting on one attempt. -/
 def isDefiniteUnsentRefusal (a : AttemptRecord) : Bool :=
   a.refused && !(a.closed || a.merged || a.audited || a.exhausted || a.mismatch)
 
@@ -187,7 +188,7 @@ inductive Reachable : HostState → Prop where
 
 /-- The core structural invariant preserved by every reachable state. -/
 structure GoodState (s : HostState) : Prop where
-  /-- Every attempt for a target has a unique retry index `< (attemptsFor s t).length`. -/
+  /-- Every attempt's retry index is smaller than the number of attempts for its target. -/
   retry_lt_count : ∀ a ∈ s.attempts, a.retry < (attemptsFor s a.target).length
   /-- An attempt is NEVER both `refused` and `mismatch`. -/
   refused_disjoint_mismatch : ∀ a ∈ s.attempts, ¬(a.refused = true ∧ a.mismatch = true)
@@ -675,9 +676,9 @@ theorem bounded_retries_all_reachable {s : HostState} (hr : Reachable s) (t : Ta
     (attemptsFor s t).length ≤ MERGE_ATTEMPT_LIMIT :=
   (reachable_good hr).bounded_attempts t
 
-/-- Theorem 5: For EVERY reachable state, `refused` and `mismatch` never coexist on any attempt
-    (proving why TS `previouslyAttempted` omitting `"mismatch"` from its exclusion list is safe
-    under single-writer execution, though adding `"mismatch"` hardens defense-in-depth). -/
+/-- Theorem 5: For EVERY reachable state, `refused` and `mismatch` never coexist on any attempt.
+    TS `previouslyAttempted` excludes `"mismatch"` as well, so the fence stands on its own;
+    this invariant states the separate single-writer assumption it relies on. -/
 theorem refused_and_mismatch_never_coexist {s : HostState} (hr : Reachable s)
     (a : AttemptRecord) (ha : a ∈ s.attempts) :
     ¬(a.refused = true ∧ a.mismatch = true) :=

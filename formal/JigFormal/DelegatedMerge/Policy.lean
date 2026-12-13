@@ -310,21 +310,48 @@ def authorMatches (cls : MergeClass) (input : MergeInput) (login : String) : Boo
   else if cls.authors.contains "own" && !endsWithBot login && ownAuthor input.facts.authorAssociation then true
   else false
 
-def commitTypeOf (subject : String) : Option (String × Option String) :=
-  match subject.splitOn ": " with
-  | header :: rest :: _ =>
-    if rest == "" then none
+/-- The production grammar's type token: one or more lowercase letters. -/
+def isTypeToken (s : String) : Bool :=
+  !s.isEmpty && s.toList.all Char.isLower
+
+/-- The production grammar's scope: a first character that is neither a space
+    nor a parenthesis, then characters that are neither parenthesis nor a line
+    break. -/
+def isScopeToken (s : String) : Bool :=
+  match s.toList with
+  | [] => false
+  | first :: rest =>
+    !first.isWhitespace && first != '(' && first != ')' &&
+    rest.all (fun c => c != '(' && c != ')' && c != '\n' && c != '\r')
+
+/-- The part before the separator: `type`, `type(scope)`, optionally `!`. -/
+def commitHeader (before : String) : Option (String × Option String) :=
+  let bare := if before.endsWith "!" then (before.dropEnd 1).toString else before
+  match bare.splitOn "(" with
+  | [t] => if isTypeToken t then some (t, none) else none
+  | [t, restScope] =>
+    if !isTypeToken t || !restScope.endsWith ")" then none
     else
-      let header := if header.endsWith "!" then (header.dropEnd 1).toString else header
-      match header.splitOn "(" with
-      | [t] => if t == "" then none else some (t, none)
-      | [t, restScope] =>
-        if t == "" || !restScope.endsWith ")" then none
-        else
-          let scope := (restScope.dropEnd 1).toString
-          if scope == "" then none else some (t, some scope)
-      | _ => none
+      let scope := (restScope.dropEnd 1).toString
+      if isScopeToken scope then some (t, some scope) else none
   | _ => none
+
+/-- Matches the production `SUBJECT` regex `^([a-z]+)(?:\(([^()\s][^()\r\n]*)\))?!?: \S`:
+    the separator is the first `": "`, and it must be followed by a
+    non-whitespace character. -/
+def commitTypeOf (subject : String) : Option (String × Option String) :=
+  let rec scan (acc : List Char) : List Char → Option (String × String)
+    | ':' :: ' ' :: rest =>
+      match rest with
+      | [] => none
+      | c :: _ =>
+        if c.isWhitespace then none
+        else some (String.ofList acc.reverse, String.ofList rest)
+    | c :: rest => scan (c :: acc) rest
+    | [] => none
+  match scan [] subject.toList with
+  | none => none
+  | some (before, _after) => commitHeader before
 
 def commitMatches (subject : String) (selectors : List String) : Bool :=
   match commitTypeOf subject with

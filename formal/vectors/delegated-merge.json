@@ -412,6 +412,209 @@
       }
     },
     {
+      "name": "admit_subject_after_separator",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix: : subject"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": true,
+        "className": "small-unflagged",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "method": "squash"
+      }
+    },
+    {
+      "name": "refuse_commit_subject_after_blank",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["fix:  padded"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "no-class"
+      }
+    },
+    {
+      "name": "refuse_commit_type_uppercase",
+      "input": {
+        "killed": false,
+        "defaultBranch": "main",
+        "listedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "holdLabels": ["jig:hold", "jig:merge-hold"],
+        "certificate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "headValid": true,
+          "atValid": true
+        },
+        "tracker": {
+          "labels": [],
+          "size": "xs"
+        },
+        "files": ["src/report.ts"],
+        "filesValid": true,
+        "changedLines": 60,
+        "commits": ["Fix: subject"],
+        "facts": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base": "main",
+          "draft": false,
+          "mergeable": "MERGEABLE",
+          "mergeState": "CLEAN",
+          "mergeQueue": false,
+          "reviewDecision": null,
+          "author": "example-maintainer",
+          "authorAssociation": "MEMBER",
+          "crossRepository": false,
+          "labels": [],
+          "labelsPartial": false,
+          "unresolvedThreads": 0,
+          "checks": [
+            {
+              "name": "gates",
+              "app": "checks",
+              "required": true,
+              "state": "success",
+              "id": 10,
+              "startedAt": 100,
+              "completedAt": 110
+            },
+            {
+              "name": "AI review",
+              "app": "example-review",
+              "required": false,
+              "state": "success",
+              "id": 20,
+              "startedAt": 100,
+              "completedAt": 115
+            }
+          ],
+          "methods": {
+            "squash": true,
+            "merge": false,
+            "rebase": false
+          },
+          "partial": null
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "no-class"
+      }
+    },
+    {
       "name": "admit_newer_check_id_overrides_old_failure",
       "input": {
         "killed": false,

@@ -4,12 +4,19 @@
 // Exit 0 when all proofs compile with zero `sorry`/custom `axiom` declarations
 // and the emitted vectors match the committed file byte-for-byte.
 // Exit 1 when proofs fail, a proof placeholder exists, or vectors are stale.
-// Exit 2 when `lake` is missing under `JIG_REQUIRE_LEAN=1` (CI) or an input
-// cannot be read. Without `JIG_REQUIRE_LEAN=1`, a missing `lake` skips with a
+// Exit 2 when `lake` is missing under `JIG_REQUIRE_LEAN=1` (CI), an input
+// cannot be read, or a required child (Lean, the vector generator, Biome)
+// cannot run. Without `JIG_REQUIRE_LEAN=1`, a missing `lake` skips with a
 // warning so contributors without `elan` can still run `bun run gates`.
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { cli } from "../../lib/cli.ts";
 import { couldNotCheck } from "../../lib/findings.ts";
 import {
@@ -19,12 +26,68 @@ import {
 
 const RULE = "formal-proofs";
 const VECTORS_REL = "formal/vectors/delegated-merge.json";
-const PLACEHOLDER_RE = /^\s*(?:sorry|axiom\b)/m;
+const BUILD_DEADLINE_MS = 15 * 60_000;
+const EMIT_DEADLINE_MS = 2 * 60_000;
+const FORMAT_DEADLINE_MS = 60_000;
+const PLACEHOLDERS = new Set(["sorry", "axiom"]);
+const IDENTIFIER = /[\p{L}_][\p{L}\p{N}_']*/gu;
+
+/** One line comment, ending before the newline: Lean's own line comments do
+    not nest. */
+function skipLineComment(source: string, start: number): number {
+  const end = source.indexOf("\n", start + 2);
+  return end === -1 ? source.length : end + 1;
+}
+
+/** One string literal, ending past its closing quote or at end of input. */
+function skipStringLiteral(source: string, start: number): number {
+  for (let i = start + 1; i < source.length; i += 1) {
+    if (source[i] === "\\") i += 1;
+    else if (source[i] === '"') return i + 1;
+  }
+  return source.length;
+}
+
+/** One block comment; Lean's block comments nest, so count `/-` and `-/`. */
+function skipBlockComment(source: string, start: number): number {
+  let depth = 1;
+  let i = start + 2;
+  while (i < source.length) {
+    const pair = source.slice(i, i + 2);
+    if (pair === "/-") depth += 1;
+    else if (pair === "-/") depth -= 1;
+    if (depth === 0) return i + 2;
+    i += pair === "/-" || pair === "-/" ? 2 : 1;
+  }
+  return source.length;
+}
+
+/** Lean source with comments and string literals blanked, so prose and a
+    docstring's example never read as a placeholder the proof still uses. */
+export function stripLeanProse(source: string): string {
+  let out = "";
+  let i = 0;
+  while (i < source.length) {
+    const pair = source.slice(i, i + 2);
+    if (pair === "/-") {
+      i = skipBlockComment(source, i);
+    } else if (pair === "--") {
+      i = skipLineComment(source, i);
+      out += "\n";
+    } else if (source[i] === '"') {
+      i = skipStringLiteral(source, i);
+    } else {
+      out += source[i];
+      i += 1;
+    }
+  }
+  return out;
+}
 
 export function findLake(
   env: Record<string, string | undefined> = process.env,
 ): string | null {
-  const fromPath = Bun.which("lake");
+  const fromPath = Bun.which("lake", { PATH: env.PATH ?? "" });
   if (fromPath !== null) return fromPath;
   const home = env.HOME ?? homedir();
   const elanLake = join(home, ".elan", "bin", "lake");
@@ -44,17 +107,32 @@ function listLeanFiles(dir: string): string[] {
   return results.sort();
 }
 
+/** The Lake target a source file declares: its path, without the `.lean`. */
+function moduleNameOf(formalDir: string, file: string): string {
+  return relative(formalDir, file)
+    .replace(/\.lean$/, "")
+    .split(/[\\/]/)
+    .join(".");
+}
+
 export function findProofPlaceholders(formalDir: string): string[] {
   return listLeanFiles(formalDir)
-    .filter((file) => PLACEHOLDER_RE.test(readFileSync(file, "utf8")))
+    .filter((file) =>
+      stripLeanProse(readFileSync(file, "utf8"))
+        .match(IDENTIFIER)
+        ?.some((token) => PLACEHOLDERS.has(token)),
+    )
     .map((file) => relative(formalDir, file));
 }
 
+/** The vectors as this repository's formatter writes them, or null when that
+    formatter cannot run: the committed file is Biome's output, so a fallback
+    that skipped it would call a fresh file stale or a stale one fresh. */
 export function formatVectorsJson(
   raw: string,
   absRoot?: string,
   env: Record<string, string | undefined> = process.env,
-): string {
+): string | null {
   const parsed: unknown = JSON.parse(raw);
   const pretty = `${JSON.stringify(parsed, null, 2)}\n`;
   if (absRoot === undefined) return pretty;
@@ -64,7 +142,7 @@ export function formatVectorsJson(
     ".bin",
     process.platform === "win32" ? "biome.cmd" : "biome",
   );
-  if (!existsSync(biomeBin)) return pretty;
+  if (!existsSync(biomeBin)) return null;
   const formatted = spawnSync(
     biomeBin,
     ["format", "--stdin-file-path", VECTORS_REL],
@@ -73,32 +151,54 @@ export function formatVectorsJson(
       env: withoutLeakyGitEnv(env),
       input: pretty,
       encoding: "utf8",
+      timeout: FORMAT_DEADLINE_MS,
     },
   );
-  return formatted.status === 0 && formatted.stdout ? formatted.stdout : pretty;
+  return formatted.status === 0 && formatted.stdout ? formatted.stdout : null;
 }
 
 type EmitResult = { ok: true; json: string } | { ok: false; code: number };
 
-function buildAndEmitVectors(
+/** Run both builds; `0` means every proof source compiled. */
+function runBuilds(
   lake: string,
+  formalDir: string,
+  env: Record<string, string | undefined>,
+): number {
+  // `lake build` compiles the configured default targets, the vector
+  // executable among them. Building every discovered source as its own target
+  // as well covers a proof outside their import graph, which the default
+  // targets alone would never compile: it would pass the scan and the build
+  // while still being unchecked.
+  const targets = listLeanFiles(formalDir).map((file) =>
+    moduleNameOf(formalDir, file),
+  );
+  for (const args of [["build"], ["build", ...targets]]) {
+    const build = spawnSync(lake, args, {
+      cwd: formalDir,
+      env,
+      encoding: "utf8",
+      timeout: BUILD_DEADLINE_MS,
+    });
+    if (build.status === 0) continue;
+    if (build.stderr) process.stderr.write(build.stderr);
+    if (build.stdout) process.stdout.write(build.stdout);
+    console.error(
+      (build.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT"
+        ? `${RULE}: lake build exceeded ${BUILD_DEADLINE_MS / 60_000} minutes in formal/`
+        : `${RULE}: lake build failed in formal/`,
+    );
+    return 1;
+  }
+  return 0;
+}
+
+/** Run the built generator and format what it emits. */
+function emitVectors(
   absRoot: string,
   formalDir: string,
   env: Record<string, string | undefined>,
 ): EmitResult {
-  const cleanEnv = withoutLeakyGitEnv(env);
-  const build = spawnSync(lake, ["build"], {
-    cwd: formalDir,
-    env: cleanEnv,
-    encoding: "utf8",
-  });
-  if (build.status !== 0) {
-    if (build.stderr) process.stderr.write(build.stderr);
-    if (build.stdout) process.stdout.write(build.stdout);
-    console.error(`${RULE}: lake build failed in formal/`);
-    return { ok: false, code: 1 };
-  }
-
   const exeName = process.platform === "win32" ? "vectors.exe" : "vectors";
   const exePath = join(absRoot, ".context", "formal-lake", "bin", exeName);
   if (!existsSync(exePath)) {
@@ -110,21 +210,38 @@ function buildAndEmitVectors(
 
   const emitted = spawnSync(exePath, [], {
     cwd: formalDir,
-    env: cleanEnv,
+    env,
     encoding: "utf8",
+    timeout: EMIT_DEADLINE_MS,
   });
   if (emitted.status !== 0) {
     if (emitted.stderr) process.stderr.write(emitted.stderr);
+    const timedOut =
+      (emitted.error as NodeJS.ErrnoException | undefined)?.code ===
+      "ETIMEDOUT";
     return {
       ok: false,
       code: couldNotCheck(
         RULE,
-        `vector generator exited ${emitted.status ?? "null"}`,
+        timedOut
+          ? `vector generator exceeded ${EMIT_DEADLINE_MS / 60_000} minutes`
+          : `vector generator exited ${emitted.status ?? "null"}`,
         env,
       ),
     };
   }
-  return { ok: true, json: formatVectorsJson(emitted.stdout, absRoot, env) };
+  const formatted = formatVectorsJson(emitted.stdout, absRoot, env);
+  if (formatted === null) {
+    return {
+      ok: false,
+      code: couldNotCheck(
+        RULE,
+        "Biome could not format the vectors (run `bun install` and retry)",
+        env,
+      ),
+    };
+  }
+  return { ok: true, json: formatted };
 }
 
 function compareOrWriteVectors(
@@ -133,6 +250,7 @@ function compareOrWriteVectors(
   write: boolean,
 ): number {
   if (write) {
+    mkdirSync(dirname(vectorsPath), { recursive: true });
     writeFileSync(vectorsPath, formatted);
     console.log(`${RULE}: wrote ${VECTORS_REL}`);
     return 0;
@@ -174,6 +292,13 @@ export function checkFormal(
   }
   const lake = findLake(env);
   if (lake === null) {
+    if (options.write) {
+      return couldNotCheck(
+        RULE,
+        "lake not found; --write regenerates the vectors by compiling the models",
+        env,
+      );
+    }
     if (env.JIG_REQUIRE_LEAN === "1") {
       return couldNotCheck(
         RULE,
@@ -186,7 +311,10 @@ export function checkFormal(
     );
     return 0;
   }
-  const emitted = buildAndEmitVectors(lake, absRoot, formalDir, env);
+  const cleanEnv = withoutLeakyGitEnv(env);
+  const failed = runBuilds(lake, formalDir, cleanEnv);
+  if (failed !== 0) return failed;
+  const emitted = emitVectors(absRoot, formalDir, cleanEnv);
   if (!emitted.ok) return emitted.code;
   return compareOrWriteVectors(
     join(absRoot, VECTORS_REL),
