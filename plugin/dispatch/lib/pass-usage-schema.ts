@@ -28,7 +28,20 @@ export const PASS_USAGE_SQL = `CREATE TABLE pass_usage (
   recorded_at TEXT NOT NULL
 );`;
 
-/** The columns the wrapper writes, in `PASS_USAGE_SQL`'s order. */
+/** Additive migration adding skill variant, route and delegation columns to `pass_usage`. */
+export const PASS_USAGE_TELEMETRY_MIGRATION = {
+  additive: true,
+  sql: `ALTER TABLE pass_usage ADD COLUMN release TEXT;
+ALTER TABLE pass_usage ADD COLUMN skill_variant TEXT;
+ALTER TABLE pass_usage ADD COLUMN route_agent TEXT;
+ALTER TABLE pass_usage ADD COLUMN route_tier TEXT;
+ALTER TABLE pass_usage ADD COLUMN route_model TEXT;
+ALTER TABLE pass_usage ADD COLUMN route_effort TEXT;
+ALTER TABLE pass_usage ADD COLUMN delegation TEXT;
+ALTER TABLE pass_usage ADD COLUMN delegated_role TEXT;`,
+} as const;
+
+/** The columns the wrapper writes, in schema order. */
 export const PASS_USAGE_COLUMNS = [
   "launch",
   "repo",
@@ -50,4 +63,12 @@ export const PASS_USAGE_COLUMNS = [
   "outcome",
   "exit_code",
   "recorded_at",
+  "release",
+  "skill_variant",
+  "route_agent",
+  "route_tier",
+  "route_model",
+  "route_effort",
+  "delegation",
+  "delegated_role",
 ] as const;

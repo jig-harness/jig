@@ -75,7 +75,7 @@
  * code, and the tick finds the launch's wrapper gone without an exit.
  */
 import { CREDENTIAL_STATE_SQL } from "./credential-schema.ts";
-import { PASS_USAGE_COLUMNS, PASS_USAGE_SQL } from "./pass-usage-schema.ts";
+import * as passUsageSchema from "./pass-usage-schema.ts";
 import {
   LAUNCH_IDENTITY_SCHEMA,
   PICKUP_SUCCESSOR_SCHEMA,
@@ -760,7 +760,7 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     // What each dispatched pass used, one row per launch, written by its wrapper at the launch's end (`pass-usage.ts`).
     additive: true,
-    sql: PASS_USAGE_SQL,
+    sql: passUsageSchema.PASS_USAGE_SQL,
   },
   { additive: true, sql: LAUNCH_IDENTITY_SCHEMA },
   { additive: true, sql: PICKUP_CLAIM_ATTEMPTS_SQL },
@@ -769,6 +769,7 @@ export const MIGRATIONS: readonly Migration[] = [
     additive: true,
     sql: "CREATE TABLE followup_terminal_waivers (repo TEXT NOT NULL, pr INTEGER NOT NULL, workspace TEXT NOT NULL, answered_by TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (repo, pr, workspace));",
   },
+  passUsageSchema.PASS_USAGE_TELEMETRY_MIGRATION,
 ];
 
 /**
@@ -891,7 +892,7 @@ const AFTER_STAGE_COLUMNS: KnownColumns = {
     "read_at",
   ],
   pickup_claims: ["launch", "item"],
-  pass_usage: [...PASS_USAGE_COLUMNS],
+  pass_usage: [...passUsageSchema.PASS_USAGE_COLUMNS],
   settled_ends: ["record", "at"],
   steward_runs: ["id", "submitted"],
   log: ["key", "seq", "cause", "report_by", "row"],
