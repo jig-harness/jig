@@ -255,8 +255,7 @@ async function planAnswer(
 }
 
 /**
- * The plan of `request`: one key's answer, or every eligible item's
- * approval. A follow-up's or a pickup's address answers a need's decision
+ * The plan of `request`: one key's answer, or a bulk answer. A follow-up's or a pickup's address answers a need's decision
  * (`answer-station.ts`); a drive's answers a need's decision when its line
  * holds one of that key, else a parked question.
  */
@@ -267,10 +266,10 @@ export function planAnswerRequest(
 ): Promise<Planned> {
   if (request.all)
     return ctx.address.station === "drive"
-      ? planAnswerAll(ctx, request.decisionSet, sender)
+      ? planAnswerAll(ctx, request, sender)
       : Promise.resolve(
           refused(
-            "answer --all --approve approves a drive's parked questions; answer this need's decision by its key",
+            "answer --all applies to a drive's parked questions. Answer this need's decision by its key",
           ),
         );
   const station = planStationAnswer(ctx, request, sender);

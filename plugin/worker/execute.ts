@@ -71,6 +71,9 @@ export interface ActiveReservation {
   settled: boolean;
 }
 
+/** Placeholder replaced with the prompt immediately before the worker starts. */
+const WORKER_PROMPT_TOKEN = "__JIG_WORKER_PROMPT__";
+
 /**
  * Give back an unspawned spend reservation or settle a spawned-but-unsettled
  * reservation as `unknown` so an interrupted/crashed run never permanently
@@ -516,7 +519,6 @@ async function spawnAndCollectBrief(params: {
     Awaited<ReturnType<typeof prepareWorkerLaunch>>,
     { ok: true }
   >["value"];
-  stdin: string | undefined;
   execCwd: string;
   worktree: EphemeralWorktree | null;
   reservation: ActiveReservation | null;
@@ -530,7 +532,6 @@ async function spawnAndCollectBrief(params: {
   const {
     input,
     prepared,
-    stdin,
     execCwd,
     worktree,
     reservation,
@@ -545,13 +546,24 @@ async function spawnAndCollectBrief(params: {
   const secrets = prepared.secrets;
 
   const stderrRedactor = new StageStream([...secrets]);
-  const fullArgv = [...deadlinePrefix(timeoutMs), ...prepared.argv];
   if (reservation !== null) reservation.spawned = true;
   const spawnStart = currentMs();
+  const prompt = buildWorkerPrompt({
+    mode,
+    tools: input.tools,
+    timeoutMs,
+    startedMs: spawnStart,
+    briefText: input.briefText,
+  });
+  const promptInArgv = prepared.argv.includes(WORKER_PROMPT_TOKEN);
+  const argv = promptInArgv
+    ? prepared.argv.map((arg) => (arg === WORKER_PROMPT_TOKEN ? prompt : arg))
+    : prepared.argv;
+  const fullArgv = [...deadlinePrefix(timeoutMs), ...argv];
   const ran = await run(fullArgv, {
     cwd: execCwd,
     env: prepared.env,
-    ...(stdin === undefined ? {} : { stdin }),
+    ...(promptInArgv ? {} : { stdin: prompt }),
     timeoutSec: timeoutMs / 1000,
     signal: abortSignal,
     reapGroup: true,
@@ -775,13 +787,6 @@ async function runBriefLifecycle(
     return makeAbortedOutcome(baseResult, input.account, outboxMd, wallStart);
   }
 
-  const prompt = buildWorkerPrompt({
-    mode: input.mode,
-    tools: input.tools,
-    timeoutMs: input.timeoutMs,
-    startedMs: currentMs(),
-    briefText: input.briefText,
-  });
   const command = buildHarnessCommand({
     vendor: input.account.vendor,
     mode: input.mode,
@@ -789,7 +794,7 @@ async function runBriefLifecycle(
     model: configuredModel,
     effort: input.roleConfig.effort ?? null,
     title: `jig worker ${input.role} ${input.briefId}`,
-    prompt,
+    prompt: WORKER_PROMPT_TOKEN,
   });
   const prepared = await prepareWorkerLaunch({
     account: input.account,
@@ -829,7 +834,6 @@ async function runBriefLifecycle(
   return spawnAndCollectBrief({
     input,
     prepared: prepared.value,
-    stdin: command.stdin,
     execCwd,
     worktree: state.worktree,
     reservation: state.reservation,

@@ -2184,7 +2184,7 @@ jig send <station>@<owner>/<name>#<key> <verb> [arguments] [--dry-run] [--as <lo
 | `withdraw-rearm` | `drive` | withdrawal of the pending request and removal of its dispatch label | the dispatcher, which drops the pending request |
 | `hold`, `release` | `drive`, `followup` | the `hold` dispatch label, added or removed | the dispatcher's next tick, which keeps every stage off a held pull request |
 | `hold`, `release` | `pickup` | an item hold on the dispatching host, added or withdrawn | the dispatcher, which keeps a held item out of pickups, batches and epic-child starts |
-| `answer <key> <text>`, `answer <key> --approve`, `answer <key> --choose <option>`, `answer --all --approve` | `drive` | a comment on the pull request whose first line is `answer <key>: <text>`, or `answer <key>: approve [<digest>]` and `answer <key>: choose <option> [<digest>]` for a structured answer, one comment per item for `--all` | the re-arm, which hands the answer to the drive's passes as your verdict |
+| `answer <key> <text>`, `answer <key> --approve`, `answer <key> --choose <option>`, `answer --all --approve`, `answer [<key>] --all --choose <option>` | `drive` | a comment on the pull request whose first line is `answer <key>: <text>`, or `answer <key>: approve [<digest>]` and `answer <key>: choose <option> [<digest>]` for a structured answer, one comment per item for `--all` | the re-arm, which hands the answer to the drive's passes as your verdict |
 | `answer <key> --approve`, `answer <key> --choose <option>` | `followup`, `pickup`, `drive` | for a need's decision other than a park's (a follow-up's, a pickup's, or the dispatcher's own framing), the same structured comment on the pull request, or on the item: the forge issue where the items are the forge's issues, else the item on its tracker, written as the user the tracker's credential acts as here | the dispatcher's next tick on the host that owns the repository, which carries out the option once (see [Every need is a decision](#every-need-is-a-decision)) |
 | the [mailbox directives](protocol/mailbox.md#the-inbox), with the target argument for `resume` | `drive` | a directive in the mailbox of the working tree that holds the drive on this machine | the driver, at the checkpoints the [mailbox chapter](protocol/mailbox.md) names |
 | `start` | `steward` | a request for one steward pass, kept in the state database of the host that owns the repository | that host's next tick, which starts the pass whatever the judgment backlog holds, or refuses it under the rule that applies |
@@ -2282,14 +2282,22 @@ the item is disputed and waits until you agree. Another person's stale
 answer (one naming an earlier framing) keeps the item waiting until they
 answer again.
 
-**Approving several at once.** `answer --all --approve` approves the
+**Answering several at once.** `answer --all --approve` approves the
 recommendation of every open item (none answered or disputed) whose class
 Jig's table of acts lists as Decide by name, one comment per item. It
 leaves out, saying why, a class whose act is another (Authorize, Merge,
 Reply), a repository's own class (which the table does not list), an item
 another person answered (stale or not), an item with no framed decision or
 recommendation, and a park from before digests; each of those is approved
-only by its own key. Its `--dry-run` lists each item it would approve with
+only by its own key.
+
+To give the same ruling to eligible items that share a decision digest,
+run `answer --all --choose '<option>' --note '<text>' --dry-run`. The
+note is optional. If several decisions offer that option, select one by
+naming a key before `--all`, as in `answer <key> --all --choose '<option>' --dry-run`.
+Jig lists the other items and leaves them untouched.
+
+For either form, `--dry-run` lists each item it would answer with
 its digest and prints one
 [decision set token](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md);
 the real send names it (`--decision-set <token>`) and is refused, writing
@@ -2475,10 +2483,15 @@ jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
 
 Roles are routing keys only: `jig worker` attaches no role persona and no
 role-specific system prompt. The one-shot preamble states only the execution
-contract — mode limits, `file:line` citations, the brief's timeout in seconds
-and absolute Coordinated Universal Time (UTC) deadline (so the worker returns
-what it has instead of being cut off), and a single `BLOCKED: <question>` line
-when the brief is too ambiguous to act on.
+contract — mode limits, `file:line` citations, and a single
+`BLOCKED: <question>` line when the brief is too ambiguous to act on. One line
+after the brief states the timeout in force for that brief (`--timeout`, the
+role's `timeout` or `workers.default_timeout`, as resolved) as a duration and
+an end time in Coordinated Universal Time (UTC), as a backstop against a stuck
+worker rather than a budget to pace the work against, in the words every
+headless session Jig starts uses. It comes last because it carries the brief's
+start time: the preamble, and a brief several workers share, stay a common
+prefix a provider's prompt cache can reuse.
 
 Built-in default modes by role: `scout` and `review` default to `ro`;
 `implement` defaults to `patch`; custom roles must pass `--mode` explicitly
@@ -2531,6 +2544,9 @@ and metadata only (never prompt text, code or credentials), including
 `run_wall_ms`, `parent_cache_ttl_exceeded`, `parent_session`, `rework_tag`
 (from `--tag`), `cited_paths` parsed from each answer, and token/cost fields
 using `null` whenever unavailable (never a false zero).
+`jig dispatch capacity` reads them into its report's `workers` section, by
+role and by account, provider and model
+([capacity README](skills/capacity/README.md#the-report)).
 
 | Exit | Meaning |
 | --- | --- |
