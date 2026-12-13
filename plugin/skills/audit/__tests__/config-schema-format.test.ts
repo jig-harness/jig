@@ -125,4 +125,60 @@ describe("the schema's own format", () => {
         parseSchema({ ...withField({ type: "string" }), retired }),
       ).toThrow("which the schema also declares");
   });
+
+  test("dispatch and worker duration patterns accept day units up to 24d and reject 25d/0d where positive", () => {
+    const okFindings = checkConfig(
+      {
+        dispatch: {
+          stalled_after: "1d",
+          red_base_window: "2d",
+          blocked_after: "1d",
+          pickup_within: "2d",
+          pickup_deadline: "1d",
+          followup_within: "3d",
+          followup_stale_after: "24d",
+          notices_linger: "0d",
+          renotify_after: "7d",
+          adopt: { within: "7d" },
+          overlap: { quiet_after: "14d", bound_patience: "2d" },
+        },
+      },
+      schema,
+    );
+    expect(okFindings.filter((f) => f.severity === "error")).toEqual([]);
+    const badFindings = checkConfig(
+      {
+        dispatch: {
+          stalled_after: "0d",
+          overlap: { quiet_after: "25d", bound_patience: "0d" },
+          adopt: { within: "25d" },
+          notices_linger: "25d",
+        },
+      },
+      schema,
+    );
+    const badIds = badFindings
+      .filter((f) => f.severity === "error")
+      .map((f) => f.id)
+      .sort();
+    expect(badIds).toEqual([
+      "type:dispatch.adopt.within",
+      "type:dispatch.notices_linger",
+      "type:dispatch.overlap.bound_patience",
+      "type:dispatch.overlap.quiet_after",
+      "type:dispatch.stalled_after",
+    ]);
+    for (const name of ["workers.default_timeout", "workers.ttl"]) {
+      const pattern = schema.machineFields?.find(
+        (f) => f.path === name,
+      )?.pattern;
+      expect(pattern).toBeDefined();
+      if (pattern === undefined) continue;
+      const re = new RegExp(pattern);
+      expect(re.test("7d")).toBe(true);
+      expect(re.test("24d")).toBe(true);
+      expect(re.test("0d")).toBe(false);
+      expect(re.test("25d")).toBe(false);
+    }
+  });
 });

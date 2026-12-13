@@ -142,7 +142,7 @@ function unknownCost(value: unknown): Checked<number> {
   return ok(value);
 }
 
-/** A duration, or `0` (also `0s`, `0m`, `0h`) where `zero` allows it. */
+/** A duration, or `0` (also `0s`, `0m`, `0h`, `0d`) where `zero` allows it. */
 function wait(
   value: unknown,
   key: string,
@@ -153,7 +153,7 @@ function wait(
   if (
     zero &&
     (value === 0 ||
-      (typeof value === "string" && /^0+\s*[smh]?$/.test(value.trim())))
+      (typeof value === "string" && /^0+\s*[smhd]?$/.test(value.trim())))
   )
     return ok(0);
   return duration(value, `dispatch.overlap.${key}`);
