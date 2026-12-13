@@ -113,5 +113,6 @@ export const fakeHarness: AgentHarness = {
     usage: false,
     classifyStop: false,
     telemetry: false,
+    readOnlySandbox: false,
   },
 };

@@ -1,6 +1,6 @@
 ---
 name: descar
-description: "Remove the historical layers (review traces, struck corrections, superseded statements) from a promoted docs page so it states only what is true now; use before promoting a document or to sweep a docs subtree."
+description: "Strip historical review traces and superseded statements from promoted docs or one draft about to be promoted. Skip drafts in sweeps. Not for false claims (file an issue)."
 argument-hint: "[path/to/doc.md | docs/subtree/] [--apply]"
 allowed-tools:
   - Read

@@ -552,6 +552,7 @@ const capabilities: HarnessCapabilities = {
   usage: true,
   classifyStop: false,
   telemetry: true,
+  readOnlySandbox: true,
   quotaWindows: true,
 };
 

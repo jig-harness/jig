@@ -160,7 +160,7 @@ describe("a recovery stop's ledger", () => {
     );
   });
 
-  it("re-drives a failure on a conflicting pull request once per head and base head", () => {
+  it("re-drives a failure on a conflicting pull request once at its head while it conflicts", () => {
     const conflicting = { head: HEAD, mergeable: "CONFLICTING" };
     const placed = drive(1, { ...conflicting, base: { oid: BASE } });
     expect(placed).toMatchObject({
@@ -177,15 +177,25 @@ describe("a recovery stop's ledger", () => {
     expect(again?.why).toContain(
       "stopped 1, and its pull request conflicts with its base, and launch record",
     );
-    expect(again?.why).toContain("until its head or its base moves");
+    expect(again?.why).toContain(
+      "until its head moves or it no longer conflicts with its base",
+    );
     // A stop on a conflict re-driven at the same pair already ran that round.
     const nine = drive(9, { ...conflicting, base: { oid: BASE } });
     expect(settleConflictStops([placed], [redrove(nine, 9)])[0]?.class).toBe(
       "needs-person",
     );
-    // A base that moved is a new attempt.
+    // While it still conflicts, a base that moved is no new attempt; a head that moved is.
     const rebased = drive(1, { ...conflicting, base: { oid: MOVED } });
     expect(settleConflictStops([rebased], [redrove(placed, 1)])[0]?.class).toBe(
+      "needs-person",
+    );
+    const pushed = drive(1, {
+      head: MOVED,
+      mergeable: "CONFLICTING",
+      base: { oid: MOVED },
+    });
+    expect(settleConflictStops([pushed], [redrove(placed, 1)])[0]?.class).toBe(
       "stale",
     );
     // Not conflicting, it is a crash only a person settles; still computing, it waits.
@@ -442,7 +452,7 @@ describe("jig dispatch --apply re-drives a recovery stop", () => {
     );
   }, 180_000);
 
-  it("re-arms a failure on a conflicting pull request once per head and base head, then tells a person", async () => {
+  it("re-arms a failure on a conflicting pull request once at its head, then tells a person however its base moves", async () => {
     const w = fixture({ mergeable: "CONFLICTING" }, stop(1, 3));
     const record = await redrive(w, 1);
     expect(readRecord(record, dispatchState(w))?.redrive?.change).toBe(
@@ -453,10 +463,12 @@ describe("jig dispatch --apply re-drives a recovery stop", () => {
     expect(launches(second)).toEqual([]);
     expect(notified(second)).toEqual([["PR #7", "needs-person", "sent"]]);
 
-    // The base moved: its conflict-resolve round runs again.
+    // The base moved while it still conflicts: no new attempt, and no new notice.
     w.setBaseHead(MOVED);
-    await redrive(w, 1);
-    expect(driveRuns(w)).toHaveLength(2);
+    const moved = await tick(w);
+    expect(launches(moved)).toEqual([]);
+    expect(notified(moved)).toEqual([["PR #7", "needs-person", "suppressed"]]);
+    expect(driveRuns(w)).toHaveLength(1);
   }, 180_000);
 
   it("spends one budget across a no-cause re-arm, a pass deadline and a conflicting failure", async () => {

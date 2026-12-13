@@ -404,6 +404,59 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.417.1] - 2026-12-13
+
+### Fixed
+
+- `jig dispatch` no longer re-drives a pull request that stopped on a merge conflict (exit `9`, or a failure or a park while it conflicts) each time its base branch takes another merge. While the forge still reports the pull request conflicting, the re-drives [`dispatch.redrive.conflict`](plugin/CONFIGURATION.md#dispatch) allows are counted at its head commit across every base, for this host's launches, another host's claims and the conflict handoff alike; once they are spent the pull request goes to a person, who is told, not again for a base that moves (a standing notice still repeats at `dispatch.renotify_after`), until its head moves, the base clears the conflict, or a person asks for a rearm.
+
+## [0.417.0] - 2026-12-13
+
+### Changed
+
+- Marked the explicit-only `audit`, `capacity`, `design-brief-builder`, `orchestrate`, `plan-epic`, and `review-reflections` skills with `disable-model-invocation: true` (removing redundant `user-invocable: true` on `design-brief-builder`) so they stay invocable by `/jig:<name>` and routable via `/jig:jig` without consuming the always-loaded session discovery listing. This is Claude Code frontmatter only; Codex keeps its own control. **Consumer action:** advised at instructions. Claude Code no longer selects these skills on its own, so invoke them explicitly with `/jig:<name>`.
+- Tightened always-loaded discovery descriptions across shipped plugin skills and the `review-arbiter` agent (cutting the aggregate skill listing from 7,688 to 4,110 characters and `review-arbiter` from 447 to 180 characters) and added explicit negative triggers to `descar`, `promote-memory`, and `work-batch`. **Consumer action:** none.
+
+## [0.416.0] - 2026-12-13
+
+### Changed
+
+- `jig worker --mode ro` on a harness with its own read-only sandbox now
+  gives the worker a shell, so a scout can answer history questions with
+  `git log`, `git blame` and `rg`. Codex is that harness today: its worker
+  runs in `--sandbox read-only` and is told it may run read commands. Claude
+  Code and OpenCode keep the read-only tool list (`Read`, `Grep`, `Glob`).
+  The clean-tree check still fails any read-only run that changed a tracked
+  or non-ignored untracked file; gitignored caches stay ignored, as they do
+  for every other mode.
+  A harness declares the sandbox through its new `readOnlySandbox`
+  capability, and only one whose worker command Jig starts in that sandbox
+  is given the shell.
+
+### Fixed
+
+- A read-only Codex worker's shell no longer inherits the worker's
+  environment, which could carry a provider credential: it gets only the
+  core variables the worker itself holds and the machine does not
+  withhold as credential-only (`HOME`, `PATH`, the user's and temporary
+  directory's names). The shell policy's whitelist is that same set and
+  each of its names is set from the worker's environment after the
+  account's own Codex configuration, so a value that configuration adds
+  there is replaced or refused. Files the user can read stay readable to
+  it, as they are to a `Read` tool.
+
+## [0.415.0] - 2026-12-13
+
+### Added
+
+- Provider accounts in `dispatch.yaml` (and host-local overrides in `dispatch.local.yaml`) now accept `accounts[].context_window` on harnesses that declare a context-window override (`claude-code`) to pass a gateway or custom model's real token window to dispatched passes via `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (plus `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` when `accounts[].model` carries a `[1m]` suffix with a declared window under 1,000,000), while stripping ambient host values from launches ([configuration reference](plugin/CONFIGURATION.md#provider-accounts)). **Consumer action:** advised at machine. Set `context_window` on Claude Code provider accounts whose gateway model ID is unrecognized by Claude Code so auto-compaction matches the model's real window.
+
+### Fixed
+
+- Dispatched `claude-code` provider launches now provision workspace trust (`projects["<path>"].hasTrustDialogAccepted: true`) in a fresh claimed profile's `.claude.json` for both the primary repository checkout and the launch workspace before starting a stage, so headless passes honour tracked `.claude/settings.json` permissions without an interactive trust prompt. Existing profiles are never replaced, because Claude Code can update them without participating in Jig's lock. **Consumer action:** advised at machine. Provision every required path before first use of a provider profile.
+- Headless subscription launches again leave model selection to their harness. Jig measures and verifies the selected model only where a provider launch needs that enforcement, including accounts that declare `context_window`.
+- A drive with a declared Claude Code context window now refuses a CI-repair routing override that would select a different model.
+
 ## [0.414.1] - 2026-12-13
 
 ### Fixed
@@ -14955,7 +15008,11 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.414.1...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.417.1...HEAD
+[0.417.1]: https://github.com/jig-harness/jig/compare/v0.417.0...v0.417.1
+[0.417.0]: https://github.com/jig-harness/jig/compare/v0.416.0...v0.417.0
+[0.416.0]: https://github.com/jig-harness/jig/compare/v0.415.0...v0.416.0
+[0.415.0]: https://github.com/jig-harness/jig/compare/v0.414.1...v0.415.0
 [0.414.1]: https://github.com/jig-harness/jig/compare/v0.414.0...v0.414.1
 [0.414.0]: https://github.com/jig-harness/jig/compare/v0.413.0...v0.414.0
 [0.413.0]: https://github.com/jig-harness/jig/compare/v0.412.1...v0.413.0

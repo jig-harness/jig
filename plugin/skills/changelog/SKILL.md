@@ -1,6 +1,6 @@
 ---
 name: changelog
-description: "Keep a repository's changelog from change notes: write a change's note, check a branch or the whole changelog, convert a branch that edited the changelog, see the next release and the tags owed; set a repository up for it (setup). Only where .config/jig.yaml sets changelog.file, except setup."
+description: "Manage change notes and changelog releases (write, check, lint, convert, status, setup). Use only where .config/jig.yaml sets changelog.file, except setup."
 argument-hint: "[note | check | lint | status | convert | setup]"
 allowed-tools: "Read Write Edit Grep Glob Bash(bun *) Bash(git *)"
 ---

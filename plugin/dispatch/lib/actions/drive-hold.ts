@@ -76,6 +76,7 @@ import {
 import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { settledWhy, settlesWithPerson } from "../redrive-settle.ts";
 import { redrivesAllowed } from "../redrive-config.ts";
+import { conflictHead, redriveCounter } from "../conflict-head.ts";
 import type { DrivenPr } from "../types.ts";
 import { currentMs, isoFromMs, parseMs } from "../../../shared/time.ts";
 import {
@@ -121,11 +122,12 @@ export function sameRefusalFacts(
 }
 
 export function refusalWait(pr: DrivenPr): string {
-  return pr.stale === undefined
-    ? "until they change"
-    : pr.stale.conflictStop === true
-      ? "until its head, base, mergeability or ledger changes"
-      : "until its head, mergeability or ledger changes";
+  if (pr.stale === undefined) return "until they change";
+  // A conflict still standing is counted at its head, whatever its base (`conflict-head.ts`).
+  return pr.stale.conflictStop === true &&
+    conflictHead(pr.stale, pr.evidence.mergeable) === null
+    ? "until its head, base, mergeability or ledger changes"
+    : "until its head, mergeability or ledger changes";
 }
 
 function describe(r: ReadRecord): string {
@@ -333,21 +335,29 @@ function armed(pr: DrivenPr, mine: ReadRecord[]): DriveHold | null {
   };
 }
 
-/** This machine's launches that re-drove a stale ledger for the change it shows now, oldest first. */
+/** This machine's launches that re-drove a stale ledger for the change it shows now, oldest first; a conflict still standing counts at its head across every base (`conflict-head.ts`). */
 function redrivesOf(pr: DrivenPr, mine: ReadRecord[]): ReadRecord[] {
   const stale = pr.class === "stale" ? pr.stale : undefined;
   if (stale === undefined) return [];
+  const counts = redriveCounter(stale, pr.evidence.mergeable);
   return mine.filter(
     (r) =>
       r.record.redrive != null &&
-      redrivenChanges(r.record.redrive).includes(stale.change),
+      counts(
+        redrivenChanges(r.record.redrive),
+        r.record.redrive.conflictStop === true,
+      ),
   );
 }
 
 /** How many times this machine re-drove a stale ledger for the change it shows now; a launch the forge's limit stopped spent none. */
 export function ownRedrives(pr: DrivenPr, records: ReadRecord[]): number {
   const mine = records.filter(
-    (r) => isDrive(r.record) && r.record.pr === pr.number && !spentNoRedrive(r),
+    (r) =>
+      isDrive(r.record) &&
+      r.record.pr === pr.number &&
+      !spentNoRedrive(r) &&
+      !cancelledBeforeExecution(r),
   );
   return redrivesOf(pr, mine).length;
 }

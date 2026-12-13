@@ -2,8 +2,9 @@
  * dispatch --apply: a drive that stopped `9` (still conflicting with its base
  * once its conflict-repair budget was spent) is re-armed once per change, the
  * pair of its pull request's head and its base branch's head; a person is
- * told only once this machine's re-drive leaves the ledger stopped `9` at the
- * same change, and a head or a base that moves is a new attempt.
+ * told only once this machine's re-drive leaves the ledger stopped `9`. While
+ * it still conflicts, a base that moves is no new attempt: a head that moves,
+ * or a base that clears the conflict, is.
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import {
@@ -157,7 +158,7 @@ describe("jig dispatch --apply re-drives a drive that stopped on a conflict", ()
     const [action] = second.repos[0]?.actions ?? [];
     expect(action).toMatchObject({ stage: "notify", launched: true });
     expect(action?.notice?.text).toContain(
-      `launch record ${record} already re-drove it for this change and ended 9: only a person settles it until its head or its base moves`,
+      `launch record ${record} already re-drove it for this change and ended 9: only a person settles it until its head moves or it no longer conflicts with its base`,
     );
 
     const third = await tick(w);
@@ -166,7 +167,40 @@ describe("jig dispatch --apply re-drives a drive that stopped on a conflict", ()
     expect(terminalCreates(w)).toHaveLength(1);
   }, 90_000);
 
-  it("makes a new attempt when the base moves, and when the head moves, and tells a person of each stop", async () => {
+  it("launches nothing more when only the base moves while it still conflicts, and makes a new attempt when the head moves", async () => {
+    const w = fixture({ mergeable: "CONFLICTING" });
+    await redrive(w);
+    w.setComments(7, [ledgerComment(701, stop(9, 4))]);
+    expect(notified(await tick(w))).toEqual([
+      ["PR #7", "needs-person", "sent"],
+    ]);
+
+    // Each merge into the base moves it; the conflict at this head stays a person's.
+    for (const base of [BASE_MOVED, "e".repeat(40)]) {
+      w.setBaseHead(base);
+      const moved = await tick(w);
+      expect(launches(moved)).toEqual([]);
+      expect(notified(moved)).toEqual([
+        ["PR #7", "needs-person", "suppressed"],
+      ]);
+    }
+    expect(driveRuns(w)).toHaveLength(1);
+
+    w.setPrs("open", [
+      openPr(7, HEAD, { headRefOid: MOVED, mergeable: "CONFLICTING" }),
+    ]);
+    const again = await redrive(w);
+    expect(readRecord(again, dispatchState(w))?.redrive?.change).toBe(
+      `head ${MOVED}, base ${"e".repeat(40)}`,
+    );
+    w.setComments(7, [ledgerComment(701, stop(9, 5))]);
+    expect(notified(await tick(w))).toEqual([
+      ["PR #7", "needs-person", "sent"],
+    ]);
+    expect(driveRuns(w)).toHaveLength(2);
+  }, 180_000);
+
+  it("makes a new attempt when a base that moved clears the conflict", async () => {
     const w = fixture({ mergeable: "CONFLICTING" });
     await redrive(w);
     w.setComments(7, [ledgerComment(701, stop(9, 4))]);
@@ -175,24 +209,15 @@ describe("jig dispatch --apply re-drives a drive that stopped on a conflict", ()
     ]);
 
     w.setBaseHead(BASE_MOVED);
-    const again = await redrive(w);
-    expect(readRecord(again, dispatchState(w))?.redrive?.change).toBe(
-      `head ${HEAD_SHA}, base ${BASE_MOVED}`,
-    );
-    w.setComments(7, [ledgerComment(701, stop(9, 5))]);
-    expect(notified(await tick(w))).toEqual([
-      ["PR #7", "needs-person", "sent"],
-    ]);
-
-    w.setPrs("open", [
-      openPr(7, HEAD, { headRefOid: MOVED, mergeable: "CONFLICTING" }),
-    ]);
-    const third = await redrive(w);
-    expect(readRecord(third, dispatchState(w))?.redrive?.change).toBe(
-      `head ${MOVED}, base ${BASE_MOVED}`,
-    );
-    expect(driveRuns(w)).toHaveLength(3);
-  }, 180_000);
+    w.setPrs("open", [openPr(7, HEAD, { mergeable: "MERGEABLE" })]);
+    const again = await redrive(w, 0);
+    expect(readRecord(again, dispatchState(w))?.redrive).toEqual({
+      cause: GONE,
+      change: `head ${HEAD_SHA}, base ${BASE_MOVED}`,
+      conflictStop: true,
+    });
+    expect(driveRuns(w)).toHaveLength(2);
+  }, 120_000);
 
   it("re-drives a stop the forge no longer reports conflicting, once per change, and its rounds take it from there", async () => {
     const w = fixture({});
@@ -216,7 +241,7 @@ describe("jig dispatch --apply re-drives a drive that stopped on a conflict", ()
     });
   }, 90_000);
 
-  it("re-drives a converged conflict once per pair of heads, then tells a person", async () => {
+  it("re-drives a converged conflict once at its head, then tells a person however its base moves", async () => {
     const w = fixture({ mergeable: "CONFLICTING" }, { exit: 0 });
     const first = await redrive(w);
     expect(readRecord(first, dispatchState(w))?.redrive).toMatchObject({
@@ -230,11 +255,10 @@ describe("jig dispatch --apply re-drives a drive that stopped on a conflict", ()
     expect(notified(settled)).toEqual([["PR #7", "needs-person", "sent"]]);
 
     w.setBaseHead(BASE_MOVED);
-    const second = await redrive(w);
-    expect(readRecord(second, dispatchState(w))?.redrive?.change).toBe(
-      `head ${HEAD_SHA}, base ${BASE_MOVED}`,
-    );
-    expect(driveRuns(w)).toHaveLength(2);
+    const moved = await tick(w);
+    expect(launches(moved)).toEqual([]);
+    expect(notified(moved)).toEqual([["PR #7", "needs-person", "suppressed"]]);
+    expect(driveRuns(w)).toHaveLength(1);
   }, 120_000);
 
   it("reads another exit of a re-drive as the table says for that exit", async () => {
@@ -283,7 +307,7 @@ describe("jig dispatch --apply re-drives a drive that stopped on a conflict", ()
     expect(later.repos[0]?.quiet).toContainEqual({
       target: "PR #7",
       class: "refused",
-      why: `launch record ${record} ended 11, drive.ts's refusal, on these same ledger facts; it is not launched again until its head, base, mergeability or ledger changes`,
+      why: `launch record ${record} ended 11, drive.ts's refusal, on these same ledger facts; it is not launched again until its head, mergeability or ledger changes`,
     });
   }, 90_000);
 
@@ -596,7 +620,7 @@ describe("a parked drive whose pull request conflicts with its base", () => {
       expect(driveRuns(w)).toHaveLength(0);
     }, 90_000);
 
-  it("needs a person once the re-drive stops 9 at the same pair, and is re-driven again when the base moves", async () => {
+  it("needs a person once the re-drive stops 9, and stays a person's however its base moves", async () => {
     const w = fixture({ mergeable: "CONFLICTING" }, PARKED);
     await redrive(w);
     w.setComments(7, [ledgerComment(701, stop(9, 4))]);
@@ -605,11 +629,10 @@ describe("a parked drive whose pull request conflicts with its base", () => {
     ]);
 
     w.setBaseHead(BASE_MOVED);
-    const again = await redrive(w);
-    expect(readRecord(again, dispatchState(w))?.redrive?.change).toBe(
-      `head ${HEAD_SHA}, base ${BASE_MOVED}`,
-    );
-    expect(driveRuns(w)).toHaveLength(2);
+    const moved = await tick(w);
+    expect(launches(moved)).toEqual([]);
+    expect(notified(moved)).toEqual([["PR #7", "needs-person", "suppressed"]]);
+    expect(driveRuns(w)).toHaveLength(1);
   }, 120_000);
 
   it("stays parked while the forge reports it mergeable or is still computing", async () => {

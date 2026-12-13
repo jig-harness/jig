@@ -276,13 +276,14 @@ export interface ProviderLaunch {
   allowedHosts?: readonly string[];
   /** The derived identity (`provider:<provider>:<fingerprint>`). */
   identity: string;
+  /** The account's default model at admission, when configured. */
+  model?: string;
+  /** The model's context window in tokens, when configured (`accounts[].context_window`). */
+  contextWindow?: number;
 }
 
 /** What a provider account's launch record carries. */
-export type ProviderRecord = ProviderLaunch & {
-  /** The account's default model at admission, when configured. */
-  model?: string;
-};
+export type ProviderRecord = ProviderLaunch;
 
 /**
  * Remove the routing namespace and every other provider's key from `env`
@@ -320,6 +321,17 @@ export function withProviderVariables(
       headless,
     ) ?? {},
   );
+  if (
+    launch.contextWindow !== undefined &&
+    harness.environment.contextWindowVariables !== undefined
+  )
+    Object.assign(
+      env,
+      harness.environment.contextWindowVariables(
+        launch.contextWindow,
+        launch.model,
+      ),
+    );
   if (credential !== null) {
     env[route.credential] = credential;
     env[SECRET_VARIABLES] = route.credential;

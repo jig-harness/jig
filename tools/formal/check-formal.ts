@@ -1,5 +1,5 @@
 // Verifies the Lean 4 formal models under `formal/` and checks (or updates)
-// the generated conformance vectors in `formal/vectors/delegated-merge.json`.
+// the generated conformance vector suites under `formal/vectors/`.
 //
 // Exit 0 when all proofs compile with zero `sorry`/`admit`/custom `axiom`
 // declarations and the emitted vectors match the committed file byte-for-byte.
@@ -27,7 +27,11 @@ import {
 } from "../../plugin/shared/guarded-git-spawn.ts";
 
 const RULE = "formal-proofs";
-const VECTORS_REL = "formal/vectors/delegated-merge.json";
+const VECTOR_SUITES = [
+  { name: "delegated-merge", path: "formal/vectors/delegated-merge.json" },
+  { name: "drive-pr-lease", path: "formal/vectors/drive-pr-lease.json" },
+] as const;
+const DEFAULT_VECTORS_REL = VECTOR_SUITES[0].path;
 const BUILD_DEADLINE_MS = 15 * 60_000;
 const EMIT_DEADLINE_MS = 2 * 60_000;
 const FORMAT_DEADLINE_MS = 60_000;
@@ -387,6 +391,7 @@ export function formatVectorsJson(
   raw: string,
   absRoot?: string,
   env: Record<string, string | undefined> = process.env,
+  fileRel: string = DEFAULT_VECTORS_REL,
 ): string | null {
   const parsed: unknown = JSON.parse(raw);
   const pretty = `${JSON.stringify(parsed, null, 2)}\n`;
@@ -400,7 +405,7 @@ export function formatVectorsJson(
   if (!existsSync(biomeBin)) return null;
   const formatted = spawnSync(
     biomeBin,
-    ["format", "--stdin-file-path", VECTORS_REL],
+    ["format", "--stdin-file-path", fileRel],
     {
       cwd: absRoot,
       env: withoutLeakyGitEnv(env),
@@ -549,10 +554,12 @@ function runBuilds(
   return 0;
 }
 
-/** Run the built generator and format what it emits. */
+/** Run the built generator for one vector suite and format what it emits. */
 function emitVectors(
   absRoot: string,
   formalDir: string,
+  suiteName: string,
+  fileRel: string,
   env: Record<string, string | undefined>,
 ): EmitResult {
   const exeName = process.platform === "win32" ? "vectors.exe" : "vectors";
@@ -564,7 +571,7 @@ function emitVectors(
     };
   }
 
-  const emitted = spawnSync(exePath, [], {
+  const emitted = spawnSync(exePath, [suiteName], {
     cwd: formalDir,
     env,
     encoding: "utf8",
@@ -586,7 +593,7 @@ function emitVectors(
       ),
     };
   }
-  const formatted = formatVectorsJson(emitted.stdout, absRoot, env);
+  const formatted = formatVectorsJson(emitted.stdout, absRoot, env, fileRel);
   if (formatted === null) {
     return {
       ok: false,
@@ -601,31 +608,61 @@ function emitVectors(
 }
 
 function compareOrWriteVectors(
-  vectorsPath: string,
+  absRoot: string,
+  fileRel: string,
   formatted: string,
   write: boolean,
 ): number {
+  const vectorsPath = join(absRoot, fileRel);
   if (write) {
     mkdirSync(dirname(vectorsPath), { recursive: true });
     writeFileSync(vectorsPath, formatted);
-    console.log(`${RULE}: wrote ${VECTORS_REL}`);
+    console.log(`${RULE}: wrote ${fileRel}`);
     return 0;
   }
   if (!existsSync(vectorsPath)) {
     console.error(
-      `${RULE}: ${VECTORS_REL} is missing; run \`bun tools/formal/check-formal.ts --write\``,
+      `${RULE}: ${fileRel} is missing; run \`bun tools/formal/check-formal.ts --write\``,
     );
     return 1;
   }
   if (readFileSync(vectorsPath, "utf8") !== formatted) {
     console.error(
-      `${RULE}: ${VECTORS_REL} is stale against formal/ Lean models; run \`bun tools/formal/check-formal.ts --write\``,
+      `${RULE}: ${fileRel} is stale against formal/ Lean models; run \`bun tools/formal/check-formal.ts --write\``,
     );
     return 1;
   }
-  console.log(
-    `${RULE}: OK — Lean 4 proofs compiled with zero placeholders and ${VECTORS_REL} is fresh`,
-  );
+  return 0;
+}
+
+function syncVectorSuites(
+  absRoot: string,
+  formalDir: string,
+  env: Record<string, string | undefined>,
+  write: boolean,
+): number {
+  const pending: { path: string; json: string }[] = [];
+  for (const suite of VECTOR_SUITES) {
+    const emitted = emitVectors(
+      absRoot,
+      formalDir,
+      suite.name,
+      suite.path,
+      env,
+    );
+    if (!emitted.ok) return emitted.code;
+    pending.push({ path: suite.path, json: emitted.json });
+  }
+  for (const item of pending) {
+    const status = compareOrWriteVectors(absRoot, item.path, item.json, write);
+    if (status !== 0) return status;
+  }
+  if (!write) {
+    const names = VECTOR_SUITES.map((s) => s.path).join(", ");
+    console.log(
+      `${RULE}: OK — Lean 4 proofs compiled with zero placeholders and ${names} are fresh`,
+    );
+  }
   return 0;
 }
 
@@ -672,13 +709,7 @@ export function checkFormal(
   if (failed !== 0) return failed;
   const unproved = checkProofDependencies(lake, formalDir, cleanEnv);
   if (unproved !== 0) return unproved;
-  const emitted = emitVectors(absRoot, formalDir, cleanEnv);
-  if (!emitted.ok) return emitted.code;
-  return compareOrWriteVectors(
-    join(absRoot, VECTORS_REL),
-    emitted.json,
-    options.write ?? false,
-  );
+  return syncVectorSuites(absRoot, formalDir, cleanEnv, options.write ?? false);
 }
 
 if (import.meta.main) {

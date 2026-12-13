@@ -1,6 +1,6 @@
 ---
 name: code-stats
-description: "Measure a repository: classify every tracked file by area, kind, language and module, count its lines of code, and report the totals in the terminal, as JSON or as an interactive HTML report; explain why one file was classified as it was."
+description: "Measure a repository's tracked files by area, kind, language, and module (LOC totals in terminal, JSON, or HTML), or explain one file's classification."
 argument-hint: "[--json | --html [out.html] | --explain <path>]"
 allowed-tools: "Read Bash(bun *) Bash(git *)"
 ---
