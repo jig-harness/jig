@@ -14,7 +14,12 @@ import { hostOf } from "../lib/shared-launches.ts";
 import { readOutcomes } from "../lib/followup-outcomes.ts";
 import { readLine } from "../lib/line-store.ts";
 import { recordExit, type LaunchRecord } from "../lib/launches.ts";
-import { releaseNeeds, reserveRelease } from "../lib/release-needs.ts";
+import {
+  bareVersionOf,
+  prefixedTag,
+  releaseNeeds,
+  reserveRelease,
+} from "../lib/release-needs.ts";
 import type { LineNeed } from "../lib/dashboard-contract.ts";
 import { currentIso } from "../../shared/time.ts";
 import { mergedPr, SLUG, type World, world } from "./fixtures.ts";
@@ -386,4 +391,13 @@ it("hands worker follow-ups' release to a notification-only owner's tracker once
     owner.trackerOps().filter((op) => op === "TrackerCreate"),
   ).toHaveLength(1);
   expect(releaseCards(owner)).toHaveLength(1);
+});
+
+it("prefixes only a complete bare version", () => {
+  expect(prefixedTag("1.2.3", "v")).toBe("v1.2.3");
+  expect(prefixedTag("1.2.3", "1")).toBe("11.2.3");
+  expect(prefixedTag("2026/v1.2.3", "v")).toBe("2026/v1.2.3");
+  expect(prefixedTag("v1.2.3", "v")).toBe("v1.2.3");
+  expect(bareVersionOf("v1.2.3", "v")).toBe("1.2.3");
+  expect(bareVersionOf("1.2.3", "v")).toBeNull();
 });

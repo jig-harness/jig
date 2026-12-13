@@ -109,6 +109,7 @@ import type {
 } from "./types.ts";
 import { currentMs } from "../../shared/time.ts";
 import { redriveAllowanceOf } from "./redrive-config.ts";
+import { tagPrefixOf } from "./release-needs.ts";
 
 /**
  * The apply state of a tick run with `--apply` and a machine file; why it was
@@ -312,6 +313,7 @@ export async function actObserved(
           issueRepository: observation.tracked.issueRepository,
           bound: tickBound(context),
           rerunBound: () => rerunBound(context),
+          tagPrefix: tagPrefixOf(opened.values),
           links: lineInput?.links,
           sessions: () => readSessions(context.runtime, repo, observation.join),
         }),

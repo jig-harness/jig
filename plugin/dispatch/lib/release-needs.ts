@@ -23,9 +23,17 @@ export function tagPrefixOf(values: Record<string, unknown>): string {
  * row recorded so is matched against the tag the forge holds.
  */
 export function prefixedTag(tag: string, prefix: string): string {
-  return prefix !== "" && /^\d/.test(tag) && !tag.startsWith(prefix)
-    ? `${prefix}${tag}`
-    : tag;
+  return prefix !== "" && BARE_VERSION.test(tag) ? `${prefix}${tag}` : tag;
+}
+
+/** A complete bare version: dotted numbers with an optional pre-release or build part; any other name is an explicit tag. */
+const BARE_VERSION = /^\d+(\.\d+)+([-+][0-9A-Za-z.+-]+)?$/;
+
+/** The bare version of `tag` under `prefix` (`v1.2.3` is `1.2.3`), or `null` when it is not a prefixed bare version. */
+export function bareVersionOf(tag: string, prefix: string): string | null {
+  if (prefix === "" || !tag.startsWith(prefix)) return null;
+  const rest = tag.slice(prefix.length);
+  return BARE_VERSION.test(rest) ? rest : null;
 }
 
 /** What the repository's configuration says of its tags: `changelog.release.tagged_by` and `changelog.release.rerun_failed_gates`, each its default when unset or unreadable. */

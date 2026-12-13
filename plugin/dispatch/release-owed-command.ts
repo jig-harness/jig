@@ -4,6 +4,7 @@ import { attempt } from "../shared/outcome.ts";
 import { isRecordId, readRecord } from "./lib/launches.ts";
 import {
   delegateRelease,
+  bareVersionOf,
   hasReleaseNeed,
   prefixedTag,
   reserveRelease,
@@ -42,11 +43,17 @@ export function releaseOwedMain(
     );
     return 2;
   }
-  // A version already recorded bare keeps its row, which tag observation matches against the prefixed tag.
+  // A version already recorded, bare or prefixed, keeps its row: tag observation matches a bare row against the prefixed tag.
   const prefix = hasReleaseNeed(record.repo, named)
     ? null
     : tagPrefixAt(record.repoPath);
-  const tag = prefix === null ? named : prefixedTag(named, prefix);
+  const bare = prefix === null ? null : bareVersionOf(named, prefix);
+  const tag =
+    prefix === null
+      ? named
+      : bare !== null && hasReleaseNeed(record.repo, bare)
+        ? bare
+        : prefixedTag(named, prefix);
   if (!releaseTag(tag) || (item !== undefined && shapeOfKey(item) === null)) {
     console.error(
       "jig dispatch release-owed: expected a release tag and, when supplied, a canonical tracker item",

@@ -18,5 +18,5 @@ release: patch
   by its bare version is matched against the prefixed tag on the forge and
   leaves the line once that tag exists; and a release whose tracker item is
   closed (done or not planned) is retired for good, read in the same
-  five-minute check as its tag, one tracker request for up to twenty releases
-  a repository; a failed read of the items is reported as the tracker's.
+  five-minute check as its tag, one batched tracker read for up to twenty releases
+  a repository, bounded by a deadline; a failed read of the items is reported as the tracker's.
