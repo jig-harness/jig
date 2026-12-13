@@ -404,6 +404,21 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.414.0] - 2026-12-13
+
+### Added
+
+- `jig dispatch capacity` and `/jig:capacity` report what `jig worker`
+  briefs spent over the window: a `workers` section in the
+  `capacity-snapshot/v1` report, read from the worker telemetry file, with
+  each role's and each account, provider and model's briefs, outcomes
+  (ok, blocked, failed, timeout, refused), tokens and cost. It stands beside
+  the stages and accounts and is never added to them; a count no brief
+  reported is `null`, never zero. A host with no worker briefs in the window
+  gets the report it got before, and the simulator page shows the section
+  only when the report has one. A reader of an earlier release refuses a
+  report that carries the section, so render it with this release or later.
+
 ## [0.413.0] - 2026-12-13
 
 Repositories now carry a visual icon that the dispatch dashboard and hub auto-detect and display beside repository names wherever one is available: cards, repository rows, repository filter chips and enrolled hub hosts. A repository without a usable icon shows none, and the chips fall back to a branch glyph on small screens or beyond the desktop chip limit. An icon is read only within the repository's own root, decided on the open file itself, so a host whose platform exposes no view of that file reads no icon rather than trusting a path a swapped link can redirect.
@@ -14930,7 +14945,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.413.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.414.0...HEAD
+[0.414.0]: https://github.com/jig-harness/jig/compare/v0.413.0...v0.414.0
 [0.413.0]: https://github.com/jig-harness/jig/compare/v0.412.1...v0.413.0
 [0.412.1]: https://github.com/jig-harness/jig/compare/v0.412.0...v0.412.1
 [0.412.0]: https://github.com/jig-harness/jig/compare/v0.411.0...v0.412.0
