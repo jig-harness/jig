@@ -2296,7 +2296,11 @@ the `jig dispatch report` command for its closing report. In such a pass:
   its closing report, a `closing-report/v1` record of the shape the prompt
   gives (what the run concluded, the next step and who takes it, the
   question and its framed decision when a person must decide, why it fell
-  short when it did, and references as evidence, never contents), to a
+  short when it did, `delegation` when the pass implemented the change —
+  `{"mode":"delegated","role":"<role>"}` when implementation ran in a
+  subagent, `{"mode":"in-session"}` when it ran in this session even if
+  scouts or review lenses used subagents, omitted when stopped before
+  implementing — and references as evidence, never contents), to a
   file, and record it with the `jig dispatch report` command the prompt
   names. When the command refuses the report, fix what it names and run it
   again; the last report it takes stands, and it never changes the result.
