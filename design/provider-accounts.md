@@ -364,10 +364,10 @@ primary checkout for both, compared by real path) needs no entry of its own:
 every fresh dispatch worktree is trusted through the primary checkout's entry.
 A workspace that is not one of its linked worktrees, or whose primary checkout
 Git cannot name, needs its own entry as well. A missing profile is created
-exclusively and writes skip paths already trusted. Jig does
-not replace an existing `.claude.json`: Claude Code can write it without
-participating in Jig's lock, so an update that needs an existing profile fails
-closed and its paths must be provisioned before that profile is first used.
+exclusively and writes skip paths already trusted. Jig does not replace an
+existing `.claude.json`: Claude Code can write it without participating in
+Jig's lock, so an update that needs an existing profile fails closed and its
+paths must be provisioned before that profile is first used.
 Idle sweeps leave `.claude.json` intact. When the
 account declares `context_window`, the launch record carries it and the stage
 environment sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (plus

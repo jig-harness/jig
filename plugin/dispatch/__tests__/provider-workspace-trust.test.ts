@@ -475,6 +475,7 @@ describe("Claude Code provider workspace trust provisioning", () => {
       expect(drifted.stderr).toContain("no longer the provider account");
     },
   );
+
   it.skipIf(process.platform === "win32")(
     "admits a linked worktree launch when the existing profile trusts only the primary checkout, leaving it untouched",
     async () => {
