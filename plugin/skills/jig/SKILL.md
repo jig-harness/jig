@@ -1,6 +1,6 @@
 ---
 name: jig
-description: "Find your way around the Jig plugin in a repository that uses it: which /jig: skill fits a task and what comes next, where a setting or practice is documented, and how to report a Jig bug. Not for doing the work; it names the skill that does."
+description: "Route tasks to the right /jig: skill, locate plugin settings or docs, or report a Jig bug. Not for doing the work itself."
 argument-hint: "[question | bug]"
 allowed-tools: "Read Bash(bun *) Bash(claude plugin *) Bash(jig doctor*)"
 ---

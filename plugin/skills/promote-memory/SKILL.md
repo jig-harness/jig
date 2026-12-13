@@ -1,6 +1,6 @@
 ---
 name: promote-memory
-description: "Promote a durable lesson from an agent's private memory into the team's git-tracked docs, after checking it still holds; use when a memory has become knowledge the whole team should share."
+description: "Promote a verified private agent memory into git-tracked team docs. Not for architectural decisions (use adr) or bugs/features (use file-issue)."
 allowed-tools:
   - Read
   - Write
