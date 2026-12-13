@@ -7,6 +7,19 @@
   `rollbackTreeLease`), `lease-admission.ts`, `lease-fence.ts`, and
   `stop-ownership.ts`.
   Zero external dependencies (Init only).
+
+  Scope. This is an idealized model, not the whole contract:
+  - Claim transitions are atomic and write-producing, for identified callers;
+    production claims the tree first and compensates on refusal, and has
+    no-write fast paths and a sessionless deferral that are not modeled.
+  - Revision and generation values are bounded by next counters; production
+    tree revisions are random equality tokens, and a rollback's `prev` is
+    assumed to be the row the claim replaced.
+  - `remoteMutationAllowed` is the named-PR `refuseLiveRivals` subset; the
+    all-PR scan, the database-instance check and the lock hold are not modeled.
+  - Stop ownership assumes verified canonical ownership (same clone, no
+    takeover) and a ledger-enabled stop; `DRIVE_PR_LEDGER=off` is outside it.
+  - `isRecycledPid` assumes its timestamp fields were parsed from valid tokens.
 -/
 namespace JigFormal.DrivePr.LeaseFencing
 

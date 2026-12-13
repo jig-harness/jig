@@ -1,7 +1,8 @@
 # Agent instructions: formal proofs (`formal/`)
 
 These add to the [repository's AGENTS.md](../AGENTS.md) for anything under
-`formal/` or `tools/formal/`. This directory holds machine-checked Lean 4
+`formal/`. Its conformance tests and verifier live in the sibling
+`tools/formal/`, which has no instruction file of its own. This directory holds machine-checked Lean 4
 specifications and executable conformance oracles for Jig's highest-stakes
 state machines; nothing here ships in the `jig` plugin
 ([ADR-0001](../docs/adr/ADR-0001-bun-typescript-toolchain.md)).
@@ -33,8 +34,9 @@ integration tests cover those better.
   loosen repository linter configs for Lean artifacts.
 - **Zero unproved obligations.** Every theorem must compile cleanly with no
   `sorry`, `admit`, `sorryAx`, or custom `axiom`. `tools/formal/check-formal.ts`
-  enforces this both lexically and by compiling a dependency check over every
-  discovered `.lean` module (including `Main.lean`).
+  scans lexically for those tokens, and its compiled `CollectAxioms` check over
+  every discovered `.lean` module (including `Main.lean`) rejects `sorryAx`
+  only; it does not police other axiom dependencies.
 - **Pin the toolchain with its digest.** Changing [lean-toolchain](lean-toolchain)
   requires updating [lean-toolchain.sha256](lean-toolchain.sha256) to the
   published SHA-256 of the Linux release archive; CI verifies the download

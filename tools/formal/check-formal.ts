@@ -1,5 +1,5 @@
 // Verifies the Lean 4 formal models under `formal/` and checks (or updates)
-// the generated conformance vectors in `formal/vectors/delegated-merge.json`.
+// the generated conformance vector suites under `formal/vectors/`.
 //
 // Exit 0 when all proofs compile with zero `sorry`/`admit`/custom `axiom`
 // declarations and the emitted vectors match the committed file byte-for-byte.
@@ -641,6 +641,7 @@ function syncVectorSuites(
   env: Record<string, string | undefined>,
   write: boolean,
 ): number {
+  const pending: { path: string; json: string }[] = [];
   for (const suite of VECTOR_SUITES) {
     const emitted = emitVectors(
       absRoot,
@@ -650,12 +651,10 @@ function syncVectorSuites(
       env,
     );
     if (!emitted.ok) return emitted.code;
-    const status = compareOrWriteVectors(
-      absRoot,
-      suite.path,
-      emitted.json,
-      write,
-    );
+    pending.push({ path: suite.path, json: emitted.json });
+  }
+  for (const item of pending) {
+    const status = compareOrWriteVectors(absRoot, item.path, item.json, write);
     if (status !== 0) return status;
   }
   if (!write) {

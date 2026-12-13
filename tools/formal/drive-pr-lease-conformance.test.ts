@@ -324,3 +324,88 @@ describe("Lean 4 conformance: SQLite rollbackTreeLease revision fence", () => {
     }
   });
 });
+
+const BEFORE_RUNNER = `
+import { join } from "node:path";
+import {
+  readTreeLease,
+  writeTreeLease,
+} from ${JSON.stringify(join(REPO_ROOT, "plugin/skills/drive-pr/scripts/lib/state/lease-records.ts"))};
+import { treeLeaseRef } from ${JSON.stringify(join(REPO_ROOT, "plugin/skills/drive-pr/scripts/lib/state/lease-model.ts"))};
+import { rollbackTreeLease } from ${JSON.stringify(join(REPO_ROOT, "plugin/skills/drive-pr/scripts/lib/state/lease-tree.ts"))};
+
+const stateDir = process.env.STATE_DIR;
+const ref = treeLeaseRef(stateDir, "wt-a");
+const base = {
+  holder: "session",
+  pid: 1001,
+  host: "host-a",
+  hostId: "host-id-a",
+  bootId: "boot-1",
+  start: "Sat Dec 05 12:00:00 2026",
+  platform: "linux",
+  actor: "wt-a",
+  worktree: "/tmp/wt-a",
+  startedAt: "2026-12-05T12:00:00.000Z",
+  lastSeen: "2026-12-05T12:00:00.000Z",
+  expiresAt: "2026-12-05T18:00:00.000Z",
+  command: "set-verified",
+  generation: 1,
+  sessionStarted: "2026-12-05T12:00:00.000Z",
+  pr: "42",
+  revision: "rev-1",
+};
+const prev = { ...base, revision: "rev-0", generation: 1 };
+const claim = { ...base, revision: "rev-1", generation: 2 };
+writeTreeLease(ref, claim);
+await rollbackTreeLease(stateDir, "wt-a", claim, prev);
+const restored = readTreeLease(ref);
+const sibling = { ...base, revision: "rev-2", generation: 2 };
+writeTreeLease(ref, sibling);
+await rollbackTreeLease(stateDir, "wt-a", claim, prev);
+const preserved = readTreeLease(ref);
+console.log(JSON.stringify({ restored, preserved }));
+`;
+
+describe("rollbackTreeLease with a captured previous row", () => {
+  test("restores the full previous row, and keeps a same-generation sibling", () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-lean-lease-"));
+    const stateDir = join(dir, "state");
+    mkdirSync(stateDir, { recursive: true });
+    try {
+      const proc = spawnSync(
+        process.execPath,
+        ["--no-env-file", "-e", BEFORE_RUNNER],
+        {
+          cwd: REPO_ROOT,
+          env: {
+            ...withoutLeakyGitEnv(process.env),
+            HOME: dir,
+            USERPROFILE: dir,
+            XDG_STATE_HOME: join(dir, "xdg"),
+            STATE_DIR: stateDir,
+          },
+          encoding: "utf8",
+        },
+      );
+      expectSpawnExit(
+        {
+          exitCode: proc.status ?? 1,
+          stdout: proc.stdout ?? "",
+          stderr: proc.stderr ?? "",
+        },
+        0,
+      );
+      const out = JSON.parse((proc.stdout ?? "").trim()) as {
+        restored: { revision: string; generation: number } | null;
+        preserved: { revision: string; generation: number } | null;
+      };
+      expect(out.restored?.revision).toBe("rev-0");
+      expect(out.restored?.generation).toBe(1);
+      expect(out.preserved?.revision).toBe("rev-2");
+      expect(out.preserved?.generation).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -1,7 +1,7 @@
 /-
   Executable Conformance Vector Generator
-  Evaluates the machine-checked Lean 4 models (`DelegatedMerge.Policy` and
-  `DelegatedMerge.Journal`) and emits deterministic JSON vectors to be
+  Evaluates the machine-checked Lean 4 models (the delegated-merge and
+  Drive-PR lease models) and emits deterministic JSON vectors to be
   replayed directly against Jig's TypeScript implementation in Bun.
 -/
 import JigFormal.DelegatedMerge.Policy
