@@ -22,8 +22,10 @@ import {
 } from "./drive-pr-harness.ts";
 import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
 import { shellQuote } from "../../../shared/cli.ts";
+import { worktreePathKey } from "../scripts/lib/state/actor.ts";
 import { driveDb } from "../scripts/lib/state/db.ts";
-import { lockRow, putLock } from "./state-rows.ts";
+import { lockNameOfTreeKey } from "../scripts/lib/state/store.ts";
+import { lockRow, putLock, readStateCommandInProcess } from "./state-rows.ts";
 
 import {
   byPlatform,
@@ -213,6 +215,8 @@ export async function runDrive(
 
 /** Read one field back out of the durable state a drive just wrote. */
 export async function state(stateDir: string, args: string[], cwd?: string) {
+  const fast = readStateCommandInProcess(stateDir, args);
+  if (fast !== null) return { stdout: fast, stderr: "", exitCode: 0 };
   const proc = Bun.spawn(scriptArgv(join(SCRIPTS, "drive-state.ts"), ...args), {
     cwd: cwd ?? fixtureStateTree(stateDir),
     env: {
@@ -274,25 +278,7 @@ export const PASS_TASK = [
  * (see WORKTREE_LOCK's comment for why no hash is recomputed here).
  */
 export async function scratchLockName(): Promise<string> {
-  const probe = Bun.spawn(
-    [
-      process.execPath,
-      "-e",
-      `import(${JSON.stringify(join(SCRIPTS, "lib", "state", "store.ts"))}).then(async (m) => console.log(await m.worktreeLockName()))`,
-    ],
-    {
-      cwd: scratchClean.dir,
-      env: gitCleanEnv(),
-      stdout: "pipe",
-      stderr: "pipe",
-    },
-  );
-  const [out, code] = await Promise.all([
-    new Response(probe.stdout).text(),
-    probe.exited,
-  ]);
-  expect(code).toBe(0);
-  const name = out.trim();
+  const name = lockNameOfTreeKey(worktreePathKey(scratchClean.dir));
   expect(name.startsWith("pr-drive-worktree-")).toBe(true);
   return name;
 }
@@ -386,22 +372,7 @@ export function claimsIn(slot: LockSlot): string[] {
  * name for the scratch tree.
  */
 export async function worktreeLockNameFor(treeDir: string): Promise<string> {
-  const probe = Bun.spawn(
-    [
-      process.execPath,
-      "-e",
-      `import(${JSON.stringify(join(SCRIPTS, "lib", "state", "store.ts"))}).then(async (m) => console.log(await m.worktreeLockName()))`,
-    ],
-    { cwd: treeDir, env: gitCleanEnv(), stdout: "pipe", stderr: "pipe" },
-  );
-  const [out, code] = await Promise.all([
-    new Response(probe.stdout).text(),
-    probe.exited,
-  ]);
-  if (code !== 0) {
-    throw new Error(`worktreeLockNameFor(${treeDir}): probe exited ${code}`);
-  }
-  const name = out.trim();
+  const name = lockNameOfTreeKey(worktreePathKey(treeDir));
   if (!name.startsWith("pr-drive-worktree-")) {
     throw new Error(`worktreeLockNameFor(${treeDir}): got "${name}"`);
   }

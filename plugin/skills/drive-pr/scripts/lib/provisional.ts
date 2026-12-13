@@ -23,7 +23,7 @@ import {
 import { withoutAnswerRecord } from "./answer-comment.ts";
 import { fail } from "./cli.ts";
 import { isProvisionalReply, qualifyingOutcome } from "./outcome.ts";
-import { run, tsArgv } from "./proc.ts";
+import { readParkedSetsSnapshot, runDriveState } from "./state/client.ts";
 import type { UnattendedDecision } from "./state/decisions.ts";
 import { CHURN_CLASS } from "./state/churn.ts";
 import { parseMs } from "../../../../shared/time.ts";
@@ -182,10 +182,23 @@ export async function readParkedSets(ctx: {
   pr: string;
   helperTimeoutSec: number;
 }): Promise<ParkedSets | null> {
+  const snap = await readParkedSetsSnapshot(ctx.pr, CHURN_CLASS, {
+    stderr: "inherit",
+    scriptPath: ctx.driveStateScript,
+  });
+  if (snap !== null) {
+    if (!snap.ok) return null;
+    return {
+      keys: snap.parked,
+      reversals: snap.reversals,
+      selfParked: snap.byClass,
+    };
+  }
   const read = (cmd: string, ...args: string[]) =>
-    run(tsArgv(ctx.driveStateScript, [cmd, ctx.pr, ...args]), {
+    runDriveState([cmd, ctx.pr, ...args], {
       stderr: "inherit",
       timeoutSec: ctx.helperTimeoutSec,
+      scriptPath: ctx.driveStateScript,
     });
   const all = await read("parked-keys");
   if (all.code !== 0) return null;

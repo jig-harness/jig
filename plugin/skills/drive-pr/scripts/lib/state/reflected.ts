@@ -35,6 +35,7 @@
  * advancing the acknowledgment without doing so writes a state
  * `isUsableState` immediately rejects on the very next read.
  */
+import { writeCliStdout } from "../cli.ts";
 import { pruneRoundPaths } from "./schema.ts";
 import type { StateStore } from "./store.ts";
 
@@ -50,6 +51,6 @@ export async function setReflected(store: StateStore): Promise<number> {
       roundPaths: pruneRoundPaths(s.roundPaths, lastEscalatedRound),
     };
   });
-  process.stdout.write(`${store.read().state.lastReflectedRound}\n`);
+  writeCliStdout(`${store.read().state.lastReflectedRound}\n`);
   return 0;
 }

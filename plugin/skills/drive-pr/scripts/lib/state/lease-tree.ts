@@ -8,7 +8,7 @@
  * they admit, so a takeover cannot land between the check and the act.
  */
 import { hostname } from "node:os";
-import { fail } from "../cli.ts";
+import { fail, printCliErr } from "../cli.ts";
 import { resolveActor } from "./actor.ts";
 import { driveDb, inTransaction } from "./db.ts";
 import {
@@ -426,7 +426,7 @@ function reportIdentifiedTreeTakeover(
       `state untouched for ${leaseStaleMin()}m.`,
     );
   }
-  console.error(
+  printCliErr(
     held.holder === "worktree"
       ? `drive-state.ts: took over an abandoned TREE presence record (a sessionless resolver, gone or idle since ${held.lastSeen}, was on PR #${held.pr}).`
       : isRecycledPid(held, session, actor)
@@ -475,7 +475,7 @@ function reportSessionlessTreeTakeover(
       `has left drive state untouched for ${leaseStaleMin()}m.`,
     );
   }
-  console.error(
+  printCliErr(
     held.holder === "session"
       ? `drive-state.ts: took over a TREE lease whose session (pid ${held.pid}) is gone or idle since ${held.lastSeen} (was on PR #${held.pr}).`
       : `drive-state.ts: took over an abandoned TREE presence record (a sessionless resolver, gone or idle since ${held.lastSeen}, was on PR #${held.pr}).`,

@@ -1,6 +1,6 @@
 /** Charge a person's one-pass advisory repair before spawning, under the state lock. */
 import { isRecord } from "../../../../../shared/guards.ts";
-import { fail } from "../cli.ts";
+import { fail, printCliErr } from "../cli.ts";
 import type { StateStore } from "./store.ts";
 
 /** Exit 3 is already spent; a missing or changed authorization is refused. */
@@ -51,7 +51,7 @@ export async function claimAdvisoryRepair(
     };
   });
   if (result === 1)
-    console.error(
+    printCliErr(
       "claim-advisory-repair: the answered fix receipt is missing or changed; no repair authorized",
     );
   return result;

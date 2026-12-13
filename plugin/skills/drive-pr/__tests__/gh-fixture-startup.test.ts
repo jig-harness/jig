@@ -31,7 +31,7 @@ it.each([
     queries: 1,
   },
   {
-    name: "builds a REST liveness response with two jq startups",
+    name: "builds a REST liveness response with one jq startup",
     args: ["api", "repos/test/repo/pulls/999", "-i"],
     expected: `HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(
       {
@@ -40,7 +40,7 @@ it.each([
         head: { sha: HEAD },
       },
     )}`,
-    queries: 2,
+    queries: 1,
   },
 ])("the gh fixture $name", async ({ args, expected, queries }) => {
   const { dir, stateDir } = writeFixture({}, scratchClean.dir);

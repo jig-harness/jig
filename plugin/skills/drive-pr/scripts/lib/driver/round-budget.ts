@@ -13,11 +13,11 @@ import { loopEconomy, leftoverReport, severityWarnings } from "./reports.ts";
 
 import { describeLeftovers, passLeftovers } from "./restart.ts";
 
-import { run, tsArgv } from "./../proc.ts";
+import type { run } from "./../proc.ts";
 
 import { fail, isDigits } from "./../cli.ts";
 
-import { driveState } from "./paths.ts";
+import { runDriveState } from "../state/client.ts";
 
 import { reflectDepthPastLast } from "./../state/schema.ts";
 
@@ -394,7 +394,7 @@ export async function readRoundBudget(
   const apiHead = String(
     (status.head as Record<string, unknown> | undefined)?.api ?? "",
   );
-  const countedRes = await run(tsArgv(driveState, ["rounds", context.pr]), {
+  const countedRes = await runDriveState(["rounds", context.pr], {
     stderr: "inherit",
   });
   if (countedRes.code !== 0) {
@@ -420,7 +420,7 @@ export async function readRoundBudget(
   // still be reading state from BEFORE this round's commit, understating
   // `reflectDepthPastLast` by exactly one round every time (caught in
   // testing after the restructuring away from charge-then-refund).
-  const peekRes = await run(tsArgv(driveState, ["get", context.pr]), {
+  const peekRes = await runDriveState(["get", context.pr], {
     stderr: "inherit",
   });
   if (peekRes.code !== 0) {

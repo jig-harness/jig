@@ -21,7 +21,6 @@ import {
   gitCallTimeoutSeconds,
   gitIdentityEnv,
   helperTimeoutSeconds,
-  run,
   runInlineProbe,
   tsArgv,
   unconcludedGitOpMarker,
@@ -40,6 +39,7 @@ import { handoffPath, NARRATIVE_MARKER } from "./../state/handoff.ts";
 import { swallow } from "../../../../../shared/errors.ts";
 
 import { driveState } from "./paths.ts";
+import { runDriveState } from "../state/client.ts";
 
 import { isRecord } from "../../../../../shared/guards.ts";
 
@@ -58,7 +58,7 @@ export async function admitPassRestart(
   budget: number,
   cause: "pass-deadline" | "background-pending",
 ): Promise<{ admitted: boolean; taken: number } | null> {
-  const got = await run(tsArgv(driveState, ["get", pr]), {
+  const got = await runDriveState(["get", pr], {
     stderr: "inherit",
     timeoutSec: helperTimeoutSeconds(),
   });
@@ -79,10 +79,10 @@ export async function admitPassRestart(
  * drive's total; `null` when it could not be recorded.
  */
 async function bumpDeadlineRetries(pr: string): Promise<number | null> {
-  const res = await run(
-    tsArgv(driveState, ["deadline-retries", pr, "--set", "bump"]),
-    { stderr: "inherit", timeoutSec: helperTimeoutSeconds() },
-  );
+  const res = await runDriveState(["deadline-retries", pr, "--set", "bump"], {
+    stderr: "inherit",
+    timeoutSec: helperTimeoutSeconds(),
+  });
   const n = Number.parseInt(res.stdout.trim(), 10);
   return res.code === 0 && Number.isSafeInteger(n) ? n : null;
 }
@@ -96,8 +96,7 @@ async function bumpDeadlineRetries(pr: string): Promise<number | null> {
  */
 export async function clearDeadlineRetries(pr: string): Promise<boolean> {
   const argv = tsArgv(driveState, ["deadline-retries", pr, "--set", "clear"]);
-  const res = await run(argv, {
-    stdout: "ignore",
+  const res = await runDriveState(["deadline-retries", pr, "--set", "clear"], {
     stderr: "inherit",
     timeoutSec: helperTimeoutSeconds(),
   });

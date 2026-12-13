@@ -3,7 +3,7 @@
  * the hashed account it belongs to, without stamping progress (parking is
  * progress's opposite; the next genuine progress event clears it).
  */
-import { fail, sleep, testDelaySeconds } from "../cli.ts";
+import { fail, testDelaySeconds, testStall } from "../cli.ts";
 import { isAccountHash } from "../identity.ts";
 import type { StateStore } from "./store.ts";
 import { currentIso, parseMs } from "../../../../../shared/time.ts";
@@ -46,7 +46,7 @@ export async function quotaPark(
     "DRIVE_PR_QUOTA_PARK_TEST_DELAY",
     "quota-park",
   );
-  if (delaySec > 0) await sleep(delaySec);
+  await testStall(delaySec);
   await store.update((s) => ({
     ...s,
     quotaPark: {

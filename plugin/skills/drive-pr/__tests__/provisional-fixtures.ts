@@ -28,11 +28,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../../lib/test-helpers/fake-program.ts";
 import { gitIdentityEnv } from "../scripts/lib/proc.ts";
 import { stateDirIdentityToken } from "../scripts/lib/state/lease.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
+import { copyEmptyRepo } from "./scratch-repo-templates.ts";
 import { commitPolicyBase } from "../../../../lib/test-helpers/policy-base.ts";
 
 export const SCRIPTS = join(import.meta.dir, "..", "scripts");
@@ -202,6 +202,15 @@ export interface Forge {
   calls(): string[];
 }
 
+let sharedProvisionalBin: string | null = null;
+function provisionalBinDir(): string {
+  if (sharedProvisionalBin === null) {
+    sharedProvisionalBin = mkdtempSync(join(tmpdir(), "provisional-bin-"));
+    writeFakeProgram(join(sharedProvisionalBin, "gh"), FAKE_GH);
+  }
+  return sharedProvisionalBin;
+}
+
 /**
  * A fake forge, a scratch tree and a state directory; `overlay` is the
  * repository's configuration, on its base branch as in its working tree.
@@ -209,17 +218,12 @@ export interface Forge {
 export function fakeForge(overlay = ""): Forge {
   const root = mkdtempSync(join(tmpdir(), "provisional-"));
   const dir = join(root, "forge");
-  const bin = join(root, "bin");
+  const localBin = join(root, "bin");
+  const bin = provisionalBinDir();
   const tree = join(root, "tree");
-  for (const d of [dir, bin, tree]) mkdirSync(d, { recursive: true });
-  const init = Bun.spawnSync(["git", "init", "-q"], {
-    cwd: tree,
-    env: gitIdentityEnv(),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  expectSpawnExit(init, 0);
-  writeFakeProgram(join(bin, "gh"), FAKE_GH);
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(localBin, { recursive: true });
+  copyEmptyRepo(tree, gitIdentityEnv(), false);
   writeFileSync(
     join(dir, "pr-12.json"),
     JSON.stringify({ author: { login: "pr-author" } }),
@@ -232,7 +236,7 @@ export function fakeForge(overlay = ""): Forge {
     if (v !== undefined && !k.startsWith("GIT_") && !k.startsWith("DRIVE_PR_"))
       env[k] = v;
   Object.assign(env, {
-    PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+    PATH: `${localBin}${delimiter}${bin}${delimiter}${process.env.PATH ?? ""}`,
     PROV_FAKE_DIR: dir,
     DRIVE_PR_STATE_DIR: stateDir,
     DRIVE_PR_STATE_DIR_IDENTITY: stateDirIdentityToken(stateDir),

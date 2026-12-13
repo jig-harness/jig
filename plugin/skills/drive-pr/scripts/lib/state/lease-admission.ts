@@ -6,7 +6,7 @@
  * is the fence a command runs once it holds the store's lock: the lease it
  * was admitted on must still be there, at the same generation.
  */
-import { fail } from "../cli.ts";
+import { fail, printCliErr } from "../cli.ts";
 import { resolveActor, worktreeRoot } from "./actor.ts";
 import { driveDb, inTransaction } from "./db.ts";
 import {
@@ -172,10 +172,10 @@ export async function claimLease(
         treeClaim.before,
       );
     } catch (rollbackErr) {
-      console.error(
+      printCliErr(
         `drive-state.ts: could not roll back this tree's TREE ${description} after a failed admission (${(rollbackErr as Error)?.message ?? rollbackErr}).`,
       );
-      console.error(
+      printCliErr(
         `If it now wedges another session, clear it deliberately:  drive-state.ts clear-lease ${pr}`,
       );
     }
@@ -313,7 +313,7 @@ function reportPrTakeover(
       `untouched for ${leaseStaleMin()}m.`,
     );
   }
-  console.error(
+  printCliErr(
     isRecycledPid(held, session, actor)
       ? `drive-state.ts: took over a drive lease on PR #${pr} whose pid (${held.pid}) the OS has recycled for this new, unrelated session (previous session last mutated drive state ${ageLabel(held.lastSeen)}).`
       : `drive-state.ts: took over an abandoned drive lease on PR #${pr} (${leaseHolderLabel(held)} — gone or idle since ${held.lastSeen}).`,

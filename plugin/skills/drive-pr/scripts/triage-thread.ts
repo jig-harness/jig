@@ -304,6 +304,7 @@ import {
 } from "./lib/outcome.ts";
 import { refuseOverrulingPersonThread } from "./lib/person-threads.ts";
 import { ghCall, readTimeoutEnv, resolvePr, run, tsArgv } from "./lib/proc.ts";
+import { runDriveState } from "./lib/state/client.ts";
 import { refuseProvisional } from "./lib/provisional.ts";
 import {
   confirmedMeritSupersession,
@@ -317,7 +318,6 @@ import {
 import { valueAt } from "../../../shared/guards.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const driveState = join(here, "drive-state.ts");
 const rrcScripts = join(here, "..", "..", "resolve-review-comments", "scripts");
 const replyToThread = join(rrcScripts, "reply-to-thread.ts");
 
@@ -489,7 +489,7 @@ async function releaseStaleHold(
   threadId: string,
   seenUrls: ReadonlySet<string>,
 ): Promise<boolean> {
-  const heldNow = await run(tsArgv(driveState, ["held", pr]), {
+  const heldNow = await runDriveState(["held", pr], {
     stderr: "inherit",
   });
   if (heldNow.code !== 0) {
@@ -519,8 +519,8 @@ async function releaseStaleHold(
     return false;
   }
   if (staleCommentUrl === null) return true;
-  const cleanup = await run(
-    tsArgv(driveState, [
+  const cleanup = await runDriveState(
+    [
       "release-held",
       pr,
       "--key",
@@ -528,8 +528,8 @@ async function releaseStaleHold(
       "--if-present",
       "--if-comment-url",
       staleCommentUrl,
-    ]),
-    { stdout: "ignore", stderr: "inherit" },
+    ],
+    { stderr: "inherit" },
   );
   if (cleanup.code !== 0) {
     console.error(
@@ -1130,10 +1130,10 @@ async function main(): Promise<number> {
   // Undeadlined, matching reconcile-replied-threads.ts's and
   // resolve-held-thread.ts's own drive-state.ts calls: a local file-lock
   // mutation with its own stale-lock recovery, not a network call.
-  const held = await run(tsArgv(driveState, holdArgs), {
-    stdout: "inherit",
+  const held = await runDriveState(holdArgs, {
     stderr: "inherit",
   });
+  if (held.stdout !== "") process.stdout.write(held.stdout);
   return held.code;
 }
 
