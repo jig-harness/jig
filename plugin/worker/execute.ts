@@ -670,6 +670,55 @@ function makeAbortedOutcome(
   };
 }
 
+/** The directory the brief runs in: the target for `ro`, a fresh patch worktree for `patch` (registered in `state` for teardown). */
+async function placeBriefCwd(
+  input: BriefExecutionInput,
+  state: BriefTeardownState,
+  meta: { baseResult: WorkerBriefResult; outboxMd: string; wallStart: number },
+): Promise<{ cwd: string } | { outcome: BriefExecutionOutcome }> {
+  const { baseResult, outboxMd, wallStart } = meta;
+  if (input.mode !== "patch") return { cwd: input.targetDir };
+  if (input.abortSignal.aborted) {
+    return {
+      outcome: makeAbortedOutcome(
+        baseResult,
+        input.account,
+        outboxMd,
+        wallStart,
+      ),
+    };
+  }
+  const wtPath = join(input.runDir, "worktrees", input.briefId);
+  const created = await createPatchWorktree(
+    input.repoRoot,
+    input.targetDir,
+    wtPath,
+  );
+  if (!created.ok) {
+    writeOutboxMarkdown(
+      outboxMd,
+      `Worker failed: ${created.failure.reason}`,
+      [],
+    );
+    return {
+      outcome: {
+        result: {
+          ...baseResult,
+          status: "failed",
+          wall_ms: Math.max(0, currentMs() - wallStart),
+          error: created.failure.reason,
+        },
+        account: input.account,
+        secrets: [],
+        worktreeRemoved: true,
+      },
+    };
+  }
+  state.worktree = created.value;
+  input.activeWorktrees.add(created.value.path);
+  return { cwd: created.value.cwd };
+}
+
 async function runBriefLifecycle(
   input: BriefExecutionInput,
   state: BriefTeardownState,
@@ -715,39 +764,13 @@ async function runBriefLifecycle(
     input.activeReservations.add(spend.reservation);
   }
 
-  let execCwd = input.targetDir;
-  if (input.mode === "patch") {
-    if (input.abortSignal.aborted) {
-      return makeAbortedOutcome(baseResult, input.account, outboxMd, wallStart);
-    }
-    const wtPath = join(input.runDir, "worktrees", input.briefId);
-    const created = await createPatchWorktree(
-      input.repoRoot,
-      input.targetDir,
-      wtPath,
-    );
-    if (!created.ok) {
-      writeOutboxMarkdown(
-        outboxMd,
-        `Worker failed: ${created.failure.reason}`,
-        [],
-      );
-      return {
-        result: {
-          ...baseResult,
-          status: "failed",
-          wall_ms: Math.max(0, currentMs() - wallStart),
-          error: created.failure.reason,
-        },
-        account: input.account,
-        secrets: [],
-        worktreeRemoved: true,
-      };
-    }
-    state.worktree = created.value;
-    input.activeWorktrees.add(created.value.path);
-    execCwd = created.value.cwd;
-  }
+  const placed = await placeBriefCwd(input, state, {
+    baseResult,
+    outboxMd,
+    wallStart,
+  });
+  if ("outcome" in placed) return placed.outcome;
+  const execCwd = placed.cwd;
   if (input.abortSignal.aborted) {
     return makeAbortedOutcome(baseResult, input.account, outboxMd, wallStart);
   }

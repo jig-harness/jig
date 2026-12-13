@@ -1,7 +1,7 @@
 /** Parsing for the machine file's `failures` section (`machine-config.ts`). */
 import { isMapping } from "../../shared/config-layers.ts";
 import { ok } from "../../shared/outcome.ts";
-import { duration } from "./duration.ts";
+import { optionalDuration } from "./duration.ts";
 import {
   DEFAULT_STARTUP_THRESHOLD,
   FAILURE_DEFAULTS,
@@ -18,16 +18,6 @@ const FAILURES_KEYS = [
   "startup_threshold",
   "group",
 ];
-
-function optionalDuration(
-  value: unknown,
-  where: string,
-  fallback: number,
-): Checked<number> {
-  return value === undefined || value === null
-    ? ok(fallback)
-    : duration(value, where);
-}
 
 /** `failures.group`: `cause` when absent. */
 function failureGrouping(value: unknown): Checked<FailureGrouping> {

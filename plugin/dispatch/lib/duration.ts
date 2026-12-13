@@ -21,6 +21,17 @@ export function duration(
   return ok(ms);
 }
 
+/** An optional duration: `fallback` when the value is absent, else as `duration` reads it. */
+export function optionalDuration(
+  value: unknown,
+  where: string,
+  fallback: number,
+): Outcome<number, "invalid"> {
+  return value === undefined || value === null
+    ? ok(fallback)
+    : duration(value, where);
+}
+
 /** A span as the reports write it: whole minutes, rounded down (`90m`). */
 export function minutes(ms: number): string {
   return `${Math.floor(ms / 60_000)}m`;

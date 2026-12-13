@@ -121,7 +121,7 @@ import {
   servedPeople,
 } from "./serve-config.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
-import { duration } from "./duration.ts";
+import { duration, optionalDuration } from "./duration.ts";
 import {
   type ProbeIntervals,
   type ProbeService,
@@ -388,16 +388,6 @@ export function machineConfigPath(
   env: Record<string, string | undefined> = process.env,
 ): string {
   return join(jigHome(env), "dispatch.yaml");
-}
-
-function optionalDuration(
-  value: unknown,
-  where: string,
-  fallback: number,
-): Checked<number> {
-  return value === undefined || value === null
-    ? ok(fallback)
-    : duration(value, where);
 }
 
 /** A share of a budget: more than 0, at most 1. */
