@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { measure, parseJsonc, type RatchetConfig } from "./ratchet.ts";
-import { repo } from "./ratchet-test-support.ts";
+import { expectApproved, repo } from "./ratchet-test-support.ts";
 
 const counter = {
   name: "source-size",
@@ -126,6 +126,25 @@ describe("source file line ratchet", () => {
       JSON.stringify({ ...wiring, counters: [{ ...counter, limit: 2 }] }),
     );
     check(r, 0);
+  });
+
+  test("dropping per-file comparison from the wiring fails without a trailer", () => {
+    const perFile = { ...counter, per: "file" as const };
+    const r = repo(
+      { "large.ts": lines(5) },
+      { counters: [perFile], configs: [] },
+    );
+    r.write(
+      "ratchet.json",
+      JSON.stringify({
+        counters: [{ ...perFile, per: undefined }],
+        configs: [],
+      }),
+    );
+    r.commit("compare totals");
+    const out = check(r, 1);
+    expect(out).toContain("ratchet wiring: counter source-size");
+    expectApproved(r, out);
   });
 
   test("a scope that matches no file is a configuration error, not a clean tree", () => {

@@ -310,6 +310,9 @@ pre-flight.
      via `shared/evidence.ts`), `## Implementation guidance`, and mandatory
      `do_item.gates` stop-before-commit directives in the delegation prompt
      ([references/claim-and-delegation.md § Verification commands, guidance, and review gates](references/claim-and-delegation.md#verification-commands-guidance-and-review-gates)).
+   - Delegate the implementation and wait for its completed result before
+     continuing to validation or pull-request work
+     ([references/claim-and-delegation.md § Delegation, installed dependencies, and footprint](references/claim-and-delegation.md#delegation-installed-dependencies-and-footprint)).
 
 5. **exact** — **Change note, validate, pre-PR review, push, and open PR**:
    - Check whether the base branch uses change notes

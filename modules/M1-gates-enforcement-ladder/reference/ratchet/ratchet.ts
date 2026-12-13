@@ -775,7 +775,8 @@ function counterChanged(before: Counter, now: Counter): boolean {
       now.format !== "file-lines" ||
       now.limit > before.limit ||
       before.files !== now.files ||
-      (now.exclude !== undefined && before.exclude !== now.exclude)
+      (now.exclude !== undefined && before.exclude !== now.exclude) ||
+      (before.per === "file" && now.per !== "file")
     );
   if (before.format === "json")
     return (
