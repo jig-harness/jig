@@ -3024,10 +3024,11 @@ Unknown keys anywhere under `workers` are refused.
 | `roles.<role>.max_concurrency` | `max_concurrency` | Optional per-role positive whole-number cap. |
 
 A [brief profile](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
-is a plain text file with extra guidance, such as the
-headings to use for findings. Jig puts the guidance between the shared
-execution rules and the caller's brief. The worker receives the file's
-contents, so keep secrets out of it.
+is a plain text file with extra guidance, such as the headings to use for
+findings. Include any citation requirements in the profile. For example,
+you can ask for a file and line number for each finding. Jig puts the
+guidance between the shared execution rules and the caller's brief. The
+worker receives the file's contents, so keep secrets out of it.
 
 ```yaml
 workers:
@@ -3049,7 +3050,8 @@ Here `scout` gets the compact guidance. **The role profile wins** when both
 match, so `review` gets only the review guidance. Jig matches the role's
 `model` if set, otherwise the selected account's configured provider model.
 If the harness chooses its own model, only a role profile can apply.
-Without a match the prompt stays unchanged.
+Without a match the prompt stays unchanged, including the default request
+for `file:line` citations.
 
 Family names start with a lowercase letter and can contain lowercase letters,
 digits, hyphens and underscores. Profile paths can start with `~/` for the

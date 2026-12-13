@@ -6,9 +6,13 @@
  */
 import { randomBytes } from "node:crypto";
 import {
+  closeSync,
+  constants,
   copyFileSync,
   existsSync,
+  fstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   statSync,
   writeFileSync,
@@ -194,14 +198,22 @@ function validateTargetDirectory(
 
 function readProfile(file: string): Outcome<string, "usage"> {
   try {
-    if (!statSync(file).isFile())
-      return failed("usage", `worker profile must be a regular file: ${file}`);
-    const guidance = new TextDecoder("utf-8", { fatal: true })
-      .decode(readFileSync(file))
-      .trimEnd();
-    return guidance
-      ? ok(guidance)
-      : failed("usage", `empty worker profile: ${file}`);
+    const fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    try {
+      if (!fstatSync(fd).isFile())
+        return failed(
+          "usage",
+          `worker profile must be a regular file: ${file}`,
+        );
+      const guidance = new TextDecoder("utf-8", { fatal: true })
+        .decode(readFileSync(fd))
+        .trimEnd();
+      return guidance
+        ? ok(guidance)
+        : failed("usage", `empty worker profile: ${file}`);
+    } finally {
+      closeSync(fd);
+    }
   } catch (error) {
     return failed(
       "usage",

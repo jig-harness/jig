@@ -2471,8 +2471,9 @@ jig worker run   --role <role> [--mode ro|patch|inplace] [--timeout <dur>] \
   JSON Lines record per brief to `~/.local/state/jig/workers/telemetry.jsonl`.
 
 Hosts can add [brief profiles](CONFIGURATION.md#host-workers) by role or
-model family. These add guidance to the brief. The shared preamble states the execution
-contract — mode limits, `file:line` citations, the brief's timeout in seconds
+model family. By default, workers must cite `file:line` for repository claims.
+When a profile applies, it sets the citation rules. The shared preamble
+states the mode limits, the brief's timeout in seconds
 and absolute Coordinated Universal Time (UTC) deadline (so the worker returns
 what it has instead of being cut off), and a single `BLOCKED: <question>` line
 when the brief is too ambiguous to act on.

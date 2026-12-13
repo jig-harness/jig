@@ -100,6 +100,7 @@ export interface BriefExecutionInput {
   briefPath: string;
   inboxPath: string;
   briefText: string;
+  profile: string | undefined;
   runDir: string;
   outboxDir: string;
   role: string;
@@ -781,6 +782,7 @@ async function runBriefLifecycle(
     timeoutMs: input.timeoutMs,
     startedMs: currentMs(),
     briefText: input.briefText,
+    profile: input.profile,
   });
   const command = buildHarnessCommand({
     vendor: input.account.vendor,

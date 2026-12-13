@@ -367,6 +367,7 @@ describe("jig worker run end-to-end", () => {
         "worker prompt",
       );
       const prompt = readFileSync(join(fx.logDir, stdin), "utf8");
+      expect(prompt.includes("Cite file:line")).toBe(expected === "");
       expect(prompt.split("--- BRIEF ---\n\n")[1]).toBe(
         expected ? `${expected}\n\nInspect a.ts\n` : "Inspect a.ts\n",
       );

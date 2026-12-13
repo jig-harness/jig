@@ -291,15 +291,14 @@ export async function runBriefPool(params: {
     const { lease } = claimed;
     const account =
       accountsByName.get(lease.record.account) ?? plan.primaryAccount;
-    const profile = params.profiles.get(account.name);
     try {
       const outcome = await executeBrief({
         runId: ctx.runId,
         briefId,
         briefPath,
         inboxPath,
-        briefText:
-          profile === undefined ? briefText : `${profile}\n\n${briefText}`,
+        briefText,
+        profile: params.profiles.get(account.name),
         runDir: ctx.runDir,
         outboxDir: ctx.outboxDir,
         role: ctx.role,

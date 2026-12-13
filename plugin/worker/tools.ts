@@ -163,13 +163,13 @@ export interface WorkerPromptInput {
   timeoutMs: number;
   startedMs: number;
   briefText: string;
+  profile?: string | undefined;
 }
 
 /**
  * Build the one-shot worker prompt preamble.
- * The caller includes any host guidance in briefText. The preamble is shared.
- * States the contract (one shot, mode limits, cite `file:line`, explicit
- * deadline in seconds and absolute UTC time, and the single `BLOCKED:` line).
+ * A host profile replaces the default citation guidance. Every worker still
+ * receives the mode limits, deadline and one-shot blocking instructions.
  */
 export function buildWorkerPrompt(input: WorkerPromptInput): string {
   const timeoutSec = Math.max(1, Math.round(input.timeoutMs / 1000));
@@ -184,11 +184,14 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
     "This is a one-shot run: nobody will answer a follow-up.",
     modeRule,
     `Deadline: ${timeoutSec}s (ends at ${endIso}). Send what you have before the deadline instead of being cut off.`,
-    "Cite file:line paths for claims about the repository.",
+    ...(input.profile === undefined
+      ? ["Cite file:line paths for claims about the repository."]
+      : []),
     'If the brief is too ambiguous to act on, reply with a single line starting with "BLOCKED: " followed by the question whose answer you need, and nothing else.',
     "",
     "--- BRIEF ---",
     "",
+    ...(input.profile === undefined ? [] : [input.profile, ""]),
     input.briefText.trimEnd(),
     "",
   ].join("\n");
