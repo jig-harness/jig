@@ -270,7 +270,7 @@ describe("repoScope memoisation and explicit repository scoping", () => {
     expect(gitCalls).toBe(4);
   });
 
-  it("reads placeholder expansion from this invocation's Git context, never a reused origin", () => {
+  it("reads placeholder expansion from this invocation's Git context, never a reused origin", async () => {
     // The memoized read keeps its answer for a short TTL; the direct
     // transport's expansion reads fresh, so a changed remote is seen at once.
     expect(originRepo(repo)).toBe("acme/widgets");
@@ -281,16 +281,19 @@ describe("repoScope memoisation and explicit repository scoping", () => {
       "git@github.com:acme/renamed.git",
     ]);
     expect(originRepo(repo)).toBe("acme/widgets");
-    expect(originRepoFresh(repo, CLEAN_GIT_ENV)).toBe("acme/renamed");
+    expect(await originRepoFresh(repo, CLEAN_GIT_ENV)).toBe("acme/renamed");
 
     // A Git environment override can address another repository; the fresh
     // read declines rather than answer for the wrong one.
     expect(
-      originRepoFresh(repo, { ...CLEAN_GIT_ENV, GIT_DIR: join(repo, ".git") }),
+      await originRepoFresh(repo, {
+        ...CLEAN_GIT_ENV,
+        GIT_DIR: join(repo, ".git"),
+      }),
     ).toBeNull();
   });
 
-  it("reads a fresh origin through the invocation environment, not the parent process's", () => {
+  it("reads a fresh origin through the invocation environment, not the parent process's", async () => {
     // The invocation's own HOME selects a different included gh-resolved
     // configuration than this process's. The Git probes must read the
     // invocation's environment, or placeholder expansion addresses the
@@ -306,7 +309,39 @@ describe("repoScope memoisation and explicit repository scoping", () => {
       HOME: home,
       XDG_CONFIG_HOME: join(home, ".config"),
     };
-    expect(originRepoFresh(repo, env)).toBe("other-owner/other-repo");
+    expect(await originRepoFresh(repo, env)).toBe("other-owner/other-repo");
+  });
+
+  it("bounds a fresh origin read by its deadline without blocking the event loop", async () => {
+    const binDir = join(root, "slow-git");
+    mkdirSync(binDir, { recursive: true });
+    const realGitPath = Bun.which("git") ?? "/usr/bin/git";
+    writeFakeProgram(
+      join(binDir, "git"),
+      `#!/usr/bin/env bash\nsleep 5\nexec ${JSON.stringify(realGitPath)} "$@"\n`,
+    );
+    const env = {
+      ...CLEAN_GIT_ENV,
+      PATH: `${binDir}${delimiter}${CLEAN_GIT_ENV.PATH ?? ""}`,
+    };
+    const started = performance.now();
+    const pending = originRepoFresh(repo, env, {
+      deadlineAt: Date.now() + 150,
+    });
+    // The read runs on a child process, so the caller keeps its event loop
+    // while git is slow: a synchronous probe could not yield this way.
+    await Bun.sleep(20);
+    expect(performance.now() - started).toBeGreaterThanOrEqual(20);
+    expect(await pending).toBeNull();
+    expect(performance.now() - started).toBeLessThan(1_500);
+  });
+
+  it("answers null for an already-aborted fresh origin read", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    expect(
+      await originRepoFresh(repo, CLEAN_GIT_ENV, { signal: controller.signal }),
+    ).toBeNull();
   });
 
   it("WaitingEvaluationCache and FinalCiWait emit zero git spawns after initial scope resolution", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { runCliInProcess, withRunScope } from "../cli.ts";
+import { cliScopeSignal, runCliInProcess, withRunScope } from "../cli.ts";
 
 describe("runCliInProcess deadlines", () => {
   it("returns at the deadline even when the entry never reaches a scoped runner", async () => {
@@ -19,6 +19,31 @@ describe("runCliInProcess deadlines", () => {
     expect(res.timedOut).toBe(true);
     expect(finished).toBe(false);
     expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it("waits for a cooperative entry to stop before returning the deadline", async () => {
+    let stopped = false;
+    const res = await runCliInProcess(
+      async () => {
+        try {
+          await new Promise<void>((_resolve, reject) => {
+            const signal = cliScopeSignal();
+            if (signal === undefined) return;
+            const abort = () => reject(signal.reason);
+            if (signal.aborted) abort();
+            else signal.addEventListener("abort", abort, { once: true });
+          });
+        } finally {
+          stopped = true;
+        }
+        return 0;
+      },
+      { timeoutSec: 0.02 },
+    );
+    // The caller sees the timeout only after the entry has stopped, so it
+    // cannot still be holding a resource (or acquiring one) behind its back.
+    expect(res.timedOut).toBe(true);
+    expect(stopped).toBe(true);
   });
 
   it("combines a caller signal with the enclosing scope's deadline signal", async () => {

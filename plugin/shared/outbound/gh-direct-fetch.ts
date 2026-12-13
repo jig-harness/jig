@@ -23,7 +23,13 @@ import {
   parseDirectApiCall,
 } from "./gh-direct-parse.ts";
 import { ghConfigDir, githubHost, githubToken } from "./github-credential.ts";
-import { ghRunScope } from "./github-scope.ts";
+import {
+  apiRepo,
+  ghRunScope,
+  originRepoFresh,
+  repoFlag,
+  repoOfName,
+} from "./github-scope.ts";
 import { type GhRun, gitHubHttpFailure, graphQLErrorsClass } from "./github.ts";
 
 export { parseDirectApiCall } from "./gh-direct-parse.ts";
@@ -247,12 +253,13 @@ async function resolveAuthToken<T extends GhRun, O>(
   cliRun: (argv: string[], options: O) => Promise<T>,
   rawOpts: O,
   deadlineAt: number,
+  origin: string | null | undefined,
 ): Promise<{ token: string; fromEnv: boolean; cacheKey?: string } | null> {
   const envToken = githubToken(env);
   if (envToken !== null) return { token: envToken, fromEnv: true };
 
   const host = githubHost(env);
-  const scope = ghRunScope(args, env, opts.cwd);
+  const scope = ghRunScope(args, env, opts.cwd, origin);
   const cacheKey = [
     findGhOnPath(env) ?? "",
     host,
@@ -697,6 +704,50 @@ async function executeDirectRequest<T extends GhRun>(
   );
 }
 
+/** Whether the call carries a `{owner}`/`{repo}` placeholder the direct path must expand. */
+function hasRepoPlaceholder(args: readonly string[]): boolean {
+  return args.some((arg) => arg.includes("{owner}") || arg.includes("{repo}"));
+}
+
+/**
+ * The repository `{owner}`/`{repo}` expands from, or the one the stored login
+ * is scoped to, when only a local Git read can say. Resolved once, before
+ * parsing, asynchronously and under this call's deadline, so neither the
+ * parse nor the auth probe runs a Git probe of its own.
+ *
+ * `undefined` when no local read is needed (an explicit repository, a token,
+ * or no placeholder), `null` when one was needed and found nothing or the
+ * deadline cancelled it.
+ */
+async function resolveOrigin(
+  args: readonly string[],
+  env: Env,
+  opts: DirectFetchOptions,
+  deadlineAt: number,
+): Promise<string | null | undefined> {
+  const named = repoOfName(env.GH_REPO);
+  const needsPlaceholder = named === null && hasRepoPlaceholder(args);
+  const needsScope =
+    githubToken(env) === null &&
+    named === null &&
+    repoFlag(args) === null &&
+    apiRepo(args) === null;
+  if (!needsPlaceholder && !needsScope) return undefined;
+  if (remainingSec(deadlineAt) <= 0) return null;
+  try {
+    return await originRepoFresh(opts.cwd ?? process.cwd(), env, {
+      deadlineAt,
+      ...(opts.signal === undefined ? {} : { signal: opts.signal }),
+    });
+  } catch (err) {
+    swallow(
+      err,
+      "direct fetch falls back to gh CLI when origin resolution fails",
+    );
+    return null;
+  }
+}
+
 /**
  * Wrap a `gh` CLI runner with the direct HTTP/2 read fast-path.
  * Falls back transparently to `cliRun` whenever direct fetch is disabled,
@@ -714,13 +765,22 @@ export function withDirectGhFetch<
     const directOpts = opts as DirectFetchOptions;
     const env = directOpts.env ?? process.env;
     if (!directFetchEnabled(env)) return cliRun(argv, opts);
-    // One deadline covers parsing (its fresh Git read), the token probe and
-    // the request; no later stage starts once it is spent.
+    // One deadline covers the origin read, parsing, the token probe and the
+    // request; no later stage starts once it is spent, and the fallback gets
+    // only what is left.
     const deadlineAt =
       currentMs() + Math.max(1, directOpts.timeoutSec ?? 30) * 1000;
 
-    const parsed = parseDirectApiCall(argv, env, directOpts);
-    if (parsed === null) return cliRun(argv, opts);
+    const origin = await resolveOrigin(argv, env, directOpts, deadlineAt);
+    const parsed = parseDirectApiCall(argv, env, {
+      ...directOpts,
+      ...(origin === undefined ? {} : { repoSlug: origin }),
+    });
+    if (parsed === null) {
+      const left = remainingSec(deadlineAt);
+      if (left <= 0) return timeoutRunResult<T>();
+      return cliRun(argv, { ...opts, timeoutSec: left } as O);
+    }
     if (parsed.kind === "invalid-url") {
       return makeRunResult<T>({
         code: 1,
@@ -738,6 +798,7 @@ export function withDirectGhFetch<
       cliRun,
       opts,
       deadlineAt,
+      origin,
     );
     if (auth === null) {
       // The token probe spent part of this call's budget; the fallback gets

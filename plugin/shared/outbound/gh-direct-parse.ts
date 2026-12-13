@@ -8,7 +8,7 @@ import { swallow } from "../errors.ts";
 import { isRecord } from "../guards.ts";
 import { githubHost } from "./github-credential.ts";
 import { writesOrStreams } from "./github-fetch.ts";
-import { originRepoFresh, repoOfName } from "./github-scope.ts";
+import { repoOfName } from "./github-scope.ts";
 
 export type Env = Record<string, string | undefined>;
 
@@ -18,6 +18,14 @@ export interface DirectParseOptions {
   stdinInherit?: boolean;
   stdout?: "pipe" | "inherit" | "ignore";
   onOutput?: (text: string) => void;
+  /**
+   * The repository a `{owner}`/`{repo}` placeholder expands from, already
+   * resolved by the caller from this invocation's Git context. Parsing stays
+   * pure and synchronous: it never runs a Git probe of its own, so an
+   * in-process call cannot block on one. `undefined` means the caller did not
+   * resolve it, and a placeholder then leaves the call to the `gh` CLI.
+   */
+  repoSlug?: string | null;
 }
 
 export type DirectApiRequest =
@@ -240,15 +248,14 @@ function parseRawApiFlags(args: readonly string[]): RawFlags | null {
 function expandRepoPlaceholders(
   text: string,
   env: Env,
-  cwd: string | undefined,
+  repoSlug: string | null | undefined,
 ): string | null {
   if (!text.includes("{owner}") && !text.includes("{repo}")) return text;
-  // The CLI resolves a placeholder from this invocation's Git context; a
-  // reused answer could name a repository the caller just stopped pointing
-  // at, so the direct path reads it afresh and otherwise leaves the call to
-  // the CLI.
-  const slug =
-    repoOfName(env.GH_REPO) ?? originRepoFresh(cwd ?? process.cwd(), env);
+  // The CLI resolves a placeholder from this invocation's Git context; the
+  // transport pre-resolves that read (asynchronously, under its deadline) and
+  // passes it here, so a changed remote is seen at once without a Git probe
+  // inside parsing. With no resolved slug, leave the call to the CLI.
+  const slug = repoOfName(env.GH_REPO) ?? repoSlug ?? null;
   if (slug === null) return null;
   const slash = slug.indexOf("/");
   if (slash <= 0) return null;
@@ -292,7 +299,7 @@ function parseGraphqlStdinBody(
 function parseGraphqlFieldEntry(
   field: ParsedField,
   env: Env,
-  cwd: string | undefined,
+  repoSlug: string | null | undefined,
 ): { key: string; expanded: string } | null {
   const eq = field.entry.indexOf("=");
   if (eq <= 0) return null;
@@ -302,14 +309,14 @@ function parseGraphqlFieldEntry(
   if (!field.raw && rawVal.startsWith("@")) return null;
   const expanded = field.raw
     ? rawVal
-    : expandRepoPlaceholders(rawVal, env, cwd);
+    : expandRepoPlaceholders(rawVal, env, repoSlug);
   return expanded === null ? null : { key, expanded };
 }
 
 function collectGraphqlFields(
   fields: readonly ParsedField[],
   env: Env,
-  cwd: string | undefined,
+  repoSlug: string | null | undefined,
 ): {
   query: string | null;
   variables: Record<string, unknown>;
@@ -319,7 +326,7 @@ function collectGraphqlFields(
   const variables: Record<string, unknown> = {};
   let hasVars = false;
   for (const field of fields) {
-    const entry = parseGraphqlFieldEntry(field, env, cwd);
+    const entry = parseGraphqlFieldEntry(field, env, repoSlug);
     if (entry === null) return null;
     if (entry.key === "query") {
       query = entry.expanded;
@@ -342,7 +349,7 @@ function buildGraphqlBody(
   if (flags.stdinInput) {
     return parseGraphqlStdinBody(opts.stdin, flags.fields.length > 0);
   }
-  const collected = collectGraphqlFields(flags.fields, env, opts.cwd);
+  const collected = collectGraphqlFields(flags.fields, env, opts.repoSlug);
   if (collected === null || !isReadGraphqlQuery(collected.query)) {
     return null;
   }
@@ -357,7 +364,7 @@ function buildRestRequest(
   flags: RawFlags,
   base: ApiBase,
   env: Env,
-  cwd: string | undefined,
+  repoSlug: string | null | undefined,
 ): DirectApiRequest | null {
   if (
     (flags.method !== null && flags.method !== "GET") ||
@@ -366,7 +373,7 @@ function buildRestRequest(
   ) {
     return null;
   }
-  const expanded = expandRepoPlaceholders(flags.route, env, cwd);
+  const expanded = expandRepoPlaceholders(flags.route, env, repoSlug);
   if (expanded === null || /\{[^}]+\}/.test(expanded)) return null;
   if (/^https?:\/\//i.test(expanded)) {
     return buildAbsoluteRestRequest(flags, base, expanded);
@@ -436,5 +443,5 @@ export function parseDirectApiCall(
       body,
     };
   }
-  return buildRestRequest(flags, base, env, opts.cwd);
+  return buildRestRequest(flags, base, env, opts.repoSlug);
 }

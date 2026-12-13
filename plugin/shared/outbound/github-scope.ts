@@ -26,7 +26,7 @@
  * with a token in the environment: a token names its own user whatever the
  * repository.
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { credentialKey } from "./budget.ts";
 import { apiRoute, VALUED } from "./gh-route.ts";
@@ -207,6 +207,66 @@ function gitConfig(
 }
 
 /**
+ * The asynchronous `gitConfig`: one local `git config` read that never blocks
+ * the event loop, and that `opts.signal` cancels or `opts.deadlineAt` bounds.
+ * `null` for a failed, timed-out or cancelled read, exactly as the
+ * synchronous form reports a failed one.
+ */
+function gitConfigAsync(
+  dir: string,
+  args: readonly string[],
+  env: Env,
+  opts: OriginReadOptions,
+): Promise<string | null> {
+  const remainingMs =
+    opts.deadlineAt === undefined
+      ? ORIGIN_DEADLINE_MS
+      : Math.min(ORIGIN_DEADLINE_MS, opts.deadlineAt - currentMs());
+  if (remainingMs <= 0 || opts.signal?.aborted === true)
+    return Promise.resolve(null);
+  return new Promise<string | null>((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn("git", ["-C", dir, "config", ...args], {
+        env: gitIdentityEnv(env),
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
+    } catch (error) {
+      swallow(error, "a directory whose remote cannot be read addresses none");
+      return resolve(null);
+    }
+    const finish = (value: string | null): void => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", onAbort);
+      resolve(value);
+    };
+    const onAbort = (): void => {
+      child.kill("SIGKILL");
+      finish(null);
+    };
+    const chunks: string[] = [];
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => void chunks.push(chunk));
+    timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish(null);
+    }, remainingMs);
+    timer.unref?.();
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
+    child.on("error", () => finish(null));
+    child.on("close", (code) => {
+      // Exit 1 is git's "no such key"; anything else is a failed read.
+      finish(code === 0 || code === 1 ? chunks.join("") : null);
+    });
+  });
+}
+
+/**
  * The repository the client addresses for an unqualified command in `dir`:
  * the remote `gh repo set-default` chose (`remote.<name>.gh-resolved`),
  * else the `origin` remote; `null` when there is none or it cannot be read.
@@ -225,16 +285,46 @@ export function originRepo(dir: string): string | null {
  * The repository the client addresses in `dir` read from this invocation's
  * Git context: no reuse of an earlier answer, so a changed remote or
  * `gh repo set-default` is seen at once. `null` when the read cannot be
- * faithful — no remote, an unreadable one, or an environment that moves
- * Git's repository or configuration discovery — so the caller can leave the
- * command to `gh` itself.
+ * faithful — no remote, an unreadable one, an environment that moves Git's
+ * repository or configuration discovery, or a read the deadline or signal
+ * cancelled — so the caller can leave the command to `gh` itself.
+ *
+ * The probes are asynchronous and bounded by `opts`, so a caller running
+ * inside an in-process CLI scope does not block its event loop (or outlive
+ * its deadline) while it resolves `{owner}`/`{repo}`.
  */
-export function originRepoFresh(
+export async function originRepoFresh(
   dir: string,
   env: Record<string, string | undefined> = process.env,
-): string | null {
+  opts: OriginReadOptions = {},
+): Promise<string | null> {
   if (gitConfigEnvOverride(env)) return null;
-  return readOriginRepo(resolve(dir), env);
+  return readOriginRepoAsync(resolve(dir), env, opts);
+}
+
+/** Bounds one fresh origin read: either cancels it, or gives the whole read one epoch deadline. */
+export interface OriginReadOptions {
+  signal?: AbortSignal;
+  /** Epoch milliseconds; each git probe gets only what remains of it. */
+  deadlineAt?: number;
+}
+
+/** The `gh-resolved` remote chosen in a `git config` answer, and the remote to fall back to. */
+function resolvedRemote(resolved: string): {
+  repo: string | null;
+  remote: string;
+} {
+  let remote = "origin";
+  for (const line of resolved.split("\n")) {
+    const match = /^remote\.(.+)\.gh-resolved\s+(\S+)/.exec(line);
+    if (match === null) continue;
+    if (match[2] === "base") remote = match[1] ?? remote;
+    else {
+      const named = repoOfName(match[2]);
+      if (named !== null) return { repo: named, remote };
+    }
+  }
+  return { repo: null, remote };
 }
 
 /** One uncached read of the repository `dir` addresses: the resolved remote, else `origin`. */
@@ -242,25 +332,40 @@ function readOriginRepo(
   at: string,
   env: Record<string, string | undefined> = process.env,
 ): string | null {
-  let remote = "origin";
   const resolved = gitConfig(
     at,
     ["--get-regexp", "^remote\\..*\\.gh-resolved$"],
     env,
   );
   if (resolved === null) return null;
-  for (const line of resolved.split("\n")) {
-    const match = /^remote\.(.+)\.gh-resolved\s+(\S+)/.exec(line);
-    if (match === null) continue;
-    if (match[2] === "base") remote = match[1] ?? remote;
-    else {
-      const named = repoOfName(match[2]);
-      if (named !== null) return named;
-    }
-  }
+  const { repo, remote } = resolvedRemote(resolved);
+  if (repo !== null) return repo;
   const url = gitConfig(at, ["--get", `remote.${remote}.url`], env);
-  if (url === null) return null;
-  return repoOfRemote(url);
+  return url === null ? null : repoOfRemote(url);
+}
+
+/** The asynchronous twin of `readOriginRepo`, sharing its parsing and bounds. */
+async function readOriginRepoAsync(
+  at: string,
+  env: Record<string, string | undefined>,
+  opts: OriginReadOptions,
+): Promise<string | null> {
+  const resolved = await gitConfigAsync(
+    at,
+    ["--get-regexp", "^remote\\..*\\.gh-resolved$"],
+    env,
+    opts,
+  );
+  if (resolved === null) return null;
+  const { repo, remote } = resolvedRemote(resolved);
+  if (repo !== null) return repo;
+  const url = await gitConfigAsync(
+    at,
+    ["--get", `remote.${remote}.url`],
+    env,
+    opts,
+  );
+  return url === null ? null : repoOfRemote(url);
 }
 
 /** Remember `repo` as the answer for `at`, dropping the oldest entry past the bound. */
@@ -278,18 +383,24 @@ function keep(at: string, repo: string | null): string | null {
  * The repository a run of `gh` with `args`, `env` and working directory
  * `cwd` (the process's when left out) addresses, for the client's stored
  * login; `null` for a token in the environment or a run that addresses none.
+ *
+ * `origin` supplies the local-read answer when the caller already resolved it
+ * (the direct transport reads it asynchronously under its own deadline):
+ * `undefined` falls back to the cached synchronous read, and `null` records
+ * that the read found nothing so no probe is repeated.
  */
 export function ghRunScope(
   args: readonly string[],
   env: Env,
   cwd?: string,
+  origin?: string | null,
 ): string | null {
   if (githubToken(env) !== null) return null;
   return (
     repoFlag(args) ??
     apiRepo(args) ??
     repoOfName(env.GH_REPO) ??
-    originRepo(cwd ?? process.cwd())
+    (origin === undefined ? originRepo(cwd ?? process.cwd()) : origin)
   );
 }
 

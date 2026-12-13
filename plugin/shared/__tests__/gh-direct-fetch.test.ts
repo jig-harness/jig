@@ -650,6 +650,83 @@ describe("gh-direct-fetch integration over real loopback HTTP", () => {
     }
   });
 
+  it("resolves a fresh origin before parsing, so placeholders expand without a synchronous probe", async () => {
+    const root = mkdtempSync(join(tmpdir(), "gh-direct-origin-"));
+    const repo = join(root, "repo");
+    mkdirSync(repo, { recursive: true });
+    const git = (args: string[]): void => {
+      const out = Bun.spawnSync(["git", ...args], {
+        cwd: repo,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(out.exitCode).toBe(0);
+    };
+    git(["init", "-q", "-b", "main"]);
+    git(["remote", "add", "origin", "git@github.com:acme/renamed.git"]);
+    let requested: string | undefined;
+    const wrapped = withDirectGhFetch<Run, Opts>(
+      async () => {
+        throw new Error("should not call CLI");
+      },
+      (async (input: string | URL | Request) => {
+        requested = String(input);
+        return Response.json({ ok: true });
+      }) as unknown as typeof fetch,
+    );
+    try {
+      const result = await wrapped(["api", "repos/{owner}/{repo}/pulls/1"], {
+        env: {
+          GH_TOKEN: "placeholder-token",
+          JIG_GITHUB_TRANSPORT: "fetch",
+          JIG_GITHUB_API_URL: "http://127.0.0.1:4444",
+        },
+        cwd: repo,
+        timeoutSec: 5,
+      });
+      expect(result.stdout).toContain("ok");
+      // The fresh read answered from this invocation's Git context, and the
+      // parser expanded the placeholder from it.
+      expect(requested).toBe(
+        "http://127.0.0.1:4444/repos/acme/renamed/pulls/1",
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("bounds an unresolved placeholder origin by the call deadline and starts no fallback once it is spent", async () => {
+    const root = mkdtempSync(join(tmpdir(), "gh-direct-slow-origin-"));
+    const bin = join(root, "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFakeProgram(join(bin, "git"), "#!/usr/bin/env bash\nsleep 5\n");
+    let cliCalled = false;
+    const wrapped = withDirectGhFetch<Run, Opts>(async () => {
+      cliCalled = true;
+      return { code: 0, stdout: "cli", stderr: "", timedOut: false };
+    }, fetch);
+    const started = performance.now();
+    try {
+      const result = await wrapped(["api", "repos/{owner}/{repo}/pulls/1"], {
+        env: {
+          JIG_GITHUB_TRANSPORT: "fetch",
+          JIG_GITHUB_API_URL: "http://127.0.0.1:4444",
+          PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+        },
+        cwd: root,
+        timeoutSec: 0.2,
+      });
+      // The slow fresh read is cancelled at the call's one-second floor, and
+      // the fallback starts nothing with the spent budget.
+      expect(result.timedOut).toBe(true);
+      expect(result.code).toBe(124);
+      expect(cliCalled).toBe(false);
+      expect(performance.now() - started).toBeLessThan(1_500);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("detects test mode, explicit transport flags, and fake gh binaries cleanly", () => {
     const dir = mkdtempSync(join(tmpdir(), "gh-direct-detect-"));
     try {

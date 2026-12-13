@@ -35,7 +35,13 @@ import {
   type ProcessIdentity,
 } from "../../../../../shared/liveness.ts";
 import { poll, PollTimeoutError } from "../../../../../shared/retry.ts";
-import { ExitError, printCliErr, sleep, testPacing } from "../cli.ts";
+import {
+  ExitError,
+  cliScopeSignal,
+  printCliErr,
+  sleep,
+  testPacing,
+} from "../cli.ts";
 import { type DriveDb, driveDb } from "./db.ts";
 import { currentIso, currentMs, parseMs } from "../../../../../shared/time.ts";
 
@@ -81,12 +87,18 @@ export function lockWaitSec(maxWaitSec?: number): number {
  * Run `attempt` every `everyMs` until it takes the lock or `limitSec` passes.
  * Out of time, it prints `refusal` to stderr and throws
  * `LockAcquireTimeoutError`; whatever `attempt` throws is thrown.
+ *
+ * The wait also observes the enclosing in-process CLI scope's signal, so a
+ * deadline that expires while a command waits for the lock cancels the wait
+ * instead of letting the command acquire it and mutate after the caller has
+ * already seen the timeout.
  */
 export async function pollForLock(
   attempt: () => boolean,
   everyMs: number,
   limitSec: number,
   refusal: readonly string[],
+  signal: AbortSignal | undefined = cliScopeSignal(),
 ): Promise<void> {
   try {
     await poll(async () => attempt(), {
@@ -94,9 +106,10 @@ export async function pollForLock(
       until: (held) => held,
       deadlineMs: performance.now() + limitSec * 1000,
       immediate: true,
+      ...(signal === undefined ? {} : { signal }),
       clock: {
         now: () => performance.now(),
-        sleep: (ms) => sleep(ms / 1000),
+        sleep: (ms, abortSignal) => sleep(ms / 1000, abortSignal),
       },
     });
   } catch (error) {

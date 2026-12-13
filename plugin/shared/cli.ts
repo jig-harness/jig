@@ -24,6 +24,17 @@ interface CliIoScope {
 const cliIoStorage = new AsyncLocalStorage<CliIoScope>();
 
 /**
+ * The active in-process CLI scope's cancellation signal, or `undefined`
+ * outside one. Work that blocks on its own timer rather than through a
+ * scoped runner (a lock wait, a poll) reads this so the scope deadline
+ * cancels it too, instead of leaving it to acquire a resource and mutate
+ * after the caller already saw the timeout.
+ */
+export function cliScopeSignal(): AbortSignal | undefined {
+  return cliIoStorage.getStore()?.signal;
+}
+
+/**
  * Clamp `timeoutSec` to the active in-process CLI scope's remaining deadline
  * (if any). Returns `0` when the scope's deadline has already elapsed.
  */
@@ -213,6 +224,38 @@ function expiredCliResult(): InProcessCliResult {
 }
 
 /**
+ * How long the scope waits after the deadline for the entry to settle before
+ * the caller proceeds. Cooperative cancellation (a scoped runner, a poll or a
+ * lock wait observing the scope signal) settles in microtasks, so this is
+ * generous; an entry that ignores the signal is still bounded by the race
+ * that produced the deadline, and the grace never extends that bound.
+ */
+const SCOPE_STOP_GRACE_MS = 100;
+
+/** Wait for `work` to settle, or for `ms` to pass, whichever comes first. Never rejects. */
+async function settlesWithin(
+  work: Promise<unknown>,
+  ms: number,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const grace = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+    timer.unref?.();
+  });
+  try {
+    await Promise.race([
+      work.then(
+        () => undefined,
+        () => undefined,
+      ),
+      grace,
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
  * Run a CLI entry function in-process with isolated stdout/stderr/stdin
  * capture via `AsyncLocalStorage` (never mutating `process.stdout`,
  * `process.stderr`, `process.stdin`, `process.env`, or `process.cwd()`).
@@ -261,15 +304,22 @@ export async function runCliInProcess(
     });
   });
   let code: number | "deadline";
+  const entry = executeInCliScope(scope, fn);
   try {
     code =
       controller === undefined
-        ? await executeInCliScope(scope, fn)
-        : await Promise.race([executeInCliScope(scope, fn), deadlineReached]);
+        ? await entry
+        : await Promise.race([entry, deadlineReached]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
-  if (code === "deadline") return expiredCliResult();
+  if (code === "deadline") {
+    // The signal is already aborted, so a cooperative entry settles now; wait
+    // its bounded moment so the operation has stopped (and cannot still
+    // acquire a lock and write state) before the caller retries or proceeds.
+    await settlesWithin(entry, SCOPE_STOP_GRACE_MS);
+    return expiredCliResult();
+  }
   // A late completion is not a success: work that outlived the bound answers
   // as timed out whatever exit code it produced.
   const expired = deadlineAt !== undefined && currentMs() >= deadlineAt;

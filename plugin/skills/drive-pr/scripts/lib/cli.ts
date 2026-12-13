@@ -14,6 +14,7 @@ import { fstatSync, statSync } from "node:fs";
 import { fail, isDigits } from "../../../../shared/cli.ts";
 
 export {
+  cliScopeSignal,
   isDigits,
   sleep,
   shellQuote,
