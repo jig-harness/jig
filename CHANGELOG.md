@@ -404,6 +404,18 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.419.1] - 2026-12-13
+
+### Fixed
+
+- `jig dispatch` launches on a `claude-code` provider account start again in
+  fresh dispatch worktrees once the account's `.claude.json` exists. A linked
+  worktree of the repository's primary checkout is trusted through the primary
+  checkout's entry, so Jig no longer asks for a per-worktree entry it cannot
+  add to an existing profile. A profile that does not trust the primary
+  checkout, or a workspace that is not one of its linked worktrees and is not
+  trusted, is still refused before the stage starts and left unchanged.
+
 ## [0.419.0] - 2026-12-13
 
 ### Added
@@ -15124,7 +15136,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.419.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.419.1...HEAD
+[0.419.1]: https://github.com/jig-harness/jig/compare/v0.419.0...v0.419.1
 [0.419.0]: https://github.com/jig-harness/jig/compare/v0.418.1...v0.419.0
 [0.418.1]: https://github.com/jig-harness/jig/compare/v0.418.0...v0.418.1
 [0.418.0]: https://github.com/jig-harness/jig/compare/v0.417.2...v0.418.0
