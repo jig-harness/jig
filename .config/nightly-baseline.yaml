@@ -117,10 +117,11 @@ groups:
       plugin/dispatch/__tests__/redrive-conflict.test.ts:
         - "a parked drive whose pull request conflicts with its base > goes back to a person, its park and its conflict, when the re-drive leaves it parked at the same head, however its base moves"
         - "a parked drive whose pull request conflicts with its base > is re-driven once for its head, carrying stale rather than parked while it is owed"
-        - "a parked drive whose pull request conflicts with its base > needs a person once the re-drive stops 9 at the same pair, and is re-driven again when the base moves"
+        - "a parked drive whose pull request conflicts with its base > needs a person once the re-drive stops 9, and stays a person's however its base moves"
         - "a parked drive whose pull request conflicts with its base > stays parked while the forge reports it mergeable or is still computing"
-        - "jig dispatch --apply re-drives a drive that stopped on a conflict > re-drives a converged conflict once per pair of heads, then tells a person"
-        - "jig dispatch --apply re-drives a drive that stopped on a conflict > makes a new attempt when the base moves, and when the head moves, and tells a person of each stop"
+        - "jig dispatch --apply re-drives a drive that stopped on a conflict > re-drives a converged conflict once at its head, then tells a person however its base moves"
+        - "jig dispatch --apply re-drives a drive that stopped on a conflict > launches nothing more when only the base moves while it still conflicts, and makes a new attempt when the head moves"
+        - "jig dispatch --apply re-drives a drive that stopped on a conflict > makes a new attempt when a base that moved clears the conflict"
         - "jig dispatch --apply re-drives a drive that stopped on a conflict > reads another exit of a re-drive as the table says for that exit"
         - "jig dispatch --apply re-drives a drive that stopped on a conflict > tells a person once when its own re-drive stops 9 at the same change, and launches nothing more"
         - "jig dispatch --apply re-drives a drive that stopped on a conflict > tells a person when its re-drive ended without a stop of its own, the ledger still stopped 9"
@@ -132,7 +133,7 @@ groups:
         - "jig dispatch --apply re-drives a stall and a spent CI-repair budget > re-arms a stop 21 once per head, then tells a person, saying when the pull request conflicts"
         - "jig dispatch --apply re-drives a stall and a spent CI-repair budget > re-drives a stall that left work only in the tree it stalled in"
       plugin/dispatch/__tests__/redrive-recovery.test.ts:
-        - "jig dispatch --apply re-drives a recovery stop > re-arms a failure on a conflicting pull request once per head and base head, then tells a person"
+        - "jig dispatch --apply re-drives a recovery stop > re-arms a failure on a conflicting pull request once at its head, then tells a person however its base moves"
         - "jig dispatch --apply re-drives a recovery stop > re-arms a pass deadline once per head, counted against the budget, then tells a person"
         - "jig dispatch --apply re-drives a recovery stop > re-drives a pass deadline that left work only in the tree it stopped in"
         - "jig dispatch --apply re-drives a recovery stop > spends one budget across a no-cause re-arm, a pass deadline and a conflicting failure"
