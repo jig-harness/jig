@@ -35,5 +35,8 @@ for (const key of Object.keys(process.env))
 delete process.env.GITHUB_ACTIONS;
 delete process.env.ORCA_CLI_COMMAND;
 delete process.env.ORCA_CLI_BIN_DIR;
+delete process.env.CLAUDE_CONFIG_DIR;
+delete process.env.CLAUDE_CODE_PLUGIN_CACHE_DIR;
+delete process.env.CODEX_HOME;
 process.env.JIG_FORGE_BUDGET = "off";
 markRunningTests(beforeEach, afterEach);

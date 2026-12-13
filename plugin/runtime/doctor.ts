@@ -290,20 +290,17 @@ function installedRuntime(fallback: Programs): Runtime {
     const key = JSON.stringify([tools, registry ?? null]);
     let lookup = asked.get(key);
     if (lookup === undefined) {
+      const regEnv =
+        registry === undefined ? undefined : registryEnvironment(registry);
       lookup = installedEntry(
         tools,
-        registry === undefined
+        regEnv === undefined
           ? undefined
-          : (program) =>
-              listPlugins(
-                program,
-                undefined,
-                undefined,
-                registryEnvironment(registry),
-              ),
+          : (program) => listPlugins(program, undefined, undefined, regEnv),
         registry === undefined
           ? undefined
           : (registry.CODEX_HOME ?? join(homedir(), ".codex")),
+        regEnv,
       ).then(
         (entry) => join(dirname(entry), "runtime"),
         (error: Error) => error,

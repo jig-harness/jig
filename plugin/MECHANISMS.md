@@ -209,10 +209,11 @@ development and shipped as a version.
   (`runtime/scheduler.ts` joins the job's state root, which
   `dispatch/install.ts` sets for the dispatcher's job), and the `jig`
   command runs its own copy under `~/.local/state/jig/launcher/`. At each
-  run the launcher asks the agent tool (`claude plugin list --json` or
-  `codex plugin list --json`) for the installed plugin copy, so an update
-  reaches the job and the command without a new install
-  (`runtime/launcher.ts`). It refuses to run a script that lives inside a git
+  run the launcher reads the agent tool's local plugin registration and cache
+  for the installed plugin copy, falling back to `claude plugin list --json`
+  or `codex plugin list --json` when those local records are missing,
+  malformed or ambiguous. An update therefore reaches the job and command
+  without a new install (`runtime/launcher.ts`). It refuses to run a script that lives inside a git
   checkout, which a worktree cleanup could remove. For a job it also checks
   that the copy is a released one before the job runs anything from it
   (`runtime/released-copy.ts`, copied beside the launcher). It computes the
