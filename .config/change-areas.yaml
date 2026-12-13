@@ -553,6 +553,7 @@ areas:
           - "website/public/brand/jig-mark-adaptive.svg"
           - "plugin/dispatch/lib/dashboard-contract.ts"
           - "plugin/shared/forge-logins.ts"
+          - "plugin/shared/repo-icon-url.ts"
         command: "bun dashboard/build.ts"
         check: "bun dashboard/build.ts --check"
         parallel: true
@@ -1260,6 +1261,8 @@ areas:
       - "LICENSE"
       - "LICENSE-MIT-0"
       - "NOTICE"
+      - "favicon.svg"
+      - "apple-touch-icon.png"
       - "modules/*.md"
       - "modules/*/*.md"
       - "adoption/**"
@@ -1277,6 +1280,18 @@ areas:
     validation:
       profile: docs
     generated:
+      - outputs:
+          - "favicon.svg"
+          - "apple-touch-icon.png"
+        source:
+          - "website/public/brand/jig-mark-adaptive.svg"
+          - "website/public/apple-touch-icon.png"
+        command: "cp website/public/brand/jig-mark-adaptive.svg favicon.svg && cp website/public/apple-touch-icon.png apple-touch-icon.png"
+        check: "git diff --no-index --exit-code website/public/brand/jig-mark-adaptive.svg favicon.svg && git diff --no-index --exit-code website/public/apple-touch-icon.png apple-touch-icon.png"
+        notes: >-
+          Root repository icons for multi-repo workspaces (Orca, Conductor and
+          other ADEs) and Jig's own dispatch dashboard auto-detection, kept
+          identical to the adaptive brand mark and touch icon under website/.
       - outputs:
           - "design/prototypes/dispatch-dashboard/generated/dispatch-dashboard-round-2.html"
           - "design/prototypes/dispatch-dashboard/generated/dispatch-phone-320.html"

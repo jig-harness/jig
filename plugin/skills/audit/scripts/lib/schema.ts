@@ -72,6 +72,8 @@ export interface Field {
   keys?: string[];
   values_type?: TypeSpec;
   exists?: "required" | "expected" | "machine";
+  /** On a path field: the path must be a regular file, not just exist. */
+  file?: boolean;
   read_by: string[];
   repository_only?: boolean;
   user_only?: boolean;
@@ -118,6 +120,7 @@ const FIELD_KEYS = new Set([
   "keys",
   "values_type",
   "exists",
+  "file",
   "read_by",
   "repository_only",
   "user_only",
@@ -291,8 +294,13 @@ const ENTRY_CHECKS: ((entry: Entry) => string | null)[] = [
     e.exists !== "machine"
       ? "exists is required, expected or machine"
       : null,
+  (e) =>
+    e.file !== undefined && e.type !== "path"
+      ? "file belongs to a path field"
+      : null,
   flag("repository_only"),
   flag("user_only"),
+  flag("file"),
   (e) =>
     e.repository_only === true && e.user_only === true
       ? "a field is repository_only or user_only, not both"

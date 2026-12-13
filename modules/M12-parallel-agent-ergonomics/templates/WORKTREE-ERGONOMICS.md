@@ -184,6 +184,20 @@ provides the report; the skill's separate live record covers resolutions in
 this clone that replay cannot see. Neither an empty replay nor silence
 from the live record proves that no conflict occurred.
 
+### 11. Give the repository its own visual icon
+
+Several agents, several worktrees and several repositories at once means
+several tabs, panels and dashboards that all show the same forge
+organisation's avatar. Give each repository a small, square, self-contained
+icon — a vector (ideally light/dark adaptive) paired with a raster twin at
+the repository root or wherever the repository's exposed pages keep their
+favicon — so browsers, multi-repository workspaces and dashboards tell it
+apart without per-tool setup. Where copies also live in framework-specific
+directories, keep one file as the source of truth and derive or drift-check
+the others rather than editing duplicates by hand. Which paths each tool
+discovers is tool-specific: check each workspace's or dashboard's candidate
+list, and configure the tools that look in non-standard places.
+
 ## Adopt it
 
 1. Vendor `reference/port-allocator/` and `reference/resource-lock/` (or copy the
@@ -210,3 +224,6 @@ from the live record proves that no conflict occurred.
 9. Where work runs in parallel, retain merge-conflict reports and link every
    hotspot to a remedy or a keep decision (rule 10); compare equivalent
    windows after remedies land.
+10. Add the repository's own icon (rule 11): a vector and a raster twin at a
+    conventional path, and a check that keeps framework-directory copies
+    derived from the one source of truth.
