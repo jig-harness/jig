@@ -21,6 +21,7 @@ import { isMapping } from "../../../../shared/config-layers.ts";
 import { failed, ok, type Outcome } from "../../../../shared/outcome.ts";
 import {
   type FailureClass,
+  failureOf,
   OutboundError,
 } from "../../../../shared/outbound/failure.ts";
 import type { PostMergeState } from "../../../do-item/scripts/lib/post-merge.ts";
@@ -322,19 +323,28 @@ export class ArchiveReferenceError extends OutboundError {
     code: FailureClass,
     reason: string,
     check: ArchiveReferenceCheck,
-    source?: OutboundError,
+    source?: unknown,
   ) {
+    const sourceFailure = source === undefined ? undefined : failureOf(source);
     super(
       code,
       reason,
-      source === undefined
+      sourceFailure === undefined
         ? {}
         : {
-            until: source.until,
-            sent: source.sent,
-            retryAfterMs: source.retryAfterMs,
             cause: source,
-            noCredential: source.noCredential,
+            ...(sourceFailure.until === undefined
+              ? {}
+              : { until: sourceFailure.until }),
+            ...(sourceFailure.sent === undefined
+              ? {}
+              : { sent: sourceFailure.sent }),
+            ...(sourceFailure.retryAfterMs === undefined
+              ? {}
+              : { retryAfterMs: sourceFailure.retryAfterMs }),
+            ...(sourceFailure.noCredential === undefined
+              ? {}
+              : { noCredential: sourceFailure.noCredential }),
           },
     );
     this.check = check;
@@ -346,7 +356,7 @@ async function archiveStatus(
   lookup: (key: string) => Promise<{ archivedAt?: string | null } | null>,
 ): Promise<
   | { issue: { archivedAt?: string | null } }
-  | { failure: ArchiveReferenceFailure; source?: OutboundError }
+  | { failure: ArchiveReferenceFailure; source?: unknown }
 > {
   try {
     const issue = await lookup(key);
@@ -356,12 +366,11 @@ async function archiveStatus(
       };
     return { issue };
   } catch (error) {
-    if (error instanceof OutboundError)
-      return {
-        failure: { key, code: error.code, reason: error.message },
-        source: error,
-      };
-    throw error;
+    const failure = failureOf(error);
+    return {
+      failure: { key, code: failure.code, reason: failure.reason },
+      source: error,
+    };
   }
 }
 
@@ -403,7 +412,7 @@ export async function archivedReferences(
   const failures: ArchiveReferenceFailure[] = [];
   let firstFailure: {
     failure: ArchiveReferenceFailure;
-    source?: OutboundError;
+    source?: unknown;
   } | null = null;
   if (referenceMarker(facts) !== null) {
     for (const link of facts.links ?? []) {

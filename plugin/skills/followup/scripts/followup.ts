@@ -141,6 +141,7 @@ import { type ForgeRead, readDeployRun, STUCK_AFTER_MS } from "./lib/deploy.ts";
 import { renderSettled, settle } from "./lib/settle.ts";
 import {
   ArchiveReferenceError,
+  type ArchiveReferenceCheck,
   archivedReferences,
   issueOf,
   referencedItems,
@@ -570,24 +571,17 @@ async function referencesCommand(args: string[]): Promise<number> {
           "the Linear tracker does not provide the bounded archive-status read",
         );
       const signal = AbortSignal.timeout(REFERENCE_STATUS_TIMEOUT_MS);
-      const read = await archivedReferences(run.facts, (key) =>
-        archiveStatus.call(tracker, key, signal),
-      ).catch((error: unknown) => {
-        if (error instanceof ArchiveReferenceError) {
-          const current = must(readRun(dir, run.pr), 2);
-          if (
-            current.startedAt === run.startedAt &&
-            current.facts.mergeSha === run.facts.mergeSha
-          )
-            writeRun(dir, {
-              ...current,
-              archivedReferences: error.check.archived,
-              archiveReferenceFailures: error.check.failures,
-            });
-        }
-        const { code, line } = failureExit(error);
-        failFrom(error, code, `followup: ${line}`);
-      });
+      let read: ArchiveReferenceCheck;
+      let readFailure: ArchiveReferenceError | null = null;
+      try {
+        read = await archivedReferences(run.facts, (key) =>
+          archiveStatus.call(tracker, key, signal),
+        );
+      } catch (error) {
+        if (!(error instanceof ArchiveReferenceError)) throw error;
+        read = error.check;
+        readFailure = error;
+      }
       run.archivedReferences = read.archived;
       run.archiveReferenceFailures = read.failures;
       const current = must(readRun(dir, run.pr), 2);
@@ -604,6 +598,19 @@ async function referencesCommand(args: string[]): Promise<number> {
         archivedReferences: run.archivedReferences,
         archiveReferenceFailures: run.archiveReferenceFailures,
       });
+      if (readFailure !== null) {
+        const { code, line } = failureExit(readFailure);
+        console.log(
+          formatJson(
+            referencedItems(
+              run.facts,
+              run.archivedReferences,
+              run.archiveReferenceFailures,
+            ),
+          ),
+        );
+        failFrom(readFailure, code, `followup: ${line}`);
+      }
     }
   }
   console.log(

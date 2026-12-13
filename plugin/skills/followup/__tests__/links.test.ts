@@ -162,6 +162,42 @@ describe("only a closing link moves an item the merge names", () => {
     expect(calls).toEqual(["ABC-124", "ABC-125"]);
   });
 
+  test("records an unclassified lookup throw and continues the scan", async () => {
+    const merged = mergeFacts(
+      facts.itemOf(
+        linear(),
+        "Closes ABC-123. References ABC-124 and ABC-125",
+        BRANCH,
+      ),
+    );
+    const calls: string[] = [];
+    const lookup = async (key: string) => {
+      calls.push(key);
+      if (key === "ABC-124") {
+        const error = new Error("lookup timed out");
+        error.name = "TimeoutError";
+        throw error;
+      }
+      return { archivedAt: "2026-01-15" };
+    };
+    await expect(
+      itemStatus.archivedReferences(merged, lookup),
+    ).rejects.toMatchObject({
+      code: "unreachable",
+      check: {
+        archived: ["ABC-125"],
+        failures: [
+          {
+            key: "ABC-124",
+            code: "unreachable",
+            reason: "lookup timed out",
+          },
+        ],
+      },
+    });
+    expect(calls).toEqual(["ABC-124", "ABC-125"]);
+  });
+
   test("the same branch with a closing keyword still plans the post-merge state", () => {
     const read = facts.itemOf(linear(), "Closes ABC-123", BRANCH);
     expect(read.items).toEqual([{ key: "ABC-123", source: "description" }]);

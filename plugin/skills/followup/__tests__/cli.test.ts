@@ -209,6 +209,12 @@ console.log(JSON.stringify({ data: { issue: null } }));
       LINEAR_API_TOKEN: "",
     });
     expectSpawnExit(refs, 10);
+    expect(JSON.parse(refs.stdout)).toEqual([
+      expect.objectContaining({
+        key: "ENG-404",
+        reason: "archive status unread (not-found): Issue ENG-404 not found",
+      }),
+    ]);
     const run = readRun(root, 7);
     expect(run.ok && run.value.archiveReferenceFailures).toEqual([
       {
