@@ -24,18 +24,24 @@
  * (`pruneLaunches`). Best effort: a row that cannot be written never keeps
  * the launch's exit from being recorded.
  */
+import { normalizeRoleKey } from "../../shared/agent-harness/role-key.ts";
+import type { PickupDelegation } from "../../shared/closing-report.ts";
 import { swallow } from "../../shared/errors.ts";
 import type { PassUsage } from "../../shared/outbound/provider-cost.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import { stateRoot } from "../receipts.ts";
 import type { LaunchRecord } from "./launches.ts";
 import type { SubagentUsage } from "./provider-usage.ts";
+import { releaseOf } from "./release.ts";
 import type { Ran } from "./run-stage.ts";
 import { PASS_USAGE_COLUMNS } from "./pass-usage-schema.ts";
 import { stateDb } from "./state.ts";
 
 /** How much of a pass's usage its row holds. */
 export type UsageRead = "complete" | "partial" | "unavailable";
+
+/** Whether a pickup delegated its implementation, implemented in its own session, or could not be established. */
+export type PassDelegation = "delegated" | "in-session" | "unknown";
 
 /** How a pass ended, as a class a report groups by. */
 export type PassOutcome =
@@ -55,6 +61,7 @@ export interface PassUsageRow {
   account: string;
   accountKind: "subscription" | "provider";
   harness: string;
+  /** The model the pass's own session ran on, read from its transcript; `null` when unavailable or unnamed, never filled in from the assigned route. */
   model: string | null;
   usage: UsageRead;
   /** The uncached input, or, with `usage: partial` and no cache counts, the whole input. */
@@ -72,6 +79,19 @@ export interface PassUsageRow {
   outcome: PassOutcome;
   exitCode: number | null;
   recordedAt: string;
+  /** The plugin release the launch ran under (`release.ts`); `null` when unknown or on pre-migration rows. */
+  release: string | null;
+  /** Optional skill variant identifier for comparing variants under one release; `null` when unset. */
+  skillVariant: string | null;
+  /** The assigned route's implementer agent (normalized role key), complexity tier, model and effort; `null` when no route was derived. */
+  routeAgent: string | null;
+  routeTier: string | null;
+  routeModel: string | null;
+  routeEffort: string | null;
+  /** For a pickup: whether it delegated implementation (`delegated`), implemented in its own session (`in-session`), or could not be established (`unknown`); `null` for non-pickups and pre-migration rows. */
+  delegation: PassDelegation | null;
+  /** Normalized subagent role when `delegation` is `delegated`; `null` otherwise. */
+  delegatedRole: string | null;
 }
 
 /** How a pass ended. */
@@ -126,12 +146,37 @@ function tokenColumns(usage: PassUsage | null, partial: boolean) {
   };
 }
 
+function nonEmpty(value: string | null | undefined): string | null {
+  return typeof value === "string" && value.trim() !== "" ? value : null;
+}
+
+/** Delegation columns for one pass: `null` for non-pickups, `unknown` for a pickup that did not report one. */
+function delegationColumns(
+  action: string,
+  delegation: PickupDelegation | null | undefined,
+): { delegation: PassDelegation | null; delegatedRole: string | null } {
+  if (action !== "pickup") return { delegation: null, delegatedRole: null };
+  if (delegation?.mode === "in-session")
+    return { delegation: "in-session", delegatedRole: null };
+  if (delegation?.mode === "delegated") {
+    const role = normalizeRoleKey(delegation.role);
+    if (role !== null) return { delegation: "delegated", delegatedRole: role };
+  }
+  return { delegation: "unknown", delegatedRole: null };
+}
+
 /** What a pass's row is built from. */
 export interface PassUsageInput {
   record: Pick<
     LaunchRecord,
     "id" | "repo" | "action" | "account" | "vendor" | "model" | "createdAt"
-  > & { provider?: unknown };
+  > &
+    Partial<
+      Pick<
+        LaunchRecord,
+        "release" | "effort" | "tier" | "routeAgent" | "skillVariant"
+      >
+    > & { provider?: unknown };
   ran: Pick<Ran, "code"> &
     Partial<
       Pick<
@@ -140,7 +185,13 @@ export interface PassUsageInput {
       >
     >;
   usage: PassUsage | null;
+  /** The model the pass's own session transcript named (excluding subagents); falls back to `usage?.model`, never to the assigned route. */
+  sessionModel?: string | null;
   subagents: SubagentUsage | null;
+  /** Skill variant override; defaults to `record.skillVariant`. */
+  skillVariant?: string | null;
+  /** For a pickup: the delegation reported in its agent-authored closing report; `null` or omitted records `unknown`. */
+  delegation?: PickupDelegation | null;
   billing: PassUsageRow["billing"];
   costMicros: number | null;
   /** The usage covers only part of the pass (steps that did not finish). */
@@ -151,6 +202,10 @@ export interface PassUsageInput {
 /** A pass's row, from what its end read. */
 export function passUsageRow(input: PassUsageInput): PassUsageRow {
   const { record, ran, usage, subagents } = input;
+  const ranModel =
+    input.sessionModel !== undefined
+      ? nonEmpty(input.sessionModel)
+      : nonEmpty(usage?.model);
   return {
     launch: record.id,
     repo: record.repo.toLowerCase(),
@@ -158,7 +213,7 @@ export function passUsageRow(input: PassUsageInput): PassUsageRow {
     account: record.account,
     accountKind: record.provider === undefined ? "subscription" : "provider",
     harness: record.vendor,
-    model: usage?.model ?? ran.model ?? record.model ?? null,
+    model: ranModel,
     ...tokenColumns(usage, input.partial === true),
     subagentTokens: usage === null ? null : (subagents?.tokens ?? null),
     subagentRoles: usage === null ? null : (subagents?.byRole ?? null),
@@ -168,6 +223,27 @@ export function passUsageRow(input: PassUsageInput): PassUsageRow {
     outcome: passOutcome(ran),
     exitCode: ran.code,
     recordedAt: isoFromMs(input.nowMs),
+    release: nonEmpty(record.release) ?? releaseOf() ?? null,
+    skillVariant:
+      input.skillVariant !== undefined
+        ? nonEmpty(input.skillVariant)
+        : nonEmpty(record.skillVariant),
+    // Stage settings are not a route. Keep every route column empty unless
+    // routing actually chose an implementer for this launch.
+    ...(normalizeRoleKey(record.routeAgent) === null
+      ? {
+          routeAgent: null,
+          routeTier: null,
+          routeModel: null,
+          routeEffort: null,
+        }
+      : {
+          routeAgent: normalizeRoleKey(record.routeAgent),
+          routeTier: nonEmpty(record.tier),
+          routeModel: nonEmpty(record.model),
+          routeEffort: nonEmpty(record.effort),
+        }),
+    ...delegationColumns(record.action, input.delegation),
   };
 }
 
@@ -207,6 +283,14 @@ export function recordPassUsage(
         row.outcome,
         row.exitCode,
         row.recordedAt,
+        row.release,
+        row.skillVariant,
+        row.routeAgent,
+        row.routeTier,
+        row.routeModel,
+        row.routeEffort,
+        row.delegation,
+        row.delegatedRole,
       );
     return result.changes > 0 ? "recorded" : "already";
   } catch (error) {
@@ -263,5 +347,13 @@ export function passUsageOf(
     outcome: row.outcome,
     exitCode: row.exit_code,
     recordedAt: row.recorded_at,
+    release: row.release,
+    skillVariant: row.skill_variant,
+    routeAgent: row.route_agent,
+    routeTier: row.route_tier,
+    routeModel: row.route_model,
+    routeEffort: row.route_effort,
+    delegation: row.delegation,
+    delegatedRole: row.delegated_role,
   };
 }

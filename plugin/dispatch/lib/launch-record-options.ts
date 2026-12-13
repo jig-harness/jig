@@ -78,8 +78,16 @@ function batchAndTierShapes(value: Record<string, unknown>): boolean {
   );
 }
 
-/** What a record keeps of a pickup's relaunch. */
-export interface RelaunchFields {
+/** Optional telemetry fields kept on a launch record for its pass-usage row (`pass-usage.ts`). */
+export interface LaunchTelemetryFields {
+  /** A pickup's routed implementer agent (`route.ts`), when derived; absent otherwise. */
+  routeAgent?: string | null;
+  /** The skill variant identifier the launch ran under; absent when none was set. */
+  skillVariant?: string | null;
+}
+
+/** What a record keeps of a pickup's relaunch and optional telemetry. */
+export interface RelaunchFields extends LaunchTelemetryFields {
   /** The source pickup and the head of its original tree (`pickup-relaunch.ts`). */
   relaunchOf?: string;
   relaunchHead?: string;
@@ -97,6 +105,8 @@ export function optionalLaunchFields(value: Record<string, unknown>): boolean {
     optionalProvider(value) &&
     [
       "agentId",
+      "routeAgent",
+      "skillVariant",
       "model",
       "effort",
       "command",
