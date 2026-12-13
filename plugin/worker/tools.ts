@@ -674,6 +674,20 @@ function buildOpenCodeCommand(input: HarnessCommandInput): HarnessCommandSpec {
 }
 
 /**
+ * The harness whose worker command a launch on `vendor` starts: Claude
+ * Code's or Codex's own, and OpenCode's for every other name, which is the
+ * fallback `buildHarnessCommand` runs for a harness Jig builds no command
+ * for.
+ */
+function workerCommandHarness(
+  vendor: string,
+): typeof claudeCode | typeof codex | typeof opencode {
+  if (vendor === claudeCode.name) return claudeCode;
+  if (vendor === codex.name) return codex;
+  return opencode;
+}
+
+/**
  * Build the harness CLI argv (and optional stdin payload) enforcing `--mode`
  * and `--tools` restrictions. Designed as a per-harness adapter boundary so
  * harness-specific capabilities can extend cleanly without callers naming vendors.
@@ -681,8 +695,9 @@ function buildOpenCodeCommand(input: HarnessCommandInput): HarnessCommandSpec {
 export function buildHarnessCommand(
   input: HarnessCommandInput,
 ): HarnessCommandSpec {
-  if (input.vendor === claudeCode.name) return buildClaudeCommand(input);
-  if (input.vendor === codex.name) return buildCodexCommand(input);
+  const harness = workerCommandHarness(input.vendor);
+  if (harness === claudeCode) return buildClaudeCommand(input);
+  if (harness === codex) return buildCodexCommand(input);
   return buildOpenCodeCommand(input);
 }
 
@@ -809,4 +824,25 @@ export function buildOpenCodePolicy(input: {
     globalPolicyJson: `${JSON.stringify(globalDoc, null, 2)}\n`,
     inlineConfigJson: JSON.stringify(inlineDoc),
   };
+}
+
+/**
+ * The OpenCode policy a worker launch on `vendor` gets, or `null` where the
+ * command it starts is not OpenCode's: Claude Code and Codex keep their
+ * worker to `--mode` on their own command line, where OpenCode's carries it
+ * only in this policy. A harness Jig builds no command for starts OpenCode's
+ * command (`workerCommandHarness`), so its worker gets this policy too.
+ */
+export function openCodePolicyFor(
+  vendor: string,
+  input: {
+    provider: string;
+    baseUrl: string | null;
+    mode: WorkerMode;
+    tools: readonly string[] | null;
+  },
+): { globalPolicyJson: string; inlineConfigJson: string } | null {
+  return workerCommandHarness(vendor) === opencode
+    ? buildOpenCodePolicy(input)
+    : null;
 }

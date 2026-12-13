@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerHarness } from "../../shared/agent-harness/index.ts";
+import { opencode } from "../../shared/agent-harness/opencode.ts";
 import { openSecretScope, rememberSecret } from "../../shared/credentials.ts";
 import { lockIdentity } from "../../shared/liveness.ts";
 import { fakeHarness } from "../../shared/__tests__/fake-harness.ts";
@@ -31,6 +32,7 @@ import {
   extractCitedPaths,
   extractOpenCodeText,
   hasReadOnlyShell,
+  openCodePolicyFor,
   parseBlockedResponse,
   parseClaudeJsonOutput,
   parseOpenCodeOutput,
@@ -297,6 +299,61 @@ describe("per-harness command and policy builders", () => {
       resource: "shell:*",
       effect: "deny",
     });
+  });
+
+  test("a harness whose worker command Jig does not build gets OpenCode's read-only policy", () => {
+    const remove = registerHarness(fakeHarness);
+    try {
+      const spec = buildHarnessCommand({
+        vendor: fakeHarness.name,
+        mode: "ro",
+        tools: null,
+        model: null,
+        effort: null,
+        title: "scout",
+        prompt: "inspect foo",
+      });
+      // The fallback runs OpenCode's command, so OpenCode's policy is what
+      // keeps that worker to `--mode ro`: the launch applies it for this
+      // harness as it does for OpenCode itself.
+      expect(spec.argv[0]).toBe(opencode.program);
+      const policy = openCodePolicyFor(fakeHarness.name, {
+        provider: "openrouter",
+        baseUrl: null,
+        mode: "ro",
+        tools: null,
+      });
+      if (policy === null) throw new Error("expected an OpenCode policy");
+      const globalDoc = JSON.parse(policy.globalPolicyJson) as {
+        policies: Array<{ action: string; resource: string; effect: string }>;
+      };
+      expect(globalDoc.policies).toContainEqual({
+        action: "tool.use",
+        resource: "shell:*",
+        effect: "deny",
+      });
+      expect(globalDoc.policies).toContainEqual({
+        action: "tool.use",
+        resource: "edit:*",
+        effect: "deny",
+      });
+    } finally {
+      remove();
+    }
+  });
+
+  test("a harness whose own worker command keeps the mode gets no OpenCode policy", () => {
+    const input = {
+      provider: "openrouter",
+      baseUrl: null,
+      mode: "ro" as const,
+      tools: null,
+    };
+    // Claude Code and Codex keep the worker to `--mode` on their own command
+    // line, where OpenCode's command carries it only in this policy.
+    expect(openCodePolicyFor("claude", input)).toBeNull();
+    expect(openCodePolicyFor("codex", input)).toBeNull();
+    expect(openCodePolicyFor("opencode", input)).not.toBeNull();
   });
 
   test("opencode --mode ro emits earliest-wins global policies and last-wins read-only permissions", () => {
