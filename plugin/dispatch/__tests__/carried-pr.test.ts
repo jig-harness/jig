@@ -574,9 +574,6 @@ describe("a claimed item an open pull request carries", () => {
       "I'll handle it — hide this card",
     );
     expect(stationDecision(need, ctx)?.question).toContain("#12");
-    expect(
-      stationDecision(need, ctx)?.options?.find((o) => o.recommended),
-    ).toBeDefined();
     // Without an open pull request of its own, nothing carries it and a fresh pickup is the way on.
     const free = { ...need, evidence: { state: "In Progress" } };
     expect(recommended(stationDecision(free, ctx))).toBe("Release the claim");

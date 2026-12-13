@@ -28,6 +28,17 @@ function tagPrefixAt(path: string): string | null {
   return null;
 }
 
+/** The tag `named` is recorded as: itself when it is already recorded, else the tag the repository's prefix makes of a bare version, unless that version is already recorded bare. */
+function recordedTag(repo: string, repoPath: string, named: string): string {
+  // A version already recorded, bare or prefixed, keeps its row: tag observation matches a bare row against the prefixed tag.
+  const prefix = hasReleaseNeed(repo, named) ? null : tagPrefixAt(repoPath);
+  if (prefix === null) return named;
+  const bare = bareVersionOf(named, prefix);
+  return bare !== null && hasReleaseNeed(repo, bare)
+    ? bare
+    : prefixedTag(named, prefix);
+}
+
 /** Reserve the release's filing, then attach the tracker item before completing the follow-up; `state`, the version's state in the tag plan, is kept for the release decision. A bare version is recorded as the tag the repository's prefix makes of it, unless it is already recorded bare. */
 export function releaseOwedMain(
   id: string,
@@ -43,17 +54,7 @@ export function releaseOwedMain(
     );
     return 2;
   }
-  // A version already recorded, bare or prefixed, keeps its row: tag observation matches a bare row against the prefixed tag.
-  const prefix = hasReleaseNeed(record.repo, named)
-    ? null
-    : tagPrefixAt(record.repoPath);
-  const bare = prefix === null ? null : bareVersionOf(named, prefix);
-  const tag =
-    prefix === null
-      ? named
-      : bare !== null && hasReleaseNeed(record.repo, bare)
-        ? bare
-        : prefixedTag(named, prefix);
+  const tag = recordedTag(record.repo, record.repoPath, named);
   if (!releaseTag(tag) || (item !== undefined && shapeOfKey(item) === null)) {
     console.error(
       "jig dispatch release-owed: expected a release tag and, when supplied, a canonical tracker item",
