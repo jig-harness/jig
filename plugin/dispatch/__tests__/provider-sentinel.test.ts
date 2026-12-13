@@ -32,6 +32,11 @@ it.skipIf(process.platform === "win32")(
     const scripts = mkdtempSync(join(tmpdir(), "provider-sentinel-scripts-"));
     const workspace = join(home, "workspace");
     mkdirSync(workspace);
+    const initialized = Bun.spawnSync(["git", "init", "--quiet", workspace], {
+      env: { ...process.env, HOME: home },
+      stderr: "pipe",
+    });
+    expectSpawnExit(initialized, 0);
     const credential = join(scripts, "credential.ts");
     writeFileSync(
       credential,

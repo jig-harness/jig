@@ -339,12 +339,16 @@ async function resolveLaunchCredential(
       "changed",
       `${record.account}'s provider directory cannot be claimed as Jig-owned`,
     );
-  const primary = await primaryCheckout(record.repoPath);
-  if (!primary.ok) return failed("changed", primary.failure.reason);
-  const trustPaths =
-    record.workspace === null
-      ? [primary.value]
-      : [primary.value, record.workspace.path];
+  const trustMode = harnessNamed(account.vendor)?.environment.workspaceTrust;
+  let trustPaths: readonly string[] = [];
+  if (trustMode !== undefined) {
+    const primary = await primaryCheckout(record.repoPath);
+    if (!primary.ok) return failed("changed", primary.failure.reason);
+    trustPaths =
+      record.workspace === null
+        ? [primary.value]
+        : [primary.value, record.workspace.path];
+  }
   const profile = writeProfile(
     record.account,
     account,
