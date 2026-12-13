@@ -28,9 +28,9 @@ import {
   type WorkerModelSpend,
   type WorkerRoleSpend,
   type WorkerSpend,
-  type WorkerStatus,
+  type WorkerOutcome,
   type WorkerSummary,
-  type WorkerTokens,
+  type WorkerTokenTotals,
   type WorkerUsageRead,
 } from "../../shared/capacity/snapshot.ts";
 import { isMapping } from "../../shared/config-layers.ts";
@@ -47,12 +47,12 @@ export function workerTelemetryPath(dir: string): string {
 /** One brief as its telemetry record reads. */
 export interface WorkerBrief {
   role: string;
-  status: WorkerStatus;
+  status: WorkerOutcome;
   usage: WorkerUsageRead;
   account: string | null;
   provider: string | null;
   model: string;
-  tokens: WorkerTokens;
+  tokens: WorkerTokenTotals;
   costMicros: number | null;
   wallMs: number;
 }
@@ -87,14 +87,14 @@ function nameOrNull(
   return NAME_SHAPE.test(name) ? name : null;
 }
 
-function tokensOf(record: Record<string, unknown>): WorkerTokens | null {
-  const tokens: Partial<WorkerTokens> = {};
+function tokensOf(record: Record<string, unknown>): WorkerTokenTotals | null {
+  const tokens: Partial<WorkerTokenTotals> = {};
   for (const [field, key] of TOKEN_FIELDS) {
     const value = countOrNull(record[key]);
     if (value === undefined) return null;
     tokens[field] = value;
   }
-  return tokens as WorkerTokens;
+  return tokens as WorkerTokenTotals;
 }
 
 /** The brief a parsed line records, or why it is not a worker record. */
@@ -105,7 +105,7 @@ function briefOf(
   const { role, status, usage } = record;
   if (typeof role !== "string" || !NAME_SHAPE.test(role))
     return "names no role";
-  if (!WORKER_STATUSES.includes(status as WorkerStatus))
+  if (!WORKER_STATUSES.includes(status as WorkerOutcome))
     return "has no worker status";
   if (!WORKER_USAGE_READS.includes(usage as WorkerUsageRead))
     return "does not say how its usage was read";
@@ -116,7 +116,7 @@ function briefOf(
     return "holds a count that is not a count";
   return {
     role,
-    status: status as WorkerStatus,
+    status: status as WorkerOutcome,
     usage: usage as WorkerUsageRead,
     account: nameOrNull(record.account, names),
     provider: nameOrNull(record.provider),

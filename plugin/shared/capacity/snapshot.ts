@@ -205,7 +205,7 @@ export const WORKER_STATUSES = [
   "timeout",
   "refused",
 ] as const;
-export type WorkerStatus = (typeof WORKER_STATUSES)[number];
+export type WorkerOutcome = (typeof WORKER_STATUSES)[number];
 
 /** How completely a worker read a brief's token counts. */
 export const WORKER_USAGE_READS = [
@@ -219,7 +219,7 @@ export type WorkerUsageRead = (typeof WORKER_USAGE_READS)[number];
  * The tokens a group of briefs reported, each the sum over the briefs that
  * reported it, and `null` when none did: an unknown count is never a zero.
  */
-export interface WorkerTokens {
+export interface WorkerTokenTotals {
   input: number | null;
   cacheWrite: number | null;
   cacheRead: number | null;
@@ -230,10 +230,10 @@ export interface WorkerTokens {
 export interface WorkerSpend {
   briefs: number;
   /** Briefs by how each ended. */
-  outcomes: Record<WorkerStatus, number>;
+  outcomes: Record<WorkerOutcome, number>;
   /** Briefs by how completely their token counts were read; a token total is a floor while any is `partial` or `unavailable`. */
   usage: Record<WorkerUsageRead, number>;
-  tokens: WorkerTokens;
+  tokens: WorkerTokenTotals;
   /** What the priced briefs cost, in millionths of a US dollar; `null` when none was priced. */
   costMicros: number | null;
   /** Briefs whose cost is in `costMicros`. */
