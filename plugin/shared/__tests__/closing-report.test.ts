@@ -391,4 +391,43 @@ describe("closingReportOf", () => {
     expect(isClosingReport(BASE)).toBe(true);
     expect(isClosingReport({ ...BASE, schema: "x" })).toBe(false);
   });
+
+  it("checks pickup delegation modes and redacts the delegated role", () => {
+    expect(
+      problems({
+        ...BASE,
+        delegation: { mode: "delegated", role: "Backend Agent" },
+      }),
+    ).toEqual([]);
+    expect(problems({ ...BASE, delegation: { mode: "in-session" } })).toEqual(
+      [],
+    );
+    expect(problems({ ...BASE, delegation: { mode: "delegated" } })).toEqual([
+      "$.delegation.role: is required when mode is delegated",
+    ]);
+    expect(
+      problems({ ...BASE, delegation: { mode: "delegated", role: "   " } }),
+    ).toEqual(["$.delegation.role: must be a non-empty string"]);
+    expect(
+      problems({
+        ...BASE,
+        delegation: { mode: "in-session", role: "general-purpose" },
+      }),
+    ).toEqual(["$.delegation.role: is only for mode delegated"]);
+    expect(problems({ ...BASE, delegation: { mode: "unknown" } })).toEqual([
+      "$.delegation.mode: must be one of delegated, in-session",
+    ]);
+    const redacted = closingReportOf(
+      JSON.stringify({
+        ...BASE,
+        delegation: { mode: "delegated", role: "agent dev@example.test" },
+      }),
+    );
+    expect(redacted.ok).toBe(true);
+    if (redacted.ok)
+      expect(redacted.value.delegation).toEqual({
+        mode: "delegated",
+        role: "agent <redacted>",
+      });
+  });
 });
