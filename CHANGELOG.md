@@ -404,6 +404,12 @@ changes are marked **Breaking** and say what a consumer changes.
 - M0's skill-invocation fallback gate recognizes generated-file exemption banners
   within the first 5 lines after a leading frontmatter block of any length.
 
+## [0.412.1] - 2026-12-13
+
+### Fixed
+
+- A delegated merge that recorded a mismatch is no longer retried: a later refusal on the same attempt is treated as a sent outcome, so that pull request's head stays fenced. A refusal on that attempt also keeps the host's pending unverified merge in place, so another pull request cannot merge on this host before the mismatch is answered. **Consumer action:** none.
+
 ## [0.412.0] - 2026-12-13
 
 ### Added
@@ -14898,7 +14904,8 @@ warns.**
 - First packaged release of the `resolve-review-comments` skill, installed per
   worktree from a pinned release.
 
-[Unreleased]: https://github.com/jig-harness/jig/compare/v0.412.0...HEAD
+[Unreleased]: https://github.com/jig-harness/jig/compare/v0.412.1...HEAD
+[0.412.1]: https://github.com/jig-harness/jig/compare/v0.412.0...v0.412.1
 [0.412.0]: https://github.com/jig-harness/jig/compare/v0.411.0...v0.412.0
 [0.411.0]: https://github.com/jig-harness/jig/compare/v0.410.2...v0.411.0
 [0.410.2]: https://github.com/jig-harness/jig/compare/v0.410.1...v0.410.2
