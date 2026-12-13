@@ -9,8 +9,8 @@
  * (`runtime/verbs.ts`: install, uninstall, upgrade, doctor, status, receipts,
  * run) act on them through one interface. Beside them it registers the
  * commands that run and exit with nothing to install, `jig ask`
- * (`ask/component.ts`), `jig send` (`send/component.ts`) and `jig budget`
- * (`budget/component.ts`).
+ * (`ask/component.ts`), `jig send` (`send/component.ts`), `jig budget`
+ * (`budget/component.ts`) and `jig worker` (`worker/component.ts`).
  *
  * Command parsers (`command.ts` / `runtime/verb-commands.ts`) and component
  * implementations (`component.ts`) are loaded lazily by top-level subcommand
@@ -33,6 +33,7 @@ const COMMAND_NAMES = [
   "ask",
   "send",
   "budget",
+  "worker",
 ] as const;
 type CommandName = (typeof COMMAND_NAMES)[number];
 
@@ -69,6 +70,8 @@ async function loadCommandParser(name: CommandName): Promise<AnyCommandParser> {
       return (await import("./send/command.ts")).sendCommand;
     case "budget":
       return (await import("./budget/command.ts")).budgetCommand;
+    case "worker":
+      return (await import("./worker/command.ts")).workerCommand;
   }
 }
 
@@ -103,6 +106,9 @@ async function loadCommandComponent(
     case "budget":
       return (await import("./budget/component.ts"))
         .budgetComponent as CommandComponent;
+    case "worker":
+      return (await import("./worker/component.ts"))
+        .workerComponent as CommandComponent;
   }
 }
 
@@ -127,7 +133,7 @@ async function runOptique<T>(
     import("./shared/command-line.ts"),
   ]);
   return runParser(parser, "jig", argv, {
-    brief: message`Jig's machine-level tools: resource collection and the dispatcher, the commands that install, upgrade, check, remove, report on and run them, asking a station of the line where it stands, and telling it what to do.`,
+    brief: message`Jig's machine-level tools: resource collection and the dispatcher, the commands that install, upgrade, check, remove, report on and run them, asking a station of the line where it stands, telling it what to do, and running isolated one-shot worker briefs.`,
     showChoices: true,
     help: {
       command: true,

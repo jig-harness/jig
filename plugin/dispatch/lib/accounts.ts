@@ -516,16 +516,17 @@ function unrecordedAccounts(
 const DEFAULT_WALL_BACKOFF_MS = 60 * 60_000;
 
 /** Effective wall on `account`: explicit walls, outside-consumer quota-failure reports, and reserve/unread holds. */
-function effectiveAccountWall(
+export function effectiveAccountWall(
   account: MachineAccount,
   nowMs: number,
   root: string | undefined,
   wallBackoffMs: number,
+  prune = true,
 ): Wall | null {
   const walls: Wall[] = [];
-  const explicit = accountWall(account, nowMs, root);
+  const explicit = accountWall(account, nowMs, root, prune);
   if (explicit !== null) walls.push(explicit);
-  const outside = outsideQuotaWall(account, nowMs, wallBackoffMs, root);
+  const outside = outsideQuotaWall(account, nowMs, wallBackoffMs, root, prune);
   if (outside !== null) walls.push(outside);
   if (isSharedAccount(account) || hasReserve(account)) {
     const reading = readSubscriptionUsage(account);
