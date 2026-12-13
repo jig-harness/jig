@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { UsageRead } from "../dispatch/lib/pass-usage.ts";
 
-export const WORKER_MODES = ["ro", "patch", "inplace"] as const;
+const WORKER_MODES = ["ro", "patch", "inplace"] as const;
 export type WorkerMode = (typeof WORKER_MODES)[number];
 
 export type WorkerStatus = "ok" | "blocked" | "failed" | "timeout" | "refused";

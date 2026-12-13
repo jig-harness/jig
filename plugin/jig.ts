@@ -71,7 +71,7 @@ async function loadCommandParser(name: CommandName): Promise<AnyCommandParser> {
     case "budget":
       return (await import("./budget/command.ts")).budgetCommand;
     case "worker":
-      return (await import("./worker/cli.ts")).workerCommand;
+      return (await import("./worker/command.ts")).workerCommand;
   }
 }
 

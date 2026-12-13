@@ -3,109 +3,12 @@
  */
 import { ExitError } from "../shared/cli.ts";
 import { USAGE_EXIT } from "../shared/command-line.ts";
-import {
-  choice,
-  command,
-  constant,
-  flag,
-  type InferValue,
-  message,
-  multiple,
-  object,
-  option,
-  optional,
-  or,
-  runParser,
-  string,
-  withDefault,
-} from "../shared/vendor/optique.mjs";
+import { runParser } from "../shared/vendor/optique.mjs";
+import { type WorkerArguments, workerCommand } from "./command.ts";
 import { checkWorkerCommand, runWorkerCommand } from "./runner.ts";
-import { WORKER_MODES, type WorkerCheckResult } from "./types.ts";
+import type { WorkerCheckResult } from "./types.ts";
 
-const runSubcommand = command(
-  "run",
-  object({
-    subcommand: constant("run"),
-    role: option("--role", string({ metavar: "ROLE" }), {
-      description: message`Configured worker role (for example scout, review, implement).`,
-    }),
-    mode: optional(
-      option("--mode", choice(WORKER_MODES, { metavar: "MODE" }), {
-        description: message`Execution mode: ro, patch, or inplace (inferred for scout, review, implement; required for custom roles).`,
-      }),
-    ),
-    timeout: optional(
-      option("--timeout", string({ metavar: "DURATION" }), {
-        description: message`Per-brief hard timeout (for example 180s, 4m).`,
-      }),
-    ),
-    dir: optional(
-      option("--dir", string({ metavar: "PATH" }), {
-        description: message`Target repository directory (defaults to current working directory).`,
-      }),
-    ),
-    tools: optional(
-      option("--tools", string({ metavar: "LIST" }), {
-        description: message`Comma-separated tool allowlist (in --mode ro may only narrow Read,Grep,Glob).`,
-      }),
-    ),
-    keep: withDefault(
-      flag("--keep", {
-        description: message`Preserve this run's transient inbox/outbox directory from TTL auto-reaping.`,
-      }),
-      false,
-    ),
-    tag: optional(
-      option("--tag", string({ metavar: "LABEL" }), {
-        description: message`Optional telemetry tag recorded as rework_tag.`,
-      }),
-    ),
-    briefs: multiple(
-      option("--brief", string({ metavar: "FILE" }), {
-        description: message`Path to a Markdown brief file (repeatable for parallel fan-out).`,
-      }),
-    ),
-  }),
-  {
-    brief: message`Run one or more isolated, one-shot worker briefs for a configured role.`,
-  },
-);
-
-const checkSubcommand = command(
-  "check",
-  object({
-    subcommand: constant("check"),
-    role: option("--role", string({ metavar: "ROLE" }), {
-      description: message`Configured worker role to probe.`,
-    }),
-    dir: optional(
-      option("--dir", string({ metavar: "PATH" }), {
-        description: message`Target repository directory (defaults to current working directory).`,
-      }),
-    ),
-    json: withDefault(
-      flag("--json", {
-        description: message`Emit machine-readable JSON output.`,
-      }),
-      false,
-    ),
-  }),
-  {
-    brief: message`Check role availability and repository admission without resolving credentials or spawning a worker.`,
-  },
-);
-
-export const workerCommand = command(
-  "worker",
-  withDefault(or(runSubcommand, checkSubcommand), {
-    subcommand: "help" as const,
-  }),
-  {
-    brief: message`Run isolated one-shot subagent briefs on configured host worker accounts.`,
-  },
-);
-
-export type WorkerArguments = InferValue<typeof workerCommand>;
+export { type WorkerArguments, workerCommand };
 
 function printWorkerHelp(): number {
   const shown = runParser(workerCommand, "jig", ["worker", "--help"], {
