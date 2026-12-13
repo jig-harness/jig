@@ -31,7 +31,7 @@ import { resolve } from "node:path";
 import { credentialKey } from "./budget.ts";
 import { apiRoute, VALUED } from "./gh-route.ts";
 import { githubToken } from "./github-credential.ts";
-import { gitIdentityEnv } from "../git-env.ts";
+import { gitConfigEnvOverride, gitIdentityEnv } from "../git-env.ts";
 import { swallow } from "../errors.ts";
 import { currentMs } from "../time.ts";
 
@@ -211,6 +211,28 @@ export function originRepo(dir: string): string | null {
   const known = origins.get(at);
   if (known !== undefined && currentMs() - known.at < ORIGIN_TTL_MS)
     return known.repo;
+  const repo = readOriginRepo(at);
+  return repo === null ? null : keep(at, repo);
+}
+
+/**
+ * The repository the client addresses in `dir` read from this invocation's
+ * Git context: no reuse of an earlier answer, so a changed remote or
+ * `gh repo set-default` is seen at once. `null` when the read cannot be
+ * faithful — no remote, an unreadable one, or an environment that moves
+ * Git's repository or configuration discovery — so the caller can leave the
+ * command to `gh` itself.
+ */
+export function originRepoFresh(
+  dir: string,
+  env: Record<string, string | undefined> = process.env,
+): string | null {
+  if (gitConfigEnvOverride(env)) return null;
+  return readOriginRepo(resolve(dir));
+}
+
+/** One uncached read of the repository `dir` addresses: the resolved remote, else `origin`. */
+function readOriginRepo(at: string): string | null {
   let remote = "origin";
   const resolved = gitConfig(at, [
     "--get-regexp",
@@ -223,12 +245,12 @@ export function originRepo(dir: string): string | null {
     if (match[2] === "base") remote = match[1] ?? remote;
     else {
       const named = repoOfName(match[2]);
-      if (named !== null) return keep(at, named);
+      if (named !== null) return named;
     }
   }
   const url = gitConfig(at, ["--get", `remote.${remote}.url`]);
   if (url === null) return null;
-  return keep(at, repoOfRemote(url));
+  return repoOfRemote(url);
 }
 
 /** Remember `repo` as the answer for `at`, dropping the oldest entry past the bound. */

@@ -349,7 +349,7 @@ describe("gh-direct-fetch integration over real loopback HTTP", () => {
     }
   });
 
-  it("caches gh auth token across concurrent calls, refreshes once on 401, and falls back when auth fails", async () => {
+  it("caches gh auth token across concurrent calls, reports a 401 without a second request, and falls back when auth fails", async () => {
     let activeToken = "token-v1";
     let authCalls = 0;
     let authFail = false;
@@ -405,18 +405,26 @@ describe("gh-direct-fetch integration over real loopback HTTP", () => {
       expect([a.code, b.code, c.code]).toEqual([0, 0, 0]);
       expect(authCalls).toBe(1);
 
-      // Token rotation triggers one 401 refresh and retries cleanly.
+      // A rotated token answers 401: one admitted request, no in-flight retry.
       activeToken = "token-v2";
-      const rotated = await wrapped(["api", "repos/acme/widgets/pulls/4"], {
+      const stale = await wrapped(["api", "repos/acme/widgets/pulls/4"], {
         env,
       });
-      expect(rotated.code).toBe(0);
+      expect(stale.code).toBe(1);
+      expect(stale.stderr).toContain("Bad credentials");
+      expect(authCalls).toBe(1);
+
+      // The stale token was forgotten, so the next call probes again.
+      const recovered = await wrapped(["api", "repos/acme/widgets/pulls/5"], {
+        env,
+      });
+      expect(recovered.code).toBe(0);
       expect(authCalls).toBe(2);
 
       // Failed `gh auth token` falls back cleanly to CLI.
       resetDirectFetchAuthCache();
       authFail = true;
-      const fallback = await wrapped(["api", "repos/acme/widgets/pulls/5"], {
+      const fallback = await wrapped(["api", "repos/acme/widgets/pulls/6"], {
         env,
       });
       expect(fallback.stdout).toBe("cli-fallback");
@@ -485,6 +493,157 @@ describe("gh-direct-fetch integration over real loopback HTTP", () => {
       expect(stopped.timedOut).toBe(false);
     } finally {
       server.stop(true);
+    }
+  });
+
+  it("refuses a non-loopback API override and follows only same-origin redirects", async () => {
+    const cliCalls: string[][] = [];
+    const wrapped = withDirectGhFetch<Run, Opts>(async (argv) => {
+      cliCalls.push(argv);
+      return { code: 0, stdout: "cli-fallback", stderr: "", timedOut: false };
+    });
+
+    // A test seam is loopback only: another host never receives the token,
+    // and the call is left to the CLI.
+    const nonLoopback = await wrapped(["api", "repos/acme/widgets/pulls/1"], {
+      env: {
+        GH_TOKEN: "override-token",
+        JIG_GITHUB_TRANSPORT: "fetch",
+        JIG_GITHUB_API_URL: "https://evil.example.test",
+      },
+    });
+    expect(nonLoopback.stdout).toBe("cli-fallback");
+    expect(cliCalls).toHaveLength(1);
+
+    const requested: string[] = [];
+    const fetchStub = (async (input: string | URL | Request) => {
+      const url = new URL(
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url,
+      );
+      requested.push(url.href);
+      if (url.pathname === "/start") {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "/target" },
+        });
+      }
+      if (url.pathname === "/away") {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://evil.example.test/x" },
+        });
+      }
+      return Response.json({ ok: true });
+    }) as unknown as typeof fetch;
+    const env = {
+      GH_TOKEN: "redirect-token",
+      JIG_GITHUB_TRANSPORT: "fetch",
+      JIG_GITHUB_API_URL: "http://127.0.0.1:4444",
+    };
+    const redirecting = withDirectGhFetch<Run, Opts>(async () => {
+      throw new Error("should not call CLI");
+    }, fetchStub);
+
+    const sameOrigin = await redirecting(["api", "start"], { env });
+    expect(sameOrigin.code).toBe(0);
+    expect(JSON.parse(sameOrigin.stdout)).toEqual({ ok: true });
+    expect(requested).toEqual([
+      "http://127.0.0.1:4444/start",
+      "http://127.0.0.1:4444/target",
+    ]);
+
+    const offOrigin = await redirecting(["api", "away"], { env });
+    expect(offOrigin.code).toBe(1);
+    expect(offOrigin.stderr).toContain("refused off-origin redirect");
+    expect(requested).not.toContain("https://evil.example.test/x");
+  });
+
+  it("shares one deadline across the token probe and the request", async () => {
+    const abortable = async (
+      init: RequestInit | undefined,
+      ms: number,
+    ): Promise<Response> => {
+      const signal = init?.signal;
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, ms);
+        const abort = () => {
+          clearTimeout(timer);
+          reject(new DOMException("aborted", "AbortError"));
+        };
+        if (signal?.aborted) abort();
+        else signal?.addEventListener("abort", abort, { once: true });
+      });
+      return Response.json({ ok: true });
+    };
+    const wrapped = withDirectGhFetch<Run, Opts>(
+      async (argv) => {
+        if (argv[0] === "auth" && argv[1] === "token") {
+          await Bun.sleep(600);
+          return {
+            code: 0,
+            stdout: "deadline-token\n",
+            stderr: "",
+            timedOut: false,
+          };
+        }
+        throw new Error("should not call CLI");
+      },
+      (async (_input: string | URL | Request, init?: RequestInit) =>
+        abortable(init, 600)) as unknown as typeof fetch,
+    );
+    const configDir = mkdtempSync(join(tmpdir(), "gh-direct-deadline-"));
+    try {
+      const env = {
+        GH_CONFIG_DIR: configDir,
+        JIG_GITHUB_TRANSPORT: "fetch",
+        JIG_GITHUB_API_URL: "http://127.0.0.1:4444",
+      };
+      // The probe (600 ms) and the request (600 ms) together exceed the 1 s
+      // call budget: the request is cancelled at the same deadline, not given
+      // a fresh one.
+      const result = await wrapped(["api", "repos/acme/widgets/pulls/8"], {
+        env,
+        timeoutSec: 1,
+      });
+      expect(result.timedOut).toBe(true);
+      expect(result.code).toBe(124);
+    } finally {
+      rmSync(configDir, { recursive: true, force: true });
+      resetDirectFetchAuthCache();
+    }
+  });
+
+  it("gives the CLI fallback only the budget the token probe left", async () => {
+    let fallbackTimeout: number | undefined;
+    const wrapped = withDirectGhFetch<Run, Opts>(async (argv, opts) => {
+      if (argv[0] === "auth" && argv[1] === "token") {
+        await Bun.sleep(1_200);
+        return { code: 1, stdout: "", stderr: "nope\n", timedOut: false };
+      }
+      fallbackTimeout = opts.timeoutSec;
+      return { code: 0, stdout: "cli-fallback", stderr: "", timedOut: false };
+    });
+    const configDir = mkdtempSync(join(tmpdir(), "gh-direct-budget-"));
+    try {
+      const env = {
+        GH_CONFIG_DIR: configDir,
+        JIG_GITHUB_TRANSPORT: "fetch",
+        JIG_GITHUB_API_URL: "http://127.0.0.1:4444",
+      };
+      const result = await wrapped(["api", "repos/acme/widgets/pulls/9"], {
+        env,
+        timeoutSec: 5,
+      });
+      expect(result.stdout).toBe("cli-fallback");
+      expect(fallbackTimeout).toBeLessThan(5);
+      expect(fallbackTimeout).toBeGreaterThan(0);
+    } finally {
+      rmSync(configDir, { recursive: true, force: true });
+      resetDirectFetchAuthCache();
     }
   });
 

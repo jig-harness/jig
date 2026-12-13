@@ -33,6 +33,8 @@ const TOKEN_TTL_MS = 15 * 60_000;
 const NEGATIVE_TOKEN_TTL_MS = 60_000;
 const TOKEN_CACHE_MAX = 32;
 const AUTH_TIMEOUT_SEC = 10;
+const MAX_REDIRECTS = 10;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const RATE_LIMIT_RE = /rate limit/i;
 
 interface DirectFetchOptions extends DirectParseOptions {
@@ -175,12 +177,37 @@ function extractValidToken(res: GhRun): string | null {
   return line !== "" && !hasControlOrWhitespace(line) ? line : null;
 }
 
+/** Whole seconds left of `deadlineAt`; 0 once it is spent. */
+function remainingSec(deadlineAt: number): number {
+  return Math.max(0, Math.ceil((deadlineAt - currentMs()) / 1000));
+}
+
+/** Resolve `work` with `late` when `deadlineAt` passes first, so an awaited probe cannot outlive the call. */
+async function withinDeadline<T>(
+  work: Promise<T>,
+  deadlineAt: number,
+  late: T,
+): Promise<T> {
+  const leftMs = deadlineAt - currentMs();
+  if (leftMs <= 0) return late;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expiry = new Promise<T>((resolveLate) => {
+    timer = setTimeout(() => resolveLate(late), leftMs);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([work, expiry]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 function probeAuthToken<T extends GhRun, O>(
   cacheKey: string,
   host: string,
   scope: string | null,
   env: Env,
-  opts: DirectFetchOptions,
+  probeBudgetSec: number,
   cliRun: (argv: string[], options: O) => Promise<T>,
   rawOpts: O,
 ): Promise<string | null> {
@@ -190,10 +217,7 @@ function probeAuthToken<T extends GhRun, O>(
       : ["auth", "token", "--hostname", host];
   const tokenEnv =
     scope !== null && !env.GH_REPO ? { ...env, GH_REPO: scope } : env;
-  const tokenTimeout = Math.min(
-    AUTH_TIMEOUT_SEC,
-    opts.timeoutSec ?? AUTH_TIMEOUT_SEC,
-  );
+  const tokenTimeout = Math.min(AUTH_TIMEOUT_SEC, probeBudgetSec);
   return cliRun(tokenArgs, {
     ...(rawOpts as Record<string, unknown>),
     env: tokenEnv,
@@ -223,6 +247,7 @@ async function resolveAuthToken<T extends GhRun, O>(
   opts: DirectFetchOptions,
   cliRun: (argv: string[], options: O) => Promise<T>,
   rawOpts: O,
+  deadlineAt: number,
 ): Promise<{ token: string; fromEnv: boolean; cacheKey?: string } | null> {
   const envToken = githubToken(env);
   if (envToken !== null) return { token: envToken, fromEnv: true };
@@ -242,12 +267,19 @@ async function resolveAuthToken<T extends GhRun, O>(
       ? null
       : { token: cached.token, fromEnv: false, cacheKey };
   }
+  if (remainingSec(deadlineAt) <= 0) return null;
   let pending = tokenInFlight.get(cacheKey);
   if (pending === undefined) {
-    pending = probeAuthToken(cacheKey, host, scope, env, opts, cliRun, rawOpts);
+    // The probe is part of this call's budget: it may not spend the whole
+    // deadline and leave a later stage to start afresh.
+    const probeBudget = Math.max(1, remainingSec(deadlineAt));
+    pending = probeAuthToken(cacheKey, host, scope, env, probeBudget, cliRun, {
+      ...(rawOpts as Record<string, unknown>),
+      timeoutSec: probeBudget,
+    } as O);
     tokenInFlight.set(cacheKey, pending);
   }
-  const token = await pending;
+  const token = await withinDeadline(pending, deadlineAt, null);
   return token === null ? null : { token, fromEnv: false, cacheKey };
 }
 
@@ -533,6 +565,97 @@ function networkFailureResult<T extends GhRun>(
   };
 }
 
+function timeoutRunResult<T extends GhRun>(): T {
+  return makeRunResult<T>({
+    code: 124,
+    stdout: "",
+    stderr: "gh: i/o timeout\n",
+    timedOut: true,
+  });
+}
+
+function refusedRedirectResult<T extends GhRun>(reason: string): { result: T } {
+  return {
+    result: makeRunResult<T>({
+      code: 1,
+      stdout: "",
+      stderr: `gh: ${reason} (HTTP 422)\n`,
+      timedOut: false,
+      httpStatus: 422,
+    }),
+  };
+}
+
+async function consumeResponse<T extends GhRun>(
+  response: Response,
+  startedAt: number,
+  maxBytes: number,
+): Promise<
+  { response: Response; body: string; tookMs: number } | { result: T }
+> {
+  if (response.status === 304) {
+    await response.body?.cancel().catch((err) => {
+      swallow(err, "direct fetch ignores cancel error on 304 response");
+    });
+    return { response, body: "", tookMs: currentMs() - startedAt };
+  }
+  const read = await readBoundedBody(response, maxBytes);
+  if (!read.ok) {
+    return {
+      result: makeRunResult<T>({
+        code: 1,
+        stdout: "",
+        stderr: "gh: response exceeded max buffer\n",
+        timedOut: false,
+        bufferExceeded: true,
+        httpStatus: response.status,
+      }),
+    };
+  }
+  return { response, body: read.text, tookMs: currentMs() - startedAt };
+}
+
+type RedirectStep =
+  | { url: string; method: string; body: string | undefined }
+  | { refusal: string };
+
+/** The next hop of a redirect, or why it is refused (see `sendDirectRequest`). */
+function redirectStep(
+  response: Response,
+  location: string | null,
+  origin: string,
+  url: string,
+  method: string,
+  body: string | undefined,
+  hop: number,
+): RedirectStep {
+  if (hop >= MAX_REDIRECTS) return { refusal: "too many redirects" };
+  if (location === null || location.trim() === "") {
+    return { refusal: "redirect without a Location header" };
+  }
+  let next: URL;
+  try {
+    next = new URL(location, url);
+  } catch (err) {
+    swallow(err, "direct fetch refuses an unparseable redirect destination");
+    return { refusal: "invalid redirect destination" };
+  }
+  if (next.origin !== origin || next.username !== "" || next.password !== "") {
+    return { refusal: `refused off-origin redirect: ${next.origin}` };
+  }
+  return {
+    url: next.toString(),
+    method: response.status === 303 ? "GET" : method,
+    body: response.status === 303 ? undefined : body,
+  };
+}
+
+/**
+ * One HTTP request, following only redirects that stay on the request's own
+ * origin. `fetch` would otherwise follow a server's `Location` to loopback,
+ * an internal service or another origin, taking the Authorization header
+ * with it — past the check `buildAbsoluteRestRequest` made on the start URL.
+ */
 async function sendDirectRequest<T extends GhRun>(
   req: Extract<DirectApiRequest, { kind: "rest" | "graphql" }>,
   token: string,
@@ -545,33 +668,40 @@ async function sendDirectRequest<T extends GhRun>(
   const lifecycle = createAbortLifecycle(opts, deadlineAt);
   const startedAt = currentMs();
   const maxBytes = opts.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES;
+  const origin = new URL(req.url).origin;
+  let url = req.url;
+  let method: string = req.kind === "graphql" ? "POST" : "GET";
+  let body: string | undefined = req.kind === "graphql" ? req.body : undefined;
   try {
-    const response = await fetchImpl(req.url, {
-      method: req.kind === "graphql" ? "POST" : "GET",
-      headers: buildRequestHeaders(req, token),
-      signal: lifecycle.controller.signal,
-      ...(req.kind === "graphql" ? { body: req.body } : {}),
-    });
-    if (response.status === 304) {
-      await response.body?.cancel().catch((err) => {
-        swallow(err, "direct fetch ignores cancel error on 304 response");
+    for (let hop = 0; ; hop += 1) {
+      const response = await fetchImpl(url, {
+        method,
+        headers: buildRequestHeaders(req, token),
+        signal: lifecycle.controller.signal,
+        redirect: "manual",
+        ...(body === undefined ? {} : { body }),
       });
-      return { response, body: "", tookMs: currentMs() - startedAt };
+      if (!REDIRECT_STATUSES.has(response.status)) {
+        return await consumeResponse<T>(response, startedAt, maxBytes);
+      }
+      const location = response.headers.get("location");
+      await response.body?.cancel().catch((err) => {
+        swallow(err, "direct fetch ignores cancel error on redirect response");
+      });
+      const step = redirectStep(
+        response,
+        location,
+        origin,
+        url,
+        method,
+        body,
+        hop,
+      );
+      if ("refusal" in step) return refusedRedirectResult<T>(step.refusal);
+      url = step.url;
+      method = step.method;
+      body = step.body;
     }
-    const read = await readBoundedBody(response, maxBytes);
-    if (!read.ok) {
-      return {
-        result: makeRunResult<T>({
-          code: 1,
-          stdout: "",
-          stderr: "gh: response exceeded max buffer\n",
-          timedOut: false,
-          bufferExceeded: true,
-          httpStatus: response.status,
-        }),
-      };
-    }
-    return { response, body: read.text, tookMs: currentMs() - startedAt };
   } catch (error) {
     return networkFailureResult<T>(req.host, lifecycle.isTimedOut(), error);
   } finally {
@@ -585,59 +715,14 @@ interface ResolvedAuth {
   cacheKey?: string;
 }
 
-async function maybeRetryAfterAuthRefresh<T extends GhRun, O>(
+async function executeDirectRequest<T extends GhRun>(
   parsed: Extract<DirectApiRequest, { kind: "rest" | "graphql" }>,
   auth: ResolvedAuth,
-  argv: string[],
-  env: Env,
   directOpts: DirectFetchOptions,
-  cliRun: (argv: string[], opts: O) => Promise<T>,
-  rawOpts: O,
   fetchImpl: typeof fetch,
   deadlineAt: number,
-): Promise<T | null> {
-  if (
-    auth.fromEnv ||
-    auth.cacheKey === undefined ||
-    currentMs() + 250 >= deadlineAt
-  ) {
-    return null;
-  }
-  tokenCache.delete(auth.cacheKey);
-  const refreshed = await resolveAuthToken(
-    argv,
-    env,
-    directOpts,
-    cliRun,
-    rawOpts,
-  );
-  if (refreshed === null || refreshed.token === auth.token) return null;
-  const retry = await sendDirectRequest<T>(
-    parsed,
-    refreshed.token,
-    directOpts,
-    fetchImpl,
-    deadlineAt,
-  );
-  if ("result" in retry) return retry.result;
-  return toHttpRunResult<T>(parsed, retry.response, retry.body, retry.tookMs);
-}
-
-async function executeDirectRequest<
-  T extends GhRun,
-  O extends { timeoutSec?: number },
->(
-  parsed: Extract<DirectApiRequest, { kind: "rest" | "graphql" }>,
-  auth: ResolvedAuth,
-  argv: string[],
-  env: Env,
-  directOpts: DirectFetchOptions,
-  cliRun: (argv: string[], opts: O) => Promise<T>,
-  opts: O,
-  fetchImpl: typeof fetch,
 ): Promise<T> {
-  const deadlineAt =
-    currentMs() + Math.max(1, directOpts.timeoutSec ?? 30) * 1000;
+  if (remainingSec(deadlineAt) <= 0) return timeoutRunResult<T>();
   const attempt = await sendDirectRequest<T>(
     parsed,
     auth.token,
@@ -646,22 +731,13 @@ async function executeDirectRequest<
     deadlineAt,
   );
   if ("result" in attempt) return attempt.result;
-
-  if (attempt.response.status === 401) {
-    const retried = await maybeRetryAfterAuthRefresh(
-      parsed,
-      auth,
-      argv,
-      env,
-      directOpts,
-      cliRun,
-      opts,
-      fetchImpl,
-      deadlineAt,
-    );
-    if (retried !== null) return retried;
+  // One admitted request is one request: a 401 is reported as the failure it
+  // is, and the stale token is forgotten so the next governed call probes
+  // again. A retry would be a second request inside the first one's budget
+  // and ledger row (ADR-0021).
+  if (attempt.response.status === 401 && auth.cacheKey !== undefined) {
+    tokenCache.delete(auth.cacheKey);
   }
-
   return toHttpRunResult<T>(
     parsed,
     attempt.response,
@@ -687,6 +763,10 @@ export function withDirectGhFetch<
     const directOpts = opts as DirectFetchOptions;
     const env = directOpts.env ?? process.env;
     if (!directFetchEnabled(env)) return cliRun(argv, opts);
+    // One deadline covers parsing (its fresh Git read), the token probe and
+    // the request; no later stage starts once it is spent.
+    const deadlineAt =
+      currentMs() + Math.max(1, directOpts.timeoutSec ?? 30) * 1000;
 
     const parsed = parseDirectApiCall(argv, env, directOpts);
     if (parsed === null) return cliRun(argv, opts);
@@ -700,18 +780,28 @@ export function withDirectGhFetch<
       });
     }
 
-    const auth = await resolveAuthToken(argv, env, directOpts, cliRun, opts);
-    if (auth === null) return cliRun(argv, opts);
-
-    return executeDirectRequest(
-      parsed,
-      auth,
+    const auth = await resolveAuthToken(
       argv,
       env,
       directOpts,
       cliRun,
       opts,
+      deadlineAt,
+    );
+    if (auth === null) {
+      // The token probe spent part of this call's budget; the fallback gets
+      // only what is left, and starts nothing once it is gone.
+      const left = remainingSec(deadlineAt);
+      if (left <= 0) return timeoutRunResult<T>();
+      return cliRun(argv, { ...opts, timeoutSec: left } as O);
+    }
+
+    return executeDirectRequest(
+      parsed,
+      auth,
+      directOpts,
       fetchImpl,
+      deadlineAt,
     );
   };
 }

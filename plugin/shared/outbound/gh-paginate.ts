@@ -142,7 +142,7 @@ function hostOf(
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
-/** Allowed loopback or https override origin for `JIG_GITHUB_API_URL`, or null when unset/invalid. */
+/** The loopback override origin for `JIG_GITHUB_API_URL`, or null when unset/invalid/not a test seam. */
 function overrideApiOrigin(
   env: Record<string, string | undefined>,
 ): string | null {
@@ -150,11 +150,10 @@ function overrideApiOrigin(
   if (raw === "" || !URL.canParse(raw)) return null;
   const at = new URL(raw);
   if (at.username !== "" || at.password !== "") return null;
-  if (at.protocol === "https:") return at.origin;
-  if (at.protocol === "http:" && LOOPBACK_HOSTS.has(at.hostname)) {
-    return at.origin;
-  }
-  return null;
+  // Only a loopback host may receive the credential; any other host would
+  // make the override a way to send the token to an unrelated server.
+  if (at.protocol !== "https:" && at.protocol !== "http:") return null;
+  return LOOPBACK_HOSTS.has(at.hostname) ? at.origin : null;
 }
 
 function nextLinkFor(

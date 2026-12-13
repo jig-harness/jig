@@ -8,7 +8,7 @@ import { swallow } from "../errors.ts";
 import { isRecord } from "../guards.ts";
 import { githubHost } from "./github-credential.ts";
 import { writesOrStreams } from "./github-fetch.ts";
-import { originRepo, repoOfName } from "./github-scope.ts";
+import { originRepoFresh, repoOfName } from "./github-scope.ts";
 
 export type Env = Record<string, string | undefined>;
 
@@ -64,14 +64,18 @@ interface RawFlags {
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
+/**
+ * The API base a `JIG_GITHUB_API_URL` override names, or `null` when it may
+ * not receive the token. An override is a controlled test seam: only a
+ * loopback host is accepted, so the credential can never be sent to an
+ * unrelated HTTPS server or an internal service.
+ */
 function parseOverrideApiBase(override: string): ApiBase | null {
   if (!URL.canParse(override)) return null;
   const at = new URL(override);
   if (at.username !== "" || at.password !== "") return null;
-  const allowed =
-    at.protocol === "https:" ||
-    (at.protocol === "http:" && LOOPBACK_HOSTS.has(at.hostname));
-  if (!allowed) return null;
+  if (!LOOPBACK_HOSTS.has(at.hostname)) return null;
+  if (at.protocol !== "https:" && at.protocol !== "http:") return null;
   const base = override.replace(/\/+$/, "");
   const graphqlUrl = /\/api\/v3$/.test(base)
     ? base.replace(/\/api\/v3$/, "/api/graphql")
@@ -239,7 +243,12 @@ function expandRepoPlaceholders(
   cwd: string | undefined,
 ): string | null {
   if (!text.includes("{owner}") && !text.includes("{repo}")) return text;
-  const slug = repoOfName(env.GH_REPO) ?? originRepo(cwd ?? process.cwd());
+  // The CLI resolves a placeholder from this invocation's Git context; a
+  // reused answer could name a repository the caller just stopped pointing
+  // at, so the direct path reads it afresh and otherwise leaves the call to
+  // the CLI.
+  const slug =
+    repoOfName(env.GH_REPO) ?? originRepoFresh(cwd ?? process.cwd(), env);
   if (slug === null) return null;
   const slash = slug.indexOf("/");
   if (slash <= 0) return null;

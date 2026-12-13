@@ -1,5 +1,6 @@
 import { definedFields } from "./defined-fields.ts";
 import { swallow } from "./errors.ts";
+import { gitConfigEnvOverride } from "./git-env.ts";
 import { revalidated, validatorCache } from "./outbound/cache.ts";
 /**
  * Cheap reads for polling loops.
@@ -148,30 +149,9 @@ export type PrLiveness =
   | { ok: true; state: "OPEN" | "CLOSED" | "MERGED"; head: string }
   | Extract<ConditionalGet, { ok: false }>;
 
-const GIT_CONFIG_ENV_OVERRIDES = new Set([
-  "GIT_DIR",
-  "GIT_COMMON_DIR",
-  "GIT_WORK_TREE",
-  "GIT_CONFIG",
-  "GIT_CONFIG_GLOBAL",
-  "GIT_CONFIG_SYSTEM",
-  "GIT_CONFIG_COUNT",
-  "GIT_CONFIG_PARAMETERS",
-  "GIT_CONFIG_NOSYSTEM",
-]);
 const MAX_GIT_CONFIG_BYTES = 256 * 1024;
 const MAX_GIT_POINTER_BYTES = 4096;
 const REPO_SCOPE_CACHE_MAX = 64;
-
-function hasGitConfigEnvOverride(
-  env: Record<string, string | undefined>,
-): boolean {
-  for (const [key, value] of Object.entries(env)) {
-    if (value === undefined || value === "") continue;
-    if (GIT_CONFIG_ENV_OVERRIDES.has(key.toUpperCase())) return true;
-  }
-  return false;
-}
 
 function readBoundedFile(path: string, maxBytes: number): string | null {
   try {
@@ -257,21 +237,177 @@ function readOptionalWorktreeConfig(gitDir: string): string | null {
   return readBoundedFile(worktreePath, MAX_GIT_CONFIG_BYTES);
 }
 
-function userGitConfigSignatures(
-  env: Record<string, string | undefined>,
-): [string, string] {
+/** A user-level config file's contents: "" when absent, null when present but unreadable. */
+function readUserGitConfig(path: string): string | null {
+  if (statSignature(path) === "missing") return "";
+  return readBoundedFile(path, MAX_GIT_CONFIG_BYTES);
+}
+
+function userGitConfigs(env: Record<string, string | undefined>): {
+  global: { path: string; text: string };
+  xdg: { path: string; text: string };
+} | null {
   const home = env.HOME || homedir();
-  const globalSig = home ? statSignature(join(home, ".gitconfig")) : "none";
-  const xdg = env.XDG_CONFIG_HOME || (home ? join(home, ".config") : "");
-  const xdgSig = xdg ? statSignature(join(xdg, "git", "config")) : "none";
-  return [globalSig, xdgSig];
+  const globalPath = home ? join(home, ".gitconfig") : "";
+  const xdgPath =
+    env.XDG_CONFIG_HOME !== undefined && env.XDG_CONFIG_HOME !== ""
+      ? join(env.XDG_CONFIG_HOME, "git", "config")
+      : home
+        ? join(home, ".config", "git", "config")
+        : "";
+  const global = globalPath === "" ? "" : readUserGitConfig(globalPath);
+  const xdg = xdgPath === "" ? "" : readUserGitConfig(xdgPath);
+  if (global === null || xdg === null) return null;
+  return {
+    global: { path: globalPath, text: global },
+    xdg: { path: xdgPath, text: xdg },
+  };
+}
+
+const MAX_INCLUDE_FILES = 64;
+const MAX_INCLUDE_DEPTH = 8;
+
+function resolveIncludePath(
+  raw: string,
+  dir: string,
+  home: string,
+): string | null {
+  let value = raw.trim();
+  if (value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1);
+  if (value === "") return null;
+  if (value === "~") return home;
+  if (value.startsWith("~/")) return join(home, value.slice(2));
+  // Another user's home, `~user/…`, is not resolved here; bypass instead.
+  if (value.startsWith("~")) return null;
+  return resolve(dir, value);
+}
+
+interface ConfigSection {
+  header: string | null;
+  lines: string[];
+}
+
+/** Split config text into its top-level lines and its `[section]` blocks. */
+function configSections(text: string): ConfigSection[] {
+  const sections: ConfigSection[] = [{ header: null, lines: [] }];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    const header = /^\[\s*([^\s\]]+)(?:\s+"[^"]*")?\s*\]$/.exec(line);
+    if (header !== null) {
+      sections.push({ header: header[1] ?? "", lines: [] });
+      continue;
+    }
+    sections[sections.length - 1]?.lines.push(line);
+  }
+  return sections;
+}
+
+/** The `path` values of an `[include]`/`[includeIf …]` section, or null when it names none. */
+function includeSectionPaths(
+  section: ConfigSection,
+  dir: string,
+  home: string,
+): string[] | null {
+  const paths: string[] = [];
+  for (const line of section.lines) {
+    if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
+    const pair = /^path\s*=\s*(.+)$/i.exec(line);
+    if (pair === null) continue;
+    const resolved = resolveIncludePath(pair[1] ?? "", dir, home);
+    if (resolved === null) return null;
+    paths.push(resolved);
+  }
+  return paths.length === 0 ? null : paths;
+}
+
+/** The top-level `include.path`/`includeIf.<cond>.path` values of a config text. */
+function inlineIncludePaths(
+  section: ConfigSection,
+  dir: string,
+  home: string,
+): string[] | null {
+  const paths: string[] = [];
+  for (const line of section.lines) {
+    if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
+    const match = /^include(?:if\.[^.=\s]+)?\.path\s*=\s*(.+)$/i.exec(line);
+    if (match === null) continue;
+    const resolved = resolveIncludePath(match[1] ?? "", dir, home);
+    if (resolved === null) return null;
+    paths.push(resolved);
+  }
+  return paths;
+}
+
+/**
+ * The paths config text loads through `include`/`includeIf`, resolved as git
+ * resolves them (a relative value against the including file's directory).
+ * `null` when a directive cannot be read exactly, so the caller bypasses
+ * memoisation rather than fingerprint a partial set.
+ */
+function includePathsIn(
+  text: string,
+  dir: string,
+  home: string,
+): string[] | null {
+  const paths: string[] = [];
+  for (const section of configSections(text)) {
+    if (section.header === null) {
+      const inline = inlineIncludePaths(section, dir, home);
+      if (inline === null) return null;
+      paths.push(...inline);
+      continue;
+    }
+    if (!/^include(?:if)?$/i.test(section.header)) continue;
+    const included = includeSectionPaths(section, dir, home);
+    if (included === null) return null;
+    paths.push(...included);
+  }
+  return paths;
+}
+
+/**
+ * The bytes of every file the given config texts include, recursively. An
+ * edit to an included remote or `gh-resolved` value changes none of the
+ * including files, so their contents must join the fingerprint. `null` when
+ * a dependency is unreadable or the set grows past its bounds.
+ */
+function includeDependencyBytes(
+  roots: readonly { text: string; dir: string }[],
+  home: string,
+): string | null {
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  const visit = (text: string, dir: string, depth: number): boolean => {
+    const paths = includePathsIn(text, dir, home);
+    if (paths === null) return false;
+    for (const path of paths) {
+      if (seen.has(path)) continue;
+      seen.add(path);
+      if (seen.size > MAX_INCLUDE_FILES || depth > MAX_INCLUDE_DEPTH) {
+        return false;
+      }
+      if (statSignature(path) === "missing") {
+        parts.push(`${path}\0missing`);
+        continue;
+      }
+      const content = readBoundedFile(path, MAX_GIT_CONFIG_BYTES);
+      if (content === null) return false;
+      parts.push(`${path}\0${content}`);
+      if (!visit(content, dirname(path), depth + 1)) return false;
+    }
+    return true;
+  };
+  for (const root of roots) {
+    if (!visit(root.text, root.dir, 0)) return null;
+  }
+  return parts.join("\0");
 }
 
 function gitConfigFingerprint(
   cwd: string,
   env: Record<string, string | undefined>,
 ): string | null {
-  if (hasGitConfigEnvOverride(env)) return null;
+  if (gitConfigEnvOverride(env)) return null;
   const dirs = locateGitDirs(cwd);
   if (dirs === null) return null;
   const configBytes = readBoundedFile(
@@ -281,7 +417,22 @@ function gitConfigFingerprint(
   if (configBytes === null) return null;
   const worktreeBytes = readOptionalWorktreeConfig(dirs.gitDir);
   if (worktreeBytes === null) return null;
-  const [globalSig, xdgSig] = userGitConfigSignatures(env);
+  const user = userGitConfigs(env);
+  if (user === null) return null;
+  const home = env.HOME || homedir();
+  const includeBytes = includeDependencyBytes(
+    [
+      { text: configBytes, dir: dirs.commonDir },
+      { text: worktreeBytes, dir: dirs.gitDir },
+      { text: user.global.text, dir: dirname(user.global.path) },
+      {
+        text: user.xdg.text,
+        dir: user.xdg.path === "" ? home : dirname(user.xdg.path),
+      },
+    ],
+    home,
+  );
+  if (includeBytes === null) return null;
   return createHash("sha256")
     .update(
       [
@@ -290,8 +441,9 @@ function gitConfigFingerprint(
         dirs.pointer,
         configBytes,
         worktreeBytes,
-        globalSig,
-        xdgSig,
+        user.global.text,
+        user.xdg.text,
+        includeBytes,
       ].join("\0"),
     )
     .digest("hex");

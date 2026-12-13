@@ -14,6 +14,8 @@ import { currentMs } from "./time.ts";
 interface CliIoScope {
   stdin: string | undefined;
   deadlineAt: number | undefined;
+  /** Aborts at `deadlineAt`, so work already under way is cancelled, not merely unwatched. */
+  signal: AbortSignal | undefined;
   env: NodeJS.ProcessEnv | undefined;
   onStdout: (chunk: string) => void;
   onStderr: (chunk: string) => void;
@@ -99,7 +101,11 @@ export interface InProcessCliResult {
 }
 
 function resolveRunScope<
-  O extends { timeoutSec?: number; env?: NodeJS.ProcessEnv },
+  O extends {
+    timeoutSec?: number;
+    env?: NodeJS.ProcessEnv;
+    signal?: AbortSignal;
+  },
 >(
   rawOpts: O,
 ): { expired: true; result: InProcessCliResult } | { expired: false; opts: O } {
@@ -119,7 +125,12 @@ function resolveRunScope<
     };
   }
   const effectiveEnv = effectiveCliEnv(rawOpts.env);
-  if (effective === rawOpts.timeoutSec && effectiveEnv === rawOpts.env) {
+  const signal = rawOpts.signal ?? cliIoStorage.getStore()?.signal;
+  if (
+    effective === rawOpts.timeoutSec &&
+    effectiveEnv === rawOpts.env &&
+    signal === rawOpts.signal
+  ) {
     return { expired: false, opts: rawOpts };
   }
   return {
@@ -128,6 +139,7 @@ function resolveRunScope<
       ...rawOpts,
       ...(effective === undefined ? {} : { timeoutSec: effective }),
       ...(effectiveEnv === undefined ? {} : { env: effectiveEnv }),
+      ...(signal === undefined ? {} : { signal }),
     },
   };
 }
@@ -209,18 +221,38 @@ export async function runCliInProcess(
   if (deadlineAt !== undefined && currentMs() >= deadlineAt) {
     return expiredCliResult();
   }
+  // The bound is enforced while the entry function runs: the scope's signal
+  // aborts every runner inside it at the deadline, so work already under way
+  // is cancelled rather than left running after the caller proceeds.
+  const controller =
+    deadlineAt === undefined ? undefined : new AbortController();
+  const timer =
+    controller === undefined
+      ? undefined
+      : setTimeout(
+          () => controller.abort(),
+          Math.max(1, (deadlineAt ?? 0) - currentMs()),
+        );
+  timer?.unref?.();
   const outChunks: string[] = [];
   const errChunks: string[] = [];
   const scope: CliIoScope = {
     stdin: opts.stdin,
     deadlineAt,
+    signal: controller?.signal,
     env: opts.env ?? parentScope?.env,
     onStdout: (chunk) => void outChunks.push(chunk),
     onStderr: makeStderrWriter(opts.stderr ?? "pipe", parentScope, errChunks),
   };
-  const code = await executeInCliScope(scope, fn);
-  const expired =
-    deadlineAt !== undefined && code !== 0 && currentMs() >= deadlineAt;
+  let code: number;
+  try {
+    code = await executeInCliScope(scope, fn);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+  // A late completion is not a success: work that outlived the bound answers
+  // as timed out whatever exit code it produced.
+  const expired = deadlineAt !== undefined && currentMs() >= deadlineAt;
   const stderr = errChunks.join("");
   return {
     code: expired ? 124 : code,

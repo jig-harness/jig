@@ -5,6 +5,7 @@ import { delimiter, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { createConditionalCache } from "../gh-conditional.ts";
+import { originRepo, originRepoFresh } from "../outbound/github-scope.ts";
 import { git as realGit, type RunResult } from "../proc.ts";
 
 const CLEAN_GIT_ENV = Object.fromEntries(
@@ -219,6 +220,74 @@ describe("repoScope memoisation and explicit repository scoping", () => {
       env: { ...env, GIT_DIR: join(repo, ".git") },
     });
     expect(gitCalls).toBe(4);
+  });
+
+  it("fingerprints the files the Git configuration includes", async () => {
+    const home = join(root, "home");
+    mkdirSync(join(home, ".config"), { recursive: true });
+    const included = join(root, "included.gitconfig");
+    writeFileSync(included, '[remote "origin"]\n\tgh-resolved = base\n');
+    writeFileSync(
+      join(home, ".gitconfig"),
+      `[include]\n\tpath = ${included}\n`,
+    );
+
+    let gitCalls = 0;
+    const cache = createConditionalCache({
+      cacheDir: () => cacheDir,
+      ghCall: async () => okResponse('"include-v1"'),
+      git: async (args, opts) => {
+        gitCalls += 1;
+        return realGit(args, opts);
+      },
+    });
+    const env = {
+      ...CLEAN_GIT_ENV,
+      HOME: home,
+      XDG_CONFIG_HOME: join(home, ".config"),
+    };
+
+    // The include's bytes are part of the fingerprint, so an unchanged
+    // included file still lets the probe be reused.
+    await cache.ghConditionalGet("repos/{owner}/{repo}/pulls/3", {
+      cwd: repo,
+      env,
+    });
+    expect(gitCalls).toBe(2);
+    await cache.ghConditionalGet("repos/{owner}/{repo}/pulls/3", {
+      cwd: repo,
+      env,
+    });
+    expect(gitCalls).toBe(2);
+
+    // Editing the included file changes nothing in the including file, yet
+    // the next call must probe again.
+    writeFileSync(included, '[remote "origin"]\n\tgh-resolved = other\n');
+    await cache.ghConditionalGet("repos/{owner}/{repo}/pulls/3", {
+      cwd: repo,
+      env,
+    });
+    expect(gitCalls).toBe(4);
+  });
+
+  it("reads placeholder expansion from this invocation's Git context, never a reused origin", () => {
+    // The memoized read keeps its answer for a short TTL; the direct
+    // transport's expansion reads fresh, so a changed remote is seen at once.
+    expect(originRepo(repo)).toBe("acme/widgets");
+    runGit(repo, [
+      "remote",
+      "set-url",
+      "origin",
+      "git@github.com:acme/renamed.git",
+    ]);
+    expect(originRepo(repo)).toBe("acme/widgets");
+    expect(originRepoFresh(repo, CLEAN_GIT_ENV)).toBe("acme/renamed");
+
+    // A Git environment override can address another repository; the fresh
+    // read declines rather than answer for the wrong one.
+    expect(
+      originRepoFresh(repo, { ...CLEAN_GIT_ENV, GIT_DIR: join(repo, ".git") }),
+    ).toBeNull();
   });
 
   it("WaitingEvaluationCache and FinalCiWait emit zero git spawns after initial scope resolution", () => {

@@ -32,6 +32,20 @@ export const GIT_LOCATION_VARS = [
 ];
 
 /**
+ * Environment variables that move git's configuration sources, so a read
+ * that assumes the defaults (user, system and repository files) can answer
+ * for a different set than the process it is mirroring.
+ */
+const GIT_CONFIG_VARS = [
+  "GIT_CONFIG",
+  "GIT_CONFIG_GLOBAL",
+  "GIT_CONFIG_SYSTEM",
+  "GIT_CONFIG_COUNT",
+  "GIT_CONFIG_PARAMETERS",
+  "GIT_CONFIG_NOSYSTEM",
+];
+
+/**
  * `process.env` with every entry in `GIT_LOCATION_VARS` removed — pass as
  * `env:` to any `cwd`-anchored `git` call whose answer must be about the
  * repository at that `cwd`.
@@ -54,4 +68,22 @@ export function gitIdentityEnv(): Record<string, string | undefined> {
     for (const key of GIT_LOCATION_VARS) delete env[key];
   }
   return env;
+}
+
+/**
+ * Whether `env` redirects git's repository or configuration discovery, so a
+ * read anchored at a working directory may answer for something other than
+ * the caller's current context. Such a caller is left to `git`/`gh` itself.
+ */
+export function gitConfigEnvOverride(
+  env: Record<string, string | undefined>,
+): boolean {
+  const targets = new Set(
+    [...GIT_LOCATION_VARS, ...GIT_CONFIG_VARS].map((k) => k.toLowerCase()),
+  );
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined || value === "") continue;
+    if (targets.has(key.toLowerCase())) return true;
+  }
+  return false;
 }
