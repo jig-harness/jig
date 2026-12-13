@@ -11,7 +11,7 @@
  *                   that holds it (the lens step's lenses.json)>,
  *     "skipped_by": "--quick",   // instead of selection, when no lens ran:
  *                                // --quick, --tier=1, --tier=2 or --skip-t3
- *     "runner": "subagents" | "command" | "same-session",
+ *     "runner": "subagents" | "worker" | "command" | "same-session",
  *     "findings": [<finding>, ...],                  // what the lenses returned
  *     "semantic": "APPROVED" | "REJECTED" | "NONE",  // Tier 3's other reviews
  *     "tier1": "PASSED" | "BLOCKED",                 // optional: with tier2, adds the verdict
@@ -163,7 +163,11 @@ function outcomeOf(input: Record<string, unknown>): LensOutcome {
   const runner =
     input.runner === undefined
       ? "subagents"
-      : oneOf(input.runner, ["subagents", "command", "same-session"], "runner");
+      : oneOf(
+          input.runner,
+          ["subagents", "worker", "command", "same-session"],
+          "runner",
+        );
   return {
     skippedBy,
     lenses,
