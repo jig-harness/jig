@@ -963,9 +963,12 @@ after each one. So nothing else drives it until its head moves, the forge no
 longer reports it conflicting (a base that moved past the conflict), or a
 person's rearm request asks for one more drive. Any other exit it stops on
 reads as that exit's row says. A stuck conflict therefore costs the re-drives
-the repository allows at its head and no more. A converged drive's re-drive is keyed on
-its head and whether it conflicts, so one that stops `9` gets one more attempt
-under this key: at most one launch more. The serialized areas' holds and a
+the repository allows at its head and no more, whichever of these stops it
+was re-driven for: a converged drive that now conflicts is keyed on the same
+pair, and its re-drive counts at that head as well. The conflict handoff
+counts this host's launch records only, so on several hosts it can hand off a
+conflict whose allowance another host already spent; that stop then goes to a
+person, as any spent one does. The serialized areas' holds and a
 person's `hold` label keep a re-drive off as they keep any re-arm, and a person's
 stop is never re-armed.
 

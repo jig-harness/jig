@@ -11,7 +11,9 @@
  * so a base that clears the conflict is re-driven. This host's launch
  * records (`actions/drive-hold.ts`), another host's claims
  * (`shared-launches.ts`, `redrive-allowance.ts`) and the conflict handoff
- * (`actions/drive-escalation.ts`) all count through here.
+ * (`actions/drive-escalation.ts`) all count through here. The handoff reads
+ * this host's launch records alone and counts at the head whatever the forge
+ * reports, so it errs toward keeping a drive's own conflict phase.
  */
 import type { StaleCause } from "./types.ts";
 

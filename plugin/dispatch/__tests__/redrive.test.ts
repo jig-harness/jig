@@ -185,7 +185,7 @@ describe("jig dispatch --apply re-drives a stale converged pull request", () => 
     expect(later.repos[0]?.quiet).toContainEqual({
       target: "PR #7",
       class: "refused",
-      why: `launch record ${record} ended 11, drive.ts's refusal, on these same ledger facts; it is not launched again until its head, base, mergeability or ledger changes`,
+      why: `launch record ${record} ended 11, drive.ts's refusal, on these same ledger facts; it is not launched again until its head, mergeability or ledger changes`,
     });
     expect(terminalCreates(w)).toHaveLength(1);
   }, 90_000);

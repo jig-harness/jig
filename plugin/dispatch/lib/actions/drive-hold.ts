@@ -76,7 +76,7 @@ import {
 import { DRIVE_EXIT } from "../../../skills/drive-pr/scripts/lib/status/terminal-states.ts";
 import { settledWhy, settlesWithPerson } from "../redrive-settle.ts";
 import { redrivesAllowed } from "../redrive-config.ts";
-import { redriveCounter } from "../conflict-head.ts";
+import { conflictHead, redriveCounter } from "../conflict-head.ts";
 import type { DrivenPr } from "../types.ts";
 import { currentMs, isoFromMs, parseMs } from "../../../shared/time.ts";
 import {
@@ -122,11 +122,12 @@ export function sameRefusalFacts(
 }
 
 export function refusalWait(pr: DrivenPr): string {
-  return pr.stale === undefined
-    ? "until they change"
-    : pr.stale.conflictStop === true
-      ? "until its head, base, mergeability or ledger changes"
-      : "until its head, mergeability or ledger changes";
+  if (pr.stale === undefined) return "until they change";
+  // A conflict still standing is counted at its head, whatever its base (`conflict-head.ts`).
+  return pr.stale.conflictStop === true &&
+    conflictHead(pr.stale, pr.evidence.mergeable) === null
+    ? "until its head, base, mergeability or ledger changes"
+    : "until its head, mergeability or ledger changes";
 }
 
 function describe(r: ReadRecord): string {

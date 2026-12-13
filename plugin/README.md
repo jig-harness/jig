@@ -428,13 +428,13 @@ reopening the pull request. A change of either head or of the ledger lets the
 next tick re-arm it. A re-drive is
 launched once per change: the drive merges the base in through its
 conflict-resolve round, or reviews the new head in its ordinary rounds. A
-converged drive's change is its pull request's head, conflicting or not. A
-drive that stopped on a conflict (exit `9`) is re-driven once per pair of its
-pull request's head and its base branch's head, whatever the forge reports of
-it by then, and a person is told only when that re-drive leaves it stopped `9`.
-While the pull request still conflicts, its re-drives are counted at its head
-across every base, so a base that moves is no new attempt; a head that moves,
-or a base that clears the conflict, is. A drive
+converged drive's change is its pull request's head while it does not
+conflict. A drive that stopped on a conflict (exit `9`), or converged and now
+conflicts, is re-driven for the pair of its pull request's head and its base
+branch's head, and a person is told only when that re-drive leaves it stopped
+`9`. While the pull request still conflicts, its re-drives are counted at its
+head across every base, so a base that moves is no new attempt; a head that
+moves, or a base that clears the conflict, is. A drive
 parked on a question for a person whose pull request conflicts with its base
 is re-driven once per head of the pull request, a base that moves being no new
 attempt, and not at all while it waits on its round ceiling or divergence
