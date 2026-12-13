@@ -141,12 +141,14 @@ every child sorted by normalized key, where each entry carries:
   `abandoned`, `person-check`, `extractable-tail`, `incomplete`).
 - `terminalRef` pairs the terminal category with the child's immutable
   completion/close timestamp, fetched in batch via `issuesByKeys` /
-  `poolIssues`. A tracker that cannot supply a reliable transition generation
-  for a terminal child cannot produce a fresh acceptance verdict: it fails
-  closed rather than substituting a state name that cannot distinguish a
-  reopen-and-reclose cycle. Adding a child, removing a child, reopening a
-  closed child, re-closing a reopened child, or changing a tail's disposition
-  changes `childWatermark`; commenting on a closed child leaves it unchanged.
+  `poolIssues`. This item extends the tracker port, its batch queries, and each
+  tracker adapter to expose that immutable transition generation. An adapter
+  whose tracker cannot provide it reports the capability unavailable; the
+  acceptance reader then fails closed for terminal children rather than
+  substituting a state name that cannot distinguish a reopen-and-reclose cycle.
+  Adding a child, removing a child, reopening a closed child, re-closing a
+  reopened child, or changing a tail's disposition changes `childWatermark`;
+  commenting on a closed child leaves it unchanged.
 
 `epicDescHash` is the SHA-256 hash of the epic's normalized description (line
 endings normalized, trailing whitespace trimmed), so edits to the epic's goal
