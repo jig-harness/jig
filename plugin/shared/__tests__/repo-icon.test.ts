@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
+  realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -148,6 +150,34 @@ describe("resolveRepoIcon", () => {
     writeFileSync(join(repo, "mark.svg"), VALID_SVG);
     expect(readRepoIconFile(repo, "brand/../mark.svg")).toBeNull();
     expect(resolveRepoIcon(repo)).toBeUndefined();
+  });
+
+  test("refuses a parent directory swapped for a link before the open", () => {
+    const repo = tempRepo();
+    const outside = tempRepo();
+    writeFileSync(join(outside, "favicon.svg"), VALID_SVG);
+    mkdirSync(join(repo, "public"));
+    writeFileSync(join(repo, "public", "favicon.svg"), VALID_SVG);
+    const declared = join(repo, "public", "favicon.svg");
+    expect(readRepoIconFile(repo, "public/favicon.svg")).toStartWith(
+      "data:image/svg+xml;base64,",
+    );
+
+    // A parent swapped for a link in the one window that is not atomic: after
+    // the candidate was resolved inside the repository, before it is opened.
+    const uri = readRepoIconFile(repo, "public/favicon.svg", {
+      beforeOpen: () => {
+        renameSync(join(repo, "public"), join(repo, "hidden"));
+        symlinkSync(outside, join(repo, "public"));
+      },
+    });
+
+    expect(uri).toBeNull();
+    // The open followed the link: the file at the declared path is now the
+    // outside one, which is exactly what the read must not embed.
+    expect(realpathSync.native(declared)).toBe(
+      realpathSync.native(join(outside, "favicon.svg")),
+    );
   });
 
   test("rejects oversized files and invalid image contents", () => {

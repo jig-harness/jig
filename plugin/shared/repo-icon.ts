@@ -8,11 +8,15 @@
  * multi-repo workspaces already recognise, preferring vector SVG (scalable,
  * light/dark adaptive) and falling back to PNG.
  *
- * Every read is contained within the repository root (resolved after following
- * links, then read through one descriptor the containment checks still
- * describe), capped at 64 KiB, and checked to be valid SVG markup or PNG
- * bytes so an unconfigured or broken path never breaks a tick and can never
- * exfiltrate files outside the repository.
+ * Every read is contained within the repository root, and the containment is
+ * re-established at the open: the candidate is resolved after following links,
+ * and then, with its descriptor open, the path is resolved again and must
+ * still lead inside the root to that very file. A directory anywhere in the
+ * path — a parent as much as the final component — swapped for a link in the
+ * window between the two resolutions is therefore refused rather than
+ * followed out of the repository. Reads are capped at 64 KiB and checked to
+ * be valid SVG markup or PNG bytes, so an unconfigured or broken path never
+ * breaks a tick and can never exfiltrate files outside the repository.
  */
 import {
   closeSync,
@@ -112,10 +116,21 @@ function isInsideRoot(rootReal: string, fileReal: string): boolean {
   );
 }
 
+/** A candidate resolved under its repository root, both canonical. */
+interface ContainedCandidate {
+  rootReal: string;
+  fileReal: string;
+}
+
+/**
+ * The candidate's real path inside the root, refused here when it is absent,
+ * outside, not a regular file or too large — the cheap refusal ahead of the
+ * open, whose containment the read re-establishes.
+ */
 function resolveContainedFile(
   repoRoot: string,
   candidate: string,
-): string | null {
+): ContainedCandidate | null {
   const rootReal = realPath(repoRoot);
   if (rootReal === null) return null;
   const fileReal = realPath(resolve(repoRoot, candidate));
@@ -123,13 +138,15 @@ function resolveContainedFile(
   const stat = attempt("stat", "cannot stat icon", () => lstatSync(fileReal));
   if (!stat.ok || !stat.value.isFile()) return null;
   return stat.value.size > 0 && stat.value.size <= MAX_REPO_ICON_BYTES
-    ? fileReal
+    ? { rootReal, fileReal }
     : null;
 }
 
 /**
  * Open the icon without following a link that took the final component's
- * place since the containment above resolved `fileReal`, or `null`.
+ * place since the containment above resolved `fileReal`, or `null`. A link
+ * that took a parent component's place is followed here and refused by the
+ * check after the open, which resolves the path again.
  */
 function openContained(fileReal: string): number | null {
   const attempted = attempt("open", "cannot open icon", () =>
@@ -139,17 +156,24 @@ function openContained(fileReal: string): number | null {
 }
 
 /**
- * Whether the descriptor's own stats are still the regular file at
- * `fileReal` (same identity, within the size bound).
+ * Whether the open descriptor is the regular file that `fileReal` leads to
+ * inside `rootReal`, resolved again here (same identity, within the size
+ * bound). The resolution is repeated rather than carried over from the
+ * containment above, so a link put in the path's place before the open —
+ * which the open followed — is either outside the root or another file than
+ * the descriptor's, and is refused.
  */
 function stillOneRegularFile(
+  rootReal: string,
   fileReal: string,
   opened: ReturnType<typeof fstatSync>,
 ): boolean {
   if (!opened.isFile() || opened.size <= 0) return false;
   if (opened.size > MAX_REPO_ICON_BYTES) return false;
+  const nowReal = realPath(fileReal);
+  if (nowReal === null || !isInsideRoot(rootReal, nowReal)) return false;
   const stillThere = attempt("stat", "cannot stat icon", () =>
-    lstatSync(fileReal),
+    lstatSync(nowReal),
   );
   return (
     stillThere.ok &&
@@ -178,12 +202,19 @@ function readBounded(fd: number): Uint8Array | null {
 /**
  * Read the icon file through one descriptor, so the checks describe the file
  * that is actually read rather than a path that could change underneath.
+ * `hooks.beforeOpen` is for tests: it runs inside the window between the
+ * containment resolution and the open, which is where the path can change.
  */
-function readContainedBytes(fileReal: string): Uint8Array | null {
+function readContainedBytes(
+  rootReal: string,
+  fileReal: string,
+  hooks: RepoIconReadHooks,
+): Uint8Array | null {
+  hooks.beforeOpen?.(fileReal);
   const fd = openContained(fileReal);
   if (fd === null) return null;
   try {
-    return stillOneRegularFile(fileReal, fstatSync(fd))
+    return stillOneRegularFile(rootReal, fileReal, fstatSync(fd))
       ? readBounded(fd)
       : null;
   } catch {
@@ -200,6 +231,15 @@ function iconMime(ext: ".svg" | ".png", bytes: Uint8Array): string | null {
 }
 
 /**
+ * A hook into one icon read. `beforeOpen` is for tests: it runs after the
+ * containment resolution and before the open, so a test can put a link in the
+ * path's place inside that window.
+ */
+export interface RepoIconReadHooks {
+  beforeOpen?: (fileReal: string) => void;
+}
+
+/**
  * Read a single icon file at `candidate` under `repoRoot` and encode it as a
  * bounded base64 `data:` address, or return `null` when absent, outside the
  * repo, oversized, or not a valid SVG/PNG image.
@@ -207,6 +247,7 @@ function iconMime(ext: ".svg" | ".png", bytes: Uint8Array): string | null {
 export function readRepoIconFile(
   repoRoot: string,
   candidate: string,
+  hooks: RepoIconReadHooks = {},
 ): string | null {
   if (candidate.trim() === "" || isAbsolute(candidate)) return null;
   // A parent segment makes the path opaque to the reader and the audit's
@@ -215,10 +256,10 @@ export function readRepoIconFile(
   const ext = extname(candidate).toLowerCase();
   if (ext !== ".svg" && ext !== ".png") return null;
 
-  const fileReal = resolveContainedFile(repoRoot, candidate);
-  if (fileReal === null) return null;
+  const resolved = resolveContainedFile(repoRoot, candidate);
+  if (resolved === null) return null;
 
-  const bytes = readContainedBytes(fileReal);
+  const bytes = readContainedBytes(resolved.rootReal, resolved.fileReal, hooks);
   if (bytes === null) return null;
   const mime = iconMime(ext, bytes);
   if (mime === null) return null;
