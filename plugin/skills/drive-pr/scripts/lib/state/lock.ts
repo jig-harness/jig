@@ -35,7 +35,13 @@ import {
   type ProcessIdentity,
 } from "../../../../../shared/liveness.ts";
 import { poll, PollTimeoutError } from "../../../../../shared/retry.ts";
-import { ExitError, sleep, testPacing } from "../cli.ts";
+import {
+  ExitError,
+  cliScopeSignal,
+  printCliErr,
+  sleep,
+  testPacing,
+} from "../cli.ts";
 import { type DriveDb, driveDb } from "./db.ts";
 import { currentIso, currentMs, parseMs } from "../../../../../shared/time.ts";
 
@@ -81,12 +87,18 @@ export function lockWaitSec(maxWaitSec?: number): number {
  * Run `attempt` every `everyMs` until it takes the lock or `limitSec` passes.
  * Out of time, it prints `refusal` to stderr and throws
  * `LockAcquireTimeoutError`; whatever `attempt` throws is thrown.
+ *
+ * The wait also observes the enclosing in-process CLI scope's signal, so a
+ * deadline that expires while a command waits for the lock cancels the wait
+ * instead of letting the command acquire it and mutate after the caller has
+ * already seen the timeout.
  */
 export async function pollForLock(
   attempt: () => boolean,
   everyMs: number,
   limitSec: number,
   refusal: readonly string[],
+  signal: AbortSignal | undefined = cliScopeSignal(),
 ): Promise<void> {
   try {
     await poll(async () => attempt(), {
@@ -94,14 +106,15 @@ export async function pollForLock(
       until: (held) => held,
       deadlineMs: performance.now() + limitSec * 1000,
       immediate: true,
+      ...(signal === undefined ? {} : { signal }),
       clock: {
         now: () => performance.now(),
-        sleep: (ms) => sleep(ms / 1000),
+        sleep: (ms, abortSignal) => sleep(ms / 1000, abortSignal),
       },
     });
   } catch (error) {
     if (!(error instanceof PollTimeoutError)) throw error;
-    for (const line of refusal) console.error(line);
+    for (const line of refusal) printCliErr(line);
     throw new LockAcquireTimeoutError();
   }
 }
@@ -302,7 +315,7 @@ export function createLock(
     try {
       releaseLockRow(driveDb(stateDir), name, mine);
     } catch (error) {
-      console.error(
+      printCliErr(
         `${label}: could not release ${name} (${error instanceof Error ? error.message : String(error)}); it is broken once its holder is seen gone.`,
       );
     }
@@ -318,12 +331,12 @@ export function createLock(
     try {
       if (renewLockRow(driveDb(stateDir), name, token)) return true;
     } catch (error) {
-      console.error(
+      printCliErr(
         `${label}: could not renew ${name} (${error instanceof Error ? error.message : String(error)}); it is broken if the failures last past the staleness window.`,
       );
       return false;
     }
-    console.error(
+    printCliErr(
       `${label}: lost ${name}: another process replaced it while this one held it.`,
     );
     token = null;
@@ -338,7 +351,7 @@ export function createLock(
       const why = staleReason(seen, staleMinutes * 60_000);
       if (why === null) return false;
       replace = seen;
-      console.error(`${label}: broke a stale lock ${name} (${why})`);
+      printCliErr(`${label}: broke a stale lock ${name} (${why})`);
     }
     const mine = randomBytes(12).toString("hex");
     if (

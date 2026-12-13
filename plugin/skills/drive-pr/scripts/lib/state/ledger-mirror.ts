@@ -22,7 +22,7 @@ import { swallow } from "../../../../../shared/errors.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
 import { thisHost } from "../../../../../shared/liveness.ts";
 import { fenceOnForgeLimit } from "../../../../../shared/outbound/forge-limit-seen.ts";
-import { fail } from "../cli.ts";
+import { fail, printCliErr, writeCliStdout } from "../cli.ts";
 import { inspectLock, prLockName } from "../driver/locks.ts";
 import { type ForgeLimit, reportLimit, reportedLimit } from "../forge-limit.ts";
 import {
@@ -93,8 +93,10 @@ function isNullableNumber(value: unknown): value is number | null {
   return value === null || typeof value === "number";
 }
 
-export function ledgerDriverFromEnv(): LedgerDriverEnv | null {
-  const raw = process.env[LEDGER_DRIVER_ENV] ?? "";
+export function ledgerDriverFromEnv(
+  env: Record<string, string | undefined> = process.env,
+): LedgerDriverEnv | null {
+  const raw = env[LEDGER_DRIVER_ENV] ?? "";
   if (raw === "") return null;
   try {
     const v: unknown = JSON.parse(raw);
@@ -220,13 +222,16 @@ export function handoffExit(
 }
 
 /** Rewrite the handoff file and publish the driver's ledger, with a receipt when asked. */
-export async function handoff(pr: string, store: StateStore): Promise<number> {
+export async function handoff(
+  pr: string,
+  store: StateStore,
+  env: Record<string, string | undefined> = process.env,
+): Promise<number> {
   await store.locked(async () => {
     const out = await renderHandoff(pr, store.read().state);
-    if (process.env[HANDOFF_REPORT_LIMIT] !== "1")
-      process.stdout.write(`${out}\n`);
+    if (env[HANDOFF_REPORT_LIMIT] !== "1") writeCliStdout(`${out}\n`);
   });
-  return handoffExit(await mirrorLedger(pr, store));
+  return handoffExit(await mirrorLedger(pr, store, env), env);
 }
 
 /**
@@ -260,7 +265,7 @@ function buildRefused(
   pr: string,
 ): string {
   if (snapshot.untrusted.length > 0)
-    console.error(
+    printCliErr(
       `ledger: ignored ${snapshot.untrusted.length} comment(s) carrying a drive marker from an untrusted author (ids ${snapshot.untrusted.map((c) => c.id).join(", ")}).`,
     );
   return (
@@ -284,14 +289,17 @@ function buildRefused(
 export async function mirrorLedger(
   pr: string,
   store: StateStore,
+  env: Record<string, string | undefined> = process.env,
 ): Promise<MirrorOutcome> {
-  if (ledgerDriverFromEnv() === null) return "refused";
+  if (ledgerDriverFromEnv(env) === null) return "refused";
   const mirror = () =>
-    withLedgerWriteLock(store.stateDir, pr, () => mirrorUnlocked(pr, store));
-  if (process.env[HANDOFF_REPORT_LIMIT] !== "1") return mirror();
+    withLedgerWriteLock(store.stateDir, pr, () =>
+      mirrorUnlocked(pr, store, env),
+    );
+  if (env[HANDOFF_REPORT_LIMIT] !== "1") return mirror();
   const { value, limit } = await fenceOnForgeLimit(mirror);
   if (limit !== null)
-    process.stdout.write(
+    writeCliStdout(
       `${LIMIT_RECEIPT}${JSON.stringify({ rateLimit: reportLimit(limit) })}\n`,
     );
   return value;
@@ -300,12 +308,13 @@ export async function mirrorLedger(
 async function mirrorUnlocked(
   pr: string,
   store: StateStore,
+  env: Record<string, string | undefined> = process.env,
 ): Promise<MirrorOutcome> {
-  const driver = ledgerDriverFromEnv();
+  const driver = ledgerDriverFromEnv(env);
   if (driver === null) return "refused";
   const lost = acquisitionLost(store.stateDir, pr, driver);
   if (lost !== "") {
-    console.error(`ledger: not written — ${lost}.`);
+    printCliErr(`ledger: not written — ${lost}.`);
     return "refused";
   }
   const handoff = await handoffPath(pr);
@@ -350,7 +359,7 @@ async function mirrorUnlocked(
       : { ...ledger, ledgerVersion: existingVersion };
   });
   if (result.kind !== "written") {
-    console.error(`ledger: not written — ${result.reason}.`);
+    printCliErr(`ledger: not written — ${result.reason}.`);
     return result.kind === "skipped" ? "refused" : "failed";
   }
   const notes = [
@@ -359,7 +368,7 @@ async function mirrorUnlocked(
       ? `deleted this login's duplicate(s) ${result.deleted.join(", ")}`
       : "",
   ].filter((n) => n !== "");
-  console.error(
+  printCliErr(
     `ledger: generation ${result.generation} written to comment ${result.id}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}.`,
   );
   await store.update((s) =>
@@ -438,7 +447,7 @@ export async function seedLedgerCommand(
     };
   });
   if ("invalid" in result) return fail(1, `seed-ledger: ${result.invalid}`);
-  process.stdout.write(`${result.outcome}\n`);
+  writeCliStdout(`${result.outcome}\n`);
   return 0;
 }
 

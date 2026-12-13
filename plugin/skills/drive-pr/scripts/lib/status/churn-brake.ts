@@ -28,7 +28,7 @@ import {
 import { isRecord } from "../../../../../shared/guards.ts";
 import { readPolicySnapshot } from "../../../../../shared/autonomy.ts";
 import { readOptionalOverlay } from "../overlay.ts";
-import { run, tsArgv } from "../proc.ts";
+import { runDriveState } from "../state/client.ts";
 import {
   CHURN_CLASS,
   type ChurnEvidence,
@@ -215,9 +215,10 @@ function indeterminate(report: BrakeReport, reason: string): number {
 async function readEvidence(
   ctx: BrakeContext,
 ): Promise<Outcome<ChurnEvidence & { rounds: number }>> {
-  const r = await run(tsArgv(ctx.driveStateScript, ["get", ctx.pr]), {
+  const r = await runDriveState(["get", ctx.pr], {
     stderr: "pipe",
     timeoutSec: ctx.helperTimeoutSec,
+    scriptPath: ctx.driveStateScript,
   });
   if (r.code !== 0) {
     if (r.stderr) process.stderr.write(r.stderr);
@@ -250,17 +251,17 @@ async function withdrawEvidence(
   round: number,
   judged?: { severe?: boolean; blobs?: Record<string, string> },
 ): Promise<number | null> {
-  const withdrawn = await run(
-    tsArgv(ctx.driveStateScript, ["record-paths", ctx.pr, "--stdin-json"]),
+  const withdrawn = await runDriveState(
+    ["record-paths", ctx.pr, "--stdin-json"],
     {
       stdin: JSON.stringify({
         paths: report.openThreadPaths ?? [],
         round,
         ...(judged === undefined ? {} : { judged }),
       }),
-      stdout: "ignore",
       stderr: "pipe",
       timeoutSec: ctx.helperTimeoutSec,
+      scriptPath: ctx.driveStateScript,
     },
   );
   if (withdrawn.code === 0 || withdrawn.code === 3) return null;
@@ -353,19 +354,19 @@ async function recordChurnPark(
   round: number,
   n: number,
 ): Promise<number> {
-  const park = await run(
-    tsArgv(ctx.driveStateScript, [
+  const park = await runDriveState(
+    [
       "park-churn",
       ctx.pr,
       "--round",
       String(round),
       ...trip.paths.slice(0, 1).flatMap((p) => ["--path", p]),
-    ]),
+    ],
     {
       stdin: JSON.stringify(churnDecision(trip, ctx.pr, round, n)),
-      stdout: "ignore",
       stderr: "pipe",
       timeoutSec: ctx.helperTimeoutSec,
+      scriptPath: ctx.driveStateScript,
     },
   );
   if (park.code !== 0) {

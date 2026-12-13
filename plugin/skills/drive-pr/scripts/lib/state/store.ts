@@ -23,7 +23,14 @@
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { ExitError, fail, sleep, testDelaySeconds } from "../cli.ts";
+import {
+  cliScopeSignal,
+  ExitError,
+  fail,
+  printCliErr,
+  testDelaySeconds,
+  testStall,
+} from "../cli.ts";
 import { git, gitCallTimeoutSeconds, gitIdentityEnv } from "../proc.ts";
 import { worktreeKey } from "./actor.ts";
 import { isCloneFile } from "./artifacts.ts";
@@ -127,6 +134,8 @@ export async function peekResolvedStateDir(): Promise<string | null> {
   return key === null ? null : cloneDirUnder(root, key, commonDir);
 }
 
+const commonDirCache = new Map<string, Promise<string>>();
+
 /**
  * This clone's Git common directory, absolute: the input to its clone key.
  * Deadlined, and scrubbed of `GIT_DIR` and `GIT_WORK_TREE`, which a
@@ -135,22 +144,31 @@ export async function peekResolvedStateDir(): Promise<string | null> {
  * (`$DRIVE_PR_WORKTREE`).
  */
 export async function resolveCommonDir(): Promise<string> {
-  const cwd = process.env.DRIVE_PR_WORKTREE || process.cwd();
-  const r = await git(["rev-parse", "--git-common-dir"], {
-    cwd,
-    stderr: "ignore",
-    timeoutSec: gitCallTimeoutSeconds(),
-    env: gitIdentityEnv(),
+  const cwd = resolve(process.env.DRIVE_PR_WORKTREE || process.cwd());
+  const cached = commonDirCache.get(cwd);
+  if (cached !== undefined) return cached;
+  const pending = (async () => {
+    const r = await git(["rev-parse", "--git-common-dir"], {
+      cwd,
+      stderr: "ignore",
+      timeoutSec: gitCallTimeoutSeconds(),
+      env: gitIdentityEnv(),
+    });
+    const commonDir = r.code === 0 ? resolve(cwd, r.stdout.trim()) : "";
+    if (commonDir === "") {
+      fail(
+        2,
+        "drive-state.ts: no state dir (cannot resolve this clone's Git common directory).",
+        "A state-root override still requires this clone identity.",
+      );
+    }
+    return commonDir;
+  })().catch((e: unknown) => {
+    if (commonDirCache.get(cwd) === pending) commonDirCache.delete(cwd);
+    throw e;
   });
-  const commonDir = r.code === 0 ? resolve(cwd, r.stdout.trim()) : "";
-  if (commonDir === "") {
-    fail(
-      2,
-      "drive-state.ts: no state dir (cannot resolve this clone's Git common directory).",
-      "A state-root override still requires this clone identity.",
-    );
-  }
-  return commonDir;
+  commonDirCache.set(cwd, pending);
+  return pending;
 }
 
 /**
@@ -292,63 +310,76 @@ function refuseUnusable(
   pr: string,
   newer: number | null,
 ): never {
-  console.error(
+  printCliErr(
     `drive-state.ts: ${where} exists but is not usable drive state for PR #${pr}.`,
   );
   if (newer !== null) {
-    console.error(
+    printCliErr(
       `It was written in drive state version ${newer}, which a newer plugin wrote; this plugin reads version ${DRIVE_STATE_VERSION}. Update the plugin.`,
     );
   } else {
-    console.error(
-      "(It must be a JSON object carrying this PR's number plus rounds,",
-      "lastCountedHead, attempts, attemptsHead, lastReflectedRound,",
-      "lastReflectedAttempts, readyMarkedRound, ciHold, lastEscalatedRound,",
-      "lastEscalatedInvariant, verifiedSha, phase, parked, held,",
-      "roundPaths, lastProgressAt and quotaPark: ciHold is null or a",
-      "validated timeline intent/ownership record (phase, actor, createdAt,",
-      "transition ids plus the head and watermark fields its phase needs);",
-      "parked, held and roundPaths must each be an ARRAY, and none of these",
-      "fields is optional.",
-      "rounds, attempts, both lastReflected*, readyMarkedRound and",
-      "lastEscalatedRound must each be a NON-NEGATIVE INTEGER, not merely a",
-      "number; lastEscalatedRound must also be no greater than rounds.",
-      "lastCountedHead, attemptsHead, verifiedSha and phase must be strings.",
-      "lastEscalatedInvariant must also be a string: newline-free and",
-      "length-capped, exactly what set-escalated writes.",
-      "lastProgressAt must be '' (never) or an ISO 8601 time.",
-      "quotaPark must be null or an object carrying non-empty, newline-free",
-      "vendor and window strings, a resetAt that is null or an ISO 8601 time,",
-      "and an ISO 8601 time as at.",
-      "Every ROUNDPATHS entry must carry an integer round between 1 and",
-      "rounds inclusive, and a 'paths' array of strings that is already",
-      "SORTED, de-duplicated, newline-free and length-capped, exactly what",
-      "record-paths writes, so a hand-edited list is refused rather than",
-      "compared. ROUNDPATHS as a WHOLE must also be strictly ascending by",
-      "round (so no duplicate round), name no round beyond this state's own",
-      "rounds, and carry no entry outside the retained window whose round is",
-      "already acknowledged (round <= lastEscalatedRound).",
-      "Every PARKED entry must carry a non-empty newline-free key, a kind of",
-      "thread|finding, a NON-EMPTY reason, and a non-negative integer round.",
-      "Every HELD entry must carry a non-empty newline-free key, a kind of",
-      "thread|finding, a valid outcome (accepted or moot for threads), an integer round no",
-      "lower than -1 (-1 is the sentinel hold --unconfirmed writes), and an",
-      "'actor' matching the exact grammar resolveActor() emits: 'wt-' plus",
-      "16 lowercase hex digits (the tree that made its promise).",
-      "A held THREAD must also carry a non-empty commentUrl; a held FINDING",
-      "a non-empty reason. A held verifiedSha is optional (absent until the",
-      "holding actor pushes) but, when present, must be a full 40-character",
-      "lowercase hex SHA.)",
-      "Valid JSON is not enough. This list is exhaustive on purpose: it is",
-      "the only thing that tells a reader WHICH field is missing.",
+    printCliErr(
+      [
+        "(It must be a JSON object carrying this PR's number plus rounds,",
+        "lastCountedHead, attempts, attemptsHead, lastReflectedRound,",
+        "lastReflectedAttempts, readyMarkedRound, ciHold, lastEscalatedRound,",
+        "lastEscalatedInvariant, verifiedSha, phase, parked, held,",
+        "roundPaths, lastProgressAt and quotaPark: ciHold is null or a",
+        "validated timeline intent/ownership record (phase, actor, createdAt,",
+        "transition ids plus the head and watermark fields its phase needs);",
+        "parked, held and roundPaths must each be an ARRAY, and none of these",
+        "fields is optional.",
+        "rounds, attempts, both lastReflected*, readyMarkedRound and",
+        "lastEscalatedRound must each be a NON-NEGATIVE INTEGER, not merely a",
+        "number; lastEscalatedRound must also be no greater than rounds.",
+        "lastCountedHead, attemptsHead, verifiedSha and phase must be strings.",
+        "lastEscalatedInvariant must also be a string: newline-free and",
+        "length-capped, exactly what set-escalated writes.",
+        "lastProgressAt must be '' (never) or an ISO 8601 time.",
+        "quotaPark must be null or an object carrying non-empty, newline-free",
+        "vendor and window strings, a resetAt that is null or an ISO 8601 time,",
+        "and an ISO 8601 time as at.",
+        "Every ROUNDPATHS entry must carry an integer round between 1 and",
+        "rounds inclusive, and a 'paths' array of strings that is already",
+        "SORTED, de-duplicated, newline-free and length-capped, exactly what",
+        "record-paths writes, so a hand-edited list is refused rather than",
+        "compared. ROUNDPATHS as a WHOLE must also be strictly ascending by",
+        "round (so no duplicate round), name no round beyond this state's own",
+        "rounds, and carry no entry outside the retained window whose round is",
+        "already acknowledged (round <= lastEscalatedRound).",
+        "Every PARKED entry must carry a non-empty newline-free key, a kind of",
+        "thread|finding, a NON-EMPTY reason, and a non-negative integer round.",
+        "Every HELD entry must carry a non-empty newline-free key, a kind of",
+        "thread|finding, a valid outcome (accepted or moot for threads), an integer round no",
+        "lower than -1 (-1 is the sentinel hold --unconfirmed writes), and an",
+        "'actor' matching the exact grammar resolveActor() emits: 'wt-' plus",
+        "16 lowercase hex digits (the tree that made its promise).",
+        "A held THREAD must also carry a non-empty commentUrl; a held FINDING",
+        "a non-empty reason. A held verifiedSha is optional (absent until the",
+        "holding actor pushes) but, when present, must be a full 40-character",
+        "lowercase hex SHA.)",
+        "Valid JSON is not enough. This list is exhaustive on purpose: it is",
+        "the only thing that tells a reader WHICH field is missing.",
+      ].join(" "),
     );
   }
-  console.error(
-    "Refusing to treat it as a fresh drive: that would discard the parked",
-    "decisions and durable round budget this state exists to preserve.",
-    `Inspect it with 'drive-state.ts get ${pr}', or run 'drive-state.ts reset ${pr}' to abandon it deliberately.`,
+  printCliErr(
+    [
+      "Refusing to treat it as a fresh drive: that would discard the parked",
+      "decisions and durable round budget this state exists to preserve.",
+      `Inspect it with 'drive-state.ts get ${pr}', or run 'drive-state.ts reset ${pr}' to abandon it deliberately.`,
+    ].join(" "),
   );
   throw new ExitError(3);
+}
+
+/**
+ * Refuse a durable state mutation once the enclosing in-process CLI scope has
+ * expired. A timed-out caller must never have a write land behind it, even
+ * when the entry had already passed the stall and the admission fence.
+ */
+function refuseExpiredScope(): void {
+  if (cliScopeSignal()?.aborted === true) throw new ExitError(124);
 }
 
 export async function openStore(pr: string): Promise<StateStore> {
@@ -388,10 +419,12 @@ export async function openStore(pr: string): Promise<StateStore> {
   }
 
   function write(next: DriveState): void {
+    refuseExpiredScope();
     writeStateRow(stateDir, pr, `${JSON.stringify(next, null, 2)}\n`);
   }
 
   function remove(): void {
+    refuseExpiredScope();
     removeStateRow(stateDir, pr);
   }
 
@@ -416,7 +449,7 @@ export async function openStore(pr: string): Promise<StateStore> {
     const delaySec = testDelaySeconds("DRIVE_PR_UPDATE_TEST_DELAY", "update");
     const signal = process.env.DRIVE_PR_UPDATE_TEST_SIGNAL;
     if (signal) writeFileSync(signal, "");
-    if (delaySec > 0) await sleep(delaySec);
+    await testStall(delaySec);
   }
 
   let fence: (() => void | Promise<void>) | null = null;

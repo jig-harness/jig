@@ -1,6 +1,6 @@
 /** Run the handoff helper that publishes a driver's stopped ledger. */
 import type { ForgeLimit } from "../forge-limit.ts";
-import { helperTimeoutSeconds, run, tsArgv } from "../proc.ts";
+import { helperTimeoutSeconds } from "../proc.ts";
 import {
   HANDOFF_REPORT_LIMIT,
   HANDOFF_TELLS_REFUSED,
@@ -9,7 +9,7 @@ import {
   type LedgerDriverEnv,
   handoffLimit,
 } from "../state/ledger-mirror.ts";
-import { driveState } from "./paths.ts";
+import { runDriveState } from "../state/client.ts";
 
 /**
  * What follows a ledger write the drive asked `handoff` for, told refusals
@@ -32,8 +32,7 @@ export async function writeStoppedHandoff(
   const reportLimit = attempts > 1;
   let handoff = 0;
   for (let attempt = 1; attempt <= attempts; attempt++) {
-    const res = await run(tsArgv(driveState, ["handoff", pr]), {
-      stdout: reportLimit ? "pipe" : "ignore",
+    const res = await runDriveState(["handoff", pr], {
       stderr: "inherit",
       timeoutSec: helperTimeoutSeconds(),
       env: {

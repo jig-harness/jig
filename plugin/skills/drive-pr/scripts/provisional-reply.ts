@@ -55,11 +55,12 @@ import {
   qualifyingOutcome,
 } from "./lib/outcome.ts";
 import { helperTimeoutSeconds, resolvePr, run, tsArgv } from "./lib/proc.ts";
+import { runResolveThread } from "./lib/rrc-scripts.ts";
+import { runDriveState } from "./lib/state/client.ts";
 import { standsOnProvisionalReply } from "./lib/provisional.ts";
 import { isUsableState } from "./lib/state/schema.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const driveState = join(here, "drive-state.ts");
 const rrc = join(here, "..", "..", "resolve-review-comments", "scripts");
 
 /** The one class a provisional decision may answer: the arbiter's `escalated`. */
@@ -197,7 +198,7 @@ interface StateView {
 }
 
 async function readState(pr: string): Promise<StateView> {
-  const r = await run(tsArgv(driveState, ["get", pr]), {
+  const r = await runDriveState(["get", pr], {
     stderr: "inherit",
     timeoutSec: helperTimeoutSeconds(),
   });
@@ -258,7 +259,7 @@ async function recordOnce(
   reply: { url: string; outcome: string; posted: boolean },
 ): Promise<void> {
   if ((state.decisions ?? []).some((d) => d.key === a.thread)) return;
-  const record = await run(tsArgv(driveState, ["record-decision", pr]), {
+  const record = await runDriveState(["record-decision", pr], {
     timeoutSec: helperTimeoutSeconds(),
     stdin: JSON.stringify({
       class: "provisional-reply",
@@ -296,14 +297,10 @@ async function main(): Promise<number> {
       3,
       `provisional-reply: the provisional reply on ${a.thread} (${url}) no longer stands: a person commented after it, or a later outcome superseded it. Its decision is recorded and the thread left open; the round parks it under human-thread, and it is never decided provisionally again.`,
     );
-  const resolved = await run(
-    tsArgv(join(rrc, "resolve-thread.ts"), [a.thread]),
-    {
-      timeoutSec: helperTimeoutSeconds(),
-      stdout: "ignore",
-      stderr: "inherit",
-    },
-  );
+  const resolved = await runResolveThread([a.thread], {
+    timeoutSec: helperTimeoutSeconds(),
+    stderr: "inherit",
+  });
   if (resolved.code !== 0)
     fail(
       1,

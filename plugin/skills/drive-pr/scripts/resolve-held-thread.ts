@@ -120,8 +120,6 @@ function isTransparentFollowUp(c: LiveComment): boolean {
   );
 }
 
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { isTransparentFollowUp as isTransparentFollowUpShared } from "./lib/bot-confirmation.ts";
 import { fail, isDigits, runMain, short } from "./lib/cli.ts";
 import { qualifyingOutcome } from "./lib/outcome.ts";
@@ -129,22 +127,13 @@ import {
   heldThreadMayResolve,
   resolveHeldUnlessAlertOpen,
 } from "./lib/scanner-sweep-guard.ts";
-import {
-  ghCall,
-  git,
-  readTimeoutEnv,
-  resolvePr,
-  run,
-  tsArgv,
-} from "./lib/proc.ts";
+import { ghCall, git, readTimeoutEnv, resolvePr } from "./lib/proc.ts";
+import { runDriveState } from "./lib/state/client.ts";
 import {
   repositoryAuthorTrust,
   verifyGitHubComment,
 } from "../../../shared/trusted-authors.ts";
 import { valueAt } from "../../../shared/guards.ts";
-
-const here = dirname(fileURLToPath(import.meta.url));
-const driveState = join(here, "drive-state.ts");
 
 function prefixLines(prefix: string, text: string): string {
   return text
@@ -231,7 +220,7 @@ async function main(): Promise<number> {
   // that race is real but harmless: `claim-held`'s own atomic check is what
   // actually decides whether this resolve proceeds, and it re-derives the
   // same answer from a fresh, locked read.
-  const heldRes = await run(tsArgv(driveState, ["held", pr]), {
+  const heldRes = await runDriveState(["held", pr], {
     stderr: "inherit",
   });
   if (heldRes.code !== 0) return heldRes.code;
@@ -368,8 +357,8 @@ async function main(): Promise<number> {
   // are what "this push carries the promised fix" reduces to, and why folding
   // the check and the removal into one lock hold is what makes two concurrent
   // resolves on this key mutually exclusive.
-  const claimRes = await run(
-    tsArgv(driveState, [
+  const claimRes = await runDriveState(
+    [
       "claim-held",
       pr,
       "--key",
@@ -378,7 +367,7 @@ async function main(): Promise<number> {
       "thread",
       "--pushed-sha",
       pushedSha,
-    ]),
+    ],
     { stderr: "inherit" },
   );
   if (claimRes.code !== 0) return claimRes.code;
@@ -456,8 +445,8 @@ async function main(): Promise<number> {
   // has no swallowed-failure escape hatch: a failure to persist the restore is
   // fatal here too — see the fallback message below.
   async function restoreOrDie(why: string): Promise<void> {
-    const r = await run(
-      tsArgv(driveState, [
+    const r = await runDriveState(
+      [
         "restore-held",
         pr,
         "--key",
@@ -485,8 +474,8 @@ async function main(): Promise<number> {
         claimed.actor,
         "--verified-sha",
         claimed.verifiedSha,
-      ]),
-      { stdout: "ignore", stderr: "pipe" },
+      ],
+      { stderr: "pipe" },
     );
     if (r.code === 0) {
       console.error(
@@ -603,7 +592,7 @@ async function main(): Promise<number> {
   // leaves at worst a harmless stale entry for a later round's own triage to
   // notice, exactly the residual the ORIGINAL comment already accepted.
   async function dropReheldKey(): Promise<void> {
-    const heldKeys = await run(tsArgv(driveState, ["held-keys", pr]), {
+    const heldKeys = await runDriveState(["held-keys", pr], {
       stderr: "ignore",
     });
     if (
@@ -634,8 +623,7 @@ async function main(): Promise<number> {
       recheckParsed as { data?: { node?: { isResolved?: unknown } } }
     )?.data?.node?.isResolved;
     if (stillResolved !== true) return;
-    await run(tsArgv(driveState, ["release-held", pr, "--key", key]), {
-      stdout: "ignore",
+    await runDriveState(["release-held", pr, "--key", key], {
       stderr: "ignore",
     });
   }

@@ -9,9 +9,7 @@ import {
   fixRemote,
 } from "./settings.ts";
 
-import { run, tsArgv } from "./../proc.ts";
-
-import { driveStatus } from "./paths.ts";
+import { runDriveStatus } from "../run-drive-status.ts";
 
 import { measureUnpushed } from "./unpushed.ts";
 import { DRIVE_EXIT } from "../status/terminal-states.ts";
@@ -102,15 +100,15 @@ export async function readRoundStatus(
       : ["--inherited-head", context.inheritedHead];
   // Refresh the base branch policy before the gate evaluates the round.
   await announcePolicyBase(context.pr);
-  const statusRes = await run(
-    tsArgv(driveStatus, [
+  const statusRes = await runDriveStatus(
+    [
       context.pr,
       "--json",
       ...forward,
       ...probeFlags,
       ...backlogVerificationFlags(context),
       ...inherited,
-    ]),
+    ],
     { stderr: "inherit" },
   );
   const code = statusRes.code;
