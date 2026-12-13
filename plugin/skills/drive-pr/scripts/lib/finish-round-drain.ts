@@ -10,6 +10,7 @@ import {
   summaryAnswerTimeoutSeconds,
   tsArgv,
 } from "./proc.ts";
+import { runDriveState } from "./state/client.ts";
 import { summaryAnswerProblem } from "./summary-answer.ts";
 import { drainedThreadResult } from "./scanner-sweep-guard.ts";
 import {
@@ -17,7 +18,6 @@ import {
   SESSION_LEASE_HELD_EXIT,
 } from "./state/lease.ts";
 
-const driveState = fileURLToPath(new URL("../drive-state.ts", import.meta.url));
 const resolveHeldThread = fileURLToPath(
   new URL("../resolve-held-thread.ts", import.meta.url),
 );
@@ -162,8 +162,8 @@ async function claimFinding(
     return refusal(2, diagnostic);
   }
 
-  const claimRes = await run(
-    tsArgv(driveState, [
+  const claimRes = await runDriveState(
+    [
       "claim-held",
       pr,
       "--key",
@@ -172,7 +172,7 @@ async function claimFinding(
       "finding",
       "--pushed-sha",
       head,
-    ]),
+    ],
     { stderr: "pipe", timeoutSec: helperTimeoutSeconds() },
   );
   if (claimRes.code !== 0) {
@@ -272,15 +272,8 @@ async function settleFinding(
     );
   }
 
-  const releaseRes = await run(
-    tsArgv(driveState, [
-      "release-held",
-      pr,
-      "--key",
-      item.key,
-      "--token",
-      token,
-    ]),
+  const releaseRes = await runDriveState(
+    ["release-held", pr, "--key", item.key, "--token", token],
     { stderr: "pipe", timeoutSec: helperTimeoutSeconds() },
   );
   if (releaseRes.code !== 0) {
@@ -339,15 +332,8 @@ async function settleFinding(
 }
 
 async function unclaimFinding(pr: string, { item, token }: FindingClaim) {
-  const unclaimRes = await run(
-    tsArgv(driveState, [
-      "unclaim-held",
-      pr,
-      "--key",
-      item.key,
-      "--token",
-      token,
-    ]),
+  const unclaimRes = await runDriveState(
+    ["unclaim-held", pr, "--key", item.key, "--token", token],
     { stderr: "pipe", timeoutSec: helperTimeoutSeconds() },
   );
   if (unclaimRes.code !== 0) {

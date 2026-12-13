@@ -2744,6 +2744,21 @@ load:
     drive: 1.5
     followup: 1
     steward: 1
+workers:
+  max_concurrency: 4                # host-wide concurrent `jig worker` cap (default: 4)
+  default_timeout: 240s             # per-brief timeout (default: 240s, short enough to return before a parent cache expires)
+  ttl: 24h                          # auto-reap time to live for ~/.local/state/jig/workers/<run-id>/ (default: 24h)
+  roles:
+    scout:
+      account: router               # or accounts: [router, work] (each must exist in accounts[])
+      model: <model-id>             # optional; checked against account.models when set
+      effort: low                   # optional
+      timeout: 180s                 # optional per-role timeout
+      max_concurrency: 4            # optional per-role cap
+    review:
+      account: router
+    implement:
+      account: work
 ```
 
 For `serve_defaults`, a [tracker namespace](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
@@ -2947,6 +2962,10 @@ The local file accepts these settings:
 - `load.enforce`, `load.load_per_core`, `load.memory_free`, `load.lock_waiters`,
   `load.validation` and `load.disk_free_gb`, with the same validation rules
   as in the machine file.
+- `workers.max_concurrency`, `workers.default_timeout`, `workers.ttl`, and
+  `workers.roles.<role>` fields (`account`, `accounts`, `model`, `effort`,
+  `timeout`, `max_concurrency`), validated against the machine file's `accounts`
+  and provider model lists.
 
 Every other key is refused by name. Keep account identity, connection and
 billing settings in the machine file. These include `vendor`, `kind`,
@@ -2982,6 +3001,34 @@ need, and `jig doctor` fails with the diagnostic. Billing terms come from
 the machine file in all cases. `jig doctor` and `jig dispatch line` show the
 effective override values and their sources, including when the saved
 settings are in use.
+
+### Host workers
+
+The optional top-level `workers` section in `$JIG_HOME/dispatch.yaml` (and
+local overrides in `dispatch.local.yaml`) configures isolated one-shot
+subagent execution for [`jig worker`](README.md#running-isolated-workers).
+Unknown keys anywhere under `workers` are refused.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `max_concurrency` | `4` | Positive whole number: host-wide concurrent worker cap across all roles. |
+| `default_timeout` | `240s` | Positive duration (`s`, `m` or `h`, at most `24d`): default per-brief hard timeout, short enough for a worker to return before a parent's cache expires. |
+| `ttl` | `24h` | Positive duration (`s`, `m` or `h`, at most `24d`): time to live for completed run directories under `~/.local/state/jig/workers/<run-id>/` before automatic reaping (runs created with `--keep` or holding a live lease are preserved). |
+| `roles.<role>.account` / `accounts` | — | Required (mutually exclusive): one account name or a non-empty list of distinct account names from `accounts[]`, tried in preference order. |
+| `roles.<role>.model` | account default | Optional model identifier. For provider accounts that declare `models`, must appear in every candidate account's `models` list (and match the provider prefix for harnesses that require `<provider>/<model>`). |
+| `roles.<role>.effort` | harness default | Optional reasoning effort token (for example `low`, `medium`, `high`). |
+| `roles.<role>.timeout` | `default_timeout` | Optional per-role duration override. |
+| `roles.<role>.max_concurrency` | `max_concurrency` | Optional per-role positive whole-number cap. |
+
+Roles are routing keys only (mode defaults, candidate accounts, model, effort,
+timeout and slot cap) and attach no persona or role-specific system prompt.
+Using `jig worker` is always optional and chosen by the parent session: it
+pays for self-contained briefs, parallel fan-outs and answers the parent will
+not need to re-verify, and does not pay when the task depends on the parent's
+conversation context or would be re-checked anyway. Reserve `review` for one
+final check on a finished diff (not step-by-step review), and split parallel
+`implement` patch briefs by context (independent files or areas) rather than
+by job (tests vs code vs docs).
 
 ### Provider accounts
 

@@ -5,8 +5,6 @@ import assert from "node:assert/strict";
  * Shared fixtures and probes live in drive-pr-harness.ts.
  */
 
-import { expect } from "bun:test";
-
 import { mkdirSync } from "node:fs";
 
 import { join, delimiter } from "node:path";
@@ -19,9 +17,10 @@ import {
   type Fixture,
   binDir,
   gitCleanEnv,
-  makeScratchRepo,
+  tmpRoot,
   writeFixture,
 } from "./drive-pr-harness.ts";
+import { copyScratchWithOrigin } from "./scratch-repo-templates.ts";
 
 import { scriptArgv } from "../../../../lib/test-helpers/script-argv.ts";
 
@@ -82,46 +81,10 @@ export function createFindingsFinishRoundFixtures() {
    * probes is about.
    */
   function scratchWithOrigin(): { dir: string; head: string } {
-    const r = makeScratchRepo(`finish-round-${++finishSequence.value}`);
-    Bun.spawnSync(
-      [
-        "git",
-        "remote",
-        "add",
-        "origin",
-        "git@github.com:example-org/example-repo.git",
-      ],
-      { cwd: r.dir, env: gitCleanEnv(), stdout: "pipe", stderr: "pipe" },
+    return copyScratchWithOrigin(
+      join(tmpRoot, `finish-round-${++finishSequence.value}`),
+      gitCleanEnv(),
     );
-    // `refs/remotes/origin/develop`, pointing at `makeScratchRepo`'s FIRST
-    // commit (HEAD~1) — every real worktree has this fetched, and the
-    // untriaged-thread guard's `roundBase` falls back to
-    // `git merge-base origin/develop HEAD` whenever no verified SHA is
-    // recorded, which is the common case for these probes (none of them call
-    // `set-verified` before reaching the guard unless a test explicitly
-    // does). Without this ref that fallback fails outright in a scratch repo
-    // that never fetched anything, and the guard would refuse EVERY probe
-    // below with TRIAGE_CHECK_FAILED — including the ones that have nothing
-    // to do with triage — rather than only the ones it exists to catch.
-    const headParentRes = Bun.spawnSync(["git", "rev-parse", "HEAD~1"], {
-      cwd: r.dir,
-      env: gitCleanEnv(),
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const headParent = headParentRes.stdout.toString().trim();
-    // Assert both setup calls actually succeeded — a failed `rev-parse` would
-    // silently hand `update-ref` an empty ref name, and a failed `update-ref`
-    // would leave `origin/develop` unset, both producing a repo shape the
-    // probes below assert against for the wrong reason.
-    expect(headParentRes.exitCode).toBe(0);
-    expect(headParent).not.toBe("");
-    const updateRefRes = Bun.spawnSync(
-      ["git", "update-ref", "refs/remotes/origin/develop", headParent],
-      { cwd: r.dir, env: gitCleanEnv(), stdout: "pipe", stderr: "pipe" },
-    );
-    expect(updateRefRes.exitCode).toBe(0);
-    return r;
   }
 
   function stateEnv(stateDir: string, fixtureDir: string) {

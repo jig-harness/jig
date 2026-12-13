@@ -1,5 +1,15 @@
 # Round-finish mechanics — what `finish-round.ts` sequences, and why each step is there
 
+## Contents
+
+- [0. The pre-push refusals](#0-the-pre-push-refusals)
+- [1. The push](#1-the-push)
+- [2. The stamp](#2-the-stamp)
+- [3. The head-sync wait](#3-the-head-sync-wait)
+- [4. The held batch](#4-the-held-batch)
+- [Concurrency: who may drive, and who may finish a hold](#concurrency-who-may-drive-and-who-may-finish-a-hold)
+- [Draining a `kind: finding`](#draining-a-kind-finding)
+
 `SKILL.md` § 6 is one command. This is the record of what that command does,
 what every check inside it proves, and the failure each one closes.
 You do not need it to run a clean round; you need it when a refusal names

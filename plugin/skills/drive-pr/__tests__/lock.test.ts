@@ -14,6 +14,7 @@ import {
   createLock,
   LockAcquireTimeoutError,
 } from "../scripts/lib/state/lock.ts";
+import { runCliInProcess } from "../scripts/lib/cli.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
 import { lockNames, lockRow, putLock } from "./state-rows.ts";
 
@@ -65,6 +66,40 @@ describe("lock.ts named lock", () => {
     expect(taken).toBe(true);
     second.dispose();
     first.dispose();
+  });
+
+  it("cancels a lock wait at the in-process scope deadline, so it cannot acquire after the caller sees the timeout", async () => {
+    const dir = stateDir();
+    const holder = createLock(dir, "drive-pr-999", "probe", "999");
+    await holder.acquire();
+    const waiter = createLock(dir, "drive-pr-999", "probe", "999");
+    const state: { outcome: string } = { outcome: "pending" };
+    const res = await runCliInProcess(
+      async () => {
+        try {
+          await waiter.acquire();
+          state.outcome = "acquired";
+        } catch {
+          state.outcome = "cancelled";
+        }
+        return 0;
+      },
+      { timeoutSec: 0.15 },
+    );
+    // The scope deadline cancels the wait, and the entry has stopped before
+    // the caller proceeds: it never acquired the still-held lock.
+    expect(res.timedOut).toBe(true);
+    expect(state.outcome).toBe("cancelled");
+    expect(lockRow(dir, "drive-pr-999")?.pid).toBe(process.pid);
+    // Waiting past the retry interval proves the abandoned wait is gone: it
+    // cannot take the lock before the holder releases it.
+    await Bun.sleep(200);
+    expect(state.outcome).toBe("cancelled");
+    holder.release();
+    await Bun.sleep(50);
+    expect(lockRow(dir, "drive-pr-999")).toBeNull();
+    waiter.dispose();
+    holder.dispose();
   });
 
   it("breaks a lock whose holder is dead at once", async () => {

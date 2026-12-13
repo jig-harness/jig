@@ -1,5 +1,19 @@
 # Triage rubric — materiality, scope, and who decides
 
+## Contents
+
+- [Priorities](#priorities)
+- [Evaluation order](#evaluation-order)
+  - [The decline ladder](#the-decline-ladder)
+  - [The late-round minimal-diff rule](#the-late-round-minimal-diff-rule)
+  - [Calibrating the ladder](#calibrating-the-ladder)
+- [Scope heuristic](#scope-heuristic)
+- [Standing rejections](#standing-rejections)
+- [Contradictory findings](#contradictory-findings)
+- [Cross-bot duplicates](#cross-bot-duplicates)
+- [The Review Arbiter](#the-review-arbiter)
+- [Guardrails](#guardrails)
+
 How a review finding's **disposition** is chosen: `accepted`, `rejected`,
 `wont-fix`, `deferred`, or `moot`. The goal is that most threads are decided
 *mechanically* by this rubric, the ambiguous middle goes to the **Review

@@ -23,6 +23,7 @@ import { load } from "../../shared/yaml.ts";
 import type { MachineConfig } from "./machine-config.ts";
 import { type Checked, invalid } from "./machine-values.ts";
 import { listedProviderModel } from "./provider-account.ts";
+import { WORKER_ROLE_KEYS } from "./workers-config.ts";
 
 type Mapping = Record<string, unknown>;
 type Parse = (values: unknown) => Checked<MachineConfig>;
@@ -30,6 +31,7 @@ type Edit = {
   path: string;
   section: string;
   account: string | undefined;
+  role?: string | undefined;
   key: string;
   value: unknown;
 };
@@ -55,6 +57,7 @@ const SETTINGS: Record<string, readonly string[]> = {
     "validation",
     "disk_free_gb",
   ],
+  workers: ["max_concurrency", "default_timeout", "ttl", "roles"],
 };
 
 type Overlay = { text: string; settings: Mapping };
@@ -112,6 +115,49 @@ function addAccounts(
   return ok(true);
 }
 
+function addWorkerRoleEdits(
+  edits: Edit[],
+  role: string,
+  entry: unknown,
+): Checked<true> {
+  const rolePath = `workers.roles.${role}`;
+  if (!isMapping(entry)) return invalid(`${rolePath} must be a mapping`);
+  if ("account" in entry && "accounts" in entry)
+    return invalid(`${rolePath} cannot set both account and accounts`);
+  for (const [field, fieldValue] of Object.entries(entry)) {
+    const fieldPath = `${rolePath}.${field}`;
+    if (!WORKER_ROLE_KEYS.includes(field))
+      return invalid(`unknown key ${fieldPath}`);
+    edits.push({
+      path: fieldPath,
+      section: "workers",
+      account: undefined,
+      role,
+      key: field,
+      value: fieldValue,
+    });
+  }
+  return ok(true);
+}
+
+function addWorkers(edits: Edit[], raw: unknown): Checked<true> {
+  if (!isMapping(raw)) return invalid("workers must be a mapping");
+  for (const [key, value] of Object.entries(raw)) {
+    const path = `workers.${key}`;
+    if (!SETTINGS.workers?.includes(key)) return invalid(`unknown key ${path}`);
+    if (key !== "roles") {
+      edits.push({ path, section: "workers", account: undefined, key, value });
+      continue;
+    }
+    if (!isMapping(value)) return invalid("workers.roles must be a mapping");
+    for (const [role, entry] of Object.entries(value)) {
+      const added = addWorkerRoleEdits(edits, role, entry);
+      if (!added.ok) return added;
+    }
+  }
+  return ok(true);
+}
+
 function overlayEdits(overlay: Mapping, base?: MachineConfig): Checked<Edit[]> {
   const edits: Edit[] = [];
   for (const [section, raw] of Object.entries(overlay)) {
@@ -130,19 +176,35 @@ function overlayEdits(overlay: Mapping, base?: MachineConfig): Checked<Edit[]> {
     const added =
       section === "accounts"
         ? addAccounts(edits, raw, base)
-        : addEdits(edits, section, raw);
+        : section === "workers"
+          ? addWorkers(edits, raw)
+          : addEdits(edits, section, raw);
     if (!added.ok) return added;
   }
   return ok(edits);
 }
 
-function applyHostEdit(result: Mapping, { section, key, value }: Edit): void {
+function applyHostEdit(
+  result: Mapping,
+  { section, role, key, value }: Edit,
+): void {
   if (section === "wall_backoff") {
     result[section] = value;
     return;
   }
-  const base = result[section];
-  result[section] = { ...(isMapping(base) ? base : {}), [key]: value };
+  const base = isMapping(result[section]) ? { ...result[section] } : {};
+  if (section === "workers" && role !== undefined) {
+    const roles = isMapping(base.roles) ? { ...base.roles } : {};
+    const entry = isMapping(roles[role]) ? { ...roles[role] } : {};
+    if (key === "account") delete entry.accounts;
+    if (key === "accounts") delete entry.account;
+    entry[key] = value;
+    roles[role] = entry;
+    base.roles = roles;
+    result.workers = base;
+    return;
+  }
+  result[section] = { ...base, [key]: value };
 }
 
 function accountLabels(reason: string, base: MachineConfig): string {

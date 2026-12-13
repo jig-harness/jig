@@ -265,7 +265,10 @@ export function world(): World {
   const bin = join(root, "bin");
   mkdirSync(home, { recursive: true });
   mkdirSync(bin, { recursive: true });
-  writeFakeProgram(join(bin, "gh"), WRAPPER(join(dir, "..", "bin", "gh")));
+  writeFakeProgram(
+    join(bin, "gh"),
+    WRAPPER(join((forge.env.PATH ?? "").split(delimiter)[0] ?? "", "gh")),
+  );
   writeFakeProgram(join(bin, "git"), GIT_SHIM(Bun.which("git") ?? "git"));
   writeFakeProgram(join(bin, orcaInstalledName()), FAKE_ORCA);
   writeFakeProgram(join(bin, "claude"), FAKE_CLAUDE);

@@ -8,15 +8,10 @@
  */
 import { isRecord } from "../../../../../shared/guards.ts";
 import { swallow } from "../../../../../shared/errors.ts";
-import {
-  driveStatusOnceTimeoutSeconds,
-  type RunResult,
-  run,
-  tsArgv,
-} from "../proc.ts";
+import { driveStatusOnceTimeoutSeconds, type RunResult } from "../proc.ts";
+import { runDriveStatus } from "../run-drive-status.ts";
 import { logChildStderr } from "./failure-stop.ts";
 import { finalReadArgs } from "./final-regate.ts";
-import { driveStatus } from "./paths.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 
 /** At most this many thread ids are named in a log line or a receipt. */
@@ -72,7 +67,7 @@ export async function readStandDown(
   context: DriveRoundContext,
   head: string,
 ): Promise<StandDownRead> {
-  const result = await run(tsArgv(driveStatus, finalReadArgs(context)), {
+  const result = await runDriveStatus(finalReadArgs(context), {
     timeoutSec: driveStatusOnceTimeoutSeconds(),
   });
   logChildStderr(result);

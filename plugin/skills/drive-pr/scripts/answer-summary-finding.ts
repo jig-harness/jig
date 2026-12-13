@@ -116,8 +116,6 @@
  * Use a QUOTED heredoc (<<'EOF'), or pipe from `printf '%s'`.
  */
 
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { fail, isDigits, readStdinAll, runMain } from "./lib/cli.ts";
 import {
@@ -125,9 +123,7 @@ import {
   git,
   gitCallTimeoutSeconds,
   resolvePr,
-  run,
   summaryAnswerReconcileTimeoutSeconds,
-  tsArgv,
 } from "./lib/proc.ts";
 import {
   assertRemoteMutationAllowed,
@@ -135,6 +131,7 @@ import {
   resolveFenceContext,
 } from "./lib/state/lease.ts";
 import { lockHeartbeatMs } from "./lib/state/lock.ts";
+import { runSummaryFindings } from "./lib/rrc-scripts.ts";
 import { summaryAnswerProblem } from "./lib/summary-answer.ts";
 import { FORGE_BODY_LIMIT } from "../../../shared/records/comment-limit.ts";
 
@@ -144,8 +141,6 @@ import {
   type Outcome,
 } from "./lib/outcome.ts";
 import { SUMMARY_ANSWER_SEPARATOR } from "../../../shared/summary-answer-blocks.ts";
-
-const here = dirname(fileURLToPath(import.meta.url));
 
 interface Answer {
   fingerprint: string;
@@ -450,10 +445,10 @@ async function main(): Promise<number> {
     if (durableKeys.length > 0)
       checkArgs.push("--check-durable-addressed", durableKeys.join(","));
   }
-  const check = await run(
-    tsArgv(join(here, "summary-findings.ts"), checkArgs),
-    { stderr: "pipe", timeoutSec: summaryAnswerReconcileTimeoutSeconds() },
-  );
+  const check = await runSummaryFindings(checkArgs, {
+    stderr: "pipe",
+    timeoutSec: summaryAnswerReconcileTimeoutSeconds(),
+  });
   if (check.code !== 0) {
     fail(
       1,
