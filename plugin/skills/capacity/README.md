@@ -86,7 +86,7 @@ existing one is a new schema.
 | `coupling` | `pickups`, `rearmPerPickup`, `followupPerPickup`, `takeoverPerPickup`, `reviewPerPickup`, `concurrency` (`p50` to `p99`, `max`), `openLaunches` |
 | `findings[]` | `kind`, `subject`, `model`, `valuePct`, `thresholdPct` |
 | `unread` | receipts, launch records, startup rows and session files or directories that did not read |
-| `workers` | present only when `jig worker` briefs ran in the window (or the telemetry file did not read): `telemetry` (`read`, or `unreadable` and nothing else), `total`, `roles[]` (with `role`), `models[]` (with `account`, `provider`, `model`, `tier`), `recordsLeftOut`; each group holds `briefs`, `outcomes` (`ok`, `blocked`, `failed`, `timeout`, `refused`), `usage` (`complete`, `partial`, `unavailable`), `tokens` (`input`, `cacheWrite`, `cacheRead`, `output`), `costMicros`, `pricedBriefs`, `wallMs` |
+| `workers` | present when `jig worker` briefs ran in the window, or the file left lines out that it could not count (or the telemetry file did not read): `telemetry` (`read`, or `unreadable` and nothing else), `total`, `roles[]` (with `role`), `models[]` (with `account`, `provider`, `model`, `tier`), `recordsLeftOut`; each group holds `briefs`, `outcomes` (`ok`, `blocked`, `failed`, `timeout`, `refused`), `usage` (`complete`, `partial`, `unavailable`), `tokens` (`input`, `cacheWrite`, `cacheRead`, `output`), `costMicros`, `pricedBriefs`, `wallMs` |
 
 The check before it prints refuses a field the schema does not name, at
 any level. `tokens` is a token anatomy:
@@ -104,9 +104,9 @@ the two only knowing that. A worker token count is the sum over the briefs
 that reported it, and `null` when none did; a group whose `usage` is not all
 `complete` has a total that is a floor. `costMicros` is in millionths of a
 US dollar over the `pricedBriefs`, and `null` when no brief was priced. A
-line of the file in the window that is not a worker record is left out and
-counted in `recordsLeftOut`, and named on standard error like any other
-input left out; so is a line whose time does not read, which may be in the
+line of the file in the window that cannot be counted as a worker brief is
+left out and counted in `recordsLeftOut`, and named on standard error like
+any other input left out; so is a line whose time does not read, which may be in the
 window. An absent file, or one with nothing in the window, leaves `workers`
 out, so such a report is the one an earlier release made; a file that is
 there and does not read makes it `{"telemetry": "unreadable"}`.

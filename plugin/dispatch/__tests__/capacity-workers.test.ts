@@ -247,12 +247,12 @@ describe("the capacity report's worker section", () => {
     const lines = capacityLines(report);
     expect(lines).toContainEqual(
       expect.stringContaining(
-        "workers (jig worker briefs, counted beside the stages, not in them): 5 briefs",
+        "workers (jig worker briefs, counted beside the stages, not in them): at least 5 briefs",
       ),
     );
     expect(lines).toContainEqual(
       expect.stringMatching(
-        /^ {2}role review: 1 briefs .*input 300, cache write -, cache read -, output 50/,
+        /^ {2}role review: at least 1 briefs .*input 300, cache write -, cache read -, output 50/,
       ),
     );
     expect(lines).toContainEqual(
@@ -260,6 +260,45 @@ describe("the capacity report's worker section", () => {
         /^ {2}role lint-fixer: .*tokens unknown.*cost unknown/,
       ),
     );
+  });
+
+  it("never reads a nonzero cost as zero, and rounds a floor down", () => {
+    const tiny = world();
+    writeTelemetry(tiny, [brief({ cost_micros: 1 })]);
+    const tinyLine = capacityLines(collected(tiny)).find((l) =>
+      l.startsWith("workers ("),
+    );
+    if (tinyLine === undefined) throw new Error("no worker line");
+    // One micro-dollar: rounding to four places would read `$0.0000`.
+    expect(tinyLine).toContain("$0.000001 over 1 priced");
+
+    const floorWorld = world();
+    writeTelemetry(floorWorld, [
+      brief({ cost_micros: 1_235_000 }),
+      brief({ cost_micros: null }),
+      brief({ cost_micros: null }),
+    ]);
+    const floorLine = capacityLines(collected(floorWorld)).find((l) =>
+      l.startsWith("workers ("),
+    );
+    if (floorLine === undefined) throw new Error("no worker line");
+    // A floor of $1.235: rounding up would read `at least $1.24`, more than known.
+    expect(floorLine).toContain("at least $1.23 over 1 priced");
+    expect(floorLine).not.toContain("$1.24");
+  });
+
+  it("leaves out a line whose token count is not a whole number", () => {
+    const w = world();
+    writeTelemetry(w, [brief({ input_tokens: 0.5 })]);
+    const unread: UnreadItem[] = [];
+    const report = collected(w, (item) => unread.push(item));
+    const workers = report.workers;
+    if (workers?.telemetry !== "read") throw new Error("no worker section");
+    expect(workers.recordsLeftOut).toBe(1);
+    expect(workers.total.briefs).toBe(0);
+    expect(unread.map((u) => u.cause)).toEqual([
+      "a line holds a count that is not a count",
+    ]);
   });
 
   it("leaves the report as it was for an absent or empty file", () => {
@@ -338,5 +377,41 @@ describe("validating the worker section", () => {
     (secret.workers.models[0] as { model: string }).model =
       "sk-ant-api03-FIXTURESECRETVALUE0123456789";
     expect(validateSnapshot(secret).ok).toBe(false);
+  });
+
+  it("refuses a partition that misses the total, a repeated key, or more priced briefs than briefs", () => {
+    const report = reportWith(world());
+    if (report.workers?.telemetry !== "read") throw new Error("no section");
+    // A role partition that drops a brief the total still counts.
+    const missingRole = structuredClone(report);
+    if (missingRole.workers?.telemetry !== "read")
+      throw new Error("unreachable");
+    missingRole.workers.roles = missingRole.workers.roles.slice(1);
+    expect(validateSnapshot(missingRole)).toMatchObject({
+      ok: false,
+      failure: { reason: expect.stringContaining("workers.roles") },
+    });
+    // A repeated model key: two groups for one account, provider and model.
+    const repeated = structuredClone(report);
+    if (repeated.workers?.telemetry !== "read") throw new Error("unreachable");
+    const firstModel = repeated.workers.models[0];
+    if (firstModel === undefined) throw new Error("unreachable");
+    repeated.workers.models.push(structuredClone(firstModel));
+    expect(validateSnapshot(repeated)).toMatchObject({
+      ok: false,
+      failure: { reason: expect.stringContaining("workers.models") },
+    });
+    // More priced briefs than briefs in one group.
+    const overPriced = structuredClone(report);
+    if (overPriced.workers?.telemetry !== "read")
+      throw new Error("unreachable");
+    const role = overPriced.workers.roles[0];
+    if (role === undefined) throw new Error("unreachable");
+    role.pricedBriefs = role.briefs + 1;
+    role.costMicros = 1;
+    expect(validateSnapshot(overPriced)).toMatchObject({
+      ok: false,
+      failure: { reason: expect.stringContaining("pricedBriefs") },
+    });
   });
 });

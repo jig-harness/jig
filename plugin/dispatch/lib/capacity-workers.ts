@@ -71,9 +71,20 @@ const TOKEN_FIELDS = [
   ["output", "output_tokens"],
 ] as const;
 
-function countOrNull(value: unknown): number | null | undefined {
+/**
+ * A count: a finite number at least 0, or `null` when absent; `undefined`
+ * when it does not read. Tokens are whole (`integer`), while a duration or a
+ * cost may be fractional.
+ */
+function countOrNull(
+  value: unknown,
+  integer = false,
+): number | null | undefined {
   if (value === null) return null;
-  return typeof value === "number" && Number.isFinite(value) && value >= 0
+  return typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    (!integer || Number.isInteger(value))
     ? value
     : undefined;
 }
@@ -91,7 +102,7 @@ function nameOrNull(
 function tokensOf(record: Record<string, unknown>): WorkerTokenTotals | null {
   const tokens: Partial<WorkerTokenTotals> = {};
   for (const [field, key] of TOKEN_FIELDS) {
-    const value = countOrNull(record[key]);
+    const value = countOrNull(record[key], true);
     if (value === undefined) return null;
     tokens[field] = value;
   }

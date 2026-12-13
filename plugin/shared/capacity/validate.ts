@@ -304,7 +304,7 @@ const SPEND_FIELDS = [
   "wallMs",
 ];
 
-/** A group of briefs' spend: each tally adds up to its briefs. */
+/** A group of briefs' spend: each tally adds up to its briefs, and at most that many were priced. */
 function workerSpend(
   value: unknown,
   at: string,
@@ -313,6 +313,8 @@ function workerSpend(
   const s = obj(value, at, [...SPEND_FIELDS, ...keys]);
   for (const f of ["briefs", "pricedBriefs", "wallMs"])
     count(s[f], `${at}.${f}`);
+  if ((s.pricedBriefs as number) > (s.briefs as number))
+    fail(`${at}.pricedBriefs`);
   for (const [field, names] of [
     ["outcomes", WORKER_STATUSES],
     ["usage", WORKER_USAGE_READS],
@@ -344,20 +346,41 @@ function workers(value: unknown): void {
     return;
   }
   oneOf(w.telemetry, ["read"], "workers.telemetry");
-  workerSpend(w.total, "workers.total");
+  const total = workerSpend(w.total, "workers.total");
   count(w.recordsLeftOut, "workers.recordsLeftOut");
-  list(w.roles, "workers.roles").forEach((r, i) => {
+  const unique = (keys: Set<string>, key: string, at: string) => {
+    if (keys.has(key)) fail(at);
+    keys.add(key);
+  };
+  const roleKeys = new Set<string>();
+  const roles = list(w.roles, "workers.roles").map((r, i) => {
     const at = `workers.roles[${i}]`;
-    shaped(workerSpend(r, at, ["role"]).role, NAME_SHAPE, `${at}.role`);
+    const s = workerSpend(r, at, ["role"]);
+    shaped(s.role, NAME_SHAPE, `${at}.role`);
+    unique(roleKeys, s.role as string, `${at}.role`);
+    return s;
   });
-  list(w.models, "workers.models").forEach((m, i) => {
+  const modelKeys = new Set<string>();
+  const models = list(w.models, "workers.models").map((m, i) => {
     const at = `workers.models[${i}]`;
     const s = workerSpend(m, at, ["account", "provider", "model", "tier"]);
     shapedOrNull(s.account, NAME_SHAPE, `${at}.account`);
     shapedOrNull(s.provider, NAME_SHAPE, `${at}.provider`);
     model(s.model, `${at}.model`);
     oneOf(s.tier, [...M0_TIERS, null], `${at}.tier`);
+    unique(
+      modelKeys,
+      JSON.stringify([s.account, s.provider, s.model]),
+      `${at}.model`,
+    );
+    return s;
   });
+  // The role and model partitions reconcile with the total: every brief has
+  // exactly one role and one account, provider and model.
+  const sum = (groups: Value[]) =>
+    groups.reduce((n, g) => n + (g.briefs as number), 0);
+  if (sum(roles) !== total.briefs) fail("workers.roles");
+  if (sum(models) !== total.briefs) fail("workers.models");
 }
 
 const SNAPSHOT_FIELDS = [

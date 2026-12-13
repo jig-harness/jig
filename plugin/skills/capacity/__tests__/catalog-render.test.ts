@@ -275,6 +275,44 @@ describe("the simulator page's worker section", () => {
     expect(section.models).toContain("0.0015");
   });
 
+  it("qualifies the briefs and cost as a floor when lines were left out", async () => {
+    const w = read.workers;
+    if (w?.telemetry !== "read") throw new Error("no section");
+    const floor: CapacitySnapshot = {
+      ...weekSnapshot(),
+      workers: { ...w, recordsLeftOut: 2 },
+    };
+    expect(validateSnapshot(floor).ok).toBe(true);
+    const section = await workerSection(floor);
+    expect(section.models).toContain("at least 2");
+    expect(section.models).toContain("at least $0.0015");
+  });
+
+  it("never reads a nonzero cost as zero", async () => {
+    const w = read.workers;
+    if (w?.telemetry !== "read") throw new Error("no section");
+    const tiny: CapacitySnapshot = {
+      ...weekSnapshot(),
+      workers: {
+        ...w,
+        total: { ...w.total, costMicros: 1, pricedBriefs: w.total.briefs },
+        roles: w.roles.map((r) => ({
+          ...r,
+          costMicros: 1,
+          pricedBriefs: r.briefs,
+        })),
+        models: w.models.map((m) => ({
+          ...m,
+          costMicros: 1,
+          pricedBriefs: m.briefs,
+        })),
+      },
+    };
+    expect(validateSnapshot(tiny).ok).toBe(true);
+    const section = await workerSection(tiny);
+    expect(section.models).toContain("$0.000001");
+  });
+
   it("says the spend is unknown when the telemetry did not read", async () => {
     const section = await workerSection({
       ...weekSnapshot(),

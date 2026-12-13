@@ -270,7 +270,7 @@ export type WorkerSummary =
       total: WorkerSpend;
       roles: WorkerRoleSpend[];
       models: WorkerModelSpend[];
-      /** Lines in the window that were not a worker record and are left out. */
+      /** Lines in the window that could not be counted as a worker brief and are left out, so the totals are a floor. */
       recordsLeftOut: number;
     }
   | { telemetry: "unreadable" };

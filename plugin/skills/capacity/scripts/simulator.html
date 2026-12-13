@@ -163,7 +163,7 @@
   </section>
   <section id="workers" hidden>
     <h2>Worker briefs</h2>
-    <p class="note" id="workersNote">What <code>jig worker</code> briefs spent over the window, by role and by account, provider and model. They are counted here only, beside the stages and accounts above, never in them or in the scenario. A dash is a count no brief reported, never a zero.</p>
+    <p class="note" id="workersNote">What <code>jig worker</code> briefs spent over the window, by role and by account, provider and model. They are counted here beside the stages and accounts above. A brief run on a dispatch account whose session files the report reads may also appear in that account's interactive tokens, and so in the scenario's interactive work, so add the two only knowing that overlap. A dash is a count no brief reported, never a zero.</p>
     <div id="workerTables">
     <div class="scroll"><table><thead><tr><th>Role</th><th>Briefs</th><th>OK</th><th>Blocked</th><th>Failed</th><th>Timeout</th><th>Refused</th><th>Input</th><th>Cache write</th><th>Cache read</th><th>Output</th><th>Usage not read in full</th><th>Cost (USD)</th></tr></thead><tbody id="workerRoles"></tbody></table></div>
     <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Model</th><th>Account</th><th>Provider</th><th>Briefs</th><th>OK</th><th>Blocked</th><th>Failed</th><th>Timeout</th><th>Refused</th><th>Input</th><th>Cache write</th><th>Cache read</th><th>Output</th><th>Usage not read in full</th><th>Cost (USD)</th></tr></thead><tbody id="workerModels"></tbody></table></div>
@@ -275,11 +275,20 @@ function renderGaps() {
   document.getElementById("incomplete").hidden = gaps.length === 0;
 }
 
-function workerCells(w) {
+/** A cost in micro-dollars: a nonzero cost never reads as zero, and a floor never rounds up. */
+function usd(micros, floor) {
+  if (micros === 0) return "$0.00";
+  var decimals = micros >= 1e6 ? 2 : micros >= 100 ? 4 : 6;
+  var unit = Math.pow(10, 6 - decimals);
+  var rounded = (floor ? Math.floor : Math.round)(micros / unit) * unit;
+  return "$" + (rounded / 1e6).toFixed(decimals);
+}
+function workerCells(w, floor) {
   var o = w.outcomes, t = w.tokens;
   function n(v) { return v === null ? "–" : fmt(v); }
-  var cost = w.costMicros === null ? "unknown" : (w.pricedBriefs < w.briefs ? "at least " : "") + (w.costMicros / 1e6).toFixed(w.costMicros < 1e6 ? 4 : 2);
-  return [w.briefs, o.ok, o.blocked, o.failed, o.timeout, o.refused, n(t.input), n(t.cacheWrite), n(t.cacheRead), n(t.output),
+  var costFloor = w.pricedBriefs < w.briefs || floor;
+  var cost = w.costMicros === null ? "unknown" : (costFloor ? "at least " : "") + usd(w.costMicros, costFloor);
+  return [(floor ? "at least " : "") + w.briefs, o.ok, o.blocked, o.failed, o.timeout, o.refused, n(t.input), n(t.cacheWrite), n(t.cacheRead), n(t.output),
     w.usage.partial + w.usage.unavailable, cost];
 }
 function renderWorkers() {
@@ -292,13 +301,14 @@ function renderWorkers() {
     document.getElementById("workerTables").hidden = true;
     return;
   }
+  var floor = w.recordsLeftOut > 0;
   var roles = clear(document.getElementById("workerRoles"));
-  w.roles.forEach(function (r) { roles.appendChild(row([r.role].concat(workerCells(r)))); });
-  roles.appendChild(row(["All roles"].concat(workerCells(w.total)), true));
+  w.roles.forEach(function (r) { roles.appendChild(row([r.role].concat(workerCells(r, floor)))); });
+  roles.appendChild(row(["All roles"].concat(workerCells(w.total, floor)), true));
   var models = clear(document.getElementById("workerModels"));
-  w.models.forEach(function (m) { models.appendChild(row([m.model, m.account === null ? "–" : m.account, m.provider === null ? "–" : m.provider].concat(workerCells(m)))); });
+  w.models.forEach(function (m) { models.appendChild(row([m.model, m.account === null ? "–" : m.account, m.provider === null ? "–" : m.provider].concat(workerCells(m, floor)))); });
   if (w.recordsLeftOut > 0)
-    section.appendChild(el("p", { class: "note", text: w.recordsLeftOut + " line(s) of the telemetry file were not a worker record and are left out." }));
+    section.appendChild(el("p", { class: "note", text: w.recordsLeftOut + " line(s) of the telemetry file were left out (they may hold more briefs), so the briefs, tokens and cost above are a floor." }));
 }
 function renderStatic() {
   renderGaps();

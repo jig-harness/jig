@@ -96,36 +96,58 @@ function share(part: number, whole: number): string {
   return pct(whole === 0 ? null : (100 * part) / whole);
 }
 
-/** A group of worker briefs: how they ended, what they spent, and whether that is all of it. */
-function workerSpend(w: WorkerSpend): string {
+/**
+ * A cost in micro-dollars as a person reads it: `$1.80`, `$0.1234`,
+ * `$0.000050`. A nonzero cost never reads as zero, and a floor (a lower
+ * bound) is rounded down, so the display never exceeds the cost it stands
+ * for.
+ */
+function usd(micros: number, floor: boolean): string {
+  if (micros === 0) return "$0.00";
+  const decimals = micros >= 1_000_000 ? 2 : micros >= 100 ? 4 : 6;
+  const unit = 10 ** (6 - decimals);
+  const rounded = (floor ? Math.floor : Math.round)(micros / unit) * unit;
+  return `$${(rounded / 1_000_000).toFixed(decimals)}`;
+}
+
+/**
+ * A group of worker briefs: how they ended, what they spent, and whether
+ * that is all of it. `floor` marks a group in a section that left lines
+ * out which may hold more briefs, so its briefs, spend and shares are a
+ * lower bound, not the whole.
+ */
+function workerSpend(w: WorkerSpend, floor = false): string {
   const t = w.tokens;
   const known = [t.input, t.cacheWrite, t.cacheRead, t.output].filter(
     (n): n is number => n !== null,
   );
   const short = w.usage.partial + w.usage.unavailable;
+  const incomplete = short > 0 || floor;
   const total =
     known.length === 0
       ? "tokens unknown"
-      : `${short > 0 ? "at least " : ""}${tokens(known.reduce((a, b) => a + b, 0))} tokens (input ${count(t.input)}, cache write ${count(t.cacheWrite)}, cache read ${count(t.cacheRead)}, output ${count(t.output)})`;
+      : `${incomplete ? "at least " : ""}${tokens(known.reduce((a, b) => a + b, 0))} tokens (input ${count(t.input)}, cache write ${count(t.cacheWrite)}, cache read ${count(t.cacheRead)}, output ${count(t.output)})`;
   const read =
     short === 0
       ? ""
       : `, usage of ${short} not read in full (${w.usage.partial} partial, ${w.usage.unavailable} unavailable)`;
+  const costFloor = w.pricedBriefs < w.briefs || floor;
   const cost =
     w.costMicros === null
       ? "cost unknown"
-      : `${w.pricedBriefs < w.briefs ? "at least " : ""}$${(w.costMicros / 1e6).toFixed(w.costMicros < 1e6 ? 4 : 2)} over ${w.pricedBriefs} priced`;
+      : `${costFloor ? "at least " : ""}${usd(w.costMicros, costFloor)} over ${w.pricedBriefs} priced`;
   const o = w.outcomes;
-  return `${w.briefs} briefs (ok ${o.ok}, blocked ${o.blocked}, failed ${o.failed}, timeout ${o.timeout}, refused ${o.refused}; failure ${share(o.failed, w.briefs)}, timeout ${share(o.timeout, w.briefs)}, blocked ${share(o.blocked, w.briefs)}), ${total}${read}, ${cost}, ${(w.wallMs / 3_600_000).toFixed(2)} agent-hours`;
+  const shares = `failure ${share(o.failed, w.briefs)}, timeout ${share(o.timeout, w.briefs)}, blocked ${share(o.blocked, w.briefs)}${floor ? ` (over the ${w.briefs} counted briefs)` : ""}`;
+  return `${floor ? "at least " : ""}${w.briefs} briefs (ok ${o.ok}, blocked ${o.blocked}, failed ${o.failed}, timeout ${o.timeout}, refused ${o.refused}; ${shares}), ${total}${read}, ${cost}, ${(w.wallMs / 3_600_000).toFixed(2)} agent-hours`;
 }
 
-function workerRoleLine(r: WorkerRoleSpend): string {
-  return `  role ${r.role}: ${workerSpend(r)}`;
+function workerRoleLine(r: WorkerRoleSpend, floor = false): string {
+  return `  role ${r.role}: ${workerSpend(r, floor)}`;
 }
 
-function workerModelLine(m: WorkerModelSpend): string {
+function workerModelLine(m: WorkerModelSpend, floor = false): string {
   const on = [m.account, m.provider].filter((n) => n !== null).join(" via ");
-  return `  model ${m.model}${on === "" ? "" : ` on ${on}`}: ${workerSpend(m)}`;
+  return `  model ${m.model}${on === "" ? "" : ` on ${on}`}: ${workerSpend(m, floor)}`;
 }
 
 /** The worker section, reported beside the stages and never added to them. */
@@ -135,14 +157,14 @@ function workerLines(w: CapacitySnapshot["workers"]): string[] {
     return [
       "workers: the jig worker telemetry did not read; worker spend unknown",
     ];
-  const leftOut =
-    w.recordsLeftOut > 0
-      ? `; ${w.recordsLeftOut} line(s) not a worker record, left out`
-      : "";
+  const floor = w.recordsLeftOut > 0;
+  const leftOut = floor
+    ? `; ${w.recordsLeftOut} line(s) left out (they may hold more briefs), so these totals are a floor`
+    : "";
   return [
-    `workers (jig worker briefs, counted beside the stages, not in them): ${workerSpend(w.total)}${leftOut}`,
-    ...w.roles.map(workerRoleLine),
-    ...w.models.map(workerModelLine),
+    `workers (jig worker briefs, counted beside the stages, not in them): ${workerSpend(w.total, floor)}${leftOut}`,
+    ...w.roles.map((r) => workerRoleLine(r, floor)),
+    ...w.models.map((m) => workerModelLine(m, floor)),
   ];
 }
 
