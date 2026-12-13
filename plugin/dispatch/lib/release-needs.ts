@@ -16,6 +16,26 @@ export function tagPrefixOf(values: Record<string, unknown>): string {
   return typeof prefix === "string" ? prefix : "v";
 }
 
+/**
+ * The tag `tag` names on the forge under the repository's `prefix`: a bare
+ * version (`1.2.3`) gains the prefix (`v1.2.3`), and any other tag is its
+ * own name. A follow-up may record a release by its version alone, and a
+ * row recorded so is matched against the tag the forge holds.
+ */
+export function prefixedTag(tag: string, prefix: string): string {
+  return prefix !== "" && BARE_VERSION.test(tag) ? `${prefix}${tag}` : tag;
+}
+
+/** A complete bare version: dotted numbers with an optional pre-release or build part; any other name is an explicit tag. */
+const BARE_VERSION = /^\d+(\.\d+)+([-+][0-9A-Za-z.+-]+)?$/;
+
+/** The bare version of `tag` under `prefix` (`v1.2.3` is `1.2.3`), or `null` when it is not a prefixed bare version. */
+export function bareVersionOf(tag: string, prefix: string): string | null {
+  if (prefix === "" || !tag.startsWith(prefix)) return null;
+  const rest = tag.slice(prefix.length);
+  return BARE_VERSION.test(rest) ? rest : null;
+}
+
 /** What the repository's configuration says of its tags: `changelog.release.tagged_by` and `changelog.release.rerun_failed_gates`, each its default when unset or unreadable. */
 export function releasePolicyOf(
   values: Record<string, unknown>,
@@ -34,6 +54,8 @@ export interface ReleaseNeed {
   /** The version's state in the tag plan when its follow-up recorded it owed; `null` when none said. */
   plan_state: OwedPlanState | null;
   tagged: number;
+  /** Set once the release's tracker item was read closed: the need is retired, whether or not the tag exists. */
+  closed?: number;
   /** The decision a person took the release under (`release-groups.ts`); `null` when none did. */
   taken_as: string | null;
 }
@@ -50,6 +72,15 @@ function readNeed(
   return db
     .query("SELECT * FROM release_needs WHERE repo = ? AND tag = ?")
     .get(repo, tag) as ReleaseNeed | null;
+}
+
+/** Whether a release need is recorded for `tag` exactly as written. */
+export function hasReleaseNeed(
+  repo: string,
+  tag: string,
+  root = stateRoot(),
+): boolean {
+  return readNeed(stateDb(root), repo, tag) !== null;
 }
 
 /** Assign a new or abandoned reservation, retaining work held by an active pass or the owner. */
@@ -126,7 +157,7 @@ function reserveIn(
 export function releaseNeeds(repo: string, root = stateRoot()): ReleaseNeed[] {
   return stateDb(root)
     .query(
-      "SELECT * FROM release_needs WHERE repo = ? AND item IS NOT NULL AND tagged = 0 ORDER BY tag",
+      "SELECT * FROM release_needs WHERE repo = ? AND item IS NOT NULL AND tagged = 0 AND closed = 0 ORDER BY tag",
     )
     .all(repo) as ReleaseNeed[];
 }
@@ -143,6 +174,21 @@ export function releaseNeedActions(
     tagPrefix,
     policy,
   );
+}
+
+/** The releases whose tracker items were read closed: a person settled them there, so the line owes them nothing more. */
+export function recordClosed(
+  repo: string,
+  items: readonly string[],
+  root = stateRoot(),
+): void {
+  const db = stateDb(root);
+  const update = db.query(
+    "UPDATE release_needs SET closed = 1 WHERE repo = ? AND item = ?",
+  );
+  inTransaction(db, () => {
+    for (const item of items) update.run(repo, item);
+  });
 }
 
 export function recordTagged(
@@ -184,31 +230,37 @@ export function claimReleaseRerun(
   return (
     stateDb(root)
       .query(
-        "UPDATE release_needs SET rerun_claimed = 1 WHERE repo = ? AND tag = ? AND tagged = 0 AND rerun_claimed = 0",
+        "UPDATE release_needs SET rerun_claimed = 1 WHERE repo = ? AND tag = ? AND tagged = 0 AND closed = 0 AND rerun_claimed = 0",
       )
       .run(repo, tag).changes === 1
   );
 }
 
+/** An owed release due for its tag check: its tag as recorded and the tracker item it is answered on. */
+export interface DueRelease {
+  tag: string;
+  item: string;
+}
+
 /** Use the previous tag observation until its next check is due. */
-export function dueReleaseTags(
+export function dueReleases(
   repo: string,
   now: number,
   root = stateRoot(),
-): string[] {
+): DueRelease[] {
   const db = stateDb(root);
   return inTransaction(db, () => {
     const due = db
       .query(
-        `SELECT tag FROM release_needs WHERE repo = ? AND item IS NOT NULL
-       AND tagged = 0 AND next_tag_check <= ? ORDER BY next_tag_check, tag LIMIT 20`,
+        `SELECT tag, item FROM release_needs WHERE repo = ? AND item IS NOT NULL
+       AND tagged = 0 AND closed = 0 AND next_tag_check <= ? ORDER BY next_tag_check, tag LIMIT 20`,
       )
-      .all(repo, now) as { tag: string }[];
+      .all(repo, now) as DueRelease[];
     const defer = db.query(
       "UPDATE release_needs SET next_tag_check = ? WHERE repo = ? AND tag = ?",
     );
     for (const { tag } of due) defer.run(now + 5 * 60_000, repo, tag);
-    return due.map(({ tag }) => tag);
+    return due;
   });
 }
 
@@ -288,7 +340,7 @@ export function nextReleaseHandoff(
     const due = db
       .query(
         `SELECT * FROM release_needs WHERE repo = ? AND item IS NULL
-       AND tagged = 0 AND launch LIKE 'shared:%' AND next_tag_check <= ?
+       AND tagged = 0 AND closed = 0 AND launch LIKE 'shared:%' AND next_tag_check <= ?
        ORDER BY next_tag_check, tag LIMIT 1`,
       )
       .get(repo, now) as ReleaseNeed | null;
