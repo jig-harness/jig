@@ -2434,7 +2434,10 @@ vendor or account; the host's [machine file](CONFIGURATION.md#host-workers)
 binds each role to its candidate accounts, model, effort, timeout and slot cap.
 
 **Using a worker is always the parent session's choice.** No skill requires
-`jig worker`.
+`jig worker`. [`/jig:review`](skills/review/README.md) uses the role
+`review` for its read-only lens and design reviewers where the host admits
+it, and `review-high-risk` for a high-risk review only where the host
+configures that role.
 
 - **When it pays:** a self-contained brief, a parallel fan-out across several
   independent briefs, or a lookup whose answer the parent can trust without
