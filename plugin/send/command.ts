@@ -21,7 +21,7 @@ export const sendCommand = command(
   object({
     words: multiple(
       argument(string({ metavar: "WORD" }), {
-        description: message`The address (station@owner/name#key, or the address and its key as two words: drive@jig 456; a steward address names its repository alone: steward@owner/name; a local account uses account@host#name), then the verb and its arguments. The verbs: assign (pickup); drive, rearm, answer <key> <text>, answer --all --approve, pause, resume <hold-push|pause|stop>, stop, hold-push (drive); answer <key> --approve|--choose <option> (drive, followup, pickup); hold, release (drive, followup, pickup); start (steward); retest, clear, quota-failure (account).`,
+        description: message`The address (station@owner/name#key, or the address and its key as two words: drive@jig 456; a steward address names its repository alone: steward@owner/name; a local account uses account@host#name), then the verb and its arguments. The verbs: assign (pickup); drive, rearm, answer <key> <text>, answer --all --approve, answer [<key>] --all --choose <option>, pause, resume <hold-push|pause|stop>, stop, hold-push (drive); answer <key> --approve|--choose <option> (drive, followup, pickup); hold, release (drive, followup, pickup); start (steward); retest, clear, quota-failure (account).`,
       }),
     ),
     approve: option("--approve", {
@@ -38,7 +38,7 @@ export const sendCommand = command(
       }),
     ),
     all: option("--all", {
-      description: message`answer: with --approve, approve every open item whose class the acts table lists as Decide, one comment per item.`,
+      description: message`answer: approve each eligible recommendation with --approve, or choose one option for a shared decision with --choose and an optional --note. Give a key to select the decision when several offer that option.`,
     }),
     decision: optional(
       option("--decision", string({ metavar: "DIGEST" }), {

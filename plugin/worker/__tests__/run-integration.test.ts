@@ -4,7 +4,8 @@
  * and fake credential commands. Covers parallel `ro`/`patch`, `inplace`,
  * gitignored-safe `tree_clean`, worktree teardown on success/error/timeout,
  * process-group teardown, env stripping & redaction, `blocked` (exit 4),
- * telemetry schema, `pass_usage` best-effort write, and TTL auto-reaping.
+ * telemetry schema, `pass_usage` best-effort write, TTL auto-reaping, and the
+ * resolved per-brief timeout stated as the prompt's closing deadline line.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import {
@@ -258,6 +259,9 @@ workers:
       account: sub-codex
     oc_scout:
       account: router-oc
+    timed_scout:
+      account: router-claude
+      timeout: 90s
 `,
   );
 

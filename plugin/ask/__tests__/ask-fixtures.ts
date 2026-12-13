@@ -30,6 +30,7 @@ const FAKE_GH = `#!/usr/bin/env bun
 const fs = require("node:fs");
 const F = process.env.ASK_FAKE_DIR;
 const args = process.argv.slice(2);
+if (process.env.ASK_FORGE_DELAY_MS) Bun.sleepSync(Number(process.env.ASK_FORGE_DELAY_MS));
 fs.appendFileSync(F + "/gh-calls.log", args.join(" ") + "\\n");
 // The login a write acts as: user.json's, as gh prints it with --jq .login, after the headers when --include asks for them.
 if (args[0] === "api" && args[1] === "user" && args[2] === "--jq" && args.includes("--include")) {
@@ -96,19 +97,24 @@ if (method === "PATCH" || method === "DELETE") {
   process.stdout.write(JSON.stringify(comments[i]));
   process.exit(0);
 }
-// The Ready predicate's board query: board.json's answer, failing when no test wrote one.
-if (args[0] === "api" && args[1] === "graphql" && args.some((a) => a.startsWith("id="))) {
-  const key = args.find((a) => a.startsWith("id=")).slice(3);
-  // A node-id query names no repository: while thread-needs-gh-repo holds one, it is NOT_FOUND unless GH_REPO names it, as for the default login of a host with several accounts.
-  if (fs.existsSync(F + "/thread-needs-gh-repo") && process.env.GH_REPO !== fs.readFileSync(F + "/thread-needs-gh-repo", "utf8").trim()) {
-    process.stderr.write("gh: Could not resolve to a node with the global id '" + key + "' (HTTP 404)\\n");
-    process.exit(1);
+// The driver reads one node. An ask or send reads a batch in the context of its pull request.
+const ids = args.filter((a) => a.startsWith("ids[]=")).map((a) => a.slice(6));
+const single = args.find((a) => a.startsWith("id="))?.slice(3);
+if (args[0] === "api" && args[1] === "graphql" && (ids.length > 0 || single)) {
+  if (fs.existsSync(F + "/thread-needs-gh-repo") && process.env.GH_REPO !== fs.readFileSync(F + "/thread-needs-gh-repo", "utf8").trim()) process.exit(1);
+  function thread(id) {
+    const file = F + "/thread-" + id + ".json";
+    return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { data: { node: { repository: { nameWithOwner: ${JSON.stringify(REPO)} }, comments: { pageInfo: { hasNextPage: false }, nodes: [] } } } };
   }
-  const file = F + "/thread-" + key + ".json";
-  const body = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { data: { node: { repository: { nameWithOwner: ${JSON.stringify(REPO)} }, comments: { pageInfo: { hasNextPage: false }, nodes: [] } } } };
-  process.stdout.write(JSON.stringify(body));
+  const number = Number([...fs.readFileSync(F + "/gh-calls.log", "utf8").matchAll(/pulls\\/(\\d+)/g)].at(-1)?.[1]);
+  const nodes = ids.map((id) => {
+    const node = thread(id).data?.node;
+    return node ? { id, pullRequest: { number, repository: node.repository }, ...node } : null;
+  });
+  process.stdout.write(JSON.stringify(single ? thread(single) : { data: { nodes } }));
   process.exit(0);
 }
+// The Ready predicate's board query: board.json's answer, failing when no test wrote one.
 if (args[0] === "api" && args[1] === "graphql" && args.some((a) => a.includes("query DispatchBoard"))) {
   if (!fs.existsSync(F + "/board.json")) { process.stderr.write("gh: HTTP 502\\n"); process.exit(1); }
   process.stdout.write(fs.readFileSync(F + "/board.json", "utf8"));

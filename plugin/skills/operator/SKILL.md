@@ -276,6 +276,7 @@ are not proof that full CI passed.
 | answer a parked question in their own words | `jig send drive@<owner>/<name> <PR> answer <key> '<their words>' --dry-run` |
 | approve a parked question (take its recommendation) | `jig send drive@<owner>/<name> <PR> answer <key> --approve --dry-run` |
 | choose one option of a parked question | `jig send drive@<owner>/<name> <PR> answer <key> --choose '<option>' --dry-run` |
+| give one choice and note to eligible questions sharing a decision digest | `jig send drive@<owner>/<name> <PR> answer <key> --all --choose '<option>' --note '<their words>' --dry-run` |
 | approve every parked question it may approve at once | `jig send drive@<owner>/<name> <PR> answer --all --approve --dry-run` |
 | approve a failed follow-up's decision (the key `jig ask --waiting` shows; a pickup's need is answered through `pickup@` and its item, a stopped drive's through `drive@`) | `jig send followup@<owner>/<name> <PR> answer <key> --approve --dry-run` |
 | choose one option of a need's decision | `jig send followup@<owner>/<name> <PR> answer <key> --choose '<option>' --dry-run` |
@@ -366,7 +367,7 @@ tree's ownership again before launching; the command never creates one.
    dry run shows the option in full and the decision's digest, and prints
    the command to send, which names the digest (`--decision <digest>`, or
    `--decision-set <token>` for `--all`). Show the person the option (or,
-   for `--all`, each item it approves and each it leaves out), and on their
+   for `--all`, each item it answers and each it leaves out), and on their
    yes run exactly the command the dry run printed, or, when the dry run
    shows no digest (a park from before digests), the same command without
    `--dry-run`. Never copy a digest from

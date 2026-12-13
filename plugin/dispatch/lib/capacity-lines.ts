@@ -8,6 +8,9 @@ import type {
   CapacitySnapshot,
   Finding,
   StageAnatomy,
+  WorkerModelSpend,
+  WorkerRoleSpend,
+  WorkerSpend,
 } from "../../shared/capacity/snapshot.ts";
 
 /** A token count as a person reads it: `1.2M`, `340k`. */
@@ -84,6 +87,87 @@ function findingLine(f: Finding): string {
   return `  stage ${f.subject} reads ${f.valuePct}% of its input from the cache (finding below ${f.thresholdPct}%)`;
 }
 
+function count(n: number | null): string {
+  return n === null ? "-" : tokens(n);
+}
+
+/** A share of a group's briefs, or `-` with none. */
+function share(part: number, whole: number): string {
+  return pct(whole === 0 ? null : (100 * part) / whole);
+}
+
+/**
+ * A cost in micro-dollars as a person reads it: `$1.80`, `$0.1234`,
+ * `$0.000050`. A nonzero cost never reads as zero, and a floor (a lower
+ * bound) is rounded down, so the display never exceeds the cost it stands
+ * for.
+ */
+function usd(micros: number, floor: boolean): string {
+  if (micros === 0) return "$0.00";
+  const decimals = micros >= 1_000_000 ? 2 : micros >= 100 ? 4 : 6;
+  const unit = 10 ** (6 - decimals);
+  const rounded = (floor ? Math.floor : Math.round)(micros / unit) * unit;
+  return `$${(rounded / 1_000_000).toFixed(decimals)}`;
+}
+
+/**
+ * A group of worker briefs: how they ended, what they spent, and whether
+ * that is all of it. `floor` marks a group in a section that left lines
+ * out which may hold more briefs, so its briefs, spend and shares are a
+ * lower bound, not the whole.
+ */
+function workerSpend(w: WorkerSpend, floor = false): string {
+  const t = w.tokens;
+  const known = [t.input, t.cacheWrite, t.cacheRead, t.output].filter(
+    (n): n is number => n !== null,
+  );
+  const short = w.usage.partial + w.usage.unavailable;
+  const incomplete = short > 0 || floor;
+  const total =
+    known.length === 0
+      ? "tokens unknown"
+      : `${incomplete ? "at least " : ""}${tokens(known.reduce((a, b) => a + b, 0))} tokens (input ${count(t.input)}, cache write ${count(t.cacheWrite)}, cache read ${count(t.cacheRead)}, output ${count(t.output)})`;
+  const read =
+    short === 0
+      ? ""
+      : `, usage of ${short} not read in full (${w.usage.partial} partial, ${w.usage.unavailable} unavailable)`;
+  const costFloor = w.pricedBriefs < w.briefs || floor;
+  const cost =
+    w.costMicros === null
+      ? "cost unknown"
+      : `${costFloor ? "at least " : ""}${usd(w.costMicros, costFloor)} over ${w.pricedBriefs} priced`;
+  const o = w.outcomes;
+  const shares = `failure ${share(o.failed, w.briefs)}, timeout ${share(o.timeout, w.briefs)}, blocked ${share(o.blocked, w.briefs)}${floor ? ` (over the ${w.briefs} counted briefs)` : ""}`;
+  return `${floor ? "at least " : ""}${w.briefs} briefs (ok ${o.ok}, blocked ${o.blocked}, failed ${o.failed}, timeout ${o.timeout}, refused ${o.refused}; ${shares}), ${total}${read}, ${cost}, ${(w.wallMs / 3_600_000).toFixed(2)} agent-hours`;
+}
+
+function workerRoleLine(r: WorkerRoleSpend, floor = false): string {
+  return `  role ${r.role}: ${workerSpend(r, floor)}`;
+}
+
+function workerModelLine(m: WorkerModelSpend, floor = false): string {
+  const on = [m.account, m.provider].filter((n) => n !== null).join(" via ");
+  return `  model ${m.model}${on === "" ? "" : ` on ${on}`}: ${workerSpend(m, floor)}`;
+}
+
+/** The worker section, reported beside the stages and never added to them. */
+function workerLines(w: CapacitySnapshot["workers"]): string[] {
+  if (w === undefined) return [];
+  if (w.telemetry === "unreadable")
+    return [
+      "workers: the jig worker telemetry did not read; worker spend unknown",
+    ];
+  const floor = w.recordsLeftOut > 0;
+  const leftOut = floor
+    ? `; ${w.recordsLeftOut} line(s) left out (they may hold more briefs), so these totals are a floor`
+    : "";
+  return [
+    `workers (jig worker briefs, counted beside the stages, not in them): ${workerSpend(w.total, floor)}${leftOut}`,
+    ...w.roles.map((r) => workerRoleLine(r, floor)),
+    ...w.models.map((m) => workerModelLine(m, floor)),
+  ];
+}
+
 export function capacityLines(s: CapacitySnapshot): string[] {
   const c = s.coupling;
   const per = (n: number | null) => (n === null ? "-" : String(n));
@@ -100,6 +184,7 @@ export function capacityLines(s: CapacitySnapshot): string[] {
     lines.push(
       `review sources: ${s.reviewSources.map((r) => `${r.source} ${r.reviews} reviews${r.rowsLeftOut > 0 ? ` (${r.rowsLeftOut} rows left out)` : ""}`).join(", ")}`,
     );
+  lines.push(...workerLines(s.workers));
   lines.push(
     s.findings.length === 0 ? "findings: none" : "findings:",
     ...s.findings.map(findingLine),

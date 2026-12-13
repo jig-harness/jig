@@ -31,6 +31,7 @@ import type {
   LineSnapshot,
 } from "../../dispatch/lib/dashboard-contract.ts";
 import { dropped } from "../../shared/dropped.ts";
+import { isRepoIconDataUrl } from "../../shared/repo-icon-url.ts";
 import { attempt } from "../../shared/outcome.ts";
 import { isoFromMs, parseMs } from "../../shared/time.ts";
 import type { HealthReport } from "./health.ts";
@@ -234,13 +235,19 @@ function normalizeReportedLine(
     typeof raw.finishedAt !== "string"
   )
     return null;
+  const sanitizedRepo =
+    repo.icon === undefined || isRepoIconDataUrl(repo.icon)
+      ? repo
+      : Object.fromEntries(
+          Object.entries(repo).filter(([key]) => key !== "icon"),
+        );
   return {
     runId: raw.runId,
     startedAt: raw.startedAt,
     finishedAt: raw.finishedAt,
     plugin: stringOrNull(raw.plugin),
     exitStatus: typeof raw.exitStatus === "number" ? raw.exitStatus : 0,
-    repo: repo as unknown as LineRepo,
+    repo: sanitizedRepo as unknown as LineRepo,
     sessions: arrayOf<LineSession>(raw.sessions),
     needs: arrayOf<LineNeed>(raw.needs),
     queue: arrayOf<LineQueued>(raw.queue),

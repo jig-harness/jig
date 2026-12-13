@@ -11,6 +11,7 @@
  */
 import { ACTS } from "../../skills/drive-pr/scripts/lib/merge-ready.ts";
 import { isMapping } from "../../shared/config-layers.ts";
+import { isRepoIconDataUrl } from "../../shared/repo-icon-url.ts";
 import { attempt, failed, ok, type Outcome } from "../../shared/outcome.ts";
 import { pluginVersion } from "../../shared/plugin-version.ts";
 import { isSpan, isTime, isZone } from "../../shared/time-guards.ts";
@@ -105,6 +106,7 @@ const ENTRY_FIELDS = {
     readyOmitted: (v) =>
       v === undefined || (Number.isSafeInteger(v) && Number(v) >= 0),
     boardUnread: (v) => v === undefined || v === null || isString(v),
+    icon: (v) => v === undefined || isRepoIconDataUrl(v),
     path: isString,
     stages: Array.isArray,
     failedReads: Array.isArray,
@@ -339,6 +341,30 @@ function isLine(value: unknown): value is LineSnapshot {
   );
 }
 
+/**
+ * Drop each repository entry's `icon` when it is present but invalid, the
+ * way the hub's fold strips one (`feed-fold.ts`) while keeping the rest of
+ * the entry and the rest of the line: a decorative field written by another
+ * version must not hide the needs, queue and account data beside it.
+ */
+function withoutInvalidRepoIcons(value: unknown): unknown {
+  if (!isMapping(value) || !Array.isArray(value.repos)) return value;
+  let changed = false;
+  const repos = value.repos.map((repo) => {
+    if (
+      isMapping(repo) &&
+      repo.icon !== undefined &&
+      !isRepoIconDataUrl(repo.icon)
+    ) {
+      changed = true;
+      const { icon: _dropped, ...rest } = repo;
+      return rest;
+    }
+    return repo;
+  });
+  return changed ? { ...value, repos } : value;
+}
+
 type Stored = { runId: string; line: string; receipt: string };
 
 /**
@@ -392,8 +418,9 @@ export function readLine(
     (): unknown => JSON.parse(line),
   );
   if (!parsed.ok) return parsed;
-  return isLine(parsed.value)
-    ? ok(parsed.value)
+  const sanitized = withoutInvalidRepoIcons(parsed.value);
+  return isLine(sanitized)
+    ? ok(sanitized)
     : failed(
         "line-unreadable",
         "the newest tick's line is not in a form this plugin reads; the next tick writes it again",

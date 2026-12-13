@@ -61,14 +61,29 @@ the dashboard because its server refuses a request without the page's token,
 and the sheets because they are opened as files, where there is no server to
 ask.
 
-### A repository's theme
+### A repository's icon and theme
 
-Two fields in a new `ui` section of the configuration, and nothing else:
+A repository's visual icon follows derive-don't-declare: Jig auto-detects
+the first valid SVG or PNG (≤ 64 KiB) from the conventional paths
+(`favicon.svg`, `public/favicon.svg`, `apple-touch-icon.png`,
+`public/apple-touch-icon.png`, `favicon.png`, `public/favicon.png`,
+`icon.svg`, `public/icon.svg`, `icon.png`, `public/icon.png`, `logo.svg`,
+`public/logo.svg`, `logo.png`, `public/logo.png`). A repository whose icon
+lives elsewhere overrides the lookup with `repository.icon` in
+`.config/jig.yaml` (a repository-only path). Today the dispatcher loads
+that icon into `LineRepo.icon` as a base64 `data:` address and the dispatch
+dashboard and hub show it beside the repository's name in multi-repository
+views, without reaching the filesystem or an external origin. Its use as
+the mark on repository-scoped sheets and reports is part of the
+repository theme below, which the build order still defers.
+
+Beyond that per-repository icon, a team's page theme takes two fields in a
+`ui` section of the configuration, and nothing else:
 
 | Field | Type | Default / meaning |
 | --- | --- | --- |
 | `ui.accent` | a CSS colour (`#1a6444`, `oklch(0.46 0.12 255)`) | Jig's green |
-| `ui.mark` | path to an image file (vector or PNG) | Jig's adaptive mark |
+| `ui.mark` | path to an image file (vector or PNG) | Planned with the repository theme: the repository's icon (auto-detected or `repository.icon`) on repository-scoped sheets and reports; until then Jig's adaptive mark everywhere |
 
 One colour is all a team gives: the rest is derived. The light and dark
 accents keep the given colour's hue and chroma, at the lightness nearest to
@@ -110,7 +125,9 @@ Which layer sets it follows who the page belongs to:
   higher layer overrides a lower one.
 - **The dashboard** spans every repository the machine dispatches for, so
   it reads `ui` from the user file and the environment only, and a `ui.mark`
-  there is an absolute path, as `clones` paths are.
+  there is an absolute path, as `clones` paths are. Each repository's own
+  icon in the dashboard comes from that repository's `LineRepo.icon`
+  (auto-detected or `repository.icon`), never from the user layer's `ui.mark`.
 
 ### How each page receives it
 

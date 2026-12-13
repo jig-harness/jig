@@ -17,8 +17,11 @@ import { cachedRepoView } from "./gh-conditional.ts";
 import { ghCall, ghRepoEnv } from "./proc.ts";
 import type { CommentLike } from "./answer-forms.ts";
 
-const THREAD_QUERY =
-  "query($id:ID!){node(id:$id){... on PullRequestReviewThread{isResolved repository{nameWithOwner} pullRequest{number repository{nameWithOwner}} comments(first:100){pageInfo{hasNextPage} nodes{url author{login} authorAssociation viewerDidAuthor createdAt lastEditedAt body}}}}}";
+const THREAD_FIELDS =
+  "isResolved repository{nameWithOwner} pullRequest{number repository{nameWithOwner}} comments(first:100){pageInfo{hasNextPage} nodes{url author{login} authorAssociation viewerDidAuthor createdAt lastEditedAt body}}";
+const THREAD_QUERY = `query($id:ID!){node(id:$id){... on PullRequestReviewThread{${THREAD_FIELDS}}}}`;
+const THREADS_QUERY = `query($ids:[ID!]!){nodes(ids:$ids){id ... on PullRequestReviewThread{${THREAD_FIELDS}}}}`;
+export const THREAD_BATCH_SIZE = 100;
 
 /** A complete review-thread read, including its current resolution state. */
 export interface ThreadComments {
@@ -26,6 +29,12 @@ export interface ThreadComments {
   isResolved: boolean | null;
   /** The pull request that owns this globally-addressed thread. */
   pullRequest?: { number: number; repository: string };
+}
+
+/** Complete batch results retain a reason for every key the forge did not return. */
+export interface ThreadCommentsBatch {
+  threads: Map<string, ThreadComments>;
+  failures: Map<string, string>;
 }
 
 function parseComment(comment: unknown): CommentLike | null {
@@ -116,22 +125,102 @@ function json(value: string): unknown {
   }
 }
 
+function failedBatch(
+  keys: readonly string[],
+  reason: string,
+): ThreadCommentsBatch {
+  return {
+    threads: new Map(),
+    failures: new Map(keys.map((key) => [key, reason])),
+  };
+}
+
+function nodesOf(
+  response: unknown,
+  count: number,
+): { nodes: unknown[] } | { failure: string } {
+  if (valueAt(response, "errors") !== undefined)
+    return { failure: "the batched thread response contains GraphQL errors" };
+  const nodes = valueAt(response, "data", "nodes");
+  return Array.isArray(nodes) && nodes.length === count
+    ? { nodes }
+    : { failure: "the batched thread response is incomplete or malformed" };
+}
+
+function readBatchNode(
+  node: unknown,
+  key: string,
+  repo: string,
+  pr: number,
+): ThreadComments | string {
+  if (!isRecord(node) || node.id !== key)
+    return "the batched thread response omitted or misaddressed this thread";
+  const thread = threadInRepository({ data: { node } }, repo, undefined);
+  return thread?.pullRequest?.number === pr &&
+    thread.pullRequest.repository.toLowerCase() === repo.toLowerCase()
+    ? thread
+    : "the batched thread response belongs to a different pull request or repository";
+}
+
+function batchThreads(
+  nodes: readonly unknown[],
+  keys: readonly string[],
+  repo: string,
+  pr: number,
+): ThreadCommentsBatch {
+  const threads = new Map<string, ThreadComments>();
+  const failures = new Map<string, string>();
+  for (const [index, key] of keys.entries()) {
+    const result = readBatchNode(nodes[index], key, repo, pr);
+    if (typeof result === "string") failures.set(key, result);
+    else threads.set(key, result);
+  }
+  return { threads, failures };
+}
+
+/** A missing, incomplete or misaddressed node leaves its key unread. */
+export async function threadCommentsBatch(
+  keys: readonly string[],
+  repo: string,
+  pr: number,
+  timeoutSec: number,
+): Promise<ThreadCommentsBatch> {
+  if (keys.length === 0 || keys.length > THREAD_BATCH_SIZE)
+    return failedBatch(keys, "the requested thread batch has an invalid size");
+  const res = await ghCall(
+    [
+      "api",
+      "graphql",
+      "-f",
+      `query=${THREADS_QUERY}`,
+      ...keys.flatMap((key) => ["-f", `ids[]=${key}`]),
+    ],
+    { stderr: "pipe", env: ghRepoEnvFor(repo), timeoutSec },
+  );
+  if (res.code !== 0) {
+    swallow(ghRunFailure(res), "park answers could not read review threads");
+    return failedBatch(keys, "the batched thread request failed at the forge");
+  }
+  const decoded = nodesOf(json(res.stdout), keys.length);
+  return "failure" in decoded
+    ? failedBatch(keys, decoded.failure)
+    : batchThreads(decoded.nodes, keys, repo, pr);
+}
+
 /** Fill in each author's repository permission, keeping what the forge already vouched. */
 export async function verifyParkComments(
   comments: CommentLike[],
   trust: RepositoryAuthorTrust,
   self: string | null = null,
 ): Promise<CommentLike[]> {
-  const verified: CommentLike[] = [];
-  for (const comment of comments) {
-    verified.push({
+  return await Promise.all(
+    comments.map(async (comment) => ({
       ...comment,
       authorRepositoryWriter:
         comment.authorRepositoryWriter ??
         (await trust(comment.author, comment.association, self)),
-    });
-  }
-  return verified;
+    })),
+  );
 }
 
 /**
