@@ -19,6 +19,7 @@
 import { $ } from "bun";
 import { cli } from "./cli.ts";
 import { isRecord } from "./record.ts";
+import { endTree } from "./tree-root.ts";
 
 /** A setting or argument the caller supplied that cannot be used. */
 class InputError extends Error {}
@@ -62,20 +63,6 @@ export interface ShellResult {
 const live = new Set<number>();
 const POSIX = process.platform !== "win32";
 
-/** End the tree rooted at `pid`: its process group on POSIX, `taskkill /T` on Windows. */
-function killGroup(pid: number, signal: NodeJS.Signals): void {
-  if (!POSIX) {
-    // A tree already gone is the outcome wanted, so the result is not read.
-    Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"]);
-    return;
-  }
-  try {
-    process.kill(-pid, signal);
-  } catch {
-    // Already gone.
-  }
-}
-
 let forwarding = false;
 /** A signal to this process is passed on to every live command's group, then re-raised. */
 function forwardSignals(): void {
@@ -83,7 +70,7 @@ function forwardSignals(): void {
   forwarding = true;
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     const handler = () => {
-      for (const pid of live) killGroup(pid, "SIGKILL");
+      for (const pid of live) endTree(pid, "SIGKILL");
       process.removeListener(signal, handler);
       process.kill(process.pid, signal);
     };
@@ -142,8 +129,8 @@ export async function runShell(
   let escalate: ReturnType<typeof setTimeout> | undefined;
   const timer = setTimeout(() => {
     timedOut = true;
-    killGroup(child.pid, "SIGTERM");
-    escalate = setTimeout(() => killGroup(child.pid, "SIGKILL"), GRACE_MS);
+    endTree(child.pid, "SIGTERM");
+    escalate = setTimeout(() => endTree(child.pid, "SIGKILL"), GRACE_MS);
   }, seconds * 1000);
   const output = Promise.all([
     drain(child.stdout, echo ? (c) => process.stdout.write(c) : undefined),
@@ -157,7 +144,7 @@ export async function runShell(
         report.promise.then((code) => ({ code, reported: true })),
         child.exited.then((code) => ({ code, reported: false })),
       ]));
-  killGroup(child.pid, "SIGKILL");
+  endTree(child.pid, "SIGKILL");
   const [stdout, stderr] = await output;
   await child.exited;
   clearTimeout(timer);

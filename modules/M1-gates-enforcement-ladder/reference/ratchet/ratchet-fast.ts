@@ -8,6 +8,7 @@ import { availableParallelism } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 import { timeoutSec } from "../../../../lib/bounded-shell.ts";
+import { endTree, spawnRooted } from "../../../../lib/tree-root.ts";
 import { LEAKY_GIT_ENV } from "../../../../plugin/shared/guarded-git-spawn.ts";
 import { readable } from "./ratchet-common.ts";
 import { fileLineCounts } from "./ratchet-file-lines.ts";
@@ -29,7 +30,6 @@ export type ParseBiomeFn = (stdout: string) => Measured;
 export type ParseTscFn = (stdout: string) => Counts;
 export type GitQueryFn = (args: string[], cwd: string) => string | undefined;
 
-const POSIX = process.platform !== "win32";
 /** How long a terminated command's descendants may take to exit, in ms. */
 const GRACE_MS = 2_000;
 
@@ -49,23 +49,6 @@ function resolveBin(name: string, cwd: string): string {
   return Bun.which(name, { PATH: path }) ?? name;
 }
 
-/** End the process tree `pid` leads: its group on POSIX, the process elsewhere. */
-function killTree(pid: number, signal: NodeJS.Signals): void {
-  if (POSIX) {
-    try {
-      process.kill(-pid, signal);
-      return;
-    } catch {
-      // Already gone; fall through to the single-process kill.
-    }
-  }
-  try {
-    process.kill(pid, signal);
-  } catch {
-    // Already gone.
-  }
-}
-
 /**
  * Run `cmd` asynchronously in `cwd`, keeping node_modules/.bin first on PATH.
  * The command and its descendants are ended when `JIG_COMMAND_TIMEOUT_SEC`
@@ -78,11 +61,12 @@ export async function runAsync(
   extraEnv: Record<string, string> = {},
 ): Promise<CommandResult> {
   const [name = "", ...args] = cmd;
-  const child = Bun.spawn([resolveBin(name, cwd), ...args], {
+  // The output is read after the command ends, so the tree must be reachable
+  // then: `spawnRooted` leaves a root on the platform that needs one, and
+  // `endTree` ends the whole tree through it.
+  const { child, ended } = spawnRooted([resolveBin(name, cwd), ...args], {
     cwd,
     env: { ...cleanEnv(), ...extraEnv },
-    stdin: "ignore",
-    detached: POSIX,
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -90,20 +74,25 @@ export async function runAsync(
   let escalate: ReturnType<typeof setTimeout> | undefined;
   const timer = setTimeout(() => {
     timedOut = true;
-    killTree(child.pid, "SIGTERM");
-    escalate = setTimeout(() => killTree(child.pid, "SIGKILL"), GRACE_MS);
+    endTree(child.pid, "SIGTERM");
+    escalate = setTimeout(() => endTree(child.pid, "SIGKILL"), GRACE_MS);
   }, timeoutSec() * 1000);
-  const [stdout, stderr, code] = await Promise.all([
+  const output = Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
-    child.exited,
   ]);
-  killTree(child.pid, "SIGKILL");
+  // The command's end, not its output's: a descendant it left running can
+  // hold the pipes open, and ending the tree is what closes them.
+  const end = await ended;
+  endTree(child.pid, "SIGKILL");
+  const [stdout, stderr] = await output;
   clearTimeout(timer);
   if (escalate) clearTimeout(escalate);
   if (timedOut)
     throw new CountsError(`${cmd.join(" ")} timed out after ${timeoutSec()}s`);
-  return { code, stdout, stderr };
+  if (!end.reported)
+    throw new CountsError(`${cmd.join(" ")} ended without a status`);
+  return { code: end.code, stdout, stderr };
 }
 
 /** Give `tree` the head's configuration and support files. */

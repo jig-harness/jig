@@ -10,6 +10,7 @@ import { availableParallelism } from "node:os";
 import { timeoutSec } from "../lib/bounded-shell.ts";
 import { withRepoFilesCache } from "../lib/files.ts";
 import { couldNotCheck } from "../lib/findings.ts";
+import { endTree, spawnRooted } from "../lib/tree-root.ts";
 
 export type RunnableStage = { name: string } & (
   | { command: string[]; env?: Record<string, string | undefined> }
@@ -23,26 +24,8 @@ export interface StageOutcome {
 
 const ASYNC_HEAVY_CHECKS = new Set(["bun scripts/check-generated-files.ts"]);
 
-const POSIX = process.platform !== "win32";
 /** How long a terminated stage's descendants may take to exit, in ms. */
 const GRACE_MS = 2_000;
-
-/** End the process tree `pid` leads: its group on POSIX, the process itself elsewhere. */
-function killTree(pid: number, signal: NodeJS.Signals): void {
-  if (POSIX) {
-    try {
-      process.kill(-pid, signal);
-      return;
-    } catch {
-      // Already gone; fall through to the single-process kill.
-    }
-  }
-  try {
-    process.kill(pid, signal);
-  } catch {
-    // Already gone.
-  }
-}
 
 function isTestStage(stage: RunnableStage): boolean {
   if (!("command" in stage)) return false;
@@ -64,14 +47,22 @@ async function spawnCommandStage(
 ): Promise<BufferedResult> {
   const baseEnv = stage.env ?? process.env;
   const env = extraEnv ? { ...baseEnv, ...extraEnv } : baseEnv;
-  const child = Bun.spawn([process.execPath, ...stage.command], {
-    cwd: root,
-    env,
-    stdin: "ignore",
-    detached: POSIX,
-    stdout: buffered ? "pipe" : "inherit",
-    stderr: buffered ? "pipe" : "inherit",
-  });
+  // A buffered stage's output is read after it ends, so the tree must be
+  // reachable then: `spawnRooted` leaves a root on the platform that needs
+  // one, and `endTree` ends the whole tree through it.
+  const { child, ended } = buffered
+    ? spawnRooted([process.execPath, ...stage.command], {
+        cwd: root,
+        env,
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+    : spawnRooted([process.execPath, ...stage.command], {
+        cwd: root,
+        env,
+        stdout: "inherit",
+        stderr: "inherit",
+      });
   const output = buffered
     ? Promise.all([
         new Response(child.stdout).text(),
@@ -82,13 +73,13 @@ async function spawnCommandStage(
   let escalate: ReturnType<typeof setTimeout> | undefined;
   const timer = setTimeout(() => {
     timedOut = true;
-    killTree(child.pid, "SIGTERM");
-    escalate = setTimeout(() => killTree(child.pid, "SIGKILL"), GRACE_MS);
+    endTree(child.pid, "SIGTERM");
+    escalate = setTimeout(() => endTree(child.pid, "SIGKILL"), GRACE_MS);
   }, timeoutSec() * 1000);
   // The stage's end, not its output's: a descendant it left running can hold
   // the pipes open, and ending the tree is what closes them.
-  const status = await child.exited;
-  killTree(child.pid, "SIGKILL");
+  const end = await ended;
+  endTree(child.pid, "SIGKILL");
   const [stdout, stderr] = await output;
   clearTimeout(timer);
   if (escalate) clearTimeout(escalate);
@@ -99,7 +90,15 @@ async function spawnCommandStage(
       stderr,
     };
   }
-  return { status, stdout, stderr };
+  // A stage whose root ended before it reported the command's code was ended
+  // from outside, which cannot pass: it never looked like one.
+  if (!end.reported)
+    return {
+      status: couldNotCheck(stage.name, `${stage.name} ended without a status`),
+      stdout,
+      stderr,
+    };
+  return { status: end.code, stdout, stderr };
 }
 
 async function runSingleCheck(
