@@ -2,8 +2,9 @@
  * Prompt-cache and discovery-budget hygiene for shipped plugin skills:
  * - No SKILL.md contains literal `$ARGUMENTS`, which triggers mid-body
  *   substitution and invalidates the KV-cache prefix for every byte after it.
- * - Dispatcher-only skills declare `disable-model-invocation: true` so they
- *   do not consume the always-loaded discovery listing.
+ * - Dispatcher-only and explicit-only heavy workflows declare
+ *   `disable-model-invocation: true` so they do not consume the always-loaded
+ *   discovery listing.
  * - Path-bound workflow skills declare `paths:` scoping.
  */
 import { expect, test } from "bun:test";
@@ -12,6 +13,18 @@ import { join, resolve } from "node:path";
 
 const SKILLS_DIR = resolve(import.meta.dir, "../skills");
 const FRONTMATTER = /^---\r?\n([\s\S]*?\r?\n)?---(?:\r?\n|$)/;
+
+const EXPLICIT_ONLY_SKILLS = [
+  "adr",
+  "audit",
+  "capacity",
+  "design-brief-builder",
+  "orchestrate",
+  "plan-epic",
+  "priorities",
+  "review-reflections",
+  "steward",
+] as const;
 
 function frontmatterOf(skill: string): Record<string, unknown> {
   const raw = readFileSync(join(SKILLS_DIR, skill, "SKILL.md"), "utf8");
@@ -30,8 +43,10 @@ test("no plugin SKILL.md contains literal $ARGUMENTS mid-file", () => {
   expect(offenders).toEqual([]);
 });
 
-test("steward opts out of model discovery and github-actions declares path scoping", () => {
-  expect(frontmatterOf("steward")["disable-model-invocation"]).toBe(true);
+test("explicit-only skills opt out of model discovery and github-actions declares path scoping", () => {
+  for (const skill of EXPLICIT_ONLY_SKILLS) {
+    expect(frontmatterOf(skill)["disable-model-invocation"]).toBe(true);
+  }
   expect(frontmatterOf("github-actions").paths).toEqual([
     ".github/workflows/**",
     ".github/actions/**",

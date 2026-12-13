@@ -1,6 +1,6 @@
 ---
 name: operator
-description: "Ask and tell the line's stations for a person: where a pull request, item or follow-up stands, what waits on a person, and a person's command to a station (hold, release, drive, answer, pause, stop, steward pass), through jig ask and jig send. Not for doing a station's work (use drive-pr) or how Jig works (use jig)."
+description: "Ask and tell the line's stations via jig ask and jig send: PR, item, or follow-up status, what waits on a person, and station commands. Not for doing a station's work (use drive-pr) or Jig help (use jig)."
 argument-hint: "[question | command]"
 allowed-tools: "Read AskUserQuestion Bash(jig ask *) Bash(jig send *) Bash(jig dispatch line --json)"
 ---

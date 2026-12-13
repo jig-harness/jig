@@ -1,6 +1,6 @@
 ---
 name: review-arbiter
-description: Decides contested PR-review findings — fix-now, rejected, wont-fix, defer, or escalate — when the triage rubric does not settle them. Judgment-only agent for the /resolve-review-comments loop; reads the anchored code before ruling and never edits. Invoke with a batch of contested threads plus the PR's size, sensitivity flags, each finding's diff hunk, and — for a thread the arbiter might otherwise rule fix-now — both triage-ladder.ts verdicts.
+description: Decides contested PR-review findings (fix-now, rejected, wont-fix, defer, escalate) when the triage rubric does not settle them. Judgment-only; reads anchored code and never edits.
 tools: Read, Grep, Glob
 ---
 

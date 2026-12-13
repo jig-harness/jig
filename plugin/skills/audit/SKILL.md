@@ -1,7 +1,8 @@
 ---
 name: audit
-description: "Audit repositories against Jig's practice modules: check configuration, score maturity against a target profile with file-path evidence, compare the committed audit and recommend priorities in HTML. Record pasted decisions. Read-only unless asked to apply. Use for standing, drift or comparisons."
+description: "Audit a repository against Jig's practice modules: validate configuration, score maturity with evidence, compare against the committed audit, and recommend priorities in HTML. Read-only unless applying."
 argument-hint: "[apply <ref> ...] | [portfolio <name>=<record> ...] | (paste an audit_feedback block)"
+disable-model-invocation: true
 allowed-tools: "Read Write Edit Grep Glob Agent Bash(bun *) Bash(git *) Bash(gh *)"
 ---
 
@@ -505,6 +506,5 @@ and follow `${CLAUDE_SKILL_DIR}/references/portfolio-methodology.md` with
 - No finding without file-path evidence, or the search that found nothing.
 - A setting you could not read is **unchecked**, never assumed.
 - Do not repeat a declined recommendation while it is held.
-- Read-only: the audit writes `.config/jig-audit.yaml` and nothing else in
-  the repository; the sheet and its text go to the scratch folder unless the
-  user names a folder.
+- Read-only: the audit writes only `.config/jig-audit.yaml` in the repo;
+  the sheet and its text go to the scratch folder unless a folder is named.

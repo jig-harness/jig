@@ -36,11 +36,14 @@ function skill(dir: string, name: string, content: string) {
   );
 }
 
-// Eight skills of about 500 listed characters each: one folder of them fits
-// the 8,000-character listing, two do not.
-function eight(prefix: string): Record<string, string> {
+// Twelve skills of 220-character descriptions each: one folder of them fits
+// Jig's 5,500-character listing cap, two do not.
+function twelve(prefix: string): Record<string, string> {
   return Object.fromEntries(
-    Array.from({ length: 8 }, (_, i) => [`${prefix}${i}`, "a".repeat(495)]),
+    Array.from({ length: 12 }, (_, i) => [
+      `${prefix}${String(i).padStart(2, "0")}`,
+      "a".repeat(220),
+    ]),
   );
 }
 
@@ -58,20 +61,20 @@ function run(root: string) {
 }
 
 test("no repository skills folder measures the plugin alone", () => {
-  expectSpawnExit(run(repo(eight("p"))), 0);
+  expectSpawnExit(run(repo(twelve("p"))), 0);
 });
 
 test("repository skills are charged by their bare name, not the plugin's", () => {
-  // Filled to exactly the 8,000-character listing with the repository
-  // skills' bare names; with "jig:" before each of the eight it would not fit.
-  const root = repo(eight("p"));
-  const own = { ...eight("own") };
-  own.own7 = "a".repeat(416);
+  // Filled to exactly the 5,500-character listing cap with the repository
+  // skills' bare names; with "jig:" before each of the twelve it would not fit.
+  const root = repo(twelve("p"));
+  const own = { ...twelve("o") };
+  own.o11 = "a".repeat(201);
   for (const [name, description] of Object.entries(own))
     skill(join(root, ".claude/skills"), name, description);
   const result = run(root);
   expectSpawnExit(result, 0);
-  expect(result.output).toContain("skill listing 8000 / 8000");
+  expect(result.output).toContain("skill listing 5500 / 5500");
 });
 
 // Creating a symbolic link on Windows needs Developer Mode or elevation,
@@ -93,8 +96,8 @@ test("a malformed repository skill fails the gate", () => {
 });
 
 test("plugin and repository skills share one session listing", () => {
-  const root = repo(eight("p"));
-  for (const [name, description] of Object.entries(eight("own")))
+  const root = repo(twelve("p"));
+  for (const [name, description] of Object.entries(twelve("o")))
     skill(join(root, ".claude/skills"), name, description);
   const result = run(root);
   expectSpawnExit(result, 1);
@@ -103,6 +106,6 @@ test("plugin and repository skills share one session listing", () => {
 
 test("a repository skill over the soft description target fails", () => {
   const root = repo({ p0: "A plugin skill." });
-  skill(join(root, ".claude/skills"), "long", "a".repeat(600));
+  skill(join(root, ".claude/skills"), "long", "a".repeat(251));
   expectSpawnExit(run(root), 1);
 });
