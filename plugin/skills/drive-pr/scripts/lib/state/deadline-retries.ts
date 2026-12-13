@@ -10,7 +10,7 @@
  * or the pull request closed). Optional in a stored state, like
  * `drivenBranch`: a file written before the field existed reads as zero.
  */
-import { fail } from "../cli.ts";
+import { fail, printCliOut } from "../cli.ts";
 import type { StateStore } from "./store.ts";
 
 /** Absent, or a whole number: what a stored state may hold. */
@@ -30,6 +30,6 @@ export async function deadlineRetries(
     count = action === "bump" ? (s.deadlineRetries ?? 0) + 1 : 0;
     return { ...s, deadlineRetries: count };
   });
-  console.log(count);
+  printCliOut(count);
   return 0;
 }

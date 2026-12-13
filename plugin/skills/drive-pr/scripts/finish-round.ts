@@ -182,6 +182,9 @@ import {
   tsArgv,
   unconcludedGitOpMarker,
 } from "./lib/proc.ts";
+import { runDriveState } from "./lib/state/client.ts";
+import { runListUnresolvedThreads } from "./lib/rrc-scripts.ts";
+import { runDriveStatus } from "./lib/run-drive-status.ts";
 import {
   changedFilesSinceExcludingMerges,
   roundBase,
@@ -213,20 +216,8 @@ import { roundFinishRecorder } from "./lib/state/round-finish.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const driveState = join(here, "drive-state.ts");
-const driveStatus = join(here, "drive-status.ts");
 const ciHold = join(here, "ci-hold.ts");
 const guardedPush = join(here, "guarded-push.ts");
-// Same script, same resolution `drive-status.ts` uses for its own thread
-// enumeration (`ctx.listThreadsScript`): the ONE canonical implementation
-// lives in /resolve-review-comments, not a copy under this skill.
-const listUnresolvedThreads = join(
-  here,
-  "..",
-  "..",
-  "resolve-review-comments",
-  "scripts",
-  "list-unresolved-threads.ts",
-);
 
 /**
  * How many times the drain may re-read `held` before giving up on the batch.
@@ -644,7 +635,7 @@ async function checkUntriagedThreads(
   // this same function (an unbounded `run()` here can hang this check, and
   // therefore the whole round-finish, indefinitely instead of returning
   // `TRIAGE_CHECK_FAILED`).
-  const parkedRes = await run(tsArgv(driveState, ["parked-keys", pr]), {
+  const parkedRes = await runDriveState(["parked-keys", pr], {
     stderr: "pipe",
     timeoutSec: helperTimeoutSeconds(),
   });
@@ -665,7 +656,7 @@ async function checkUntriagedThreads(
   // authoritative one for dispatch. Parsed with the SAME `parseHeld` the
   // drain uses, so the two reads can never disagree about what a held entry
   // IS.
-  const heldRes = await run(tsArgv(driveState, ["held", pr]), {
+  const heldRes = await runDriveState(["held", pr], {
     stderr: "pipe",
     timeoutSec: helperTimeoutSeconds(),
   });
@@ -808,13 +799,10 @@ async function checkUntriagedThreads(
     return qualifyingOutcome(held.body ?? "")?.outcome ?? null;
   }
 
-  const threadsRes = await run(
-    tsArgv(
-      listUnresolvedThreads,
-      botsOnly
-        ? [pr, "--bots-only", "--verify-authors"]
-        : [pr, "--verify-authors"],
-    ),
+  const threadsRes = await runListUnresolvedThreads(
+    botsOnly
+      ? [pr, "--bots-only", "--verify-authors"]
+      : [pr, "--verify-authors"],
     {
       stderr: "pipe",
       // A whole subprocess making its OWN internal (paginated) `gh` calls, not
@@ -1403,9 +1391,12 @@ async function main(): Promise<number> {
   // `claim-held` reads as "the push that carries THIS hold's fix" — nothing
   // else writes it, which is what makes an intervening push that bypassed
   // this sequence fail the comparison instead of passing it.
-  const verifyRes = await run(
-    tsArgv(driveState, ["stamp-held", pr, "--sha", report.head]),
-    { stderr: "inherit", timeoutSec: helperTimeoutSeconds() },
+  const verifyRes = await runDriveState(
+    ["stamp-held", pr, "--sha", report.head],
+    {
+      stderr: "inherit",
+      timeoutSec: helperTimeoutSeconds(),
+    },
   );
   if (isLeaseExit(verifyRes.code)) {
     return done(
@@ -1435,10 +1426,9 @@ async function main(): Promise<number> {
   //
   // Undeadlined for the same reason as the push: this script's whole job here
   // is to WAIT, and drive-status.ts owns `--timeout`.
-  const statusRes = await run(
-    tsArgv(driveStatus, [pr, "--json", "--no-count"]),
-    { stderr: "inherit" },
-  );
+  const statusRes = await runDriveStatus([pr, "--json", "--no-count"], {
+    stderr: "inherit",
+  });
   if (isLeaseExit(statusRes.code)) {
     return done(
       statusRes.code,
@@ -1510,7 +1500,7 @@ async function main(): Promise<number> {
     random: () => 1,
   })) {
     void attempt;
-    const heldRes = await run(tsArgv(driveState, ["held", pr]), {
+    const heldRes = await runDriveState(["held", pr], {
       stderr: "inherit",
     });
     if (isLeaseExit(heldRes.code)) {
@@ -1610,7 +1600,7 @@ async function main(): Promise<number> {
   // still at 0. Verify the batch is ACTUALLY empty before reporting FINISHED,
   // rather than trusting that a loop which stopped iterating means nothing is
   // left held.
-  const postDrainRes = await run(tsArgv(driveState, ["held", pr]), {
+  const postDrainRes = await runDriveState(["held", pr], {
     stderr: "inherit",
   });
   if (isLeaseExit(postDrainRes.code)) {

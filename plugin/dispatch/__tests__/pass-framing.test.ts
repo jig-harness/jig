@@ -84,6 +84,15 @@ describe("a pass's closing report", () => {
     expect(prompt.indexOf("dispatch result")).toBeLessThan(
       prompt.indexOf("dispatch report"),
     );
+    expect(prompt).toContain('"mode":"delegated"');
+    expect(prompt).toContain('"mode":"in-session"');
+  });
+
+  it("pickup: makes the delegation instruction independently observable", () => {
+    const prompt = pickupPassArgv(record, []).at(-1) ?? "";
+    expect(prompt).toContain(
+      'When this pickup implemented the change, include "delegation"',
+    );
   });
 });
 

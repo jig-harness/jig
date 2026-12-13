@@ -261,7 +261,7 @@ function openDraft(fixture: Fixture): void {
   const { consumer, pickupSkill, shared } = fixture;
   writeFileSync(join(consumer, "body.md"), "Closes SMOKE-999\n");
   const command = expand(
-    documented(join(pickupSkill, "SKILL.md"), (s) =>
+    documented(join(pickupSkill, "references/pr-policy.md"), (s) =>
       s.includes("-- gh pr create"),
     ),
     pickupSkill,

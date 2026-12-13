@@ -236,7 +236,14 @@ describe("drive.ts loop control", () => {
       // the e2e assertion below cannot pass vacuously because the record was
       // malformed, mis-timed or in the wrong worktree.
       const savedProjects = process.env.DRIVE_PR_CLAUDE_PROJECTS_DIR;
+      // The harness scrubs the real account's identity from every spawned
+      // child; this in-process control reads `process.env` directly, so it
+      // must scrub it here too. The fixture is a subscription session-limit
+      // notice, and a provider identity would read its 429 as the provider's
+      // own refusal class instead.
+      const savedProvider = process.env.JIG_PROVIDER_IDENTITY;
       process.env.DRIVE_PR_CLAUDE_PROJECTS_DIR = claudeProjectsDir;
+      delete process.env.JIG_PROVIDER_IDENTITY;
       try {
         const seen = claudeAdapter.detect({
           cwd: cwdDir,
@@ -257,6 +264,9 @@ describe("drive.ts loop control", () => {
         if (savedProjects === undefined)
           delete process.env.DRIVE_PR_CLAUDE_PROJECTS_DIR;
         else process.env.DRIVE_PR_CLAUDE_PROJECTS_DIR = savedProjects;
+        if (savedProvider === undefined)
+          delete process.env.JIG_PROVIDER_IDENTITY;
+        else process.env.JIG_PROVIDER_IDENTITY = savedProvider;
       }
 
       // A pass that fails without writing any transcript of its own. The only

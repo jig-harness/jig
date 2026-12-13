@@ -218,7 +218,7 @@ make, use the entry's term instead.
   tests, and prose instruction files.
 - **Vendoring** — copying external material into a repo so it remains
   available and stable regardless of the original's location or lifetime.
-- **MCP (Model Context Protocol)** — an open standard for connecting AI
+- <a id="mcp-model-context-protocol"></a>**MCP (Model Context Protocol)** — an open standard for connecting AI
   agents to external tools and data sources; an MCP server exposes a set of
   callable tools to any compatible agent runtime.
 
@@ -2068,6 +2068,14 @@ make, use the entry's term instead.
   checklist, a migration workflow). The unit of codified "how we do this
   here." *Avoid*: command, slash command: `/jig:<name>` is how a skill is
   invoked, not what it is.
+- **Skill variant** — an optional identifier that distinguishes one version
+  of a *skill*'s procedure from another under the same plugin release. It
+  lets usage records compare variants without treating a release as the
+  experiment.
+- **Pickup delegation** — whether a pickup had another agent implement the
+  work, implemented it in its own session, or could not establish which
+  happened. The pickup's closing report records this so usage telemetry does
+  not infer delegation from subagent transcripts.
 - **Reference (skill reference)** — a file a *skill* keeps beside its
   `SKILL.md` (by convention under `references/`) that the agent reads only
   when `SKILL.md` sends it there, so detail costs context only in the

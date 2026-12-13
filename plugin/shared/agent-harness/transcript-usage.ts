@@ -91,9 +91,11 @@ function requestKey(record: Line, message: Line): string | null {
   return null;
 }
 
-/** The model a message names; `null` for a synthetic one (`<synthetic>`). */
+/** The model a message names; `null` for an empty or synthetic one (`<synthetic>`). */
 function modelOf(message: Line): string | null {
-  return typeof message.model === "string" && !message.model.startsWith("<")
+  return typeof message.model === "string" &&
+    message.model !== "" &&
+    !message.model.startsWith("<")
     ? message.model
     : null;
 }
@@ -272,6 +274,7 @@ function claudeTotal(all: readonly Request[]): HarnessUsage {
 /** What several Claude Code transcripts report together, and each one's share of the tokens. */
 export function claudeCodeUsageBySource(
   sources: readonly string[],
+  sessionCount = sources.length,
 ): Outcome<SourcedUsage, NotSupplied> {
   const requests = new Map<string, Indexed>();
   for (const [source, text] of sources.entries()) {
@@ -282,10 +285,15 @@ export function claudeCodeUsageBySource(
   if (requests.size === 0)
     return failed("not-supplied", "the transcript reports no usage");
   const shares = sources.map(() => 0);
-  for (const { source, request } of requests.values())
+  const all = [...requests.values()];
+  for (const { source, request } of all)
     shares[source] = (shares[source] ?? 0) + request.input + request.output;
-  const usage = claudeTotal([...requests.values()].map((r) => r.request));
-  return ok({ usage, shares });
+  const usage = claudeTotal(all.map((r) => r.request));
+  const ownSessions = Math.max(0, sessionCount);
+  const sessionModel = mainModel(
+    all.filter((r) => r.source < ownSessions).map((r) => r.request),
+  );
+  return ok({ usage, shares, sessionModel });
 }
 
 /** What a Claude Code transcript (one or several, joined by newlines) reports a pass used. */
@@ -316,6 +324,7 @@ function riseOf(
  */
 export function codexUsageBySource(
   sources: readonly string[],
+  sessionCount = sources.length,
 ): Outcome<SourcedUsage, NotSupplied> {
   const rollouts: CodexRollout[] = [];
   for (const text of sources) {
@@ -325,9 +334,16 @@ export function codexUsageBySource(
   }
   if (rollouts.length === 0)
     return failed("not-supplied", "the transcript reports no usage");
+  const ownSessions = rollouts.slice(0, Math.max(0, sessionCount));
+  const ownRises = ownSessions.flatMap((r) => r.rises);
+  const sessionModel = codexModel(
+    ownRises,
+    ownSessions.at(-1)?.usage.model ?? null,
+  );
   return ok({
     usage: codexTotalOf(rollouts),
     shares: rollouts.map((r) => r.usage.inputTokens + r.usage.outputTokens),
+    sessionModel,
   });
 }
 
@@ -358,6 +374,13 @@ export function codexUsage(text: string): Outcome<HarnessUsage, NotSupplied> {
   return read.ok ? ok(read.value.usage) : read;
 }
 
+/** The non-empty model a Codex `turn_context` record names, or `null`. */
+function turnContextModel(record: Line): string | null {
+  if (record.type !== "turn_context") return null;
+  const model = mapping(record.payload)?.model;
+  return typeof model === "string" && model !== "" ? model : null;
+}
+
 /** One rollout's usage, and each rise of its running totals under the model that used it. */
 function codexRollout(text: string): Outcome<CodexRollout, NotSupplied> {
   let input = 0;
@@ -378,9 +401,8 @@ function codexRollout(text: string): Outcome<CodexRollout, NotSupplied> {
       counted = true;
       session = null;
     }
-    const payload = mapping(record.payload);
-    if (record.type === "turn_context" && typeof payload?.model === "string")
-      model = payload.model;
+    const named = turnContextModel(record);
+    if (named !== null) model = named;
     const total = codexTotal(record);
     if (total === "invalid")
       return failed("not-supplied", "the transcript has invalid token counts");

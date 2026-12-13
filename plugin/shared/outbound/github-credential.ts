@@ -127,7 +127,7 @@ export function unverifiedOwner(host: string): string {
 }
 
 /** The client's configuration directory, as the client finds it. */
-function ghConfigDir(env: Env = process.env): string {
+export function ghConfigDir(env: Env = process.env): string {
   const explicit = env.GH_CONFIG_DIR?.trim();
   if (explicit) return explicit;
   const xdg = env.XDG_CONFIG_HOME?.trim();

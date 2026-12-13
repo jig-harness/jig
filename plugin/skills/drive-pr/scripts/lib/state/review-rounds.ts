@@ -26,7 +26,7 @@
  * same whichever session writes it. `bump-round` writes the drive state too,
  * and is leased like every other writer of it.
  */
-import { fail } from "../cli.ts";
+import { fail, writeCliStdout } from "../cli.ts";
 import { canonicalPr, type StateStore } from "./store.ts";
 import { type DriveDb, driveDb, inTransaction } from "./db.ts";
 import { type DriveState, withProgress } from "./schema.ts";
@@ -248,6 +248,6 @@ export function clearReviewRounds(stateDir: string, pr: string): void {
 }
 
 function print(line: string): number {
-  process.stdout.write(`${line}\n`);
+  writeCliStdout(`${line}\n`);
   return 0;
 }

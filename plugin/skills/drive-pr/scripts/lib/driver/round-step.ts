@@ -8,9 +8,8 @@ import {
   recoveryWaits,
 } from "../cancelled-recovery-reads.ts";
 
-import { run, tsArgv } from "./../proc.ts";
-
-import { driveState, driveTs } from "./paths.ts";
+import { driveTs } from "./paths.ts";
+import { runDriveState } from "../state/client.ts";
 
 import { armCommand, passBotsOnly, readDriveState } from "./rearm.ts";
 
@@ -74,7 +73,7 @@ async function stopHitlParked(
   console.error(
     "HITL-parked — the decisions below wait for a person (on their thread, or as a pull-request comment `answer <key>: …`); not re-arming.",
   );
-  const get = await run(tsArgv(driveState, ["get", context.pr]), {
+  const get = await runDriveState(["get", context.pr], {
     stderr: "ignore",
   });
   try {

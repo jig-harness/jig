@@ -254,7 +254,7 @@ function afterComment(document: string, start: number): number {
 }
 
 /** Whether a GraphQL document holds a mutation or a subscription, which are never sent again: a lexical scan that skips strings, block strings and comments, so none hides or fakes a keyword. */
-function writesOrStreams(document: string): boolean {
+export function writesOrStreams(document: string): boolean {
   let code = "";
   let i = 0;
   while (i < document.length) {

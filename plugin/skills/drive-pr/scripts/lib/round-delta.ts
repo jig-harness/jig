@@ -48,7 +48,8 @@ import { definedFields } from "../../../../shared/defined-fields.ts";
 
 import { isGitSha, short } from "./cli.ts";
 import { prBaseRef } from "./overlay.ts";
-import { git, run, tsArgv } from "./proc.ts";
+import { git } from "./proc.ts";
+import { runDriveState } from "./state/client.ts";
 
 /**
  * The last SHA `finish-round.ts` verified and stamped for this PR
@@ -67,8 +68,9 @@ export async function readVerifiedSha(
   timeoutSec?: number,
 ): Promise<string | null> {
   const args = pr === "" ? ["verified"] : ["verified", pr];
-  const r = await run(tsArgv(driveStatePath, args), {
+  const r = await runDriveState(args, {
     stderr: "ignore",
+    scriptPath: driveStatePath,
     ...definedFields({ timeoutSec }),
   });
   if (r.code !== 0) return null;

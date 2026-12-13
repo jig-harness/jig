@@ -1,3 +1,4 @@
+import { seedAcceptedLadder } from "./ladder-verdict-fixture.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, realpathSync } from "node:fs";
@@ -37,17 +38,21 @@ export function createStateDurabilityFixtures(seedLadder = true) {
       !args.includes("--unconfirmed")
     ) {
       const key = args[args.indexOf("--key") + 1];
+      const pr = args[1] ?? "999";
       if (key && !/[\n\r]/.test(key)) {
-        const round = Number(
-          (await state(dir, ["prospective-round", args[1] ?? "999"], env))
-            .stdout,
-        );
-        await state(
-          dir,
-          ["record-ladder", args[1] ?? "999"],
-          env,
-          JSON.stringify({ key, stance: "accepted", round }),
-        );
+        if (env.DRIVE_PR_STATE_DIR === undefined && /^[0-9]+$/.test(pr)) {
+          seedAcceptedLadder(dir, key, pr);
+        } else {
+          const round = Number(
+            (await state(dir, ["prospective-round", pr], env)).stdout,
+          );
+          await state(
+            dir,
+            ["record-ladder", pr],
+            env,
+            JSON.stringify({ key, stance: "accepted", round }),
+          );
+        }
       }
     }
     // gitCleanEnv(), not process.env: resolveActor() runs `git rev-parse` in

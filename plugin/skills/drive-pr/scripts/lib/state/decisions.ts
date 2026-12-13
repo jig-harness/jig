@@ -33,7 +33,7 @@ import {
   resolveAutonomy,
 } from "../../../../../shared/autonomy.ts";
 import { layeredConfig } from "../../../../../shared/consumer.ts";
-import { fail } from "../cli.ts";
+import { fail, printCliErr, printCliOut, writeCliStdout } from "../cli.ts";
 import { isProvisionalReply, PROVISIONAL_OUTCOMES } from "../outcome.ts";
 import { threadComments } from "../thread-comments.ts";
 import { ghCall, ghRepoEnv } from "../proc.ts";
@@ -201,7 +201,7 @@ export function printParkedKeys(
     only === "reversals"
       ? reversalParkedKeys(state.parked, state.decisions ?? [])
       : state.parked.map((p) => p.key);
-  for (const key of keys) process.stdout.write(`${key}\n`);
+  for (const key of keys) writeCliStdout(`${key}\n`);
   return 0;
 }
 
@@ -365,7 +365,7 @@ export async function recordDecision(
     return { ...s, decisions: [...(s.decisions ?? []), entry] };
   });
   if (input.record === undefined || input.record === "")
-    console.error(
+    printCliErr(
       "record-decision: recorded without a record a person can reverse it from; the round report counts it as a defect.",
     );
   return 0;
@@ -401,6 +401,6 @@ export async function reverseDecision(
       return { ...d, reversed: reversal };
     }),
   }));
-  console.log(found ? "reversed" : "none");
+  printCliOut(found ? "reversed" : "none");
   return 0;
 }
