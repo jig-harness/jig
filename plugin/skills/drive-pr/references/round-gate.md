@@ -188,8 +188,15 @@ Then:
   missing, so write it even when the repair needs a person: say so in
   `diagnosis` and push nothing.
 
-- **`conflict-resolve`** — run § 5's `bun "<skill-dir>/scripts/base-sync.ts"`, which will report exit
-  `9`; merge the base and resolve the conflict with
+- **`conflict-resolve`** — run § 5's `bun "<skill-dir>/scripts/base-sync.ts" --json`.
+  It merges an advanced base after a successful fetch, even on a clean tree. On exit
+  `0` with `action: merged`, the merge is already committed. Refresh dependencies
+  as needed, validate (§ 5) and push (§ 6). With `action: none`, stop and
+  report the reason and the unresolved repair. Never merge on `fetch-failed`.
+  For errors other than exit `9` or an inherited merge (below), follow § 5's
+  exit table before proceeding.
+
+  On exit `9`, the script has restored the tree. Merge the base and resolve with
   [`/jig:resolve-conflicts`](../../resolve-conflicts/SKILL.md), starting
   the merge from its Step 1 rather than with a bare `git merge`: where the
   repository opted in to the changelog skill, its pre-merge step first moves

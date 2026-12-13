@@ -71,14 +71,14 @@ nothing, naming which one was missing:
    local commit the head branch does not have. A merge riding a round that was
    pushing anyway costs no extra round and no extra reviewer cycle.
 
-CI-repair rounds require only condition 1 and a successful fetch.
+CI repair and conflict resolution require only condition 1 and a successful fetch.
 `--check` reports without merging. `--force` drops 2 and 3 — for the case the
 loop cannot see, such as converging and wanting the local gates and the
 `refs/pull/N/merge` CI checkout to agree first. Say why when you use it.
 
 | Exit | Means | What to do |
 |---|---|---|
-| `0` | Nothing to do, or merged cleanly | `--json`'s `action` says which. On `merged`, run the dependency install step below before validation |
+| `0` | No merge, or merged cleanly | Read `--json`'s `action`. On `merged`, run the dependency install step below before validation. On `none` in a conflict round, stop and report the unresolved repair and its reason (§ 0) |
 | `9` | The base **conflicts** with this branch. The worktree was *restored* — nothing is half-merged | Resolve it deliberately with [`/jig:resolve-conflicts`](../../resolve-conflicts/SKILL.md), from its Step 1 so its pre-merge changelog conversion runs first and its `start-merge.ts` merges against the right merge base (a base the pull request was stacked on that has since been squash-merged included), then map, resolve (intent-traced; derived files regenerated, never hand-merged), record, check, validate with this section's plan and conclude the merge; then push |
 | `3` | Refused before touching anything: an unconcluded git operation was already open, local changes stood in the merge's way, or an abort could not be verified. Also covers a merge git resolved cleanly (no file left unmerged) but never committed — a `pre-merge-commit` hook rejecting it, most plausibly — which `MERGE_HEAD`'s mere presence cannot distinguish from `9`'s real conflict on its own | The message names which. For an open merge the round inherited, finish it as **A tree the round inherits** above says; in a `conflict-resolve` round, § 0 says what to do. For the middle one: this is not the ordering rule above contradicting itself — it is a distinct, preliminary validation of the round's *own* diff, separate from (and earlier than) the plan that rule gates on `base-sync.ts` succeeding. Run `bun "<skill-dir>/scripts/round-plan.ts"` and run what it prints against the current (dirty) tree — it already covers the uncommitted diff, so there is nothing to skip — commit, then re-run `bun "<skill-dir>/scripts/base-sync.ts"`. Once that succeeds, the section's normal order resumes: resolve the plan again below, now against the tree the merge just changed. Never commit merely to unblock the merge without having validated first. For the hook case: the worktree was restored; fix or bypass the hook and re-run |
 | `5` | The PR is not `OPEN` | Stop — the same liveness posture `finish-round.ts` takes before its push |

@@ -191,6 +191,66 @@ test("CI repair merges an advanced base before checking the branch", () => {
   expect(c.git(tree, "rev-parse", "HEAD^2")).toBe(baseTip);
 });
 
+describe("base sync on a clean conflict-resolve round", () => {
+  function advancedBase(content?: string) {
+    const c = fresh();
+    c.pr({ baseRefName: "main" });
+    c.env.FAKE_GH_REPO = "example/app";
+    if (content !== undefined)
+      writeFileSync(join(c.primary, "feature.txt"), content);
+    const baseTip = c.commit(c.primary, "base-only.txt");
+    c.git(c.primary, "push", "-q", "origin", "main");
+    const tree = c.tree("wt1");
+    c.git(tree, "switch", "-q", "feature");
+    const sync = () => c.script(tree, "base-sync.ts", "42", "--json");
+    return { c, tree, baseTip, sync };
+  }
+
+  test("only the repair attempts the conflicting merge and restores the tree", () => {
+    const { c, tree, sync } = advancedBase("from the base\n");
+    const ordinary = sync();
+    expectSpawnExit(ordinary, 0, "ordinary base-sync");
+    expect(JSON.parse(ordinary.stdout).reason).toBe("nothing-to-piggyback");
+    c.env.DRIVE_PR_ROUND_TASK = "conflict-resolve";
+    const repair = sync();
+    expectSpawnExit(repair, 9, "conflict-resolve base-sync");
+    expect(repair.stderr).toContain("/jig:resolve-conflicts Step 1");
+    expect(repair.stderr).toContain("with base main on remote origin");
+    expect(repair.stderr).not.toContain("git merge ");
+    expect(mergeOpenIn(c, tree)).toBe(false);
+    expect(c.git(tree, "rev-parse", "HEAD")).toBe(c.head);
+    expect(c.git(tree, "status", "--porcelain")).toBe("");
+  });
+
+  test("commits a clean merge when both sides added the same file", () => {
+    const { c, tree, baseTip, sync } = advancedBase("feature.txt\n");
+    c.env.DRIVE_PR_ROUND_TASK = "conflict-resolve";
+    const repair = sync();
+    expectSpawnExit(repair, 0, "conflict-resolve base-sync");
+    expect(JSON.parse(repair.stdout).action).toBe("merged");
+    expect(c.git(tree, "rev-parse", "HEAD^2")).toBe(baseTip);
+  });
+
+  test("reports the merge even without measured file overlap", () => {
+    const { c, tree } = advancedBase();
+    c.env.DRIVE_PR_ROUND_TASK = "conflict-resolve";
+    const repair = c.script(tree, "base-sync.ts", "42");
+    expectSpawnExit(repair, 0, "conflict-resolve base-sync");
+    expect(repair.stdout).toContain("base-sync: merged");
+    expect(repair.stdout).not.toContain("nothing to merge in");
+  });
+
+  test("refuses to merge a stale base after a failed fetch", () => {
+    const { c, tree, sync } = advancedBase("feature.txt\n");
+    c.git(c.remote, "update-ref", "-d", "refs/heads/main");
+    c.env.DRIVE_PR_ROUND_TASK = "conflict-resolve";
+    const repair = sync();
+    expectSpawnExit(repair, 0, "conflict-resolve base-sync");
+    expect(JSON.parse(repair.stdout).reason).toBe("fetch-failed");
+    expect(c.git(tree, "rev-parse", "HEAD")).toBe(c.head);
+  });
+});
+
 describe("base-sync.ts over a merge left open", () => {
   /** A tree on the PR's head branch holding a staged merge, and `base-sync.ts` run in it. */
   function baseSync(env: Record<string, string>) {

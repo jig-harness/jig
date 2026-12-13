@@ -314,8 +314,9 @@ Answer forms, unparking and rulings: [§ 4 in full](references/round-triage.md#4
 
 **exact** — Sync, resolve, and run the emitted cumulative plan in that order. Any escalation above the minimum needs stated evidence.
 
-Finish a tree the round inherits first. Then sync, before the plan is
-resolved, and run every check the plan emits:
+Finish a tree the round inherits first. Sync before resolving the plan, then
+run every check it emits. Conflict repair merges the base even on a clean
+tree if the fetch succeeds and the base has advanced.
 
 ```bash
 bun "${CLAUDE_SKILL_DIR}/scripts/base-sync.ts" [PR] --json

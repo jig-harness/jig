@@ -217,7 +217,10 @@ function repairPassRole(
         "Do not run background tasks or arm another drive. " +
         `First run the round gate: bun "${scripts}/drive-status.ts" ${pr} --json --once --bump-attempt ` +
         "and proceed only on PR_CONFLICTING (any other exit stands down cleanly without pushing). " +
-        `Run "${scripts}/base-sync.ts". On its exit 9 start resolve-conflicts Step 1 with DRIVE_PR_ROUND_TASK_DETAIL as the base; only an inherited MERGE_HEAD uses its recovery path. Run every check emitted by "${scripts}/round-plan.ts", conclude the merge, push via "${scripts}/finish-round.ts"${bots}, ` +
+        `Run bun "${scripts}/base-sync.ts" --json to merge an advanced base after a successful fetch, even on a clean tree. ` +
+        "On exit 0 with action merged the commit already exists. With action none stop and report the reason and unresolved repair. Never merge on fetch-failed. " +
+        "On exit 9 start resolve-conflicts Step 1 with DRIVE_PR_ROUND_TASK_DETAIL as the base. On exit 3 with inherited MERGE_HEAD follow section 0 recovery. For other errors follow section 5 before proceeding. " +
+        `Refresh dependencies as needed, run every check emitted by "${scripts}/round-plan.ts", conclude any open merge and push via "${scripts}/finish-round.ts"${bots}, ` +
         `never mark Ready, and end with "${scripts}/round-report.ts". ` +
         `Full edge cases: ${refs}/round-gate.md section 0.`
       );

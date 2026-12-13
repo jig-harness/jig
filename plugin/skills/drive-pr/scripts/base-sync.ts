@@ -27,7 +27,8 @@ import { definedFields } from "../../../shared/defined-fields.ts";
  * — a stale `origin/<base>` can both overlap and miss a real divergence, and
  * merging it would report success without having synchronized anything.
  *
- * CI repair and `--force` require an advanced base and a successful fetch.
+ * CI repair, conflict resolution and `--force` need only a successful fetch
+ * and an advanced base. In a conflict round the merge itself is the work.
  * Use `--force` when an ordinary round needs the current base, for example to
  * match the `refs/pull/N/merge` CI checkout before convergence.
  *
@@ -743,14 +744,18 @@ async function main(): Promise<number> {
   if (!probe.ok) fail(1, `base-sync: ${probe.why}`);
   const drift = probe.drift;
   const verdict = driftVerdict(drift);
-  const ciRepair = process.env.DRIVE_PR_ROUND_TASK === "ci-repair";
-  const requireCurrentBase = force || ciRepair;
+  const task = process.env.DRIVE_PR_ROUND_TASK;
+  const requireCurrentBase =
+    force || task === "ci-repair" || task === "conflict-resolve";
 
   const emit = (report: Report): void => {
     if (json) {
       process.stdout.write(`${JSON.stringify(report)}\n`);
     } else {
-      const line = driftLine(drift, ciRepair);
+      const line =
+        task === "conflict-resolve" && verdict === "no-overlap"
+          ? null
+          : driftLine(drift, task === "ci-repair");
       if (line !== null) process.stdout.write(`${line}\n`);
       process.stdout.write(`base-sync: ${report.action} (${report.reason})\n`);
     }
@@ -764,8 +769,7 @@ async function main(): Promise<number> {
     mergeCommit: null,
   };
 
-  // Even forced sync and CI repair need a successful fetch. A stale ref
-  // can hide divergence or trigger a merge that cannot synchronize the base.
+  // Every merge needs a successful fetch. A stale ref can hide divergence.
   const readReason = resolveReadReason(
     check,
     verdict,
@@ -1020,19 +1024,15 @@ async function main(): Promise<number> {
           "The worktree was restored — nothing is half-merged. Fix or bypass the hook, then re-run.",
         );
       }
-      // CI repair and `--force` proceed on a `no-overlap` verdict (they drop that
-      // precondition, never the fetch-freshness one), where `overlapCount` is
-      // genuinely 0 — yet the merge above still failed, so a conflict exists
-      // outside the measured file-level overlap (content conflicts, directory
-      // renames). Reporting "conflicts ... over 0 shared file(s)" would
-      // contradict itself for the operator who has to act on it.
+      // A required sync can find a conflict even with no measured file
+      // overlap (for example, a directory rename). Report that separately.
       fail(
         9,
         drift.overlapCount > 0
           ? `base-sync: ${drift.baseRef} conflicts with this branch over ${drift.overlapCount} shared file(s).`
           : `base-sync: ${drift.baseRef} conflicts with this branch (no file-level overlap was measured).`,
         "The worktree was restored — nothing is half-merged. Resolve it deliberately:",
-        `  git merge ${shellQuote(drift.baseRef)}   # then /jig:resolve-conflicts`,
+        `  Start /jig:resolve-conflicts Step 1 with base ${shellQuote(baseBranch)} on remote ${shellQuote(remote)}.`,
         "Then run this round's validation plan (SKILL.md § 5) and push.",
       );
     }
