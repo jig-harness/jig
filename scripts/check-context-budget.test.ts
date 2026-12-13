@@ -109,3 +109,18 @@ test("a repository skill over the soft description target fails", () => {
   skill(join(root, ".claude/skills"), "long", "a".repeat(251));
   expectSpawnExit(run(root), 1);
 });
+
+test("a 250-character description passes and 251 fails by the soft cap", () => {
+  const ok = repo({ p0: "a".repeat(250) });
+  expectSpawnExit(run(ok), 0);
+  const bad = repo({ p0: "a".repeat(251) });
+  const result = run(bad);
+  expectSpawnExit(result, 1);
+  expect(result.output).toContain("250");
+});
+
+test("an instruction chain over 18,000 bytes fails the gate", () => {
+  const root = repo({ p0: "A plugin skill." });
+  writeFileSync(join(root, "AGENTS.md"), "x".repeat(18_001));
+  expectSpawnExit(run(root), 1);
+});

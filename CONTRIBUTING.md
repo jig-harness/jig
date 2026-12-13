@@ -826,10 +826,10 @@ work as part of the plugin:
 - **Description:** keep the frontmatter `description` (and an agent's) at 250
   characters or fewer (`1,024` is the specification's hard limit). Every
   repository that installs the plugin pays for it in every session and shares
-  Claude Code's 8,000-character listing with its own skills, so
+  Claude Code's 8,000-character listing with its own skills, so (listed descriptions consume session context; the per-description cap applies to every skill, listed or not)
   [scripts/check-context-budget.ts](scripts/check-context-budget.ts) fails
   `bun run gates` and CI past 250 characters per description or 5,500
-  characters for the plugin's skill listing (reserving 2,500 characters for
+  characters for Jig's combined listing, plugin plus Jig-local `.claude/skills` but not consumer skills (reserving 2,500 characters for
   consumers; [M0](modules/M0-instruction-architecture/reference/context-budget/README.md)).
 - **Authoring:** write the description, references and discovery controls as
   [plugin/AGENTS.md § Authoring a skill](plugin/AGENTS.md#authoring-a-skill)

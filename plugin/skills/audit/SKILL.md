@@ -1,6 +1,6 @@
 ---
 name: audit
-description: "Audit a repository against Jig's practice modules: validate configuration, score maturity with evidence, compare against the committed audit, and recommend priorities in HTML. Read-only unless applying."
+description: "Audit a repository against Jig's practice modules: validate configuration, score maturity with evidence, compare against the committed audit, and recommend priorities in HTML. Writes its audit record; changes nothing else unless applying."
 argument-hint: "[apply <ref> ...] | [portfolio <name>=<record> ...] | (paste an audit_feedback block)"
 disable-model-invocation: true
 allowed-tools: "Read Write Edit Grep Glob Agent Bash(bun *) Bash(git *) Bash(gh *)"

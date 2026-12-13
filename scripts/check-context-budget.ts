@@ -1,6 +1,8 @@
 // Scope: Jig's own always-loaded context, measured with M0's context-budget
 // reference gate. The instruction chain covers every AGENTS.md git lists,
 // fixtures included, since a runtime working in that directory loads them.
+// The chain budget is 18,000 bytes, near the current chain with deliberate
+// headroom, so reclaimed bytes cannot silently be added back.
 // The discovery budget covers the plugin's skills and agents only: they are
 // what every consumer of the plugin pays for in each session, so the soft
 // description target fails here instead of being reported. The plugin shares
@@ -20,7 +22,7 @@ import { checkDiscoveryBudget } from "../modules/M0-instruction-architecture/ref
 import { checkInstructionChain } from "../modules/M0-instruction-architecture/reference/context-budget/check-instruction-chain.ts";
 
 export function checkContextBudget(root = "."): number {
-  const chain = checkInstructionChain([root]);
+  const chain = checkInstructionChain(["--budget", "18000", root]);
   const own = join(root, ".claude/skills");
   const discovery = checkDiscoveryBudget([
     "--skills",

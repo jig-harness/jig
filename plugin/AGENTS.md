@@ -78,8 +78,8 @@ here reaches every repository at once.
 - **Outbound calls use each system's governed transport** (root
   [AGENTS.md](../AGENTS.md) & [ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md)):
   tracker adapters, `ghCall` for the forge, and store clients for reflection.
-  Every call carries a deadline and page size, reuses per-tick reads before
-  sending, and states its measured single-request cost in the pull request.
+  Every call carries a deadline, list queries set a page size, recurring reads
+  reuse per-tick results before sending, and states its measured single-request cost in the pull request.
 - **Skills call each other by sibling path** (`../<skill>/scripts/…`), never
   through a path in the consumer repository.
 - **A runtime-specific capability names its fallback**

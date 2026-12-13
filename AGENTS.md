@@ -50,7 +50,8 @@ Read in order when starting a session:
   placeholders, config or neutral examples.
 - **No origin references.** Never name an organization, product, tracker key,
   PR number or domain path from another repository in docs, comments, tests or
-  fixtures; rationale must stand on its own. Enforced by
+  fixtures, nor its domain content (anonymized rules, prose or fixture data);
+  when unsure, leave it out and note the gap. Rationale must stand on its own. Enforced by
   `scripts/check-no-tracker-refs.ts` (`scripts/tracker-key-patterns.txt` allows
   only the licensor in [NOTICE](NOTICE) in listed places).
 - **De-scarring.** Final docs and comments carry no review-finding traces or

@@ -46,6 +46,7 @@ test("no plugin SKILL.md contains literal $ARGUMENTS mid-file", () => {
 test("explicit-only skills opt out of model discovery and github-actions declares path scoping", () => {
   for (const skill of EXPLICIT_ONLY_SKILLS) {
     expect(frontmatterOf(skill)["disable-model-invocation"]).toBe(true);
+    expect(frontmatterOf(skill)["user-invocable"]).not.toBe(false);
   }
   expect(frontmatterOf("github-actions").paths).toEqual([
     ".github/workflows/**",

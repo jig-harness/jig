@@ -1,6 +1,6 @@
 ---
 name: file-issue
-description: "File a tracker issue from discussion, plan an existing one (re-label, split, relate), or sweep/migrate missing type, priority, or size facets. Derives labels from change areas and checks duplicates."
+description: "File a tracker issue from discussion, plan an existing one (re-label, split, relate), sweep for missing type, priority or size facets, or move facet values between stores (move). Derives labels from change areas and checks duplicates."
 argument-hint: "[title or summary] | plan <issue-key> | check | move"
 allowed-tools: "Read Grep Glob Write Bash(bun *) Bash(git *) AskUserQuestion"
 ---
