@@ -98,6 +98,8 @@ export interface StationInputs {
   bound?: TickBound | undefined;
   /** What every repository's release re-runs spend together; made when the first is asked for, the tick's `bound` when it has a deadline. */
   rerunBound?: (() => TickBound | undefined) | undefined;
+  /** The prefix of the repository's release tags; a release recorded by its bare version is read on the forge as the prefixed tag. */
+  tagPrefix?: string | undefined;
 }
 
 /** Why a stage the step belongs to is off; `null` when it is on. */
@@ -885,6 +887,7 @@ export function stationPorts(inputs: StationInputs): StationPorts {
             tag,
             inputs.root,
             inputs.rerunBound?.() ?? inputs.bound,
+            inputs.tagPrefix ?? "",
           )
         : Promise.resolve(refused(off));
     },

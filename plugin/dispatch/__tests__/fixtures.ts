@@ -43,7 +43,10 @@ import {
   ledgerFromState,
 } from "../../skills/drive-pr/scripts/lib/state/ledger.ts";
 import { freshState } from "../../skills/drive-pr/scripts/lib/state/schema.ts";
-import { releaseTrackerAnswer } from "./fixtures/release-fake.ts";
+import {
+  issuesByNumber,
+  releaseTrackerAnswer,
+} from "./fixtures/release-fake.ts";
 import { orcaInstalledName } from "../../shared/orca.ts";
 import { currentIso } from "../../shared/time.ts";
 import { FAKE_CLAUDE } from "./claude-fake.ts";
@@ -326,7 +329,9 @@ export function world(): World {
         ? { repository: noFacetStores(query) }
         : op === "TrackerRepository"
           ? { repository: { id: "R_repo" } }
-          : answer(op, variables);
+          : op === "TrackerIssuesByNumber"
+            ? issuesByNumber(query, issues)
+            : answer(op, variables);
       return Response.json(
         data === undefined
           ? { errors: [{ message: `unhandled ${op}` }] }

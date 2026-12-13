@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { waitingAnswer } from "../../ask/lib/waiting.ts";
 import { failed, ok, type Outcome } from "../../shared/outcome.ts";
+import { issueNode } from "../../skills/do-item/__tests__/github-fixtures.ts";
 import { forgeComment } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
 import type { LineNeed } from "../lib/dashboard-contract.ts";
 import { stationContextOf, stationDecision } from "../lib/line-station.ts";
@@ -577,5 +578,56 @@ describe("what is left to try for an untagged release", () => {
     expect(actions[2]?.evidence.noRerun).toBe(
       "Every required check passed on the releasing commit of v1.4.0, so no failed gate is left to re-run. The tag plan leaves v1.5.0 to a person: older than the newest tag, outside automatic tagging.",
     );
+  });
+});
+
+describe("an owed release the line no longer asks about", () => {
+  it("is tagged once the forge holds its prefixed tag, though its row names the bare version", async () => {
+    const w = fixture();
+    owe(w, "1.2.0", "#41");
+    await applyTick(w, false);
+    expect(releaseCards(w)).toHaveLength(1);
+    writeFileSync(join(w.dir, "release-tags.json"), JSON.stringify(["v1.2.0"]));
+    // The next check of its tag is due five minutes after the last.
+    stateDb(dispatchState(w))
+      .query("UPDATE release_needs SET next_tag_check = 0")
+      .run();
+    await applyTick(w, false);
+    expect(releaseNeeds(SLUG, dispatchState(w))).toEqual([]);
+    expect(releaseCards(w)).toHaveLength(0);
+  });
+
+  it("is retired once its tracker item is closed, and kept while the item is open", async () => {
+    const w = fixture();
+    owe(w, "v1.2.0", "#41");
+    owe(w, "v1.9.0", "#42");
+    w.setIssues([
+      issueNode({
+        number: 41,
+        repo: SLUG,
+        state: "CLOSED",
+        stateReason: "COMPLETED",
+      }),
+      issueNode({ number: 42, repo: SLUG }),
+    ]);
+    await applyTick(w, false);
+    expect(releaseNeeds(SLUG, dispatchState(w)).map((n) => n.tag)).toEqual([
+      "v1.9.0",
+    ]);
+    expect(questionOf(releaseCards(w)[0])).not.toContain("v1.2.0");
+    w.setIssues([
+      issueNode({
+        number: 42,
+        repo: SLUG,
+        state: "CLOSED",
+        stateReason: "NOT_PLANNED",
+      }),
+    ]);
+    stateDb(dispatchState(w))
+      .query("UPDATE release_needs SET next_tag_check = 0")
+      .run();
+    await applyTick(w, false);
+    expect(releaseNeeds(SLUG, dispatchState(w))).toEqual([]);
+    expect(releaseCards(w)).toHaveLength(0);
   });
 });
