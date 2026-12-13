@@ -11,13 +11,17 @@ directory holding this skill's `SKILL.md`.
 `trustedOutcome`, `markers` and the decision reply's own one-line
 `outcomeSummary`, without dumping full multi-round comment history. A
 `lastReplySummary` is the last reply, which may be an unrelated later
-comment.
+comment. Pass `--verify-authors`: without it no author is verified, so
+`trustedOutcome` is `null` and `outcomeSummary` falls back to the latest
+reply by anyone.
 
 ## Where the issue key comes from
 
 Take a deferral's issue key from `outcomeSummary`, the reply that carries
 the trusted outcome, and never treat a key in a different reply as the
-deferral's.
+deferral's. An `outcomeSummary` with no `trustedOutcome` is inconclusive:
+re-run with `--verify-authors`, or read the pull request's comments for the
+reply a verified writer posted, before using it.
 
 Re-run the stream with `--include-resolved` when the preview does not name
 the key, when `markersTruncated` is `true`, or when `commentsTruncated`

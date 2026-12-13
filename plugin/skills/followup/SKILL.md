@@ -252,12 +252,13 @@ deferred thread resolves as soon as its reply posts, so include the
 resolved ones:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/list-unresolved-threads.ts" <PR> --resolved-summary
+bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/list-unresolved-threads.ts" <PR> --resolved-summary --verify-authors
 bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/summary-findings.ts" <PR> --json
 ```
 
 `--resolved-summary` previews each resolved thread's outcome and its
-decision reply ([deferred threads](references/deferred-threads.md)); a
+decision reply ([deferred threads](references/deferred-threads.md)), and
+`--verify-authors` makes that reply one a repository writer posted. A
 reviewer's summary finding has no thread, so read its answer from the
 pull request's comments. File each missing item with the deferral step.
 
