@@ -76,10 +76,15 @@ practice.
 Once an epic's children finish, a fresh agent checks the merged code, tests,
 documents and open follow-up items against the epic's scope. It records a
 sourced verdict (`ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT`) through
-`/jig:accept-epic`. The [dispatcher](GLOSSARY.md) spots finished epics, runs
-that review once per child state, and sends a person a clear choice to close
-the epic or file gaps. Opt-in automatic closure on a clean `ACCEPT` waits on
-[the pass trust boundary](#40-the-pass-trust-boundary-as-mechanisms). Next,
+`/jig:accept-epic`. A later verdict that was edited or cannot be trusted
+blocks every older one. The [dispatcher](GLOSSARY.md) spots finished epics,
+runs that review once per child state, and sends a person a clear choice to
+close the epic or file gaps. Only a clean `ACCEPT` closes an epic: after
+`ACCEPT-WITH-FOLLOWUPS`, a person moves the open follow-up items out and
+removes the epic's plan and roadmap entries, then a fresh review must
+`ACCEPT`. A re-run a person asks for is recorded before its review starts,
+so a host crash repeats only a review that never finished. Opt-in automatic
+closure on a clean `ACCEPT` waits on [the pass trust boundary](#40-the-pass-trust-boundary-as-mechanisms). Next,
 `jig ask --epic` combines one epic's tracker and line state. `/jig:do-epic`
 then lets a person steer one epic from planning to closure, on a dispatch
 host or locally without one.
