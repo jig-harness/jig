@@ -17,7 +17,8 @@
  *
  * Binding: the dry run lists each eligible item with its digest and prints
  * one set token, the first 12 hexadecimal characters of the SHA-256 of the
- * sorted `<key> <digest>` lines. The real send must name it
+ * normalized form, selected option, note, and sorted `<key> <digest>` lines.
+ * The real send must name it
  * (`--decision-set`); it reads the items again and refuses, writing
  * nothing, when the token it computes differs, so an item added or framed
  * again since the dry run is never approved unseen.
@@ -74,12 +75,18 @@ interface Eligible {
  */
 function decisionSetToken(
   eligible: ReadonlyArray<{ key: string; digest: string }>,
+  request: Pick<AllAnswers, "form" | "note">,
 ): string {
   const lines = eligible
     .map((e) => `${e.key} ${e.digest}`)
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const form =
+    request.form.kind === "approve"
+      ? "approve"
+      : `choose ${request.form.option}`;
+  const note = request.note ?? "";
   return createHash("sha256")
-    .update(lines.join("\n"))
+    .update([form, note, ...lines].join("\n"))
     .digest("hex")
     .slice(0, 12);
 }
@@ -257,6 +264,7 @@ export async function planAnswerAll(
     );
   const token = decisionSetToken(
     eligible.map((e) => ({ key: e.item.key, digest: e.digest })),
+    request,
   );
   const fault = setFault(token, request.decisionSet, dryRun);
   if (fault !== null) return refused(fault);

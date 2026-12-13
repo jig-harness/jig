@@ -31,6 +31,12 @@ export interface ThreadComments {
   pullRequest?: { number: number; repository: string };
 }
 
+/** Complete batch results retain a reason for every key the forge did not return. */
+export interface ThreadCommentsBatch {
+  threads: Map<string, ThreadComments>;
+  failures: Map<string, string>;
+}
+
 function parseComment(comment: unknown): CommentLike | null {
   if (
     !isRecord(comment) ||
@@ -119,15 +125,68 @@ function json(value: string): unknown {
   }
 }
 
+function failedBatch(
+  keys: readonly string[],
+  reason: string,
+): ThreadCommentsBatch {
+  return {
+    threads: new Map(),
+    failures: new Map(keys.map((key) => [key, reason])),
+  };
+}
+
+function nodesOf(
+  response: unknown,
+  count: number,
+): { nodes: unknown[] } | { failure: string } {
+  if (valueAt(response, "errors") !== undefined)
+    return { failure: "the batched thread response contains GraphQL errors" };
+  const nodes = valueAt(response, "data", "nodes");
+  return Array.isArray(nodes) && nodes.length === count
+    ? { nodes }
+    : { failure: "the batched thread response is incomplete or malformed" };
+}
+
+function readBatchNode(
+  node: unknown,
+  key: string,
+  repo: string,
+  pr: number,
+): ThreadComments | string {
+  if (!isRecord(node) || node.id !== key)
+    return "the batched thread response omitted or misaddressed this thread";
+  const thread = threadInRepository({ data: { node } }, repo, undefined);
+  return thread?.pullRequest?.number === pr &&
+    thread.pullRequest.repository.toLowerCase() === repo.toLowerCase()
+    ? thread
+    : "the batched thread response belongs to a different pull request or repository";
+}
+
+function batchThreads(
+  nodes: readonly unknown[],
+  keys: readonly string[],
+  repo: string,
+  pr: number,
+): ThreadCommentsBatch {
+  const threads = new Map<string, ThreadComments>();
+  const failures = new Map<string, string>();
+  for (const [index, key] of keys.entries()) {
+    const result = readBatchNode(nodes[index], key, repo, pr);
+    if (typeof result === "string") failures.set(key, result);
+    else threads.set(key, result);
+  }
+  return { threads, failures };
+}
+
 /** A missing, incomplete or misaddressed node leaves its key unread. */
 export async function threadCommentsBatch(
   keys: readonly string[],
   repo: string,
   pr: number,
   timeoutSec: number,
-): Promise<Map<string, ThreadComments>> {
-  const found = new Map<string, ThreadComments>();
-  if (keys.length === 0 || keys.length > THREAD_BATCH_SIZE) return found;
+): Promise<ThreadCommentsBatch> {
+  if (keys.length === 0 || keys.length > THREAD_BATCH_SIZE)
+    return failedBatch(keys, "the requested thread batch has an invalid size");
   const res = await ghCall(
     [
       "api",
@@ -140,27 +199,12 @@ export async function threadCommentsBatch(
   );
   if (res.code !== 0) {
     swallow(ghRunFailure(res), "park answers could not read review threads");
-    return found;
+    return failedBatch(keys, "the batched thread request failed at the forge");
   }
-  const response = json(res.stdout);
-  const nodes = valueAt(response, "data", "nodes");
-  if (
-    valueAt(response, "errors") !== undefined ||
-    !Array.isArray(nodes) ||
-    nodes.length !== keys.length
-  )
-    return found;
-  for (const [index, key] of keys.entries()) {
-    const node = nodes[index];
-    if (!isRecord(node) || node.id !== key) continue;
-    const thread = threadInRepository({ data: { node } }, repo, undefined);
-    if (
-      thread?.pullRequest?.number === pr &&
-      thread.pullRequest.repository.toLowerCase() === repo.toLowerCase()
-    )
-      found.set(key, thread);
-  }
-  return found;
+  const decoded = nodesOf(json(res.stdout), keys.length);
+  return "failure" in decoded
+    ? failedBatch(keys, decoded.failure)
+    : batchThreads(decoded.nodes, keys, repo, pr);
 }
 
 /** Fill in each author's repository permission, keeping what the forge already vouched. */
@@ -169,16 +213,14 @@ export async function verifyParkComments(
   trust: RepositoryAuthorTrust,
   self: string | null = null,
 ): Promise<CommentLike[]> {
-  const verified: CommentLike[] = [];
-  for (const comment of comments) {
-    verified.push({
+  return await Promise.all(
+    comments.map(async (comment) => ({
       ...comment,
       authorRepositoryWriter:
         comment.authorRepositoryWriter ??
         (await trust(comment.author, comment.association, self)),
-    });
-  }
-  return verified;
+    })),
+  );
 }
 
 /**

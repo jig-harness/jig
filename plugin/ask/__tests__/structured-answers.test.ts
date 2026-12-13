@@ -9,6 +9,7 @@ import type { DrivenPr } from "../../dispatch/lib/types.ts";
 import { ledgerBody } from "../../skills/drive-pr/__tests__/ledger-forge-fixtures.ts";
 import type { AskAnswer } from "../lib/answer.ts";
 import { readParkThreads, type ParkContext } from "../lib/park-reading.ts";
+import { verifyParkComments } from "../../skills/drive-pr/scripts/lib/thread-comments.ts";
 import { reading, PAST_DEADLINE } from "../lib/reading.ts";
 import {
   type SendWorld,
@@ -108,6 +109,35 @@ async function ask(world: SendWorld): Promise<AskAnswer> {
 }
 
 describe("structured answers in station readers", () => {
+  it("verifies thread comment authors concurrently while retaining comment order", async () => {
+    const started: string[] = [];
+    let release: (() => void) | undefined;
+    const second = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const verified = verifyParkComments(
+      ["first", "second"].map((author) => ({
+        author,
+        association: "NONE",
+        at: "2026-11-02T10:00:00Z",
+        editedAt: null,
+        url: `https://example.test/${author}`,
+        body: author,
+      })),
+      async (author) => {
+        started.push(author);
+        if (author === "first") await second;
+        return author === "first";
+      },
+    );
+    await Promise.resolve();
+    expect(started).toEqual(["first", "second"]);
+    release?.();
+    expect(
+      (await verified).map((comment) => comment.authorRepositoryWriter),
+    ).toEqual([true, false]);
+  });
+
   it("ask and send both read an approval on a parked review thread", async () => {
     const world = setup();
     reply(world, "approve");
@@ -293,7 +323,7 @@ describe("structured answers in station readers", () => {
     expect(answer.sources.records).toContainEqual({
       record: `park-answer-thread:${PARK_KEY}`,
       read: false,
-      detail: "the thread comments did not read",
+      detail: "the batched thread response omitted or misaddressed this thread",
     });
   });
 

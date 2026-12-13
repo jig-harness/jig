@@ -103,3 +103,47 @@ it("accepts a single decision without a key and refuses ambiguity, a missing key
   expect(missing.stderr).toContain("missing");
   expect(w.writes()).toEqual([]);
 });
+
+it("refuses a real send whose choice or note differs from the dry run", async () => {
+  const { w, shared, show } = setup();
+  show(shared);
+  const args = [
+    address,
+    "answer",
+    "--all",
+    "--choose",
+    "Remove",
+    "--note",
+    note,
+  ];
+  const dry = await w.send([...args, "--dry-run"]);
+  expectSpawnExit(dry, 0);
+  const set = token(dry.stdout);
+  const differentChoice = await w.send([
+    address,
+    "answer",
+    "--all",
+    "--choose",
+    "Keep",
+    "--note",
+    note,
+    "--decision-set",
+    set,
+  ]);
+  expectSpawnExit(differentChoice, 1);
+  expect(differentChoice.stderr).toContain("changed since");
+  const differentNote = await w.send([
+    address,
+    "answer",
+    "--all",
+    "--choose",
+    "Remove",
+    "--note",
+    "now",
+    "--decision-set",
+    set,
+  ]);
+  expectSpawnExit(differentNote, 1);
+  expect(differentNote.stderr).toContain("changed since");
+  expect(w.writes()).toEqual([]);
+});

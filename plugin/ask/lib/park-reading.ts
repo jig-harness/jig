@@ -72,10 +72,14 @@ export async function readParkThreads(
           : "the thread comments did not read";
     await Promise.all(
       batch.map(async (key) => {
-        const thread = got?.value.get(key);
+        const thread = got?.value.threads.get(key);
         const record = `park-answer-thread:${key}`;
         if (thread === undefined) {
-          ctx.reading.note({ record, read: false, detail });
+          ctx.reading.note({
+            record,
+            read: false,
+            detail: got?.value.failures.get(key) ?? detail,
+          });
           return;
         }
         ctx.reading.note({ record, read: true });
