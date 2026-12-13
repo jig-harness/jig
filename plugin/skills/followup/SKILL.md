@@ -207,7 +207,7 @@ reconciliation.
    ```
 
    Each step a person still owes for the merge is tracked in exactly one
-   open item, and the plan says which. An item carrying the
+   open item, and the plan says which. A writable item carrying the
    manual-operations label (`issue_tracker.labels.manual_ops`) is the home
    of the owed steps: it parks in `ops_pending`, and the out-of-tree arm
    files no item of its own for them (`fileSteps: false`). Otherwise each
@@ -222,10 +222,13 @@ reconciliation.
    An item `get_issue.ts` cannot find or read cannot be planned: record the
    tracker arm `unread`, naming it, which ends the run failed for a person.
    An archived Linear issue carrying the manual-operations label cannot
-   receive its operator checklist, even in `ops_pending`. The plan exits
-   `2`. Record the tracker arm `unread` with its key and the missing
-   checklist so a person can decide where to track the steps.
-   Keep other archived closing links in the plan. If `archivedAt` is
+   receive its operator checklist, even in `ops_pending`. Keep its
+   plan and record the tracker arm `unread` with the missing checklist
+   and any outstanding move. A writable manual-operations item takes
+   the steps if available. Otherwise file each unchecked step separately.
+   `settle` reports the archived checklist and ends the run `failed`
+   for a person regardless of the recorded verdict.
+   For every archived closing link, when `archivedAt` is
    set, report the key and its read-only state. Where
    the plan still requires a state change, record the tracker arm
    `unread` with the outstanding move for a person. Where the item

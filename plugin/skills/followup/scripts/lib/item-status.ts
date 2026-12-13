@@ -2,17 +2,12 @@
  * Where a merged item ends, and where the steps a person still owes for the
  * merge are tracked: one open item per owed step, never two.
  *
- * Two shapes, decided by the item's own labels:
- *
- * - **The item is the steps' home** (it carries the manual-operations label,
- *   `issue_tracker.labels.manual_ops`): its operator checklist is where the
- *   owed steps live, so it parks in `ops_pending` whatever the repository's
- *   `do_item.post_merge_state`, the out-of-tree arm files no item of its own
- *   for those steps, and the closing comment names who closes it.
- * - **Otherwise** each unchecked out-of-tree step is filed as an item of its
- *   own by the out-of-tree arm, so no step keeps the merged item open: it
- *   moves to the repository's post-merge state (`done` by default, which an
- *   item the closing keyword already closed stays in, never reopened).
+ * A writable item carrying the manual-operations label hosts the steps
+ * on its operator checklist and parks in `ops_pending`. An archived one
+ * still needs its checklist and a person to resolve it, so it cannot host
+ * the steps. Without a writable host the out-of-tree arm files an item for
+ * each unchecked step. Other merged items follow the repository's
+ * post-merge state (`done` by default).
  *
  * An item that ends short of `done` is left open, and the follow-up's
  * report lists it with its state, what it waits on and who closes it.
@@ -45,6 +40,8 @@ export interface ItemPlan {
   /** Whether the item stays open after the follow-up. */
   open: boolean;
   stepsHome: StepsHome;
+  /** A read-only operator checklist needs a person even if the state matches. */
+  archivedChecklist?: true;
   /** Whether the out-of-tree arm files the unchecked steps as items of their own. */
   fileSteps: boolean;
   /** The unchecked steps the item waits on while it stays open as their home. */
@@ -57,6 +54,7 @@ export interface ItemPlan {
 /** What `planItem` reads. */
 export interface ItemInput {
   key: string;
+  archived?: boolean;
   /** The item's label names. */
   labels: readonly string[];
   /** The repository's manual-operations label. */
@@ -86,24 +84,39 @@ function closingOf(
     : `${who} closes this item once its completion is verified.`;
 }
 
+function checklistPlan(input: ItemInput, unchecked: string[]): ItemPlan {
+  const state: PostMergeState = "ops_pending";
+  if (input.archived)
+    return {
+      key: input.key,
+      state,
+      open: true,
+      archivedChecklist: true,
+      stepsHome: unchecked.length > 0 ? "own-items" : "none",
+      fileSteps: unchecked.length > 0,
+      waitsOn: ["a person to resolve its read-only operator checklist"],
+      closing: closingOf(state, input.policy.closer, true),
+      reason: `${input.key} is archived and cannot receive its operator checklist. Record the tracker arm as unread.`,
+    };
+  return {
+    key: input.key,
+    state,
+    open: true,
+    stepsHome: "item",
+    fileSteps: false,
+    waitsOn: unchecked.length > 0 ? unchecked : ["its operator checklist"],
+    closing: closingOf(state, input.policy.closer, true),
+    reason: `${input.key} carries ${input.manualOpsLabel}: it is the home of the steps a person owes, so it parks in ops_pending and the out-of-tree arm files no item of its own for them`,
+  };
+}
+
 /** Where `input`'s item ends after its merge, and where its owed steps are tracked. */
 export function planItem(input: ItemInput): ItemPlan {
   const unchecked = input.outOfTree.steps
     .filter((s) => !s.done)
     .map((s) => s.text);
-  if (carries(input.labels, input.manualOpsLabel)) {
-    const state: PostMergeState = "ops_pending";
-    return {
-      key: input.key,
-      state,
-      open: true,
-      stepsHome: "item",
-      fileSteps: false,
-      waitsOn: unchecked.length > 0 ? unchecked : ["its operator checklist"],
-      closing: closingOf(state, input.policy.closer, true),
-      reason: `${input.key} carries ${input.manualOpsLabel}: it is the home of the steps a person owes, so it parks in ops_pending and the out-of-tree arm files no item of its own for them`,
-    };
-  }
+  if (carries(input.labels, input.manualOpsLabel))
+    return checklistPlan(input, unchecked);
   const state = input.policy.state;
   const owed = unchecked.length > 0;
   return {
@@ -144,7 +157,9 @@ export function planItems(inputs: readonly ItemInput[]): ItemPlan[] {
       ...p,
       stepsHome: "none",
       fileSteps: false,
-      reason: `the owed steps live in ${home.key}, which carries the manual-operations label: ${p.key} moves to ${p.state}`,
+      reason: p.archivedChecklist
+        ? `${p.reason} The owed steps live in ${home.key}.`
+        : `the owed steps live in ${home.key}, which carries the manual-operations label: ${p.key} moves to ${p.state}`,
     };
   });
 }
@@ -211,10 +226,7 @@ export function withItemPlans(
   issues: readonly IssueRead[],
   manualOpsLabel: string,
   policy: ItemInput["policy"],
-): Outcome<
-  { run: RunFile; plans: ItemPlan[] },
-  "items-mismatch" | "archived-checklist"
-> {
+): Outcome<{ run: RunFile; plans: ItemPlan[] }, "items-mismatch"> {
   const wanted = run.facts.items.map((i) => i.key);
   if (wanted.length === 0)
     return failed(
@@ -239,18 +251,9 @@ export function withItemPlans(
         .join("; ") +
         `; pass the issue file of every item the merge closes (${wanted.join(", ")}), each once`,
     );
-  const blocked = issues.find(
-    (i) => i.archived && carries(i.labels, manualOpsLabel),
-  );
-  if (blocked)
-    return failed(
-      "archived-checklist",
-      `${blocked.key} is archived and cannot receive its operator checklist. Record the tracker arm as unread so a person can choose where to track the steps.`,
-    );
   const plans = planItems(
     issues.map((i) => ({
-      key: i.key,
-      labels: i.labels,
+      ...i,
       manualOpsLabel,
       outOfTree: run.facts.outOfTree,
       policy,

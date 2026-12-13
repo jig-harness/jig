@@ -57,6 +57,27 @@ function openItemsFor(plans: ReturnType<typeof planItems>): string[] {
 }
 
 describe("a merged item's plan", () => {
+  test("only a writable manual-operations item can host the steps", () => {
+    const plans = planItems([
+      input({ labels: ["manual-ops"], archived: true }),
+      input({ key: "ENG-13", labels: ["manual-ops"] }),
+    ]);
+    expect(plans).toMatchObject([
+      {
+        key: "ENG-12",
+        stepsHome: "none",
+        fileSteps: false,
+        archivedChecklist: true,
+      },
+      {
+        key: "ENG-13",
+        stepsHome: "item",
+        fileSteps: false,
+        waitsOn: [LIVE_CHECK],
+      },
+    ]);
+  });
+
   test("an unchecked out-of-tree step is filed on its own and the closed item stays done, never reopened", () => {
     const plan = planItem(input());
     expect(plan).toMatchObject({

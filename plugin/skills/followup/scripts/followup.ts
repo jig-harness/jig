@@ -66,7 +66,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { fail, isDigits, runMain } from "../../../shared/cli.ts";
+import { fail, failFrom, isDigits, runMain } from "../../../shared/cli.ts";
 import {
   consumerRoot,
   layeredConfig,
@@ -551,7 +551,7 @@ async function referencesCommand(args: string[]): Promise<number> {
         tracker.getIssue(key),
       ).catch((error: unknown) => {
         const { code, line } = failureExit(error);
-        return stop(code, line);
+        return failFrom(error, code, `followup: ${line}`);
       });
       run.archivedReferences = must(read, EXIT_OF_CLASS["not-found"]);
       const current = must(readRun(dir, run.pr), 2);

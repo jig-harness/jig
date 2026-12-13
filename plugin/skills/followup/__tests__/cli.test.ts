@@ -25,23 +25,78 @@ function started(config = "", mode: "post-merge" | "preview" = "post-merge") {
 }
 
 describe("followup.ts", () => {
-  test("an archived manual-operations item cannot hold the merge checklist even in ops_pending", () => {
-    const root = started();
-    const file = join(root, "issue.json");
-    writeFileSync(
-      file,
-      JSON.stringify({
-        found: true,
-        identifier: "ENG-12",
-        labels: ["manual-ops"],
-        state: { name: "ops_pending" },
-        archivedAt: "2026-01-15T00:00:00Z",
-      }),
-    );
-    const item = runScript(root, ["item", file]);
-    expectSpawnExit(item, 2);
-    expect(item.stderr).toMatch(/ENG-12.*archived.*checklist/);
-  });
+  test.each([false, true])(
+    "an archived manual-operations item leaves a failed report (ambiguous link: %s)",
+    (ambiguous) => {
+      const root = repository({
+        ".config/jig.yaml":
+          "followup:\n  off: [deferred-findings, out-of-tree, scaffolding, live-verification, next-step]\n",
+      });
+      startRun(
+        root,
+        factsOf({
+          links: ambiguous
+            ? [
+                {
+                  key: "ENG-13",
+                  kind: "ambiguous",
+                  closedBy: ["title"],
+                  namedBy: ["description"],
+                  reason: "conflicting links",
+                },
+              ]
+            : [],
+          outOfTree: {
+            declared: true,
+            steps: [{ text: "Verify release", done: false }],
+          },
+        }),
+        { apply: ["tracker"], skipped: [] },
+      );
+      const file = join(root, "issue.json");
+      writeFileSync(
+        file,
+        JSON.stringify({
+          found: true,
+          identifier: "ENG-12",
+          labels: ["manual-ops"],
+          state: { name: "ops_pending" },
+          archivedAt: "2026-01-15T00:00:00Z",
+        }),
+      );
+      const item = runScript(root, ["item", file]);
+      expectSpawnExit(item, 0);
+      expect(JSON.parse(item.stdout)).toMatchObject([
+        {
+          key: "ENG-12",
+          state: "ops_pending",
+          stepsHome: "own-items",
+          fileSteps: true,
+          reason: expect.stringMatching(/ENG-12.*archived.*checklist/),
+        },
+      ]);
+      expectSpawnExit(
+        runScript(root, [
+          "record",
+          "tracker",
+          ambiguous ? "unread" : "owed",
+          "--evidence",
+          ambiguous ? "ENG-13 has conflicting links" : "Already in ops_pending",
+        ]),
+        0,
+      );
+      const settled = runScript(root, ["settle", "--json"]);
+      expectSpawnExit(settled, 0);
+      const report = JSON.parse(settled.stdout);
+      expect(report.ending).toBe("failed");
+      expect(report.rows[0]).toMatchObject({
+        arm: "tracker",
+        verdict: "unread",
+        evidence: expect.stringMatching(/ENG-12.*archived.*checklist/),
+      });
+      if (ambiguous) expect(report.referenced[0].key).toBe("ENG-13");
+    },
+  );
 
   test("references preserves intervening verdicts and settles an archived Linear contribution", () => {
     const root = repository({
