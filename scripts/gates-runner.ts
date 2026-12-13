@@ -10,7 +10,7 @@ import { availableParallelism } from "node:os";
 import { timeoutSec } from "../lib/bounded-shell.ts";
 import { withRepoFilesCache } from "../lib/files.ts";
 import { couldNotCheck } from "../lib/findings.ts";
-import { endTree, readBounded, spawnRooted } from "../lib/tree-root.ts";
+import { readBounded, spawnRooted } from "../lib/tree-root.ts";
 
 export type RunnableStage = { name: string } & (
   | { command: string[]; env?: Record<string, string | undefined> }
@@ -23,9 +23,6 @@ export interface StageOutcome {
 }
 
 const ASYNC_HEAVY_CHECKS = new Set(["bun scripts/check-generated-files.ts"]);
-
-/** How long a terminated stage's descendants may take to exit, in ms. */
-const GRACE_MS = 2_000;
 
 function isTestStage(stage: RunnableStage): boolean {
   if (!("command" in stage)) return false;
@@ -47,63 +44,64 @@ async function spawnCommandStage(
 ): Promise<BufferedResult> {
   const baseEnv = stage.env ?? process.env;
   const env = extraEnv ? { ...baseEnv, ...extraEnv } : baseEnv;
-  // A buffered stage's output is read after it ends, so the tree must be
-  // reachable then: `spawnRooted` leaves a root on the platform that needs
-  // one, and `endTree` ends the whole tree through it. A descendant that
-  // detached itself can still hold the pipe, so the read is bounded too.
-  const { child, ended } = buffered
-    ? spawnRooted([process.execPath, ...stage.command], {
-        cwd: root,
-        env,
-        stdout: "pipe",
-        stderr: "pipe",
-      })
-    : spawnRooted([process.execPath, ...stage.command], {
-        cwd: root,
-        env,
-        stdout: "inherit",
-        stderr: "inherit",
-      });
+  // A buffered stage's output is read after it ends, so `spawnRooted` owns
+  // its tree through the read: it ends the tree, validates the deadline
+  // before the stage starts, and forwards this process's cancellation to it.
+  // A descendant that detached itself can still hold the pipe, so the read
+  // is bounded and says whether it was read to its end.
+  const tree = spawnRooted([process.execPath, ...stage.command], {
+    cwd: root,
+    env,
+    stdout: buffered ? "pipe" : "inherit",
+    stderr: buffered ? "pipe" : "inherit",
+    timeoutSec: timeoutSec(),
+  });
   // `buffered` is what chose the pipes; the union of the two spawns' types
   // does not carry that into `child`.
-  const piped = child as Bun.Subprocess<"ignore", "pipe", "pipe">;
+  const piped = tree.child as Bun.Subprocess<"ignore", "pipe", "pipe">;
   const output = buffered
     ? Promise.all([
-        readBounded(piped.stdout, ended),
-        readBounded(piped.stderr, ended),
+        readBounded(piped.stdout, tree.ended),
+        readBounded(piped.stderr, tree.ended),
       ])
-    : Promise.resolve(["", ""] as const);
-  let timedOut = false;
-  let escalate: ReturnType<typeof setTimeout> | undefined;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    endTree(child.pid, "SIGTERM");
-    escalate = setTimeout(() => endTree(child.pid, "SIGKILL"), GRACE_MS);
-  }, timeoutSec() * 1000);
+    : Promise.resolve([
+        { text: "", complete: true },
+        { text: "", complete: true },
+      ] as const);
   // The stage's end, not its output's: a descendant it left running can hold
   // the pipes open, and ending the tree is what closes them. The deadline
   // bounds the stage, which has ended; the read has its own bound.
-  const end = await ended;
-  endTree(child.pid, "SIGKILL");
-  clearTimeout(timer);
-  if (escalate) clearTimeout(escalate);
+  const end = await tree.ended;
+  tree.end("SIGKILL");
   const [stdout, stderr] = await output;
-  if (timedOut) {
+  tree.release();
+  if (tree.timedOut()) {
     return {
       status: couldNotCheck(stage.name, `${stage.name} timed out`),
-      stdout,
-      stderr,
+      stdout: stdout.text,
+      stderr: stderr.text,
     };
   }
+  // A stage whose output was cut off at the read's grace did not report all
+  // of it, so its output cannot be read as what the stage said.
+  if (!stdout.complete || !stderr.complete)
+    return {
+      status: couldNotCheck(
+        stage.name,
+        `${stage.name} ended before its output was read`,
+      ),
+      stdout: stdout.text,
+      stderr: stderr.text,
+    };
   // A stage whose root ended before it reported the command's code was ended
   // from outside, which cannot pass: it never looked like one.
   if (!end.reported)
     return {
       status: couldNotCheck(stage.name, `${stage.name} ended without a status`),
-      stdout,
-      stderr,
+      stdout: stdout.text,
+      stderr: stderr.text,
     };
-  return { status: end.code, stdout, stderr };
+  return { status: end.code, stdout: stdout.text, stderr: stderr.text };
 }
 
 async function runSingleCheck(

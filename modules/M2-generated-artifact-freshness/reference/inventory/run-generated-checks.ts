@@ -318,15 +318,17 @@ const NOT_FOUND = /^bun: command not found: /m;
 /**
  * How a check's exit reads: 0 passed; 1 stale, unless the shell reported it
  * found no such command; anything else, a killed check included, could not
- * decide. A check that starts and exits 1 reads as stale whatever its reason.
+ * decide. A check that starts and exits 1 reads as stale whatever its
+ * reason. A check whose output was cut off did not report all of it either,
+ * so its exit cannot be read as its verdict.
  */
 export function outcomeOf(
   exitCode: number,
   stderr: string,
-  { cannotParse = false, timedOut = false } = {},
+  { cannotParse = false, timedOut = false, incomplete = false } = {},
 ): Outcome {
   if (cannotParse) return "cannot-start";
-  if (timedOut) return "undecided";
+  if (timedOut || incomplete) return "undecided";
   if (exitCode === 0) return "passed";
   if (NOT_FOUND.test(stderr)) return "cannot-start";
   return exitCode === 1 ? "stale" : "undecided";
@@ -372,7 +374,9 @@ async function runCheck(
       ? "timed out"
       : result.cannotParse
         ? "the shell cannot parse it"
-        : undefined;
+        : result.incomplete
+          ? "its output was cut off before it ended"
+          : undefined;
     return {
       result: { exitCode: result.exitCode, outcome, reason },
       stdout: echo ? "" : result.stdout,

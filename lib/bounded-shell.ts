@@ -4,22 +4,20 @@
  * be cancelled, and it throws, rather than exits, on a command it cannot
  * parse; a gate that awaits it in-process therefore hangs on a check that
  * never ends and stops at the first unparsable one. So the command runs in a
- * child Bun process of its own (this file, run as a script), and the caller
- * ends that child's whole tree when the command finishes, when the deadline
- * passes, or when the caller itself is signalled. On POSIX the tree is a
- * process group of its own. Windows has no process groups and cannot reach
- * the descendants of a process that has exited, so there the child reports
- * the command's exit code over IPC and stays alive as the tree's root until
- * `taskkill /T` ends it with every descendant. A command that cannot be
- * parsed exits `CANNOT_PARSE` with `CANNOT_PARSE_MARK` on stderr. On POSIX
- * the child runs the command through `bun exec`, which streams its output
- * rather than keeping it, so no process holds more of it than the caller
- * keeps; on Windows the child runs it in-process and keeps all of it.
+ * child Bun process of its own (this file, run as a script), and
+ * `spawnRooted` owns that child's whole tree: it ends it when the command
+ * finishes, when the deadline passes, or when this process is signalled.
+ * `spawnRooted` also owns the deadline, which it validates before it spawns
+ * the tree, and `readWithin` says whether a stream was read to its end.
+ * A command that cannot be parsed exits `CANNOT_PARSE` with
+ * `CANNOT_PARSE_MARK` on stderr. On POSIX the child runs the command
+ * through `bun exec`, which streams its output rather than keeping it, so no
+ * process holds more of it than the caller keeps; on Windows the child runs
+ * it in-process and keeps all of it.
  */
 import { $ } from "bun";
 import { cli } from "./cli.ts";
-import { isRecord } from "./record.ts";
-import { endTree, readWithin } from "./tree-root.ts";
+import { readWithin, spawnRooted } from "./tree-root.ts";
 
 /** A setting or argument the caller supplied that cannot be used. */
 class InputError extends Error {}
@@ -32,7 +30,6 @@ const CANNOT_PARSE_MARK = "bun: cannot parse the command: ";
 const DEFAULT_TIMEOUT_SEC = 1800;
 /** How much of each stream is kept for the caller; the rest is shown, not kept. */
 const KEEP_BYTES = 64 * 1024;
-const GRACE_MS = 2000;
 
 /** The deadline from `$JIG_COMMAND_TIMEOUT_SEC`, a positive number of seconds. */
 export function timeoutSec(env = process.env): number {
@@ -55,37 +52,27 @@ export interface ShellResult {
   /** More output came than was kept: `stdout`/`stderr` is only its tail. */
   stdoutTruncated: boolean;
   stderrTruncated: boolean;
+  /**
+   * The read was cut off at the grace after the command ended, or the stream
+   * errored, so the output is not complete and cannot be read as a
+   * measurement.
+   */
+  incomplete: boolean;
   timedOut: boolean;
   /** The shell could not parse the command, so it never started. */
   cannotParse: boolean;
 }
 
-const live = new Set<number>();
 const POSIX = process.platform !== "win32";
-
-let forwarding = false;
-/** A signal to this process is passed on to every live command's group, then re-raised. */
-function forwardSignals(): void {
-  if (forwarding) return;
-  forwarding = true;
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-    const handler = () => {
-      for (const pid of live) endTree(pid, "SIGKILL");
-      process.removeListener(signal, handler);
-      process.kill(process.pid, signal);
-    };
-    process.on(signal, handler);
-  }
-}
 
 async function drain(
   stream: ReadableStream<Uint8Array>,
   ended: Promise<unknown>,
   echo: ((chunk: Uint8Array) => void) | undefined,
-): Promise<{ text: string; truncated: boolean }> {
+): Promise<{ text: string; truncated: boolean; complete: boolean }> {
   let kept = new Uint8Array(0);
   let truncated = false;
-  await readWithin(stream, ended, (chunk) => {
+  const complete = await readWithin(stream, ended, (chunk) => {
     echo?.(chunk);
     const joined = new Uint8Array(kept.length + chunk.length);
     joined.set(kept);
@@ -93,7 +80,7 @@ async function drain(
     if (joined.length > KEEP_BYTES) truncated = true;
     kept = truncated ? joined.slice(-KEEP_BYTES) : joined;
   });
-  return { text: new TextDecoder().decode(kept), truncated };
+  return { text: new TextDecoder().decode(kept), truncated, complete };
 }
 
 /**
@@ -110,74 +97,48 @@ export async function runShell(
     echo = false,
   }: { cwd: string; timeoutSec?: number; echo?: boolean },
 ): Promise<ShellResult> {
-  forwardSignals();
-  const report = Promise.withResolvers<number>();
-  const child = Bun.spawn([process.execPath, import.meta.path, command], {
+  const root = spawnRooted([process.execPath, import.meta.path, command], {
     cwd,
     stdout: "pipe",
     stderr: "pipe",
-    stdin: "ignore",
-    detached: POSIX,
-    ...(POSIX
-      ? {}
-      : {
-          ipc: (message: unknown) => {
-            if (isRecord(message) && typeof message.exitCode === "number")
-              report.resolve(message.exitCode);
-          },
-        }),
+    timeoutSec: seconds,
   });
-  live.add(child.pid);
-  let timedOut = false;
-  let escalate: ReturnType<typeof setTimeout> | undefined;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    endTree(child.pid, "SIGTERM");
-    escalate = setTimeout(() => endTree(child.pid, "SIGKILL"), GRACE_MS);
-  }, seconds * 1000);
-  const ended = POSIX
-    ? child.exited.then((code) => ({ code, reported: true }))
-    : Promise.race([
-        report.promise.then((code) => ({ code, reported: true })),
-        child.exited.then((code) => ({ code, reported: false })),
-      ]);
+  const { child } = root;
   const output = Promise.all([
     drain(
       child.stdout,
-      ended,
+      root.ended,
       echo ? (c) => process.stdout.write(c) : undefined,
     ),
     drain(
       child.stderr,
-      ended,
+      root.ended,
       echo ? (c) => process.stderr.write(c) : undefined,
     ),
   ]);
   // The command's end, not its output's: a descendant it left running can
   // hold the pipes open, and ending the tree is what closes them. The
   // deadline bounds the command, which has ended; the read has its own bound.
-  const end = await ended;
-  endTree(child.pid, "SIGKILL");
-  clearTimeout(timer);
-  if (escalate) clearTimeout(escalate);
+  const end = await root.ended;
+  root.end("SIGKILL");
   const [stdout, stderr] = await output;
   await child.exited;
-  live.delete(child.pid);
-  const killed =
-    timedOut || !end.reported || (POSIX && child.signalCode !== null);
+  root.release();
+  const killed = root.timedOut() || !end.reported;
   return {
     exitCode: killed ? -1 : end.code,
     stdout: stdout.text,
     stderr: stderr.text,
     stdoutTruncated: stdout.truncated,
     stderrTruncated: stderr.truncated,
-    timedOut,
+    incomplete: !stdout.complete || !stderr.complete,
+    timedOut: root.timedOut(),
     cannotParse:
       end.code === CANNOT_PARSE && stderr.text.includes(CANNOT_PARSE_MARK),
   };
 }
 
-/** Run the command; on Windows, report its exit code and wait to be ended with the tree. */
+/** Run the command and exit with it: `spawnRooted` owns the tree around it. */
 async function main(command: string): Promise<number> {
   let code: number;
   try {
@@ -198,11 +159,6 @@ async function main(command: string): Promise<number> {
     );
     code = CANNOT_PARSE;
   }
-  if (POSIX || !process.send) return code;
-  // Stay alive as the tree's root until the caller ends the tree, or leaves.
-  const alive = setInterval(() => undefined, 60_000);
-  process.on("disconnect", () => clearInterval(alive));
-  process.send({ exitCode: code });
   return code;
 }
 

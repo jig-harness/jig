@@ -220,6 +220,10 @@ test("outcomeOf reads a check's exit the way the runner does", () => {
   expect(outcomeOf(2, "")).toBe("undecided");
   expect(outcomeOf(127, "")).toBe("undecided");
   expect(outcomeOf(137, "")).toBe("undecided");
+  // A cut-off output did not report the whole check, so its exit cannot be
+  // read as passed or stale.
+  expect(outcomeOf(0, "", { incomplete: true })).toBe("undecided");
+  expect(outcomeOf(1, "", { incomplete: true })).toBe("undecided");
 });
 
 test("entryProblems names each missing or malformed field", () => {

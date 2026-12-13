@@ -8,11 +8,7 @@ import { availableParallelism } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 import { timeoutSec } from "../../../../lib/bounded-shell.ts";
-import {
-  endTree,
-  readBounded,
-  spawnRooted,
-} from "../../../../lib/tree-root.ts";
+import { readBounded, spawnRooted } from "../../../../lib/tree-root.ts";
 import { LEAKY_GIT_ENV } from "../../../../plugin/shared/guarded-git-spawn.ts";
 import { readable } from "./ratchet-common.ts";
 import { fileLineCounts } from "./ratchet-file-lines.ts";
@@ -33,9 +29,6 @@ export interface CommandResult {
 export type ParseBiomeFn = (stdout: string) => Measured;
 export type ParseTscFn = (stdout: string) => Counts;
 export type GitQueryFn = (args: string[], cwd: string) => string | undefined;
-
-/** How long a terminated command's descendants may take to exit, in ms. */
-const GRACE_MS = 2_000;
 
 export function cleanEnv(): Record<string, string> {
   const env: Record<string, string> = {};
@@ -65,40 +58,39 @@ export async function runAsync(
   extraEnv: Record<string, string> = {},
 ): Promise<CommandResult> {
   const [name = "", ...args] = cmd;
-  // The output is read after the command ends, so the tree must be reachable
-  // then: `spawnRooted` leaves a root on the platform that needs one, and
-  // `endTree` ends the whole tree through it. A descendant that detached
-  // itself can still hold the pipe, so the read is bounded too.
-  const { child, ended } = spawnRooted([resolveBin(name, cwd), ...args], {
+  // The output is read after the command ends, so `spawnRooted` owns its
+  // tree through the read: it ends the tree, validates the deadline before
+  // the command starts, and forwards this process's cancellation to it. A
+  // descendant that detached itself can still hold the pipe, so the read is
+  // bounded and says whether it was read to its end.
+  const seconds = timeoutSec();
+  const tree = spawnRooted([resolveBin(name, cwd), ...args], {
     cwd,
     env: { ...cleanEnv(), ...extraEnv },
     stdout: "pipe",
     stderr: "pipe",
+    timeoutSec: seconds,
   });
-  let timedOut = false;
-  let escalate: ReturnType<typeof setTimeout> | undefined;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    endTree(child.pid, "SIGTERM");
-    escalate = setTimeout(() => endTree(child.pid, "SIGKILL"), GRACE_MS);
-  }, timeoutSec() * 1000);
   const output = Promise.all([
-    readBounded(child.stdout, ended),
-    readBounded(child.stderr, ended),
+    readBounded(tree.child.stdout, tree.ended),
+    readBounded(tree.child.stderr, tree.ended),
   ]);
   // The command's end, not its output's: a descendant it left running can
   // hold the pipes open, and ending the tree is what closes them. The
   // deadline bounds the command, which has ended; the read has its own bound.
-  const end = await ended;
-  endTree(child.pid, "SIGKILL");
-  clearTimeout(timer);
-  if (escalate) clearTimeout(escalate);
+  const end = await tree.ended;
+  tree.end("SIGKILL");
   const [stdout, stderr] = await output;
-  if (timedOut)
-    throw new CountsError(`${cmd.join(" ")} timed out after ${timeoutSec()}s`);
+  tree.release();
+  if (tree.timedOut())
+    throw new CountsError(`${cmd.join(" ")} timed out after ${seconds}s`);
+  // A command whose output was cut off at the read's grace did not report all
+  // of it, so the text cannot be parsed as what the command said.
+  if (!stdout.complete || !stderr.complete)
+    throw new CountsError(`${cmd.join(" ")} ended before its output was read`);
   if (!end.reported)
     throw new CountsError(`${cmd.join(" ")} ended without a status`);
-  return { code: end.code, stdout, stderr };
+  return { code: end.code, stdout: stdout.text, stderr: stderr.text };
 }
 
 /** Give `tree` the head's configuration and support files. */

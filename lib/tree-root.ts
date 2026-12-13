@@ -1,27 +1,46 @@
 #!/usr/bin/env bun
 /**
- * A command run as the transient root of its process tree.
+ * A command run as the transient root of its process tree, owned by the caller
+ * that spawned it.
  *
- * Windows has no process groups, and `taskkill /T` finds a tree by the parent
- * links of its root: it cannot reach the descendants of a process that has
- * exited. So a caller that pipes a command's output cannot end the tree after
- * the command ends, and a descendant that inherited those pipes keeps the
- * caller's read pending, which never completes. On POSIX the caller's process
- * group ends the tree whether the leader is alive or not, and needs none of
- * this. So on Windows a caller runs its command through this file, which runs
- * the command as its child, reports the child's exit code over IPC, and stays
- * alive as the tree's root until the caller ends the tree. `spawnRooted` does
- * that and `endTree` ends the tree, so the two callers share one mechanism.
+ * The problem it closes. A caller ends a command's whole tree when the command
+ * finishes, when its deadline passes, or when the caller is itself signalled
+ * (Ctrl-C in a gate run). One mechanism settles all three, in one place: the
+ * `Rooted` handle `spawnRooted` returns. The command runs as a child of this
+ * file, which reports the command's exit code over IPC and stays alive as the
+ * tree's root until the caller ends it. On POSIX that root leads a process
+ * group of its own; on Windows it is the parent `taskkill /T` finds the tree
+ * by, since Windows cannot reach the descendants of a process that has exited.
+ *
+ * Why one root on every platform. A tree whose root is the command itself
+ * cannot be reached once the command has exited, so the caller has to signal a
+ * numeric pid by then: Windows cannot reach the tree at all, and on POSIX that
+ * pid may have been reaped and handed to another process by the time the
+ * caller signals its group. A root owned here from the spawn to the caller's
+ * own `end` cannot be anybody else's, so `end` signals this tree and no
+ * other process's.
+ *
+ * Every boundary of the tree's life is settled here, so no caller re-derives
+ * one: `spawnRooted` validates the deadline before it spawns anything and
+ * arms it, a signal to this process ends every live root before it is
+ * re-raised, and `readWithin` says whether a stream was read to its end, so a
+ * read cut off at the grace is never read as a complete output.
  *
  * A descendant can detach itself into a group of its own, outside the tree
- * `endTree` ends, and still inherit the pipes: so `readBounded` reads them
- * only until a short grace after the command ends, then closes the read end,
- * and no descendant can hold the caller's read past it.
+ * `end` ends, and still inherit the pipes: so `readWithin` reads them only
+ * until a short grace after the command ends, then closes the read end, and no
+ * descendant can hold the caller's read past it.
  */
 import { cli } from "./cli.ts";
 import { isRecord } from "./record.ts";
 
 const POSIX = process.platform !== "win32";
+
+/** How long a tree's descendants may take to exit once it is ended, in ms. */
+const KILL_GRACE_MS = 2_000;
+
+/** A deadline a caller supplied that cannot be used. */
+class DeadlineError extends Error {}
 
 export interface Ended {
   /** The command's exit code, or the process's own when it was killed. */
@@ -31,18 +50,40 @@ export interface Ended {
 }
 
 /**
- * End the tree rooted at `pid`: its process group on POSIX, `taskkill /T` on
- * Windows, which reaches a tree whose root is still alive.
- *
- * On POSIX `pid` is the leader of the tree's group, which `spawnRooted`
- * arranges, and it is never signalled on its own: once its leader has been
- * reaped — after `ended` has settled — that numeric pid may belong to
- * another process, while the group it led exists for as long as any of its
- * members does. A group with no member left answers `ESRCH`, which is the
- * outcome wanted. On Windows the root is alive until the caller ends it, so
- * `taskkill` still finds the tree through it.
+ * The trees this process owns: a root here is alive until its caller ends
+ * it, so its numeric pid is never another process's group.
  */
-export function endTree(pid: number, signal: NodeJS.Signals): void {
+const live = new Set<number>();
+
+let forwarding = false;
+/**
+ * A signal to this process is passed on to every tree it owns, then re-raised:
+ * a tree is started in a group of its own, so the terminal's signal never
+ * reaches it on its own.
+ */
+function forwardSignals(): void {
+  if (forwarding) return;
+  forwarding = true;
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    const handler = () => {
+      for (const pid of live) endTree(pid, "SIGKILL");
+      process.removeListener(signal, handler);
+      process.kill(process.pid, signal);
+    };
+    process.on(signal, handler);
+  }
+}
+
+/**
+ * End the tree rooted at `pid`: its process group on POSIX, `taskkill /T` on
+ * Windows, which reaches a tree whose root is still alive. `pid` is a root
+ * `spawnRooted` started, whose tree it still owns.
+ *
+ * On POSIX the root is the leader of the tree's group, and it is never
+ * signalled on its own: the group it leads is the tree. On Windows `taskkill`
+ * reaches the tree through the root, which is alive until its caller ends it.
+ */
+function endTree(pid: number, signal: NodeJS.Signals): void {
   if (!POSIX) {
     // A tree already gone is the outcome wanted, so the result is not read.
     Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"]);
@@ -55,11 +96,28 @@ export function endTree(pid: number, signal: NodeJS.Signals): void {
   }
 }
 
+/** A command's tree, which only its own caller ends. */
+export interface Rooted<
+  Out extends "pipe" | "inherit",
+  Err extends "pipe" | "inherit",
+> {
+  child: Bun.Subprocess<"ignore", Out, Err>;
+  /** The command's end, read from the tree's root. */
+  ended: Promise<Ended>;
+  /** The deadline ended the tree before the command did. */
+  timedOut(): boolean;
+  /** End the tree this handle owns, and no other process's. */
+  end(signal: NodeJS.Signals): void;
+  /** Stop owning the tree, once its root is gone. */
+  release(): void;
+}
+
 /**
- * Spawn `argv` so that `endTree` has a live root to end the tree by on every
- * platform, including after the command exits: the command itself on POSIX,
- * this file as its parent on Windows. The caller ends the tree once `ended`
- * settles, and reads the pipes through `readBounded` after it has.
+ * Spawn `argv` as the transient root of its own process tree, and return the
+ * handle that owns it. `timeoutSec` is the deadline, validated before
+ * anything is spawned, so an unusable deadline never leaves a tree with no
+ * timer to end it. The caller ends the tree once `ended` settles, and reads
+ * the pipes through `readWithin` after it has.
  */
 export function spawnRooted<
   const Out extends "pipe" | "inherit",
@@ -71,35 +129,50 @@ export function spawnRooted<
     env?: Record<string, string | undefined>;
     stdout: Out;
     stderr: Err;
+    timeoutSec: number;
   },
-): { child: Bun.Subprocess<"ignore", Out, Err>; ended: Promise<Ended> } {
-  if (POSIX) {
-    const child = Bun.spawn(argv, {
-      ...options,
-      stdin: "ignore",
-      detached: true,
-    }) as Bun.Subprocess<"ignore", Out, Err>;
-    return {
-      child,
-      ended: child.exited.then((code) => ({ code, reported: true })),
-    };
-  }
+): Rooted<Out, Err> {
+  const { timeoutSec: seconds, ...spawned } = options;
+  if (!Number.isFinite(seconds) || seconds <= 0)
+    throw new DeadlineError(
+      `a command's deadline must be a positive number of seconds, not ${seconds}`,
+    );
+  forwardSignals();
   const report = Promise.withResolvers<number>();
   const child = Bun.spawn([process.execPath, import.meta.path, ...argv], {
-    ...options,
+    ...spawned,
     stdin: "ignore",
-    detached: false,
+    detached: POSIX,
     ipc: (message: unknown) => {
       if (isRecord(message) && typeof message.exitCode === "number")
         report.resolve(message.exitCode);
     },
   }) as Bun.Subprocess<"ignore", Out, Err>;
+  live.add(child.pid);
+  let timedOut = false;
+  let escalate: ReturnType<typeof setTimeout> | undefined;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    endTree(child.pid, "SIGTERM");
+    escalate = setTimeout(() => endTree(child.pid, "SIGKILL"), KILL_GRACE_MS);
+  }, seconds * 1000);
   return {
     child,
     ended: Promise.race([
       report.promise.then((code) => ({ code, reported: true })),
       child.exited.then((code) => ({ code, reported: false })),
     ]),
+    timedOut: () => timedOut,
+    end: (signal) => {
+      // A tree this handle has released is not signalled: its pid may already
+      // be another process's.
+      if (live.has(child.pid)) endTree(child.pid, signal);
+    },
+    release: () => {
+      clearTimeout(timer);
+      if (escalate) clearTimeout(escalate);
+      live.delete(child.pid);
+    },
   };
 }
 
@@ -113,12 +186,16 @@ export const DRAIN_GRACE_MS = 2_000;
  * the command it belongs to has ended, so a read that waited for it would
  * never complete. When the grace has passed, the read end is closed, so a
  * descendant that still holds the write end no longer keeps this process.
+ *
+ * The answer is whether the stream was read to its end: `false` when the
+ * grace closed it or it errored, so a caller never reads a cut-off stream as
+ * a complete one.
  */
 export async function readWithin(
   stream: ReadableStream<Uint8Array>,
   ended: Promise<unknown>,
   onChunk: (chunk: Uint8Array) => void,
-): Promise<void> {
+): Promise<boolean> {
   const reader = stream.getReader();
   const drained = (async () => {
     for (;;) {
@@ -134,12 +211,16 @@ export async function readWithin(
   let expired = false;
   try {
     await ended;
-    await Promise.race([
-      drained,
-      new Promise<void>((settle) => {
+    return await Promise.race([
+      // A stream that errored lost whatever came after the error.
+      drained.then(
+        () => true,
+        () => false,
+      ),
+      new Promise<boolean>((settle) => {
         timer = setTimeout(() => {
           expired = true;
-          settle();
+          settle(false);
         }, DRAIN_GRACE_MS);
       }),
     ]);
@@ -151,17 +232,17 @@ export async function readWithin(
   }
 }
 
-/** `stream`'s text, read as `readWithin` reads it. */
+/** `stream`'s text, and whether it was read to its end. */
 export async function readBounded(
   stream: ReadableStream<Uint8Array>,
   ended: Promise<unknown>,
-): Promise<string> {
+): Promise<{ text: string; complete: boolean }> {
   const decoder = new TextDecoder();
   let text = "";
-  await readWithin(stream, ended, (chunk) => {
+  const complete = await readWithin(stream, ended, (chunk) => {
     text += decoder.decode(chunk, { stream: true });
   });
-  return text + decoder.decode();
+  return { text: text + decoder.decode(), complete };
 }
 
 /** A command line this script cannot run. */
